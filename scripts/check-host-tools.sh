@@ -48,7 +48,7 @@ done
 # ── the REQUIRED set ────────────────────────────────────────────────────────
 #
 # EVERY ENTRY HERE IS EMPIRICALLY VERIFIED, not asserted:
-# scripts/test-host-tools.sh hides each one and asserts the gate actually fails
+# scripts/lua/test-host-tools.lua hides each one and asserts the gate actually fails
 # without it. That is what keeps this list from becoming the same prose it
 # replaces — a wrong entry is caught by its own fixture.
 #
@@ -86,7 +86,7 @@ required_tools() {
     #                    infer. The triple is the tool name.
     #
     # <prover> is a check script that FAILS without the tool, so every claim
-    # carries its own falsification and scripts/test-host-tools.sh runs it.
+    # carries its own falsification and scripts/lua/test-host-tools.lua runs it.
     # `-` means no cheap prover exists and the gate itself is the evidence;
     # the fixture then REPORTS how many entries it could not verify rather
     # than pretending it verified them.
@@ -165,7 +165,7 @@ tool_prefixes() {
     #
     # Distinct from the CYCLE_PREFLIGHT_SKIP_BUILD shape 1004-ws5q declined: that
     # was a production escape hatch a human had to remember. This is exercised by
-    # scripts/test-host-tools.sh on every gate run, so it cannot rot unnoticed,
+    # scripts/lua/test-host-tools.lua on every gate run, so it cannot rot unnoticed,
     # and unset it changes nothing about how the check behaves on a real host.
     if [ -n "${TILLANDSIAS_HOST_TOOL_PREFIXES:-}" ]; then
         printf '%s\n' "$TILLANDSIAS_HOST_TOOL_PREFIXES" | tr ':' '\n'

@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-hardware-fingerprint-to-lua
+    order: 2880-3k7a
+    title: "Port hardware-fingerprint.sh to Lua with unchanged fingerprints, and retire the .sh"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/hardware-fingerprint.lua
+      - scripts/lua/test-hardware-fingerprint.lua
+      - scripts/hardware-fingerprint.sh
+    unscoreable: "fixture-scored"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). The .sh (805-r98w) spawns the plan binary about twenty times per
+      comparison to read JSON. Its fixture is already Lua and runs in ./build.sh --check. Nothing outside that fixture
+      calls the .sh. The tray's own --hardware-fingerprint is a separate implementation and is not touched.
+    exit_criteria:
+      - "every committed capability document fingerprints to the same 16 hex digits as under the .sh"
+      - "compare still exits 0 for a twin, 1 for different hardware, 2 for a comparison that cannot be made"
+      - "the fixture pins a golden fingerprint and covers the installed-tray route, which had no test"
+      - "the .sh is deleted and live references name the Lua"

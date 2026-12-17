@@ -148,12 +148,12 @@ local function served(n) return status(n) == 200 and sent(n) == 1 and rd(n .. ".
 
 arm("1 CONTROL a readable /health with the model loaded serves the turn", served("1"), got("1"))
 arm("2 RETRIED two 429 reads then a loaded model serves the turn", served("2"), got("2"))
-arm("3 REFUSED an always-429 /health answers busy and sends nothing", status("3") == 200 and sent("3") == 0 and unread("3"), got("3"))
-arm("4 FULL two 429 reads then a full pool answers busy and sends nothing", status("4") == 200 and sent("4") == 0 and busy("4"), got("4"))
-arm("5 ABSENT a 404 /health answers busy and sends nothing", status("5") == 200 and sent("5") == 0 and unread("5"), got("5"))
-arm("6 MALFORMED a /health with no model list answers busy and sends nothing", status("6") == 200 and sent("6") == 0 and unread("6"), got("6"))
+arm("3 REFUSED an always-429 /health answers busy and sends nothing", status("3") == 503 and sent("3") == 0 and unread("3"), got("3"))
+arm("4 FULL two 429 reads then a full pool answers busy and sends nothing", status("4") == 503 and sent("4") == 0 and busy("4"), got("4"))
+arm("5 ABSENT a 404 /health answers busy and sends nothing", status("5") == 503 and sent("5") == 0 and unread("5"), got("5"))
+arm("6 MALFORMED a /health with no model list answers busy and sends nothing", status("6") == 503 and sent("6") == 0 and unread("6"), got("6"))
 arm("7 MEDIA an image request under an always-429 /health is 503 and sends nothing", status("7") == 503 and sent("7") == 0 and unread("7"), got("7"))
-arm("8 JUDGE an unpinned turn under an always-429 /health asks no classifier and sends nothing", status("8") == 200 and sent("8") == 0 and unread("8"), got("8"))
+arm("8 JUDGE an unpinned turn under an always-429 /health asks no classifier and sends nothing", status("8") == 503 and sent("8") == 0 and unread("8"), got("8"))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

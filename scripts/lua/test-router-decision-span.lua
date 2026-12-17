@@ -68,10 +68,11 @@ for k, f in pairs(((roles.profiles or {})["linux-cuda"] or {}).param_sets or {})
 end
 if not KEY then verdict.could_not_run(NAME, ROLES .. " linux-cuda has no param_set for " .. MODEL) end
 local NP, CTX = tonumber(FIELDS.np), tonumber(FIELDS.ctx_size)
--- The np=1 twin of the same set: its id is the third shared vector.
+-- The np=1 twin of the same set: a shared vector at the role map's ctx_size
+-- (2875-3w9v: the 4B runs at 32768 now; the 65536 twin stays a vector).
 local NP1_ID
 for _, v in ipairs(json.parse(fs.read("scripts/lua/testdata/param-set/vectors.json")).vectors or {}) do
-    if v.fields.model == MODEL and tonumber(v.fields.np) == 1 then NP1_ID = v.id end
+    if v.fields.model == MODEL and tonumber(v.fields.np) == 1 and tonumber(v.fields.ctx_size) == CTX then NP1_ID = v.id end
 end
 if not NP1_ID then verdict.could_not_run(NAME, "vectors.json has no np=1 vector for " .. MODEL) end
 

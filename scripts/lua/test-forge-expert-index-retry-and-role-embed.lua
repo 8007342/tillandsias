@@ -79,9 +79,12 @@ fs.write(REL .. "/role.sh", table.concat({
     "#!/usr/bin/env bash",
     'source "$2/images/default/lib-embed-endpoint.sh" >/dev/null 2>&1',
     'export TILLANDSIAS_ROLE_MAP_FILE="$1/roles.json" TILLANDSIAS_EMBED_MODEL= TILLANDSIAS_HOST_OS= OPENCODE_ROUTER_HOST_PROFILE=',
-    'export TILLANDSIAS_LEMONADE_URL=http://127.0.0.1:13305/api/v1',
+    'export TILLANDSIAS_LEMONADE_URL=http://localhost:13305/api/v1',
+    -- 2862-m7m2: the Linux (non-relay) case probes the enclave Lemonade; a
+    -- serving one is stood in by a curl that answers.
+    'mkdir -p "$1/upbin" && printf "#!/usr/bin/env bash\\nexit 0\\n" > "$1/upbin/curl" && chmod +x "$1/upbin/curl"',
     '( export TILLANDSIAS_LEMONADE_TRANSPORT=relay TILLANDSIAS_INFERENCE_TIER=; local_experts_backend_env >/dev/null; echo "W=${TILLANDSIAS_EMBED_MODEL:-}" )',
-    '( export TILLANDSIAS_LEMONADE_TRANSPORT= TILLANDSIAS_INFERENCE_TIER=gpu-cuda; local_experts_backend_env >/dev/null; echo "C=${TILLANDSIAS_EMBED_MODEL:-}" )',
+    '( export PATH="$1/upbin:$PATH" TILLANDSIAS_LEMONADE_TRANSPORT= TILLANDSIAS_INFERENCE_TIER=gpu-cuda; local_experts_backend_env >/dev/null; echo "C=${TILLANDSIAS_EMBED_MODEL:-}" )',
     '( export TILLANDSIAS_ROLE_MAP_FILE="$2/images/default/local-models-roles.json" TILLANDSIAS_LEMONADE_TRANSPORT=relay; local_experts_backend_env >/dev/null; echo "R=${TILLANDSIAS_EMBED_MODEL:-}" )',
 }, "\n") .. "\n")
 local o2 = (proc.run({ argv = { SH, W .. "/role.sh", W, ROOT }, timeout_ms = 60000 }).stdout or "")

@@ -1,0 +1,26 @@
+packets:
+  - packet_id: port-fleet-heartbeat-to-lua
+    order: 2901-25p5
+    title: "Port scripts/fleet-heartbeat.sh to Lua"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/fleet-heartbeat.sh
+      - scripts/lua/fleet-heartbeat.lua
+      - scripts/lua/test-fleet-heartbeat-sees-a-ledger-filed-blocker.lua
+      - scripts/gate-steps.d/365-1196-5hva.step
+    unscoreable: "fixture-scored"
+    context: >-
+      Lua migration debt. The script classifies each host as healthy, wedged,
+      blocked or dead. It re-reads every ledger fragment once per host: 94 s on
+      yoga with 9376 fragments and 11 hosts (2026-12-16). Its fixture is already
+      Lua and runs it through bash with a stub plan binary.
+    exit_criteria:
+      - "The Lua report equals the shell report on the same tree; any intended difference is named in the PR."
+      - "Every arm of the existing fixture passes against the Lua script, and the buckets it does not reach today (healthy, dead, never, attesting with an open blocker) have arms."
+      - "A ledger that could not be read is named in the output, never reported as no blocker."
+      - "scripts/fleet-heartbeat.sh is gone and no live caller names it."

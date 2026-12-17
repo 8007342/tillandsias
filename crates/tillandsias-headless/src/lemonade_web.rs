@@ -17,11 +17,9 @@
 //! Closing the window ends chromium and leaves the container EXITED, never
 //! removed, so the next click is a `podman start` of the same container.
 //!
-//! The host's lemond (Lemonade host mode, 2609-kncz) is detected but not yet
-//! openable: its only path into the enclave is the forge relay, whose route
-//! allowlist admits `/api/v1/*` and refuses the web client's `/`. Opening it
-//! would need a relay-policy change, so until then the item stays hidden in
-//! host mode rather than showing a dead button.
+//! On a Linux native host Lemonade runs ONLY inside the inference container
+//! (operator, 2026-12-14); host mode is Windows and macOS only, so this item
+//! has no host-lemond branch.
 //!
 //! @trace order:2867-9nkg, spec:browser-isolation-tray-integration, spec:tray-ux
 
@@ -44,44 +42,9 @@ const POLICY_IN_CONTAINER: &str = "/etc/chromium/policies/managed/tillandsias-le
 /// DevTools off for every page (2 = disallowed), not only hidden.
 const POLICY_JSON: &str = "{\"DeveloperToolsAvailability\": 2}\n";
 
-/// Which lemond is serving.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LemonadeSource {
-    /// The tillandsias-inference container's lemond, on the enclave.
-    Enclave,
-    /// The host's lemond in Lemonade host mode, reached through the relay.
-    HostRelay,
-}
-
-impl LemonadeSource {
-    /// The web client's URL, or `None` while this source has no web path.
-    pub(crate) fn web_client_url(self) -> Option<&'static str> {
-        match self {
-            LemonadeSource::Enclave => Some(ENCLAVE_WEB_CLIENT_URL),
-            // The relay admits /api/v1/* only (tillandsias-lemonade-relay ROUTES).
-            LemonadeSource::HostRelay => None,
-        }
-    }
-}
-
-/// Which lemond is serving. Host mode wins: in host mode the inference
-/// container leaves lemond off and forges use the relay.
-pub(crate) fn serving_source(
-    container_serving: bool,
-    host_relay_live: bool,
-) -> Option<LemonadeSource> {
-    if host_relay_live {
-        Some(LemonadeSource::HostRelay)
-    } else if container_serving {
-        Some(LemonadeSource::Enclave)
-    } else {
-        None
-    }
-}
-
-/// Whether the tray shows the item: a lemond serves AND it has a web path.
-pub(crate) fn menu_visible(source: Option<LemonadeSource>) -> bool {
-    source.and_then(LemonadeSource::web_client_url).is_some()
+/// Whether the tray shows the item: the inference container's lemond serves.
+pub(crate) fn menu_visible(container_serving: bool) -> bool {
+    container_serving
 }
 
 /// Insert the leaf right after the Cloud submenu (or the login row that takes
@@ -102,26 +65,49 @@ pub(crate) fn insert_menu_item(
     items.insert(at, MenuItem::leaf(MENU_ITEM_ID, MENU_LABEL));
 }
 
-/// The live answer: the inference container's lemond `/api/v1/health`,
-/// asked from inside it (`podman exec`, no port), and the cached host mode.
-pub(crate) fn serving_source_now() -> Option<LemonadeSource> {
-    let host = crate::lemonade_lane::host_relay_live();
-    let container = !host
-        && crate::accel_probe::resolve_inference_container()
-            .and_then(|c| {
-                crate::accel_probe::inference_container_exec(
-                    &c,
-                    &[
-                        "curl",
-                        "-fsS",
-                        "--max-time",
-                        "2",
-                        "http://localhost:13305/api/v1/health",
-                    ],
-                )
-            })
-            .is_some();
-    serving_source(container, host)
+/// Where the probe asks, from inside the inference container. The SAME path
+/// the window opens (`/`): lemond registers it only when its web-app bundle is
+/// installed (upstream `web_ui.cpp`), and without one `/` is a JSON 404 while
+/// the API health route still answers. Health alone offered an item that opened a
+/// 404 (order 2874-i4tf, operator-reported 2026-12-15).
+const PROBE_URL_IN_CONTAINER: &str = "http://localhost:13305/";
+
+/// The curl argv that asks `url` for its status and content type, one line:
+/// `<code> <content-type>`. Exits 0 on any HTTP answer; the verdict is
+/// [`web_app_answer_serves`]'s.
+pub(crate) fn probe_argv(url: &str) -> Vec<String> {
+    [
+        "curl",
+        "-sS",
+        "--max-time",
+        "2",
+        "-o",
+        "/dev/null",
+        "-w",
+        "%{http_code} %{content_type}",
+        url,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+/// Whether a [`probe_argv`] answer is the web app: 200 and `text/html`.
+pub(crate) fn web_app_answer_serves(answer: &str) -> bool {
+    let mut it = answer.trim().splitn(2, ' ');
+    let code = it.next().unwrap_or("");
+    let ctype = it.next().unwrap_or("").trim().to_ascii_lowercase();
+    code == "200" && (ctype == "text/html" || ctype.starts_with("text/html;"))
+}
+
+/// The live answer: the inference container's lemond serves its web app at
+/// the URL the window opens, asked from inside it (`podman exec`, no port).
+pub(crate) fn container_serving_now() -> bool {
+    let argv = probe_argv(PROBE_URL_IN_CONTAINER);
+    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+    crate::accel_probe::resolve_inference_container()
+        .and_then(|c| crate::accel_probe::inference_container_exec(&c, &args))
+        .is_some_and(|answer| web_app_answer_serves(&answer))
 }
 
 /// What a click does with the window container in `state` (podman's
@@ -202,11 +188,12 @@ fn lemonade_dirs() -> Result<(PathBuf, PathBuf), String> {
     Ok((profile, policy))
 }
 
-/// The click: open whichever lemond is serving, reusing a kept window.
+/// The click: open the inference container's web client, reusing a kept window.
 pub(crate) fn open_window(debug: bool) -> Result<(), String> {
-    let url = serving_source_now()
-        .and_then(LemonadeSource::web_client_url)
-        .ok_or("no Lemonade web client is serving")?;
+    if !container_serving_now() {
+        return Err("the inference container's Lemonade is not serving".into());
+    }
+    let url = ENCLAVE_WEB_CLIENT_URL;
     match relaunch_action(container_state().as_deref()) {
         Relaunch::AlreadyOpen => Ok(()),
         Relaunch::Start => {
@@ -242,16 +229,10 @@ mod tests {
     use tillandsias_host_shell::menu_state::{MenuItem, ids};
 
     #[test]
-    fn the_item_shows_iff_a_lemond_with_a_web_path_serves() {
-        assert_eq!(serving_source(true, false), Some(LemonadeSource::Enclave));
-        assert!(menu_visible(serving_source(true, false)));
-        assert_eq!(serving_source(false, true), Some(LemonadeSource::HostRelay));
-        assert_eq!(serving_source(true, true), Some(LemonadeSource::HostRelay));
-        // Host mode: detected, but the relay has no web path yet, so hidden.
-        assert!(!menu_visible(serving_source(false, true)));
-        // Negative control: neither lemond serves.
-        assert_eq!(serving_source(false, false), None);
-        assert!(!menu_visible(None));
+    fn the_item_shows_iff_the_inference_lemond_serves() {
+        assert!(menu_visible(true));
+        // Negative control: the container's lemond does not serve.
+        assert!(!menu_visible(false));
     }
 
     #[test]
@@ -272,6 +253,68 @@ mod tests {
         let mut hidden = base.clone();
         insert_menu_item(&mut hidden, false);
         assert_eq!(hidden, base, "negative control: hidden adds nothing");
+    }
+
+    /// A one-shot fake lemond: answers every connection with `response`.
+    fn fake_lemond(response: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("localhost:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut buf = [0u8; 2048];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(response.as_bytes());
+            }
+        });
+        format!("http://localhost:{port}/")
+    }
+
+    fn probe_answer(url: &str) -> Option<String> {
+        let argv = probe_argv(url);
+        let out = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .output()
+            .ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).to_string())
+    }
+
+    #[test]
+    fn the_item_is_offered_only_when_the_web_app_answers_html() {
+        if probe_answer("http://localhost:1/").is_none() {
+            eprintln!("skip: no curl on this host");
+            return;
+        }
+        // lemond without its web-app bundle: health is fine, `/` is a JSON 404.
+        let json_404 = fake_lemond(
+            "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        );
+        let a = probe_answer(&json_404).expect("curl ran");
+        assert!(!web_app_answer_serves(&a), "JSON 404 offered: {a}");
+        // A JSON 200 (the API, not the web app) is not offered either.
+        let json_200 = fake_lemond(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        );
+        let a = probe_answer(&json_200).expect("curl ran");
+        assert!(!web_app_answer_serves(&a), "JSON 200 offered: {a}");
+        // The web app: 200 text/html.
+        let html = fake_lemond(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<html></html>",
+        );
+        let a = probe_answer(&html).expect("curl ran");
+        assert!(web_app_answer_serves(&a), "web app not offered: {a}");
+        assert!(menu_visible(web_app_answer_serves(&a)));
+    }
+
+    #[test]
+    fn the_probe_asks_the_url_the_window_opens() {
+        assert_eq!(
+            PROBE_URL_IN_CONTAINER.replace("localhost", "inference"),
+            ENCLAVE_WEB_CLIENT_URL
+        );
+        assert!(web_app_answer_serves("200 text/html; charset=utf-8"));
+        assert!(!web_app_answer_serves("404 application/json"));
+        assert!(!web_app_answer_serves(""));
     }
 
     #[test]
@@ -314,7 +357,7 @@ mod tests {
 
     #[test]
     fn the_window_is_an_app_window_on_the_enclave_name_without_devtools() {
-        let url = LemonadeSource::Enclave.web_client_url().unwrap();
+        let url = ENCLAVE_WEB_CLIENT_URL;
         let argv = argv_for(url);
         let joined = argv.join(" ");
         assert!(
@@ -360,6 +403,5 @@ mod tests {
         let loopback = ["127.", "0.0.1"].concat();
         let joined = argv_for(&format!("http://{loopback}:13305/")).join(" ");
         assert!(joined.contains(&loopback));
-        assert!(LemonadeSource::HostRelay.web_client_url().is_none());
     }
 }

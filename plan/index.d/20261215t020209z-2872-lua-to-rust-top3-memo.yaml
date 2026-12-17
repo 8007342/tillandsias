@@ -1,0 +1,74 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# coordinator-assigned 2026-12-14: Lua->Rust, the three hottest gate deciders.
+# Ranking (memo, 2026-12-15): proc.run audit log (command-policy-audit.jsonl, four newest
+# files, ~3 days) counted `script run scripts/lua/<x>.lua` invocations; one bare run on
+# memo timed each. check-shell-ratchet 750 calls x 9547ms (~7100s), check-capability-row
+# 1104 x 2519ms (~2800s), check-bash-dialect 2013 x 966ms (~1950s), check-mo-full-attestations
+# 742 x 638ms (~470s). The coordinator chose shell-ratchet, bash-dialect, mo-full-attestations.
+packets:
+  - packet_id: port-check-shell-ratchet-to-plan-subcommand
+    order: 2872-847h
+    title: "port(2872-847h): check-shell-ratchet.lua -> tillandsias-plan subcommand"
+    status: in_progress
+    kind: debt
+    priority: p2
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [lua-to-rust, plan-binary, gate-speed]
+    estimated_hours: 4
+    observed_by: memo
+    verifiable_closure: "litmus:shell-ratchet"
+    owned_files: [crates/tillandsias-plan/src/shell_ratchet.rs, scripts/lua/check-shell-ratchet.lua]
+    context: |
+      coordinator-assigned 2026-12-14. Hottest Lua decider by cost: 750 calls in ~3 days of the proc.run
+      audit log x 9547ms per bare run on memo (~7100s). Runs on every --check (gate step 856) and in
+      test-shell-ratchet.lua. Shape (coordinator ruling): a tillandsias-plan subcommand with byte-identical
+      verdict tokens, stdout and exit codes; the .lua stays one release as a thin shim that execs it.
+    exit_criteria:
+      - "tillandsias-plan check-shell-ratchet prints the same stdout and exit code as the frozen Lua on every test-shell-ratchet arm; an equivalence arm runs both and a planted one-byte change reddens it"
+      - "scripts/lua/check-shell-ratchet.lua is a thin shim with a retire-after comment citing this order"
+      - "wall time before and after on the same tree is recorded on this row"
+    events:
+      - {type: filed, ts: "2026-12-15T02:02:09Z", host: memo, summary: 'filed and claimed (coordinator-assigned 2026-12-14)'}
+  - packet_id: port-check-bash-dialect-to-plan-subcommand
+    order: 2872-79zg
+    title: "port(2872-79zg): check-bash-dialect.lua -> tillandsias-plan subcommand"
+    status: ready
+    kind: debt
+    priority: p2
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [lua-to-rust, plan-binary, gate-speed]
+    estimated_hours: 5
+    observed_by: memo
+    unscoreable: "its closure is scripts/lua/test-check-bash-dialect.lua, a gate step no litmus wraps; the equivalence arm lands in that fixture"
+    owned_files: [scripts/lua/check-bash-dialect.lua]
+    context: |
+      coordinator-assigned 2026-12-14. Second by the confirmed order: 2013 calls in ~3 days of the proc.run
+      audit log x 966ms per bare run on memo (~1950s); 3 gate steps, 18 call sites. Same shape as 2872-847h.
+    exit_criteria:
+      - "tillandsias-plan check-bash-dialect is byte-identical to the frozen Lua on its fixture, with an equivalence arm and a one-byte negative control"
+      - "scripts/lua/check-bash-dialect.lua is a thin shim with a retire-after comment citing this order"
+    events:
+      - {type: filed, ts: "2026-12-15T02:02:09Z", host: memo, summary: 'filed (coordinator-assigned 2026-12-14); taken after 2872-847h'}
+  - packet_id: port-check-mo-full-attestations-to-plan-subcommand
+    order: 2872-ntxp
+    title: "port(2872-ntxp): check-mo-full-attestations.lua -> tillandsias-plan subcommand"
+    status: ready
+    kind: debt
+    priority: p2
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [lua-to-rust, plan-binary, gate-speed]
+    estimated_hours: 3
+    observed_by: memo
+    verifiable_closure: "litmus:mo-full-attestation-ledger-shape"
+    owned_files: [scripts/lua/check-mo-full-attestations.lua]
+    context: |
+      coordinator-assigned 2026-12-14. Third by the confirmed order: 742 calls in ~3 days of the proc.run
+      audit log x 638ms per bare run on memo (~470s); 31 call sites. Same shape as 2872-847h.
+    exit_criteria:
+      - "tillandsias-plan check-mo-full-attestations is byte-identical to the frozen Lua on its fixture, with an equivalence arm and a one-byte negative control"
+      - "scripts/lua/check-mo-full-attestations.lua is a thin shim with a retire-after comment citing this order"
+    events:
+      - {type: filed, ts: "2026-12-15T02:02:09Z", host: memo, summary: 'filed (coordinator-assigned 2026-12-14); taken after 2872-79zg'}

@@ -1,0 +1,27 @@
+packets:
+  - packet_id: experts-index-config-data-json-tsv
+    order: 2889-w34i
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: tlatoanis-macbook-air
+    pickup_role: any
+    capability_tags: [local-experts, spec-index, retrieval]
+    title: "Local Experts index json and tsv config under images/ by key path / row (local-models-roles.json#first_turn_tokens)"
+    context: |
+      macuahuitl's Local Experts trial 2026-12-16: "which file sets opencode limit.context per local model and the
+      first_turn_tokens floor" missed images/default/local-models-roles.json, where first_turn_tokens lives. Confirmed:
+      the corpus indexed no json or tsv (json declined in 810-k8jy as "answered by the script that writes it", which
+      is false for a file that is the single source of a value). Scope: json and tsv under images/, minus package
+      manifests, lockfiles and files over 64 KiB.
+    next_action: "work/2889-w34i: chunk_json (key paths, _<key>_doc folded), chunk_tsv (row per chunk), config_data_files, live ranking fixture."
+    exit_criteria:
+      - "local-models-roles.json yields a first_turn_tokens chunk keyed by its path"
+      - "the trial's question ranks local-models-roles.json first and above the floor with a real local embedder"
+      - "the fixture fails on the tree before this change"
+    verifiable_closure: "tillandsias-plan script run scripts/lua/test-experts-config-data-ranks.lua"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus-experts-config-data-ranks.yaml lands with the change on work/2889-w34i"
+    events:
+    - {type: filed, ts: "2026-12-16T06:33:36Z", host: tlatoanis-macbook-air, summary: "coordinator row (a) via macuahuitl 2026-12-16"}
+    - {type: claim, ts: "2026-12-16T06:33:36Z", host: tlatoanis-macbook-air, summary: "claimed at filing"}

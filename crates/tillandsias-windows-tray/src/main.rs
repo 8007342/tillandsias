@@ -77,6 +77,10 @@ mod role_preload;
 // 2492-tdev: DXGI + PnP device detection behind tray_host_devices().
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod host_devices;
+// 2869-gbh4: this host's name and OS, passed to every forge the tray launches.
+// Portable and tested everywhere; the callers are Windows-only.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod host_identity;
 
 // Linux stub modules so unit tests + portable code paths compile cleanly.
 #[cfg(not(target_os = "windows"))]
@@ -1096,7 +1100,7 @@ fn ",
         );
         assert!(
             src.contains("WslRuntime::is_wsl_service_sane().await")
-                && src.contains("classify_nonzero_distro_exec(&stderr, service_sane)")
+                && src.contains("classify_nonzero_distro_exec(&stdout, &stderr, service_sane)")
                 && policy.contains("E_UNEXPECTED")
                 && policy.contains("DistroExecProbeClass::DistroFailure")
                 && src.contains("DistroExecProbeDecision::ReprovisionDamaged"),

@@ -222,6 +222,9 @@ opencode_router_start() {
         elif [ "${TILLANDSIAS_INFERENCE_TIER:-}" = gpu-cuda ]; then profile=linux-cuda
         else profile=linux; fi
     fi
+    # order 2882-23cm: the config steps after this one (opencode_router_limits,
+    # opencode_first_turn_prompt) read the same profile.
+    export OPENCODE_ROUTER_HOST_PROFILE="$profile"
     # 2694-na4q: OPENCODE_ROUTER_METER_DUMP passes through by value; unset or empty writes nothing.
     # 2703-fjbp: OPENCODE_ROUTER_METRICS_SOCKET (the tray's curated metrics socket, set by the forge builder) passes through the same way.
     OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL="$base" OPENCODE_ROUTER_HOST_PROFILE="$profile" \
@@ -240,6 +243,11 @@ opencode_router_start() {
 # reached by name on localhost; when the router does not answer in time, from
 # the role map's chat_ctx_size for this profile (STATIC). Output is a quarter
 # of the context, at most 8192. Prints one note: line; never fails the launch.
+# ORDER 2875-3w9v: limit.context is per model, what ONE sequence gets (the
+# router's seqLimit, mirrored in the static path below): ctx/np without
+# --kv-unified; with it, the own slot plus one spare sibling slot less 10%
+# headroom, at most ctx (131072, np 4, unified -> 58982); np 1 -> ctx. The
+# static path reads each model's ctx/np/kv_unified from its default param_set.
 opencode_router_limits() {
     local cfg="$1" roles="" c
     [ -f "$cfg" ] || { echo "note:opencode-limits:no-config:$cfg"; return 0; }
@@ -252,6 +260,13 @@ opencode_router_limits() {
 const fs = require("fs");
 const env = process.env;
 const out = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
+// 2875-3w9v: seqLimit of images/default/opencode-router.mjs, same constants.
+const seq = (ctx, np, unified) => {
+  ctx = Math.floor(Number(ctx) || 0); if (ctx <= 0) return 0;
+  const n = Math.max(1, Math.floor(Number(np) || 1)); if (n === 1) return ctx;
+  if (!unified) return Math.floor(ctx / n);
+  return Math.min(ctx, Math.floor(ctx / n * 2 * 90 / 100));
+};
 (async () => {
   let lim = null;
   const until = Date.now() + Number(env.OC_WAIT_MS);
@@ -263,10 +278,19 @@ const out = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
     if (!lim) await new Promise(s => setTimeout(s, 250));
   }
   if (!lim) {
-    let ctx = 0;
-    try { ctx = Number(JSON.parse(fs.readFileSync(env.OC_ROLES, "utf8")).profiles?.[env.OC_PROFILE]?.chat_ctx_size) || 0; } catch (_) {}
+    let ctx = 0, p = {}, map = {};
+    try { map = JSON.parse(fs.readFileSync(env.OC_ROLES, "utf8")); p = map.profiles?.[env.OC_PROFILE] || {}; ctx = Number(p.chat_ctx_size) || 0; } catch (_) {}
     if (!ctx) { console.log("note:opencode-limits:not-set (the router did not answer /v1/limits and the role map names no chat_ctx_size)"); return; }
-    lim = { context: ctx, output: out(ctx), source: "static-profile", models: {} };
+    const models = {};
+    for (const f of Object.values(p.param_sets || {})) {
+      if (!f || f._treatment === true || !f.model) continue;
+      const c = seq(Number(f.ctx_size) || ctx, f.np, f.kv_unified === 1);
+      if (c > 0) models[f.model] = { context: c, output: out(c) };
+    }
+    const top = Math.max(0, ...Object.values(models).map(v => v.context)) || ctx;
+    // bare: a lemonade model with no param_set keeps the old limit, chat_ctx_size.
+    lim = { context: top, output: out(top), source: "static-profile", models, bare: ctx,
+      first_turn_tokens: Number(p.first_turn_tokens) || Number(map.first_turn_tokens) || 0 };
   }
   const cfg = JSON.parse(fs.readFileSync(env.OC_CFG, "utf8"));
   const prov = cfg.provider || {};
@@ -275,16 +299,85 @@ const out = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
     const models = prov[name]?.models || {};
     for (const [key, m] of Object.entries(models)) {
       const own = lim.models?.[m.id || key];
-      const ctx = own?.context || lim.context;
+      const ctx = own?.context || (name === "lemonade" && lim.bare) || lim.context;
       m.limit = { context: ctx, output: own?.output || out(ctx) };
       n++;
     }
   }
+  // 2875-3w9v: a lemonade model whose limit is below first_turn_tokens (the
+  // role map constant: OpenCode first turn ~42.3k, coordinator-measured
+  // 2026-12-15, plus 10%) is not offered to OpenCode at all, and local-router
+  // (the local-build/local-plan agents) is repointed to the widest model, so
+  // no agent can pick a model that overflows on turn one. When no model
+  // reaches it, nothing is dropped and the note names why.
+  let floor = Number(lim.first_turn_tokens) || 0, code = [];
+  try {
+    const rm = JSON.parse(fs.readFileSync(env.OC_ROLES, "utf8"));
+    // order 2882-23cm: a slim profile own first_turn_tokens wins over the top-level one.
+    if (!floor) floor = Number(rm.profiles?.[env.OC_PROFILE]?.first_turn_tokens) || Number(rm.first_turn_tokens) || 0;
+    code = rm.profiles?.[env.OC_PROFILE]?.roles?.CODE || [];
+  } catch (_) {}
+  const lem = prov.lemonade?.models || {};
+  const dropped = [];
+  let firstTurn = "off";
+  if (floor) {
+    const keys = Object.keys(lem);
+    const fits = keys.filter(k => (lem[k].limit?.context || 0) >= floor);
+    if (!fits.length) firstTurn = "no-model-reaches-first-turn";
+    else {
+      firstTurn = "ok";
+      // The main model: the CODE role first fitting model, else the widest.
+      const widest = code.map(id => fits.find(k => (lem[k].id || k) === id)).find(Boolean) ||
+        fits.slice().sort((a, b) => lem[b].limit.context - lem[a].limit.context || a.localeCompare(b))[0];
+      for (const k of keys) {
+        if (fits.includes(k)) continue;
+        if (k === "local-router") {
+          const w = lem[widest];
+          lem[k] = { ...lem[k], id: w.id || widest, name: "local-router -> " + (w.id || widest) + " (Lemonade, local)", limit: { ...w.limit } };
+          dropped.push(k + ":rerouted");
+        } else { delete lem[k]; dropped.push(k); }
+      }
+    }
+  }
   fs.writeFileSync(env.OC_CFG + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
   fs.renameSync(env.OC_CFG + ".tmp", env.OC_CFG);
-  console.log(`note:opencode-limits:set (${n} models, context ${lim.context}, output ${lim.output || out(lim.context)}, source ${lim.source})`);
+  console.log(`note:opencode-limits:set (${n} models, context ${lim.context}, output ${lim.output || out(lim.context)}, source ${lim.source}, first-turn ${firstTurn}${floor ? " " + floor : ""}${dropped.length ? ", not-agent " + dropped.join(" ") : ""})`);
 })().catch(e => console.log(`note:opencode-limits:not-set (${e.message})`));
 ' 2>/dev/null || echo "note:opencode-limits:not-set (config unreadable)"
+    return 0
+}
+
+# ORDER 2882-23cm (slim first turn): OpenCode's first turn in a forge is ~42k
+# tokens (agent prompt, nine instruction files, the skills listing, the MCP
+# tool schemas, the built-in tools). On a tier whose best local model takes
+# less per sequence (windows-small 8192, linux 32768) every local agent
+# overflowed on turn one. The role map names, per profile, a first_turn_prompt
+# (first_turn_prompts in local-models-roles.json); opencode-first-turn.mjs
+# applies it to <config.json>, then MEASURES each local agent's first turn with
+# the project's AGENTS.md (else CLAUDE.md) and, over chat_ctx_size / 1.10, says
+# first-turn-over-budget:<n> and drops drop_order pieces until it fits (else
+# first-turn-over-budget:unfixable:<n>). A profile with no first_turn_prompt
+# (linux-cuda, windows, macos, macos-large) is left byte-identical.
+# scripts/lua/test-router-first-turn-guard.lua runs THIS function. Note: lines
+# only (the measure: line goes to the lifecycle log); never fails the launch.
+opencode_first_turn_prompt() {
+    local cfg="$1" roles="" mjs="" pieces="" c out
+    [ -f "$cfg" ] || { echo "note:first-turn-prompt:no-config:$cfg"; return 0; }
+    command -v node >/dev/null 2>&1 || { echo "note:first-turn-prompt:not-set (no node)"; return 0; }
+    for c in "${OPENCODE_ROUTER_ROLES_FILE:-}" "${BASH_SOURCE[0]%/*}/local-models-roles.json" /usr/local/lib/tillandsias/local-models-roles.json; do
+        if [ -n "$c" ] && [ -r "$c" ]; then roles="$c"; break; fi
+    done
+    for c in "${BASH_SOURCE[0]%/*}/opencode-first-turn.mjs" /usr/local/lib/tillandsias/opencode-first-turn.mjs; do
+        if [ -r "$c" ]; then mjs="$c"; pieces="${c%.mjs}.json"; break; fi
+    done
+    [ -n "$mjs" ] || { echo "note:first-turn-prompt:not-set (opencode-first-turn.mjs missing)"; return 0; }
+    out="$(OC_ROLES="$roles" OC_PROFILE="${OPENCODE_ROUTER_HOST_PROFILE:-}" OC_PIECES="$pieces" \
+        OC_OVERLAY="${OC_OVERLAY:-/home/forge/.config-overlay}" OC_SKILLS="${OC_SKILLS:-/opt/skills}" \
+        OC_PROJECT="${OC_PROJECT:-$PWD}" node "$mjs" "$cfg" 2>/dev/null)" \
+        || out="note:first-turn-prompt:not-set (config unreadable)"
+    printf '%s\n' "$out" | grep -v '^measure:'
+    printf '%s\n' "$out" | sed -n 's/^measure:/[lifecycle] first-turn | measure:/p' >>"${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true
+    [ -n "${OC_MEASURE_OUT:-}" ] && printf '%s\n' "$out" | sed -n 's/^measure://p' >"$OC_MEASURE_OUT"
     return 0
 }
 

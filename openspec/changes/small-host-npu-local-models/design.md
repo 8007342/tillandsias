@@ -281,16 +281,23 @@ The rule, Windows tray:
 
 ### 9a. A 15 GB Windows host: the best present model beside the embedder
 
-Worked through on yolanda's inventory (2026-12-08) at 7.8 GB available,
-floor 2.5 GB, margin taken as 0.5 GB for the example only (the real value is
-`2845-fkc3`'s):
+Worked through on yolanda's inventory (2026-12-08) at 7.8 GB available on
+15.2 GB, with the arithmetic that shipped (`2845-fkc3`, bound by `2848-iybw`
+at dd5897bb7; `tillandsias_core::experts_rungs`):
+
+- floor: `swap_floor_mib` = max(10% of RAM, 1 GiB) = ~1.5 GB here. This is
+  NOT the ~2.5 GB reap floor measured on this host (section 9): the shipped
+  budget is ~1 GB more generous than the reap evidence. Named, not resolved.
+- budget: `ram_budget_mib` = available - floor = ~6.3 GB.
+- margin: `room_margin_mib` = max(10% of the budget, 256 MiB) = ~0.63 GB,
+  needed to admit or step up, not to keep (point 4).
 
 | Step | Model | Working set (GB) | Budget left (GB) |
 |---|---|---|---|
-| budget | | | 4.8 |
-| embedder | `embed-gemma-300m-FLM` | ~0.4 (unmeasured) | 4.4 |
-| home, rung 1 | `Bonsai-8B-gguf` | measured 4/5; ~1.4 weights | fits |
-| home, rung 2 | `Qwen3-4B-GGUF` | 4.8-6.1 at ctx 8192 | does not fit |
+| budget | | | 6.3 |
+| embedder | `embed-gemma-300m-FLM` | ~0.4 (unmeasured) | 5.9 |
+| home, rung 1 | `Bonsai-8B-gguf` | measured 4/5; ~1.4 weights | fits with margin |
+| home, rung 2 | `Qwen3-4B-GGUF` | 4.8-6.1 at ctx 8192 | fits with margin at 4.8, not at 6.1 |
 | CODE swap-in | 27B ternary Bonsai | 8.01 weights | never fits; removed per section 1 |
 
 So "best present" is a ladder over DOWNLOADED ids only (no pull), ordered by

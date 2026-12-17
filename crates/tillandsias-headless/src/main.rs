@@ -79,6 +79,7 @@ mod capability;
 mod dev_overlay;
 mod egress;
 mod fs_stall;
+mod host_identity;
 // 2609-kncz: the single host-profile selector; Windows and macOS hosts read it too.
 mod host_profile;
 mod lemonade_host;
@@ -269,6 +270,8 @@ mod experts_inventory;
 mod experts_download;
 // 2778-47r5: the agreement-probe cache, versions, and the opt-in `--experts-probe`.
 mod experts_probe_host;
+// 2656-qc8s: the Intel NPU (OpenVINO) signal and the role map's N placement row.
+mod npu_placement;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.
 pub mod engine_slots;
 // @trace spec:inference-policy-router: Workload-class policy router and fallback chains.
@@ -847,6 +850,10 @@ fn main() {
         // service has not been dialed yet, so a stale armed marker goes.
         let dir = Path::new(lemonade_lane::STATE_DIR);
         lemonade_lane::clear_marker(dir, lemonade_lane::ARMED_MARKER);
+        // ORDER 2863-wyby: this Linux is a tray's guest, so its node name
+        // and compile target do not name the operator's host. Lanes read
+        // the marker and say `unknown` rather than `linux`.
+        lemonade_lane::write_marker(dir, host_identity::GUEST_MARKER);
         if vm_guest_skips_local_inference(true) {
             lemonade_lane::write_marker(dir, lemonade_lane::VM_GUEST_MARKER);
         }
@@ -6496,6 +6503,8 @@ fn build_stack_common_args(
     args.extend(tillandsias_core::forge_budget::ForgeBudget::for_this_host().podman_args());
     args.extend(oom_slice_args());
     args.extend(proxy_env_args());
+    // ORDER 2863-wyby: the forge is told which host it runs on.
+    args.extend(host_identity::forge_env_args());
     args.extend([
         "--env".into(),
         "PATH=/usr/local/bin:/usr/bin".into(),
@@ -12178,6 +12187,8 @@ fn build_opencode_forge_args(
         }
     }
     args.extend(proxy_env_args_for("default"));
+    // ORDER 2863-wyby: the forge is told which host it runs on.
+    args.extend(host_identity::forge_env_args());
     args.extend([
         "--env".into(),
         "PATH=/usr/local/bin:/usr/bin".into(),
@@ -36304,6 +36315,46 @@ mod tests {
             );
             let tier = format!("TILLANDSIAS_INFERENCE_TIER={}", effective_inference_tier());
             assert!(args.contains(&tier), "{mode:?}: no {tier} in {args:?}");
+        }
+    }
+
+    /// ORDER 2863-wyby. Every forge builder tells the forge which host it runs
+    /// on. A live forge on yoga carried no host fact at all (2026-12-14), and
+    /// the profile's TILLANDSIAS_HOST_OS never reached a container: the real
+    /// builders are these two, so the pin is on them, not on the profile.
+    #[test]
+    fn every_forge_builder_carries_the_host_identity_env() {
+        let has_all = |args: &[String]| {
+            [
+                "TILLANDSIAS_HOST_NAME=",
+                "TILLANDSIAS_HOST_OS=",
+                "TILLANDSIAS_HOST_SOURCE=",
+            ]
+            .iter()
+            .all(|k| args.iter().any(|a| a.starts_with(k)))
+        };
+        let common = build_forge_common_args(
+            &PathBuf::from("/tmp/project"),
+            "alpha",
+            &PathBuf::from("/tmp/ca"),
+        );
+        assert!(has_all(&common), "agent lanes: {common:?}");
+        for mode in [ForgeMode::Cli, ForgeMode::Web] {
+            let args = build_opencode_forge_args(
+                &PathBuf::from("/tmp/project"),
+                Some(&PathBuf::from("/tmp/project")),
+                None,
+                "alpha",
+                None,
+                None,
+                &PathBuf::from("/tmp/ca"),
+                "1.2.3",
+                mode,
+                None,
+                false,
+                false,
+            );
+            assert!(has_all(&args), "{mode:?}: {args:?}");
         }
     }
 

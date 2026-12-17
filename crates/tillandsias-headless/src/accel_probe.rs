@@ -2567,7 +2567,7 @@ impl std::fmt::Display for FingerprintRefusal {
 /// identifiable. The bar is that SOMETHING beyond a placeholder CPU name
 /// separates this host from another.
 ///
-/// @trace scripts/hardware-fingerprint.sh (the sibling implementation, whose
+/// @trace scripts/lua/hardware-fingerprint.lua (the sibling implementation, whose
 /// `compare` mode exists to REFUSE a twin claim rather than bless one)
 pub fn hardware_fingerprint_checked(
     doc: &CapabilityDocument,
@@ -4740,7 +4740,7 @@ fn resolve_host_id() -> (String, String) {
 /// nothing wrong in the tree. Taking the input here deletes the shared global
 /// from the tests instead of scheduling around it; production reads the
 /// environment exactly once, in `resolve_host_id`.
-fn resolve_host_id_from(input: Option<&str>) -> (String, String) {
+pub(crate) fn resolve_host_id_from(input: Option<&str>) -> (String, String) {
     if let Some(v) = input
         && let Some(id) = normalize_node_name(v)
     {
@@ -6979,7 +6979,7 @@ mod tests {
     /// string is IDENTICAL on both hosts and a fingerprint resting on it would
     /// bless a false twin — and every accel number keyed on that control would
     /// have silently inherited a hardware difference. The CPU fields are what
-    /// actually separate them. `scripts/hardware-fingerprint.sh` documents the
+    /// actually separate them. `scripts/lua/hardware-fingerprint.lua` documents the
     /// same trap; this is the Rust side of it.
     #[test]
     fn fingerprint_separates_the_hosts_the_fleet_called_twins() {

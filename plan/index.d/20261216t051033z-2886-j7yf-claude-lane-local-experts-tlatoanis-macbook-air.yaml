@@ -1,0 +1,25 @@
+packets:
+  - packet_id: claude-lane-local-experts-tools
+    order: 2886-j7yf
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: tlatoanis-macbook-air
+    pickup_role: any
+    capability_tags: [local-experts, claude, forge, mcp]
+    title: "Claude Code forge lane gets the forge-plan Local Experts tools, a CLAUDE.md instruction block, and an in-lane tool-list check"
+    context: |
+      Operator direction 2026-12-16 (Local Experts everywhere), row 1 via macuahuitl. The Claude lane already merged
+      config-overlay/claude/mcp.json (forge-plan) into ~/.claude.json, but nothing told Claude or its sub-agents to
+      ask the Experts, and nothing checked from inside a lane that the tools are listed. The opencode lane has both.
+    next_action: "work/2886-j7yf: local-experts.md block seeded into ~/.claude/CLAUDE.md (md-block in agent-config-seed.lua), probe-lane-experts-tools.lua, fixture red on today's tree."
+    exit_criteria:
+      - "a Claude forge lane's ~/.claude/CLAUDE.md carries the Local Experts block, replaced in place on each launch"
+      - "probe-lane-experts-tools.lua lists experts_retrieve, spec_answer and methodology_ask from inside the lane"
+      - "the fixture fails on the tree before this change"
+    verifiable_closure: "tillandsias-plan script run scripts/lua/test-claude-lane-local-experts.lua"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus-claude-lane-local-experts.yaml lands with the change on work/2886-j7yf"
+    events:
+    - {type: filed, ts: "2026-12-16T05:10:33Z", host: tlatoanis-macbook-air, summary: "operator row 1 via macuahuitl 2026-12-16"}
+    - {type: claim, ts: "2026-12-16T05:10:33Z", host: tlatoanis-macbook-air, summary: "claimed at filing"}

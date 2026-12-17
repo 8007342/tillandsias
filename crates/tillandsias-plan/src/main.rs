@@ -31,6 +31,10 @@ use tillandsias_plan::{
 mod source_revision;
 // ORDER 2804-rvnj: the --emit-* writers of cycle-metrics.sh, as `metrics-emit`.
 mod metrics_emit;
+// ORDER 2872-79zg: check-bash-dialect.lua, ported in slices.
+mod bash_dialect;
+mod mo_full_attestations;
+mod shell_ratchet;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
 // the runtime hash are one implementation.
 #[path = "validator_surface.rs"]
@@ -99,6 +103,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "expert-serve",
     "experts-expand",
     "experts-retrieve",
+    "experts-retrieve-exact",
     "expire-claims",
     "plan-events",
     "fragment-event-packets",
@@ -119,6 +124,9 @@ const DISPATCH_ARMS: &[&str] = &[
     "methodology-ask",
     "metrics-log-path",
     "metrics-emit",
+    "check-bash-dialect",
+    "check-mo-full-attestations",
+    "check-shell-ratchet",
     "wip-check-added",
     "methodology-index",
     "msg",
@@ -440,12 +448,17 @@ const USAGE: &str = concat!(
     "                                     ORDER 2685-jvp6. Expand an experts-retrieve id\n",
     "                                     (x1:<commit>:<a>-<b>:<path>) to its chunk text; a\n",
     "                                     typed stale: refusal when the index has moved on.\n",
-    "           experts-retrieve [--root D] [--index-dir D] <question...>\n",
+    "           experts-retrieve [--root D] [--index-dir D] [--mode exact|survey]\n",
+    "                            [--max-results N] [--expand section|chunk] <question...>\n",
     "                                     ORDER 2677-iicq. Retrieve-only Local Experts for a\n",
     "                                     cloud agent: top-k {path, lines, key, kind, tier, score,\n",
     "                                     above_floor, excerpt} above-floor first + freshness,\n",
     "                                     excerpts <= 6000 chars, typed unsupported: (scores\n",
-    "                                     kept) under the floor, zero chat calls.\n",
+    "                                     kept) under the floor, zero chat calls. ORDER\n",
+    "                                     2886-v3eh: --mode exact answers ONE section in full\n",
+    "                                     (--expand chunk: the chunk alone), or ambiguous: with\n",
+    "                                     <= 3 names, never a list; --max-results caps survey.\n",
+    "                                     Capability token: experts-retrieve-exact.\n",
     "           expert-serve [--port N] [--root D]\n",
     "                                     ORDER 920-pxg6. OpenAI-compatible loopback front-end\n",
     "                                     over the SAME grounded pipeline: 127.0.0.1:11436 by\n",
@@ -532,6 +545,15 @@ const USAGE: &str = concat!(
     "                                     status reads the receipt (pending | acked:<mailbox>@<ts> +\n",
     "                                     via:<rung> | undelivered:<reason>). There is no ack verb: the\n",
     "                                     ack is the infrastructure's. `msg` alone prints the grammar.\n",
+    "           check-bash-dialect\n",
+    "                                     ORDER 2872-79zg: the bash-3.2 / BSD-tool dialect check (was\n",
+    "                                     scripts/lua/check-bash-dialect.lua, now a shim): same verdicts, exit 0/1/3.\n",
+    "           check-mo-full-attestations [--host <label>]\n",
+    "                                     ORDER 2872-ntxp: the MO-FULL ledger check (was scripts/lua/\n",
+    "                                     check-mo-full-attestations.lua, now a shim); same verdict lines, exit 0/1.\n",
+    "           check-shell-ratchet [--dump-floors]\n",
+    "                                     ORDER 2872-847h: the shell ratchet (was scripts/lua/check-shell-ratchet.lua,\n",
+    "                                     now a shim): same verdict lines and exit codes 0/1/3.\n",
     "           metrics-emit [--root <dir>] <timing|context|timing-batch|tokens|flow> [key=value ...]\n",
     "                                     ORDER 2804-rvnj: append one metrics record (the cycle-metrics.sh\n",
     "                                     --emit-* writers, same bytes); always exits 0.\n",
@@ -793,6 +815,17 @@ fn usage() -> ! {
 /// dump where it asked for an answer, and the capability probe in
 /// images/default/lib-expert-capability.sh loses its negative control.
 fn unknown_subcommand(name: &str) -> ! {
+    // ORDER 2870-5zz8: `--help`, `-h` and `help` are asking, not mistyping. A
+    // local-model agent in a forge ran `tillandsias-plan --help`, got "unknown
+    // subcommand '--help'" with rc 2 and spent turns working out the tool.
+    // Answer on stdout with rc 0; every other unknown name keeps the named
+    // failure below.
+    if matches!(name, "--help" | "-h" | "help") {
+        println!("{USAGE}");
+        println!("this binary can do: {}", capability_tokens().join(", "));
+        println!("run a Lua script: tillandsias-plan script run <scripts/lua/x.lua> [-- args]");
+        std::process::exit(0);
+    }
     eprintln!(
         "error: unknown subcommand '{name}' — this tillandsias-plan was built from sources \
          that do not provide it."
@@ -1278,7 +1311,10 @@ const CALLER_HEAD_ENV: &str = "TILLANDSIAS_CALLER_HEAD";
 /// exists.
 fn stamp_frame(envelope: answer::Envelope, root: &Path) -> answer::Envelope {
     let commit = envelope.freshness().source_commit().to_string();
-    let envelope = envelope.with_default_citation_commit(&commit);
+    // 2870-3339: every emitted answer states its age against this HEAD.
+    let envelope = envelope
+        .with_default_citation_commit(&commit)
+        .with_age_against(root);
     let Ok(caller_head) = std::env::var(CALLER_HEAD_ENV) else {
         return envelope;
     };
@@ -6583,6 +6619,21 @@ fn main() {
     if args[0] == "metrics-emit" {
         metrics_emit::run(&args[1..]);
     }
+    // ORDER 2872-79zg: the dialect check, ported from Lua. Early: it reads
+    // the tree, never the ledger.
+    if args[0] == "check-bash-dialect" {
+        bash_dialect::run(&args[1..]);
+    }
+    // ORDER 2872-ntxp: the MO-FULL ledger check, ported from Lua. Early: it
+    // reads plan/mo-full-attestations.d and git, never the ledger index.
+    if args[0] == "check-mo-full-attestations" {
+        mo_full_attestations::run(&args[1..]);
+    }
+    // ORDER 2872-847h: the shell ratchet, ported from Lua. Early: it reads the
+    // tree and the floor files' git history, never the ledger.
+    if args[0] == "check-shell-ratchet" {
+        shell_ratchet::run(&args[1..]);
+    }
     if args[0] == "metrics-log-path" {
         let base = args.get(1).map(String::as_str).unwrap_or("");
         if base.is_empty() {
@@ -6838,10 +6889,17 @@ fn main() {
         cmd_ask(&args, &index);
         return;
     }
-    if args[0] == "experts-retrieve" {
+    // `experts-retrieve-exact` is the capability token for targeted queries
+    // (2886-v3eh) and dispatches as `experts-retrieve --mode exact`, so the
+    // declared token is a real subcommand (capabilities.txt contract, 569).
+    if args[0] == "experts-retrieve" || args[0] == "experts-retrieve-exact" {
         let mut root = root_for(&index);
         let mut index_dir: Option<String> = None;
         let mut words: Vec<String> = Vec::new();
+        let (mut mode, mut max_results, mut expand) = (None, None, None);
+        if args[0] == "experts-retrieve-exact" {
+            mode = Some("exact".to_string());
+        }
         let mut i = 1;
         while i < args.len() {
             match args[i].as_str() {
@@ -6855,16 +6913,39 @@ fn main() {
                     i += 1;
                     index_dir = args.get(i).cloned();
                 }
+                // ORDER 2886-v3eh: targeted queries.
+                "--mode" => {
+                    i += 1;
+                    mode = args.get(i).cloned();
+                }
+                "--max-results" => {
+                    i += 1;
+                    max_results = args.get(i).cloned();
+                }
+                "--expand" => {
+                    i += 1;
+                    expand = args.get(i).cloned();
+                }
                 "--" => {}
                 w => words.push(w.to_string()),
             }
             i += 1;
         }
+        const RETRIEVE_USAGE: &str = "usage: tillandsias-plan experts-retrieve [--root <dir>] [--index-dir <dir>] [--mode exact|survey] [--max-results N] [--expand section|chunk] <question...>";
+        let opts = match tillandsias_plan::pipeline::RetrieveOptions::parse(
+            mode.as_deref(),
+            max_results.as_deref(),
+            expand.as_deref(),
+        ) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("{e}\n{RETRIEVE_USAGE}");
+                std::process::exit(2);
+            }
+        };
         let query = words.join(" ");
         if query.trim().is_empty() {
-            eprintln!(
-                "usage: tillandsias-plan experts-retrieve [--root <dir>] [--index-dir <dir>] <question...>"
-            );
+            eprintln!("{RETRIEVE_USAGE}");
             std::process::exit(2);
         }
         let resolved = index_dir.or_else(tillandsias_plan::spec_index::resolve_dir);
@@ -6883,7 +6964,7 @@ fn main() {
                     "{}",
                     serde_json::json!({
                         "confidence": "unsupported",
-                        "answer": "unsupported: no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) — scripts/spec-index-ensure.sh builds one",
+                        "answer": format!("unsupported: no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) — {}", tillandsias_plan::spec_index::no_index_remedy()),
                         "query": query,
                         "results": [],
                     })
@@ -6904,7 +6985,7 @@ fn main() {
         let cfg = tillandsias_plan::pipeline::GroundedConfig::from_env(root);
         println!(
             "{}",
-            tillandsias_plan::pipeline::run_retrieve(&entry, &cfg, &query)
+            tillandsias_plan::pipeline::run_retrieve_with(&entry, &cfg, &query, &opts)
         );
         return;
     }

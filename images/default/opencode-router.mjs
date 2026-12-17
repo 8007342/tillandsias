@@ -168,8 +168,11 @@ function loadProfile() {
     new URL("./local-models-roles.json", import.meta.url), "/usr/local/lib/tillandsias/local-models-roles.json"].filter(Boolean);
   for (const file of candidates) {
     try {
-      const p = JSON.parse(readFileSync(file, "utf8")).profiles?.[name];
+      const map = JSON.parse(readFileSync(file, "utf8"));
+      const p = map.profiles?.[name];
       if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [],
+        // order 2882-23cm: a profile with a slim first_turn_prompt carries its own first_turn_tokens.
+        first_turn_tokens: Number(p.first_turn_tokens) || Number(map.first_turn_tokens) || 0, first_turn_exempt: p.first_turn_exempt || "",
         context_budget: Number(p.context_budget) || 0, chat_ctx_size: Number(p.chat_ctx_size) || 0,
         param_sets: p.param_sets || {}, llamacpp_args: p.llamacpp_args || {}, fat: p.fat || [] };
     } catch {}
@@ -578,6 +581,24 @@ function explain(res, payload, message, extra = {}) {
     choices: [{ index: 0, message: { role: "assistant", content: message }, finish_reason: "stop" }],
     usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } }));
 }
+// 2865-85zs (operator 2026-12-14): a TRANSIENT failure (busy after the
+// back-off above, Lemonade unreachable/reset/timed out, the host relay busy)
+// answers a real 503 (429 when the host rate-limited) with Retry-After and an
+// OpenAI-shaped error, so OpenCode's own retry (exponential, honours
+// Retry-After) runs and a long task survives. explain()'s 200 assistant turn
+// read as a finished turn and the session stopped. PERMANENT refusals (no
+// capable model, over budget, host 403) keep explain(). The Experts lane is
+// unchanged: it keeps refuseExpert()/explain()'s typed 502.
+const RETRY_AFTER_S = 30;
+function transient(res, payload, status, message, retryAfterS = RETRY_AFTER_S, extra = {}) {
+  if (onExpertLane()) return explain(res, payload, message, extra);
+  if (res.headersSent) return res.destroy();
+  const after = Math.max(1, Math.round(Number(retryAfterS) || RETRY_AFTER_S));
+  res.writeHead(status, { ...jsonHeaders, "cache-control": "no-store", "retry-after": String(after),
+    "x-local-route-model": "none", ...extra });
+  res.end(JSON.stringify({ error: { message, type: status === 429 ? "rate_limit_error" : "server_error",
+    code: status === 429 ? "rate_limited" : "local_model_unavailable", retry_after: after } }));
+}
 const unreachable = cause => `Router LemonadeLocal cannot route: Lemonade is unreachable at ${upstream} (${cause}). ` +
   "Start Lemonade Server on the host and make sure the Tillandsias relay is on (TILLANDSIAS_LEMONADE_RELAY=1, then restart the tray), then ask again. " +
   "Build and Plan still work on their own models.";
@@ -586,10 +607,12 @@ class Unreachable extends Error {}
 // rate-limited host-side (the tray's load limiter, memo's work). A busy reply (503 or
 // 429, or an error typed busy) is waited out: 2, 4, 8, 16 s, each wait the
 // reply's retry_after when it gives one, capped at 16 s. After the last wait
-// the turn gets a plain "resource busy, try again" answer. The router NEVER
+// the turn gets a real 503/429 with Retry-After (2865-85zs). The router NEVER
 // forces a load (it has no /load path at all, and the relay denies one) and
 // NEVER turns a busy local turn into a cloud one.
-class Busy extends Error {}
+class Busy extends Error {
+  constructor(message, status = 503) { super(message); this.status = status; }
+}
 const BACKOFF_S = [2, 4, 8, 16];
 const BACKOFF_CAP_S = 16;
 const backoffUnit = () => Number(process.env.OPENCODE_ROUTER_BACKOFF_UNIT_MS || 1000);
@@ -618,7 +641,7 @@ async function upstreamFetch(url, init, signal, perTryMs = 0) {
     try { body = JSON.parse(text); } catch {}
     const after = busyRetryAfter(r, body);
     if (after === null) return new Response(text, { status: r.status, headers: r.headers });
-    if (attempt >= backoffTries()) throw new Busy(`HTTP ${r.status} after ${attempt + 1} tries`);
+    if (attempt >= backoffTries()) throw new Busy(`HTTP ${r.status} after ${attempt + 1} tries`, r.status === 429 ? 429 : 503);
     const wait = Math.min(after >= 0 ? after : BACKOFF_S[attempt], BACKOFF_CAP_S);
     await sleep(wait * backoffUnit(), signal);
   }
@@ -777,11 +800,44 @@ async function inventory(signal) {
   for (const m of chat) {
     const now = h?.loaded.find(l => l.id === m.id)?.ctx;
     if (now > 0) m.context_length = now;
-    else if (PROFILE.chat_ctx_size && hosted.has(m.id)) m.context_length = PROFILE.chat_ctx_size;
+    // 2875-3w9v: a model's own param_set ctx_size, else the profile's.
+    else if (hosted.has(m.id) && (seqShape(m.id).ctx || PROFILE.chat_ctx_size)) m.context_length = seqShape(m.id).ctx || PROFILE.chat_ctx_size;
   }
   return chat;
 }
 const outputLimit = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
+// 2875-3w9v: what ONE sequence of a model can hold, which is what OpenCode's
+// limit.context must say so it compacts BEFORE lemond refuses. A model's
+// ctx_size is the server's whole KV pool. Without --kv-unified llama-server
+// splits it evenly: each of -np N slots gets ctx/N. With --kv-unified the N
+// slots share one pool, so a sequence can grow past ctx/N only while its
+// siblings are small. The advertised share is its own slot plus
+// SEQ_SPARE_SLOTS siblings' slots, less SEQ_HEADROOM_PERCENT for the siblings'
+// growth (the same 10% experts_rungs::HEADROOM_PERCENT keeps on a GPU pool),
+// never above ctx: linux-cuda's Qwen4-35B-A3B (131072, np 4, unified) says
+// 58982, comfortably above OpenCode's ~42.3k first turn, while 131072/4 =
+// 32768 would refuse that turn outright; its Qwen3-4B (32768) says 14745. One
+// slot is the whole pool, as before. A model with no ctx keeps today's limit.
+const SEQ_SPARE_SLOTS = 1, SEQ_HEADROOM_PERCENT = 10;
+function seqLimit(ctx, np, unified) {
+  ctx = Math.floor(Number(ctx) || 0);
+  if (ctx <= 0) return 0;
+  const n = Math.max(1, Math.floor(Number(np) || 1));
+  if (n === 1) return ctx;
+  if (!unified) return Math.floor(ctx / n);
+  return Math.min(ctx, Math.floor(ctx / n * (1 + SEQ_SPARE_SLOTS) * (100 - SEQ_HEADROOM_PERCENT) / 100));
+}
+// A model's server shape from the role map: its default (not _treatment)
+// param_set, else the --parallel / -np and --kv-unified of its llamacpp_args.
+function seqShape(id) {
+  for (const f of Object.values(PROFILE.param_sets || {})) {
+    if (f && f.model === id && f._treatment !== true)
+      return { ctx: Number(f.ctx_size) || 0, np: Number(f.np) || 1, unified: f.kv_unified === 1 };
+  }
+  const a = String(PROFILE.llamacpp_args?.[id] ?? "");
+  const np = Number(a.match(/(?:^|\s)(?:--parallel|-np)[\s=]+(\d+)(?:\s|$)/)?.[1]) || 1;
+  return { ctx: 0, np, unified: /(?:^|\s)(?:--kv-unified|-kvu)(?:\s|$)/.test(a) };
+}
 async function limits(signal) {
   let models = [];
   try { models = await inventory(signal); } catch (e) { if (signal.aborted) throw e; }
@@ -790,15 +846,23 @@ async function limits(signal) {
   const per = {};
   for (const m of models) {
     const ctx = Number(m.context_length) || 0;
-    if (ctx > 0) per[m.id] = { context: ctx, output: outputLimit(ctx),
-      source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && PROFILE.chat_ctx_size ? "profile" : "models" };
+    if (!(ctx > 0)) continue;
+    const shape = seqShape(m.id);
+    const seq = seqLimit(ctx, shape.np, shape.unified);
+    per[m.id] = { context: seq, output: outputLimit(seq), ctx_size: ctx, np: shape.np, kv_unified: shape.unified,
+      source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && (shape.ctx || PROFILE.chat_ctx_size) ? "profile" : "models" };
   }
   const roleCtx = Object.entries(per).filter(([id]) => hosted.has(id)).map(([, v]) => v);
   const pool = roleCtx.length ? roleCtx : Object.values(per);
   let context = Math.max(0, ...pool.map(v => v.context));
   let source = pool.find(v => v.context === context)?.source ?? "none";
   if (!context && PROFILE.chat_ctx_size) { context = PROFILE.chat_ctx_size; source = "profile"; }
-  return { profile: PROFILE.name, context, output: context ? outputLimit(context) : 0, source, models: per };
+  // 2875-3w9v: below first_turn_tokens a model is not an agent model (agent: false).
+  const floor = PROFILE.first_turn_tokens || 0;
+  const anyFits = Object.values(per).some(v => v.context >= floor);
+  for (const v of Object.values(per)) v.agent = !floor || !anyFits || v.context >= floor;
+  return { profile: PROFILE.name, context, output: context ? outputLimit(context) : 0, source, models: per,
+    first_turn_tokens: floor, first_turn_exempt: PROFILE.first_turn_exempt || "" };
 }
 function contentText(content) {
   if (typeof content === "string") return content;
@@ -930,6 +994,28 @@ async function countTurn(payload, chars, models, signal) {
 }
 // The widest model that meets the turn's image/tool needs, for a turn the count
 // cannot place: the server judges it.
+// 2875-3w9v (coordinator ruling (c)+(a)): a model whose per-sequence limit is
+// below the role map's first_turn_tokens (OpenCode's measured ~42.3k first turn
+// plus 10%) is never an OpenCode agent model: it would overflow on turn one.
+// Agent turns choose among the models at or above it; the small model keeps
+// only the router's own short classification call (classify(), which asks
+// upstream directly). When NO model reaches it (a profile with
+// first_turn_exempt), the list is left as it was: nothing better exists.
+function agentLimit(m) {
+  const shape = seqShape(m.id);
+  return seqLimit(Number(m.context_length) || 0, shape.np, shape.unified);
+}
+function agentModels(models) {
+  const floor = PROFILE.first_turn_tokens || 0;
+  if (!floor) return models;
+  const ok = models.filter(m => !(Number(m.context_length) > 0) || agentLimit(m) >= floor);
+  if (!ok.length) return models;
+  ok.catalog = models.catalog ?? models;
+  ok.excluded = models.excluded;
+  ok.rerouted = models.filter(m => !ok.includes(m)).map(m => m.id);
+  ok.all = models; // the classify judge is chosen from these, not only agent models
+  return ok;
+}
 function widestCapable(models, images, tools) {
   return models.filter(m => (!images || m.labels.includes("vision")) && (!tools || m.labels.includes("tool-calling")))
     .sort((a, b) => (Number(b.context_length) || 0) - (Number(a.context_length) || 0) || a.id.localeCompare(b.id))[0] ?? null;
@@ -1002,7 +1088,7 @@ async function route(req, res, payload, controller) {
     if (e instanceof Busy) {
       span.outcome = "busy";
       if (onExpertLane()) return refuseExpert(res, e.message);
-      return explain(res, payload, busyText(e.message));
+      return transient(res, payload, e.status === 429 ? 429 : 503, busyText(e.message));
     }
     span.outcome = controller.signal.aborted ? "cancelled" : "upstream_err";
     throw e;
@@ -1027,7 +1113,7 @@ async function selectTurn(res, payload, controller, span) {
   try {
     models = await inventory(controller.signal);
   } catch (e) {
-    if (e instanceof Unreachable) return void explain(res, payload, unreachable(e.message));
+    if (e instanceof Unreachable) return void transient(res, payload, 503, unreachable(e.message));
     throw e;
   }
   if (!models.length) return void explain(res, payload, models.excluded?.length
@@ -1042,6 +1128,13 @@ async function selectTurn(res, payload, controller, span) {
   // model the host lists is served as named (still behind the residency bound).
   const named = onExpertLane() ? models.find(m => m.id === payload.model) ?? null : null;
   const task = pinned ?? (named ? "THINK" : await classify(models, contentText(text?.content), controller.signal));
+  // 2875-3w9v: classify() above may ask the small model; the turn itself goes
+  // only to a model whose per-sequence limit holds OpenCode's first turn.
+  if (!named) models = agentModels(models);
+  // A pinned role whose every model was rerouted (linux-cuda FAST/DELEGATE on
+  // the 4B) goes to the main model: the CODE role's first fitting model.
+  let pinnedFor = pinned;
+  if (pinned && models.rerouted?.length && !roleModels(pinned).some(id => models.some(m => m.id === id))) pinnedFor = "CODE";
   span.pinned = pinned !== null;
   span.role = pinned ?? (images ? "VISION" : task === "FAST" ? "FAST" : task === "CODE" ? "CODE" : "THINK");
   const count = await countTurn(payload, chars, models, controller.signal);
@@ -1049,7 +1142,7 @@ async function selectTurn(res, payload, controller, span) {
   let need = count.tokens + OUTPUT_RESERVE;
   span.candidates = models.filter(m => (!images || m.labels.includes("vision")) && fitsFor(tools, need)(m)).length;
   span.rejectedFit = models.length - span.candidates;
-  let selected = named ?? pick(models, task, images, tools, need, pinned);
+  let selected = named ?? pick(models, task, images, tools, need, pinnedFor);
   if (!selected) {
     const widest = widestCapable(models, images, tools);
     if (!widest) {
@@ -1103,7 +1196,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     }) ?? await send();
   } catch (e) {
     if (controller.signal.aborted || e instanceof Busy) throw e;
-    return explain(res, payload, unreachable(e.cause?.code || e.message));
+    return transient(res, payload, 503, unreachable(e.cause?.code || e.message));
   }
   if (!response.ok) {
     const errText = await response.text();
@@ -1118,7 +1211,12 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     const relayed = relayExplanation(response.status, errText, selected.id);
     if (relayed) {
       span.outcome = response.status === 503 ? "busy" : "upstream_err";
-      return explain(res, payload, relayed, { "x-router-refusal": response.status === 503 ? "host-busy" : "host-refused", ...metered.headers });
+      if (response.status === 503) {
+        let after = RETRY_AFTER_S;
+        try { after = Number(JSON.parse(errText)?.retry_after_seconds) || after; } catch {}
+        return transient(res, payload, 503, relayed, after, { "x-router-refusal": "host-busy", ...metered.headers });
+      }
+      return explain(res, payload, relayed, { "x-router-refusal": "host-refused", ...metered.headers });
     }
     response = new Response(errText, { status: response.status, headers: response.headers });
   }
@@ -1127,7 +1225,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     "content-type": response.headers.get("content-type") || "application/json",
     "x-local-route-model": selected.id,
     "x-local-route-class": task,
-    "x-local-route-judge": judgeFor(models)?.id ?? "none",
+    "x-local-route-judge": judgeFor(models.all ?? models)?.id ?? "none",
     "x-local-route-profile": PROFILE.name,
     ...metered.headers,
     ...countHeaders,
@@ -1231,6 +1329,8 @@ async function routeOnly(res, payload, controller) {
   const task = messages.length ? await classify(models, contentText(text?.content), controller.signal) : "COMPLEX";
   const chars = JSON.stringify(messages).length + JSON.stringify(payload?.tools ?? []).length;
   const routeTools = Array.isArray(payload?.tools) && payload.tools.length > 0;
+  // 2875-3w9v: the suggestion is an agent model, so never one below the first turn.
+  models = agentModels(models);
   const count = await countTurn({ messages, tools: payload?.tools }, chars, models, controller.signal);
   let selected = pick(models, task, hasImages(messages), routeTools, count.tokens + OUTPUT_RESERVE);
   // 2765-6kud: an uncertain count goes to the widest capable model; the server judges.

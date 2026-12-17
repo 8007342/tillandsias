@@ -14,6 +14,17 @@ in_forge_delegation:
     Delegates therefore run ONLY inside tillandsias forges, where each
     project has its own git-mirror and the stack supports concurrent lanes.
 
+  local_experts_first: >
+    Operator direction 2026-12-16 (order 2886-b77f). The Local Experts are THE
+    fastest way to build context in a forge, for every lane and every project:
+    an agent asks them (experts_retrieve, spec_answer, methodology_ask) before
+    it greps or reads whole files, and so does every sub-agent. A parent does
+    not pass its full context down; it tells the sub-agent "ask the Local
+    Experts for <X>". The text agents see lives in
+    images/default/config-overlay/mcp/forge-agent-guidance.md (every harness),
+    the opencode agent prompts and the forge quick intro. Measured by
+    scripts/lua/expert-queries-per-turn.lua over a lane's logs.
+
   validation_by_destruction: >
     The best validation of the ephemeral contract is blowing the stack up
     and running it again from scratch. Every delegation cycle is therefore

@@ -39,7 +39,7 @@ for _, k in ipairs(OVERRIDES) do ENV[k] = "" end
 local CASES = {
     { "lua", "scripts/lua/check-added-test-is-referenced.lua",      "unavailable — added-test" },
     { "lua", "scripts/lua/check-arrival-routing.lua",               "no-diff-base" },
-    { "sh",  "scripts/check-issue-citation-convention.sh",          "unavailable — added-citation" },
+    { "lua", "scripts/lua/check-issue-citation-convention.lua",     "unavailable — added-citation" },
     { "lua", "scripts/lua/check-sigpipe-verdict-pipelines-added.lua", "base-unavailable" },
     { "sh",  "scripts/preflight-fixtures-default-target.sh",        "base-ref-unavailable" },
     { "lua", "scripts/lua/check-added-fragments-parse.lua",         "unavailable — added-fragment" },

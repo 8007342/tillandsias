@@ -79,6 +79,11 @@ pub(crate) struct PreloadSet {
     pub max_resident: usize,
     pub chat: Vec<String>,
     pub chat_ctx_size: u64,
+    /// 2875-3w9v: a chat model's own ctx_size from its default (not
+    /// `_treatment`) param_set, which overrides `chat_ctx_size` for that model
+    /// (linux-cuda: Qwen4-35B-A3B at 131072, Qwen3-4B at 32768). Without it a
+    /// reload after an eviction re-sized the 4B to the profile default.
+    pub chat_ctx: std::collections::BTreeMap<String, u64>,
     /// The profile's pinned models (`pin`, else its EMBED models): loaded
     /// with `"pinned": true` when the host Lemonade supports it and
     /// `max_resident >= 2` (order 2689-b2tf).
@@ -126,13 +131,54 @@ pub(crate) fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, Strin
         }
     }
     let pin = warmth_policy(json, profile)?.pin;
+    let chat_ctx = model_ctx_sizes(p, &chat);
     Ok(PreloadSet {
         models,
         max_resident: usize::try_from(max_resident).map_err(|e| e.to_string())?,
         chat,
         chat_ctx_size,
+        chat_ctx,
         pin,
     })
+}
+
+/// 2875-3w9v: each chat model's ctx_size from its default param_set (an entry
+/// without `"_treatment": true`). A model with none, or a non-positive one,
+/// is absent and loads at the profile's `chat_ctx_size`.
+fn model_ctx_sizes(
+    p: &serde_json::Value,
+    chat: &[String],
+) -> std::collections::BTreeMap<String, u64> {
+    let mut out = std::collections::BTreeMap::new();
+    for f in p
+        .get("param_sets")
+        .and_then(|s| s.as_object())
+        .into_iter()
+        .flat_map(|s| s.values())
+    {
+        if f.get("_treatment").and_then(|t| t.as_bool()) == Some(true) {
+            continue;
+        }
+        let (Some(m), Some(ctx)) = (
+            f.get("model").and_then(|m| m.as_str()),
+            f.get("ctx_size")
+                .and_then(|c| c.as_u64())
+                .filter(|c| *c > 0),
+        ) else {
+            continue;
+        };
+        if chat.iter().any(|c| c == m) {
+            out.insert(m.to_string(), ctx);
+        }
+    }
+    out
+}
+
+impl PreloadSet {
+    /// The ctx_size a chat model is loaded with: its own, else the profile's.
+    pub(crate) fn ctx_for(&self, id: &str) -> u64 {
+        self.chat_ctx.get(id).copied().unwrap_or(self.chat_ctx_size)
+    }
 }
 
 /// The design's defaults for a profile with no `pin`/`evict_order`
@@ -363,7 +409,7 @@ pub(crate) fn load_body_with(id: &str, set: &PreloadSet, pinned: Option<bool>) -
     let mut v = if EMBED_MODELS.contains(&id) {
         serde_json::json!({ "model_name": id, "llamacpp_args": EMBED_LLAMACPP_ARGS })
     } else if set.chat.iter().any(|c| c == id) {
-        serde_json::json!({ "model_name": id, "ctx_size": set.chat_ctx_size })
+        serde_json::json!({ "model_name": id, "ctx_size": set.ctx_for(id) })
     } else {
         serde_json::json!({ "model_name": id })
     };

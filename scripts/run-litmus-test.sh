@@ -23,6 +23,7 @@
 #   ./scripts/run-litmus-test.sh                     # Run all specs' tests
 #   ./scripts/run-litmus-test.sh --list              # List all test suites
 #   ./scripts/run-litmus-test.sh --timeout 60        # Custom timeout in seconds
+#   ./scripts/run-litmus-test.sh --plan-bin PATH     # Run this run's steps on PATH (2868-26c2)
 #   ./scripts/run-litmus-test.sh --ignore SPEC1,SPEC2 # Skip in-progress specs
 #   ./scripts/run-litmus-test.sh --diff-scope origin/linux-next
 #                                                    # Skip tests whose declared
@@ -368,8 +369,25 @@ export PATH="$(cd "$LITMUS_RUNTIME_DIR/bin" && pwd):$PATH"
 # step that sets its own PATH, or asks a container, is untouched. Removed first: the
 # probe's last candidate is PATH, and it must not resolve last run's link to itself.
 rm -f "$LITMUS_RUNTIME_DIR/bin/tillandsias-plan" "$LITMUS_RUNTIME_DIR/bin/tillandsias-plan.exe"
+# ORDER 2868-26c2: `--plan-bin <path>` names the binary for THIS run (the land
+# queue's refreshed, label-checked one, via check-bound-prebuild-litmus.lua). It
+# wins over the probe and is exported to this runner's own steps only, so a
+# fixture resolving resolve_plan_binary / plan_binary() sees it and never a stale
+# target/release binary; it dies with this process and never reaches the caller.
+LITMUS_PLAN_ARG=""
+_lpa_prev=""
+for _lpa in "$@"; do
+    [[ "$_lpa_prev" == "--plan-bin" ]] && LITMUS_PLAN_ARG="$_lpa"
+    _lpa_prev="$_lpa"
+done
+unset _lpa _lpa_prev
 LITMUS_PLAN_BIN=""
-if [[ -f "$PROJECT_ROOT/scripts/plan-binary-probe.sh" ]]; then
+if [[ -n "$LITMUS_PLAN_ARG" ]]; then
+    [[ -f "$LITMUS_PLAN_ARG" ]] || { echo "could-not-run:litmus-runner:plan-bin-missing:$LITMUS_PLAN_ARG" >&2; exit 3; }
+    case "$LITMUS_PLAN_ARG" in /*|[A-Za-z]:*) ;; *) LITMUS_PLAN_ARG="$PWD/$LITMUS_PLAN_ARG" ;; esac
+    LITMUS_PLAN_BIN="$LITMUS_PLAN_ARG"
+    export TILLANDSIAS_PLAN_BIN="$LITMUS_PLAN_ARG"
+elif [[ -f "$PROJECT_ROOT/scripts/plan-binary-probe.sh" ]]; then
     # shellcheck source=scripts/plan-binary-probe.sh
     . "$PROJECT_ROOT/scripts/plan-binary-probe.sh" 2>/dev/null || true
     if command -v resolve_plan_binary &>/dev/null; then
@@ -3140,6 +3158,10 @@ parse_args() {
             --compact)
                 COMPACT=1
                 shift
+                ;;
+            --plan-bin)
+                # ORDER 2868-26c2: consumed at the top of the script (LITMUS_PLAN_ARG).
+                shift 2
                 ;;
             --test|--test=*)
                 if [[ "$1" == *=* ]]; then
