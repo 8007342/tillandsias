@@ -1,5 +1,5 @@
 -- @env
--- @trace order:2722-eyvg, order:2656-qc8s, order:2875-3w9v, spec:inference-policy-router
+-- @trace order:2722-eyvg, order:2656-qc8s, order:2875-3w9v, order:2917-tgbj, spec:inference-policy-router
 --
 -- check-lane-param-sets.lua — do the inference lane and the role map agree on
 -- what each resident model runs with? (lane A, exit criterion A3, of openspec
@@ -54,6 +54,15 @@ local FLAGS = {
     ["-kvu"] = { "kv_unified", false }, ["--kv-unified"] = { "kv_unified", false },
     ["--n-cpu-moe"] = { "n_cpu_moe", true }, ["-ncmoe"] = { "n_cpu_moe", true },
     ["--spec-type"] = { "spec_type", true },
+    -- 2917-tgbj: each verified present at llama.cpp b12973 (the build lemond
+    -- 2026.50.5 bundles), common/arg.cpp line; a flag not in this table is
+    -- refused, so an absent flag can never reach the lane.
+    ["--kv-unified-per-slot"] = { "kv_unified_per_slot", true },          -- arg.cpp:1641
+    ["-ctxcp"] = { "ctx_checkpoints", true }, ["--ctx-checkpoints"] = { "ctx_checkpoints", true }, -- arg.cpp:1689
+    ["-cram"] = { "cache_ram", true }, ["--cache-ram"] = { "cache_ram", true }, -- arg.cpp:1707
+    ["--chat-template-kwargs"] = { "chat_template_kwargs", true },        -- arg.cpp:3603
+    ["--reasoning-budget"] = { "reasoning_budget", true },                -- arg.cpp:3803
+    ["--reasoning-budget-message"] = { "reasoning_budget_message", true }, -- arg.cpp:3811
 }
 
 local function read(path)
@@ -97,7 +106,8 @@ end
 
 -- The resident lines of the lane's default list.
 local function lane_lines(lane_text)
-    local body = lane_text:match("TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='([^']*)'")
+    -- 2917-tgbj: a quoted heredoc (the args carry ' and " for lemond's parser).
+    local body = lane_text:match("TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=%$%(cat <<'RESIDENT'\n(.-)\nRESIDENT\n")
     if not body then return nil end
     local out = {}
     for line in body:gmatch("[^\n]+") do
@@ -111,8 +121,17 @@ end
 local function lane_fields(l)
     if not l.model then return nil, "line is not model|ctx_size|args: " .. l.raw end
     local f = { model = l.model, backend = BACKEND, ctx_size = tonumber(l.ctx) or l.ctx }
-    local toks = {}
-    for t in l.args:gmatch("%S+") do toks[#toks + 1] = t end
+    -- Tokenised as lemond's parse_custom_args does (include/lemon/utils/
+    -- custom_args.h:12): space-separated, ' or " groups, quotes dropped.
+    local toks, cur, q, any = {}, "", nil, false
+    for ch in l.args:gmatch(".") do
+        if not q and (ch == "'" or ch == '"') then q = ch; any = true
+        elseif q and ch == q then q = nil
+        elseif not q and ch == " " then if any or cur ~= "" then toks[#toks + 1] = cur end; cur = ""; any = false
+        else cur = cur .. ch; any = true end
+    end
+    if q then return nil, "unbalanced quote on " .. l.model end
+    if any or cur ~= "" then toks[#toks + 1] = cur end
     local i = 1
     while i <= #toks do
         local spec = FLAGS[toks[i]]
@@ -161,7 +180,7 @@ local function check(lane_text, roles)
         end
     end
     local lines = lane_lines(lane_text)
-    if not lines then bad(LANE .. " has no TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='...'"); return problems, 0 end
+    if not lines then bad(LANE .. " has no TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=$(cat <<'RESIDENT' ... RESIDENT)"); return problems, 0 end
     local resident = {}
     local chat = chat_models(profile)
     local ctx_of = {}
@@ -237,7 +256,7 @@ if nvec < 2 then verdict.could_not_run(NAME, VECTORS .. " holds fewer than two v
 -- Negative controls: each mutation of the real pair must be caught.
 -- A lane mutation edits only the resident list, never the comments above it.
 local function in_body(l, pat, rep)
-    local pre, body, post = l:match("^(.-TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=')([^']*)('.*)$")
+    local pre, body, post = l:match("^(.-TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=%$%(cat <<'RESIDENT'\n)(.-)(\nRESIDENT\n.*)$")
     if not body then return l end
     return pre .. (body:gsub(pat, rep, 1)) .. post
 end
@@ -258,7 +277,13 @@ local controls = {
     { "lane --parallel 4 -> 1 on the 4B", function(l, r)
         return in_body(l, "(Qwen3%-4B%-Instruct%-2507%-GGUF|[^\n]-)%-%-parallel 4", "%1--parallel 1"), r end },
     { "lane --n-cpu-moe 36 -> 99", function(l, r) return in_body(l, "%-%-n%-cpu%-moe 36", "--n-cpu-moe 99"), r end },
-    { "lane gains an unknown arg", function(l, r) return in_body(l, "%-%-kv%-unified$", "--kv-unified --mlock"), r end },
+    { "lane gains an unknown arg", function(l, r) return in_body(l, "(Embedding%-4B%-GGUF|[^\n]-%-%-kv%-unified)", "%1 --mlock"), r end },
+    { "lane gains a flag absent at b12973: --kv-unified-per-seq (2917-tgbj)", function(l, r)
+        return in_body(l, "%-%-kv%-unified%-per%-slot 131072", "--kv-unified-per-seq 131072"), r end },
+    { "lane reasoning budget 4096 -> 2048, role map unchanged (2917-tgbj)", function(l, r)
+        return in_body(l, "%-%-reasoning%-budget 4096", "--reasoning-budget 2048"), r end },
+    { "lane loses the budget message's closing quote (2917-tgbj)", function(l, r)
+        return in_body(l, 'so far%."', "so far."), r end },
     { "a stale role-map key", function(l, r)
         local p = r.profiles[PROFILE]
         for _, f in pairs(p.param_sets) do f.np = 2; break end
@@ -271,16 +296,16 @@ local controls = {
         r.profiles[PROFILE].chat_ctx_size = 32768; return l, r end },
     { "lane 4B ctx 32768 -> 65536 (2875-3w9v)", function(l, r)
         return in_body(l, "Qwen3%-4B%-Instruct%-2507%-GGUF|32768|", "Qwen3-4B-Instruct-2507-GGUF|65536|"), r end },
-    { "lane Qwen4 ctx 131072 -> 65536 (2875-3w9v)", function(l, r)
-        return in_body(l, "Qwen4%-35B%-A3B%-GGUF|131072|", "Qwen4-35B-A3B-GGUF|65536|"), r end },
+    { "lane Qwen4 ctx 262144 -> 131072 (2917-tgbj)", function(l, r)
+        return in_body(l, "Qwen4%-35B%-A3B%-GGUF|262144|", "Qwen4-35B-A3B-GGUF|131072|"), r end },
     { "role map 4B ctx back to 65536, re-keyed, lane unchanged (2875-3w9v)", function(l, r)
         rekey(r, "Qwen3-4B-Instruct-2507-GGUF", "ctx_size", 65536); return l, r end },
-    { "main model at 65536 in lane and role map, chat_ctx_size 131072 (2875-3w9v)", function(l, r)
-        rekey(r, "Qwen4-35B-A3B-GGUF", "ctx_size", 65536)
-        return in_body(l, "Qwen4%-35B%-A3B%-GGUF|131072|", "Qwen4-35B-A3B-GGUF|65536|"), r end },
+    { "main model at 131072 in lane and role map, chat_ctx_size 262144 (2917-tgbj)", function(l, r)
+        rekey(r, "Qwen4-35B-A3B-GGUF", "ctx_size", 131072)
+        return in_body(l, "Qwen4%-35B%-A3B%-GGUF|262144|", "Qwen4-35B-A3B-GGUF|131072|"), r end },
     { "4B above chat_ctx_size in lane and role map (2875-3w9v)", function(l, r)
-        rekey(r, "Qwen3-4B-Instruct-2507-GGUF", "ctx_size", 262144)
-        return in_body(l, "Qwen3%-4B%-Instruct%-2507%-GGUF|32768|", "Qwen3-4B-Instruct-2507-GGUF|262144|"), r end },
+        rekey(r, "Qwen3-4B-Instruct-2507-GGUF", "ctx_size", 524288)
+        return in_body(l, "Qwen3%-4B%-Instruct%-2507%-GGUF|32768|", "Qwen3-4B-Instruct-2507-GGUF|524288|"), r end },
     { "a treatment keyed by a stale id (2737-a5zp)", function(l, r)
         r.profiles[PROFILE].param_sets["000000000000"] =
             { _treatment = true, model = "Qwen3-4B-Instruct-2507-GGUF", backend = BACKEND, ctx_size = 65536, np = 2 }

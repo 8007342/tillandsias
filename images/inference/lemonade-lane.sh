@@ -267,15 +267,35 @@ tillandsias_lemonade_provision() {
 #   values are the role map's linux-cuda param_sets (check-lane-param-sets.lua).
 # Each line: <model>|<ctx_size>|<llamacpp_args>. TILLANDSIAS_LEMONADE_CUDA_RESIDENT
 # replaces the list ("" = save and load nothing). Fail-soft per model.
-TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='Qwen3-Embedding-4B-GGUF|8192|-b 2048 -ub 2048 --parallel 4 --kv-unified
+# Order 2917-tgbj (operator via coordinator 2026-12-16; sourced research):
+#   Qwen4-35B-A3B       ctx 131072 -> 262144 (native, no YaRN); each of the 4
+#       slots capped at 131072 (--kv-unified-per-slot, common/arg.cpp:1641 at
+#       b12973); --ctx-checkpoints 32 (arg.cpp:1689) and --cache-ram 8192
+#       (arg.cpp:1707) keep prompt-cache reuse; --chat-template-kwargs
+#       preserve_thinking (arg.cpp:3603); --reasoning-budget 4096 (arg.cpp:3803,
+#       the default a request's reasoning_budget_tokens overrides) and
+#       --reasoning-budget-message (arg.cpp:3811). lemond 2026.50.5 appends
+#       llamacpp_args after validate_custom_args (llamacpp_server.cpp:555-567);
+#       none of these flags is reserved there; its parse_custom_args
+#       (include/lemon/utils/custom_args.h:12) honours ' and " quoting.
+#   UNMEASURED: the 2026-12-15 note above saw 196608 evict the embedder. The
+#       macuahuitl verify list names checking that 262144 fits with the
+#       embedder resident, and the load log's llama_kv_cache type (q8_0 vs f16).
+# Read with a quoted heredoc: the args carry ' and " for lemond's own parser.
+TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=$(cat <<'RESIDENT'
+Qwen3-Embedding-4B-GGUF|8192|-b 2048 -ub 2048 --parallel 4 --kv-unified
 Qwen3-4B-Instruct-2507-GGUF|32768|-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 4 --kv-unified
-Qwen4-35B-A3B-GGUF|131072|-b 2048 -ub 512 --n-cpu-moe 36 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 4 --kv-unified'
+Qwen4-35B-A3B-GGUF|262144|-b 2048 -ub 512 --n-cpu-moe 36 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 4 --kv-unified --kv-unified-per-slot 131072 --ctx-checkpoints 32 --cache-ram 8192 --chat-template-kwargs '{"preserve_thinking":true}' --reasoning-budget 4096 --reasoning-budget-message "Budget exhausted; answer now from the reasoning so far."
+RESIDENT
+)
 tillandsias_lemonade_cuda_residency() {
     _tlr_base="http://127.0.0.1:$LEMONADE_PORT/api/v1"
     printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT}" |
         while IFS='|' read -r _tlr_model _tlr_ctx _tlr_args; do
             [ -n "$_tlr_model" ] || continue
-            _tlr_body="{\"model_name\":\"$_tlr_model\",\"ctx_size\":$_tlr_ctx,\"llamacpp_args\":\"$_tlr_args\"}"
+            # JSON-escape the args: they carry " (2917-tgbj).
+            _tlr_jargs=$(printf '%s' "$_tlr_args" | sed -e 's/[\\]/&&/g' -e 's/"/\\"/g')
+            _tlr_body="{\"model_name\":\"$_tlr_model\",\"ctx_size\":$_tlr_ctx,\"llamacpp_args\":\"$_tlr_jargs\"}"
             if curl -fsS -m 30 -X POST "$_tlr_base/models/$_tlr_model/options" \
                 -H 'content-type: application/json' -d "$_tlr_body" </dev/null >/dev/null 2>&1; then
                 echo "[inference] lemonade: options saved for $_tlr_model (ctx $_tlr_ctx)" >&2
