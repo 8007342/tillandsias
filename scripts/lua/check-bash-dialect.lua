@@ -1,6 +1,6 @@
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_REPO_ROOT TILLANDSIAS_DIALECT_SCAN_DIR TILLANDSIAS_DIALECT_SCAN_FILES TILLANDSIAS_BOOTSTRAP_ALLOWLIST
 -- @read-env TILLANDSIAS_DIALECT_SCAN_DIR TILLANDSIAS_DIALECT_SCAN_FILES TILLANDSIAS_BOOTSTRAP_ALLOWLIST
--- @trace order:2872-79zg, order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1384-ddua, order:1553-x8js
+-- @trace order:2872-79zg, order:2927-8rnm, order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1384-ddua, order:1553-x8js
 --
 -- check-bash-dialect.lua: a THIN SHIM. RETIRE AFTER ONE RELEASE once the port
 -- (2872-79zg) is complete and every caller (gate step 474, the fixtures, the
@@ -9,9 +9,9 @@
 --
 -- The dialect check is now a plan-binary subcommand (crates/tillandsias-plan/
 -- src/bash_dialect.rs): the same stderr lines in the same order, the same
--- verdict line and exit codes (0 clean, 1 blocked, 3 could-not-run). It is
--- ported in slices; the rule groups not yet ported run in a Lua delegate the
--- binary embeds. The Lua it replaced is frozen, byte for byte, at
+-- verdict line and exit codes (0 clean, 1 blocked, 3 could-not-run). It was
+-- ported in four slices; since slice 4 (2927-8rnm) every rule group runs in
+-- Rust and no Lua delegate is embedded. The Lua it replaced is frozen, byte for byte, at
 -- scripts/lua/testdata/frozen-lua/check-bash-dialect.lua, and
 -- test-check-bash-dialect.lua runs both on every fixture and on the real tree.
 --
