@@ -27,7 +27,7 @@
 # marker is on disk, not that the installer exited 0.
 #
 # --prelude: the mode the plan-lane scripts call (push-plan-fragments-to-
-# trunk.sh, claim-ledger-node.sh, salvage-dirty-worktree.sh, drain-queue.sh),
+# trunk.sh, claim-ledger-node.lua, salvage-dirty-worktree.sh, drain-queue.sh),
 # so a floor host's FIRST plan-lane action arms the guards before its own push.
 #   * SILENT on ok — existing hosts see no change in those scripts' output;
 #   * acts only when `origin` is the GitHub repository (or
