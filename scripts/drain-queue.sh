@@ -145,11 +145,15 @@ log "Branch: $(git branch --show-current)"
 # refusal. The old error line went to stdout and was counted as a packet.
 PLAN_BIN="$(plan_bin)"
 if [[ -z "$PLAN_BIN" ]]; then
-  log "refused:drain-queue:no-plan-binary: the folded ledger cannot be read; build it (cargo build --release -p tillandsias-plan) or set TILLANDSIAS_PLAN_BIN"
+  log "refused:drain-queue:no-plan-binary"
+  echo "  why: the ready packets come from the folded ledger, and only the plan binary reads it" >&2
+  echo "  remedy: cargo build --release -p tillandsias-plan, or set TILLANDSIAS_PLAN_BIN, then re-run" >&2
   exit 2
 fi
 if ! PACKETS=$(extract_ready_packets); then
-  log "refused:drain-queue:query-failed: $PLAN_BIN could not list the ready packets (its message is above)"
+  log "refused:drain-queue:query-failed"
+  echo "  why: $PLAN_BIN could not list the ready packets (its message is above), and that is not an empty queue" >&2
+  echo "  remedy: run '$PLAN_BIN check' and fix what it reports, then re-run" >&2
   exit 2
 fi
 
