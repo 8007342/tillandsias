@@ -156,9 +156,22 @@ pub fn trim_to(
     out
 }
 
-/// Download size from the Lemonade catalog, in MiB (the row's costing rule
-/// until the NPU benchmark measures working sets).
+/// Working sets measured at ctx 8192 on yolanda 2026-12-17 (2921-xsns): the
+/// drop in available RAM when Lemonade loads the model. The windows-small chat
+/// models are not in the catalog, and an uncosted id is not a rung, so without
+/// these the role preload loaded the embedder and no chat model.
+const MEASURED_MIB: [(&str, u64); 3] = [
+    ("qwen3-it-4b-FLM", 3_584),
+    ("Qwen3-4B-Instruct-2507-GGUF", 2_970),
+    ("Qwen3-1.7B-GGUF", 2_253),
+];
+
+/// A model's RAM cost in MiB: the measured working set, else the download size
+/// from the Lemonade catalog.
 pub fn catalog_size_mib(id: &str) -> Option<u64> {
+    if let Some((_, mib)) = MEASURED_MIB.iter().find(|(m, _)| *m == id) {
+        return Some(*mib);
+    }
     tillandsias_core::local_models::catalog()
         .into_iter()
         .find(|e| e.id == id)

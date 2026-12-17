@@ -31,8 +31,10 @@ local W = T:scratch()
 local VERSION = '#!/usr/bin/env bash\n[ "${1:-}" != --version ] || { echo 1.18.10; exit 0; }\necho ran >> "$RUNS"\n'
 fs.write(W.rel .. "/blind", VERSION .. "echo starting...\nexec sleep 30\n")
 fs.write(W.rel .. "/good", VERSION .. "printf '\\033[?1049h'\nprintf '\\033[38;2;128;128;128mhello\\033[0m\\n'\nexec sleep 30\n")
+-- opencode 1.19.6 in a prompted lane: truecolor only when the terminal claims it (2921-xsns)
+fs.write(W.rel .. "/picky", VERSION .. 'if [ "$COLORTERM" = truecolor ]; then printf "\\033[38;2;1;2;3mhi"; else printf "\\033[38;5;8mhi"; fi\nexec sleep 30\n')
 fs.write(W.rel .. "/crash", VERSION .. 'echo "Failed to initialize OpenTUI" >&2\nexit 1\n')
-T:must{ SH, "-s", "--", W.abs, stdin = 'cd "$1" && chmod +x blind good crash\n' }
+T:must{ SH, "-s", "--", W.abs, stdin = 'cd "$1" && chmod +x blind good crash picky\n' }
 
 -- Run shell lines against the functions; each `got <label> <command>` prints label=rc, and SECONDS a budget.
 local function probe(lines, o)
@@ -59,6 +61,12 @@ T:arm("5 a broken binary swapped in at the same path is probed again and refused
 local TWICE = "got a opencode_render_contract_cached ./good\ngot b opencode_render_contract_cached ./good\nruns runs\n"
 has, got = probe(TWICE, { cache = "c6" })
 T:arm("6 a binary already cleared is not run again", has("a=0") and has("b=0") and has("runs=1"), got)
+
+local PROMPTED = "export TERM=xterm; unset COLORTERM\ngot picky " .. OK .. "picky"
+has, got = probe(PROMPTED, { budget = 2 })
+T:arm("8 a good binary is accepted under a prompted lane's TERM=xterm, no COLORTERM", has("picky=0"), got)
+has, got = probe(PROMPTED, { budget = 2, funcs = mutant("TERM=xterm-256color COLORTERM=truecolor", "_TI=1") })
+T:arm("8 MUTATION a probe that inherits the terminal fails arm 8", has("picky=1"), got)
 
 has, got = probe("got blind " .. OK .. "blind", { budget = 2, funcs = mutant("waited=0 status=1", "waited=0 status=0") })
 T:arm("7 MUTATION a probe that passes unless told otherwise fails arm 1", has("blind=0"), got)

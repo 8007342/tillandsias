@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2891-v9mr, spec:inference-policy-router
+-- @trace order:2891-v9mr, order:2917-tgbj, spec:inference-policy-router
 --
 -- test-router-turn-knobs.lua — per-class turn knobs in the forge router
 -- (operator question 2026-12-16): the real images/default/opencode-router.mjs
@@ -7,7 +7,8 @@
 -- /chat/completions body byte for byte (no live model, no GPU, no network).
 -- The "before" router is the one at BASE (linux-next before 2891-v9mr), read
 -- with git show into the scratch dir.
---   1 DEFAULTS  the shipped role map (linux-cuda): for every class (pinned fast,
+--   1 DEFAULTS  the shipped role map, EVERY profile but linux-cuda (2917-tgbj
+--               turns linux-cuda's knobs on): for every class (pinned fast,
 --               code, think, vision, delegate, and auto with its classifier call)
 --               the bodies sent upstream are byte-identical to BASE's
 --   2 CONTROL   negative control: FAST with thinking false and max_tokens 256
@@ -30,7 +31,23 @@
 --               default span has no knob keys
 --   7 OTEL      every OTEL_MAP key is a decision field; model, tokens_in,
 --               tokens_out and max_tokens map to their gen_ai.* names; the
---               shipped turn_knobs are all off
+--               shipped top-level turn_knobs are all off
+-- Order 2917-tgbj (operator via coordinator 2026-12-16; sourced research):
+--   8 CUDA      the shipped linux-cuda bodies carry EXACTLY BASE's body plus, per
+--               class: FAST enable_thinking=false, max 2048, 0.7/0.8/20/0; CODE
+--               true, reasoning_budget_tokens 2048, max 8192, 0.6/0.95/20/0;
+--               DELEGATE true, 4096, 8192, 0.6/0.95/20/0; THINK true, 16384,
+--               24576, 1.0/0.95/20/1.5; VISION unchanged; the classifier call
+--               max 8 (256 only bounds it), 0.7/0.8/20/0
+--   9 NOBUDGET  no body anywhere carries a reasoning budget with thinking off
+--  10 LADDER    router.decision carries reasoning_tokens (streamed deltas),
+--               budget_exhausted, tool_args_valid, repeated_call, cache_n,
+--               prompt_n and cache_ratio_x100, inside curated.rs and OTEL_MAP
+--  11 LANE      lemonade-lane.sh, the linux-cuda param_set and chat_ctx_size
+--               agree on Qwen4-35B-A3B at 262144 (context only goes up)
+--  12 FLAGS     every flag on the lane's Qwen4 line is in the list verified
+--               present at llama.cpp b12973 (common/arg.cpp lines); control: a
+--               flag absent there (--kv-unified-per-seq) is caught
 -- node is needed (arms 1-6 are live); none: could-not-run.
 -- Usage: tillandsias-plan script run scripts/lua/test-router-turn-knobs.lua
 -- Verdict: ok:router-turn-knobs:<n> arms | violation:router-turn-knobs:<n>-failed
@@ -82,7 +99,15 @@ await Promise.all(hosts.map(h => new Promise(r => http.createServer((req, res) =
     if (req.url.endsWith("/tokenize")) return send({ error: "no" }, 404);
     seen.push(raw);
     if (raw.includes("Classify the user's task")) return send({ choices: [{ message: { role: "assistant", content: "CODE" } }] });
-    send({ choices: [{ message: { role: "assistant", content: "served" } }], usage: { prompt_tokens: 20, completion_tokens: 7 } });
+    let b = {}; try { b = JSON.parse(raw); } catch {}
+    if (b.stream === true) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const t of ["a", "b", "c"]) res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: t } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "served" } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 20, completion_tokens: 7 }, timings: { cache_n: 90, prompt_n: 10 } })}\n\n`);
+      return res.end("data: [DONE]\n\n");
+    }
+    send({ choices: [{ message: { role: "assistant", content: "served" } }], usage: { prompt_tokens: 20, completion_tokens: 7 }, timings: { cache_n: 90, prompt_n: 10 } });
   }); }).listen(base, h, r))));
 let port = base;
 async function session(name, router, roles, profile, turns) {
@@ -111,13 +136,30 @@ const turn = (model, extra = {}) => ({ model: `lemonade-router/${model}`, stream
   messages: [{ role: "user", content: `synthetic ${model} turn` }], ...extra });
 const CLASSES = ["fast", "code", "think", "vision", "delegate", "auto"].map(c => [c, turn(c)]);
 const map = JSON.parse(readFileSync(shipped, "utf8"));
-const withKnobs = (classes, fit) => { const m = structuredClone(map); m.turn_knobs = { fit_by_seq: fit, classes }; return m; };
+const withKnobs = (classes, fit) => { const m = structuredClone(map); m.turn_knobs = { fit_by_seq: fit, classes };
+  for (const p of Object.values(m.profiles)) delete p.turn_knobs; return m; };
 const knobFile = `${dir}/roles-knobs.json`;
 writeFileSync(knobFile, JSON.stringify(withKnobs({ FAST: { thinking: false, max_tokens: 256 },
   THINK: { reasoning_budget: 512 }, VISION: { thinking: false, reasoning_budget: 512 } }, false)));
 const out = {};
-out.before = await session("before", before, shipped, "linux-cuda", CLASSES);
-out.after = await session("after", after, shipped, "linux-cuda", CLASSES);
+// 2917-tgbj: DEFAULTS over every profile but linux-cuda (its knobs are on).
+out.defaults = {};
+for (const name of Object.keys(map.profiles).filter(n => n !== "linux-cuda")) {
+  out.defaults[name] = { before: (await session(`before-${name}`, before, shipped, name, CLASSES)).bodies,
+    after: (await session(`after-${name}`, after, shipped, name, CLASSES)) };
+}
+out.after = out.defaults.linux.after;
+out.before = { bodies: out.defaults.linux.before };
+out.after = { ...out.after, events: out.after.events };
+// 8-10: linux-cuda as shipped, turns with no client sampling, against BASE.
+const bare = model => ({ model: `lemonade-router/${model}`, stream: false, messages: [{ role: "user", content: `synthetic ${model} turn` }] });
+const CUDA = ["fast", "code", "think", "vision", "delegate", "auto"].map(c => [c, bare(c)]);
+const call = { id: "c1", type: "function", function: { name: "read", arguments: '{"path":' } };
+CUDA.push(["ladder", { ...bare("code"), stream: true, messages: [{ role: "user", content: "x" },
+  { role: "assistant", content: "", tool_calls: [call] }, { role: "tool", tool_call_id: "c1", content: "e" },
+  { role: "assistant", content: "", tool_calls: [{ ...call, id: "c2" }] }, { role: "tool", tool_call_id: "c2", content: "e" }] }]);
+out.cudaBefore = await session("cuda-before", before, shipped, "linux-cuda", CUDA);
+out.cuda = await session("cuda", after, shipped, "linux-cuda", CUDA);
 out.knobs = await session("knobs", after, knobFile, "linux-cuda", [...CLASSES,
   ["client", turn("fast", { max_tokens: 100, chat_template_kwargs: { enable_thinking: true } })]]);
 // SEQFIT: FAST prefers Small; a ~20k-token turn fits Small's pool but not its sequence.
@@ -152,12 +194,15 @@ local function last(t) return type(t) == "table" and t[#t] or "" end
 local function body(s) local ok, v = pcall(json.parse, s or ""); return ok and type(v) == "table" and v or {} end
 
 -- 1 DEFAULTS
-local diff = {}
-for _, c in ipairs(CLASSES) do
-    if not same(r.before.bodies[c], r.after.bodies[c]) then diff[#diff + 1] = c end
+local diff, nprof = {}, 0
+for name, d in pairs(r.defaults or {}) do
+    nprof = nprof + 1
+    for _, c in ipairs(CLASSES) do
+        if not same(d.before[c], d.after.bodies[c]) then diff[#diff + 1] = name .. ":" .. c end
+    end
 end
-arm("1 DEFAULTS shipped role map: upstream bodies byte-identical to BASE for every class",
-    #diff == 0, "differ=" .. table.concat(diff, ",") .. " err=" .. tostring(r.after.err) .. tostring(r.before.err))
+arm("1 DEFAULTS shipped role map, every profile but linux-cuda: upstream bodies byte-identical to BASE for every class",
+    #diff == 0 and nprof >= 5, "profiles=" .. nprof .. " differ=" .. table.concat(diff, ",") .. " err=" .. tostring(r.after.err))
 
 -- 2 CONTROL
 local bf, kf = body(last(r.before.bodies.fast)), body(last(r.knobs.bodies.fast))
@@ -233,7 +278,7 @@ end
 local shipped = json.parse(fs.read("images/default/local-models-roles.json")).turn_knobs or {}
 local on = shipped.fit_by_seq ~= false
 for _, k in pairs(shipped.classes or {}) do
-    for _, f in ipairs({ "thinking", "reasoning_budget", "max_tokens" }) do
+    for _, f in ipairs({ "thinking", "reasoning_budget", "max_tokens", "temperature", "top_p", "top_k", "presence_penalty" }) do
         if k[f] ~= nil and k[f] ~= json.null then on = true end
     end
 end
@@ -242,6 +287,95 @@ arm("7 OTEL mapping covers decision fields with gen_ai.* names; shipped knobs ar
         and omap.tokens_out == "gen_ai.usage.output_tokens" and omap.max_tokens == "gen_ai.request.max_tokens"
         and not on and shipped.classes ~= nil,
     "bad=" .. table.concat(obad, ",") .. " on=" .. tostring(on))
+
+-- 8 CUDA: BASE's body plus exactly these fields, per class (2917-tgbj).
+local WANT = {
+    fast = { kw = false, max_tokens = 2048, temperature = 0.7, top_p = 0.8, top_k = 20, presence_penalty = 0 },
+    code = { kw = true, reasoning_budget_tokens = 2048, max_tokens = 8192, temperature = 0.6, top_p = 0.95, top_k = 20, presence_penalty = 0 },
+    delegate = { kw = true, reasoning_budget_tokens = 4096, max_tokens = 8192, temperature = 0.6, top_p = 0.95, top_k = 20, presence_penalty = 0 },
+    think = { kw = true, reasoning_budget_tokens = 16384, max_tokens = 24576, temperature = 1, top_p = 0.95, top_k = 20, presence_penalty = 1.5 },
+    vision = {},
+}
+local KEYS = { "reasoning_budget_tokens", "max_tokens", "temperature", "top_p", "top_k", "presence_penalty" }
+local cbad = {}
+local function exact(label, got, base, want)
+    local g, b = body(got), body(base)
+    if want.kw == nil then
+        if got ~= base then cbad[#cbad + 1] = label .. ":changed" end
+        return
+    end
+    if type(g.chat_template_kwargs) ~= "table" or g.chat_template_kwargs.enable_thinking ~= want.kw then cbad[#cbad + 1] = label .. ":enable_thinking" end
+    for _, k in ipairs(KEYS) do
+        if g[k] ~= want[k] then cbad[#cbad + 1] = label .. ":" .. k .. "=" .. tostring(g[k]) end
+        g[k] = nil
+    end
+    g.chat_template_kwargs = nil
+    if json.encode(g) ~= json.encode(b) then cbad[#cbad + 1] = label .. ":other-fields" end
+end
+for c, w in pairs(WANT) do exact(c, last(r.cuda.bodies[c]), last(r.cudaBefore.bodies[c]), w) end
+-- auto: the classifier call first, then the CODE turn.
+local ac, ab = r.cuda.bodies.auto or {}, r.cudaBefore.bodies.auto or {}
+local cls = body(ac[1])
+if not (cls.max_tokens == 8 and cls.temperature == 0.7 and cls.top_p == 0.8 and cls.top_k == 20 and cls.presence_penalty == 0) then
+    cbad[#cbad + 1] = "classify:" .. tostring(ac[1])
+end
+exact("auto", last(ac), last(ab), WANT.code)
+arm("8 CUDA linux-cuda bodies carry exactly the step-0 fields per class (VISION unchanged; classifier 8 tokens at 0.7/0.8/20/0)",
+    #cbad == 0 and #ac == 2, table.concat(cbad, " ") .. " err=" .. tostring(r.cuda.err))
+
+-- 9 NOBUDGET
+local leak = {}
+for _, sess in ipairs({ r.cuda, r.knobs }) do
+    for c, list in pairs(sess.bodies or {}) do
+        for _, s in ipairs(list) do
+            local b = body(s)
+            if type(b.chat_template_kwargs) == "table" and b.chat_template_kwargs.enable_thinking == false
+                and (b.reasoning_budget_tokens ~= nil or b.thinking_budget_tokens ~= nil) then leak[#leak + 1] = c end
+        end
+    end
+end
+arm("9 NOBUDGET no body carries a reasoning budget with thinking off", #leak == 0, table.concat(leak, ","))
+
+-- 10 LADDER
+local le
+for _, e in ipairs(r.cuda.events or {}) do if e.reasoning_tokens ~= nil then le = e end end
+le = le or {}
+local lstray = {}
+for _, k in ipairs({ "reasoning_tokens", "budget_exhausted", "tool_args_valid", "repeated_call", "cache_n", "prompt_n", "cache_ratio_x100" }) do
+    if not MJS_FIELDS[k] or not RS_FIELDS[k] or not omap[k] then lstray[#lstray + 1] = k end
+end
+arm("10 LADDER router.decision carries reasoning_tokens, budget_exhausted, tool_args_valid, repeated_call and the cache ratio; allowlisted and OTel-mapped",
+    le.reasoning_tokens == 3 and le.budget_exhausted == false and le.tool_args_valid == false and le.repeated_call == true
+        and le.cache_n == 90 and le.prompt_n == 10 and le.cache_ratio_x100 == 90 and le.reasoning_budget == 2048 and #lstray == 0,
+    json.encode(le) .. " stray=" .. table.concat(lstray, ","))
+
+-- 11 LANE: lane, param_set and chat_ctx_size agree at 262144.
+local LANE = fs.read("images/inference/lemonade-lane.sh")
+local lane_q4 = (LANE:match("RESIDENT_DEFAULT=%$%(cat <<'RESIDENT'\n(.-)\nRESIDENT\n") or ""):match("Qwen4%-35B%-A3B%-GGUF|(%d+)|([^\n]*)")
+local q4ctx, q4args = (LANE:match("RESIDENT_DEFAULT=%$%(cat <<'RESIDENT'\n(.-)\nRESIDENT\n") or ""):match("Qwen4%-35B%-A3B%-GGUF|(%d+)|([^\n]*)")
+local cuda = json.parse(fs.read("images/default/local-models-roles.json")).profiles["linux-cuda"]
+local psctx
+for _, f in pairs(cuda.param_sets or {}) do if f.model == "Qwen4-35B-A3B-GGUF" and f._treatment ~= true then psctx = f.ctx_size end end
+arm("11 LANE lemonade-lane.sh, the linux-cuda param_set and chat_ctx_size agree: Qwen4-35B-A3B at 262144",
+    tonumber(q4ctx) == 262144 and psctx == 262144 and cuda.chat_ctx_size == 262144,
+    "lane=" .. tostring(q4ctx) .. " param_set=" .. tostring(psctx) .. " chat_ctx_size=" .. tostring(cuda.chat_ctx_size))
+
+-- 12 FLAGS: verified present at llama.cpp b12973, common/arg.cpp (line).
+local VERIFIED = { ["-b"] = 1660, ["-ub"] = 1667, ["--n-cpu-moe"] = 2754, ["-fa"] = 1746, ["-ctk"] = 2433, ["-ctv"] = 2446,
+    ["--spec-type"] = 4357, ["--parallel"] = 2531, ["--kv-unified"] = 1716, ["--kv-unified-per-slot"] = 1641,
+    ["--ctx-checkpoints"] = 1689, ["--cache-ram"] = 1707, ["--chat-template-kwargs"] = 3603,
+    ["--reasoning-budget"] = 3803, ["--reasoning-budget-message"] = 3811 }
+local function unverified(args)
+    local bad = {}
+    for t in (args or ""):gmatch("%S+") do
+        if t:match("^%-%-?%a") and not VERIFIED[t] then bad[#bad + 1] = t end
+    end
+    return bad
+end
+local fbad = unverified(q4args)
+local ctl = unverified((q4args or "") .. " --kv-unified-per-seq 131072")
+arm("12 FLAGS every flag on the lane's Qwen4 line is verified present at b12973; an absent flag (--kv-unified-per-seq) is caught",
+    q4args ~= nil and #fbad == 0 and #ctl == 1 and ctl[1] == "--kv-unified-per-seq", "unverified=" .. table.concat(fbad, ",") .. " control=" .. table.concat(ctl, ","))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then
