@@ -10,7 +10,7 @@
 -- that reds on today's code, and only a captured failure can give one. Torn down with the lane,
 -- the forge's sockets and opencode's own log are gone by the time anyone looks.
 --
--- Runs BESIDE the lane (smoke skill §4, backgrounded like smoke-agent-watch.sh):
+-- Runs BESIDE the lane (smoke skill §4, backgrounded like smoke-agent-watch.lua):
 --   waits for the forge container (`*-forge`), then every --interval-ms until it is gone:
 --     <out>/04c-lane-sockets.txt   `@<utc>` then `ss -tnpi dst <proxy-ip>` inside the forge
 --     <out>/04c-opencode-log.txt   the forge's ~/.local/share/opencode/log/*.log, last copy seen

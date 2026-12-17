@@ -5701,7 +5701,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
 
     # ORDER 1172-dyvd. The guard above proves the host can NAME itself; this one
     # proves the probe will not SPEAK for it out of a stale binary.
-    # host-capability-probe.sh's resolver admitted any candidate whose
+    # host-capability-probe.lua's resolver admitted any candidate whose
     # `--inference-tier` exited 0, which proves a binary runs and nothing about
     # whether it knows the vocabulary the ledger is written in — and that script
     # writes the ledger. Measured on yolanda: an Aug-29 PE answered rc 0 and
@@ -5711,7 +5711,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # by neither route is a file, not a gate.
     _step "Checking the probe refuses a stale candidate (1172-dyvd)..."
     if ! _run_lua_decider "scripts/lua/test-probe-refuses-stale-candidate.lua" 2>&1; then
-        _error "host-capability-probe.sh would publish a capability row from a binary it cannot show is current — the matrix routes on that row"
+        _error "host-capability-probe.lua would publish a capability row from a binary it cannot show is current — the matrix routes on that row"
         exit 1
     fi
     _info "Probe stale-candidate refusal fixture passed"
@@ -5766,7 +5766,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _step "Checking the capability probe resolves a debug-only build (1154-6big)..."
     if ! _run_lua_decider "scripts/lua/test-resolve-probe-finds-a-debug-binary.lua" 2>&1; then
-        _error "host-capability-probe.sh no longer finds ./target/debug/tillandsias — a debug-built host reports no binary while one runs (1154-6big)"
+        _error "host-capability-probe.lua no longer finds ./target/debug/tillandsias — a debug-built host reports no binary while one runs (1154-6big)"
         exit 1
     fi
     _step "Checking headless integration tests reach production code (1138-qvjf)..."

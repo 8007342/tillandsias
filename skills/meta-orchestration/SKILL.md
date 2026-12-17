@@ -540,7 +540,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    hosts because nothing ever asked, and capability routing (847-wgy4) cannot
    route to hardware it cannot see:
    ```bash
-   bash scripts/host-capability-probe.sh --fragment \
+   tillandsias-plan script run --helper scripts/lua/host-capability-probe.lua -- --fragment \
      > "plan/index.d/$(date -u +%Y%m%dt%H%M%Sz)-capability-row-$(hostname -s | tr 'A-Z' 'a-z').yaml"
    ```
    then commit it with the cycle's plan changes. Never hand-assemble a row
@@ -751,7 +751,7 @@ hostname as `--seed` to `select-work-batch.lua`.
 `scripts/lua/check-capability-row.lua` answers whether the matrix can see you AND
 whether what it sees is still true (order 889-ewvt); on `due:`, `stale:…drifted`
 or `stale:…expired` generate and commit a row with
-`scripts/host-capability-probe.sh --fragment` (Linux/macOS/forge loci; the
+`tillandsias-plan script run --helper scripts/lua/host-capability-probe.lua -- --fragment` (Linux/macOS/forge loci; the
 windows-host locus keeps its own generator). `drifted` is the urgent one: the
 committed row disagrees with a live probe, and routing that consumes it will
 send work to hardware this host does not have — that is how the release gate
