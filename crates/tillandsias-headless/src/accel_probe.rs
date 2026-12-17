@@ -524,7 +524,7 @@ pub fn load_or_probe(effective_tier: &str) -> CapabilityDocument {
 }
 
 /// Order 852-dk9z. Publication must never be able to emit a cached document.
-/// `scripts/host-capability-probe.sh` takes this path, so a published capability
+/// `scripts/lua/host-capability-probe.lua` takes this path, so a published capability
 /// row is fresh BY CONSTRUCTION rather than by the operator having remembered to
 /// clear a cache directory first.
 // @trace order:852-dk9z, spec:accel-capability-probe
@@ -2567,7 +2567,7 @@ impl std::fmt::Display for FingerprintRefusal {
 /// identifiable. The bar is that SOMETHING beyond a placeholder CPU name
 /// separates this host from another.
 ///
-/// @trace scripts/hardware-fingerprint.sh (the sibling implementation, whose
+/// @trace scripts/lua/hardware-fingerprint.lua (the sibling implementation, whose
 /// `compare` mode exists to REFUSE a twin claim rather than bless one)
 pub fn hardware_fingerprint_checked(
     doc: &CapabilityDocument,
@@ -3337,6 +3337,82 @@ pub(crate) fn browser_gpu_devices() -> Vec<String> {
     browser_gpu_device_list(false, false, &[])
 }
 
+/// ORDER 2842-kahu: what a visible browser window needs on a WSL2 host to
+/// render on the GPU through D3D12 instead of llvmpipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WslBrowserGpu {
+    /// `/dev/dxg` plus every `/dev/dri/card*` node.
+    pub devices: Vec<String>,
+    /// The gids that own those card nodes, read from the VM (never constants).
+    pub gids: Vec<u32>,
+}
+
+/// ORDER 2842-kahu, pure. MEASURED on doris 2026-12-12 (Radeon 890M, rootful
+/// podman in the tillandsias VM, chromium-framework v56.12.12.1 headless, ANGLE
+/// gl-egl, the window's hardening flags, uid 1000, with and without keep-id):
+///
+/// ```text
+///   renderD128 only (today)                          -> llvmpipe
+///   + /dev/dxg + /usr/lib/wsl:ro + LD_LIBRARY_PATH   -> GPU process exit 11
+///   + card0, no group                                 -> GPU process exit 11
+///   + card0 + the gid owning card0 (video)            -> D3D12 (AMD Radeon 890M)
+///   dxg + tree with no /dev/dri at all                -> GPU process exit 11
+/// ```
+///
+/// So the delivery is all-or-nothing: `/dev/dxg`, the `/usr/lib/wsl` tree and
+/// at least one card node, or nothing. A half delivery crashes the GPU process
+/// and loses WebGL, which is worse than today's software rendering. Detection
+/// is the two WSL paths themselves, never a host-OS flag (793-zumy's rule):
+/// neither exists on bare-metal Linux or in the macOS VM.
+pub(crate) fn wsl_browser_gpu_from(
+    dxg_present: bool,
+    wsl_tree_present: bool,
+    cards: &[(String, u32)],
+) -> Option<WslBrowserGpu> {
+    if !(dxg_present && wsl_tree_present) || cards.is_empty() {
+        return None;
+    }
+    let mut devices = vec!["/dev/dxg".to_string()];
+    let mut gids = Vec::new();
+    for (node, gid) in cards {
+        devices.push(node.clone());
+        if *gid != 0 && !gids.contains(gid) {
+            gids.push(*gid);
+        }
+    }
+    Some(WslBrowserGpu { devices, gids })
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn wsl_browser_gpu() -> Option<WslBrowserGpu> {
+    use std::os::unix::fs::MetadataExt;
+    let mut cards: Vec<(String, u32)> = std::fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("card") {
+                return None;
+            }
+            let path = format!("/dev/dri/{name}");
+            let gid = std::fs::metadata(&path).ok()?.gid();
+            Some((path, gid))
+        })
+        .collect();
+    cards.sort();
+    wsl_browser_gpu_from(
+        std::path::Path::new("/dev/dxg").exists(),
+        std::path::Path::new("/usr/lib/wsl").is_dir(),
+        &cards,
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn wsl_browser_gpu() -> Option<WslBrowserGpu> {
+    wsl_browser_gpu_from(false, false, &[])
+}
+
 #[cfg(target_os = "linux")]
 fn nvidia_cdi_deliverable() -> bool {
     // podman's own default search path, plus the user dir a rootless immutable
@@ -3802,7 +3878,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
         // NVIDIA dGPU was invisible to the matrix — and hardcoded vendor
         // "amd" for whatever it hit. /sys/class/drm/card*/device carries the
         // real vendor id and driver, so nothing here substring-matches prose
-        // (the comp-ATI-ble trap; see scripts/derive-host-identity.sh).
+        // (the comp-ATI-ble trap; see lib/lua/common/host_identity.lua).
         let rocm_gfx = rocm_gfx_present();
         let kfd = Path::new("/dev/kfd").exists();
         let intel_rt = intel_compute_runtime_present();
@@ -4664,7 +4740,7 @@ fn resolve_host_id() -> (String, String) {
 /// nothing wrong in the tree. Taking the input here deletes the shared global
 /// from the tests instead of scheduling around it; production reads the
 /// environment exactly once, in `resolve_host_id`.
-fn resolve_host_id_from(input: Option<&str>) -> (String, String) {
+pub(crate) fn resolve_host_id_from(input: Option<&str>) -> (String, String) {
     if let Some(v) = input
         && let Some(id) = normalize_node_name(v)
     {
@@ -6903,7 +6979,7 @@ mod tests {
     /// string is IDENTICAL on both hosts and a fingerprint resting on it would
     /// bless a false twin — and every accel number keyed on that control would
     /// have silently inherited a hardware difference. The CPU fields are what
-    /// actually separate them. `scripts/hardware-fingerprint.sh` documents the
+    /// actually separate them. `scripts/lua/hardware-fingerprint.lua` documents the
     /// same trap; this is the Rust side of it.
     #[test]
     fn fingerprint_separates_the_hosts_the_fleet_called_twins() {

@@ -79,7 +79,7 @@ local SURFACES = {
     "methodology.yaml",
     "methodology",
     -- SECOND-LEVEL INVOKERS, listed explicitly ON PURPOSE (see the header):
-    -- check-archive-answerability.sh <- archive-plan-packets.sh (2026-08-21)
+    -- check-archive-answerability.lua <- archive-plan-packets.sh (2026-08-21; Lua since 2861-4m38)
     "scripts/archive-plan-packets.sh",
     -- 1194-davi: an advisory run from the LAND path, which a land that adopts
     -- a valid stamp (1174-u5wp) reaches without any gate.
@@ -96,7 +96,7 @@ local SURFACES = {
     -- 861-n7f5: check-engine-cpu-dispatch (the .lua since 2199-luab) via a $(dirname)-relative path.
     "scripts/bench-inference-floor.sh",
     -- 1129-xm5z: check-host-tools.sh's SPEC table names each <prover>, which
-    -- test-host-tools.sh then runs from a variable (invisible to a name scan).
+    -- test-host-tools.lua (the .sh until 2855-d4w3) then runs from a variable (invisible to a name scan).
     "scripts/check-host-tools.sh",
     -- 2717-7v6d: the SPEC rows (and their <prover> names) now live here as data.
     "scripts/host-tools-spec.txt",

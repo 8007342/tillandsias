@@ -371,7 +371,17 @@ else
     _sie_verdict="skip:embed-endpoint:helper-absent:$_sie_embed_lib"
 fi
 EMBED_EP="${TILLANDSIAS_EMBED_ENDPOINT:-}"
-EMBED_MODEL="${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}"
+# ORDER 2844-7aax: the default follows the backend, and an ollama name is
+# never sent to (or keyed in the chunk store for) a Lemonade endpoint.
+if declare -F embed_model_for_backend >/dev/null 2>&1; then
+    EMBED_MODEL="${TILLANDSIAS_EMBED_MODEL:-$(embed_model_for_backend "$EMBED_EP")}"
+    if ! _sie_guard="$(embed_model_guard "$EMBED_EP" "$EMBED_MODEL")"; then
+        _afford "the embed model is an ollama name but the endpoint is Lemonade, so every embed would 404 and the chunk store would be keyed under the wrong model" "unset TILLANDSIAS_EMBED_MODEL (the Lemonade id is derived) or set a Lemonade id such as Qwen3-Embedding-0.6B-GGUF"; echo "blocked:spec-index:$_sie_guard"
+        exit 1
+    fi
+else
+    EMBED_MODEL="${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}"
+fi
 BATCH="${TILLANDSIAS_SPEC_INDEX_BATCH:-64}"
 # nomic-embed-text truncates past its context anyway; cutting here keeps one
 # oversized chunk from failing a whole batch and stalling the build.
@@ -485,6 +495,42 @@ _refuse_unwritable() {
 # derivation applies to an explicit endpoint (967-xq5e).
 _stage_parent="${TILLANDSIAS_SPEC_INDEX_TMPDIR:-$INDEX_ROOT}"
 mkdir -p "$_stage_parent" 2>/dev/null || true
+
+# ── OWNERSHIP OF LOCK AND STAGING (order 2828-f77a) ─────────────────────────
+# The root lives on the per-project cache VOLUME, which outlives the forge. A
+# forge removed mid-build (podman rm -f: SIGKILL, no EXIT trap) leaves its
+# .build.lock and its staging dir behind, and the pid inside names a process in
+# a pid namespace that no longer exists. `kill -0` from the next forge then
+# asks about an unrelated pid — often alive (small container pids repeat) — so
+# the dead lock read `already-building` forever, no batch ever ran, and the
+# chunk store never grew (lenovinha 2026-12-12: reused=0 on every launch, four
+# leaked staging dirs). So each owner records host (uname -n: the container) +
+# pid, and the live builder touches its pid file after every batch. An owner is
+# stale when it is on THIS host and its pid is dead, or on another host and its
+# heartbeat is older than TILLANDSIAS_SPEC_INDEX_STALE_S (a live foreign builder
+# on a shared volume heartbeats well inside that; the default 900 s exceeds
+# the 300 s ceiling on one embed request).
+_SI_HOST="$(uname -n 2>/dev/null || echo unknown)"
+_si_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
+_si_owner_stale() {
+    local d="$1" pid host ref age
+    pid="$(tr -d '[:space:]' < "$d/pid" 2>/dev/null)" || pid=""
+    host="$(tr -d '[:space:]' < "$d/host" 2>/dev/null)" || host=""
+    if [ -n "$pid" ] && [ "$host" = "$_SI_HOST" ]; then
+        kill -0 "$pid" 2>/dev/null && return 1
+        return 0
+    fi
+    ref="$d/pid"; [ -e "$ref" ] || ref="$d"
+    age=$(( $(date +%s) - $(_si_mtime "$ref") ))
+    [ "$age" -gt "${TILLANDSIAS_SPEC_INDEX_STALE_S:-900}" ]
+}
+_si_claim() { printf '%s\n' "$$" > "$1/pid"; printf '%s\n' "$_SI_HOST" > "$1/host"; }
+for _si_d in "$_stage_parent"/.spec-index-ensure.*; do
+    [ -d "$_si_d" ] || continue
+    if _si_owner_stale "$_si_d"; then
+        rm -rf "$_si_d" && echo "spec-index: removed stale staging dir $_si_d (2828-f77a)" >&2
+    fi
+done
 work="$(mktemp -d "$_stage_parent/.spec-index-ensure.XXXXXX" 2>/dev/null)" || {
     # Fall back to the ambient TMPDIR rather than refusing: a host whose index
     # root is momentarily unwritable is worse off with no build at all than
@@ -493,6 +539,7 @@ work="$(mktemp -d "$_stage_parent/.spec-index-ensure.XXXXXX" 2>/dev/null)" || {
         _afford "no staging directory could be made under the index root or under TMPDIR, so nothing can be built" "free space or fix permissions on TMPDIR (or point TMPDIR at a writable directory), then re-run scripts/spec-index-ensure.sh"; echo "blocked:spec-index:no-tmpdir"; exit 1; }
     echo "spec-index: staging in ${TMPDIR:-/tmp} — could not create a staging dir under $_stage_parent (964-zedm)" >&2
 }
+_si_claim "$work"
 LOCK_DIR=""
 _cleanup() {
     rm -rf "$work"
@@ -628,9 +675,11 @@ fi
 # builders on one endpoint, which is exactly what this exists to prevent.
 LOCK_DIR="$INDEX_ROOT/.build.lock"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-    # A stale lock from a killed builder must not wedge the index forever.
-    if [ -f "$LOCK_DIR/pid" ] && ! kill -0 "$(cat "$LOCK_DIR/pid" 2>/dev/null)" 2>/dev/null; then
-        rm -rf "$LOCK_DIR"
+    # A stale lock from a killed builder must not wedge the index forever
+    # (2828-f77a: dead here, or a foreign owner whose heartbeat stopped).
+    if _si_owner_stale "$LOCK_DIR"; then
+        echo "spec-index: reclaimed stale build lock (pid $(cat "$LOCK_DIR/pid" 2>/dev/null) on $(cat "$LOCK_DIR/host" 2>/dev/null || echo unknown-host)) (2828-f77a)" >&2
+        rm -rf "$LOCK_DIR" "$INDEX_ROOT/.build.progress"
         mkdir "$LOCK_DIR" 2>/dev/null || { LOCK_DIR=""; echo "skip:spec-index:locked"; exit 0; }
     else
         LOCK_DIR=""
@@ -638,7 +687,11 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
         exit 0
     fi
 fi
-printf '%s\n' "$$" > "$LOCK_DIR/pid"
+_si_claim "$LOCK_DIR"
+# 2828-f77a: progress from the moment the lock is held, so a reader in this
+# window answers not-ready:spec-index:building, never unsupported. The todo is
+# the whole corpus until the delta below narrows it.
+printf '0 %s %s %s\n' "$n_chunks" "$n_chunks" "$(date +%s)" > "$INDEX_ROOT/.build.progress" 2>/dev/null || true
 
 # DOUBLE-CHECK UNDER THE LOCK. Another builder may have published this exact
 # fingerprint between our miss above and our acquisition here; re-embedding it
@@ -829,6 +882,7 @@ _yield_to_gates() {
 # 2812-hm9s: the embed start, recorded as the 4th progress field so a reader
 # can estimate retry_after_s from the measured rate (done / elapsed).
 _embed_started="$(date +%s)"
+printf '0 %s %s %s\n' "$n_todo" "$n_chunks" "$_embed_started" > "$INDEX_ROOT/.build.progress" 2>/dev/null || true
 for part in "$work"/b/part-*; do
     [ -e "$part" ] || break
     _yield_to_gates
@@ -981,6 +1035,7 @@ for part in "$work"/b/part-*; do
     # Progress for readers (2810-m76n): "<done> <todo> <chunks> <started-epoch>" (2812-hm9s).
     _embed_done=$(( ${_embed_done:-0} + got ))
     printf '%s %s %s %s\n' "$_embed_done" "$n_todo" "$n_chunks" "$_embed_started" > "$INDEX_ROOT/.build.progress" 2>/dev/null || true
+    touch "$LOCK_DIR/pid" "$work/pid" 2>/dev/null || true   # heartbeat (2828-f77a)
     # 2810-m76n: persist this batch NOW, so a killed run keeps it.
     if [ -n "$STORE_DIR" ]; then
         _bdims="$(head -1 "$work/batch-vecs.jsonl" | awk '{ print gsub(/,/, ",") + 1 }')"
@@ -1044,7 +1099,19 @@ if [ "$n_reused" -gt 0 ] && [ "$_sample" -gt 0 ]; then
         _got="$(curl -fsS --max-time 120 "$EMBED_EP/embeddings" -H 'Content-Type: application/json' \
             -d "$_probe" 2>/dev/null | jq -c '.data[0].embedding' 2>/dev/null)"
         [ -n "$_got" ] && [ "$_got" != null ] || continue   # endpoint hiccup: not a mis-join
-        if [ "$_got" != "$_cached" ]; then
+        # 2869-6ken: SAME VECTOR, NOT SAME BYTES. A GPU embedder can return the
+        # same chunk's vector differing in the last bits from how it was built
+        # (macuahuitl 2026-12-14, nomic-embed-text on CUDA: published vs re-embed
+        # cosine 0.999991), and the byte compare refused every delta there, so
+        # the index went stale. A mis-join sits far lower (0.17-0.55 measured on
+        # both hosts), so cosine >= 0.999 with equal length keeps the net.
+        if ! awk -v a="$_got" -v b="$_cached" -v min="${TILLANDSIAS_SPEC_INDEX_IDENTITY_MIN_COS:-0.999}" 'BEGIN {
+                gsub(/[][ ]/, "", a); gsub(/[][ ]/, "", b)
+                n = split(a, x, ","); m = split(b, y, ",")
+                if (n != m || n == 0) exit 1
+                for (i = 1; i <= n; i++) { d += x[i] * y[i]; p += x[i] * x[i]; q += y[i] * y[i] }
+                if (p <= 0 || q <= 0) exit 1
+                exit !(d / sqrt(p * q) >= min + 0) }'; then
             # affordance-ok: the stderr block right after this verdict says why it refused and what to do
             echo "blocked:spec-index:delta-identity-mismatch-at-chunk-$_line"
             echo "  a REUSED vector is not the embedding of the chunk it was paired with;" >&2

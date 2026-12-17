@@ -1,4 +1,4 @@
-# @trace order:1324-ujvb, spec:ci-release
+# @trace order:1324-ujvb, order:2890-myhr, spec:ci-release
 name: litmus:cosign-arrives-verified
 spec: ci-release
 description: >
@@ -38,7 +38,7 @@ severity: critical
 size: long
 phase: pre-build
 preconditions:
-  - workspace contains scripts/ensure-cosign.sh
+  - workspace contains scripts/lua/ensure-cosign.lua
   - workspace contains scripts/cosign-release.pin
 critical_path:
   - step: "the trust anchor and both verification directions hold, and every negative control is rejected"

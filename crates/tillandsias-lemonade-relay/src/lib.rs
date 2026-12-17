@@ -607,6 +607,23 @@ pub fn health_with_profile(projected: String, profile: Option<&str>) -> String {
     }
 }
 
+/// ORDER 2848-iybw: the host's residency pick as `tillandsias_home_model`
+/// (null: embedder only) and `tillandsias_budget_mib`. None, or a body that
+/// is not a JSON object: unchanged.
+pub fn health_with_residency(projected: String, pick: Option<(Option<String>, u64)>) -> String {
+    let Some((home, budget)) = pick else {
+        return projected;
+    };
+    match serde_json::from_str::<serde_json::Value>(&projected) {
+        Ok(serde_json::Value::Object(mut m)) => {
+            m.insert("tillandsias_home_model".into(), home.into());
+            m.insert("tillandsias_budget_mib".into(), budget.into());
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => projected,
+    }
+}
+
 pub fn project_health(body: &[u8]) -> Result<String, String> {
     let v: serde_json::Value =
         serde_json::from_slice(body).map_err(|e| format!("bad /health json: {e}"))?;
@@ -725,6 +742,7 @@ struct Refusal {
     status: u16,
     name: &'static str,
     detail: Option<String>,
+    hint: Option<String>,
 }
 
 impl Refusal {
@@ -733,6 +751,7 @@ impl Refusal {
             status,
             name,
             detail: None,
+            hint: None,
         }
     }
 
@@ -741,13 +760,41 @@ impl Refusal {
             status,
             name,
             detail: Some(printable(detail)),
+            hint: None,
         }
     }
 
+    /// Attach the next-step text an agent reads under the refusal line.
+    fn hinted(mut self, hint: String) -> Self {
+        self.hint = Some(hint);
+        self
+    }
+
+    /// The default next step for a refusal with no specific hint.
+    fn default_hint(&self) -> Option<String> {
+        match self.name {
+            "route-not-allowed" | "query-not-allowed" | "upgrade-not-allowed" => Some(format!(
+                "the relay forwards only these Lemonade routes: {}; anything else (pull, load, delete, tokenize, websockets) is a host decision. Count tokens locally, and ask the operator for model changes.",
+                ROUTES
+                    .iter()
+                    .map(|r| format!("{} {}", r.method, r.path))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            _ => None,
+        }
+    }
+
+    /// First line: the stable machine token scripts match on. Second line,
+    /// when known: `hint: <what to do instead>` for an agent reading it.
     fn body(&self) -> String {
-        match &self.detail {
+        let head = match &self.detail {
             Some(d) => format!("refused:lemonade-relay:{}:{d}", self.name),
             None => format!("refused:lemonade-relay:{}", self.name),
+        };
+        match self.hint.clone().or_else(|| self.default_hint()) {
+            Some(h) => format!("{head}\nhint: {h}"),
+            None => head,
         }
     }
 
@@ -1011,6 +1058,7 @@ pub fn busy_response(busy: &LoadBusy) -> Vec<u8> {
         "error": "busy",
         "reason": busy.reason,
         "retry_after_seconds": secs,
+        "hint": busy_hint(&busy.reason, secs),
     })
     .to_string();
     format!(
@@ -1019,6 +1067,27 @@ pub fn busy_response(busy: &LoadBusy) -> Vec<u8> {
         body.len()
     )
     .into_bytes()
+}
+
+/// The next step for an agent that got a busy answer, by its reason token.
+pub fn busy_hint(reason: &str, secs: u64) -> String {
+    if reason.starts_with("load_floor:preload-failed") {
+        "the model failed to load on the host; see reason for the alternatives this host allows, and name one of them rather than retrying the same model".into()
+    } else if reason.starts_with("load_floor:preloading") {
+        format!(
+            "the host is still loading this model; retry the same request after {secs}s, or name a model that is already resident (GET /api/v1/health lists all_models_loaded)"
+        )
+    } else if reason.starts_with("pool_busy") {
+        format!(
+            "this large model serves one request at a time and is busy; retry after {secs}s or use a smaller role model"
+        )
+    } else if reason.starts_with("load_floor:residency-unknown") {
+        format!(
+            "the relay could not ask Lemonade what is loaded (Lemonade may be restarting); retry after {secs}s"
+        )
+    } else {
+        format!("retry after {secs}s")
+    }
 }
 
 /// How often an unknown preamble may trigger a lane refresh.
@@ -1250,6 +1319,10 @@ impl Relay {
                         body,
                         self.chat_guard.as_ref().and_then(|g| g.profile()),
                     );
+                    let body = health_with_residency(
+                        body,
+                        self.chat_guard.as_ref().and_then(|g| g.residency()),
+                    );
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
                          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -1327,8 +1400,14 @@ impl Relay {
                         return;
                     }
                     Err(AdmitError::Refused { name, model }) => {
-                        self.refuse(&mut guest, &lane, route, Refusal::with(403, name, &model))
-                            .await;
+                        let hint = guard.refusal_hint(name, &model).await;
+                        self.refuse(
+                            &mut guest,
+                            &lane,
+                            route,
+                            Refusal::with(403, name, &model).hinted(hint),
+                        )
+                        .await;
                         return;
                     }
                 }
@@ -1963,7 +2042,8 @@ async fn dial_worker<D, F, S>(
 pub mod chat;
 pub mod embed;
 pub use chat::{
-    AdmitError, ChatGuard, ChatPermit, ChatPolicy, chat_load_body, chat_load_body_with_args,
+    AdmitError, ChatGuard, ChatPermit, ChatPolicy, RoomCheck, chat_load_body,
+    chat_load_body_with_args,
 };
 
 #[cfg(test)]

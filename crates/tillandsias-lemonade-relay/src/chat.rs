@@ -32,6 +32,10 @@ pub struct ChatPolicy {
     /// The profile's `chat_ctx_size`. `None` sends no ctx_size, so Lemonade's
     /// saved per-model options (recipe_options.json) apply untouched.
     pub ctx_size: Option<u32>,
+    /// 2875-3w9v: a model's own ctx_size from its default (not `_treatment`)
+    /// param_set, which overrides `ctx_size` for that model (linux-cuda:
+    /// Qwen4-35B-A3B at 131072, Qwen3-4B at 32768).
+    pub model_ctx: BTreeMap<String, u32>,
     /// Models that take one in-flight request (the profile's `fat` list).
     pub fat: BTreeSet<String>,
     /// Per-model llama.cpp server args from the profile (order 2708-mmnv), e.g.
@@ -60,12 +64,18 @@ impl ChatPolicy {
         Self {
             roles,
             ctx_size,
+            model_ctx: BTreeMap::new(),
             fat,
             llamacpp_args: BTreeMap::new(),
             profile: None,
             retry_after_secs: 5,
             load_wait: Duration::from_secs(110),
         }
+    }
+
+    /// The ctx_size `model` is loaded with: its own, else the profile's.
+    pub fn ctx_for(&self, model: &str) -> Option<u32> {
+        self.model_ctx.get(model).copied().or(self.ctx_size)
     }
 
     /// How many answers one lane may have in flight on `model` (2753-q6mt,
@@ -124,6 +134,7 @@ pub enum AdmitError {
 pub struct ChatGuard {
     admin: Arc<dyn EmbedAdmin>,
     policy: ChatPolicy,
+    room: Option<Arc<dyn RoomCheck>>,
     inflight: Arc<Mutex<HashMap<String, usize>>>,
     loading: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -148,9 +159,21 @@ impl ChatGuard {
         Self {
             admin,
             policy,
+            room: None,
             inflight: Arc::new(Mutex::new(HashMap::new())),
             loading: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// ORDER 2848-iybw: refuse a load that does not fit the RAM measured now.
+    pub fn with_room_check(mut self, room: Arc<dyn RoomCheck>) -> Self {
+        self.room = Some(room);
+        self
+    }
+
+    /// The host's residency pick for /health (home model, budget MiB).
+    pub fn residency(&self) -> Option<(Option<String>, u64)> {
+        self.room.as_ref().and_then(|r| r.report())
     }
 
     /// The role-map profile the host runs (see [`ChatPolicy::profile`]).
@@ -161,6 +184,44 @@ impl ChatGuard {
     /// [`ChatPolicy::slots`] for this guard's policy.
     pub fn slots(&self, model: &str) -> u32 {
         self.policy.slots(model)
+    }
+
+    /// The models this host's profile lets the relay load, comma-joined.
+    fn role_list(&self, except: &str) -> String {
+        let v: Vec<&str> = self
+            .policy
+            .roles
+            .iter()
+            .map(String::as_str)
+            .filter(|m| *m != except)
+            .collect();
+        if v.is_empty() {
+            "none (no role map for this host)".into()
+        } else {
+            v.join(", ")
+        }
+    }
+
+    /// What an agent that met an [`AdmitError::Refused`] can do next: the
+    /// models it may name instead, which are resident now, and the router.
+    pub async fn refusal_hint(&self, name: &str, model: &str) -> String {
+        let profile = self.policy.profile.as_deref().unwrap_or("unnamed");
+        let resident = match self.admin.loaded_models().await {
+            Ok(l) if !l.is_empty() => l.join(", "),
+            Ok(_) => "none".into(),
+            Err(_) => "unknown".into(),
+        };
+        match name {
+            "not-a-role" => format!(
+                "{model} is downloaded in Lemonade but is not a role model of this host's profile '{profile}', so the relay will not load it. Name one of: {}. Resident now: {resident}. Or send model=auto to the forge router (http://localhost:13306/v1) and it picks a role model.",
+                self.role_list(model)
+            ),
+            "not-resident" => format!(
+                "a delegated call never loads a model; {model} is not loaded. Resident now: {resident}. Delegate to a resident model, or make a normal (non-delegated) request so the relay loads a role model of profile '{profile}': {}.",
+                self.role_list("")
+            ),
+            _ => format!("profile '{profile}'; role models: {}", self.role_list("")),
+        }
     }
 
     fn busy(&self, reason: String) -> LoadBusy {
@@ -231,15 +292,25 @@ impl ChatGuard {
             if self.resident(model).await? {
                 return Ok(());
             }
-            tracing::info!(%model, ctx = ?self.policy.ctx_size, "lemonade relay: preloading a role chat model");
+            if let Some(room) = self.room.as_ref()
+                && room.fits(model) == Some(false)
+            {
+                return Err(self.busy(format!("pool_busy:low-memory:{model}")));
+            }
+            tracing::info!(%model, ctx = ?self.policy.ctx_for(model), "lemonade relay: preloading a role chat model");
             self.admin
                 .load(chat_load_body_with_args(
                     model,
-                    self.policy.ctx_size,
+                    self.policy.ctx_for(model),
                     self.policy.llamacpp_args.get(model).map(String::as_str),
                 ))
                 .await
-                .map_err(|e| self.busy(format!("load_floor:preload-failed:{model}: {e}")))
+                .map_err(|e| {
+                    self.busy(format!(
+                        "load_floor:preload-failed:{model}: {e}; Lemonade could not load it on this host (usually not enough free memory, or its backend is unavailable); retrying the same model will likely fail again; name another role model instead: {}",
+                        self.role_list(model)
+                    ))
+                })
         })
         .await;
         match r {
@@ -261,7 +332,7 @@ impl ChatGuard {
 /// The chat guard's policy from one role-map profile (order 2683-g4e6), shared by
 /// every host relay (Linux headless, the macOS tray, order 2714-v64k): roles = its
 /// `preload` plus every model its `roles` lists; ctx = its `chat_ctx_size` (None if
-/// absent); fat = its `fat` list (empty if absent). An unreadable map or a missing
+/// absent), overridden per model by a default param_set's ctx_size (2875-3w9v); fat = its `fat` list (empty if absent). An unreadable map or a missing
 /// profile gives an empty role set, so the guard loads nothing (resident models are
 /// still served). Returns the policy and a note on where it came from.
 pub fn chat_policy_from(role_map: &str, profile: &str) -> (ChatPolicy, String) {
@@ -293,8 +364,34 @@ pub fn chat_policy_from(role_map: &str, profile: &str) -> (ChatPolicy, String) {
         .and_then(|c| c.as_u64())
         .and_then(|n| u32::try_from(n).ok());
     let fat = strings(p.get("fat"));
-    (
-        ChatPolicy::from_profile(roles, ctx, fat),
-        format!("role map profile {profile}"),
-    )
+    let mut policy = ChatPolicy::from_profile(roles, ctx, fat);
+    // 2875-3w9v: per-model ctx from each default param_set.
+    for f in p
+        .get("param_sets")
+        .and_then(|s| s.as_object())
+        .into_iter()
+        .flat_map(|s| s.values())
+    {
+        if f.get("_treatment").and_then(|t| t.as_bool()) == Some(true) {
+            continue;
+        }
+        let model = f.get("model").and_then(|m| m.as_str());
+        let c = f
+            .get("ctx_size")
+            .and_then(|c| c.as_u64())
+            .filter(|c| *c > 0)
+            .and_then(|n| u32::try_from(n).ok());
+        if let (Some(m), Some(c)) = (model, c) {
+            policy.model_ctx.insert(m.to_string(), c);
+        }
+    }
+    (policy, format!("role map profile {profile}"))
+}
+
+/// ORDER 2848-iybw: the host's view of RAM for a chat load. `fits` is None
+/// when the host cannot say (no measurement, uncosted model): the load goes
+/// ahead as before. `report` is projected into the relay's `/health`.
+pub trait RoomCheck: Send + Sync {
+    fn fits(&self, model: &str) -> Option<bool>;
+    fn report(&self) -> Option<(Option<String>, u64)>;
 }

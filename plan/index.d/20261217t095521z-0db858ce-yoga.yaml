@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: jq-loop-callers-need-restructuring-not-dispatch-conversion
+    field: next_action
+    value: |-
+      RESCOPED 2026-12-17 by yoga at the coordinator's request. Scope is the three scripts of the original 17 that are still shell; the other 14 are gone or ported.
+      - scripts/bench-accel-lane.sh, jq inside the embed and generate rep loops
+      - scripts/bench-inference-floor.sh, jq inside the prefill and tool-call trial loops
+      - scripts/spec-index-ensure.sh, jq once per embed batch, per stored generation and per identity sample
+      Do not use scripts/lib/tool-materialize.sh or fast_tool. PR #2507 (2922-67yq) removes them, and none of the three ever used them. Port each script to Lua, which parses JSON in the runner, or record at the call site why jq stays. The exit criteria about the toolbox path and about the refusal-calibration scripts no longer apply.
+      All three are Local Models code (inference benchmarks and the spec index), so memo or doris should take this row. Yoga is told by the operator not to. Line positions were read from trunk on 2026-12-17; nothing was run.
+    ts: "2026-12-17T09:55:21Z"
+    host: yoga
+    replaces_sha256: "606ea7a1eee1b588a8f89e5c0a7e72e1650c075f7cfebeeeecf72bf44f9ad5d4"
+
+events:
+  - packet_id: jq-loop-callers-need-restructuring-not-dispatch-conversion
+    event:
+      type: progress
+      ts: "2026-12-17T09:55:21Z"
+      host: yoga
+      summary: |-
+        status 'RESCOPED 2026-12-17 by yoga at the coordinator's request. Scope is the three scripts of the original 17 that are still shell; the other 14 are gone or ported.
+        - scripts/bench-accel-lane.sh, jq inside the embed and generate rep loops
+        - scripts/bench-inference-floor.sh, jq inside the prefill and tool-call trial loops
+        - scripts/spec-index-ensure.sh, jq once per embed batch, per stored generation and per identity sample
+        Do not use scripts/lib/tool-materialize.sh or fast_tool. PR #2507 (2922-67yq) removes them, and none of the three ever used them. Port each script to Lua, which parses JSON in the runner, or record at the call site why jq stays. The exit criteria about the toolbox path and about the refusal-calibration scripts no longer apply.
+        All three are Local Models code (inference benchmarks and the spec index), so memo or doris should take this row. Yoga is told by the operator not to. Line positions were read from trunk on 2026-12-17; nothing was run.' (not terminal) with evidence_refs: coordinator request 2026-12-17; three scripts read on trunk

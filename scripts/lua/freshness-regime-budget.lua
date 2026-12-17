@@ -1,7 +1,7 @@
 -- @trace order:1038-d7vw, order:2634-a4sn
 --
 -- freshness-regime-budget.lua — print the wall-clock budget, in milliseconds,
--- that scripts/freshness-inventory.sh must meet ON THIS FILESYSTEM.
+-- that scripts/lua/freshness-inventory.lua must meet ON THIS FILESYSTEM.
 --
 -- WHY THE BUDGET IS NAMED BY REGIME AND NOT BY HOST (operator ruling via
 -- macuahuitl-fedora, 2026-09-05, on esme-windows's three-way control).

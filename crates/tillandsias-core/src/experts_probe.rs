@@ -86,6 +86,18 @@ pub const COSINE_MIN: f64 = 0.99;
 /// one: an explanation must stream at least about reading speed (roughly 5
 /// words/s, about 8 tokens/s) for `explain-large` to beat `explain-small`'s
 /// shorter answer. `explain-small` has no floor (it is the product's floor).
+/// 2918-exrb: the p90 of `xs` (linear interpolation), None when empty.
+pub fn p90_of(xs: &[f64]) -> Option<f64> {
+    if xs.is_empty() {
+        return None;
+    }
+    let mut s = xs.to_vec();
+    s.sort_by(|a, b| a.total_cmp(b));
+    let k = (s.len() - 1) as f64 * 0.9;
+    let (f, c) = (k.floor() as usize, k.ceil() as usize);
+    Some(s[f] + (s[c] - s[f]) * (k - f as f64))
+}
+
 pub fn decode_floor_tps(rung: Rung) -> f64 {
     match rung {
         Rung::ExplainLarge => 8.0,
@@ -185,6 +197,11 @@ pub struct ProbeRecord {
     pub prefill_tps: Option<f64>,
     /// Generated tokens/s, the slowest run. None for an embedder.
     pub decode_tps: Option<f64>,
+    /// 2918-exrb: p90 over the runs of the per-prompt wall time, in ms (one
+    /// run's elapsed time over the prompt count). None when not measured; a
+    /// record written before this field reads as None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p90_ms: Option<f64>,
     /// UTC, RFC 3339.
     pub measured_at: String,
 }
@@ -363,6 +380,7 @@ impl AgreementProbe for MeasuredProbe<'_> {
         Some(MeasuredSpeed {
             prefill_tps: r.prefill_tps,
             decode_tps: r.decode_tps,
+            p90_ms: r.p90_ms,
         })
     }
 
@@ -630,12 +648,14 @@ impl ProbeRunner<'_> {
             .map_err(|e| RunnerRefusal::ReferenceFailed {
                 detail: format!("{e:?}"),
             })?;
+        let ref_started = std::time::Instant::now();
         let reference = self
             .backend
             .run(&cpu, model, task, PROBE_PROMPTS)
             .map_err(|e| RunnerRefusal::ReferenceFailed {
                 detail: format!("{e:?}"),
             })?;
+        let ref_elapsed_ms = ref_started.elapsed().as_secs_f64() * 1000.0;
 
         let mut agreement = Agreement::Agrees {
             method: match task {
@@ -644,6 +664,7 @@ impl ProbeRunner<'_> {
             },
         };
         let (mut prefill, mut decode) = (None, None);
+        let mut per_prompt_ms: Vec<f64> = Vec::new();
         let mut runs = 0;
         // Every run is compared with the CPU reference; the first bad one ends
         // the session (fail fast).
@@ -670,6 +691,10 @@ impl ProbeRunner<'_> {
                     }
                     prefill = slowest(prefill, r.prefill_tps);
                     decode = slowest(decode, r.decode_tps);
+                    per_prompt_ms.push(
+                        started.elapsed().as_secs_f64() * 1000.0
+                            / PROBE_PROMPTS.len().max(1) as f64,
+                    );
                 }
                 Err(BackendError::EngineMissing { detail }) if run == 1 => {
                     return Err(RunnerRefusal::EngineMissing {
@@ -688,6 +713,7 @@ impl ProbeRunner<'_> {
             }
         }
         let agrees = matches!(agreement, Agreement::Agrees { .. });
+        let p90 = p90_of(&per_prompt_ms);
         let record = |dev: &MeasuredDevice, v: DeviceVersions, agreement, p, dc| ProbeRecord {
             schema_version: PROBE_SCHEMA_VERSION,
             key: ProbeKey {
@@ -703,6 +729,7 @@ impl ProbeRunner<'_> {
             agreement,
             prefill_tps: p,
             decode_tps: dc,
+            p90_ms: None,
             measured_at: now_utc.into(),
         };
         let dev_rec = record(
@@ -712,6 +739,8 @@ impl ProbeRunner<'_> {
             prefill.filter(|_| agrees),
             decode.filter(|_| agrees),
         );
+        let mut dev_rec = dev_rec;
+        dev_rec.p90_ms = p90.filter(|_| agrees);
         let mut cpu_rec = record(
             &cpu,
             cpu_v,
@@ -722,6 +751,8 @@ impl ProbeRunner<'_> {
             reference.decode_tps,
         );
         cpu_rec.runs = 1;
+        // The CPU reference is one run: its p90 is that run's per-prompt time.
+        cpu_rec.p90_ms = Some(ref_elapsed_ms / PROBE_PROMPTS.len().max(1) as f64);
         Ok((dev_rec, cpu_rec))
     }
 }
@@ -824,6 +855,7 @@ pub fn demote(
         agreement: Agreement::Disagrees { disagreement },
         prefill_tps: None,
         decode_tps: None,
+        p90_ms: None,
         measured_at: now_utc.into(),
     };
     cache.upsert(r.clone());

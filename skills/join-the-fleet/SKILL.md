@@ -129,7 +129,7 @@ Bare metal (all three OSes):
    --with-token`, stdin), never an agent.
 6. **Start-of-day maintenance**: `tillandsias-plan script run scripts/lua/check-daily-maintenance.lua`;
    on `due:*` run the Start Of Day gate in skills/meta-orchestration once.
-7. **Experts answer**: `scripts/check-mcp-expert-health.sh`; if not,
+7. **Experts answer**: `tillandsias-plan script run scripts/lua/check-mcp-expert-health.lua`; if not,
    `scripts/dev-host-experts.sh`. Reads go through the experts first
    (`plan_next`, `plan_status`, `methodology_ask`); the filesystem is the named
    fallback (CLAUDE.md, Bootstrap).
@@ -307,7 +307,7 @@ there.
      check-jq-callsite-ratchet, preflight-fixtures-default-target and
      check-issue-citation-convention, `cargo fmt --check`, the touched
      fixtures, the touched crates' tests and the SCOPED covering litmus
-     (`litmus-covering-specs.sh --relay-scope`, 1437-yfuh), and prints
+     (`litmus-covering-specs.lua --relay-scope`, 1437-yfuh), and prints
      ONE verdict line on stdout with per-item lines on stderr. Canonical:
      `methodology/multi-host-development.yaml` →
      `pull_merge_cadence.relay_preflight`.

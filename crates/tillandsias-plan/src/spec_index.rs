@@ -55,6 +55,25 @@ pub fn resolve_from(
     None
 }
 
+/// ORDER 2889-t2mk. What to do when no rung names a usable index, for the
+/// kind of host asking. macuahuitl's 2026-12-16 trial got
+/// `unsupported: no usable index` on a dev host and had to find
+/// `scripts/dev-host-experts.sh --enable` by hand: a dev host never builds
+/// the index until it is declared one (685-yidq). In a forge the launcher
+/// builds and publishes it, so the remedy there is a relaunch.
+pub fn no_index_remedy() -> String {
+    no_index_remedy_for(std::env::var("TILLANDSIAS_HOST_KIND").ok().as_deref())
+}
+
+/// [`no_index_remedy`] for an explicit host kind (`forge`, or anything else).
+pub fn no_index_remedy_for(host_kind: Option<&str>) -> String {
+    if host_kind == Some("forge") {
+        "remedy: relaunch the forge (the launcher builds and publishes the spec index; on a cold host the first build takes minutes and answers not-ready: meanwhile), or run scripts/spec-index-ensure.sh inside it".to_string()
+    } else {
+        "remedy: on a development host run scripts/dev-host-experts.sh --enable && scripts/spec-index-ensure.sh (the first declares this host a dev environment so the index is built and refreshed; the second builds it now)".to_string()
+    }
+}
+
 /// ORDER 879-gidx. Resolve the spec index the way the canonical shell ladder
 /// does (801-a2by: explicit dir, forge dir, forge root, podman volume, XDG),
 /// VALIDATING every rung. `None` means no rung names a usable index — the
@@ -205,6 +224,71 @@ fn is_read_only(path: &std::path::Path) -> bool {
 /// lemonade-role-model-benchmark.md).
 pub const QWEN3_EMBED_QUERY_PREFIX: &str = "Instruct: Given a question about this project, retrieve the relevant spec, code or documentation passage
 Query: ";
+
+/// ORDER 2844-7aax. The Lemonade embed default (lib-embed-endpoint.sh's
+/// LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT, order 2557-qemb).
+pub const LEMONADE_EMBED_MODEL_DEFAULT: &str = "Qwen3-Embedding-0.6B-GGUF";
+/// The ollama embed default; valid only against an ollama backend.
+pub const OLLAMA_EMBED_MODEL_DEFAULT: &str = "nomic-embed-text";
+
+/// The embedding backend an endpoint names: Lemonade serves `/api/v1`,
+/// everything else is OpenAI-shaped ollama (`/v1`). Same rule as
+/// lib-embed-endpoint.sh `_embed_backend_kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmbedBackend {
+    Lemonade,
+    Ollama,
+}
+
+impl EmbedBackend {
+    pub fn of(endpoint: &str) -> Self {
+        if endpoint.trim_end_matches('/').ends_with("/api/v1") {
+            Self::Lemonade
+        } else {
+            Self::Ollama
+        }
+    }
+}
+
+/// An ollama model name (`nomic-embed-text`, or any `name:tag`) against a
+/// Lemonade endpoint. Typed: [`std::fmt::Display`] is the refusal token
+/// `refused:embed-model:ollama-name-on-lemonade:<model>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OllamaNameOnLemonade(pub String);
+
+impl std::fmt::Display for OllamaNameOnLemonade {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "refused:embed-model:ollama-name-on-lemonade:{}", self.0)
+    }
+}
+
+fn is_ollama_name(model: &str) -> bool {
+    model == OLLAMA_EMBED_MODEL_DEFAULT || model.contains(':')
+}
+
+/// ORDER 2844-7aax. The embed model for `endpoint`: `requested` (the index's
+/// `.model`, else TILLANDSIAS_EMBED_MODEL) when given, else the backend's
+/// default. An ollama name against Lemonade is refused by name, never sent:
+/// Lemonade 404s it, and the model id keys the chunk store (2810-m76n), so a
+/// Lemonade vector filed under the ollama name would share a store with real
+/// nomic vectors. A changed id is a new store key and a full rebuild.
+pub fn embed_model_for_endpoint(
+    endpoint: &str,
+    requested: Option<&str>,
+) -> Result<String, OllamaNameOnLemonade> {
+    let backend = EmbedBackend::of(endpoint);
+    match requested.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(m) if backend == EmbedBackend::Lemonade && is_ollama_name(m) => {
+            Err(OllamaNameOnLemonade(m.to_string()))
+        }
+        Some(m) => Ok(m.to_string()),
+        None => Ok(match backend {
+            EmbedBackend::Lemonade => LEMONADE_EMBED_MODEL_DEFAULT,
+            EmbedBackend::Ollama => OLLAMA_EMBED_MODEL_DEFAULT,
+        }
+        .to_string()),
+    }
+}
 
 /// The prefix a query against an index embedded by `model` must carry.
 /// Qwen3-Embedding always takes its instruction (its documents are bare);
@@ -623,6 +707,62 @@ mod not_ready_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn embed_model_follows_the_backend_2844_7aax() {
+        use super::*;
+        // A Lemonade-backed lane resolves a Lemonade id.
+        assert_eq!(
+            embed_model_for_endpoint("http://inference:13305/api/v1", None).unwrap(),
+            "Qwen3-Embedding-0.6B-GGUF"
+        );
+        assert_eq!(
+            embed_model_for_endpoint(
+                "http://localhost:13305/api/v1/",
+                Some("nomic-embed-text-v1-GGUF")
+            )
+            .unwrap(),
+            "nomic-embed-text-v1-GGUF"
+        );
+        // An ollama-backed lane keeps nomic-embed-text.
+        assert_eq!(
+            embed_model_for_endpoint("http://inference:11434/v1", None).unwrap(),
+            "nomic-embed-text"
+        );
+        assert_eq!(
+            embed_model_for_endpoint("http://localhost:11434/v1", Some("nomic-embed-text"))
+                .unwrap(),
+            "nomic-embed-text"
+        );
+        // A planted ollama name against a (fake) Lemonade is refused by name.
+        let e = embed_model_for_endpoint("http://localhost:13305/api/v1", Some("nomic-embed-text"))
+            .unwrap_err();
+        assert_eq!(e, OllamaNameOnLemonade("nomic-embed-text".into()));
+        assert_eq!(
+            e.to_string(),
+            "refused:embed-model:ollama-name-on-lemonade:nomic-embed-text"
+        );
+        assert!(
+            embed_model_for_endpoint(
+                "http://localhost:13305/api/v1",
+                Some("nomic-embed-text:latest")
+            )
+            .is_err()
+        );
+    }
+
+    /// ORDER 2889-t2mk: the no-index remedy names the step for the host kind.
+    #[test]
+    fn the_no_index_remedy_is_host_aware() {
+        let dev = no_index_remedy_for(None);
+        assert!(
+            dev.contains("scripts/dev-host-experts.sh --enable && scripts/spec-index-ensure.sh"),
+            "{dev}"
+        );
+        let forge = no_index_remedy_for(Some("forge"));
+        assert!(forge.starts_with("remedy: relaunch the forge"), "{forge}");
+        assert_ne!(dev, forge);
+    }
+
     #[test]
     fn query_prefix_follows_the_index_model() {
         // 2557-qemb: Qwen3-Embedding gets its instruction, nomic keeps search_query:.

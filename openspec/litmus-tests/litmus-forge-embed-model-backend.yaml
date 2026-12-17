@@ -1,0 +1,30 @@
+# @trace spec:inference-policy-router
+# @trace order:2844-7aax
+name: litmus:forge-embed-model-backend
+spec: inference-policy-router
+phase: pre-build
+description: "The forge embed model follows the backend: a Lemonade endpoint resolves a Lemonade id (role map EMBED, else Qwen3-Embedding-0.6B-GGUF), an ollama endpoint keeps nomic-embed-text, and an ollama name against Lemonade is refused by name (refused:embed-model:ollama-name-on-lemonade:<model>) before any embed or chunk-store key."
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH (lib-embed-endpoint.sh reads the role map with node); without it the fixture says could-not-run
+  - the plan binary (resolve_plan_binary) and bash; no network, the Lemonade is an unanswered localhost URL
+
+critical_path:
+  - step: "backend-derived embed model, typed refusal, spec-index-ensure guard"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-embed-model-backend.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:forge-embed-model-backend:5 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "ok:forge-embed-model-backend:5 arms"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "forge-embed-model-backend"
+
+rollback:
+  on_failure: "read the FAIL line; the resolver is embed_model_for_backend / embed_model_guard in images/default/lib-embed-endpoint.sh"
+  command: "grep -n 'embed_model_guard' images/default/lib-embed-endpoint.sh images/default/lib-common.sh scripts/spec-index-ensure.sh"

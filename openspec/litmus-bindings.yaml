@@ -259,6 +259,8 @@ specs:
   - litmus:metrics-log-fallback-is-loud
   - litmus:mirror-upstream-auth-overwrite
   - litmus:mode-only-regression-gate
+  - litmus:no-direct-plan-bin-env-ratchet
+  - litmus:no-loopback-ip-literal
   - litmus:own-licence-declarations
   - litmus:parked-blocks-visibility-shape
   - litmus:pickup-role-grammar-shape
@@ -314,12 +316,12 @@ specs:
   - litmus:success-pattern-step-needs-exit-zero
   - litmus:terminal-status-vocabulary-shape
   - litmus:tool-dispatch-lib
-  - litmus:tool-materialization
   - litmus:unreferenced-guard-fixtures-run
   - litmus:unreferenced-lane-fixtures-run
   - litmus:unreferenced-slow-and-regime-fixtures-run
   - litmus:validator-surface-currency
   - litmus:verify-closure-shape
+  - litmus:windows-release-extract-without-unzip
   coverage_ratio: 75
   last_verified: '2026-08-17'
 - spec_id: codex-tray-launcher
@@ -369,6 +371,7 @@ specs:
   - litmus:flaky-installs-background
   - litmus:forge-agent-result-format
   - litmus:forge-copilot-harness
+  - litmus:forge-diagnostics-annex
   - litmus:forge-diagnostics-e2e
   - litmus:forge-firstrun-prebuilt-tools-arch-shape
   - litmus:forge-image-ships-plan-bin
@@ -394,6 +397,7 @@ specs:
   - litmus:harness-refresh-lock-owner
   - litmus:harness-rollback-shape
   - litmus:image-build-network-is-explicit
+  - litmus:local-models-lane-takes-a-prompt
   - litmus:local-models-launcher
   - litmus:no-pi-omp-lanes
   - litmus:npm-harness-install-idempotent-shape
@@ -536,15 +540,19 @@ specs:
   litmus_tests:
   - litmus:capability-manifest-guard
   - litmus:citation-frame-and-caller-relation
+  - litmus:claude-lane-local-experts
   - litmus:expert-capability-skew-honesty
   - litmus:expert-groundtruth-harness
   - litmus:expert-refresh-cargo-target-shape
+  - litmus:experts-config-data-ranks
+  - litmus:experts-retrieve-exact-mode
   - litmus:forge-entrypoints-source-agent-profile
   - litmus:forge-environment-discoverability-install-shape
   - litmus:forge-environment-discoverability-shape
   - litmus:forge-experts-discoverability-shape
   - litmus:forge-experts-ephemerality-shape
   - litmus:forge-experts-stale-source-honesty
+  - litmus:forge-facts-affordances
   - litmus:forge-impact-plan-cli
   - litmus:forge-impact-plan-in-image
   - litmus:forge-lsp-availability-shape
@@ -559,6 +567,7 @@ specs:
   - litmus:json-get-parity-binary-swap
   - litmus:lane-observed-startup-log
   - litmus:local-experts-every-lane
+  - litmus:local-experts-first-guidance
   - litmus:mcp-discoverability-shape
   - litmus:mcp-live-build-check-fixture
   - litmus:mcp-plan-resolver-pinning-shape
@@ -566,13 +575,16 @@ specs:
   - litmus:mcp-transport-death-trace-shape
   - litmus:mcp-usage-telemetry-shape
   - litmus:methodology-path-query-citability
+  - litmus:no-index-refusal-names-remedy
   - litmus:onboarding-cold-start-discovery
   - litmus:plan-answer-envelope-citability
   - litmus:plan-status-detail
   - litmus:project-answer-synthesis-refusal-typed
   - litmus:project-engine-capability-verdict-grammar
   - litmus:spec-index-ensure-refusals-carry-affordance
+  - litmus:tellme-prints-model-claims
   - litmus:tillandsias-doctor-names-every-fault
+  - litmus:usage-log-refusal-class-shape
   coverage_ratio: 80
   last_verified: '2026-08-10'
 - spec_id: forge-forward-compat
@@ -640,6 +652,7 @@ specs:
 - spec_id: gh-auth-script
   status: active
   litmus_tests:
+  - litmus:credential-probe-never-erases
   - litmus:gh-auth-script-shape
   - litmus:gh-auth-script-smoke
   coverage_ratio: 67
@@ -680,6 +693,7 @@ specs:
   - litmus:git-mirror-warm-start-keeps-tracking-refs
   - litmus:git-mirror-yaml-gate-accepts-plain-dates
   - litmus:git-mirror-yaml-gate-shape
+  - litmus:host-push-cert
   - litmus:initialize-bare-metal-host-idempotent
   - litmus:mirror-agent-relogin-cap
   - litmus:mirror-ca-trust-watch
@@ -749,6 +763,7 @@ specs:
   - litmus:inference-engine-slot-boundary-shape
   - litmus:inference-firstrun-default-models-shape
   - litmus:inference-gpu-device-args
+  - litmus:inference-lemonade-web-app-provisioned
   - litmus:inference-model-preload-policy
   - litmus:inference-model-warm-timing
   - litmus:inference-readiness-probe-shape
@@ -780,8 +795,13 @@ specs:
   - litmus:capability-relay-disarm
   - litmus:capability-resource-served
   - litmus:context-budget
+  - litmus:experts-permissive-auto-download
+  - litmus:experts-plan-prefers-present
   - litmus:experts-rungs-no-host-names
+  - litmus:forge-embed-model-backend
+  - litmus:forge-opencode-router-cloud-mode
   - litmus:forge-opencode-router-mode
+  - litmus:forge-router-transient-retry
   - litmus:forge-start-router
   - litmus:inference-policy-router-implementation
   - litmus:inference-policy-router-invariants-shape
@@ -790,6 +810,7 @@ specs:
   - litmus:local-models-experts-context
   - litmus:local-models-role-map
   - litmus:macos-local-chat-profile
+  - litmus:opencode-local-lanes-parallel-experts
   - litmus:render-surfaces-from-cap
   - litmus:router-ab-verdict
   - litmus:router-context-meter
@@ -797,10 +818,13 @@ specs:
   - litmus:router-decision-span
   - litmus:router-delegate
   - litmus:router-experts-passthrough
+  - litmus:router-first-turn-guard
   - litmus:router-meter-dump
   - litmus:router-runtime-hints
+  - litmus:router-seq-limit
   - litmus:router-tokenize-relay
   - litmus:router-turn-count
+  - litmus:router-turn-knobs
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command
@@ -945,7 +969,6 @@ specs:
   - litmus:forge-findings-persistence-shape
   - litmus:forge-liveness-probe-shape
   - litmus:issue-citation-convention
-  - litmus:issue-citation-convention-lua-parity
   - litmus:landed-but-open-shape
   - litmus:ledger-node-claim-shape
   - litmus:long-running-view-agreement
@@ -1022,6 +1045,7 @@ specs:
   status: active
   litmus_tests:
   - litmus:credential-isolation
+  - litmus:loop-success-probe-shape
   - litmus:opencode-web-session-otp-shape
   coverage_ratio: 75
   last_verified: '2026-05-30'
@@ -1422,6 +1446,7 @@ specs:
 - spec_id: observability-convergence
   status: active
   litmus_tests:
+  - litmus:centicolon-grader-attribution
   - litmus:observability-convergence-script-shape
   - litmus:observability-convergence-shape
   coverage_ratio: 75
@@ -1540,6 +1565,7 @@ specs:
   litmus_tests:
   - litmus:analyze-refusal-bands
   - litmus:apply-relabelled-561
+  - litmus:codex-mcp-spec-index-root
   - litmus:embed-pair-one-source
   - litmus:expert-serve-citations-only-if-used
   - litmus:expert-serve-endpoint-shape
@@ -1550,11 +1576,14 @@ specs:
   - litmus:experts-excerpt-ids-bound-to-commit
   - litmus:experts-project-docs-rank-first
   - litmus:experts-qwen3-floor-calibrated
+  - litmus:experts-retrieval-b-frozen-set
   - litmus:experts-retrieve-only-envelope
+  - litmus:forge-expert-corpus-build-window
   - litmus:forge-experts-image-binary
   - litmus:forge-mcp-embed-endpoint-lazy
   - litmus:measure-margin-bands
   - litmus:refusal-calibration-network
+  - litmus:spec-index-build-window
   - litmus:spec-index-not-ready-while-building
   - litmus:spec-index-step-reprobes-embed-endpoint
   - litmus:spec-index-store-persists-across-forges

@@ -32,6 +32,10 @@ local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
 local GUARD = ROOT .. "/scripts/check-credential-channel.sh"
 local GSRC = (fs.read("scripts/check-credential-channel.sh") or ""):gsub("\r", "")
 if GSRC == "" then T:refuse("guard-absent:scripts/check-credential-channel.sh") end
+-- The probes the guard sources from beside itself (2851-kzra). A mutation control
+-- writes a mutated PAIR, guard and helper, into one scratch directory.
+local HSRC = (fs.read("scripts/credential-keyring-probes.sh") or ""):gsub("\r", "")
+if HSRC == "" then T:refuse("helper-absent:scripts/credential-keyring-probes.sh") end
 local S = T:scratch()
 local W = S.abs
 local function has(s, x) return (s or ""):find(x, 1, true) ~= nil end
@@ -168,8 +172,19 @@ for _, l in ipairs(lines_of(GSRC)) do
     if ind then l = ind .. '_probe_cmd="true"' end
     old[#old + 1] = l
 end
-local OLD = W .. "/old-guard.sh"
-fs.write(OLD:sub(#ROOT + 2), table.concat(old, "\n") .. "\n")
+local oldh = {}
+for _, l in ipairs(lines_of(HSRC)) do
+    local ind = l:match("^( *)_probe_cmd=")
+    if ind then l = ind .. '_probe_cmd="true"' end
+    oldh[#oldh + 1] = l
+end
+local function pair(name, gtext, htext)
+    fs.mkdir(S.rel .. "/" .. name)
+    fs.write(S.rel .. "/" .. name .. "/check-credential-channel.sh", gtext)
+    if htext then fs.write(S.rel .. "/" .. name .. "/credential-keyring-probes.sh", htext) end
+    return W .. "/" .. name .. "/check-credential-channel.sh"
+end
+local OLD = pair("old", table.concat(old, "\n") .. "\n", table.concat(oldh, "\n") .. "\n")
 D = scratch_repo("e")
 g(D, "config", "credential.helper", "manager")
 out = guard(D, { script = OLD })
@@ -211,7 +226,7 @@ T:arm("7 an unreachable remote is still blocked:* and exits non-zero (the retry 
 -- the END-OF-PROBE-RETRIES line).
 local function strip(marker)
     local o, skip = {}, false
-    for _, l in ipairs(lines_of(GSRC)) do
+    for _, l in ipairs(lines_of(HSRC)) do
         if has(l, marker) then skip = true end
         if skip and has(l, "# END-OF-PROBE-RETRIES") then skip = false end
         if not skip then o[#o + 1] = l end
@@ -219,10 +234,10 @@ local function strip(marker)
     return table.concat(o, "\n") .. "\n", #o
 end
 local pre, npre = strip("# ORDER 876-exg2.")
-T:arm("8a PREMISE the 876-exg2 block was found and removed", npre < #lines_of(GSRC), "nothing stripped: the marker moved")
-fs.write(S.rel .. "/pre-876-guard.sh", pre)
+T:arm("8a PREMISE the 876-exg2 block was found and removed", npre < #lines_of(HSRC), "nothing stripped: the marker moved")
+local PRE876 = pair("pre-876", GSRC, pre)
 D = with_remote("mutation", "echo refused >&2; exit 1")
-out = guard(D, { script = W .. "/pre-876-guard.sh" })
+out = guard(D, { script = PRE876 })
 T:arm("8 MUTATION: the pre-fix guard calls our own hook a credential fault (arm 6 has teeth)", out:match("^blocked:") ~= nil, out)
 
 -- ── 8b. 886-qmdz: a BEHIND branch must not read as a credential fault. ─────
@@ -251,9 +266,9 @@ T:arm("8b3 no misleading credential remedy printed for a ref-state refusal", not
 
 -- ── 8c. MUTATION CONTROL for 886-qmdz: the pre-fix guard must fail arm 8b. ──
 local pre2, npre2 = strip("# ORDER 886-qmdz.")
-T:arm("8c PREMISE the 886-qmdz block was found and removed", npre2 < #lines_of(GSRC), "nothing stripped: the marker moved")
-fs.write(S.rel .. "/pre-886-guard.sh", pre2)
-out = guard(behind_repo("two"), { script = W .. "/pre-886-guard.sh" })
+T:arm("8c PREMISE the 886-qmdz block was found and removed", npre2 < #lines_of(HSRC), "nothing stripped: the marker moved")
+local PRE886 = pair("pre-886", GSRC, pre2)
+out = guard(behind_repo("two"), { script = PRE886 })
 T:arm("8c MUTATION: the pre-fix guard calls a behind branch a credential fault (arm 8b has teeth)", out:match("^blocked:") ~= nil, out)
 
 -- ═══ 892-aw9p: a correct verdict has a SHELF LIFE ══════════════════════
@@ -292,23 +307,51 @@ T:arm("12 no prior pass -> an ordinary verdict, not a false expiry",
 -- probe invocation site belongs inside credential_channel_verdict(); a probe added to the
 -- default path fails, a fourth added inside the function passes. Comment lines never count
 -- (888-m75r). Declared vacuity floor: at least one site, or the pattern has rotted.
-local GL = lines_of(GSRC)
-local fs_start, fs_end
-for i, l in ipairs(GL) do
-    if not fs_start and l == "credential_channel_verdict() {" then fs_start = i
-    elseif fs_start and not fs_end and l:match("^}") then fs_end = i end
+-- 2851-kzra moved the probe into scripts/credential-keyring-probes.sh, so the one claim is
+-- now three: every push site is inside the helper's _ccc_push_probe; the guard carries
+-- none; and the guard calls _ccc_push_probe only inside credential_channel_verdict().
+local function extent(lines, opener)
+    local a, b
+    for i, l in ipairs(lines) do
+        if not a and l == opener then a = i
+        elseif a and not b and l:match("^}") then b = i end
+    end
+    return a, b
 end
-local total, outside = 0, {}
+local function sites(lines)
+    local out = {}
+    for i, l in ipairs(lines) do
+        local site = l:match("timeout [0-9]+ +git push %-%-dry%-run") or l:find("_probe_cmd=", 1, true)
+        if site and not l:match("^%s*#") then out[#out + 1] = i end
+    end
+    return out
+end
+local GL, HL = lines_of(GSRC), lines_of(HSRC)
+local ps, pe = extent(HL, "_ccc_push_probe() {")
+local hs, hout = sites(HL), {}
+for _, i in ipairs(hs) do if not (ps and pe and i > ps and i < pe) then hout[#hout + 1] = tostring(i) end end
+T:arm("13 every push site is inside the helper's _ccc_push_probe()",
+    ps and pe and #hs >= 1 and #hout == 0,
+    "extent=" .. tostring(ps) .. "-" .. tostring(pe) .. " sites=" .. #hs .. " outside=" .. table.concat(hout, ","))
+local gs = sites(GL)
+T:arm("13b the guard itself carries no push site", #gs == 0, "guard lines " .. table.concat(gs, ","))
+local fs_start, fs_end = extent(GL, "credential_channel_verdict() {")
+local calls, outside = 0, {}
 for i, l in ipairs(GL) do
-    local site = l:match("timeout [0-9]+ +git push %-%-dry%-run") or l:find("_probe_cmd=", 1, true)
-    if site and not l:match("^%s*#") then
-        total = total + 1
-        if fs_start and fs_end and (i < fs_start or i > fs_end) then outside[#outside + 1] = tostring(i) end
+    if l:find("_ccc_push_probe", 1, true) and not l:match("^%s*#") and not l:find("_ccc_push_probe() {", 1, true) then
+        calls = calls + 1
+        if not (fs_start and fs_end and i > fs_start and i < fs_end) then outside[#outside + 1] = tostring(i) end
     end
 end
-T:arm("13 every probe invocation site is inside credential_channel_verdict(); the default path carries none",
-    fs_start and fs_end and total >= 1 and #outside == 0,
-    "extent=" .. tostring(fs_start) .. "-" .. tostring(fs_end) .. " sites=" .. total .. " outside=" .. table.concat(outside, ","))
+T:arm("13c the guard calls the probe only inside credential_channel_verdict(); the default path carries none",
+    fs_start and fs_end and calls >= 1 and #outside == 0,
+    "extent=" .. tostring(fs_start) .. "-" .. tostring(fs_end) .. " calls=" .. calls .. " outside=" .. table.concat(outside, ","))
+
+-- 2851-kzra: a guard without its helper fails closed and says so.
+local LONE = pair("lone", GSRC, nil)
+out, rc, err = guard(D, { script = LONE })
+T:arm("13d a guard whose helper is missing answers blocked:credential-guard-incomplete, exit 1, naming the file",
+    out == "blocked:credential-guard-incomplete" and rc == 1 and has(err, "credential-keyring-probes.sh"), out .. " rc=" .. tostring(rc))
 
 -- ═══ 894-scxy: name the layer that FAILED, not the one we OBSERVED ═════
 -- gh prints "The token in keyring is invalid"; on pirria the keyring was healthy in every

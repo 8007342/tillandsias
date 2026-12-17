@@ -395,7 +395,7 @@ _CLASS_SET_MEMO=""      # computed once per run; empty until first asked
 # by scripts/lua/scan-cargo-test-repo-roots.lua --list (headless + its path-dep
 # closure), and gate step 954 runs that scanner's --check so a new embedded or
 # read path cannot be missed here. Every uncertainty in the scan WIDENS this.
-_CARGO_FEATURE_TEST_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:.claude/CLAUDE.md path:.claude/CLAUDE.md/** path:.codex path:.codex/** path:.config path:.config/** path:.gemini/GEMINI.md path:.gemini/GEMINI.md/** path:.tillandsias path:.tillandsias/** path:assets path:assets/** path:cloud path:cloud/** path:docs/cheatsheets/github-credential-tools.md path:images path:images/** path:lib/chart.umd.js path:lib/chart.umd.js/** path:lib/highlight.min.css path:lib/highlight.min.css/** path:lib/highlight.min.js path:lib/highlight.min.js/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:observatorium path:observatorium/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl path:research path:research/** path:scripts/build-image.sh path:scripts/build-macos-tray.sh path:scripts/check-credential-channel.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/generate-repo-key.sh path:scripts/manage-cache.sh path:scripts/nix-cache-service.sh path:scripts/provider-limit-relay.sh path:scripts/run-observatorium.sh path:scripts/lua/check-lane-param-sets.lua path:scripts/lua/check-model-licence-register.lua path:scripts/lua/test-cloudflare-login.lua path:lib/lua/common/*.lua path:scripts/lua/test-cloudflare-oauth-core.lua path:scripts/lua/test-cloudflare-token-rotation.lua path:scripts/test-support/podman-mock.sh path:scripts/test-support/secret-tool-fake.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools path:tools/**"
+_CARGO_FEATURE_TEST_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:.claude/CLAUDE.md path:.claude/CLAUDE.md/** path:.codex path:.codex/** path:.config path:.config/** path:.gemini/GEMINI.md path:.gemini/GEMINI.md/** path:.tillandsias path:.tillandsias/** path:assets path:assets/** path:cloud path:cloud/** path:docs/cheatsheets/github-credential-tools.md path:images path:images/** path:lib/chart.umd.js path:lib/chart.umd.js/** path:lib/highlight.min.css path:lib/highlight.min.css/** path:lib/highlight.min.js path:lib/highlight.min.js/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:observatorium path:observatorium/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl path:research path:research/** path:scripts/build-image.sh path:scripts/build-macos-tray.sh path:scripts/check-credential-channel.sh path:scripts/credential-keyring-probes.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/generate-repo-key.sh path:scripts/manage-cache.sh path:scripts/nix-cache-service.sh path:scripts/provider-limit-relay.sh path:scripts/run-observatorium.sh path:scripts/lua/check-lane-param-sets.lua path:scripts/lua/check-model-licence-register.lua path:scripts/lua/test-cloudflare-login.lua path:lib/lua/common/*.lua path:scripts/lua/test-cloudflare-oauth-core.lua path:scripts/lua/test-cloudflare-token-rotation.lua path:scripts/test-support/podman-mock.sh path:scripts/test-support/secret-tool-fake.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools path:tools/**"
 # ORDER 2440-8893: what the two clippy passes COMPILE IN, in the selector's grammar, GENERATED by
 # scripts/lua/scan-cargo-test-repo-roots.lua --list --workspace --compile-only (include*! targets, build.rs
 # reads). Run-time reads are not clippy's input; step 954 --checks this list (a gap refuses).
@@ -4773,7 +4773,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
                 # Measured on yoga: 11ms. This arm exists to be cheap, and a
                 # guard that costs a hundredth of a second is not the thing that
                 # makes it expensive — the whole memoised-plan arm is seconds.
-                if ! _run bash "$SCRIPT_DIR/scripts/check-issue-citation-convention.sh" 2>&1; then
+                if ! _run_lua_decider "scripts/lua/check-issue-citation-convention.lua" 2>&1; then
                     _error "a plan/issues record does not cite its subject as the convention requires (1142-85zx) — see the verdict above"
                     exit 1
                 fi
@@ -5036,7 +5036,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
-    if ! _run bash "$SCRIPT_DIR/scripts/check-issue-citation-convention.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-issue-citation-convention.lua" 2>&1; then
         _error "a newly added plan/issues citation names a source LINE (881-29me) — see the verdict line above"
         exit 1
     fi
@@ -5046,7 +5046,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
-    # ORDER 1234-zade. `@trace order:<id>` had no resolver: validate-traces.sh
+    # ORDER 1234-zade. `@trace order:<id>` had no resolver: validate-traces.lua
     # detects ghost traces for `spec:` and never looks at `order:`, though the
     # documented annotation carries both. Order UNIQUENESS was gated among filed
     # packets and order EXISTENCE was not, so ten fabricated citations landed in
@@ -5592,7 +5592,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # The release-runbook tag-order fixture moved to gate step 916-2262-bke7 (Lua).
 
     # ORDER 1140-i6ct. The HERMETIC half only. The live fixture
-    # (test-vault-shutdown-forwards-sigterm.sh) stops a real container and is
+    # (scripts/lua/test-vault-shutdown-forwards-sigterm.lua) stops a real container and is
     # deliberately NOT wired here — 1140-i6ct says in as many words that
     # wiring it would red every host whose image is behind trunk. This drives
     # its classifier with injected values, so it needs no podman and cannot
@@ -5701,7 +5701,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
 
     # ORDER 1172-dyvd. The guard above proves the host can NAME itself; this one
     # proves the probe will not SPEAK for it out of a stale binary.
-    # host-capability-probe.sh's resolver admitted any candidate whose
+    # host-capability-probe.lua's resolver admitted any candidate whose
     # `--inference-tier` exited 0, which proves a binary runs and nothing about
     # whether it knows the vocabulary the ledger is written in — and that script
     # writes the ledger. Measured on yolanda: an Aug-29 PE answered rc 0 and
@@ -5711,7 +5711,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # by neither route is a file, not a gate.
     _step "Checking the probe refuses a stale candidate (1172-dyvd)..."
     if ! _run_lua_decider "scripts/lua/test-probe-refuses-stale-candidate.lua" 2>&1; then
-        _error "host-capability-probe.sh would publish a capability row from a binary it cannot show is current — the matrix routes on that row"
+        _error "host-capability-probe.lua would publish a capability row from a binary it cannot show is current — the matrix routes on that row"
         exit 1
     fi
     _info "Probe stale-candidate refusal fixture passed"
@@ -5766,7 +5766,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _step "Checking the capability probe resolves a debug-only build (1154-6big)..."
     if ! _run_lua_decider "scripts/lua/test-resolve-probe-finds-a-debug-binary.lua" 2>&1; then
-        _error "host-capability-probe.sh no longer finds ./target/debug/tillandsias — a debug-built host reports no binary while one runs (1154-6big)"
+        _error "host-capability-probe.lua no longer finds ./target/debug/tillandsias — a debug-built host reports no binary while one runs (1154-6big)"
         exit 1
     fi
     _step "Checking headless integration tests reach production code (1138-qvjf)..."
@@ -5790,7 +5790,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
-    # Order 823-u3k9. check-mcp-expert-health.sh launches its OWN server from
+    # Order 823-u3k9. check-mcp-expert-health.lua launches its OWN server from
     # the registration, so it validates the FILE and reads green by construction
     # over a long-lived process running pre-fix code — measured on macuahuitl
     # 2026-08-18, where 799-j4xd's fix was in the file and not in the server the
@@ -5859,7 +5859,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # and 921-vtf4 found three tests red back to af745f3fd on 2026-08-28. This
     # fixture pins the reverse map that lets an editor ask what to re-run.
     _step "Checking the file -> covering-litmus-specs query (748-tkjx)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/litmus-covering-specs.sh" fixture 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-litmus-covering-relay-scope.lua" 2>&1; then
         _error "the litmus coverage query broke — an editor of a shared file cannot learn which specs cover it"
         exit 1
     fi
@@ -6610,6 +6610,18 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "Added-fragment parse check passed"
 
+    # ORDER 2806-gfdp: a fragment that FILES a row at in_progress is a claim, and
+    # meets the same WIP limit set-field enforces (1367-2sbc). The plan-only lane
+    # asks the same question per pushed fragment; this is the gated path's half.
+    _step "Checking that fragments added by this change file no claim past the WIP limit..."
+    if ! _run_lua_decider "scripts/lua/check-wip-added-fragments.lua" 2>&1; then
+        _error "this change files a row at in_progress past its host's WIP limit (the held orders are named above)"
+        _afford "a row filed at in_progress is a claim, and set-field refuses a claim past the limit (1367-2sbc)" \
+            "file the row at ready and claim it with set-field once a held packet is terminal or released"
+        exit 1
+    fi
+    _info "Added-fragment WIP check passed"
+
     # Order 1473-scdq: the Rust half of the rule above. A NEWLY ADDED Rust test
     # may not pin a literal in source text read by include_str! (or a window
     # cut from it) without a negative control or a reasoned `source-pin-ok:`.
@@ -6639,6 +6651,19 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "SIGPIPE verdict-pipeline enforcement passed"
+
+    # Order 2815-heta. ONE resolver reads TILLANDSIAS_PLAN_BIN:
+    # common.fixture.plan_binary(), which also reads the runner this function
+    # hands every decider (TILLANDSIAS_SCRIPT_RUNNER_BIN, 1570-mxcg). A script
+    # reading the variable itself falls back to target/release and spawns a
+    # missing path in a worktree with no target/ (2813-xihx). Whole-tree: the
+    # sweep left zero direct readers outside a reasoned allowlist.
+    _step "Checking for direct TILLANDSIAS_PLAN_BIN readers (2815-heta)..."
+    if ! _run_lua_decider "scripts/lua/check-no-direct-plan-bin-env.lua" 2>&1; then
+        _error "a Lua script reads TILLANDSIAS_PLAN_BIN directly (2815-heta); use common.fixture.plan_binary() — the site and the remedy are printed above"
+        exit 1
+    fi
+    _info "plan-binary resolver enforcement passed"
 
     # Order 1470-v67y (1247-amcu criterion 1). Refuse a NEWLY ADDED refusal
     # verdict (refused:/blocked:/violation:) that ships without its

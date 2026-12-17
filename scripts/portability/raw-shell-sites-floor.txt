@@ -198,7 +198,6 @@ scripts/lua/test-timing-record-carries-reproduced.lua
 scripts/lua/test-timing-supervisor-lost.lua
 scripts/lua/test-tool-dispatch-lib.lua
 scripts/lua/test-tool-dispatch-rejects-unusable-host-tool.lua
-scripts/lua/test-tool-materialize-litmus-surfaces-arm.lua
 scripts/lua/test-toolbox-refusal-wsl-exception.lua
 scripts/lua/test-trace-coverage.lua
 scripts/lua/test-tracked-files-unwritten-guard.lua
@@ -206,7 +205,6 @@ scripts/lua/test-tray-surface-parity-gate.lua
 scripts/lua/test-uninstall-confirms-before-destroying.lua
 scripts/lua/test-uninstall-keeps-models.lua
 scripts/lua/test-validator-surface-currency.lua
-scripts/lua/test-vault-shutdown-fixture-classifier.lua
 scripts/lua/test-warm-tier-model.lua
 scripts/lua/test-windows-host-capability-probe.lua
 scripts/lua/test-worktree-boundary-guard.lua

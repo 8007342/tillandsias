@@ -9,7 +9,7 @@
 --   3 the same literal with an `exact-version: <reason>` marker is admitted
 --   4 a floor (>=) and a NAMED constant are admitted
 --   5 NEGATIVE CONTROL: a pin already in the base is not re-litigated
---   6 host-capability-probe.sh's own validation filter admits a BUMPED schema (4)
+--   6 host-capability-probe.lua admits a document of a BUMPED schema (4)
 --     and still refuses one below its floor (1). An exact pin made the first bump
 --     of the capability row unpublishable (lenovinha, 2026-09-02).
 --
@@ -69,14 +69,19 @@ fs.write(d.rel .. "/scripts/v.sh", PIN .. "echo unrelated addition\n")
 rc, o = guard(d)
 T:arm("5 NEGATIVE CONTROL a pre-existing pin is not re-litigated", rc == 0 and says(o, "ok:exact-version-literal-added:1 checked"), "rc=" .. tostring(rc) .. o)
 
--- The probe's own validation filter, cut from its source (first match).
-local filter = fs.read("scripts/host-capability-probe.sh"):match("'(%.schema_version >= %d+[^'\n]*)'") or ""
+-- The probe over a stub binary whose document says schema version v.
+local W = T:scratch("probe")
 local function judged(v)
-    local r = T:run{ PLAN, "json", "get", "-e", filter, stdin = '{"schema_version":' .. v .. ',"host":{"host_id":"h"}}' }
-    return r.code, text.trim(r.stdout or "")
+    fs.write(W.rel .. "/tillandsias", "#!/bin/sh\ncase \"$1\" in --inference-tier) echo cpu;; --capabilities) echo 'accel_class=cpu accel_side=host'; "
+        .. "echo '{\"schema_version\":" .. v .. ",\"host\":{\"host_id\":\"h\"}}';; esac\n")
+    T:must{ "chmod", "+x", W.abs .. "/tillandsias" }
+    local r = T:run{ PLAN, "script", "run", "--helper", ROOT .. "/scripts/lua/host-capability-probe.lua", cwd = W.abs,
+        env = { TILLANDSIAS_HEADLESS_BIN = W.abs .. "/tillandsias" }, timeout_ms = 60000 }
+    return r.code, r.stdout or "", r.stderr or ""
 end
-local rb, bumped, rl = nil, "", nil
-if filter ~= "" then rb, bumped = judged(4); rl = judged(1) end
-T:arm("6 the capability probe's validator admits schema_version 4 and refuses 1",
-    rb == 0 and bumped == "true" and rl ~= nil and rl ~= 0, "filter=[" .. filter .. "] bumped=[" .. bumped .. "] rc=" .. tostring(rb) .. " below rc=" .. tostring(rl))
+local rb, bumped, eb = judged(4)
+local rl, _, el = judged(1)
+T:arm("6 the capability probe admits schema_version 4 and refuses 1",
+    rb == 0 and text.contains(bumped, '"schema_version":4') and rl == 1 and text.contains(el, "schema-2-or-later"),
+    "rc=" .. tostring(rb) .. " [" .. bumped .. eb .. "] below rc=" .. tostring(rl) .. " [" .. el .. "]")
 T:finish({ ok = function(n) return "ok:exact-version-literal-added-fixture:" .. n .. "/" .. n end })

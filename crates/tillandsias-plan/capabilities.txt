@@ -30,6 +30,9 @@ capability-matrix
 carry-forward-check
 carry-forward-check-batch
 check
+check-bash-dialect
+check-mo-full-attestations
+check-shell-ratchet
 # close: order 531 ran a forge whose checkout was a pre-expert `main` snapshot,
 closure-evidence-check
 collect
@@ -52,6 +55,7 @@ expert-serve
 experts-expand
 experts-probe
 experts-retrieve
+experts-retrieve-exact
 expire-claims
 # does not remove the capability — it makes the expert UNDER-report itself, and
 # file are checked against each other BEHAVIOURALLY by
@@ -125,6 +129,8 @@ time
 validate-yaml
 validator-surface-hash
 verify-answer
+# wip-check-added: order 2806-gfdp — a fragment that files a row at in_progress meets the WIP limit.
+wip-check-added
 yaml
 yaml-get
 yaml-json

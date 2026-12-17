@@ -1,6 +1,6 @@
 -- @trace order:889-twhe, order:881-29me, order:863-iicc, order:1507-e693, order:2212-2m8s
--- inputs: scripts/hooks/pre-push-local-gate.sh scripts/plan-binary-probe.sh scripts/gate-stamp.sh scripts/common.sh scripts/check-issue-citation-convention.sh lib/lua/common/ crates/tillandsias-plan/ build.sh plan/inbox/codex.md plan/index.yaml plan/issues/README.md plan/issues/linux-next-work-queue-2026-05-25.md scripts/plan-lane-paths.txt
--- @env CARGO_TARGET_DIR
+-- inputs: scripts/hooks/pre-push-local-gate.sh scripts/plan-binary-probe.sh scripts/gate-stamp.sh scripts/common.sh scripts/lua/check-issue-citation-convention.lua lib/lua/common/ crates/tillandsias-plan/ build.sh plan/inbox/codex.md plan/index.yaml plan/issues/README.md plan/issues/linux-next-work-queue-2026-05-25.md scripts/plan-lane-paths.txt
+-- @env CARGO_TARGET_DIR TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-pre-push-issue-capture-lane.lua — PORTED from
 -- test-pre-push-issue-capture-lane.sh (2212-2m8s), same arms, same lines. Pins
@@ -83,7 +83,9 @@ G({ "config", "core.hooksPath", ".git/hooks" })
 mkdirs("scripts/hooks", "plan/issues", "plan/index.d")
 proc.run{ argv = { "cp", "scripts/hooks/pre-push-local-gate.sh", WC .. "/scripts/hooks/pre-push-local-gate.sh" } }
 proc.run{ argv = { "cp", "scripts/plan-lane-paths.txt", WC .. "/scripts/plan-lane-paths.txt" } }  -- 2716-dqxz: the hook's plan-lane path set
-proc.run{ argv = { "cp", "scripts/check-issue-citation-convention.sh", WC .. "/scripts/check-issue-citation-convention.sh" } }
+-- 2800-fxsm: the hook runs the citation check as Lua, from the fake tree's scripts/lua/.
+proc.run{ argv = { "mkdir", "-p", WC .. "/scripts/lua" } }
+proc.run{ argv = { "cp", "scripts/lua/check-issue-citation-convention.lua", WC .. "/scripts/lua/" } }
 for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh" }) do
     if fs.exists("scripts/" .. f) then proc.run{ argv = { "cp", "scripts/" .. f, WC .. "/scripts/" .. f } } end
 end
@@ -103,6 +105,10 @@ local probe = text.trim(proc.run{ argv = { SH, W .. "/resolve.sh" }, env = HENV 
 -- msys: os error 123, and the fixture skipped green).
 if probe:sub(1, 2) == "./" then probe = root .. "/" .. probe:sub(3)
 elseif probe ~= "" and not fixture.is_abs(probe) then probe = root .. "/" .. probe end
+-- 2800-fxsm: in the default-target regime (no CARGO_TARGET_DIR, no plan binary on
+-- PATH) the shell probe finds nothing, though the runner executing this file is a
+-- runnable plan binary given absolute by the runtime: hand THAT down.
+if probe == "" then probe = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 probe = fixture.native_path(probe)
 local why, found_but_broken = "", nil
 if probe ~= "" then
@@ -133,20 +139,22 @@ if found_but_broken then
     cleanup()
     verdict.could_not_run("issue-capture-lane", "the plan binary resolved but did not run: " .. found_but_broken)
 end
-if probe == "" and not proc.run{ argv = { "yq", "--version" } }.ok then
+-- 2800-fxsm: a plan/issues push needs the plan binary (the citation check is Lua),
+-- so yq is no substitute any more. The refusal without one is pinned by
+-- test-pre-push-plan-lane-fails-closed-without-binary.lua.
+if probe == "" then
     cleanup()
     log.raw("skip:issue-capture-lane:no-validator — " .. (why ~= "" and why or "no runnable tillandsias-plan")
-        .. " and no yq, so the lane cannot validate fragments here; the acceptance arms would fail on tooling, not behaviour")
+        .. ", so the lane refuses every plan/issues push here; the acceptance arms would fail on tooling, not behaviour")
     out.line("issue-capture-lane: 0 passed, 0 failed (skipped)")
     verdict.skip("issue-capture-lane:no-validator")
 end
-if probe == "" then
-    log.raw("skip:plan-binary-not-runnable-here:" .. (why ~= "" and why or "no runnable tillandsias-plan resolved"))
-    log.raw("  The lane skips ledger validation without a runnable binary, so the")
-    log.raw("  scratch base is not load-bearing and the arms below still mean what")
-    log.raw("  they say. This is host state, not a lane defect (1058-fenk).")
-elseif proc.run{ argv = { probe, "--index", "plan/index.yaml", "check" }, cwd = WC, env = HENV }.ok then
+if proc.run{ argv = { probe, "--index", "plan/index.yaml", "check" }, cwd = WC, env = HENV }.ok then
     ok("PRECONDITION: the scratch base ledger folds")
+    -- 2800-fxsm: the hook in the scratch tree resolves its own binary, and with no
+    -- CARGO_TARGET_DIR (the default-target regime) it finds none: hand the one
+    -- resolved and RUN here down, absolute, from the first arm.
+    HENV.TILLANDSIAS_PLAN_BIN = probe
 else
     cleanup()
     log.raw("FAIL: PRECONDITION — the scratch base ledger does not fold; the arms below would fail for an environment reason, not a lane defect")

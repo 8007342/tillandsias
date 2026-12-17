@@ -1,0 +1,26 @@
+packets:
+  - packet_id: stripped-arm-named-skip-on-fresh-clone
+    order: 2877-k55a
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [fixtures, plan-binary, gate, linux]
+    related: [2872-847h, 2872-79zg, 2872-ntxp]
+    title: "STRIPPED arms of test-shell-ratchet and test-check-bash-dialect red ./build.sh --check on a fresh worktree with no target/ plan binary beside the checkout"
+    context: |
+      coordinator 2026-12-15; regression from 2872-847h. The STRIPPED arm expects the shim to find
+      target/{release,debug}/tillandsias-plan beside its checkout; a fresh worktree has none, so the arm
+      reds the gate. Ruling: an honest named arm-level skip (skip:stripped-arm:no-plan-binary-beside-checkout),
+      never a build inside the fixture, plus a control proving the arm runs and reds with a binary present.
+    next_action: "Named skip in both fixtures; hermetic control (scratch checkout with the binary copied in, planted broken lookup reds the decision); litmus expectation consistent."
+    exit_criteria:
+      - "fresh worktree, no target/: both fixtures ok with skip:stripped-arm:no-plan-binary-beside-checkout printed"
+      - "binary beside the checkout: the STRIPPED arm runs and passes; control with a broken shim lookup fails the decision"
+      - "./build.sh --check green in a fresh worktree without a binary copied in"
+    unscoreable: "unpinnable-until-the-guard-exists: the named skip and its control land in scripts/lua/test-shell-ratchet.lua (litmus:shell-ratchet) and test-check-bash-dialect.lua in the fix commit"
+    events:
+    - {type: filed, ts: "2026-12-15T21:39:55Z", host: memo, summary: "coordinator 2026-12-15; regression from 2872-847h"}
+    - {type: claim, ts: "2026-12-15T21:39:55Z", host: memo, summary: "claimed by memo at filing (over-wip: fresh-clone gate regression)"}

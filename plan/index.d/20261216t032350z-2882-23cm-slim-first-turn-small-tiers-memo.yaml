@@ -1,0 +1,24 @@
+packets:
+  - packet_id: slim-first-turn-opencode-prompt-small-tiers
+    order: 2882-23cm
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [inference, opencode, router, linux]
+    related: [2875-3w9v]
+    title: "Slim first-turn OpenCode prompt for windows-small and linux, measured by router-first-turn-guard; first_turn_exempt removed"
+    context: |
+      coordinator 2026-12-15; operator standing order best-result-for-hardware. windows-small (Qwen3-4B 8192) and linux
+      (Qwen3-4B 32768) carried first_turn_exempt: OpenCode's ~42.3k first turn overflowed every local agent on turn one.
+    next_action: "Role-map first_turn_prompts (slim-8k, slim-32k) applied by opencode_first_turn_prompt; guard measures each profile's prompt."
+    exit_criteria:
+      - "windows-small and linux name a first_turn_prompt and no first_turn_exempt; the measured worst local-agent first turn x1.10 fits the best agent model"
+      - "router-first-turn-guard arms FITS, NEGSLIM (full instructions re-added is caught), FULL (other tiers byte-identical)"
+      - "live: a windows-small and a linux CPU forge's first local turn completes"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus router-first-turn-guard (scripts/lua/test-router-first-turn-guard.lua) gains the measuring arms in the fix commit"
+    events:
+    - {type: filed, ts: "2026-12-16T03:23:50Z", host: memo, summary: "coordinator 2026-12-15; operator standing order best-result-for-hardware"}
+    - {type: claim, ts: "2026-12-16T03:23:50Z", host: memo, summary: "claimed by memo at filing"}

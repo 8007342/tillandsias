@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:2764-phiz, order:742-ye7w, order:651-2x5s
+-- @trace order:2884-shbl, order:2872-ntxp, order:2764-phiz, order:742-ye7w, order:651-2x5s
 --
 -- test-check-mo-full-attestations.lua — PARITY while both exist (order
 -- 2764-phiz, PR 1 of 2). Runs scripts/check-mo-full-attestations.sh and
@@ -14,6 +14,13 @@
 -- no ref, a commit not reachable from the branch it names. And one arm on the
 -- REAL tree, where the roster note is exercised too.
 --
+-- EQUIVALENCE (2872-ntxp): the check is now the plan binary's
+-- check-mo-full-attestations subcommand, and LUA a shim that execs it. Every
+-- scenario also runs the Lua it replaced, frozen at FROZEN, and one arm per
+-- scenario requires identical stdout and exit code. EQUIV-CONTROL shows a
+-- planted one-byte difference is caught by the same comparison. LANE-SHAPED
+-- EQUIV repeats it in the plan-only lane's stripped scratch repo.
+--
 -- Verdict: ok:mo-full-attestations-parity:<n> arms | violation:...:<n>-failed
 
 local fixture = require "common.fixture"
@@ -24,6 +31,11 @@ local SH = fixture.which("bash")
 if not SH then T:skip("no-bash (the .sh under parity is bash)") end
 local LUA = ROOT .. "/scripts/lua/check-mo-full-attestations.lua"
 local SH_REL = "scripts/check-mo-full-attestations.sh"
+local FROZEN = ROOT .. "/scripts/lua/testdata/frozen-lua/check-mo-full-attestations.lua"
+if not fs.exists("scripts/lua/testdata/frozen-lua/check-mo-full-attestations.lua") then T:refuse("no-frozen-lua", FROZEN) end
+-- the EQUIV decision, a function so EQUIV-CONTROL can feed it a planted pair
+local function same(x, y) return x.code == y.code and x.out == y.out end
+local equiv_seen = {}
 
 local old_src, old_from = nil, "worktree"
 if fs.exists(SH_REL) then old_src = fs.read(SH_REL) else
@@ -93,16 +105,21 @@ local function both()
     end
     local a = T:run{ SH, REPO .. "/scripts/check-mo-full-attestations.sh", cwd = REPO, env = e, timeout_ms = 60000 }
     local b = T:run{ PLAN, "script", "run", LUA, cwd = REPO, env = le, timeout_ms = 60000 }
-    return { code = a.code, out = text.trim(a.stdout or "") }, { code = b.code, out = text.trim(b.stdout or "") }
+    local c = T:run{ PLAN, "script", "run", FROZEN, cwd = REPO, env = le, timeout_ms = 60000 }
+    return { code = a.code, out = text.trim(a.stdout or "") }, { code = b.code, out = text.trim(b.stdout or "") },
+        { code = c.code, out = text.trim(c.stdout or "") }
 end
 local n = 0
 local function case(name, want_ok)
     n = n + 1
-    local a, b = both()
+    local a, b, c = both()
+    equiv_seen[#equiv_seen + 1] = { b = b, c = c }
     local got_ok = b.code == 0 and b.out:sub(1, 23) == "ok:mo-full-attestations"
     T:arm(n .. " " .. name .. ": " .. (want_ok and "passes" or "refused"), got_ok == want_ok, "lua rc=" .. tostring(b.code) .. " out=" .. b.out)
     T:arm(n .. " " .. name .. " (parity with the .sh at " .. old_from .. ")", a.out == b.out and a.code == b.code,
         "sh rc=" .. tostring(a.code) .. " [" .. a.out .. "] | lua rc=" .. tostring(b.code) .. " [" .. b.out .. "]")
+    T:arm(n .. " " .. name .. " (EQUIV: the subcommand matches the frozen Lua)", same(b, c),
+        "subcommand rc=" .. tostring(b.code) .. " [" .. b.out .. "] | frozen Lua rc=" .. tostring(c.code) .. " [" .. c.out .. "]")
 end
 
 local A, B = string.rep("0", 39) .. "1", string.rep("0", 39) .. "2"
@@ -173,4 +190,84 @@ if fs.exists(SH_REL) then
         "sh [" .. text.trim(ra.stdout or "") .. "] | lua [" .. text.trim(rb.stdout or "") .. "]")
 end
 T:arm("real tree: the Lua passes the committed ledgers", rb.code == 0, text.trim(rb.stdout or ""))
+local rc_ = T:run{ PLAN, "script", "run", FROZEN, cwd = ROOT, env = ENV, timeout_ms = 120000 }
+T:arm("real tree: EQUIV, the subcommand matches the frozen Lua (roster note included)",
+    same({ code = rb.code, out = text.trim(rb.stdout or "") }, { code = rc_.code, out = text.trim(rc_.stdout or "") }),
+    "subcommand [" .. text.trim(rb.stdout or "") .. "] | frozen [" .. text.trim(rc_.stdout or "") .. "]")
+-- LANE-SHAPED EQUIV (2872-ntxp, PR #2447 eviction): the plan-only push lane
+-- runs the shim from a scratch repo that copies ONLY the shim and the
+-- mofull_host/git/proc/shell common modules — no common.fixture, no target/ —
+-- with TILLANDSIAS_PLAN_BIN as the sole name for the binary, and a RELATIVE
+-- script path. The shim once ignored TILLANDSIAS_PLAN_BIN there and refused
+-- could-not-run:mo-full-attestations:no-plan-binary on an append-only extension.
+local LN = T:scratch("lane")
+local LREPO = LN.abs .. "/repo"
+T:run{ "git", "init", "-q", "-b", "main", LREPO, env = ENV }
+for _, d in ipairs{ "scripts", "scripts/lua", "scripts/lua/testdata", "scripts/lua/testdata/frozen-lua", "lib", "lib/lua", "lib/lua/common", "plan", "plan/mo-full-attestations.d" } do
+    fs.mkdir(LN.rel .. "/repo/" .. d)
+end
+fs.write(LN.rel .. "/repo/scripts/lua/check-mo-full-attestations.lua", fs.read("scripts/lua/check-mo-full-attestations.lua"))
+fs.write(LN.rel .. "/repo/scripts/lua/testdata/frozen-lua/check-mo-full-attestations.lua", fs.read("scripts/lua/testdata/frozen-lua/check-mo-full-attestations.lua"))
+for _, mod in ipairs{ "mofull_host", "git", "proc", "shell" } do
+    fs.write(LN.rel .. "/repo/lib/lua/common/" .. mod .. ".lua", fs.read("lib/lua/common/" .. mod .. ".lua"))
+end
+local LE = { PATH = ENV.PATH, HOME = ENV.HOME, GIT_CONFIG_NOSYSTEM = "1", MO_FULL_HOST = "fixture-nonledger-host",
+    TILLANDSIAS_PLAN_BIN = PLAN, TILLANDSIAS_SCRIPT_RUNNER_BIN = "" }
+local LEDGER_REL = LN.rel .. "/repo/plan/mo-full-attestations.d/fixturehost.md"
+local function lane(name, body, want_ok)
+    fs.write(LEDGER_REL, body)
+    local b = T:run{ PLAN, "script", "run", "scripts/lua/check-mo-full-attestations.lua", cwd = LREPO, env = LE, timeout_ms = 60000 }
+    local c = T:run{ PLAN, "script", "run", "scripts/lua/testdata/frozen-lua/check-mo-full-attestations.lua", cwd = LREPO, env = LE, timeout_ms = 60000 }
+    local bo, co = { code = b.code, out = text.trim(b.stdout or "") }, { code = c.code, out = text.trim(c.stdout or "") }
+    local ok = bo.code == 0 and bo.out:sub(1, 23) == "ok:mo-full-attestations"
+    T:arm("lane " .. name .. ": " .. (want_ok and "accepted" or "refused") .. " by the shim (no common.fixture, TILLANDSIAS_PLAN_BIN only)",
+        ok == want_ok and not bo.out:find("could-not-run", 1, true),
+        "shim rc=" .. tostring(bo.code) .. " [" .. bo.out .. "] " .. text.trim(b.stderr or ""))
+    T:arm("lane " .. name .. " (EQUIV: the shim's subcommand matches the frozen Lua, stdout and rc)", same(bo, co),
+        "shim rc=" .. tostring(bo.code) .. " [" .. bo.out .. "] | frozen rc=" .. tostring(co.code) .. " [" .. co.out .. "]")
+end
+local LBASE = H1 .. m("COMPLETE", A, "main", A)
+lane("base-ledger", LBASE, true)
+lane("append-only-extension", LBASE .. "\n" .. H2 .. m("COMPLETE", B, "main", B), true)
+lane("NEGATIVE modified-existing-marker", H1 .. m("COMPLETE", A, "main", B) .. "\n" .. H2 .. m("COMPLETE", B, "main", B), false)
+lane("NEGATIVE deleted-existing-marker", H1 .. "\n" .. H2 .. m("COMPLETE", B, "main", B), false)
+
+-- STRIPPED (2884-shbl): the lane's scratch repo (no common.fixture, no
+-- target/) with NOTHING named: every TILLANDSIAS_* unset. The shim runs the
+-- runner itself (arg[-1]) and gives the same verdict as the named lane run.
+-- STRIPPED-SELF-CONTROL: that self-path hidden, then bogus, planted after the
+-- shim copy's header, is could-not-run:mo-full-attestations:no-plan-binary.
+do
+    local SE = { PATH = ENV.PATH, HOME = ENV.HOME, GIT_CONFIG_NOSYSTEM = "1", MO_FULL_HOST = "fixture-nonledger-host" }
+    local SHIM_REL = LN.rel .. "/repo/scripts/lua/check-mo-full-attestations.lua"
+    local function srun()
+        local r = T:run{ PLAN, "script", "run", "scripts/lua/check-mo-full-attestations.lua", cwd = LREPO, env = SE,
+            env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
+        return { code = r.code, out = text.trim(r.stdout or "") }, text.trim(r.stderr or "")
+    end
+    fs.write(LEDGER_REL, LBASE)
+    local named = T:run{ PLAN, "script", "run", "scripts/lua/check-mo-full-attestations.lua", cwd = LREPO, env = LE, timeout_ms = 60000 }
+    local want = { code = named.code, out = text.trim(named.stdout or "") }
+    local got, gerr = srun()
+    T:arm("STRIPPED: with every TILLANDSIAS_* unset, no common.fixture and no target/, the shim runs the runner itself (arg[-1]) and gives the named lane's verdict",
+        same(got, want) and want.code == 0 and not got.out:find("could-not-run", 1, true),
+        "stripped rc=" .. tostring(got.code) .. " [" .. got.out .. "] " .. gerr .. " | named rc=" .. tostring(want.code) .. " [" .. want.out .. "]")
+    local src = fs.read(SHIM_REL)
+    local function plant(v) return (src:gsub("\nlocal ", "\narg[-1] = " .. v .. "\nlocal ", 1)) end
+    fs.write(SHIM_REL, plant("nil"))
+    local hid = srun()
+    fs.write(SHIM_REL, plant('"/nonexistent/tillandsias-plan"'))
+    local bog = srun()
+    fs.write(SHIM_REL, src)
+    local NO_BIN = "could-not-run:mo-full-attestations:no-plan-binary"
+    T:arm("STRIPPED-SELF-CONTROL: with the runner's self-path hidden or bogus, the stripped shim is could-not-run:mo-full-attestations:no-plan-binary",
+        plant("nil") ~= src and hid.code == 3 and hid.out == NO_BIN and bog.code == 3 and bog.out == NO_BIN,
+        "hidden rc=" .. tostring(hid.code) .. " [" .. hid.out .. "]; bogus rc=" .. tostring(bog.code) .. " [" .. bog.out .. "]")
+end
+
+-- EQUIV-CONTROL: one byte of one recorded subcommand verdict changed must fail same()
+local p1 = equiv_seen[1]
+local planted = { code = p1.b.code, out = (p1.b.out:sub(1, 1) == "o" and "O" or "o") .. p1.b.out:sub(2) }
+T:arm("EQUIV-CONTROL: a planted one-byte change to the subcommand's verdict is caught", #equiv_seen >= 20 and not same(planted, p1.c),
+    #equiv_seen .. " scenarios recorded")
 T:finish()

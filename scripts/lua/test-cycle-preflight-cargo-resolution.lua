@@ -88,7 +88,7 @@ for _, site in ipairs(SITES) do
     if not fs.exists(site) then missing[#missing + 1] = site end
 end
 T:arm("7a every cargo site in the registry exists", n > 0 and #missing == 0, n .. " " .. table.concat(missing, " "))
-for _, s in ipairs{ "scripts/cycle-preflight.sh", "scripts/lua/check-cheatsheet-tiers.lua", "scripts/host-capability-probe.sh" } do
+for _, s in ipairs{ "scripts/cycle-preflight.sh", "scripts/lua/check-cheatsheet-tiers.lua", "scripts/lua/host-capability-probe.lua" } do
     T:arm("7b it lists " .. s, text.contains("\n" .. table.concat(SITES, "\n") .. "\n", "\n" .. s .. "\n"), table.concat(SITES, " "))
 end
 local PROBE = [==[

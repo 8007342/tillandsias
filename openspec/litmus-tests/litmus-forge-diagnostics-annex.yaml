@@ -1,0 +1,33 @@
+# @trace spec:default-image
+# @trace order:2879-9nhb
+#
+# The annex runs one diagnostics prompt per cycle beside a forge another E2E run
+# launched, and must never fail that run. The fixture drives it in a scratch
+# repo against a stub tillandsias: no forge, no network.
+name: litmus:forge-diagnostics-annex
+spec: default-image
+phase: pre-build
+description: The forge diagnostics annex captures once per prompt per cycle, records every problem as a finding, and always exits 0
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary), bash, git; offline
+
+critical_path:
+  - step: "capture, child environment, dedup, changed prompt, reset, failed, empty, absent and error arms"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-forge-diagnostics-annex.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:forge-diagnostics-annex-fixture:9 arms"
+
+observability:
+  traces:
+    - "@trace order:2879-9nhb"
+  expected_log: "nine arms: capture, env, dedup, changed, reset, failed, empty, absent, error"
+  log_fields:
+    spec: "default-image"
+    test: "forge-diagnostics-annex"
+
+rollback:
+  on_failure: "read the FAIL lines; the annex is scripts/lua/forge-diagnostics-annex.lua"
+  command: "tillandsias-plan script run scripts/lua/test-forge-diagnostics-annex.lua"

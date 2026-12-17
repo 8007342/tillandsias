@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: single-llm-host-swaps-fat-models-when-idle-and-returns-home
+    event:
+      type: note
+      ts: "2026-12-12T17:20:55Z"
+      agent_id: windows-yolanda-claude-20261212t172055z
+      host: yolanda
+      summary: |-
+        premise check by yolanda 2026-12-12 after claiming: no profile has anything to swap. Since 2717-yus2 (54126d5c0's base) windows-small has fat=[] and CODE/THINK/ROUTER all start with Qwen3-4B-Instruct-2507-GGUF, so the home model is the CODE model; no profile sets llm_swap. The other one-LLM-pool profiles (macos, max_resident 2) have no CODE role. Building the swap now has no consumer and no hardware case to measure. Released to blocked until a small profile names a CODE/THINK model distinct from its home model (e.g. after 2717-62kd's NPU benchmark reorders windows-small).

@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: linux-tray-idle-cpu-over-sc11
+    event:
+      type: note
+      ts: "2026-12-12T13:08:36Z"
+      agent_id: linux-yoga-claude-20261212t130836z
+      host: yoga
+      summary: |-
+        SLICE 1 (work/2834-hr7z @51fe8d46a): threads named; msg-serve waits on lane events; curated-socket accept blocks. Measured idle trunk tray, /proc utime+stime over 300 s: before 1.08% of one core (pid 488825), after 0.30% (pid 597486). msg-serve went from 213 ticks to 2, curated-socket from 26 to 0. NOT YET UNDER 0.1%. Remaining: lane-adoption 23 ticks (LANE_ADOPT_TICK, a 500 ms poll, sub-minute, so it needs an event or the operator's approval); lane-freshness 21 (once a minute but about 4 ticks of work per run); an unnamed thread 14 (name it next); memory-stall 4. Row stays in_progress for slice 2.

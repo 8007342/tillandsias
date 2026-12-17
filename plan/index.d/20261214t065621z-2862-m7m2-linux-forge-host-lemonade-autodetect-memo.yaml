@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo (Linux), 2026-12-14, from the coordinator's macuahuitl report.
+packets:
+- packet_id: linux-forge-gets-host-lemonade-without-a-hand-set-opt-in
+  order: 2862-m7m2
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: linux
+  capability_tags: [inference, lemonade, linux, relay, local-experts, embeddings]
+  size: M
+  implementer_tier: opus
+  related: [391, 397, 2555-xx2m, 2557-qemb, 2609-kncz, 2718-nexe]
+  title: 'A Linux forge on a host with Lemonade gets TILLANDSIAS_LEMONADE_URL and the Qwen3 embedder, not the in-forge ollama at a derived 127.0.0.1'
+  context: >-
+    macuahuitl (linux-next b9d78fb80): Local Experts in a fresh forge said experts degraded(not-built) and
+    embed_verdict derived:http://127.0.0.1:11434/v1 (nomic-embed-text), not Qwen3-Embedding-0.6B-GGUF through the
+    host Lemonade. Cause: crates/tillandsias-headless/src/lemonade_lane.rs forge_lemonade_url (l.118) and
+    forge_lemonade_env (l.261) hand a Linux forge the relay env only when host_relay_live(), which is
+    lemonade_host::decide_host_mode (lemonade_host.rs l.44-54): HostMode::On only with TILLANDSIAS_LEMONADE_HOST=1
+    in the tray/headless process env AND a healthy loopback /health. Without that opt-in the forge gets the enclave
+    inference:13305 URL or nothing, and images/default/lib-embed-endpoint.sh resolve_embed_endpoint (l.79-101) falls
+    to the ollama branch; when TILLANDSIAS_HOST_KIND is not yet "forge" at source time it derives the literal
+    http://127.0.0.1:11434 (l.100), the 2576-embr shape on Linux. The opt-in is an explicit open question in
+    openspec/changes/linux-host-lemonade-relay/design.md l.119 ("per host, or always on when a host lemond answers?").
+    Separately, degraded(not-built) is the experts BUILD state (lib-common.sh l.1618, 1666): no state file, i.e.
+    start_forge_experts_async never wrote one; it is not an embedding state and does not clear by itself.
+  exit_criteria:
+  - 'A fresh forge on a Linux host with Lemonade reports backend=lemonade, embed=Qwen3-Embedding-0.6B-GGUF, and experts not degraded.'
+  - 'Fixture: fake Lemonade present -> forge env carries TILLANDSIAS_LEMONADE_URL=http://localhost:13305/api/v1 and TRANSPORT=relay; absent -> ollama fallback with a named reason; no 127.0.0.1 literal in either.'
+  unscoreable: 'blocked on operator ruling: design.md open question 1 (opt-in vs auto-on when host lemond answers).'
+  next_action: 'Operator rules on design open question 1; then memo implements on work/2862-m7m2.'
+  provenance: 'memo 2026-12-14, coordinator report from macuahuitl.'
+  events:
+  - {type: filed, ts: '2026-12-14T06:56:21Z', host: memo, summary: 'filed with root cause; waits on the opt-in ruling'}
