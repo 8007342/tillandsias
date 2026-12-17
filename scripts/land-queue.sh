@@ -2117,10 +2117,10 @@ The queue continued with the next candidate.$(evict_marker "$num" "$head_sha" "$
             _nlkind="$(printf '%s' "$_nlverdict" | cut -d: -f3)"
             _nlpkg="$(printf '%s' "$_nlverdict" | cut -d: -f4)"
             say "evict:land-queue:$num:native-lint-${_nlkind:-unjudged}:${_nlpkg:-rc=$_nlrc}"
-            say "  accountable: the AUTHORING darwin host — run scripts/attest-native-lint.sh on $head there and push it"
+            say "  accountable: the AUTHORING darwin host — run tillandsias-plan script run scripts/lua/attest-native-lint.lua on $head there and push it"
             pr_comment "$num" "Evicted from the landing queue: \`$head\` changes a cfg-gated platform crate that this gate compiles as stubs and cannot lint, and no host attested a native lint of exactly this content (\`${_nlverdict:-no verdict, rc=$_nlrc}\`, order 1235-rfub).
 
-**Accountable: the authoring host of the crate's platform (darwin for \`tillandsias-macos-tray\`).** On that host, check out \`$head\`, run \`scripts/attest-native-lint.sh\` (it runs \`cargo clippy -p <crate> --all-targets -- -D warnings\` and commits a \`Native-Lint:\` trailer only if it passes), and push. The queue picks the new head up.
+**Accountable: the authoring host of the crate's platform (darwin for \`tillandsias-macos-tray\`).** On that host, check out \`$head\`, run \`tillandsias-plan script run scripts/lua/attest-native-lint.lua\` (it runs \`cargo clippy -p <crate> --all-targets -- -D warnings\` and commits a \`Native-Lint:\` trailer only if it passes), and push. The queue picks the new head up.
 
 With no such host available the land waits, or add this line to the LAST paragraph of a commit message on \`$head\` to land it as recorded, unlinted debt:
 

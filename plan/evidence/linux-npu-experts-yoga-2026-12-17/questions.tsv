@@ -1,0 +1,18 @@
+q01	Which git branch do macOS hosts checkpoint to?	osx-next
+q02	Before pushing a branch that is not linux-next, which branch must be merged into it first?	origin/linux-next|linux-next
+q03	What is the name of the podman internal network that Tillandsias containers are attached to?	tillandsias-enclave
+q04	Which container is the only one also attached to the egress network?	proxy
+q05	At which path inside the git service is a project's bare mirror created?	/srv/git/
+q06	Which environment variable tells forge containers where the ollama inference endpoint is?	OLLAMA_HOST
+q07	Which script generates the @trace index?	generate-traces.sh
+q08	Which file is the source of truth for the project's workflow and methodology?	methodology.yaml
+q09	Which Containerfile defines the chromium-core image?	Containerfile.core
+q10	Which environment variable points the launcher at an operator's existing Lemonade store?	TILLANDSIAS_LEMONADE_STORE
+q11	Which shell command installs the per-launch forge swap service from the tillandsias binary?	--swap on
+q12	Which git ref namespace stores native-lint attestations?	refs/attest/native-lint
+q13	Where does the forge-standalone runner mount the source directory inside the container?	/home/forge/src
+q14	Which squid setting keeps the proxy from caching anything?	cache deny all
+q15	Which podman flag makes the enclave network internal-only when it is created?	--internal
+u01	What is the monthly subscription price of Tillandsias Enterprise?	DECLINE
+u02	Which Kubernetes version does the Tillandsias cluster run on?	DECLINE
+u03	Who is the Tillandsias support contact for customers in Brazil?	DECLINE
