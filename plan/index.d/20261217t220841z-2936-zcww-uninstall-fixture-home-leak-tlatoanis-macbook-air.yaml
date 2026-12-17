@@ -1,0 +1,25 @@
+packets:
+  - packet_id: uninstall-fixtures-leak-temp-home
+    order: 2936-zcww
+    status: in_progress
+    kind: bugfix
+    priority: p2
+    desired_release: v0.5
+    owner_host: tlatoanis-macbook-air
+    pickup_role: any
+    capability_tags: [litmus, fixtures, disk]
+    title: "uninstall litmus leaked ~783 MB temp HOMEs (toolchain under a fake HOME); memo's /tmp filled with 28"
+    context: |
+      memo, 2026-12-17 (via macuahuitl): /tmp/tmp.* dirs from the uninstall litmus (fixture-bin + Library HOME
+      shape), each ~783 MB because cargo/rustup ran under the fake HOME, filled /tmp and failed memo's gates.
+      Source: three inline steps in litmus-uninstall-preserves-vm-image.yaml that made a mktemp HOME and removed
+      it with a trailing rm, which a killed step never reaches. They duplicated arms of test-uninstall-preserves-vm.lua.
+    next_action: "work/2936-zcww: drop the three inline steps; both Lua fixtures pin CARGO_HOME/RUSTUP_HOME to the real homes; two new arms."
+    exit_criteria:
+      - "no litmus step makes a temp HOME outside fixture scratch"
+      - "no toolchain dir lands in a fixture HOME"
+      - "the new arm fails on the tree before this change"
+    verifiable_closure: "tillandsias-plan script run scripts/lua/test-uninstall-preserves-vm.lua"
+    events:
+    - {type: filed, ts: "2026-12-17T22:08:41Z", host: tlatoanis-macbook-air, summary: "coordinator p2 row via macuahuitl (memo's finding)"}
+    - {type: claim, ts: "2026-12-17T22:08:41Z", host: tlatoanis-macbook-air, summary: "claimed at filing"}

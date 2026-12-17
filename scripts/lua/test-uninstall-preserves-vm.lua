@@ -1,4 +1,5 @@
--- @trace order:804-bpke, spec:app-lifecycle, order:2109-umac
+-- @trace order:804-bpke, spec:app-lifecycle, order:2109-umac, order:2936-zcww
+-- @env HOME CARGO_HOME RUSTUP_HOME
 --
 -- test-uninstall-preserves-vm.lua — fixture for the shipped uninstaller's
 -- data-loss guard (order 804-bpke). Ported from
@@ -28,6 +29,12 @@ if not fs.exists(U_REL) then T:refuse("no-uninstaller", "no " .. U_REL) end
 local U = fixture.repo_root() .. "/" .. U_REL
 
 local AS = "/Library/Application Support/tillandsias"
+-- ORDER 2936-zcww: the uninstaller runs under a fake HOME. Pin the toolchain
+-- homes to the REAL ones, so nothing it starts (a rustup proxy, cargo) can
+-- install a toolchain copy (~783 MB) into the fixture's HOME.
+local REAL_HOME = env.get("HOME") or ""
+local CARGO_HOME = env.get("CARGO_HOME") or (REAL_HOME .. "/.cargo")
+local RUSTUP_HOME = env.get("RUSTUP_HOME") or (REAL_HOME .. "/.rustup")
 
 -- A scratch HOME that looks like a provisioned host. The VM image only exists
 -- on the macOS layout.
@@ -60,6 +67,8 @@ local function uninstall(d, os, extra)
     local r = proc.run{ argv = argv, timeout_ms = 60000, env = {
         PATH = "/usr/bin:/bin:/usr/sbin:/sbin",
         HOME = d.abs,
+        CARGO_HOME = CARGO_HOME,
+        RUSTUP_HOME = RUSTUP_HOME,
         TILLANDSIAS_UNINSTALL_APPS_DIR = d.abs .. "/Applications",
         TILLANDSIAS_UNINSTALL_TRAY_PROC = "nonce-tray-1401",
         TILLANDSIAS_UNINSTALL_FAKE_UNAME = (os == "darwin") and "Darwin" or "Linux",
@@ -105,4 +114,18 @@ o = uninstall(d, "linux")
 T:arm("linux-non-root-keeps-the-original-cache-preserved-line",
     text.contains(o, "Cache preserved. Use --wipe to remove everything."), preserved_line(o))
 
+-- 8-9. ORDER 2936-zcww. No toolchain lands in a fake HOME, and the litmus
+-- keeps no inline mktemp-HOME step, whose `rm -rf` is skipped on a kill.
+local leaked = {}
+for _, sd in ipairs(T.dirs) do
+    for _, t in ipairs{ ".rustup", ".cargo" } do
+        if scratch.exists(sd.leaf .. "/" .. t) then leaked[#leaked + 1] = sd.leaf .. "/" .. t end
+    end
+end
+T:arm("no-toolchain-lands-in-a-fake-home", #leaked == 0 and REAL_HOME ~= "",
+    #leaked == 0 and "no real HOME to pin CARGO_HOME/RUSTUP_HOME to" or table.concat(leaked, " "))
+local LIT = "openspec/litmus-tests/litmus-uninstall-preserves-vm-image.yaml"
+local lit = fs.read(LIT) or ""
+T:arm("litmus-has-no-inline-mktemp-home-step", lit ~= "" and not lit:find("mktemp -d", 1, true),
+    "an inline `d=$(mktemp -d)` step remains in " .. LIT)
 T:finish()
