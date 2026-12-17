@@ -874,3 +874,22 @@ async fn the_windows_npu_4b_is_the_helper_home_and_loads_at_its_own_ctx() {
     assert_eq!(p.ctx_for(npu), Some(8192));
     assert_eq!(p.ctx_for("Qwen4-35B-A3B-GGUF"), Some(65536));
 }
+
+/// 2918-evwy, live on doris: with Qwen4 at its one-request cap the router
+/// fell back to gemma4-it-e4b-FLM, and loading it evicted the NPU 4B. One
+/// FLM model fits on the NPU, so the windows roles name exactly one.
+#[test]
+fn the_windows_roles_name_exactly_one_npu_flm_model() {
+    let roles: serde_json::Value = serde_json::from_str(ROLE_MAP_JSON).unwrap();
+    let mut flm: Vec<&str> = roles["profiles"]["windows"]["roles"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|l| l.as_array().unwrap())
+        .filter_map(|m| m.as_str())
+        .filter(|m| m.ends_with("-FLM"))
+        .collect();
+    flm.sort_unstable();
+    flm.dedup();
+    assert_eq!(flm, ["qwen3-it-4b-FLM"]);
+}
