@@ -1,4 +1,4 @@
--- @trace order:1570-qutp, order:660-ryhn, order:1304-wbb2, order:958-b36m, order:1356-vv5m, spec:ci-release
+-- @trace order:1570-qutp, order:660-ryhn, order:1304-wbb2, order:958-b36m, order:1356-vv5m, order:2793-69kq, spec:ci-release
 -- @env LITMUS_BINDINGS_ROOT TILLANDSIAS_LITMUS_BIND_BASE TILLANDSIAS_GATE_DIFF_BASE
 -- @read-env LITMUS_BINDINGS_ROOT
 --
@@ -181,11 +181,26 @@ do
 end
 local added = {}
 if base_ok then
-    local r = git({ "diff", "-U0", BASE, "--", BINDINGS })
-    for _, l in ipairs(text.lines(r.stdout or "")) do
-        local caps = text.captures_all(l, [[^\+\s*-\s*(litmus:[A-Za-z0-9._-]+)]])
-        local m = caps[1]
-        if m then added[#added + 1] = (type(m) == "table" and (m[1] or m[0])) or m end
+    -- NEW is a (litmus, spec) PAIR the base registry does not hold, not a "+" line:
+    -- sorting a list (2793-69kq) moves hundreds of lines and binds nothing, while a
+    -- litmus moved under another spec IS a new binding. A registry the base does not
+    -- have reads as empty, so every pair is new.
+    local function pairs_of(src)
+        local out, blk = {}, "?"
+        for _, l in ipairs(text.lines(src)) do
+            blk = l:match("^%- spec_id: (%S+)") or blk
+            local id = l:match("^%s*%-%s*(litmus:[%w._-]+)")
+            if id then out[#out + 1] = { id, blk } end
+        end
+        return out
+    end
+    local r = git({ "show", BASE .. ":" .. BINDINGS })
+    local held = {}
+    if r.status == "exited" and r.code == 0 and not r.truncated then
+        for _, p in ipairs(pairs_of(r.stdout or "")) do held[p[1] .. " " .. p[2]] = true end
+    end
+    for _, p in ipairs(pairs_of(bindings_text)) do
+        if not held[p[1] .. " " .. p[2]] then added[#added + 1] = p[1] end
     end
     added = sorted_unique(added)
 else
