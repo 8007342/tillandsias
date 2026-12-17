@@ -173,7 +173,10 @@ for _, k in ipairs({ "v", "kind", "session", "trace", "span", "parent", "harness
     "lane", "role", "model", "model_digest", "candidates", "rejected_fit", "rejected_busy", "pinned_role",
     "tokens", "budget", "over", "param_set", "params_source", "np", "ctx", "kv_unified", "batch", "ubatch",
     "tune_session", "tune_project", "tune_host", "exp", "arm", "warm", "cold_load_ms",
-    "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome" }) do ALLOW[k] = true end
+    "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome",
+    -- 2891-v9mr: the per-turn decision fields (test-router-turn-knobs.lua holds their values)
+    "ts_ms", "provider", "model_version", "class", "thinking", "reasoning_budget", "max_tokens", "est_ctx", "seq_limit",
+    "tokens_in", "tokens_out", "latency_ms" }) do ALLOW[k] = true end
 local REQUIRED = { "v", "kind", "session", "trace", "harness", "profile", "lane", "role", "model", "candidates",
     "param_set", "params_source", "total", "outcome" }
 local stray = {}

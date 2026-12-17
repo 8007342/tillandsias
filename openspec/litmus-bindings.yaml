@@ -224,7 +224,6 @@ specs:
   - litmus:verify-closure-shape
   - litmus:reset-flags-accepted
   - litmus:smoke-reset-spares-toolbox
-  - litmus:tool-materialization
   - litmus:metrics-log-fallback-is-loud
   - litmus:gnuism-advisory-names-the-known-instances
   - litmus:if-not-pipeline-guard-shape
@@ -815,6 +814,7 @@ specs:
   - litmus:router-turn-count
   - litmus:router-seq-limit
   - litmus:router-first-turn-guard
+  - litmus:router-turn-knobs
   - litmus:router-tokenize-relay
   - litmus:context-budget
   - litmus:macos-local-chat-profile
@@ -1041,6 +1041,7 @@ specs:
   litmus_tests:
   - litmus:credential-isolation
   - litmus:opencode-web-session-otp-shape
+  - litmus:loop-success-probe-shape
   coverage_ratio: 75
   last_verified: '2026-05-30'
 - spec_id: overlay-mount-cache
