@@ -33,9 +33,11 @@
 --                 to the client's with the model set, and no load/unload is sent
 --  11 UNKNOWN-CTX a model with no context_length is never chosen for a turn
 --                 past the default: an unknown context does not fit
+--  13 NO-CLASSIFIER the 4B classifier is not resident: no load, CODE on the
+--                 resident primary, router.decision classifier_absent: true
 --  12 KVU-SEQ     with fit_by_seq, an ~80k turn fits a resident kv-unified
 --                 131072 model by its whole pool (the old share said 58982)
--- Arms 1, 2, 4, 5, 6, 7, 8, 11 and 12 are red on linux-next before 2935-w5e4.
+-- Arms 1, 2, 4, 5, 6, 7, 8, 11, 12 and 13 are red on linux-next before 2935-w5e4.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-resident-guard.lua
 -- Verdict: ok:router-resident-guard:<n> arms | violation:router-resident-guard:<n>-failed
@@ -151,6 +153,7 @@ outv.exhausted = await scenario(profile(), { loaded: loadedOf(), chatDefault: "5
 outv.stream = await scenario(profile(), { loaded: loadedOf(), chat: ["cut"] }, { ...msg("hello"), stream: true });
 outv.noctx = await scenario(profile({ bigCtx: 32768 }), { loaded: [loadedOf()[0]], hide: ["Big-B"] }, msg(big));
 outv.kvu = await scenario(profile({ fitBySeq: true }), { loaded: loadedOf() }, msg("y".repeat(240000)));
+outv.noclass = await scenario(profile(), { loaded: loadedOf().slice(1) }, { ...msg("write a sort function"), model: "auto" }, { OPENCODE_ROUTER_REAPPLY_GAP_MS: "0" });
 const plain = msg("hello");
 outv.identical = await scenario(profile(), { loaded: loadedOf() }, plain);
 outv.identical.expected = JSON.stringify({ ...plain, model: "Big-A" });
@@ -214,6 +217,11 @@ arm("8 EXHAUSTED a persistent 500 is a named 503 refusal after exactly 4 tries",
         and tostring(x.msg or ""):find("refused:upstream-retries-exhausted", 1, true) ~= nil, show(x))
 local st = r.stream
 arm("9 STREAM control: a stream cut after its first bytes is not retried", ops(st, "chat") == 1, show(st))
+local q = r.noclass
+local qd = lastDecision(q)
+arm("13 NO-CLASSIFIER the classifier not resident: nothing is loaded, the turn goes to the resident primary as CODE, classifier_absent logged",
+    q.status == 200 and ops(q, "load") == 0 and ops(q, "chat", "Small-4B") == 0 and ops(q, "chat", "Big-A") == 1
+        and qd.classifier_absent == true and qd.class == "CODE", show(q))
 local i = r.identical
 arm("10 IDENTICAL control: nothing failing, the body is byte-identical and nothing is loaded",
     i.status == 200 and (i.bodies or {})[1] == i.expected and ops(i, "load") == 0 and ops(i, "unload") == 0, show(i))

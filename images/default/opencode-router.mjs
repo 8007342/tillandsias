@@ -456,7 +456,7 @@ const DECISION_FIELDS = new Set(["v", "kind", "session", "trace", "span", "paren
   "ts_ms", "provider", "model_version", "class", "thinking", "reasoning_budget", "max_tokens", "est_ctx", "seq_limit",
   "tokens_in", "tokens_out", "latency_ms",
   "reasoning_tokens", "budget_exhausted", "tool_args_valid", "repeated_call", "cache_n", "prompt_n", "cache_ratio_x100",
-  "attempt", "backoff_ms", "retry_reason", "note", "reapplied", "cold_refused"]);
+  "attempt", "backoff_ms", "retry_reason", "note", "reapplied", "cold_refused", "classifier_absent"]);
 const TEXT_FIELDS = /^(prompt|answer|body|content|contents|messages|message|text|query|question|excerpt|completion|system|input)$/i;
 function newSpan() {
   return { t0: Date.now(), trace: `t-${randomBytes(6).toString("hex")}`, role: "-", model: "-", candidates: 0,
@@ -518,7 +518,8 @@ function decisionEvent(span) {
     attempt: count(span.attempt), backoff_ms: count(span.backoffMs),
     retry_reason: span.retryReason ? curatedToken(span.retryReason) : undefined,
     note: span.note ? curatedToken(span.note) : undefined, reapplied: count(span.reapplied),
-    cold_refused: span.coldRefused ? curatedToken(span.coldRefused) : undefined };
+    cold_refused: span.coldRefused ? curatedToken(span.coldRefused) : undefined,
+    classifier_absent: span.classifierAbsent === true ? true : undefined };
   for (const k of Object.keys(ev)) if (ev[k] === undefined) delete ev[k];
   return ev;
 }
@@ -1162,11 +1163,20 @@ function classifyKnobs() {
   for (const key of ["top_p", "top_k", "presence_penalty"]) if (k[key] !== undefined) out[key] = k[key];
   return out;
 }
-async function classify(models, text, signal) {
+async function classify(models, text, signal, span = null) {
   const judge = judgeFor(models);
   if (!judge || !text.trim()) return "COMPLEX";
+  // 2935-w5e4 (coordinator): a classifier that is not RESIDENT is never loaded
+  // for a one-word answer (on linux-cuda that load would land beside the 35B).
+  // The turn degrades to the default class CODE, served by the resident
+  // primary, and router.decision says classifier_absent.
+  const h = await residency(signal);
+  if (h && !h.unsettled && !isResident(h, judge.id)) {
+    if (span) span.classifierAbsent = true;
+    return "CODE";
+  }
   // 2587-rbsy: a judge that is not loaded, in a full pool, is not asked.
-  if (!admits(await residency(signal), judge, models.catalog ?? models)) return "COMPLEX";
+  if (!admits(h, judge, models.catalog ?? models)) return "COMPLEX";
   const judges = [judge];
   try {
     const r = await fetch(`${upstream}/chat/completions`, {
@@ -1439,7 +1449,7 @@ async function selectTurn(res, payload, controller, span) {
   // 2778-zczq: expert-serve names its rung's model; on the Experts lane a
   // model the host lists is served as named (still behind the residency bound).
   const named = onExpertLane() ? models.find(m => m.id === payload.model) ?? null : null;
-  const task = pinned ?? (named ? "THINK" : await classify(models, contentText(text?.content), controller.signal));
+  const task = pinned ?? (named ? "THINK" : await classify(models, contentText(text?.content), controller.signal, span));
   // 2875-3w9v: classify() above may ask the small model; the turn itself goes
   // only to a model whose per-sequence limit holds OpenCode's first turn.
   if (!named) models = agentModels(models);
