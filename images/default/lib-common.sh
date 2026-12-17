@@ -3132,6 +3132,11 @@ opencode_auth_contract_ok() {
 # is a bun single-file executable whose FIRST run pays a cold asset
 # extraction, unlike the ELF those timings came from.
 #
+# The terminal identity is SET here, never inherited (order 2921-xsns): a prompted
+# lane has no tty, so podman hands it TERM=xterm and no COLORTERM, opencode
+# 1.19.6 then draws in 256 colours, and neither marker appears. A good binary
+# was refused and rolled back on every prompted launch with a cold cache.
+#
 # `--pure` plus the updater guards keep this inside litmus:harness-byte-cheap,
 # which pins that a probe may not self-update.
 opencode_render_contract_ok() {
@@ -3145,6 +3150,7 @@ opencode_render_contract_ok() {
         XDG_STATE_HOME="$probe_root/state" \
         XDG_CONFIG_HOME="$probe_root/config" \
         OPENCODE_DB=:memory: \
+        TERM=xterm-256color COLORTERM=truecolor \
         DISABLE_AUTOUPDATER=1 DISABLE_UPDATES=1 \
         timeout "$budget" "$bin_path" --pure </dev/null >"$out" 2>&1
     ) &
