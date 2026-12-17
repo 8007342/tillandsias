@@ -133,6 +133,7 @@ fn set(models: &[&str], max_resident: usize) -> PreloadSet {
         max_resident,
         chat: Vec::new(),
         chat_ctx_size: 32768,
+        model_ctx: Default::default(),
         llamacpp_args: Default::default(),
     }
 }
@@ -822,4 +823,73 @@ fn the_windows_small_policy_starts_on_the_npu_4b_and_offers_no_27b() {
     assert!(p.roles.contains("qwen3-it-4b-FLM"), "{:?}", p.roles);
     let s = preload_set(ROLE_MAP_JSON, "windows-small").unwrap();
     assert_eq!(s.models, ["Qwen3-Embedding-0.6B-GGUF", "qwen3-it-4b-FLM"]);
+}
+
+/// 2918-evwy (operator 2026-12-17): on a doris-class host the coder and
+/// thinker are Qwen4-35B-A3B (measured there: loads in 44 s on the 890M,
+/// 16 tok/s with MTP drafts), Qwen3.6 behind it; it is a fat model and the
+/// one 35B the profile preloads.
+#[test]
+fn the_windows_coder_is_qwen4_with_qwen36_behind_it() {
+    let roles: serde_json::Value = serde_json::from_str(ROLE_MAP_JSON).unwrap();
+    let w = &roles["profiles"]["windows"];
+    for role in ["CODE", "THINK"] {
+        assert_eq!(w["roles"][role][0], "Qwen4-35B-A3B-GGUF", "{role}");
+        assert_eq!(w["roles"][role][1], "Qwen3.6-35B-A3B-MTP-GGUF", "{role}");
+    }
+    let p = chat_policy(ROLE_MAP_JSON, "windows").expect("windows profile");
+    assert!(p.fat.contains("Qwen4-35B-A3B-GGUF"), "{:?}", p.fat);
+    let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    assert!(s.models.iter().any(|m| m == "Qwen4-35B-A3B-GGUF"));
+    assert!(!s.models.iter().any(|m| m == "Qwen3.6-35B-A3B-MTP-GGUF"));
+}
+
+/// 2918-evwy: one FastFlowLM model fits on the NPU at a time (loading
+/// qwen3-it-4b-FLM evicted gemma4-it-e4b-FLM on doris, 2026-12-17), so the
+/// NPU 4B is the windows ROUTER, DELEGATE and FAST home. It cannot hold the
+/// profile's 65536 (yolanda: at 32768 it does not load), so its own
+/// param_set caps it at 8192, in the preload's /load and in the chat guard.
+#[tokio::test]
+async fn the_windows_npu_4b_is_the_helper_home_and_loads_at_its_own_ctx() {
+    let npu = "qwen3-it-4b-FLM";
+    let roles: serde_json::Value = serde_json::from_str(ROLE_MAP_JSON).unwrap();
+    let w = &roles["profiles"]["windows"];
+    for role in ["ROUTER", "DELEGATE", "FAST"] {
+        assert_eq!(w["roles"][role][0], npu, "{role}");
+    }
+    let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    assert_eq!(s.model_ctx.get(npu), Some(&8192));
+    let f = FakeLemonade::new(models_body(&[npu], &[]), &[]);
+    let (_s, sleep) = recorder();
+    let only = PreloadSet {
+        models: vec![npu.into()],
+        ..s
+    };
+    preload_roles(true, &f, &only, &fast_backoff(), &sleep).await;
+    let loads = f.loads.lock().unwrap().clone();
+    let v: serde_json::Value = serde_json::from_str(&loads[0]).unwrap();
+    assert_eq!(v["model_name"], npu);
+    assert_eq!(v["ctx_size"], 8192);
+    let p = chat_policy(ROLE_MAP_JSON, "windows").unwrap();
+    assert_eq!(p.ctx_for(npu), Some(8192));
+    assert_eq!(p.ctx_for("Qwen4-35B-A3B-GGUF"), Some(65536));
+}
+
+/// 2918-evwy, live on doris: with Qwen4 at its one-request cap the router
+/// fell back to gemma4-it-e4b-FLM, and loading it evicted the NPU 4B. One
+/// FLM model fits on the NPU, so the windows roles name exactly one.
+#[test]
+fn the_windows_roles_name_exactly_one_npu_flm_model() {
+    let roles: serde_json::Value = serde_json::from_str(ROLE_MAP_JSON).unwrap();
+    let mut flm: Vec<&str> = roles["profiles"]["windows"]["roles"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|l| l.as_array().unwrap())
+        .filter_map(|m| m.as_str())
+        .filter(|m| m.ends_with("-FLM"))
+        .collect();
+    flm.sort_unstable();
+    flm.dedup();
+    assert_eq!(flm, ["qwen3-it-4b-FLM"]);
 }

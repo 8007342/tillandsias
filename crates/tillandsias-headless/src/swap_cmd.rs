@@ -9,9 +9,9 @@
 //! THE BINARY IS THE SOURCE. The assets of the per-launch swap service
 //! (1376-8zdz; design plan/issues/forge-memory-swap-architecture-design-2026-09-26.md
 //! §9) are embedded from `scripts/forge-swap/` with `include_str!`, and `--swap on`
-//! writes exactly what `scripts/install-forge-swap-service.sh` writes, byte for
-//! byte (scripts/lua/test-forge-swap-service.lua compares the two trees), so a host
-//! with no checkout installs the same service a checkout does.
+//! writes them with the placeholders filled (scripts/lua/test-forge-swap-service.lua
+//! compares the result with those files), so a host with no checkout can install it.
+//! It is the only installer: the shell one was retired by 2928-cjuj.
 //!
 //! ROOT, ONCE. A live `on`/`off` (no `--prefix`) needs root. Run as a user, it
 //! re-executes itself ONCE through `pkexec` with the resolved `--user`; where
@@ -157,7 +157,7 @@ fn write_if_changed(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<boo
 
 /// Install the service under `root`. `live` = the real `/`: then the helper
 /// path is the absolute one and the system actions run; under a prefix the
-/// helper path points into the prefix (as the installer's scratch install does)
+/// helper path points into the prefix
 /// and no system action runs.
 fn install(root: &Path, live: bool, user: &str) -> Result<String, String> {
     let helper_path = if live {

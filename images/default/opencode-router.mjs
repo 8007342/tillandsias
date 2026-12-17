@@ -1230,6 +1230,33 @@ async function route(req, res, payload, controller) {
     emitDecision(span);
   }
 }
+// Order 2916-irmp: a project AGENTS.md/CLAUDE.md the forge launch deferred
+// (opencode-first-turn.mjs, drop_order step project:agents-md) is replaced, on
+// every local turn, by the ONE pointer line written to first-turn-defer.json.
+// The WHOLE instruction block goes (OpenCode's "Instructions from: <path>\n"
+// plus the file); it is never cut mid-text. When the file on disk no longer
+// matches what was sent, the block up to the next instruction is replaced.
+const DEFER_FILE = process.env.OPENCODE_ROUTER_FIRST_TURN_FILE || "/home/forge/.config/opencode/first-turn-defer.json";
+function deferProjectFile(payload) {
+  let d;
+  try { d = JSON.parse(readFileSync(DEFER_FILE, "utf8")); } catch { return; }
+  if (!d?.path || !d?.pointer || !Array.isArray(payload?.messages)) return;
+  const head = `Instructions from: ${d.path}\n`;
+  let body = null; try { body = readFileSync(d.path, "utf8"); } catch {}
+  const cut = t => {
+    const i = t.indexOf(head);
+    if (i < 0) return t;
+    let end;
+    if (body != null && t.startsWith(body, i + head.length)) end = i + head.length + body.length;
+    else { const n = t.indexOf("\nInstructions from: ", i + head.length); end = n < 0 ? t.length : n; }
+    return t.slice(0, i) + d.pointer + t.slice(end);
+  };
+  for (const m of payload.messages) {
+    if (m?.role !== "system") continue;
+    if (typeof m.content === "string") m.content = cut(m.content);
+    else if (Array.isArray(m.content)) for (const part of m.content) if (typeof part?.text === "string") part.text = cut(part.text);
+  }
+}
 async function routeTurn(res, payload, controller, span) {
   const queued = Date.now();
   // Null: selection already answered the turn (unreachable, no fit, over budget).
@@ -1748,6 +1775,7 @@ async function handle(req, res) {
         return await experts(res, payload, controller);
       }
       // A chat turn takes serial() itself, for selection and loading only.
+      if (!isRoute) deferProjectFile(payload);
       await (isRoute ? serial(() => routeOnly(res, payload, controller)) : route(req, res, payload, controller));
     });
   } catch (e) {
