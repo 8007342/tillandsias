@@ -1,7 +1,7 @@
 -- @env PATH HOME
 -- @trace order:1834-ujsf, spec:local-coding-delegation, order:2330-sn77
 --
--- test-local-delegate-ladder.lua — the local-delegate outcome token (delegate-outcome.sh
+-- test-local-delegate-ladder.lua — the local-delegate outcome token (delegate-outcome.lua
 -- local-record) and the rung aggregator (scripts/lua/local-delegate-ladder.lua). Ported from
 -- the .sh of the same name (2330-sn77). Ledgers are generated: A accepted, R rejected, V
 -- reverted, one token per outcome.
@@ -17,15 +17,18 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("local-delegate-ladder")
-local SH, ROOT, PLAN = fixture.posix_shell(), fixture.repo_root(), fixture.plan_binary()
+local ROOT, PLAN = fixture.repo_root(), fixture.plan_binary()
 if PLAN == "" then T:skip("no-plan-binary") end
 local d = T:scratch()
 local function outcome(args)
-    local argv = { SH, ROOT .. "/scripts/delegate-outcome.sh" }
+    local argv = { PLAN, "script", "run", ROOT .. "/scripts/lua/delegate-outcome.lua", "--" }
     for _, a in ipairs(args) do argv[#argv + 1] = a end
     local r = proc.run{ argv = argv, cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000,
         env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = PLAN } }
-    return r.code, text.trim((r.stdout or "") .. (r.stderr or ""))
+    local got = text.trim((r.stdout or "") .. (r.stderr or ""))
+    -- A success is the token, then the runner's verdict line; without that line it stays a mismatch.
+    if r.code == 0 then got = got:gsub("\nok:delegate%-outcome:[%w-]+$", "", 1) end
+    return r.code, got
 end
 -- o: overrides of the valid defaults; a false removes the flag.
 local function record(o)

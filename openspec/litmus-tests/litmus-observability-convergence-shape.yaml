@@ -8,14 +8,15 @@ size: instant
 
 preconditions:
   - workspace contains scripts/release-preflight-local.sh
-  - workspace contains scripts/update-convergence-dashboard.sh
+  - workspace contains scripts/lua/update-convergence-dashboard.lua
   - shell utilities are available in PATH (grep, jq)
 
 critical_path:
-  - step: "verify convergence instrumentation remains annotated and the convergence score machinery is present in the spec"
-    command: "grep -F '@trace spec:observability-convergence' scripts/release-preflight-local.sh && grep -F '@trace spec:observability-convergence' scripts/update-convergence-dashboard.sh && grep -F 'convergence_score' openspec/specs/observability-convergence/spec.md"
+  - step: "verify the convergence score machinery is present in the spec"
+    # The scripts' own trace annotations are checked by litmus:observability-convergence-script-shape.
+    command: "grep -F 'convergence_score' openspec/specs/observability-convergence/spec.md"
     timeout_ms: 5000
-    expected_behavior: "observability-convergence"
+    expected_behavior: "convergence_score MUST be"
 
   - step: "verify dashboard-projection requirements are present in the spec"
     command: "grep -F 'Dashboard is a read-only projection' openspec/specs/observability-convergence/spec.md && grep -F 'Dashboard alert thresholds' openspec/specs/observability-convergence/spec.md && grep -F 'Dashboard trend metrics' openspec/specs/observability-convergence/spec.md"
@@ -25,16 +26,16 @@ critical_path:
     # Behaviour, not source text: remove the local render, run the renderer with
     # no MD_OUT/JSON_OUT, and check where it wrote. It regenerates the same local
     # projection any CI run writes, from the real signature log.
-    command: "rm -f target/convergence/centicolon-dashboard.md target/convergence/centicolon-dashboard.json && env -u MD_OUT -u JSON_OUT TERMINAL_PREVIEW=0 bash scripts/update-convergence-dashboard.sh >/dev/null && test -s target/convergence/centicolon-dashboard.md && test -s target/convergence/centicolon-dashboard.json && test ! -e docs/convergence/centicolon-dashboard.md && test ! -e docs/convergence/centicolon-dashboard.json && echo 'ok: dashboard rendered under target/, none committed'"
+    command: "rm -f target/convergence/centicolon-dashboard.md target/convergence/centicolon-dashboard.json && env -u MD_OUT -u JSON_OUT TERMINAL_PREVIEW=0 tillandsias-plan script run scripts/lua/update-convergence-dashboard.lua >/dev/null && test -s target/convergence/centicolon-dashboard.md && test -s target/convergence/centicolon-dashboard.json && test ! -e docs/convergence/centicolon-dashboard.md && test ! -e docs/convergence/centicolon-dashboard.json && echo 'ok: dashboard rendered under target/, none committed'"
     timeout_ms: 15000
     expected_behavior: "ok: dashboard rendered under target/, none committed"
 
   - step: "verify rendered .md dashboard carries the auto-generation header and source-of-truth pointer"
-    command: "D=target/convergence/litmus-shape && mkdir -p $D && SOURCE=/dev/null MD_OUT=$D/d.md JSON_OUT=$D/d.json SUMMARY_OUT=$D/s.md TERMINAL_PREVIEW=0 bash scripts/update-convergence-dashboard.sh >/dev/null && grep -F 'THIS FILE IS AUTO-GENERATED' $D/d.md && grep -F 'openspec/specs/knowledge-source-of-truth/spec.md' $D/d.md"
+    command: "D=target/convergence/litmus-shape && mkdir -p $D && SOURCE=/dev/null MD_OUT=$D/d.md JSON_OUT=$D/d.json SUMMARY_OUT=$D/s.md TERMINAL_PREVIEW=0 tillandsias-plan script run scripts/lua/update-convergence-dashboard.lua >/dev/null && grep -F 'THIS FILE IS AUTO-GENERATED' $D/d.md && grep -F 'openspec/specs/knowledge-source-of-truth/spec.md' $D/d.md"
     timeout_ms: 15000
 
   - step: "verify rendered .json dashboard exposes the dashboard contract, alert thresholds, and trend metrics"
-    command: "D=target/convergence/litmus-shape && mkdir -p $D && SOURCE=/dev/null MD_OUT=$D/d.md JSON_OUT=$D/d.json SUMMARY_OUT=$D/s.md TERMINAL_PREVIEW=0 bash scripts/update-convergence-dashboard.sh >/dev/null && jq -e '.dashboard_contract.integration.source_of_truth == \"openspec/specs/knowledge-source-of-truth/spec.md\"' $D/d.json >/dev/null && jq -e '.alert_thresholds.red_below_percent_closed and .alert_thresholds.yellow_below_percent_closed' $D/d.json >/dev/null && jq -e 'has(\"trend_metrics\") and has(\"alert_level\")' $D/d.json >/dev/null"
+    command: "D=target/convergence/litmus-shape && mkdir -p $D && SOURCE=/dev/null MD_OUT=$D/d.md JSON_OUT=$D/d.json SUMMARY_OUT=$D/s.md TERMINAL_PREVIEW=0 tillandsias-plan script run scripts/lua/update-convergence-dashboard.lua >/dev/null && jq -e '.dashboard_contract.integration.source_of_truth == \"openspec/specs/knowledge-source-of-truth/spec.md\"' $D/d.json >/dev/null && jq -e '.alert_thresholds.red_below_percent_closed and .alert_thresholds.yellow_below_percent_closed' $D/d.json >/dev/null && jq -e 'has(\"trend_metrics\") and has(\"alert_level\")' $D/d.json >/dev/null"
     timeout_ms: 15000
 
   - step: "verify dashboard cheatsheet provenance is preserved"
@@ -50,5 +51,5 @@ observability:
     test: "observability-convergence-shape"
 
 rollback:
-  on_failure: "inspect scripts/release-preflight-local.sh and scripts/update-convergence-dashboard.sh for drift; re-run scripts/update-convergence-dashboard.sh (it writes target/convergence/) if a render is missing the contract sections"
-  command: "sed -n '1,40p' scripts/update-convergence-dashboard.sh && printf '\\n---\\n' && sed -n '1,40p' target/convergence/centicolon-dashboard.md && printf '\\n---\\n' && jq '.dashboard_contract // \"missing\"' target/convergence/centicolon-dashboard.json"
+  on_failure: "inspect scripts/release-preflight-local.sh and scripts/lua/update-convergence-dashboard.lua for drift; re-run scripts/lua/update-convergence-dashboard.lua (it writes target/convergence/) if a render is missing the contract sections"
+  command: "sed -n '1,40p' scripts/lua/update-convergence-dashboard.lua && printf '\\n---\\n' && sed -n '1,40p' target/convergence/centicolon-dashboard.md && printf '\\n---\\n' && jq '.dashboard_contract // \"missing\"' target/convergence/centicolon-dashboard.json"

@@ -34,8 +34,7 @@ for _, d in ipairs{ "/scripts/lua", "/lib/lua", "/bin" } do fs.mkdir(r.rel .. d)
 T:must{ "cp", "-R", ROOT .. "/lib/lua/common", r.abs .. "/lib/lua/" }
 fs.write(r.rel .. "/" .. REC, fs.read(REC))
 local function host(h)
-    fs.write(r.rel .. "/scripts/derive-host-identity.sh", "#!/usr/bin/env bash\necho " .. h .. "\n")
-    T:must{ "chmod", "+x", r.abs .. "/scripts/derive-host-identity.sh" }
+    fs.write(r.rel .. "/lib/lua/common/host_identity.lua", 'return { slug = function() return "' .. h .. '" end }\n')
 end
 host("silverblue-x-cpu-alpha")
 fs.write(r.rel .. "/bin/curl", "#!/usr/bin/env bash\nurl=\nfor a in \"$@\"; do case \"$a\" in http*) url=\"$a\" ;; esac; done\n"

@@ -1,4 +1,4 @@
--- @trace order:917-6iwv, order:1257-jxu9, order:1229-2862, order:2888-8r8n
+-- @trace order:917-6iwv, order:1257-jxu9, order:1229-2862, order:2888-8r8n, order:2895-csx4
 -- @env TILLANDSIAS_EXPERT_ACCURACY_LOG TILLANDSIAS_EXPERT_ACCURACY_GRADE_LINE TILLANDSIAS_EXPERT_ACCURACY_INDEX_MODEL
 -- @env TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_OLLAMA_BASE TILLANDSIAS_EXPERT_LANE
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
@@ -61,8 +61,7 @@ elseif mode ~= "" and mode ~= "--dry-run" and mode ~= "--path" then
     verdict.emit("refused:unknown-argument:" .. mode, 2)
 end
 
-local host = text.lines(capture{ SH, "scripts/derive-host-identity.sh" })[1] or ""
-if host == "" then host = "unknown" end
+local host = require("common.host_identity").slug()
 local log_path = setting("TILLANDSIAS_EXPERT_ACCURACY_LOG",
     ROOT .. "/plan/metrics/expert-accuracy.d/" .. host:gsub("[^%w._+-]", "_") .. ".jsonl")
 if mode == "--path" then

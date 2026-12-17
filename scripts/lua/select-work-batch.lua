@@ -65,7 +65,7 @@ end
 if not (ROLE == "linux" or ROLE == "macos" or ROLE == "windows" or ROLE == "any") then
     refuse("refused:bad-role:" .. (ROLE ~= "" and ROLE or "<empty>") .. " (want linux|macos|windows|any)",
         "the role, the first argument, decides which packets are claimable here and must name a platform lane",
-        "pass linux, macos, windows or any as the first argument (scripts/derive-host-identity.sh reports this host's lane)")
+        "pass linux, macos, windows or any as the first argument (scripts/lua/derive-host-identity.lua reports this host's lane)")
 end
 
 -- ── budget ────────────────────────────────────────────────────────────────────
@@ -187,17 +187,7 @@ end
 
 -- YYYYMMDD in UTC, as `date -u +%Y%m%d`: the first eight digits of the ISO stamp, whichever spelling it uses
 local TODAY = (time.iso_utc():gsub("%D", "")):sub(1, 8)
-if SEED == "" then
-    local id = ""
-    local d = ROOT .. "/scripts/derive-host-identity.sh"
-    if run({ "test", "-x", d }).ok then id = text.trim(run({ d }).stdout or "") end
-    if id ~= "" then SEED = id .. "-" .. TODAY
-    else
-        local h = text.trim(run({ "hostname", "-s" }).stdout or "")
-        SEED = (h ~= "" and h or "host") .. "-" .. TODAY
-        log.raw("note: derive-host-identity.sh unavailable — seeding by hostname, which COLLIDES across same-named hosts")
-    end
-end
+if SEED == "" then SEED = require("common.host_identity").slug() .. "-" .. TODAY end
 
 -- tillandsias_agent_workstation: TILLANDSIAS_WORKSTATION, else the node name, short, lower-cased
 local HOST_NAME = env.get("TILLANDSIAS_WORKSTATION") or ""

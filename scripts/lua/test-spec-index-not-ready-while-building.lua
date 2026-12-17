@@ -41,7 +41,9 @@ fs.write(W.rel .. "/bin/plan", table.concat({
     "#!/bin/sh",
     "case \"$1\" in",
     "  capabilities) printf '%s\\n' ask experts-retrieve spec-retrieve spec-envelope capabilities json ;;",
-    "  json) jq -r '.question // \"\"' ;;",
+    -- `json get -r <filter>`: pass the filter through, so each field the MCP
+    -- reads (question, mode, max_results, expand) answers its own value.
+    "  json) shift 2; jq \"$@\" ;;",
     "  ask|experts-retrieve) printf '%s\\n' '{\"answer\":\"stub-retrieved\",\"citations\":[{\"path\":\"README.md\"}],\"freshness\":{\"source_commit\":\"x\",\"indexed_at\":\"x\"},\"confidence\":\"retrieved\",\"results\":[{\"path\":\"README.md\"}]}' ;;",
     "esac", "exit 0", "" }, "\n"))
 local ch = proc.run{ argv = { "chmod", "+x", A .. "/bin/curl", A .. "/bin/plan" }, timeout_ms = 10000 }
@@ -66,12 +68,12 @@ local function plant(state)
         fs.write(r .. "/.build.progress", "5 20 80 946684750\n")
         fs.mkdir(r .. "/.build.lock")
         fs.write(r .. "/.build.lock/pid", "1\n")
-        local t = proc.run{ argv = { "touch", "-d", "@946684800", A .. "/rated/.build.progress" }, timeout_ms = 10000 }
+        local t = proc.run{ argv = { "touch", "-t", "200001010000.00", A .. "/rated/.build.progress" }, env = { TZ = "UTC" }, timeout_ms = 10000 }  -- @946684800; -t is POSIX (BSD touch has no -d @epoch)
         if t.status ~= "exited" or t.code ~= 0 then T:refuse("setup-failed", "touch: " .. tostring(t.stderr)) end
     elseif state == "stale" then
         -- A killed builder's leftover: no lock, older than the published index.
         fs.write(r .. "/.build.progress", "5 20 80\n")
-        local t = proc.run{ argv = { "touch", "-d", "2000-01-01", A .. "/stale/.build.progress" }, timeout_ms = 10000 }
+        local t = proc.run{ argv = { "touch", "-t", "200001010000.00", A .. "/stale/.build.progress" }, env = { TZ = "UTC" }, timeout_ms = 10000 }
         if t.status ~= "exited" or t.code ~= 0 then T:refuse("setup-failed", "touch: " .. tostring(t.stderr)) end
     end
     return A .. "/" .. state

@@ -104,7 +104,6 @@ end
 -- The deciders relay-preflight.sh calls, by their own relative location, so
 -- they judge the SCRATCH tree, never this checkout's.
 local DECIDER_SH = { "timing-log.sh", "plan-binary-probe.sh", "preflight-fixtures-default-target.sh",
-    "litmus-covering-specs.sh",
     -- arm 9 touches this check-*.sh to make a ref DUE; relay-preflight never runs it (2800-fxsm)
     "check-no-competing-gate.sh" }
 local DECIDER_LUA = { "check-bash-dialect", "check-script-exec-bits", "check-refusal-affordance-added",
@@ -112,7 +111,7 @@ local DECIDER_LUA = { "check-bash-dialect", "check-script-exec-bits", "check-ref
     "check-added-fragments-parse", "check-rust-source-pin-added", "check-added-test-is-referenced",
     "check-jq-callsite-ratchet", "check-plan-binary-probe-usage", "check-sigpipe-verdict-pipelines-added",
     "check-litmus-pin-claims", "check-scorable-obligation-added", "trace-coverage",
-    "check-issue-citation-convention" }
+    "check-issue-citation-convention", "litmus-covering-specs" }
 
 -- seed(d): relay-preflight.sh and every decider it calls, one base commit on linux-next.
 local function seed(d)
