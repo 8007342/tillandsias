@@ -120,9 +120,9 @@ for _, l in ipairs(text.lines(fs.read("scripts/build-image.sh"))) do
     if open then block[#block + 1] = l; if l == "}" then break end end
 end
 if #block < 10 then T:refuse("no-fallback", "build-image.sh has no _hash_sources_without_plan") end
-block = "set -euo pipefail\n" .. table.concat(block, "\n") .. '\n_hash_sources_without_plan "$@"\n'
+block = table.concat(block, "\n") .. '\n_hash_sources_without_plan "$@"\n'
 local function bare(root, name, dir)
-    local r = T:run{ fixture.posix_shell(), "-s", "--", name, root .. "/images/" .. dir, root, stdin = block, timeout_ms = 120000 }
+    local r = require("common.shell").run("hash-no-plan", block, { args = { name, root .. "/images/" .. dir, root } })
     return r.code, text.trim(r.stdout or ""), r.stderr or ""
 end
 local n13, bad13 = 0, {}
