@@ -1,7 +1,7 @@
--- @env PATH
+-- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:1247-amcu, spec:meta-orchestration
 --
--- test-openspec-pin-affordances.lua — every refusal of scripts/openspec-pin.sh
+-- test-openspec-pin-affordances.lua — every refusal of scripts/lua/openspec-pin.lua
 -- (the project's one openspec CLI pin) says WHY it refused and WHAT would make
 -- it not a refusal, as labelled "  why:" / "  remedy:" lines on stderr beside
 -- its unchanged stdout verdict (1247-amcu).
@@ -13,14 +13,15 @@
 --   1 install of a non-version, bump with an unknown argument, an unwritable
 --     cache and an npm that fails each refuse with the stdout verdict and why
 --     and remedy on stderr;
---   2 STATIC: every verdict the script emits carries an _afford call on its
---     line or an `affordance-ok:` marker on the line above, so a refusal added
---     later without one fails here.
+--   2 STATIC: every `refused:` verdict goes through refuse(), or through no(),
+--     which takes the same why and remedy, so a refusal added later without
+--     them fails here.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-openspec-pin-affordances.lua
 -- Verdict: ok:openspec-pin-affordances:<n> arms | violation:openspec-pin-affordances:<arm>
 
-local SUBJECT = "scripts/openspec-pin.sh"
+local SUBJECT = "scripts/lua/openspec-pin.lua"
+local PLAN = require("common.fixture").plan_binary()
 local arms, failed = 0, {}
 
 local function arm(name, cond, detail)
@@ -42,7 +43,7 @@ local scratch = root .. "/target/plan-scratch/osp-afford-" .. tostring(time.now_
 proc.run{ argv = { "mkdir", "-p", scratch } }
 
 local function run(args, cache)
-    local argv = { "bash", SUBJECT }
+    local argv = { PLAN, "script", "run", SUBJECT, "--" }
     for _, a in ipairs(args) do argv[#argv + 1] = a end
     local r = proc.run{ argv = argv, timeout_ms = 60000, env = {
         HOME = scratch, OPENSPEC_PIN_CACHE = cache or (scratch .. "/cache"), OPENSPEC_PIN_NPM = "false",
@@ -66,17 +67,15 @@ end
 
 -- 2 static: no verdict site without its affordance.
 local src = fs.read(SUBJECT) or ""
-local prev, bare, n = "", {}, 0
+local bare, n = {}, 0
 for line in (src .. "\n"):gmatch("([^\n]*)\n") do
     n = n + 1
-    local emits = (line:find('echo "refused:', 1, true) or line:find('echo "blocked:', 1, true)
-        or line:find('echo "violation:', 1, true)) and not line:match("^%s*#")
-    if emits and not line:find("_afford ", 1, true) and not prev:find("affordance-ok:", 1, true) then
+    local at = not line:match("^%s*%-%-") and line:find('"refused:', 1, true)
+    if at and not line:sub(1, at - 1):find("refuse%($") and not line:sub(1, at - 1):find("install%([%w ]+, $") then
         bare[#bare + 1] = tostring(n)
     end
-    prev = line
 end
-arm("2 every verdict site carries _afford or an affordance-ok reason",
+arm("2 every refusal goes through refuse() with its why and remedy",
     #src > 0 and #bare == 0, "bare verdict lines: " .. table.concat(bare, ","))
 
 proc.run{ argv = { "rm", "-rf", scratch } }

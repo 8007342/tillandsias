@@ -1,7 +1,7 @@
 -- @env PATH HOME
--- @trace order:1395-88tp, order:1670-gcwu, order:1380-u7sq, order:2359-a3c5
+-- @trace order:1395-88tp, order:1670-gcwu, order:1380-u7sq, order:2359-a3c5, order:2892-yijb
 --
--- test-centicolon-grade.lua — centicolon-grade.sh earns positively_tested only for an obligation
+-- test-centicolon-grade.lua — centicolon-grade.lua earns positively_tested only for an obligation
 -- whose litmus is enforced, bound, not retired, and green for the bytes that are there now.
 -- Ported from the .sh of the same name (2359-a3c5). A scratch corpus of four requirements; the timing
 -- log is written by the fixture.
@@ -10,6 +10,8 @@
 --   E an unknown req-id is refused by name         V the verdict line
 --   M1 no record, M2 other bytes, M3 a later fail, M4 an older spec: A is un-earned
 --   Z no key resolves: unmeasured, never ok        O an out dir outside the root, and its remedy
+--   S a spec directory the registry does not name is reported, and so is an empty one
+--   B more records than the runner's default capture are graded whole
 --   P a predicate that dies is named, with its stderr       R the real corpus agrees with itself
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-centicolon-grade.lua
@@ -58,7 +60,7 @@ local T1, T2 = "2026-09-26T01:00:00Z", "2026-09-26T02:00:00Z"
 local function grade(root, log, opts)
     opts = opts or {}
     fs.write(logs.rel .. "/log.jsonl", log)
-    local r = proc.run{ argv = { SH, ROOT .. "/scripts/centicolon-grade.sh" }, cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 300000,
+    local r = proc.run{ argv = { PLAN, "script", "run", ROOT .. "/scripts/lua/centicolon-grade.lua" }, cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 300000,
         env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = opts.plan or PLAN, TILLANDSIAS_REPO_ROOT = root, TILLANDSIAS_TIMING_LOG = root and logs.abs .. "/log.jsonl" or nil, TILLANDSIAS_CENTICOLON_DIR = opts.dir } }
     local o = "\n" .. ((r.stdout or "") .. (r.stderr or "")):gsub("\r", "")
     return o, "rc=" .. tostring(r.code) .. " " .. o:sub(1, 600)
@@ -90,6 +92,16 @@ o, why = grade(Z.abs, "")
 T:arm("Z no resolved key is unmeasured by name and never ok", text.contains(o, "\nwarn:centicolon-grade:zero-resolved-requirement-keys:files=5\n") and not text.contains(o, "\nok:centicolon-grade:")
     and o:find("\nunmeasured:centicolon%-grade:R=4 satisfied=0 denominator=4 declared=4 [^\n]* reason=zero%-resolved%-requirement%-keys\n") ~= nil, why)
 T:arm("Z grade.json says so, with the reason", result(Z).measured == false and result(Z).unmeasured_reason == "zero-resolved-requirement-keys", tostring(result(Z).unmeasured_reason))
+fs.mkdir(Z.rel .. "/openspec/specs/stray"); fs.write(Z.rel .. "/openspec/specs/stray/spec.md", "status: active\n")
+fs.mkdir(Z.rel .. "/openspec/specs/hollow")
+o, why = grade(Z.abs, "")
+local ext = json.parse(fs.read(Z.rel .. "/target/centicolon/obligations.json"))
+T:arm("S spec directories are read from disk, so an unregistered one is reported", ext.population == "argument"
+    and table.concat(ext.unregistered or {}, ","):find("stray") ~= nil, tostring(ext.population) .. " " .. json.encode(ext.unregistered or {}) .. json.encode(ext.missing or {}))
+-- 9 MB of records for other bytes, then the one that counts.
+local filler = rec("pass", OTHER, T1)
+o, why = grade(H.abs, filler:rep(9 * 1024 * 1024 // #filler + 1) .. GREEN)
+T:arm("B a record after 9 MB of others still counts", state(H, "a") == "positively_tested/green", state(H, "a") .. " " .. why)
 local outside = logs.abs .. "/outside-out"
 o, why = grade(H.abs, GREEN, { dir = outside })
 T:arm("O an out dir outside the root is refused before anything is written", text.contains(o, "\nblocked:centicolon-grade:out-dir-outside-root:" .. outside .. "\n") and text.contains(o, "\n  why: ") and not fs.exists(logs.rel .. "/outside-out"), why)

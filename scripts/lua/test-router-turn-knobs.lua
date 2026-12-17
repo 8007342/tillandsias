@@ -39,7 +39,7 @@ local NAME = "router-turn-knobs"
 local fixture = require("common.fixture")
 local sh = require("common.shell")
 local ROOT = fixture.repo_root()
-local BASE = "864d4e324e97add820f7424d1e2328e611583897"
+local BASE = "5a67c9b841136d3270d6d580d2d04e7a2ac89795"
 
 local passed, failed = 0, {}
 local function arm(name, cond, got)

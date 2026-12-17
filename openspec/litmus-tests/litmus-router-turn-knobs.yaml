@@ -3,7 +3,8 @@
 #
 # Operator question 2026-12-16 (coordinator-assigned): per-class turn knobs in
 # the forge router, default-off. Falsified: with the router of linux-next
-# 864d4e324 (before 2891-v9mr) as the "after" router, arms CONTROL, BUDGET,
+# 5a67c9b84 (trunk before 2891-v9mr; pin moved from 864d4e324 at the
+# merge with #2467/#2471, whose per-profile first_turn_tokens it includes) as the "after" router, arms CONTROL, BUDGET,
 # SEQFIT, EVENT and OTEL fail (5 of 7). DEFAULTS passes, which is the point:
 # the shipped role map leaves every upstream body byte-identical. CLIENT passes
 # too: a client's own fields always passed through untouched.
@@ -15,7 +16,7 @@ severity: high
 size: instant
 
 preconditions:
-  - node on PATH (build.sh runs the live arms through the tillandsias-builder toolbox when the host has none); the plan binary (resolve_plan_binary), bash and git history holding 864d4e324; a stub Lemonade on localhost, no network
+  - node on PATH (build.sh runs the live arms through the tillandsias-builder toolbox when the host has none); the plan binary (resolve_plan_binary), bash and git history holding 5a67c9b84; a stub Lemonade on localhost, no network
 
 critical_path:
   - step: "defaults byte-identical, knobs applied per class, budget per request, seq-limit fit, decision-event fields and OTel map"

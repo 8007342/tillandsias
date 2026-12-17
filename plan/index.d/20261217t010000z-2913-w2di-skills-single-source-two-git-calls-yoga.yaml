@@ -1,0 +1,23 @@
+packets:
+  - packet_id: skills-single-source-two-git-calls
+    order: 2913-w2di
+    title: "check-skills-single-source starts 389 git processes to read one index"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/check-skills-single-source.lua
+      - scripts/lua/test-skills-single-source.lua
+    unscoreable: "fixture-scored"
+    context: >-
+      Counted on yoga 2026-12-17 with a logging git in front of the real one: 389 processes for
+      23 canonical skills and 5 runtimes (195 ls-files -s, 98 ls-files, 93 cat-file), 1.3 s
+      warm in the builder toolbox. One ls-files -s listing and one cat-file --batch hold
+      every answer.
+    exit_criteria:
+      - "stdout, stderr and exit code are unchanged on the real tree and on every fixture scenario, refusals included."
+      - "A fixture arm counts the git processes, so a per-link call cannot come back unseen."
+      - "The PR states the time before and after."

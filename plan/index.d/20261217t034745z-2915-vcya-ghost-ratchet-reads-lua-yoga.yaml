@@ -1,0 +1,26 @@
+packets:
+  - packet_id: ghost-ratchet-reads-lua
+    order: 2915-vcya
+    title: "The ghost-trace ratchet reads .lua files"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - lib/lua/common/trace_coverage.lua
+      - scripts/lua/test-check-ghost-traces.lua
+      - scripts/lua/litmus-helper-browser-isolation.lua
+      - scripts/lua/litmus-helper-tray-network-bootstrap.lua
+    unscoreable: "fixture-scored"
+    context: >-
+      lib/lua/common/trace_coverage.lua is the ratchet the gate runs against annotations
+      that name a spec which does not exist. It scans .rs, .sh, .toml, .nix, .ps1,
+      Containerfiles, YAML and Markdown, never .lua, so a script ported to Lua leaves the
+      ratchet. Found while doing 2907-tdwy, which fixed the same gap in validate-traces.lua.
+      Two litmus helpers carried such names.
+    exit_criteria:
+      - "An annotation in a Lua comment naming a spec that does not exist is refused and named."
+      - "The same name quoted in a Lua string is not refused."
+      - "The ratchet passes on this checkout with the baseline still empty."

@@ -18,7 +18,7 @@
 -- images/*/Containerfile* and observatorium/Containerfile inherited a label).
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-own-licence-declarations.lua [-- --plan <bin>]
--- Verdict: ok:own-licence-declarations-fixture:6 | violation:own-licence-declarations-fixture:<arms failed>
+-- Verdict: ok:own-licence-declarations-fixture:7 | violation:own-licence-declarations-fixture:<arms failed>
 
 local CHECK_REL = "scripts/lua/check-own-licence-declarations.lua"
 local PLAN
@@ -130,6 +130,22 @@ do
     local last, out = guard(abs)
     arm(6, "an image built FROM our own labelled image inherits the label (direct, ARG default, multi-stage)",
         last:match("^ok:own%-licence%-declarations:checked=%d+$") ~= nil, "got `" .. last .. "` " .. (out:match("refused:[^\n]*") or ""))
+end
+
+-- ARM 7 (2914-dfpp): a licence tag in our own source. Ours passes, another is refused by
+-- line. The tag is built in halves, so the check does not read one in this file.
+do
+    local TAG = "SPDX-License-" .. "Identifier: "
+    local abs = scratch("arm7", {
+        ["images/x/Containerfile"] = LABELLED,
+        ["crates/x/Cargo.toml"] = WS_CRATE,
+        ["crates/x/src/ours.rs"] = "// " .. TAG .. "GPL-3.0-or-later\nfn a() {}\n",
+        ["crates/x/src/theirs.rs"] = "// a comment first\n// " .. TAG .. "MIT\nfn b() {}\n",
+    })
+    local last, out = guard(abs)
+    arm(7, "a foreign licence tag in our own source is refused by line, ours is not",
+        last == "violation:own-licence-declarations:1" and text.contains(out, "refused:crates/x/src/theirs.rs:spdx-header-not-gpl:MIT"),
+        "got `" .. last .. "`")
 end
 
 run({ "rm", "-rf", ROOT .. "/" .. REL })

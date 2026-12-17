@@ -559,6 +559,16 @@ local function taken_items()
     -- END-1607-DIVERGED
     local pending = {} -- 2754-h4s3: { ref, items } in ref order, judged after the loop
     local _, refs = git({ "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/work/" })
+    -- ORDER 2911-fmid. Which refs BASE does not contain, asked once for all of
+    -- them: a merge-base process or two per ref, over 807 refs, took most of 72 s.
+    -- When git cannot answer, `unmerged` stays nil and each ref is asked on its
+    -- own: an empty set would say that no ref takes anything.
+    local unmerged
+    local ok_um, um = git({ "for-each-ref", "--format=%(refname:short)", "--no-merged=" .. BASE, "refs/remotes/origin/work/" })
+    if ok_um then
+        unmerged = {}
+        for _, ref in ipairs(lines(um)) do unmerged[ref] = true end
+    end
     for _, ref in ipairs(lines(refs)) do
         -- BEGIN-1607-SKIP
         local name = ref:gsub("^origin/", "")
@@ -566,9 +576,19 @@ local function taken_items()
             log.raw("  taken-by-unknown:" .. name .. ":diverged (the mirror could not prove upstream holds this tip; 1607-8bq5) snapshot=" .. snapshot())
         else
         -- END-1607-SKIP
-        local merged = git({ "merge-base", "--is-ancestor", ref, BASE })
-        local mine = (ref == "origin/" .. own) or git({ "merge-base", "--is-ancestor", ref, HEAD })
+        local mine = ref == "origin/" .. own
+        local merged
+        if unmerged then merged = not unmerged[ref]
+        else merged = git({ "merge-base", "--is-ancestor", ref, BASE }) end
+        -- 2911-fmid: the 2122-hv95 question first. A ref none of whose own commits
+        -- deletes a file takes nothing, and that is most of them. A ref HEAD
+        -- contains has no commit of its own, so it needs no test here.
+        local own_del = ""
         if not merged and not mine then
+            local _, d = git({ "log", "--format=", "--name-only", "--diff-filter=D", HEAD .. ".." .. ref })
+            own_del = d
+        end
+        if text.trim(own_del) ~= "" then
             -- ORDER 2044-kx7e. Diff from merge-base(HEAD, ref), not (BASE,
             -- ref): a ref STACKED ON this change contains this change's own
             -- deletions, and from BASE it reported them as taking the item
@@ -586,7 +606,6 @@ local function taken_items()
                 -- inherited deletion shows again (#1149/#1150/#1152 evicted by
                 -- #1156, 2026-11-19). A deletion is the other ref's only if a
                 -- commit HEAD does not already contain performs it.
-                local _, own_del = git({ "log", "--format=", "--name-only", "--diff-filter=D", HEAD .. ".." .. ref })
                 local by_ref = {}
                 for _, f in ipairs(lines(own_del)) do by_ref[f] = true end
                 local takes = {}
