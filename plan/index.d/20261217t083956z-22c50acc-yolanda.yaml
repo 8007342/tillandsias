@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: windows-tray-never-unregisters-a-guest-with-a-corrupted-disk
+    field: status
+    value: completed
+    ts: "2026-12-17T08:39:56Z"
+    host: yolanda
+
+events:
+  - packet_id: windows-tray-never-unregisters-a-guest-with-a-corrupted-disk
+    event:
+      type: completed
+      ts: "2026-12-17T08:39:56Z"
+      host: yolanda
+      summary: |-
+        status 'completed' with evidence_refs: PR #2464, fix 8f63db06e on linux-next, shipped in v56.12.17.1; unit test a_corrupted_disk_reported_on_stdout_never_unregisters. Not proven with a live tray start on a corrupted guest.

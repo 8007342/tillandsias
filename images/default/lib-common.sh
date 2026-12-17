@@ -629,7 +629,8 @@ _install_agent_trailer_hook() {
     # Idempotent: skip if THIS version of the hook is installed. The marker is
     # the host trailer (order 1453-7rzd), so a forge holding the older
     # agent-only hook gets the new one.
-    if [ -f "$hook_file" ] && grep -q "Tillandsias-Host" "$hook_file" 2>/dev/null; then
+    # model-provenance-v1 (order 2886-qv5i) replaces the 1453-7rzd marker.
+    if [ -f "$hook_file" ] && grep -q "model-provenance-v1" "$hook_file" 2>/dev/null; then
         return 0
     fi
 
@@ -639,7 +640,11 @@ _install_agent_trailer_hook() {
 # @trace spec:forge-git-identity-anonymization
 # Every commit gets a Tillandsias-Host trailer (order 1453-7rzd): the fleet's
 # host attribution reads it, because a noreply author email has no host domain.
-# Agentic commits (TILLANDSIAS_AGENT) also get Co-Authored-By and Generated-By.
+# Agentic commits (TILLANDSIAS_AGENT) also get Co-Authored-By and Generated-By,
+# plus model-provenance-v1 (order 2886-qv5i): one Model: line per model that
+# worked since the previous commit and an aggregate Lane: line, printed by
+# tillandsias-model-provenance from the harness session data. The forge
+# writes them, not the model; an agent cannot omit them by forgetting.
 COMMIT_MSG_FILE="$1"
 COMMIT_SOURCE="${2:-}"
 
@@ -653,6 +658,18 @@ if [ -n "${TILLANDSIAS_GIT_HOST:-}" ] && ! grep -q "^Tillandsias-Host:" "$COMMIT
 fi
 
 [ -n "${TILLANDSIAS_AGENT_NAME:-}" ] || exit 0
+
+if ! grep -q "^Model:" "$COMMIT_MSG_FILE" 2>/dev/null; then
+    _prov="$(tillandsias-model-provenance 2>/dev/null || true)"
+    [ -n "$_prov" ] || _prov="$(printf 'Model: unknown reason=no-helper\nLane: unknown')"
+    _args=()
+    while IFS= read -r _l; do
+        [ -n "$_l" ] && _args+=(--trailer "$_l")
+    done <<< "$_prov"
+    git interpret-trailers --in-place "${_args[@]}" "$COMMIT_MSG_FILE" 2>/dev/null \
+        || { echo ""; printf '%s\n' "$_prov"; } >> "$COMMIT_MSG_FILE"
+fi
+
 grep -q "^Generated-By:" "$COMMIT_MSG_FILE" 2>/dev/null && exit 0
 
 git interpret-trailers --in-place \

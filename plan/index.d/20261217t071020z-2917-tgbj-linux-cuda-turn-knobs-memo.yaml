@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: linux-cuda-turn-knobs-step-0-thinking-ladder
+    order: 2917-tgbj
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [inference, router, linux]
+    related: [2891-v9mr]
+    depends_on: [2891-v9mr]
+    owned_files:
+      - images/default/local-models-roles.json
+      - scripts/lua/test-router-turn-knobs.lua
+      - openspec/litmus-tests/litmus-router-turn-knobs.yaml
+    verifiable_closure: "litmus:router-turn-knobs"
+    title: "linux-cuda turn knobs ON (step 0 of a telemetry-driven thinking ladder): FAST/DELEGATE/VISION no thinking, CODE budget 1024, THINK 8192"
+    context: |
+      operator direction 2026-12-16 via coordinator: "even the simplest tasks have the thinking model choking with
+      indecision... only research and design agents might need much larger thinking and context windows". Stacked on #2472.
+    next_action: "profile-level turn_knobs on linux-cuda only; ladder in _turn_knobs_doc; arms in router-turn-knobs."
+    exit_criteria:
+      - "linux-cuda bodies carry exactly the step-0 fields per class; no budget with thinking off"
+      - "every other profile's bodies are byte-identical to the default-off router"
+      - "the ladder names its metric (outcome success rate per class) and comparison window"
+    events:
+    - {type: filed, ts: "2026-12-17T07:10:20Z", host: memo, summary: "operator direction 2026-12-16 via coordinator; related 2891-v9mr"}
+    - {type: claim, ts: "2026-12-17T07:10:20Z", host: memo, summary: "claimed by memo at filing"}

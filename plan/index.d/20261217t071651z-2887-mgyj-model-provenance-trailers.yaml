@@ -1,0 +1,33 @@
+packets:
+  - packet_id: forge-writes-model-and-lane-commit-trailers
+    order: 2887-mgyj
+    status: implemented
+    kind: feature
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [forge, git-hooks, inference-policy-router]
+    related: [2886-qv5i]
+    title: "Slice 1 of model provenance: the forge's prepare-commit-msg hook appends one Model: line per model that worked since the previous commit, plus an aggregate Lane: line"
+    context: |
+      Design 2886-qv5i (operator OK 2026-12-16). Measured 2026-12-16: OpenCode 1.19.6 (forge v1 line) and 2.4.3 keep
+      sessions in ~/.local/share/opencode/opencode.db; on 1.19.6 table message, column data JSON has role, agent,
+      providerID, modelID, tokens, time.created (ms). No quant is recorded, so the version is written unknown.
+      Claude Code transcripts carry "model" and "timestamp" per assistant line.
+      New images/default/model-provenance.sh, installed as tillandsias-model-provenance. The hook marker becomes
+      model-provenance-v1, so forges holding the old hook reinstall it. Opt-out: TILLANDSIAS_MODEL_PROVENANCE=off
+      (visible) or none.
+      Live check in the forge image on a real 1.19.6 store: "Model: lemonade/Qwen3-4B-Instruct-2507-GGUF@unknown
+      agent=build lane=local turns=1" then "Lane: local"; past the window: "Model: unknown reason=no-session".
+    next_action: "Land; then slice 2 (plan, OpenSpec, diagnostics provenance) and the forge methodology overlay note."
+    exit_criteria:
+      - "an agent commit in a forge carries Model: and Lane: lines written by the hook (fixture arm 6)"
+      - "OpenCode and Claude Code sessions are both read; unknown values are written unknown (arms 2-4)"
+      - "the opt-out is visible (arm 5)"
+    verifiable_closure: "tillandsias-plan script run scripts/lua/test-forge-model-provenance-trailers.lua prints ok:forge-model-provenance-trailers: (red on the parent: 2 failed; arm 3 needs sqlite3 and runs in the forge image)"
+    unscoreable: "unpinnable-until-the-guard-exists: scripts/lua/test-forge-model-provenance-trailers.lua"
+    events:
+    - {type: filed, ts: "2026-12-17T07:16:51Z", host: doris, summary: "slice 1 of 2886-qv5i after the operator's OK"}
+    - {type: implemented, ts: "2026-12-17T07:16:51Z", host: doris, summary: "helper and hook; fixture 13 arms on msys (arm 3 skipped: no sqlite3); live check on the forge image ok"}
