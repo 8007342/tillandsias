@@ -138,6 +138,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "ask",
     "coord",
     "predicate",
+    "project-embed",
     "query",
     "ready",
     "forgotten",
@@ -591,7 +592,16 @@ const USAGE: &str = concat!(
     "                                     --envelope grades ONE case against an envelope captured\n",
     "                                     elsewhere (e.g. off the MCP server). Exit 1 = graded RED,\n",
     "                                     exit 2 = the harness could not run at all.\n",
-    "           spec-index --out <dir> [--root D] [--project [--prev <dir>]]\n",
+    "           spec-index --out <dir> [--root D] [--project [--prev <dir>] [--repo <git dir>]]\n",
+    "                                     ORDER 2937-xdxy: chunks.jsonl = the existing tiers only;\n",
+    "                                     project.jsonl = the project queue in value order (prose,\n",
+    "                                     source newest-first by git log, tests, rest).\n",
+    "           project-embed --entry <dir> --endpoint <v1 base> --model M [--prefix P]\n",
+    "                         [--prev <dir>] [--health <base>] [--batch N] [--segment N]\n",
+    "                                     ORDER 2937-xdxy. Embed <entry>/project.jsonl in the\n",
+    "                                     background into atomically renamed segments/<seq>/;\n",
+    "                                     pauses while a chat turn runs (Lemonade /health), only\n",
+    "                                     with the embedder resident; resumable; reuses vectors.\n",
     "                                     ORDER 2934-qdpy. --project: the whole project (source by\n",
     "                                     symbol, plan rows, manifests by key, forge tier), files.jsonl\n",
     "                                     + coverage.tsv beside chunks.jsonl, coverage lines on stderr;\n",
@@ -7303,6 +7313,12 @@ fn main() {
         return;
     }
 
+    // ORDER 2937-xdxy. The background project embed: never blocks the forge
+    // or the experts (fail-soft; exit 0 = complete, 3 = stopped early).
+    if args[0] == "project-embed" {
+        std::process::exit(tillandsias_plan::project_embed::cli(&args[1..]));
+    }
+
     // ORDER 547. The whole-spec RAG corpus (openspec/specs + cheatsheets +
     // methodology) is a DIFFERENT corpus from the plan ledger, so — like
     // `methodology` — these run before (and independently of) the ledger load.
@@ -7336,6 +7352,8 @@ fn main() {
         // per-directory coverage report; --prev <dir> reuses unchanged files.
         let mut project = false;
         let mut prev: Option<PathBuf> = None;
+        // ORDER 2937-xdxy: the git checkout whose log orders source by recency.
+        let mut repo: Option<PathBuf> = None;
         let mut k = 8usize;
         let mut i = 1;
         while i < args.len() {
@@ -7387,6 +7405,10 @@ fn main() {
                     i += 1;
                     prev = args.get(i).map(PathBuf::from);
                 }
+                "--repo" => {
+                    i += 1;
+                    repo = args.get(i).map(PathBuf::from);
+                }
                 "--k" => {
                     i += 1;
                     if let Some(v) = args.get(i) {
@@ -7413,11 +7435,31 @@ fn main() {
                 }
                 if project {
                     let t0 = std::time::Instant::now();
-                    let pc = tillandsias_plan::project_corpus::chunk_project_corpus(
+                    let mut pc = tillandsias_plan::project_corpus::chunk_project_corpus(
                         &root,
                         prev.as_deref(),
                     );
+                    // 2937-xdxy: the project queue in value order (prose
+                    // first, source newest-first, then tests, then the rest).
+                    let repo = repo
+                        .clone()
+                        .or_else(|| root.join(".git").exists().then(|| root.clone()));
+                    let recency = tillandsias_plan::project_corpus::file_recency(
+                        &root,
+                        repo.as_deref(),
+                        pc.chunks[pc.base_count..].iter().map(|c| c.path.as_str()),
+                    );
+                    tillandsias_plan::project_corpus::order_by_value(&mut pc, &recency);
                     if let Err(e) = tillandsias_plan::project_corpus::write_outputs(&pc, &out_dir) {
+                        eprintln!("error: write {}: {e}", out_dir.display());
+                        std::process::exit(1);
+                    }
+                    // 2937-xdxy: the entry is born reporting its queue pending.
+                    let queue = &pc.chunks[pc.base_count.min(pc.chunks.len())..];
+                    if let Err(e) = tillandsias_plan::project_embed::write_progress(
+                        &out_dir,
+                        &tillandsias_plan::project_embed::initial_progress(queue),
+                    ) {
                         eprintln!("error: write {}: {e}", out_dir.display());
                         std::process::exit(1);
                     }

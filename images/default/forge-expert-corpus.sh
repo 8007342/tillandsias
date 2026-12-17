@@ -58,6 +58,15 @@
 # reuse unchanged files' chunks (--prev), and the embed step reuses the
 # previous entry's vector for every chunk whose text is unchanged, when the
 # model and prefix are the same.
+#
+# NEVER BLOCKS (order 2937-xdxy). chunks.jsonl holds only the existing tiers
+# (specs, cheatsheets, top-level docs, forge); they embed and publish first,
+# as before 2934-qdpy, and `current` flips. The project queue (project.jsonl,
+# value order: prose, source newest-first by git log, tests, rest) then embeds
+# in the BACKGROUND with `tillandsias-plan project-embed` at nice 19 / ionice
+# idle: segments become visible one rename at a time, experts_retrieve reports
+# `index_coverage` while partial, and it pauses while a chat turn runs
+# (Lemonade /health), using the resident embedder only. A restart resumes it.
 set -u
 
 FEC_IMAGE_CHEATSHEETS="${TILLANDSIAS_CHEATSHEETS_IMAGE:-/opt/cheatsheets-image}"
@@ -187,17 +196,20 @@ fec_build() {
     prev_fp=""
     [ -r "$root/current" ] && prev_fp="$(tr -d '[:space:]' < "$root/current")"
     [ -n "$prev_fp" ] && [ -s "$root/$prev_fp/chunks.jsonl" ] && prev_entry="$root/$prev_fp"
-    if ! "$plan" spec-index --project ${prev_entry:+--prev "$prev_entry"} --root "$stage" --out "$work" >/dev/null 2>"$work/chunk.err"; then
+    if ! "$plan" spec-index --project ${prev_entry:+--prev "$prev_entry"} --repo "$project" --root "$stage" --out "$work" >/dev/null 2>"$work/chunk.err"; then
         echo "blocked:expert-corpus:chunker-failed:$(head -c 200 "$work/chunk.err")"; return 0
     fi
     grep '^coverage:' "$work/chunk.err" >&2 || true
     n="$(grep -c . "$work/chunks.jsonl" 2>/dev/null || echo 0)"
     [ "$n" -gt 0 ] || { echo "skip:expert-corpus:empty-corpus:$stage"; return 0; }
-    fp="$({ cat "$work/chunks.jsonl"; printf '\n%s\n%s\n' "$model" "$prefix"; } | sha256sum | cut -c1-16)"
+    # 2937-xdxy: the project queue is part of the entry's identity.
+    fp="$({ cat "$work/chunks.jsonl" "$work/project.jsonl" 2>/dev/null; printf '\n%s\n%s\n' "$model" "$prefix"; } | sha256sum | cut -c1-16)"
     entry="$root/$fp"
     if [ -s "$entry/vectors.jsonl" ] && [ -s "$entry/chunks.jsonl" ]; then
         printf '%s\n' "$fp" > "$root/.current.$$" && mv -f "$root/.current.$$" "$root/current"
-        echo "ok:expert-corpus:fresh:$n:$entry"; return 0
+        echo "ok:expert-corpus:fresh:$n:$entry"
+        fec_project_embed_bg "$plan" "$entry" "$prev_entry" "$ep" "$model" "$prefix"
+        return 0
     fi
     # ONE BUILDER PER ROOT, the same lock spec-index-ensure.sh takes: two
     # builders on one root are two builders on one embed endpoint.
@@ -260,6 +272,47 @@ process.exit((j.data||[]).some(x=>x&&x.id===process.argv[1])?0:1)})' "$model" 2>
     printf '%s\n' "$fp" > "$root/.current.$$" && mv -f "$root/.current.$$" "$root/current"
     [ -n "$old" ] && rm -rf "$old"
     echo "ok:expert-corpus:built:$n:$entry"
+    # 2937-xdxy: the existing tiers are live; drop the build-window marker
+    # and the lock now, so readers serve them while the project embeds.
+    rm -rf "$FEC_LOCK" "$root/.build.progress"; FEC_LOCK=""
+    fec_project_embed_bg "$plan" "$entry" "$prev_entry" "$ep" "$model" "$prefix"
+}
+
+# Detached, so the verdict (stdout, captured by ensure_forge_spec_index)
+# returns as soon as the existing tiers are live; its own log is
+# <entry>/project-embed.log.
+fec_project_embed_bg() {
+    [ -s "$2/project.jsonl" ] || return 0
+    ( trap - EXIT; fec_project_embed "$@" ) </dev/null >>"$2/project-embed.log" 2>&1 &
+    echo "ok:expert-corpus:project-embed:background:$2/project-embed.log"
+}
+
+# fec_project_embed <plan> <entry> <prev> <ep> <model> <prefix> — 2937-xdxy.
+# The project queue, in the background of an already-served index: one runner
+# per entry (mkdir lock, owner rule above), lowest CPU and IO priority, and a
+# pause while a chat turn runs on Lemonade (its /health; on Linux the
+# inference container, inference:13305). Resumable; fail-soft.
+fec_project_embed() {
+    local plan="$1" entry="$2" prev="$3" ep="$4" model="$5" prefix="$6" lock health rc
+    [ -s "$entry/project.jsonl" ] || return 0
+    lock="$entry/.embed.lock"
+    if ! mkdir "$lock" 2>/dev/null; then
+        fec_owner_stale "$lock" || { echo "skip:expert-corpus:project-embed-running"; return 0; }
+        rm -rf "$lock"; mkdir "$lock" 2>/dev/null || return 0
+    fi
+    fec_claim "$lock"
+    health="${TILLANDSIAS_PROJECT_EMBED_HEALTH:-${TILLANDSIAS_LEMONADE_URL:-$ep}}"
+    local lower=""
+    command -v nice >/dev/null 2>&1 && lower="nice -n 19"
+    command -v ionice >/dev/null 2>&1 && lower="$lower ionice -c 3"
+    # shellcheck disable=SC2086 # $lower is a word list on purpose.
+    $lower "$plan" project-embed --entry "$entry" --endpoint "$ep" --model "$model" --prefix "$prefix" \
+        ${prev:+--prev "$prev"} --health "${health%/}" \
+        --batch "${TILLANDSIAS_PROJECT_EMBED_BATCH:-4}" --max-chars "${TILLANDSIAS_SPEC_INDEX_MAX_CHARS:-6000}"
+    rc=$?
+    rm -rf "$lock"
+    [ "$rc" -eq 0 ] || echo "note:expert-corpus:project-embed-stopped:rc=$rc (the next forge start resumes it)"
+    return 0
 }
 
 case "${1:-}" in
