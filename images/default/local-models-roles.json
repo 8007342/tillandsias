@@ -51,7 +51,7 @@
       "preload": ["gemma4-it-e4b-FLM", "Qwen3-Embedding-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF"]
     },
     "windows-small": {
-      "_why": "Low-power Windows host (yolanda: Ryzen AI 7 350, XDNA NPU + Radeon 860M, 15 GB; operator 2026-12-08). Home is Qwen3-4B-Instruct-2507-GGUF: the one chat model measured answering through the relay and the forge router on yolanda (2026-12-11, 'OK' in ~2.4 s). qwen3-it-4b-FLM (NPU) answered on 2026-12-08 but Lemonade answered 'Failed to load qwen3-it:4b model!' on 2026-12-11, so it is second until that is understood. Ternary-Bonsai-2.5-27B is not a role: its load failed (500) beside a running forge on 15 GB, and with no swap logic (2717-px7p) a CODE/THINK pick of it only produced busy answers. ROUTER, FAST and DELEGATE share one home list so first picks do not evict each other. EMBED stays Qwen3-Embedding-0.6B-GGUF, the model the expert index is built with. Selected by the tray below 48 GB (role_preload::windows_profile_for); the forge learns it from the relay /health.",
+      "_why": "Low-power Windows host (yolanda: Ryzen AI 7 350, XDNA2 NPU + Radeon 860M, 15 GB). Operator 2026-12-17: local models and Local Experts run at the same time, NPU first, then GPU. Chat home is qwen3-it-4b-FLM on the NPU, so the embedder keeps the GPU. Measured there 2026-12-17, Lemonade 2026.47.1, ~1440-token prompt, one run each: NPU 4B reads 555 and writes 19.6 tok/s, GPU 4B (Qwen3-4B-Instruct-2507-GGUF) 238 and 13.8; embed p50 while chat runs 231 ms (NPU chat) vs 527 ms (GPU chat), 181 ms alone; three 1380-token sub-agent requests at once 10.7 s on the NPU (queued one by one) vs 18.7 s on the GPU with --parallel 4 --kv-unified. The GPU 4B is the fallback: the NPU load failed once, on 2026-12-11. chat_ctx_size stays 8192: at 16384 the NPU 4B loads but its first long prompt fails (0xc01e0200), at 32768 it does not load. Ternary-Bonsai-2.5-27B is not a role: its load failed (500) on 15 GB. ROUTER, FAST and DELEGATE share one home list so first picks do not evict each other. EMBED stays Qwen3-Embedding-0.6B-GGUF, the model the expert index is built with. Selected by the tray below 48 GB (role_preload::windows_profile_for); the forge learns it from the relay /health.",
       "first_turn_prompt": "slim-8k",
       "first_turn_tokens": 7459,
       "max_resident": 2,
@@ -59,28 +59,28 @@
       "fat": [],
       "roles": {
         "ROUTER": [
-          "Qwen3-4B-Instruct-2507-GGUF",
           "qwen3-it-4b-FLM",
+          "Qwen3-4B-Instruct-2507-GGUF",
           "Qwen3-1.7B-GGUF"
         ],
         "DELEGATE": [
-          "Qwen3-4B-Instruct-2507-GGUF",
           "qwen3-it-4b-FLM",
+          "Qwen3-4B-Instruct-2507-GGUF",
           "Qwen3-1.7B-GGUF"
         ],
         "FAST": [
-          "Qwen3-4B-Instruct-2507-GGUF",
           "qwen3-it-4b-FLM",
+          "Qwen3-4B-Instruct-2507-GGUF",
           "Qwen3-1.7B-GGUF"
         ],
         "CODE": [
-          "Qwen3-4B-Instruct-2507-GGUF",
           "qwen3-it-4b-FLM",
+          "Qwen3-4B-Instruct-2507-GGUF",
           "Qwen3-1.7B-GGUF"
         ],
         "THINK": [
-          "Qwen3-4B-Instruct-2507-GGUF",
           "qwen3-it-4b-FLM",
+          "Qwen3-4B-Instruct-2507-GGUF",
           "Qwen3-1.7B-GGUF"
         ],
         "VISION": [],
@@ -94,7 +94,7 @@
       },
       "preload": [
         "Qwen3-Embedding-0.6B-GGUF",
-        "Qwen3-4B-Instruct-2507-GGUF"
+        "qwen3-it-4b-FLM"
       ]
     },
     "linux": {
