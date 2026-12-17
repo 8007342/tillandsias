@@ -190,6 +190,22 @@ const ROUTER_DECISION: &[Field] = &[
     opt("tok_out", Ty::Count),
     opt("tok_s_x100", Ty::Count),
     req("outcome", Ty::OneOf(&ROUTER_DECISION_OUTCOMES)),
+    // the per-turn decision (order 2891-v9mr): when, which provider and model
+    // version (the model-provenance join token is `<provider>/<model>@<model_version>`),
+    // the class, the turn knobs sent, the context sizing and the usage. The
+    // OpenTelemetry gen_ai.* mapping is OTEL_MAP in images/default/opencode-router.mjs.
+    opt("ts_ms", Ty::Count),
+    opt("provider", Ty::Token),
+    opt("model_version", Ty::Token),
+    opt("class", Ty::Token),
+    opt("thinking", Ty::Bool),
+    opt("reasoning_budget", Ty::Count),
+    opt("max_tokens", Ty::Count),
+    opt("est_ctx", Ty::Count),
+    opt("seq_limit", Ty::Count),
+    opt("tokens_in", Ty::Count),
+    opt("tokens_out", Ty::Count),
+    opt("latency_ms", Ty::Count),
 ];
 
 fn schema_for(kind: &str) -> Option<&'static [Field]> {
@@ -346,7 +362,7 @@ mod tests {
 
     /// A full `router.decision` span as the router sends it (2722-eyvg).
     fn decision() -> Value {
-        serde_json::json!({
+        let ev = serde_json::json!({
             "v": 1, "kind": "router.decision", "session": "s-0123456789ab",
             "trace": "t-0123456789ab", "span": "p-0123456789ab", "parent": "p-ba9876543210",
             "harness": "opencode", "profile": "linux-cuda", "host_class": "gpu-cuda",
@@ -360,7 +376,19 @@ mod tests {
             "exp": "np4-kvu-qwen3-4b", "arm": "treatment",
             "warm": true, "cold_load_ms": 0, "queue_wait": 12, "ttft": 204,
             "total": 9120, "tok_out": 256, "tok_s_x100": 2980, "outcome": "ok"
-        })
+        });
+        // 2891-v9mr fields, merged in two parts (one json! hits the macro recursion limit).
+        let turn = serde_json::json!({
+            "ts_ms": 1797400000000_u64, "provider": "lemonade", "model_version": "Q4_K_M",
+            "class": "CODE", "thinking": false, "reasoning_budget": 1024, "max_tokens": 4096,
+            "est_ctx": 44359, "seq_limit": 58982, "tokens_in": 42311, "tokens_out": 256,
+            "latency_ms": 9120
+        });
+        let mut ev = ev;
+        for (k, v) in turn.as_object().unwrap() {
+            ev[k] = v.clone();
+        }
+        ev
     }
 
     /// A1/A2: a full span is admitted; `prompt` (or any text-named field) is
@@ -426,6 +454,8 @@ mod tests {
         let mut ev = decision();
         ev["model"] = "M".repeat(MAX_TOKEN_LEN).into();
         ev["model_digest"] = "d".repeat(MAX_TOKEN_LEN).into();
+        ev["model_version"] = "q".repeat(MAX_TOKEN_LEN).into();
+        ev["class"] = "c".repeat(MAX_TOKEN_LEN).into();
         let raw = ev.to_string();
         assert!(raw.len() < MAX_EVENT_BYTES, "{} bytes", raw.len());
         assert!(admit(&raw).is_ok());
