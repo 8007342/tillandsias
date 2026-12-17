@@ -19,4 +19,3 @@ scripts/preflight-fixtures-default-target.sh 1
 scripts/test-gate-stamp-memoization.sh 1
 scripts/test-wsl-builder-kill-reaches-guest.sh 1
 scripts/update-convergence-dashboard.sh 2
-scripts/validate-traces.sh 1

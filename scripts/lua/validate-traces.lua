@@ -1,8 +1,8 @@
 -- @trace spec:spec-traceability, spec:methodology-accountability, gap:OBS-004, spec:spec-trace-coverage-threshold
 --
--- validate-traces.lua — Lua port of scripts/validate-traces.sh (same argv, same stderr lines,
--- same stdout, same exits), plus one verdict line at the end of stdout (coordinator ruling on
--- #1948: the JSON stays, a verdict follows it).
+-- validate-traces.lua — the trace validator. Ported from a .sh of the same name (2622-vtrc) that
+-- 2894-nn6s retired; one verdict line ends stdout (coordinator ruling on #1948: the JSON stays, a
+-- verdict follows it).
 --
 --   (no option)                 Phase 1: ghost traces, orphaned specs, format violations
 --   --warn-only                 Phase 1, exit 0 whatever it finds
