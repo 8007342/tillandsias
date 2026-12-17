@@ -56,13 +56,23 @@
 --  13 POINTER-EXPERTS  linux (slim-32k keeps experts_retrieve) with a big
 --               AGENTS.md: deferred, the pointer names experts_retrieve, the
 --               local agents still have it, forge-quick-intro.md kept, fits
---  14 POINTER-CONTROL  windows-small (experts_exempt): the pointer of the big and
---               the huge AGENTS.md never names experts_retrieve or the Local
---               Experts, says read AGENTS.md; the huge one fits too
+--  14 POINTER-CONTROL  windows-small now keeps experts_retrieve (below), so its
+--               pointer names it too; control: windows-small with forge-plan
+--               switched off again never names experts_retrieve or the Local
+--               Experts and says read AGENTS.md; the huge AGENTS.md fits
 --  15 NO-TRUNCATION    the router, given the launch's first-turn-defer.json, sends
 --               upstream the pointer in place of the WHOLE block: no line of
 --               the file, the other instruction intact; same when the file
 --               changed on disk since launch; the pointer holds no file text
+-- Operator 2026-12-17 via coordinator (agents chatty with the Local Experts,
+-- targeted sub-agents; context never cut):
+--  16 SLIM-TOOLS   windows-small (slim-8k, real overlay files): every local agent
+--               keeps experts_retrieve, Router LemonadeLocal keeps task, and the
+--               worst first turn fits 8192 / 1.10 with nothing dropped
+--  17 MISSING-FILE an overlay without forge-slim-facts.md (v56.12.17.1 had no
+--               instruction files at all): the step names the file
+--               (instruction-missing) and still applies the slim prompt, never
+--               "config unreadable"
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-first-turn-guard.lua
 -- Verdict: ok:router-first-turn-guard:<n> arms | violation:router-first-turn-guard:<n>-failed
@@ -87,7 +97,7 @@ fs.mkdir(REL)
 
 fs.write(REL .. "/drive.mjs", [==[
 import http from "node:http"; import { spawn, execFile } from "node:child_process"; import { promisify } from "node:util"; import { lookup } from "node:dns/promises";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, cpSync, rmSync } from "node:fs";
 const [router, lib, rolesPath, dir, basePort, root] = process.argv.slice(2);
 const MAP = JSON.parse(readFileSync(rolesPath, "utf8"));
 const FT = Number(MAP.first_turn_tokens) || 0;
@@ -175,7 +185,7 @@ async function promptRun(name, opts = {}) {
   writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
   const before = readFileSync(file, "utf8");
   const env = { ...process.env, OPENCODE_ROUTER_ROLES_FILE: opts.roles || rolesPath, OPENCODE_ROUTER_HOST_PROFILE: name,
-    OC_OVERLAY: `${root}/images/default/config-overlay`, OC_SKILLS: `${root}/skills`, OC_PROJECT: proj, OC_MEASURE_OUT: meas,
+    OC_OVERLAY: opts.overlay || `${root}/images/default/config-overlay`, OC_SKILLS: `${root}/skills`, OC_PROJECT: proj, OC_MEASURE_OUT: meas,
     TILLANDSIAS_LIFECYCLE_LOG: `${dir}/lifecycle.log` };
   delete env.TILLANDSIAS_SCRIPT_RUNNER_BIN;
   const note = (await promisify(execFile)("bash", ["-c", 'source "$1"; opencode_first_turn_prompt "$2"', "_", lib, file], { encoding: "utf8", env })).stdout.trim();
@@ -187,7 +197,9 @@ async function promptRun(name, opts = {}) {
     && local.every(a => a.permission?.["forge-plan_plan_next"] === "deny");
   let defer = null; try { defer = JSON.parse(readFileSync(`${dir}/${tag}/first-turn-defer.json`, "utf8")); } catch {}
   return { name, note, unchanged: readFileSync(file, "utf8") === before, instructions: (gen.instructions || []).length,
-    deferPath: `${dir}/${tag}/first-turn-defer.json`, files: (gen.instructions || []).map(f => f.replace(/^.*\//, "")), project: m.project || {}, defer, proj,
+    deferPath: `${dir}/${tag}/first-turn-defer.json`, task: local.filter(a => a.permission?.task !== "deny").length, tools_by: Object.fromEntries(Object.entries(gen.agent).filter(([, a]) => /^lemonade/.test(a?.model || ""))
+      .map(([k, a]) => [k, { experts: a.permission?.["forge-plan_experts_retrieve"] !== "deny", task: a.permission?.task !== "deny" }])),
+files: (gen.instructions || []).map(f => f.replace(/^.*\//, "")), project: m.project || {}, defer, proj,
     worst: m.worst || {}, budget: m.budget || 0, dropped: m.dropped || [], experts, experts_any: gen.mcp?.["forge-plan"]?.enabled !== false };
 }
 out.prompts = [];
@@ -226,6 +238,14 @@ async function deferTurn(q) {
   r.p.kill();
   return (LAST?.messages || []).filter(m => m.role === "system").map(m => typeof m.content === "string" ? m.content : JSON.stringify(m.content)).join("\n");
 }
+const offx = JSON.parse(readFileSync(rolesPath, "utf8"));
+offx.first_turn_prompts["slim-8k"].mcp_off.push("forge-plan");
+writeFileSync(`${dir}/roles-noexp8k.json`, JSON.stringify(offx));
+out.bigNoExp = await promptRun("windows-small", { roles: `${dir}/roles-noexp8k.json`, agentsMd: "# Project rules\n" + "Keep every change small and tested before it is pushed.\n".repeat(120) });
+// 17: an overlay with forge-slim-facts.md missing.
+cpSync(`${root}/images/default/config-overlay`, `${dir}/overlay-missing`, { recursive: true });
+rmSync(`${dir}/overlay-missing/opencode/instructions/forge-slim-facts.md`);
+out.missing = await promptRun("windows-small", { overlay: `${dir}/overlay-missing` });
 out.routed = await deferTurn(out.big);
 writeFileSync(`${out.big.proj}/AGENTS.md`, readFileSync(`${out.big.proj}/AGENTS.md`, "utf8") + "Edited after launch.\n");
 out.routedStale = await deferTurn(out.big);
@@ -368,15 +388,30 @@ arm("12 UNFIXABLE without the project:agents-md step a huge AGENTS.md says first
 arm("13 POINTER-EXPERTS linux: a big AGENTS.md is deferred, the pointer offers the Local Experts (experts_retrieve) the local agents keep; facts kept; fits",
     ptr(lbig):find("Local Experts (experts_retrieve)", 1, true) ~= nil and lbig.experts == true and has(lbig.files, "forge-quick-intro.md")
         and has(lbig.dropped, "project:agents-md") and fits(lbig), shown(lbig) .. " | " .. ptr(lbig))
-arm("14 POINTER-CONTROL windows-small (no experts_retrieve): the pointer never names experts_retrieve or the Local Experts, says read AGENTS.md; huge fits",
-    ptr(big) ~= "" and ptr(huge) ~= "" and not (ptr(big) .. ptr(huge)):find("xperts", 1, true) and ptr(big):find("read AGENTS.md", 1, true) ~= nil
-        and not big.experts_any and fits(huge) and has(huge.files, "forge-slim-facts.md"), ptr(big) .. " | " .. ptr(huge))
+local nox = r.bigNoExp or {}
+arm("14 POINTER-CONTROL windows-small names experts_retrieve now; with forge-plan off the pointer never names it or the Local Experts and says read AGENTS.md; huge fits",
+    ptr(big):find("Local Experts (experts_retrieve)", 1, true) ~= nil and ptr(nox) ~= "" and not ptr(nox):find("xperts", 1, true)
+        and ptr(nox):find("read AGENTS.md", 1, true) ~= nil and not nox.experts_any and fits(huge) and has(huge.files, "forge-slim-facts.md"),
+    ptr(big) .. " | " .. ptr(nox) .. " | " .. ptr(huge))
 local routed, stale = tostring(r.routed or ""), tostring(r.routedStale or "")
 local function clean(t) return t:find(ptr(big), 1, true) ~= nil and t:find("FACTS-INTACT no gh", 1, true) ~= nil
     and not t:find("Keep every change small", 1, true) and not t:find("# Project rules", 1, true) and not t:find("Edited after launch", 1, true) end
 arm("15 NO-TRUNCATION the router sends the pointer in place of the WHOLE AGENTS.md block (also when the file changed since launch); the pointer holds no file text",
     ptr(big) ~= "" and clean(routed) and clean(stale) and not ptr(big):find("Keep every change", 1, true) and not ptr(huge):find("HUGE-LINE", 1, true)
         and not ptr(lbig):find("LINUX-LINE", 1, true), routed:sub(1, 300) .. " || " .. stale:sub(1, 300))
+
+local ws
+for _, q in ipairs(r.prompts or {}) do if q.name == "windows-small" then ws = q end end
+ws = ws or {}
+local tb, allx = ws.tools_by or {}, true
+for _, t in pairs(tb) do if not t.experts then allx = false end end
+arm("16 SLIM-TOOLS windows-small: every local agent keeps experts_retrieve, Router LemonadeLocal keeps task, fits 8192 / 1.10 with nothing dropped",
+    ws.experts == true and allx and (tb["Router LemonadeLocal"] or {}).task == true and fits(ws) and #(ws.dropped or {}) == 0,
+    json.encode(tb) .. " " .. shown(ws))
+local ms = r.missing or {}
+arm("17 MISSING-FILE a missing forge-slim-facts.md is named (instruction-missing) and the slim prompt still applies, never config unreadable",
+    (ms.note or ""):find("instruction%-missing:[^ ]*forge%-slim%-facts%.md") ~= nil and not (ms.note or ""):find("unreadable", 1, true)
+        and (ms.note or ""):find("note:first-turn-prompt:slim-8k", 1, true) ~= nil, tostring(ms.note))
 
 if #failed > 0 then
     out.line("remedy: agentModels() in images/default/opencode-router.mjs and the first-turn block of opencode_router_limits in images/default/lib-local-models.sh; a profile no model can serve names why in first_turn_exempt")

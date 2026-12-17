@@ -96,6 +96,7 @@ function projectChars() {
   return { file: "", chars: 0 };
 }
 const isLocal = a => a && typeof a.model === "string" && /^lemonade/.test(a.model);
+const missing = new Set();
 // The Local Experts are offered only where every local agent keeps the tool.
 function hasExperts() {
   const local = Object.values(cfg.agent || {}).filter(isLocal);
@@ -125,6 +126,8 @@ function apply() {
     if (!isLocal(a)) continue;
     const p = (a.permission && typeof a.permission === "object") ? a.permission : {};
     for (const t of fp.deny || []) p[t] = "deny";
+    // 2916-irmp: deny_by_agent adds denials per local agent (by name, else *).
+    for (const t of fp.deny_by_agent?.[k] ?? fp.deny_by_agent?.["*"] ?? []) p[t] = "deny";
     // mcp_only: of that server, ONLY the named tools; each other tool is denied
     // by name (OpenCode 1.19.6: a wildcard deny with a later allow removes all).
     for (const [server, keep] of Object.entries(fp.mcp_only || {})) {
@@ -140,7 +143,13 @@ function measureAgent(k, proj) {
   const a = cfg.agent[k], perm = (a.permission && typeof a.permission === "object") ? a.permission : {};
   const off = t => perm[t] === "deny" || a.tools?.[t] === false;
   let sys = (typeof a.prompt === "string" ? esc(a.prompt) : FX.base_prompt_chars) + FX.envelope_chars + proj.chars;
-  for (const f of cfg.instructions || []) sys += esc(`Instructions from: ${f}\n${readFileSync(overlay(f), "utf8")}\n`);
+  for (const f of cfg.instructions || []) {
+    // 2916-irmp: a missing instruction file is named, never a crash (on
+    // v56.12.17.1 the image had none and this step died "config unreadable",
+    // so the slim prompt was never applied).
+    let t; try { t = readFileSync(overlay(f), "utf8"); } catch { missing.add(f); continue; }
+    sys += esc(`Instructions from: ${f}\n${t}\n`);
+  }
   if (!off("skill")) sys += skills();
   let tools = 0;
   const unmeasured = [];
@@ -203,6 +212,7 @@ renameSync(cfgPath + ".tmp", cfgPath);
 const deferPath = cfgPath.replace(/[^/]*$/, "first-turn-defer.json");
 if (m.project.deferred) writeFileSync(deferPath, JSON.stringify({ order: "2916-irmp", file: m.project.file, path: m.project.path, tokens: m.project.tokens, pointer: m.project.pointer }) + "\n");
 else rmSync(deferPath, { force: true });
+for (const f of missing) say(`note:first-turn-prompt:instruction-missing:${f} (OpenCode will not load it; measured without it)`);
 say(`note:first-turn-prompt:${name} (profile ${env.OC_PROFILE}, worst ${m.worst.agent} ${m.worst.tokens} of ${budget}, ${(cfg.instructions || []).length} instruction files${dropped.length ? ", dropped " + dropped.join(" ") : ""})`);
 say("measure:" + JSON.stringify({ profile: env.OC_PROFILE, prompt: name, budget, worst: m.worst, project: m.project, dropped,
   agents: m.agents.map(a => ({ agent: a.agent, tokens: a.tokens })) }));
