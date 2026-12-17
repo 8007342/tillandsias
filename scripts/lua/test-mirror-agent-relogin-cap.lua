@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:git-mirror-service, spec:tillandsias-vault, order:2568-k3yk, order:2854-k636
 -- @env PATH
 --

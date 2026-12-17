@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:inference-container
 -- @trace order:1183-j9dk
 -- @env TILLANDSIAS_TRAY_BIN HOME

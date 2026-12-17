@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2865-tcvx, spec:inference-policy-router
 -- Operator direction 2026-12-14: local lanes use small parallelism and ask the
 -- Local Experts much more. Pins the forge's OpenCode overlay (DATA the agents

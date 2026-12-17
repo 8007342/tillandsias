@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1908-9q4c
 -- @env TILLANDSIAS_GLOSSARY_BASE TILLANDSIAS_GATE_DIFF_BASE
 --

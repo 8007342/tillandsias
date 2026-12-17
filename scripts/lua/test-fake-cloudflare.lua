@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME CARGO_TARGET_DIR
 -- @trace order:1505-svve, order:2387-b6v2
 --

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:observability-convergence, spec:versioning, spec:spec-traceability, spec:knowledge-source-of-truth, gap:OBS-008, gap:OBS-012, order:1191-vrjf, order:2066-obsv, order:2905-d3b5
 -- @env SOURCE MD_OUT JSON_OUT SUMMARY_OUT METRICS_SAMPLE TITLE SERIES_NAMESPACE SERIES_LABEL EMPTY_HINT TERMINAL_PREVIEW TREND_CHUNK_WIDTH CONVERGENCE_DASHBOARD_NOW
 -- @read-env SOURCE METRICS_SAMPLE

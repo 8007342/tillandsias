@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1779-udga, spec:project-bootstrap-readme
 -- inputs: images/default/config-overlay/ images/default/lua/ images/default/Containerfile cheatsheets/runtime/agent-startup-skills.md cheatsheets/welcome/readme-discipline.md scripts/lua/
 --

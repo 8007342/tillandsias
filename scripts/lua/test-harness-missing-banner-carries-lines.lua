@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2568-52k2, spec:default-image
 --
 -- test-harness-missing-banner-carries-lines.lua: harness_missing_fatal's banner

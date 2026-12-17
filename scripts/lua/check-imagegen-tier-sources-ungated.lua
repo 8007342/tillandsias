@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1921-qqfz, order:1874-bair
 -- @env TILLANDSIAS_IMAGEGEN_TIERS TILLANDSIAS_HF_API HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NO_PROXY no_proxy SSL_CERT_FILE CURL_CA_BUNDLE
 --

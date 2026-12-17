@@ -539,6 +539,7 @@ specs:
   - litmus:no-index-refusal-names-remedy
   - litmus:experts-config-data-ranks
   - litmus:tellme-prints-model-claims
+  - litmus:forge-push-affordances
   - litmus:tillandsias-doctor-names-every-fault
   - litmus:mcp-plan-resolver-pinning-shape
   - litmus:forge-environment-discoverability-shape

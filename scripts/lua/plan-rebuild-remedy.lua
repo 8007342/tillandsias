@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2705-s9pv, order:1129-4su6, order:1152-y3bv
 -- @env PATH TILLANDSIAS_REMEDY_PROC_VERSION
 --

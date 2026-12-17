@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2723-zfsa, order:2725-mghs, order:2786-xc26, spec:ci-release
 -- inputs: scripts/lua/check-bound-prebuild-litmus.lua scripts/plan-binary-probe.sh scripts/lua/litmus-covering-specs.lua openspec/litmus-tests/ openspec/litmus-bindings.yaml
 --

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:methodology-accountability, order:765-dt8h, order:940-f77j, order:1521-y72e, order:1524-w8ys, order:1768-2k56, order:1798-khw6, order:2348-yxde
 --
 -- test-gate-stamp-scope.lua — a gate stamp declares its SCOPE, and pre-push refuses a

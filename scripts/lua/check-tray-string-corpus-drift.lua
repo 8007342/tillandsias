@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:tray-ux, order:792-77bt, order:628-c7qd, order:2094-ay52
 --
 -- check-tray-string-corpus-drift.lua — tray string corpus drift report.

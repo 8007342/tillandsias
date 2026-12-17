@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1384-ddua, order:1538-pwdr, order:1611-imnj, order:2375-psb9
 -- @env PATH HOME TMPDIR TILLANDSIAS_PILOT_PARENT
 --

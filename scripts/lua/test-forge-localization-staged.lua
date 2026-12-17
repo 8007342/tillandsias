@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:792-7bt5, spec:default-image
 --
 -- test-forge-localization-staged.lua — every localized asset the forge

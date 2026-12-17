@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2679-v7nr
 -- @env TILLANDSIAS_PODMAN_BIN
 --

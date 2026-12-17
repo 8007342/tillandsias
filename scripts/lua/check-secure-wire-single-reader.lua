@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_SECURE_WIRE_READER_BASELINE
 -- @trace order:972-umik, order:1526-gv3t
 --

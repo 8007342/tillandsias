@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2007-rtky
 -- @env PATH HOME XDG_RUNTIME_DIR
 --

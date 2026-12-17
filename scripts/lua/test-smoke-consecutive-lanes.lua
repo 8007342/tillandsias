@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:767-qrbv, spec:meta-orchestration
 --
 -- test-smoke-consecutive-lanes.lua — scripts/lua/smoke-consecutive-lanes.lua, with a

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2736-8vbc, spec:ci-release
 --
 -- check-litmus-bound-or-tombstoned.lua — every litmus file is either BOUND (its

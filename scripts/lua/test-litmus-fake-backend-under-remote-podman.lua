@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:798-9xpq, order:2375-ch7i, spec:litmus-framework
 --
 -- test-litmus-fake-backend-under-remote-podman.lua — a `backend: fake` litmus test is

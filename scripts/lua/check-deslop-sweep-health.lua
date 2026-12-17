@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_DESLOP_LEDGER_DIR
 -- @trace order:829-dkuc, order:1106-k2df, order:2400-hwnk
 --

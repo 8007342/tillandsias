@@ -332,6 +332,9 @@ COPY cli/tillandsias-room /opt/agents/tillandsias-cli/bin/tillandsias-room
 # 2067-dwqd: run a heavy job inside the forge's real budget (queue, headroom,
 # thread caps, process-tree kill on sustained memory pressure); stock Lua 5.4.
 COPY cli/forge-guard /opt/agents/tillandsias-cli/bin/forge-guard
+# 2865-vqbj: forges hold no GitHub token, so `gh` is a shim that names the push
+# lane and exits 1 (no hang, no auth prompt); /usr/local/bin precedes /usr/bin.
+COPY cli/gh /opt/agents/tillandsias-cli/bin/gh
 # 1874-pn3s: `flutter` is now a shell front that runs this lane client when the
 # lane is ready, else a cached SDK from the project cache, else a typed refusal.
 COPY cli/flutter-lane /opt/agents/tillandsias-cli/libexec/flutter-lane
@@ -350,7 +353,8 @@ RUN chmod +x /opt/agents/tillandsias-cli/bin/* \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-trust /usr/local/bin/tillandsias-trust \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-listen /usr/local/bin/tillandsias-listen \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-room /usr/local/bin/tillandsias-room \
-    && ln -sf /opt/agents/tillandsias-cli/bin/forge-guard /usr/local/bin/forge-guard
+    && ln -sf /opt/agents/tillandsias-cli/bin/forge-guard /usr/local/bin/forge-guard \
+    && ln -sf /opt/agents/tillandsias-cli/bin/gh /usr/local/bin/gh
 
 # ── Skills mapping ─────────────────────────────────────────────
 # @trace

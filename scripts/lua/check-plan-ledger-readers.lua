@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2118-9awa
 --
 -- check-plan-ledger-readers.lua — PORTED from check-plan-ledger-readers.sh

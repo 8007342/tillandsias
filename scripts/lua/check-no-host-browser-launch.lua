@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1713-3v3f, order:1702-bpnx
 -- @env TILLANDSIAS_HOST_BROWSER_SCAN_ROOTS
 --

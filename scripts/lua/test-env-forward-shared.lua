@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:891-5shq, order:2312-d2gf, order:2704-4iuv
 --
 -- test-env-forward-shared.lua — the TILLANDSIAS_* namespace forward has ONE

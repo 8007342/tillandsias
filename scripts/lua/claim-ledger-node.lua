@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:meta-orchestration, order:2921-zza8, order:790-u8x6, order:1553-kvmf
 -- @env TILLANDSIAS_LEDGER_LEASE_ROOT TILLANDSIAS_LEDGER_LEASE_TTL_SECS TILLANDSIAS_LEDGER_LEASE_ID
 -- @env TILLANDSIAS_LEDGER_CLAIM_INDEX TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN

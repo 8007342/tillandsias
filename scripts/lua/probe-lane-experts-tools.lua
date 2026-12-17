@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2886-j7yf, spec:forge-environment-discoverability
 -- @env HOME LANE_CLAUDE_CONFIG LANE_CLAUDE_MEMORY LANE_FORGE_PLAN_SERVER
 -- @read-env HOME LANE_CLAUDE_CONFIG LANE_CLAUDE_MEMORY

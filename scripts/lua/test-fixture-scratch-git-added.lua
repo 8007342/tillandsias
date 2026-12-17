@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2245-scgt
 -- @env TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

@@ -98,6 +98,7 @@ def main(argv):
         st = os.statvfs(SRC)
     except OSError as e:
         sys.stderr.write(f"refused:{TOOL}:no_source_mount: {SRC}: {e.strerror}\n")
+        sys.stderr.write("remedy: this runs inside a forge, where the checkout is mounted at /home/forge/src; outside one, use `df -h` instead\n")
         return 2
     size = st.f_blocks * st.f_frsize
     free = st.f_bavail * st.f_frsize

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR
 -- @trace order:2797-6bei, order:2791-iwvg, order:1001-q3zf
 -- inputs: scripts/lua/cycle-metrics.lua lib/lua/common/metrics_recurrence.lua lib/lua/common/metrics_experts.lua lib/lua/common/metrics_flow.lua scripts/cycle-metrics.sh scripts/metrics-log-path.sh scripts/plan-binary-probe.sh lib/lua/common/ crates/tillandsias-plan/
