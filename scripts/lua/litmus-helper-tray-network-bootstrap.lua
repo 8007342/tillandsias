@@ -1,5 +1,5 @@
 -- @env PATH HOME CARGO_HOME RUSTUP_HOME CARGO_TARGET_DIR
--- @trace spec:tray-network-bootstrap
+-- @trace spec:enclave-network
 --
 -- litmus-helper-tray-network-bootstrap.lua — PORTED from
 -- litmus-helper-tray-network-bootstrap.sh (2111-y8ch, lenovinha shell slice).

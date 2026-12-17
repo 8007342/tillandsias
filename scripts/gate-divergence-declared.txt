@@ -34,7 +34,6 @@ scripts/timing-log.sh                          infra      sourced library
 scripts/lua/convergence-log-path.lua            infra      the check-log index path rule (888-vgs8): a resolver both gates' writers and readers ask, not a check
 scripts/build-sidecar.sh                       infra      builder, not a check
 scripts/run-litmus-test.sh                     infra      the litmus runner; see the litmus note below
-scripts/freshness-inventory.sh                 infra      advisory report, already non-blocking
 scripts/hooks/pre-commit-openspec.sh           infra      a commit hook; runs earlier, not a gate step
 
 # The litmus suite. DELIBERATE, and the one exclusion with its reasoning already
@@ -65,3 +64,4 @@ scripts/lua/local-ci-check-catalog.lua  infra      2223-bzsn (local-ci.sh to Lua
 scripts/lua/test-litmus-grep-escapes.lua  excluded   1087-h2z9: litmus-suite adjacent, and 748-tkjx keeps that suite out of --check; test-litmus-runner-reports-rc.sh above is already excluded on exactly this ground.
 scripts/lua/check-deslop-sweep-health.lua excluded   829-dkuc: the de-slop sweep's ritual detector, a REPORT over plan/deslop-sweeps.d (exit 0 whatever it finds); release-tier because a sweep is a once-per-200-orders event, not a per-land property — wired into scripts/local-ci.sh 2026-09-11 after audit-guard-activation flagged it orphaned
 scripts/lua/update-convergence-dashboard.lua  infra      reporter, writes a dashboard
+scripts/lua/freshness-inventory.lua            infra      advisory report, already non-blocking

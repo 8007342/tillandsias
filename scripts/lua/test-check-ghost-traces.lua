@@ -3,7 +3,7 @@
 --
 -- test-check-ghost-traces.lua — exit criterion of 1842-2q4g, on scratch trees.
 --   1 CLEAN   a tree whose only trace names an existing spec passes
---   2 GHOST   adding `@trace spec:no-such-spec` is refused, the spec named
+--   2 GHOST   adding a trace to a spec that does not exist is refused, the spec named
 --             (pre-fix: no decider exists, so this arm cannot pass)
 --   3 EXISTS  adding another trace to the EXISTING spec passes
 --   4 ROSTER  the preflight roster sees the decider (build.sh fast lane binds it)
