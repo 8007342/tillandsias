@@ -5,16 +5,14 @@ phase: pre-build
 size: instant
 severity: medium
 description: >
-  Every refusal of scripts/allocate-gate-step-prefix.sh says WHY it refused and
+  Every refusal of scripts/lua/allocate-gate-step-prefix.lua says WHY it refused and
   WHAT would make it not a refusal (1247-amcu): labelled "  why:" / "  remedy:"
-  stderr lines beside its unchanged stdout verdict, or, where the script
-  already prints its own explanatory stderr line, an affordance-ok marker. The
-  fixture runs the four usage refusals (reached before any step is read or
-  moved) and pins no-gap / overflow statically: a verdict site added later
-  without an affordance fails.
+  stderr lines beside its stdout verdict. The fixture runs the four usage
+  refusals and pins that one function, which prints both lines first, is the only
+  place a refusal is emitted; the allocation fixture runs the others.
 
 preconditions:
-  - workspace contains scripts/allocate-gate-step-prefix.sh
+  - workspace contains scripts/lua/allocate-gate-step-prefix.lua
   - workspace contains scripts/lua/test-gate-step-prefix-affordances.lua
 
 critical_path:
@@ -32,4 +30,4 @@ observability:
     test: "gate-step-prefix-refusals-carry-affordance"
 
 failure_modes:
-  - "a new refusal in allocate-gate-step-prefix.sh ships without why/remedy"
+  - "a new refusal in allocate-gate-step-prefix.lua ships without why/remedy"

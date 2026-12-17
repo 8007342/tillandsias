@@ -284,7 +284,7 @@ _lq_strays_sweep() { # <label: the candidate the strays came from>
 }
 
 # ORDER 2416-57a6: A NEW GATE STEP WHOSE PREFIX IS TAKEN MOVES INSIDE ITS OWN
-# LANDING. allocate-gate-step-prefix.sh (1162-qbrx) renames the added step to a
+# LANDING. allocate-gate-step-prefix.lua (1162-qbrx) renames the added step to a
 # free slot; its only caller was land-on-platform-branch.sh, so two refs adding
 # one prefix both landed through this queue (960 collided 2026-11-26). Called on
 # the merge commit just made: <base> is the trunk it merged onto, <exclude> the
@@ -292,10 +292,10 @@ _lq_strays_sweep() { # <label: the candidate the strays came from>
 # renames are folded into that merge commit, so a train stays one merge per
 # member. rc 1 = the allocator refused; the tree is as the merge left it.
 _lq_alloc_steps() { # <num> <base> [<exclude>]
-    [ -f "$_SELF_DIR/allocate-gate-step-prefix.sh" ] || return 0
+    [ -f "$_SELF_DIR/lua/allocate-gate-step-prefix.lua" ] || return 0
     local _a=(--base "$2") _o _rc=0
     [ -z "${3:-}" ] || _a+=(--exclude "$3")
-    _o="$(bash "$_SELF_DIR/allocate-gate-step-prefix.sh" "${_a[@]}" 2>&1)" || _rc=$?
+    _o="$("$PLAN" script run "$_SELF_DIR/lua/allocate-gate-step-prefix.lua" -- "${_a[@]}" 2>&1)" || _rc=$?
     _lq_alloc_verdict="${_o##*$'\n'}"
     case "$_lq_alloc_verdict" in
         ok:gate-step-prefix:reallocated:*)
