@@ -158,8 +158,8 @@ arm("2 WRITE opencode_router_limits writes the per-model limits from the router'
 local ok3, why3 = eq_all(r.static.limits, "context")
 arm("3 STATIC with the router down, the same limits from the role map's param_sets", ok3 and r.static.note:find("static-profile", 1, true) ~= nil,
     why3 .. " " .. r.static.note)
-arm("4 REAL linux-cuda: Qwen4-35B-A3B 58982 (> 42.3k first turn, not 32768), Qwen3-4B 14745",
-    r.real.qwen4 == 58982 and r.real.qwen4 > 42300 * 1.25 and r.real.small == 14745, json.encode(r.real))
+arm("4 REAL linux-cuda: Qwen4-35B-A3B 117964 (262144, np 4, unified, capped by kv_unified_per_slot 131072; 2917-tgbj), Qwen3-4B 14745",
+    r.real.qwen4 == 117964 and r.real.qwen4 <= 131072 and r.real.small == 14745, json.encode(r.real))
 local neg = table.concat(r.negative or {}, ",")
 arm("5 NEGATIVE today's flat 65536 is caught for the models whose server holds less",
     neg:find("Main", 1, true) and neg:find("Small", 1, true) and neg:find("Split", 1, true) and not neg:find("One", 1, true), neg)

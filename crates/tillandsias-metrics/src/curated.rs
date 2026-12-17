@@ -206,6 +206,17 @@ const ROUTER_DECISION: &[Field] = &[
     opt("tokens_in", Ty::Count),
     opt("tokens_out", Ty::Count),
     opt("latency_ms", Ty::Count),
+    // 2917-tgbj: the thinking ladder's per-turn evidence (counts and flags
+    // only): reasoning deltas streamed, budget reached, the previous turn's
+    // tool-call arguments parsed, an identical tool call repeated, and the
+    // prompt-cache reuse llama-server reports (timings.cache_n / prompt_n).
+    opt("reasoning_tokens", Ty::Count),
+    opt("budget_exhausted", Ty::Bool),
+    opt("tool_args_valid", Ty::Bool),
+    opt("repeated_call", Ty::Bool),
+    opt("cache_n", Ty::Count),
+    opt("prompt_n", Ty::Count),
+    opt("cache_ratio_x100", Ty::Count),
 ];
 
 fn schema_for(kind: &str) -> Option<&'static [Field]> {
@@ -382,7 +393,9 @@ mod tests {
             "ts_ms": 1797400000000_u64, "provider": "lemonade", "model_version": "Q4_K_M",
             "class": "CODE", "thinking": false, "reasoning_budget": 1024, "max_tokens": 4096,
             "est_ctx": 44359, "seq_limit": 58982, "tokens_in": 42311, "tokens_out": 256,
-            "latency_ms": 9120
+            "latency_ms": 9120, "reasoning_tokens": 812, "budget_exhausted": false,
+            "tool_args_valid": true, "repeated_call": false, "cache_n": 41000, "prompt_n": 1311,
+            "cache_ratio_x100": 96
         });
         let mut ev = ev;
         for (k, v) in turn.as_object().unwrap() {
