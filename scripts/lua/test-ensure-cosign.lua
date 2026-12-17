@@ -1,5 +1,5 @@
 -- @env PATH http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY SSL_CERT_FILE CURL_CA_BUNDLE
--- @trace order:1324-ujvb, order:2360-ud6i, spec:ci-release
+-- @trace order:1324-ujvb, order:2360-ud6i, order:2890-myhr, spec:ci-release
 --
 -- test-ensure-cosign.lua — POSITIVE CONTROL FIRST, then the negatives: a verifier that
 -- says "Verified OK" tells you nothing until you have watched it say anything else. If a
@@ -12,7 +12,11 @@
 --   2-4 NEGATIVE: a tampered blob, a wrong identity and a wrong OIDC issuer are rejected
 --   5 a host that is not this one reports could-not-run, never verification-failed: a
 --     platform with no pinned row, and a binary that will not execute here
---   6 ensure-cosign.sh prints exactly one line, in its grammar
+--   6 ensure-cosign.lua installs, then finds what it installed, and leaves no temp dir
+--   7 its OWN failures: a wrong manifest hash, a tampered binary and a wrong identity each
+--     exit 1, name the check and install nothing; the first two never execute the binary
+--   8 no curl answer is could-not-run, exit 0
+-- Arms 7 and 8 run a copy with its own pin, and a curl that serves the files fetched above.
 --
 -- Verdict: ok:ensure-cosign-fixture:<n> | violation:ensure-cosign-fixture:<n>-failed
 --        | skip:ensure-cosign-fixture:no-network | :unsupported-platform:<os>/<arch>
@@ -91,30 +95,79 @@ rejected("2 a mutated binary is rejected", (verify("tampered", ID, ISS)))
 rejected("3 a wrong certificate identity is rejected", (verify("c", "attacker@example.com", ISS)))
 rejected("4 a wrong OIDC issuer is rejected", (verify("c", ID, "https://token.actions.githubusercontent.com")))
 
-local function ensure(cache, sysname, machine)
-    local path = env.get("PATH")
-    if sysname then
-        fs.mkdir(W.rel .. "/shim-" .. cache)
-        fs.write(W.rel .. "/shim-" .. cache .. "/uname", '#!/usr/bin/env bash\ncase "${1:-}" in -m) echo ' .. machine .. " ;; *) echo " .. sysname .. " ;; esac\n")
-        T:must{ "chmod", "+x", W.abs .. "/shim-" .. cache .. "/uname" }
-        path = W.abs .. "/shim-" .. cache .. ":" .. path
-    end
-    local r = T:run{ SH, "scripts/ensure-cosign.sh", cwd = ROOT, timeout_ms = 600000, env_unset = { "TILLANDSIAS_*" },
-        env = with{ PATH = path, TILLANDSIAS_COSIGN_CACHE = W.abs .. "/cache-" .. cache } }
-    return r.code, text.trim(r.stdout or "")
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary") end
+if not fixture.is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN:gsub("^%./", "") end
+local ENSURE = "scripts/lua/ensure-cosign.lua"
+local function shim(dir, name, body)
+    fs.mkdir(W.rel .. "/" .. dir)
+    fs.write(W.rel .. "/" .. dir .. "/" .. name, "#!/usr/bin/env bash\n" .. body)
+    T:must{ "chmod", "+x", W.abs .. "/" .. dir .. "/" .. name }
+    return W.abs .. "/" .. dir
 end
-local o
-rc, o = ensure("a", "SunOS", "sparc64")
-T:arm("5 an unpinned platform is could-not-run:unsupported-platform", o:find("^cosign:could%-not%-run:unsupported%-platform:"), o)
-T:arm("5 and exits 0: it is not a failure", rc == 0, "rc=" .. tostring(rc))
-rc, o = ensure("b", "Darwin", "arm64")
+-- The cosign: line, the verdict line and the exit status.
+local function ensure(cache, root, dir)
+    local r = T:run{ PLAN, "script", "run", "--timeout", "10m", ENSURE, cwd = root, timeout_ms = 600000, env_unset = { "TILLANDSIAS_*" },
+        env = with{ PATH = (dir and dir .. ":" or "") .. env.get("PATH"), TILLANDSIAS_COSIGN_CACHE = W.abs .. "/cache-" .. cache,
+            TILLANDSIAS_REPO_ROOT = root, TILLANDSIAS_PLAN_BIN = PLAN } }
+    local l = text.lines(text.trim(r.stdout or ""))
+    return r.code, l[1] or "", l[2] or "", #l
+end
+local function left(cache) -- every name in a cache, temp dirs included
+    return text.trim(T:run{ "ls", "-A", W.abs .. "/cache-" .. cache }.stdout or "")
+end
+local function uname_shim(dir, s_, m) return shim(dir, "uname", 'case "${1:-}" in -m) echo ' .. m .. " ;; *) echo " .. s_ .. " ;; esac\n") end
+
+local o, v, n
+rc, o, v = ensure("a", ROOT, uname_shim("sunos", "SunOS", "sparc64"))
+T:arm("5 an unpinned platform is could-not-run:unsupported-platform", o == "cosign:could-not-run:unsupported-platform:sunos/sparc64", o)
+T:arm("5 and exits 0: it is not a failure", rc == 0 and v:find("^skip:ensure%-cosign:unsupported") ~= nil, "rc=" .. tostring(rc) .. " " .. v)
+rc, o = ensure("b", ROOT, uname_shim("darwin", "Darwin", "arm64"))
 if os_ == "darwin" then -- the shim describes the truth here
-    T:arm("5 a native darwin verifies", o == "cosign:verified:1/1" or o == "cosign:already-verified:1/1", o)
+    T:arm("5 a native darwin verifies", o == "cosign:verified:1/1", o)
 else
     T:arm("5 a darwin binary here is could-not-run, never verification-failed", o == "cosign:could-not-run:binary-not-executable-here", o)
-    T:arm("5 and exits 0", rc == 0, "rc=" .. tostring(rc))
+    T:arm("5 and exits 0 with nothing installed", rc == 0 and left("b") == "", "rc=" .. tostring(rc) .. " left=" .. left("b"))
 end
-_, o = ensure("c")
-T:arm("6 ensure-cosign.sh prints one line", o ~= "" and not o:find("\n", 1, true), o)
-T:arm("6 the line is in its grammar", o == "cosign:verified:1/1" or o == "cosign:already-verified:1/1" or o:find("^cosign:could%-not%-run:"), o)
+rc, o, v, n = ensure("c", ROOT)
+T:arm("6 a clean cache ends verified and installed, with no temp dir left",
+    rc == 0 and o == "cosign:verified:1/1" and v == "ok:ensure-cosign:verified" and n == 2 and left("c") == "cosign-" .. pin.version,
+    tostring(rc) .. " " .. o .. " " .. v .. " left=" .. left("c"))
+rc, o = ensure("c", ROOT, shim("nocurl", "curl", "exit 7\n"))
+T:arm("6 a second run finds it without downloading", rc == 0 and o == "cosign:already-verified:1/1", tostring(rc) .. " " .. o)
+
+-- A copy of the script whose pin has one field changed. Its curl serves the
+-- files already fetched; `exec` counts runs of the served binary.
+fetch(pin.checksums .. ".sigstore.json", "sums.json")
+local function variant(dir, key, value)
+    fs.mkdir(W.rel .. "/" .. dir .. "/scripts/lua")
+    fs.write(W.rel .. "/" .. dir .. "/" .. ENSURE, fs.read(ENSURE))
+    local p = {}
+    for l in fs.read("scripts/cosign-release.pin"):gmatch("[^\n]+") do
+        p[#p + 1] = key and l:find("^" .. key .. "=") and key .. "=" .. value or l
+    end
+    fs.write(W.rel .. "/" .. dir .. "/scripts/cosign-release.pin", table.concat(p, "\n") .. "\n")
+    return W.abs .. "/" .. dir
+end
+local function serve(dir, binary)
+    return shim(dir, "curl", '[ "$1" = --version ] && exit 0\nfor a in "$@"; do case "$a" in https://*) u="${a##*/}" ;; esac; o="$a"; done\n'
+        .. 'case "$u" in\n  ' .. pin.checksums .. ") f=sums ;;\n  " .. pin.checksums .. ".sigstore.json) f=sums.json ;;\n  "
+        .. asset .. ") f=" .. binary .. " ;;\n  " .. asset .. ".sigstore.json) f=c.json ;;\n  *) exit 22 ;;\nesac\n"
+        .. 'cp "' .. W.abs .. '/$f" "$o"\n')
+end
+rc, o = ensure("d", variant("v-same"), serve("serve", "c"))
+T:arm("7 CONTROL the copy with the real pin verifies from the served files", rc == 0 and o == "cosign:verified:1/1", tostring(rc) .. " " .. o)
+local function refuses(name, cache, root, dir, check)
+    rc, o, v = ensure(cache, root, dir)
+    T:arm(name, rc == 1 and o == "cosign:verification-failed:" .. check and v == "violation:ensure-cosign:" .. check and left(cache) == "",
+        tostring(rc) .. " " .. o .. " " .. v .. " left=" .. left(cache))
+end
+refuses("7 a manifest that is not the pinned one fails sha256, installs nothing", "e", variant("v-sum", "checksums_sha256", ("0"):rep(64)), W.abs .. "/serve", "sha256")
+-- The served binary leaves a mark when it runs: a sha256 refusal must come first.
+fs.write(W.rel .. "/marker", "#!/usr/bin/env bash\n: > '" .. W.abs .. "/executed'\n")
+refuses("7 a tampered binary fails sha256, installs nothing", "f", W.abs .. "/v-same", serve("serve-bad", "marker"), "sha256")
+T:arm("7 and the tampered binary was never executed", not fs.exists(W.rel .. "/executed"), "it ran")
+refuses("7 a wrong certificate identity fails sigstore, installs nothing", "g", variant("v-id", "certificate_identity", "attacker@example.com"), W.abs .. "/serve", "sigstore")
+rc, o = ensure("h", ROOT, shim("offline", "curl", '[ "$1" = --version ] && exit 0\necho "could not resolve host" >&2\nexit 6\n'))
+T:arm("8 no network is could-not-run, exit 0, nothing left", rc == 0 and o == "cosign:could-not-run:download-failed:" .. pin.checksums and left("h") == "", tostring(rc) .. " " .. o .. " left=" .. left("h"))
 T:finish(FIN)

@@ -111,12 +111,16 @@ if #files == 0 then
     verdict.could_not_run("no-host-browser-launch", "no .rs files under " .. table.concat(ROOTS, " "))
 end
 
+-- 2910-k2ny: every pattern is a plain string, so a file holding none has no site.
+local scan = require "common.line_scan"
+local NEEDS = {}
+for _, p in ipairs(PATTERNS) do NEEDS[#NEEDS + 1] = p.pat end
 -- sites[rel][pat] = { "path:line: text", ... }
 local sites, total = {}, 0
 local SRC = require("common.listed_read").read_all("no-host-browser-launch", files, function(f) return f.path end)
 for _, f in ipairs(files) do
     local src = SRC[f.path]
-    if src then
+    if src and scan.may_contain(src, NEEDS) then
         local rel = f.path:sub(#f.root + 2)
         for i, raw in ipairs(text.lines(src)) do
             if raw:find("#[cfg(test)]", 1, true) then break end

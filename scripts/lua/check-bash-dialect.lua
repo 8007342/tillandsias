@@ -17,39 +17,31 @@
 --
 -- This shim execs the subcommand and passes its stdout, stderr and exit code
 -- through, as check-shell-ratchet.lua does (2872-847h): the runner running it
--- first, a binary beside its own checkout in a stripped regime, and a binary
+-- first, the runner running it (arg[-1], 2884-shbl) in a stripped regime, and a binary
 -- without the subcommand runs the frozen Lua instead.
 
-local function named_plan_binary()
-    local ok, fx = pcall(require, "common.fixture")
-    if ok then return fx.named_plan_binary() end
-    return nil
-end
 local function declared(n)
     local ok, v = pcall(env.get, n)
     if ok and type(v) == "string" and v ~= "" then return v end
     return nil
 end
-
--- Last, the probe (target/release, then PATH): a hand run names no binary.
-local function probed_plan_binary()
+-- 2884-shbl: ONE lookup, common.fixture's shim_plan_binary (a named binary,
+-- then the runner running this script, arg[-1], then the builds and the
+-- probe). A tree with no lib/lua (a lane or preflight scratch copy) cannot
+-- load it, so its first two rungs are the floor here.
+local function plan_binary()
     local ok, fx = pcall(require, "common.fixture")
-    if ok then local p = fx.plan_binary(); if p and p ~= "" then return p end end
-    return nil
-end
--- The checkout this script lives in, when arg[0] is absolute: a fixture's
--- scratch repo has no target/, and fs.exists refuses a path outside its root,
--- so test(1) is asked instead.
-local function beside_checkout()
-    local co = ((arg or {})[0] or ""):match("^(.*)/scripts/lua/[^/]+%.lua$")
-    if not (co and (co:sub(1, 1) == "/" or co:match("^%a:[/\\]"))) then return nil end
-    for _, p in ipairs({ co .. "/target/release/tillandsias-plan", co .. "/target/debug/tillandsias-plan" }) do
+    if ok then return fx.shim_plan_binary{ runner_first = true } end
+    local p = declared("TILLANDSIAS_SCRIPT_RUNNER_BIN") or declared("TILLANDSIAS_PLAN_BIN") -- plan-bin-env-ok: floor when lib/lua/common/fixture.lua is absent
+    if p then return p end
+    p = (arg or {})[-1]
+    if type(p) == "string" and (p:sub(1, 1) == "/" or p:match("^%a:[/\\]")) then
         local t = proc.run{ argv = { "test", "-x", p }, timeout_ms = 5000 }
         if t.status == "exited" and t.code == 0 then return p end
     end
     return nil
 end
-local PLAN = declared("TILLANDSIAS_SCRIPT_RUNNER_BIN") or named_plan_binary() or beside_checkout() or probed_plan_binary()
+local PLAN = plan_binary()
 if not PLAN or PLAN == "" then
     log.raw("[check-bash-dialect] no plan binary named (TILLANDSIAS_SCRIPT_RUNNER_BIN or TILLANDSIAS_PLAN_BIN): the dialect check is the plan binary's check-bash-dialect subcommand (2872-79zg)")
     verdict.emit("could-not-run:bash-dialect:no-plan-binary", 3)

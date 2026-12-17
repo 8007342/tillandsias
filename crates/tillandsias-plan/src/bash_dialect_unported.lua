@@ -5,14 +5,14 @@
 -- DELEGATE (2872-79zg slice 1): embedded in the plan binary by
 -- crates/tillandsias-plan/src/bash_dialect.rs and run by `tillandsias-plan
 -- check-bash-dialect` for the rule groups the subcommand has not ported yet.
--- It is scripts/lua/testdata/frozen-lua/check-bash-dialect.lua with the ported
--- MAIN group removed and its diagnostics turned into records on stdout:
+-- It is scripts/lua/testdata/frozen-lua/check-bash-dialect.lua with the
+-- ported groups removed and its diagnostics turned into records on stdout:
 --   P\t<n>   the population size     F\t<i>   file i (1-based) starts
 --   L\t<s>   one diagnostic line     B       the current file (or, after E,
 --   E       the epilogue starts             one images/ file) is bad
 -- The subcommand prints its own lines for file i, then these, so stderr stays
--- in the frozen Lua's order. Slice 2 deletes the regex groups from here, and
--- slice 3 deletes this file.
+-- in the frozen Lua's order. Slice 2 (2872-q4dl) deleted the regex groups
+-- gnu-date .. awk-v from here; slice 3 deletes this file.
 --
 -- check-bash-dialect.lua — a script that bash 3.2 (the only bash macOS ships)
 -- cannot run, or that silently misbehaves under BSD date/du/sed/awk, is
@@ -36,13 +36,6 @@
 local M = {
   unguarded_hits = [===[[check-bash-dialect] UNGUARDED bash-4-ism in '$f' (first hits):]===],
   allow_note = [===[[check-bash-dialect] note: '$base' is allowlisted but carries no bash-4-ism any more — shrink the allowlist (761-g36m burndown)]===],
-  gnudate = [===[[check-bash-dialect] UNEXEMPTED GNU-date-ism in '$f' (BSD date succeeds with garbage output — exit-code guards cannot catch it):]===],
-  gnudu = [===[[check-bash-dialect] UNEXEMPTED GNU-du-ism in '$f' (BSD du REFUSES -b, so the substitution is empty and a '|| n=0' fallback silently becomes the answer):]===],
-  gnused = [===[[check-bash-dialect] UNEXEMPTED GNU-sed class in '$f' (BSD sed does not implement \S \s \w \b \d and does NOT error — the substitution silently leaves the input unchanged, so the consumer gets the whole line; see 803-bqte):]===],
-  bash4 = [===[[check-bash-dialect] UNEXEMPTED bash-4 builtin in '$f' (mapfile/readarray/read -N do not exist in bash 3.2; darwin errors and then reports a violation against a healthy tree; see 1055-6yp8):]===],
-  procsub = [===[[check-bash-dialect] SOURCED process substitution in '$f' (bash 3.2 — the only bash macOS ships — sources NOTHING from '. <(cmd)' and returns 0, so the consumer reads an empty variable; redded every macOS gate via 1349-53h6 arm5, see 1373-sr9g). Use eval "$(cmd)":]===],
-  emptyarr = [===[[check-bash-dialect] EMPTY-ARRAY expansion under set -u in '$f' (bash 3.2 — the only bash macOS ships — dies with 'unbound variable' on an EMPTY array here, while bash 4.4+ expands to nothing, so this is invisible on linux/windows and fatal on darwin; broke 747-knbp 2026-08-30). Use ${arr[@]+"${arr[@]}"}:]===],
-  awkv = [===[[check-bash-dialect] MULTI-LINE awk -v value in '$f' (BSD awk — the awk macOS ships — rejects a newline in a -v assignment with 'newline in string' and prints nothing; the program splits this variable on "\n", so it IS multi-line. Silent on darwin, and fully silent under 2>/dev/null or || true; 1399-wtpq). Pass it via the environment: NAME="$var" awk '... ENVIRON["NAME"] ...':]===],
   caseincs = [===[[check-bash-dialect] UNPARENTHESISED case pattern inside $( ) in '$f' (bash 3.2 — the only bash macOS ships — ends the substitution at the pattern's ')' and the script does not parse; quoted "$( )" passes bash -n, then yields EMPTY or the rest of the line as the value; redded every Mac gate via 84f37ff24, 1413-8bee). Write EVERY arm as (pat), or call a function through $(f):]===],
   sedbrace = [===[[check-bash-dialect] UNTERMINATED sed brace group in '$f' (BSD sed — the sed macOS ships — requires ';' or a newline before EVERY '}', including one closing a nested group; '{p}', '{n;s#a#b#}', '{s/x/y/}' and '{{p;}}' are fatal there: sed prints 'extra characters at the end of ... command', writes NOTHING, and a '> file' redirection leaves an EMPTY file that a cmp-only mutation check reads as a real mutation; 1545-qdb5, 1553-x8js). Write '{p;}', '{n;s#a#b#;}', '{{p;};}':]===],
   sedi = [===[[check-bash-dialect] SUFFIXLESS sed -i in '$f' (BSD sed takes the NEXT argument as the backup suffix, so 'sed -i EXPR file' reads the file name as the script and fails, or edits nothing; 'sed -i "" ...' is the BSD spelling and GNU reads the empty string as the script; 1127-waxf, 1553-x8js). Write 'sed EXPR f > f.tmp && mv f.tmp f', or 'sed -i.bak EXPR f && rm -f f.bak':]===],
@@ -97,8 +90,6 @@ end
 
 local function read(p) local ok, s = pcall(fs.read, p); if ok then return s end; return nil end
 local function lines_of(s) local t = {}; for l in (s .. "\n"):gmatch("(.-)\n") do t[#t + 1] = l end; if s:sub(-1) == "\n" then t[#t] = nil end; return t end
-local function code_lines(raw) local out = {}; for i, l in ipairs(raw) do out[i] = (l:gsub("#.*$", "")) end; return out end
-local function grep_n(code, pat) local hits = {}; for i, l in ipairs(code) do if text.is_match(l, pat) then hits[#hits + 1] = { n = i, s = i .. ":" .. l } end end; return hits end
 local function has(l, lit) return l ~= nil and l:find(lit, 1, true) ~= nil end
 local function head3(list, fmt) for i = 1, math.min(3, #list) do err(fmt and fmt(list[i]) or list[i].s) end end
 
@@ -147,21 +138,7 @@ if #files == 0 then
     verdict.emit("blocked:bash-dialect:scan-empty", 1)
 end
 
--- ── the two awk state machines, ported line for line ───────────────────────
-local function awkv_sites(raw)
-    local out = {}
-    for i, s in ipairs(raw) do
-        if not text.is_match(s, [=[^[[:space:]]*#]=]) and not has(s, "# awk-v-multiline: ok") then
-            for _, m in ipairs(text.captures_all(s, [=[-v[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)="?\$]=])) do
-                for j = i, math.min(i + 20, #raw) do
-                    if has(raw[j], "split(" .. m .. ",") and has(raw[j], '"\\n"') then out[#out + 1] = i .. ":" .. m; break end
-                end
-            end
-        end
-    end
-    return out
-end
-
+-- ── the awk state machine, ported line for line ────────────────────────────
 local CASE_LINE = [=[^[[:space:]]*case[[:space:]].*[[:space:]]in[[:space:]]*$]=]
 local function arms_bad(t)
     local parts, start = {}, 1
@@ -676,41 +653,8 @@ for fi, f in ipairs(files) do
     if src and not ALLOWLIST[base] and not text.is_match(src, TRIGGER) then src = nil end
     if src and base ~= "check-bash-dialect.sh" and not base:find("^test%-check%-bash%-dialect") then
         local raw = lines_of(src)
-        local code = code_lines(raw)
-        -- the MAIN group (BASH_VERSINFO guard, allowlist) is ported: bash_dialect.rs
-        local function exempt_filter(pat, lit, near)
-            local bad = {}
-            for _, h in ipairs(grep_n(code, pat)) do
-                local skip = false
-                if near then
-                    for j = h.n, math.min(h.n + 2, #raw) do if text.is_match(raw[j], near) then skip = true end end
-                end
-                if not skip and not has(raw[h.n], lit) then bad[#bad + 1] = h end
-            end
-            return bad
-        end
-        local b
-        b = exempt_filter(PAT_GNUDATE, "# gnu-date: ok", [=[date( +-[A-Za-z-]+)* +-(v|j|jf|r|f)]=])
-        if #b > 0 then err(sub(M.gnudate, { f = f })); head3(b); file_bad = true end
-        b = exempt_filter(PAT_GNUDU, "# gnu-du: ok", [=[du( +-[A-Za-z-]+)* +-[A-Za-z]*(k|m|h)]=])
-        if #b > 0 then err(sub(M.gnudu, { f = f })); head3(b); file_bad = true end
-        b = exempt_filter(PAT_GNUSED, "# gnu-sed: ok")
-        if #b > 0 then err(sub(M.gnused, { f = f })); head3(b); file_bad = true end
-        b = exempt_filter(PAT_BASH4, "# bash4: ok")
-        if #b > 0 then err(sub(M.bash4, { f = f })); head3(b); file_bad = true end
-        b = exempt_filter(PAT_PROCSUB_SOURCE, "# procsub-source: ok")
-        if #b > 0 then err(sub(M.procsub, { f = f })); head3(b); file_bad = true end
-        local ea = {}
-        if text.count_lines(src, [=[^set -[a-z]*u]=]) > 0 then
-            for _, h in ipairs(exempt_filter(PAT_EMPTYARR, "# maybe-empty: ok")) do
-                local names = text.captures_all(h.s, [=[in *"\$\{([A-Za-z_][A-Za-z0-9_]*)\[@\]\}"]=])
-                local arr = names[#names]
-                if arr and arr ~= "" and text.count_lines(src, "^[[:space:]]*" .. arr .. [=[=\(\)]=]) > 0 then ea[#ea + 1] = h end
-            end
-        end
-        if #ea > 0 then err(sub(M.emptyarr, { f = f })); head3(ea); file_bad = true end
-        local av = awkv_sites(raw)
-        if #av > 0 then err(sub(M.awkv, { f = f })); for i = 1, math.min(3, #av) do err("  " .. f .. ":" .. av[i]) end; file_bad = true end
+        -- the MAIN group (BASH_VERSINFO guard, allowlist) and the regex groups
+        -- gnu-date .. awk-v are ported: bash_dialect.rs (2872-79zg, 2872-q4dl)
         local cc = case_in_cs_sites(raw)
         cc_seen = {}
         for _, n in ipairs(cc) do cc_seen[n] = true end

@@ -1,0 +1,35 @@
+packets:
+  - packet_id: heartbeat-reads-signals-hosts-still-write
+    order: 2902-fhfa
+    title: "The fleet heartbeat judges hosts by signals they still write, not by attestations"
+    status: ready
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    depends_on: [port-fleet-heartbeat-to-lua]
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/fleet-heartbeat.lua
+      - scripts/lua/test-fleet-heartbeat-sees-a-ledger-filed-blocker.lua
+    unscoreable: "fixture-scored"
+    context: >-
+      The newest attestation in plan/mo-full-attestations.d is 54 days old
+      (2026-12-16), so every active host reads WEDGED and every quiet one reads dead.
+      Requested by the coordinator (macuahuitl-fedora, 2026-12-16), who also asked
+      that the old attestation writer not be revived.
+      Measured on yoga over the last 7 days. Commit author does not name a host: most
+      commits are by a shared "Tlatoani" identity, and land-queue commits are by
+      "land-queue". The subject plan(HOST) does: yoga 177, memo 172, lenovinha 58,
+      yolanda 32, tlatoanis-macbook-air 17. The fragment filename suffix does too, but
+      some writers leave a platform there (linux 87, windows 17) and a hyphenated host
+      name cannot be split off by its last part. Work refs carry an order, not a host.
+      Open question for the implementer: a stuck host also commits, since filing its
+      own wedge is a commit (2026-08-24, yoga), so a recent commit proves the host is
+      alive and does not prove it is landing work. If WEDGED survives, it needs a
+      signal that tells those apart, such as an open record or work that never lands.
+    exit_criteria:
+      - "The signals used are listed with a measured count per host, and each one names the host."
+      - "An arm shows that a host with a commit in the last 24 h is not WEDGED."
+      - "An arm shows that a host with an open blocker record is still named BLOCKED, commits or not."
+      - "On the real tree, no host active in the last 24 h reads WEDGED or dead without a stated reason."
+      - "Nothing writes plan/mo-full-attestations.d for this purpose."

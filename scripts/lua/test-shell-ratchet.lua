@@ -1,4 +1,4 @@
--- @trace order:2877-k55a, order:2872-847h, order:1580-8hra, order:1384-bxhk, order:1624-bv73
+-- @trace order:2884-shbl, order:2877-k55a, order:2872-847h, order:1580-8hra, order:1384-bxhk, order:1624-bv73
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-shell-ratchet.lua — scripts/lua/check-shell-ratchet.lua counts the
@@ -32,14 +32,13 @@
 --                dropping the lines is accepted (1577-57u3)
 --  10 EQUIV      every run above also ran the frozen Lua (2872-847h): identical
 --                stdout and rc, and a planted one-byte change is caught
---  11 STRIPPED   no binary named: the shim finds the one beside its checkout;
---                control: beside no target/, could-not-run. With no binary
---                beside THIS checkout (a fresh worktree) the arm prints
---                skip:stripped-arm:no-plan-binary-beside-checkout and is not
---                counted (2877-k55a)
--- 11c STRIPPED-CONTROL  a scratch checkout with the binary copied in: the
---                STRIPPED decision passes, and with the shim's lookup planted
---                broken it fails
+--  11 STRIPPED   no binary named, no target/, no lib/lua: the shim and its
+--                scratch copy run the runner itself (arg[-1], 2884-shbl) and
+--                give the real verdict; no skip any more (was 2877-k55a's)
+-- 11b STRIPPED-SELF-CONTROL  the self-path hidden or bogus: no-plan-binary
+-- 11c STRIPPED-CONTROL  self-path hidden, lib/lua present: the shared lookup
+--                finds target/release (same verdict); binary removed:
+--                no-plan-binary
 --  12 STALE-BIN  a binary without the subcommand: the frozen Lua runs instead;
 --                control: frozen file gone, could-not-run:stale-binary
 --
@@ -324,39 +323,43 @@ end
 local _, base_o = run_ratchet(RATCHET, "s11", {})
 base_o = text.trim(base_o)
 local STRIP = { TILLANDSIAS_PLAN_BIN = "", TILLANDSIAS_SCRIPT_RUNNER_BIN = "", CARGO_TARGET_DIR = "", PATH = "/usr/bin:/bin" }
--- 11 STRIPPED: no binary named anywhere, so the shim finds the one beside its
--- own checkout. Control: the scratch copy of the shim, whose checkout (s11)
--- has no target/, finds nothing and says could-not-run, never ok.
--- The decision is a function so the CONTROL below can feed it planted runs.
+-- 11 STRIPPED (2884-shbl): nothing named, no target/ beside the scratch copy,
+-- no lib/lua in it either (s11 seeds scripts/ only, so its copy of the shim
+-- runs its floor, not common.fixture): the runner running the shim is in
+-- arg[-1], so the real shim AND its scratch copy both give the real verdict.
+-- No skip: a fresh worktree with no target/ is exactly what this arm runs.
 local NO_BIN = "could-not-run:shell-ratchet:no-plan-binary"
 local function stripped_decision(s_rc, s_o, want, n_rc, n_o)
-    return s_rc == 0 and s_o == want and want ~= "" and n_rc == 3 and n_o == NO_BIN
+    return s_rc == 0 and s_o == want and want ~= "" and n_rc == 0 and n_o == want
 end
--- 2877-k55a: a fresh worktree has no target/{release,debug}/tillandsias-plan
--- beside it (the gate's binary lives in another CARGO_TARGET_DIR), so the arm
--- has nothing to find. That is a named, visible arm-level SKIP, never a red and
--- never a build here (a build would hide the very state being reported).
-local function binary_beside(co)
-    for _, p in ipairs({ co .. "/target/release/tillandsias-plan", co .. "/target/debug/tillandsias-plan" }) do
-        local t = run({ "test", "-x", p }, { timeout_ms = 5000 })
-        if t.status == "exited" and t.code == 0 then return p end
-    end
-    return nil
+-- a shim copy with the runner's self-path hidden (nil) or bogus planted
+-- right after its header: what a runner that cannot name itself looks like
+local function plant_self(src, value)
+    return (src:gsub("\nlocal ", "\narg[-1] = " .. value .. "\nlocal ", 1))
 end
+local st_rc2, st_o2 = shim_run(RATCHET, STRIP)
 local nc_rc, nc_o = shim_run(W .. "/s11/" .. RATCHET_REL, STRIP)
-if binary_beside(ROOT) then
-    local st_rc2, st_o2 = shim_run(RATCHET, STRIP)
-    check("STRIPPED: with no plan binary named, the shim uses the one beside its checkout and gives the same verdict; its scratch copy, beside no target/, is could-not-run",
-        stripped_decision(st_rc2, st_o2, base_o, nc_rc, nc_o),
-        "stripped rc=" .. st_rc2 .. " [" .. st_o2 .. "] want [" .. base_o .. "]; control rc=" .. nc_rc .. " [" .. nc_o .. "]")
-else
-    out.line("skip:stripped-arm:no-plan-binary-beside-checkout")
-end
--- 11c STRIPPED-CONTROL (2877-k55a): the skip must not be a way out. A scratch
--- checkout (s11c) WITH this binary copied to target/release: the intact shim
--- copy makes the STRIPPED decision pass (the arm runs), and the same copy with
--- its beside-checkout lookup planted broken makes it fail (the arm goes red).
+check("STRIPPED: with no plan binary named and none beside either checkout, the shim and its lib-less scratch copy run the runner itself (arg[-1]) and give the real verdict",
+    stripped_decision(st_rc2, st_o2, base_o, nc_rc, nc_o),
+    "stripped rc=" .. st_rc2 .. " [" .. st_o2 .. "] want [" .. base_o .. "]; scratch copy rc=" .. nc_rc .. " [" .. nc_o .. "]")
+-- 11b STRIPPED-SELF-CONTROL: the same scratch copy with arg[-1] hidden, then
+-- bogus, finds nothing and says the named could-not-run, never ok.
+local s11_src = rd("s11", RATCHET_REL)
+wr("s11", RATCHET_REL, plant_self(s11_src, "nil"))
+local hd_rc, hd_o = shim_run(W .. "/s11/" .. RATCHET_REL, STRIP)
+wr("s11", RATCHET_REL, plant_self(s11_src, '"/nonexistent/tillandsias-plan"'))
+local bg_rc, bg_o = shim_run(W .. "/s11/" .. RATCHET_REL, STRIP)
+wr("s11", RATCHET_REL, s11_src)
+check("STRIPPED-SELF-CONTROL: with the runner's self-path hidden or bogus, the stripped scratch copy is could-not-run:shell-ratchet:no-plan-binary",
+    plant_self(s11_src, "nil") ~= s11_src and hd_rc == 3 and hd_o == NO_BIN and bg_rc == 3 and bg_o == NO_BIN,
+    "hidden rc=" .. hd_rc .. " [" .. hd_o .. "]; bogus rc=" .. bg_rc .. " [" .. bg_o .. "]")
+-- 11c STRIPPED-CONTROL (2877-k55a, kept): the shared lookup's tail still
+-- works. A scratch checkout (s11c) seeded with lib/lua (so common.fixture's
+-- shim_plan_binary runs) and this binary at target/release, the shim's
+-- self-path hidden: the build rung finds it (same verdict); with the binary
+-- removed it is no-plan-binary.
 seed("s11c")
+must(run({ "cp", "-R", ROOT .. "/lib", W .. "/s11c/lib" }), "seed lib/ into s11c")
 must(run({ "mkdir", "-p", W .. "/s11c/target/release" }), "mkdir s11c/target/release")
 must(run({ "cp", PLAN, W .. "/s11c/target/release/tillandsias-plan" }), "copy the plan binary beside s11c")
 local function shim_run_in(dir, script, env_over)
@@ -367,16 +370,13 @@ local function shim_run_in(dir, script, env_over)
 end
 local _, c_want = run_ratchet(RATCHET, "s11c", {})
 c_want = text.trim(c_want)
+wr("s11c", RATCHET_REL, plant_self(rd("s11c", RATCHET_REL), "nil"))
 local ci_rc, ci_o = shim_run_in("s11c", W .. "/s11c/" .. RATCHET_REL, STRIP)
-local shim_src = rd("s11c", RATCHET_REL)
-local broken = shim_src:gsub("/target/release/tillandsias%-plan", "/target/planted-broken/tillandsias-plan")
-    :gsub("/target/debug/tillandsias%-plan", "/target/planted-broken/tillandsias-plan")
-wr("s11c", RATCHET_REL, broken)
+rm("s11c", "target/release/tillandsias-plan")
 local cb_rc, cb_o = shim_run_in("s11c", W .. "/s11c/" .. RATCHET_REL, STRIP)
-check("STRIPPED-CONTROL: with a binary beside a checkout the STRIPPED decision runs and passes; with the shim's lookup planted broken it fails",
-    broken ~= shim_src and stripped_decision(ci_rc, ci_o, c_want, nc_rc, nc_o)
-        and not stripped_decision(cb_rc, cb_o, c_want, nc_rc, nc_o),
-    "intact rc=" .. ci_rc .. " [" .. ci_o .. "] want [" .. c_want .. "]; broken rc=" .. cb_rc .. " [" .. cb_o .. "]; planted=" .. tostring(broken ~= shim_src))
+check("STRIPPED-CONTROL: with the self-path hidden, common.fixture's lookup finds the binary in the checkout's target/ (same verdict); with it removed, could-not-run:shell-ratchet:no-plan-binary",
+    ci_rc == 0 and ci_o == c_want and c_want ~= "" and cb_rc == 3 and cb_o == NO_BIN,
+    "intact rc=" .. ci_rc .. " [" .. ci_o .. "] want [" .. c_want .. "]; removed rc=" .. cb_rc .. " [" .. cb_o .. "]")
 -- 12 STALE: a binary that answers "unknown subcommand" for check-shell-ratchet
 -- (and runs everything else as the real one) makes the shim run the frozen
 -- Lua, with the same verdict. Control: the scratch copy of the shim, its frozen

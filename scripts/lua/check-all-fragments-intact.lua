@@ -1,5 +1,5 @@
 -- @trace order:1527-v7cy, order:1500-gu5r, order:846-idhn, order:746-htj9
--- @env TILLANDSIAS_FRAGMENT_SCAN_ROOT
+-- @env TILLANDSIAS_FRAGMENT_SCAN_ROOT TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN PATH HOME
 -- @read-env TILLANDSIAS_FRAGMENT_SCAN_ROOT
 --
 -- check-all-fragments-intact.lua — PORTED from check-all-fragments-intact.sh,
@@ -104,6 +104,8 @@ local SRC = require("common.listed_read").read_all("all-fragments-intact", files
 
 local MARKER = [=[^[[:space:]]*(<{7}|={7}|>{7})( |$)]=]
 
+local scan = require "common.line_scan"   -- 2910-k2ny
+
 local checked = 0
 local reason = {}          -- disp_path -> "marker" | "parse"
 local yaml_candidates = {}
@@ -113,10 +115,12 @@ for _, disp in ipairs(files) do
     local content = SRC[read_path[disp]]
     local has_marker = false
     if content then
-        for _, line in ipairs(text.lines(content)) do
-            if text.is_match(line, MARKER) then
-                has_marker = true
-                break
+        if scan.may_match(content, MARKER) then
+            for _, line in ipairs(text.lines(content)) do
+                if text.is_match(line, MARKER) then
+                    has_marker = true
+                    break
+                end
             end
         end
     end
@@ -124,6 +128,28 @@ for _, disp in ipairs(files) do
         reason[disp] = "marker"
     elseif disp:match("%.yaml$") then
         yaml_candidates[#yaml_candidates + 1] = disp
+    end
+end
+
+-- 2910-k2ny: ask the plan binary first. fragment-terminal-events parses with the
+-- validator's own type (serde_yaml::Value, so a duplicate key is refused; Lua's
+-- yaml.parse decodes to JSON and accepts one), answers per file, and is a release
+-- build: 0.4 s for 10 000 fragments where the validator's debug build took 1.4 s.
+-- Only an `ok` line counts. Whatever it did not vouch for, or all of them when no
+-- binary answers, goes to the validator, so a refusal still rests on that alone.
+if #yaml_candidates > 0 then
+    local bin = require("common.fixture").shim_plan_binary{ runner_first = true }
+    if bin then
+        local res = require("common.argv_batch").run({ bin, "fragment-terminal-events", "--files" }, yaml_candidates, { cwd = SCAN_ROOT })
+        local vouched, rest = {}, {}
+        for _, l in ipairs(text.lines(res.stdout)) do
+            local p = l:match("^ok\t([^\t]+)")
+            if p then vouched[p] = true end
+        end
+        for _, disp in ipairs(yaml_candidates) do
+            if not vouched[disp] then rest[#rest + 1] = disp end
+        end
+        yaml_candidates = rest
     end
 end
 

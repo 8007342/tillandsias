@@ -181,6 +181,57 @@ function M.named_plan_binary()
     return p
 end
 
+-- ORDER 2884-shbl. The binary running this script: arg[-1], which
+-- `tillandsias-plan script run` sets to its own absolute path (script_run.rs
+-- runner_self_path). nil when unset, relative, or not a file: never a guess.
+function M.running_plan_binary()
+    local p = (arg or {})[-1]
+    if not M.is_abs(p) then return nil end
+    if not is_file(p) then return nil end
+    return p
+end
+
+-- ORDER 2884-shbl. THE plan-binary lookup for the thin shims over plan
+-- subcommands (check-shell-ratchet.lua, check-bash-dialect.lua,
+-- check-mo-full-attestations.lua), one copy instead of three. In order:
+--   1. a NAMED binary, verbatim (a caller pinning a binary, and the shims'
+--      STALE-BINARY arms, must be obeyed): opts.runner_first puts
+--      TILLANDSIAS_SCRIPT_RUNNER_BIN before TILLANDSIAS_PLAN_BIN (the ratchet
+--      and dialect order), else named_plan_binary()'s order (mo-full's)
+--   2. the RUNNING binary (running_plan_binary): what makes a stripped
+--      regime work with nothing named and no target/ anywhere
+--   3. the checkout's builds, target/{release,debug} under the repo root
+--   4. the builds beside the script's own checkout (arg[0] absolute), asked
+--      of test(1) since fs.exists refuses a path outside a scratch root
+--   5. the probe, plan_binary()
+-- nil when nothing resolves; the shim then emits its own
+-- could-not-run:<check>:no-plan-binary. A tree with no lib/lua (a lane or
+-- preflight scratch copy) cannot load this: each shim keeps a floor of rungs
+-- 1 and 2 for that case.
+function M.shim_plan_binary(opts)
+    opts = opts or {}
+    local function nz(k) local v = declared_env(k); if v ~= "" then return v end return nil end
+    local p
+    if opts.runner_first then p = nz("TILLANDSIAS_SCRIPT_RUNNER_BIN") or M.named_plan_binary()
+    else p = M.named_plan_binary() end
+    if p then return p end
+    p = M.running_plan_binary()
+    if p then return p end
+    for _, c in ipairs({ "target/release/tillandsias-plan", "target/debug/tillandsias-plan" }) do
+        if fs.exists(c) then return c end
+    end
+    local co = ((arg or {})[0] or ""):match("^(.*)/scripts/lua/[^/]+%.lua$")
+    if co and M.is_abs(co) then
+        for _, c in ipairs({ co .. "/target/release/tillandsias-plan", co .. "/target/debug/tillandsias-plan" }) do
+            local t = proc.run{ argv = { "test", "-x", c }, timeout_ms = 5000 }
+            if t.status == "exited" and t.code == 0 then return c end
+        end
+    end
+    p = M.plan_binary()
+    if p and p ~= "" then return p end
+    return nil
+end
+
 -- ORDER 2253-j2at. An absolute path in either spelling the fleet produces:
 -- /x on Linux, macOS and MSYS, and a drive path C:/x or C:\x on native
 -- Windows. A check written `p:sub(1, 1) == "/"` reads every Windows path as

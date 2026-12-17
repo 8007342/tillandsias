@@ -1,0 +1,25 @@
+{
+  "_doc": "Order 2882-23cm. What OpenCode ITSELF adds to a forge agent's first turn, measured, so images/default/opencode-first-turn.mjs (the forge launch step, and scripts/lua/test-router-first-turn-guard.lua through it) can size a profile's prompt offline. Everything the forge controls (agent prompts, instruction files, MCP tool schemas, the skills listing) the guard measures from the tree; only these OpenCode pieces are pinned here. Chars are UTF-16 units of the JSON the router counts (JSON.stringify(messages) + JSON.stringify(tools)); tokens are the router's ceil(chars/3) + 2048.",
+  "provenance": {
+    "host": "memo",
+    "opencode": "1.19.6 (npm opencode-linux-x64, sha512 SUQS023u46+2+wMUej1Cm8VSFpHUd2c6cO4m2r7suRaCgrdIjR1iXr7ebl31xb/gHzaYS65xnj1fxRqHpzhU1A==, = opencode-ai@latest on 2026-12-16)",
+    "date": "2026-12-16",
+    "method": "opencode run --agent <a> against a stub OpenAI-compatible server on localhost that recorded the /chat/completions body; no model was called. The forge overlay config, the role-map transform (opencode_first_turn_prompt) and the shipped MCP servers, empty project directory; host-browser (tray-served) could not answer offline and is not in these captures."
+  },
+  "base_prompt_chars": 8637,
+  "_base_prompt_chars_doc": "OpenCode's own system prompt, sent when the agent has no prompt of its own (an agent prompt replaces it). Same for model ids m and Qwen3-4B-Instruct-2507-GGUF.",
+  "envelope_chars": 600,
+  "_envelope_chars_doc": "the model line plus the <env> block, measured 518-550 with a 100-character working directory; rounded up.",
+  "messages_overhead_chars": 70,
+  "_messages_overhead_chars_doc": "JSON around the system and first user message (measured 63 for the user turn 'hi').",
+  "builtin_tool_chars": {
+    "bash": 5275, "edit": 1958, "glob": 1114, "grep": 1183, "read": 1734, "write": 1026,
+    "task": 5020, "todowrite": 2686, "webfetch": 1293, "skill": 676
+  },
+  "_builtin_tool_chars_doc": "each built-in tool's schema as sent; task varies with the subagents the agent may call (4150-5020), the maximum is pinned.",
+  "mcp_resource_tool_chars_each": { "read_mcp_resource": 548, "list_mcp_resources": 426, "list_mcp_resource_templates": 458 },
+  "_mcp_resource_tool_chars_each_doc": "sent whenever any MCP server is enabled; a permission deny does NOT remove them (measured 2026-12-16).",
+  "skills_header_chars": 300,
+  "_skills_header_chars_doc": "the text around <available_skills> (measured ~210, rounded up to cover a 58-char residual against the linux capture); each skill adds its name, description and location (/home/forge/.config/opencode/skills/<name>/SKILL.md), measured from /opt/skills (the repo's skills/) at launch and by the guard.",
+  "mcp_tool_shape": "name = <server>_<tool>; parameters = inputSchema with additionalProperties false; {type:function,function:{name,description,parameters}}"
+}

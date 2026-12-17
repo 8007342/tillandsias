@@ -97,7 +97,8 @@ T:arm("no $JQ inside any heredoc — generated scripts keep bare jq", hd.code ==
 -- CERTS_DIR, so it left this population. The population arm below keeps the list
 -- honest: a listed file that never invokes "$OPENSSL" is a stale entry, and it
 -- read here as a CERTS_DIR outside a measured root.
-local OPENSSL_CALLERS = { "scripts/run-forge-project.sh", "scripts/orchestrate-enclave.sh" }
+-- 2909-c2yp retired run-forge-project.sh.
+local OPENSSL_CALLERS = { "scripts/orchestrate-enclave.sh" }
 local idle = {}
 for _, f in ipairs(OPENSSL_CALLERS) do
     if #hits(f, { '"%$OPENSSL"' }) == 0 then idle[#idle + 1] = f end

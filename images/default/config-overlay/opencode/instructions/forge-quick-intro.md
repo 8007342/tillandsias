@@ -40,8 +40,8 @@ the experts return.
 
 The host runs several small models at once. Split a task into 2–4 independent
 pieces and hand them to `lemon-*` subagents **in the same message** (several
-task calls at once), each with its own expert questions. Keep one editor per
-file; parallel helpers read, search, test and summarize.
+task calls at once). Hand each a question, not your context: tell it "ask
+the Local Experts for <X>" (2886-b77f). Keep one editor per file.
 
 ## Forge facts (each one cost a past agent many turns)
 

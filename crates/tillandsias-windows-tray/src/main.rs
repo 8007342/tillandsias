@@ -1100,7 +1100,7 @@ fn ",
         );
         assert!(
             src.contains("WslRuntime::is_wsl_service_sane().await")
-                && src.contains("classify_nonzero_distro_exec(&stderr, service_sane)")
+                && src.contains("classify_nonzero_distro_exec(&stdout, &stderr, service_sane)")
                 && policy.contains("E_UNEXPECTED")
                 && policy.contains("DistroExecProbeClass::DistroFailure")
                 && src.contains("DistroExecProbeDecision::ReprovisionDamaged"),

@@ -1,0 +1,34 @@
+# @trace spec:forge-environment-discoverability
+# @trace order:2889-t2mk
+#
+# macuahuitl's Local Experts trial (2026-12-16) got `unsupported: no usable
+# index` on a dev host and had to find scripts/dev-host-experts.sh --enable by
+# hand. The refusal now names the remedy for the kind of host asking. Red on
+# linux-next before 2889-t2mk (3/3 arms failed).
+name: litmus:no-index-refusal-names-remedy
+spec: forge-environment-discoverability
+phase: pre-build
+description: With no spec index reachable, experts-retrieve's refusal names "scripts/dev-host-experts.sh --enable && scripts/spec-index-ensure.sh" on a dev host and a forge relaunch inside a forge, and forge-plan.sh's spec_answer refusal carries both remedies byte-identical to the binary's.
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary) built from this tree; a scratch HOME, no index, no network
+
+critical_path:
+  - step: "the no-index refusal names its remedy per host kind"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-no-index-refusal-names-remedy.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:no-index-refusal-names-remedy:3 arms"
+
+observability:
+  traces:
+    - "@trace spec:forge-environment-discoverability"
+  expected_log: "three arms: HOST, FORGE, PARITY"
+  log_fields:
+    spec: "forge-environment-discoverability"
+    test: "no-index-refusal-names-remedy"
+
+rollback:
+  on_failure: "read the FAIL lines; the text is spec_index::no_index_remedy_for in crates/tillandsias-plan/src/spec_index.rs and _si_remedy in images/default/config-overlay/mcp/forge-plan.sh"
+  command: "grep -n 'no_index_remedy\\|_si_remedy' crates/tillandsias-plan/src/*.rs images/default/config-overlay/mcp/forge-plan.sh"

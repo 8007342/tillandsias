@@ -1,4 +1,4 @@
--- @trace spec:methodology-accountability, order:631-wpkd, order:1255-rvr7, order:1247-amcu, order:2590-bauf
+-- @trace spec:methodology-accountability, order:631-wpkd, order:1255-rvr7, order:1247-amcu, order:2590-bauf, order:2913-w2di
 -- @env PATH HOME SKILLS_CHECK_ROOT SKILLS_CHECK_RUNTIMES
 --
 -- check-skills-single-source.lua — canonical `skills/` is the single source of
@@ -111,10 +111,61 @@ local function is_declared(name)
     return false
 end
 
+-- 2913-w2di: the index is listed ONCE, in git's own order, and every question below
+-- is answered from that listing. It was one git process per question, 389 for 23
+-- skills and 5 runtimes. AT[p] is every entry at or under p, as `ls-files -s -- p`
+-- would list them.
+local AT = {}
+do
+    local argv = { "ls-files", "-s", "--", "skills" }
+    for _, d in ipairs(RUNTIMES) do argv[#argv + 1] = d .. "/skills" end
+    for _, l in ipairs(lines(git(table.unpack(argv)).stdout)) do
+        local mode, sha, path = l:match("^(%d+) (%x+) %d+\t(.*)$")
+        if path then
+            local e = { mode = mode, sha = sha, path = path }
+            local p = path
+            while p do
+                AT[p] = AT[p] or {}
+                AT[p][#AT[p] + 1] = e
+                p = p:match("^(.*)/[^/]*$")
+            end
+        end
+    end
+end
+local function at(path) return AT[path] or {} end
+
+-- Every tracked link's target, from one `cat-file --batch`: sha -> text. A blob
+-- git cannot read answers `<sha> missing` and gets no entry.
+local TARGETS
+local function link_target(sha)
+    if TARGETS then return TARGETS[sha] end
+    TARGETS = {}
+    local shas = {}
+    for _, d in ipairs(RUNTIMES) do
+        for _, e in ipairs(at(d .. "/skills")) do
+            if e.mode == "120000" then shas[#shas + 1] = e.sha end
+        end
+    end
+    local r = proc.run({ argv = { "git", "cat-file", "--batch" }, cwd = ROOT, env = ENV, timeout_ms = 60000,
+        stdin = table.concat(shas, "\n") .. "\n" })
+    local out, pos = r.stdout or "", 1
+    while pos <= #out do
+        local nl = out:find("\n", pos, true)
+        if not nl then break end
+        local s, size = out:sub(pos, nl - 1):match("^(%x+) blob (%d+)$")
+        pos = nl + 1
+        if s then
+            TARGETS[s] = out:sub(pos, pos + tonumber(size) - 1)
+            pos = pos + tonumber(size) + 1
+        end
+    end
+    return TARGETS[sha]
+end
+
 -- Canonical skills: first path segment under skills/, minus HARNESS-SCOPED.txt.
 local canonical, seen = {}, {}
-for _, p in ipairs(lines(git("ls-files", "skills/").stdout)) do
-    local first = p:match("^skills/([^/]+)")
+for _, e in ipairs(at("skills")) do
+    local first = e.path:match("^skills/([^/]+)")
     if first and first ~= "HARNESS-SCOPED.txt" and not seen[first] then
         seen[first] = true; canonical[#canonical + 1] = first
     end
@@ -123,10 +174,9 @@ table.sort(canonical)
 if #canonical == 0 then verdict.emit("skip:not-a-git-repo", 0) end
 
 local function index_entry(path)  -- -> mode, sha (first tracked entry at or under path)
-    local first = lines(git("ls-files", "-s", "--", path).stdout)[1]
-    if not first then return nil end
-    local mode, sha = first:match("^(%d+) (%x+) ")
-    return mode, sha, first:match("\t(.*)$")
+    local e = at(path)[1]
+    if not e then return nil end
+    return e.mode, e.sha, e.path
 end
 
 local function normalise(dir, target)
@@ -141,13 +191,12 @@ end
 
 local function assert_resolves(link)
     local mode, sha = index_entry(link)
-    local r = (mode == "120000" and sha) and git("cat-file", "blob", sha) or { code = 1 }
-    if r.code ~= 0 then
+    local t = mode == "120000" and link_target(sha) or nil
+    if not t then
         refuse("violation:unresolvable-link:" .. link .. " — tracked as a symlink but its target could not be read from the index",
             "git ls-files -s says " .. link .. " is a symlink, but its target blob could not be read",
             "run git fsck, or re-create the link: git rm --cached " .. link .. " && ln -sfn <relative path into skills/> " .. link .. " && git add " .. link)
     end
-    local t = r.stdout or ""
     local dir = link:match("^(.*)/[^/]*$") or "."
     local res = normalise(dir, t)
     if res == "ABSOLUTE" then
@@ -160,7 +209,7 @@ local function assert_resolves(link)
             link .. " resolves outside canonical skills/, so the runtime reads a second copy that can drift",
             "point it into skills/ (ln -sfn ../../skills/<name> " .. link .. "), or move the content into skills/ and link to it")
     end
-    if #lines(git("ls-files", "--", res).stdout) == 0 then
+    if #at(res) == 0 then
         refuse("violation:dangling-link:" .. link .. " -> " .. t .. " (resolves to '" .. res .. "') — nothing is tracked there, so every skill it claims to reach is unreachable",
             link .. " resolves to " .. res .. ", where nothing is tracked",
             "restore the target under skills/, or fix the link to a tracked skills/ path")
@@ -169,8 +218,7 @@ end
 
 local runtime_count = 0
 for _, d in ipairs(RUNTIMES) do
-    local tracked = lines(git("ls-files", "--", d .. "/skills").stdout)
-    if #tracked == 0 then
+    if #at(d .. "/skills") == 0 then
         refuse("violation:runtime-missing:" .. d .. "/skills — declared in " .. decl_name .. " but nothing is tracked there. Restore it, or remove it from the declaration deliberately.",
             d .. " is a declared runtime but no skills tree is tracked under it, so either a deletion nobody meant or a declaration nobody updated",
             "restore " .. d .. "/skills, or remove " .. d .. " from " .. decl_name .. " on purpose")
@@ -179,10 +227,9 @@ for _, d in ipairs(RUNTIMES) do
 
     -- Direction 1: a real entry where a symlink belongs.
     local firsts, fseen = {}, {}
-    for _, l in ipairs(lines(git("ls-files", "-s", "--", d .. "/skills").stdout)) do
-        local mode, path = l:match("^(%d+) %x+ %d+\t(.*)$")
-        if mode and mode ~= "120000" then
-            local rest = path:sub(#d + 9)  -- strip "<d>/skills/"
+    for _, e in ipairs(at(d .. "/skills")) do
+        if e.mode ~= "120000" then
+            local rest = e.path:sub(#d + 9)  -- strip "<d>/skills/"
             local first = rest:match("^([^/]+)")
             if first and not fseen[first] then fseen[first] = true; firsts[#firsts + 1] = first end
         end
