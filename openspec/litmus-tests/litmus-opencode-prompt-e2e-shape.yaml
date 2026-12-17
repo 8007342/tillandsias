@@ -31,7 +31,7 @@ preconditions:
   - forge image is built and available locally
   - git remote origin is reachable and credential channel is active
   - scripts/lua/mo-full-attest.lua exists (test-mo-full-attest-parity.lua carries the arms)
-  - scripts/meta-orchestration-worktree-guard.sh and scripts/lua/test-worktree-boundary-guard.lua exist
+  - scripts/lua/worktree-boundary-guard.lua and scripts/lua/test-worktree-boundary-guard.lua exist
 
 critical_path:
   # 2093-loc: local-checkout launch is retired, so the old steps 3-8 (record

@@ -24,17 +24,18 @@
 --     and git runs with HOME pointed into it, so no global git config of
 --     this host leaks into the fixture.
 
--- 2348-ak6u: the guard is spawned through fixture.posix_shell(). A bare bash under this
--- PATH was, on native Windows, one that finds no git; and a refused snapshot stops here,
--- named with the guard's stderr, because the arms after it write into its boundary.
+-- 2925-winj: the guard is Lua, run by the plan binary in the scratch repo. A refused
+-- snapshot stops here (2348-ak6u), named with the guard's stderr, because the arms after it write into its boundary.
 local fixture = require "common.fixture"
 local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" } }).stdout or "")
 if ROOT == "" then verdict.could_not_run("meta-orchestration-dirty-tree-safety", "not inside a git checkout") end
-local GUARD = ROOT .. "/scripts/meta-orchestration-worktree-guard.sh"
+local PLAN = fixture.plan_binary()
+if PLAN == "" then verdict.could_not_run("meta-orchestration-dirty-tree-safety", "no plan binary to run the guard") end
+local GUARD = ROOT .. "/scripts/lua/worktree-boundary-guard.lua"
 local REL = "target/plan-scratch/meta-orchestration-dirty-tree-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 local SB = ROOT .. "/" .. REL
 local REPO, STATE = SB .. "/repo", SB .. "/boundary"
-local ENV = { PATH = "/usr/bin:/bin:/usr/local/bin", HOME = SB .. "/home" }
+local ENV = { PWD = REPO, PATH = "/usr/bin:/bin:/usr/local/bin", HOME = SB .. "/home" }
 
 local failures = {}
 local function fail(msg) failures[#failures + 1] = msg end
@@ -44,7 +45,7 @@ local function run(argv, cwd)
     return rc, text.trim(r.stdout or ""), r.stderr or ""
 end
 local function git(...) return run({ "git", ... }) end
-local function guard(...) return run({ fixture.posix_shell(), GUARD, ... }) end
+local function guard(...) return run({ PLAN, "script", "run", GUARD, ... }) end
 local function hash(path) local _, h = git("hash-object", "--no-filters", "--", path); return h end
 local function finish()
     proc.run({ argv = { "rm", "-rf", SB } })
