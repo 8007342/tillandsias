@@ -12,7 +12,8 @@
 --   E       the epilogue starts             one images/ file) is bad
 -- The subcommand prints its own lines for file i, then these, so stderr stays
 -- in the frozen Lua's order. Slice 2 (2872-q4dl) deleted the regex groups
--- gnu-date .. awk-v from here; slice 3 deletes this file.
+-- gnu-date .. awk-v from here; slice 3 (2926-q637) the case-in-$( ) passes
+-- and the images/ pass. Slice 4 ports sed-brace/sed-i/stat-c and deletes this file.
 --
 -- check-bash-dialect.lua — a script that bash 3.2 (the only bash macOS ships)
 -- cannot run, or that silently misbehaves under BSD date/du/sed/awk, is
@@ -36,7 +37,6 @@
 local M = {
   unguarded_hits = [===[[check-bash-dialect] UNGUARDED bash-4-ism in '$f' (first hits):]===],
   allow_note = [===[[check-bash-dialect] note: '$base' is allowlisted but carries no bash-4-ism any more — shrink the allowlist (761-g36m burndown)]===],
-  caseincs = [===[[check-bash-dialect] UNPARENTHESISED case pattern inside $( ) in '$f' (bash 3.2 — the only bash macOS ships — ends the substitution at the pattern's ')' and the script does not parse; quoted "$( )" passes bash -n, then yields EMPTY or the rest of the line as the value; redded every Mac gate via 84f37ff24, 1413-8bee). Write EVERY arm as (pat), or call a function through $(f):]===],
   sedbrace = [===[[check-bash-dialect] UNTERMINATED sed brace group in '$f' (BSD sed — the sed macOS ships — requires ';' or a newline before EVERY '}', including one closing a nested group; '{p}', '{n;s#a#b#}', '{s/x/y/}' and '{{p;}}' are fatal there: sed prints 'extra characters at the end of ... command', writes NOTHING, and a '> file' redirection leaves an EMPTY file that a cmp-only mutation check reads as a real mutation; 1545-qdb5, 1553-x8js). Write '{p;}', '{n;s#a#b#;}', '{{p;};}':]===],
   sedi = [===[[check-bash-dialect] SUFFIXLESS sed -i in '$f' (BSD sed takes the NEXT argument as the backup suffix, so 'sed -i EXPR file' reads the file name as the script and fails, or edits nothing; 'sed -i "" ...' is the BSD spelling and GNU reads the empty string as the script; 1127-waxf, 1553-x8js). Write 'sed EXPR f > f.tmp && mv f.tmp f', or 'sed -i.bak EXPR f && rm -f f.bak':]===],
   statc = [===[[check-bash-dialect] GNU-only stat -c in '$f' with no BSD 'stat -f' fallback in the same expression or function (BSD stat has no -c: it errors, the substitution is EMPTY, and a '|| echo ""' or a regex guard turns that into a quiet wrong answer — e.g. an orphaned lease never aged; 1553-x8js). Add '|| stat -f <bsd-format>' or use an mf_* helper from scripts/litmus-stdlib.sh:]===],
@@ -48,29 +48,6 @@ local M = {
 }
 local function sub(s, t) return (s:gsub("%$([%a_]+)", function(k) return t[k] or ("$" .. k) end):gsub("%${([%a_]+)}", function(k) return t[k] or ("${" .. k .. "}") end)) end
 local function err(s) out.line("L\t" .. s) end
-
-local PAT_EXPANSION = [=[\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?(,,|\^\^)]=]
-local PAT_BUILTIN = [=[(^|[^A-Za-z0-9_])(mapfile|readarray)([^A-Za-z0-9_]|$)]=]
-local PAT_ASSOC = [=[(declare|local|typeset|readonly) +-[a-zA-Z]*[Agn]]=]
-local PAT_PRINTF_T = [=[%\([^)]*\)T]=]
-local PAT_GNUDATE = [=[(^|[^A-Za-z0-9_])date[^|;&()]*\+[^ "]*%-?[0-9]*N|(^|[^A-Za-z0-9_])date( +-[A-Za-z-]+)* +(-d|--date)[ =]]=]
-local PAT_GNUDU = [=[(^|[^A-Za-z0-9_])du( +-[A-Za-z-]+)* +-[A-Za-z]*b|(^|[^A-Za-z0-9_])du[^|;&()]* --bytes]=]
-local PAT_GNUSED = [=[(^|[^A-Za-z0-9_])sed[^|;&()]*\\[SsWwBbDd]]=]
-local PAT_BASH4 = [=[(^|[^A-Za-z0-9_])(mapfile|readarray)([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])read([[:space:]]+-[A-Za-z]*)*[[:space:]]+-[A-Za-z]*N]=]
-local PAT_PROCSUB_SOURCE = [=[(^|[[:space:];&|(])(\.|source)[[:space:]]+<\(]=]
-local PAT_EMPTYARR = [=[for +[A-Za-z_][A-Za-z0-9_]* +in +"\$\{[A-Za-z_][A-Za-z0-9_]*\[@\]\}"]=]
-local MAIN = PAT_EXPANSION .. "|" .. PAT_BUILTIN .. "|" .. PAT_ASSOC .. "|" .. PAT_PRINTF_T
--- The .sh's candidate prefilter, ported: one multi-line match per file decides
--- whether any rule could fire, and a file that matches nothing is skipped
--- whole. Over-matching is harmless here (a candidate is only examined), and it
--- is what keeps the port inside the door's deadline.
-local TRIGGER = "(?m)" .. table.concat({ PAT_EXPANSION, PAT_BUILTIN, PAT_ASSOC, PAT_PRINTF_T, PAT_GNUDATE,
-    PAT_GNUDU, PAT_GNUSED, PAT_BASH4, PAT_PROCSUB_SOURCE, PAT_EMPTYARR,
-    [=[-v[[:space:]]*[A-Za-z_][A-Za-z0-9_]*="?\$]=], [=[\$\(.*case[[:space:]]]=], [=[\$\([[:space:]]*$]=] }, "|")
--- 1553-x8js: the sed/stat rules have their OWN prefilter (a plain-Lua find for
--- the command word, in the per-file loop), so a file the TRIGGER skips is
--- still read by them, and the TRIGGER's population is unchanged.
-local ALLOWLIST = {}   -- empty since 761-g36m's burndown; the branch is kept
 
 -- 1553-x8js: SITE allowlist for the sed-brace / sed-i / stat-c rules, for a
 -- site that is justified Linux-only or owned elsewhere and must not be edited
@@ -136,185 +113,6 @@ if #files == 0 then
     err("  CAUSE: the path is neither a readable file nor a directory containing *.sh or */*.sh. Nothing was judged.")
     err("  REMEDY: point it at an existing directory or a single .sh file. Do not read this as a passing dialect check — no file was read at all.")
     verdict.emit("blocked:bash-dialect:scan-empty", 1)
-end
-
--- ── the awk state machine, ported line for line ────────────────────────────
-local CASE_LINE = [=[^[[:space:]]*case[[:space:]].*[[:space:]]in[[:space:]]*$]=]
-local function arms_bad(t)
-    local parts, start = {}, 1
-    while true do
-        local a, b = t:find(";;", start, true)
-        if not a then parts[#parts + 1] = t:sub(start); break end
-        parts[#parts + 1] = t:sub(start, a - 1); start = b + 1
-    end
-    for _, seg in ipairs(parts) do
-        seg = seg:gsub("^%s+", "")
-        if not (seg == "" or seg:find("^esac") or seg:find("^%)")) then
-            if seg:sub(1, 1) ~= "(" then return true end
-        end
-    end
-    return false
-end
-local function case_in_cs_sites(raw)
-    local out, in_case, cs_open = {}, 0, false
-    for nr, s in ipairs(raw) do
-        if text.is_match(s, [=[^[[:space:]]*#]=]) or has(s, "# case-in-cs: ok") then goto continue end
-        if in_case > 0 then
-            if text.is_match(s, [=[^[[:space:]]*esac([[:space:];)]|$)]=]) then
-                in_case = in_case - 1; if in_case == 0 then cs_open = false end
-            elseif text.is_match(s, CASE_LINE) then
-                in_case = in_case + 1
-            else
-                local a, b = text.find(s, [=[^[[:space:]]*[^([:space:]#][^[:space:]]*\)]=])
-                if a then
-                    local tok = s:sub(a, b)
-                    if not has(tok, "$(") and not has(tok, "=") then out[#out + 1] = tostring(nr) end
-                end
-            end
-            goto continue
-        end
-        if cs_open and text.is_match(s, [=[^[[:space:]]*\)]=]) then cs_open = false end
-        if cs_open and text.is_match(s, CASE_LINE) then in_case = 1; goto continue end
-        if text.is_match(s, [=[\$\([[:space:]]*$]=]) then cs_open = true; goto continue end
-        do
-            local rest = s
-            while true do
-                local p = rest:find("$(", 1, true)
-                if not p then break end
-                rest = rest:sub(p + 2)
-                local cpos, depth, L = 0, 1, #rest
-                local k = 1
-                while k <= L and depth > 0 do
-                    local c = rest:sub(k, k)
-                    if c == "(" then depth = depth + 1
-                    elseif c == ")" then depth = depth - 1
-                    -- byte-wise Lua patterns: a slice may split a UTF-8
-                    -- character, which the regex engine refuses (1582-c32p)
-                    elseif c == "c" and rest:sub(k, k + 4):match("^case%s")
-                        and (k == 1 or rest:sub(k - 1, k - 1):match("[%s;&|(]")) then
-                        cpos = k + 5; break
-                    end
-                    k = k + 1
-                end
-                if cpos > 0 then
-                    local after = rest:sub(cpos)
-                    local a, b = text.find(after, [=[[[:space:]]in([[:space:]]|$)]=])
-                    if a then
-                        local tail = after:sub(b + 1)
-                        if text.is_match(tail, [=[^[[:space:]]*$]=]) then in_case = 1; break end
-                        if arms_bad(tail) then out[#out + 1] = tostring(nr); break end
-                    end
-                end
-            end
-        end
-        ::continue::
-    end
-    return out
-end
-
--- ── 1582-c32p: a case inside a $( ) that is LEFT OPEN at the end of a line ──
--- case_in_cs_sites above reads a `$(` and its case on ONE line, or a line
--- ENDING in `$(` followed by a `case … in` line. It missed the shape the Mac
--- measured in images/default/lib-ledger-freshness.sh:51-59:
---     newest_line="$(git … \
---         | while read -r _ref _ts; do
---             case "$_ref" in origin | origin/HEAD) continue ;; esac
--- where the substitution opens MID-line and the case sits lines later. bash 3.2
--- ends the $( at the pattern's ')', prints a syntax error, returns rc=0, and the
--- variable holds SOURCE TEXT. This pass carries shell context ACROSS lines (a
--- stack of N top / C `$(` / P `(` / S '…' / D "…" frames, and heredoc bodies
--- skipped), so a `$(` inside single quotes (an awk program, a quoted
--- `bash -c '…'`), an escaped `\$(` (a regex), or a comment never opens one, and
--- a pattern is judged only where the shell would read it as code.
-local function cs_scan(s, st)
-    local i, L, prev = 1, #s, " "
-    while i <= L do
-        local top = st[#st]
-        -- jump to the next byte that can change context; `#` needs the byte
-        -- before it, so it is read from s rather than carried
-        local j = s:find(top == "S" and "'" or "[\\'\"#$()]", i)
-        if not j then break end
-        if j > i then prev = s:sub(j - 1, j - 1); i = j end
-        local c = s:sub(i, i)
-        if top == "S" then
-            if c == "'" then st[#st] = nil end
-            i = i + 1
-        elseif c == "\\" then
-            i = i + 2
-        elseif top == "D" then
-            if c == '"' then st[#st] = nil; i = i + 1
-            elseif s:sub(i, i + 2) == "$((" then st[#st + 1] = "P"; st[#st + 1] = "P"; i = i + 3
-            elseif s:sub(i, i + 1) == "$(" then st[#st + 1] = "C"; i = i + 2
-            else i = i + 1 end
-        else
-            if c == "'" then st[#st + 1] = "S"; i = i + 1
-            elseif c == '"' then st[#st + 1] = "D"; i = i + 1
-            elseif c == "#" and prev:match("[%s;&|(]") then break
-            elseif s:sub(i, i + 2) == "$((" then st[#st + 1] = "P"; st[#st + 1] = "P"; i = i + 3
-            elseif s:sub(i, i + 1) == "$(" then st[#st + 1] = "C"; i = i + 2
-            elseif c == "(" then st[#st + 1] = "P"; i = i + 1
-            elseif c == ")" then if top == "C" or top == "P" then st[#st] = nil end; i = i + 1
-            else i = i + 1 end
-        end
-        prev = c
-    end
-end
-local function in_cs(st) for _, f in ipairs(st) do if f == "C" then return true end end; return false end
-local function ml_case_sites(raw)
-    local out, st, hd, hd_dash, in_case = {}, { "N" }, nil, false, 0
-    for nr, s in ipairs(raw) do
-        if hd then
-            local t = hd_dash and s:gsub("^\t+", "") or s
-            if t == hd then hd = nil end
-            goto continue
-        end
-        do
-            local top = st[#st]
-            local code_ctx = top == "C" or top == "P"
-            local skip_scan = false
-            if code_ctx and in_cs(st) and not text.is_match(s, [=[^[[:space:]]*#]=]) and not has(s, "# case-in-cs: ok") then
-                if in_case > 0 then
-                    if text.is_match(s, [=[^[[:space:]]*esac([[:space:];)]|$)]=]) then
-                        in_case = in_case - 1
-                        skip_scan = true
-                    elseif text.is_match(s, CASE_LINE) then
-                        in_case = in_case + 1; skip_scan = true
-                    else
-                        local a, b = text.find(s, [=[^[[:space:]]*[^([:space:]#][^[:space:]]*\)]=])
-                        if a then
-                            local tok = s:sub(a, b)
-                            if not has(tok, "$(") and not has(tok, "=") then out[#out + 1] = tostring(nr) end
-                            s = s:sub(b + 1)
-                        else
-                            local p, q = text.find(s, [=[^[[:space:]]*\([^)]*\)]=])
-                            if p then s = s:sub(q + 1) end
-                        end
-                    end
-                else
-                    local a, b = text.find(s, [=[(^|[;&|(]|[[:space:]])case[[:space:]].*[[:space:]]in([[:space:]]|$)]=])
-                    if a and not s:sub(1, a):find("['\"]") then
-                        local tail = s:sub(b + 1)
-                        if text.is_match(tail, [=[^[[:space:]]*$]=]) then
-                            in_case = 1; skip_scan = true
-                        else
-                            if arms_bad(tail) then out[#out + 1] = tostring(nr) end
-                            local e = tail:find("esac", 1, true)
-                            s = s:sub(1, a) .. (e and tail:sub(e + 4) or "")
-                        end
-                    end
-                end
-            end
-            if not skip_scan then
-                cs_scan(s, st)
-                if s:find("<<", 1, true) and not s:find("<<<", 1, true) and (st[#st] ~= "S" and st[#st] ~= "D") then
-                    local dash, word = s:match("<<(%-?)%s*['\"]?([%a_][%w_]*)")
-                    if word then hd, hd_dash = word, dash == "-" end
-                end
-            end
-        end
-        ::continue::
-    end
-    return out
 end
 
 -- ── 1553-x8js: sed / stat invocations, read as shell words ────────────────
@@ -646,29 +444,10 @@ end
 for fi, f in ipairs(files) do
     out.line("F\t" .. fi)
     local full = read(f)
-    local cc_seen = {}
-    local src = full
     local base = f:match("([^/]+)$")
     local file_bad = false
-    if src and not ALLOWLIST[base] and not text.is_match(src, TRIGGER) then src = nil end
-    if src and base ~= "check-bash-dialect.sh" and not base:find("^test%-check%-bash%-dialect") then
-        local raw = lines_of(src)
-        -- the MAIN group (BASH_VERSINFO guard, allowlist) and the regex groups
-        -- gnu-date .. awk-v are ported: bash_dialect.rs (2872-79zg, 2872-q4dl)
-        local cc = case_in_cs_sites(raw)
-        cc_seen = {}
-        for _, n in ipairs(cc) do cc_seen[n] = true end
-        if #cc > 0 then err(sub(M.caseincs, { f = f })); for i = 1, math.min(3, #cc) do err("  " .. f .. ":" .. cc[i]) end; file_bad = true end
-    end
-    -- 1582-c32p: the open-$( case pass reads every file that has a `case` and
-    -- a `$(`, whatever the TRIGGER said (its own cheap prefilter), and names
-    -- only lines case_in_cs_sites did not already name.
-    if full and base ~= "check-bash-dialect.sh" and not base:find("^test%-check%-bash%-dialect")
-        and full:find("%f[%w_]case%f[^%w_]") and full:find("$(", 1, true) then
-        local extra = {}
-        for _, n in ipairs(ml_case_sites(lines_of(full))) do if not cc_seen[n] then extra[#extra + 1] = n end end
-        if #extra > 0 then err(sub(M.caseincs, { f = f })); for i = 1, math.min(3, #extra) do err("  " .. f .. ":" .. extra[i]) end; file_bad = true end
-    end
+    -- MAIN, the regex groups gnu-date .. awk-v and the case-in-$( ) passes are
+    -- ported: bash_dialect.rs (2872-79zg, 2872-q4dl, 2926-q637)
     -- 1553-x8js: the sed/stat rules read EVERY file, whatever the TRIGGER said.
     if full and base ~= "check-bash-dialect.sh" and not base:find("^test%-check%-bash%-dialect")
         and (full:find("%f[%w_]sed%f[^%w_]") or full:find("%f[%w_]stat%f[^%w_]")) then
@@ -680,31 +459,6 @@ for fi, f in ipairs(files) do
     if file_bad then out.line("B") end
 end
 out.line("E")
-
--- 1582-c32p: images/**/*.sh are read for the case-in-$( ) rule ONLY. Image
--- scripts mostly run in a container's bash 5, so the other rules stay out of
--- them; but a library a host SOURCES (lib-ledger-freshness.sh, by
--- litmus-forge-ledger-freshness-shape on every host) is parsed by /bin/bash
--- 3.2 on a Mac, and writing every arm as (pat) costs nothing anywhere.
-if scan_dir_env == nil or scan_dir_env == "" then
-    local ok, imgs = pcall(fs.walk, "images", { suffix = ".sh" })
-    imgs = ok and imgs or {}
-    table.sort(imgs)
-    for _, f in ipairs(imgs) do
-        local src = read(f)
-        if src and src:find("%f[%w_]case%f[^%w_]") and src:find("$(", 1, true) then
-            local raw = lines_of(src)
-            local cc = case_in_cs_sites(raw)
-            local seen = {}
-            for _, n in ipairs(cc) do seen[n] = true end
-            for _, n in ipairs(ml_case_sites(raw)) do if not seen[n] then seen[n] = true; cc[#cc + 1] = n end end
-            if #cc > 0 then
-                err(sub(M.caseincs, { f = f })); for i = 1, math.min(3, #cc) do err("  " .. f .. ":" .. cc[i]) end
-                out.line("B")
-            end
-        end
-    end
-end
 
 if scan_dir_env == nil or scan_dir_env == "" then
     for k in pairs(SITE_ALLOWLIST) do
