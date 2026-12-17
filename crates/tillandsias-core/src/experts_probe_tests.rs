@@ -326,6 +326,7 @@ fn record(driver: &str) -> ProbeRecord {
         },
         prefill_tps: Some(900.0),
         decode_tps: None,
+        p90_ms: None,
         measured_at: "t".into(),
     }
 }
@@ -529,3 +530,12 @@ fn runtime_responses_are_classified() {
 
 // The coordinator floor: at least 20 embedder runs per session.
 const _: () = assert!(EMBED_PROBE_RUNS >= 20);
+
+#[test]
+fn p90_of_interpolates_and_is_none_when_empty() {
+    // 2918-exrb
+    assert_eq!(p90_of(&[]), None);
+    assert_eq!(p90_of(&[5.0]), Some(5.0));
+    let xs: Vec<f64> = (1..=11).map(f64::from).collect();
+    assert_eq!(p90_of(&xs), Some(10.0));
+}
