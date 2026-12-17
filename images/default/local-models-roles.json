@@ -40,26 +40,29 @@
   },
   "profiles": {
     "windows": {
-      "_why": "doris-class host: Ryzen AI (XDNA2 NPU + Radeon 890M), 64 GB. ROUTER: gemma4-it-e4b-FLM is the fastest NPU classifier measured (0.61 s TTFT, cls_acc 0.9, 10 turns in 8.2 s; qwen3.5-9b-FLM 18.3 s and qwen3.6-moe-35b-a3b-FLM 35.2 s), so classification runs at low energy on the NPU and leaves the iGPU to the coders; ryzenai-llm NPU models (2-4 tok/s) are never the router. When no FLM model is listed it falls back to Qwen3-4B-Instruct-2507-GGUF (0.07 s TTFT, cls_acc 0.8). gpt-oss-20b is never the router (its reasoning tokens eat the 8-token budget). CODE/THINK: the big Qwen MoE models. Preload ~28 GB of 64 GB: router (NPU), embedder, the tiny delegator and the 35B coder. THINK also admits Qwen3.8-27B-ThinkingCoder as a fat swap-in (operator 2026-12-08: no hand pins, the large models swap through Lemonade auto_evict; ChatGuard had refused it not-a-role).",
+      "_why": "doris-class host: Ryzen AI (XDNA2 NPU + Radeon 890M), 64 GB. ROUTER: gemma4-it-e4b-FLM is the fastest NPU classifier measured (0.61 s TTFT, cls_acc 0.9, 10 turns in 8.2 s; qwen3.5-9b-FLM 18.3 s and qwen3.6-moe-35b-a3b-FLM 35.2 s), so classification runs at low energy on the NPU and leaves the iGPU to the coders; ryzenai-llm NPU models (2-4 tok/s) are never the router. When no FLM model is listed it falls back to Qwen3-4B-Instruct-2507-GGUF (0.07 s TTFT, cls_acc 0.8). gpt-oss-20b is never the router (its reasoning tokens eat the 8-token budget). CODE/THINK: Qwen4-35B-A3B first (order 2918-evwy, operator 2026-12-17; measured here on Lemonade 2026.50.10 llamacpp vulkan: loads in 44 s, 16.1 tok/s with MTP drafts, 114 of 254 accepted), then the Qwen3.6 MoE models. Preload ~28 GB of 64 GB: router (NPU), embedder, the tiny delegator and the 35B coder. THINK also admits Qwen3.8-27B-ThinkingCoder as a fat swap-in (operator 2026-12-08: no hand pins, the large models swap through Lemonade auto_evict; ChatGuard had refused it not-a-role). NPU HELPERS (order 2918-evwy, operator 2026-12-17, measured on doris, Lemonade 2026.50.10, FLM 1.0.14): only ONE FastFlowLM model is resident on the NPU (loading qwen3-it-4b-FLM evicted gemma4-it-e4b-FLM), so qwen3-it-4b-FLM is the one NPU home for ROUTER, DELEGATE and FAST, and gemma4-it-e4b-FLM moves behind Qwen3.5-4B-MTP-GGUF in VISION so a vision turn does not evict it. A ~1400-token, 128-token-out helper request took 13.5-14.9 s on the NPU 4B while Qwen4 generated (11-14 s alone) vs 28.2-29.8 s on the iGPU 4B (18 s alone), and Qwen4 kept 10.9 tok/s with the NPU helper vs 7.4 with the iGPU one (14.6 solo). On short probe prompts the NPU 4B is slower (p50 1.68 s vs 0.68 s on the CPU) and does not match the GGUF word for word, so the GGUF 4B stays every helper role's fallback. Its param_set caps it at ctx 8192 (yolanda: at 32768 it does not load); the router reads that as its context and sends longer turns to the fallback.",
       "max_resident": 5,
       "chat_ctx_size": 65536,
       "_llamacpp_args_why": "order 2708-mmnv, measured on doris 2026-12-08 at ctx 32768: Qwen3-4B-Instruct-2507-GGUF with --parallel 4 --kv-unified served 57.0 tok/s aggregate at 4 concurrent (p50 4.24 s) vs 21.7 at --parallel 1, single-request p50 2.80 s vs 3.12 s; -np 2 gave 37.6. --kv-unified keeps one shared KV pool so each slot is not cut to ctx/4. The embedder stays at its pinned EMBED_LLAMACPP_ARGS (-np 2 measured no gain, GPU-bound at ~16 inputs/s); the fat models stay at one request in flight.",
       "llamacpp_args": {"Qwen3-4B-Instruct-2507-GGUF": "--parallel 4 --kv-unified"},
-      "fat": ["Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.8-27B-ThinkingCoder"],
+      "fat": ["Qwen4-35B-A3B-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.8-27B-ThinkingCoder"],
       "roles": {
-        "ROUTER": ["gemma4-it-e4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],
-        "DELEGATE": ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3.5-4B-MTP-GGUF"],
-        "FAST": ["Qwen3.5-4B-MTP-GGUF", "Qwen3-4B-Instruct-2507-GGUF"],
-        "CODE": ["Qwen3.6-35B-A3B-MTP-GGUF", "qwen3.6-moe-35b-a3b-FLM"],
-        "THINK": ["Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.8-27B-ThinkingCoder", "qwen3.6-moe-35b-a3b-FLM"],
-        "VISION": ["gemma4-it-e4b-FLM", "Qwen3.5-4B-MTP-GGUF"],
+        "ROUTER": ["qwen3-it-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],
+        "DELEGATE": ["qwen3-it-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3.5-4B-MTP-GGUF"],
+        "FAST": ["qwen3-it-4b-FLM", "Qwen3.5-4B-MTP-GGUF", "Qwen3-4B-Instruct-2507-GGUF"],
+        "CODE": ["Qwen4-35B-A3B-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF", "qwen3.6-moe-35b-a3b-FLM"],
+        "THINK": ["Qwen4-35B-A3B-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.8-27B-ThinkingCoder", "qwen3.6-moe-35b-a3b-FLM"],
+        "VISION": ["Qwen3.5-4B-MTP-GGUF", "gemma4-it-e4b-FLM"],
         "EMBED": ["Qwen3-Embedding-0.6B-GGUF"],
         "IMAGE": ["SD-Turbo", "Flux-2-Klein-4B"],
         "TTS": ["kokoro-v1"],
         "TRANSCRIBE": ["Whisper-Large-v3-Turbo", "Whisper-Base"],
         "MUSIC": ["ACE-Step-Music"]
       },
-      "preload": ["gemma4-it-e4b-FLM", "Qwen3-Embedding-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF"]
+      "preload": ["qwen3-it-4b-FLM", "Qwen3-Embedding-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "Qwen4-35B-A3B-GGUF"],
+      "param_sets": {
+        "fa774f5221ef": {"model": "qwen3-it-4b-FLM", "backend": "flm:npu", "ctx_size": 8192}
+      }
     },
     "windows-small": {
       "_why": "Low-power Windows host (yolanda: Ryzen AI 7 350, XDNA2 NPU + Radeon 860M, 15 GB). Operator 2026-12-17: local models and Local Experts run at the same time, NPU first, then GPU. Chat home is qwen3-it-4b-FLM on the NPU, so the embedder keeps the GPU. Measured there 2026-12-17, Lemonade 2026.47.1, ~1440-token prompt, one run each: NPU 4B reads 555 and writes 19.6 tok/s, GPU 4B (Qwen3-4B-Instruct-2507-GGUF) 238 and 13.8; embed p50 while chat runs 231 ms (NPU chat) vs 527 ms (GPU chat), 181 ms alone; three 1380-token sub-agent requests at once 10.7 s on the NPU (queued one by one) vs 18.7 s on the GPU with --parallel 4 --kv-unified. The GPU 4B is the fallback: the NPU load failed once, on 2026-12-11. chat_ctx_size stays 8192: at 16384 the NPU 4B loads but its first long prompt fails (0xc01e0200), at 32768 it does not load. Ternary-Bonsai-2.5-27B is not a role: its load failed (500) on 15 GB. ROUTER, FAST and DELEGATE share one home list so first picks do not evict each other. EMBED stays Qwen3-Embedding-0.6B-GGUF, the model the expert index is built with. Selected by the tray below 48 GB (role_preload::windows_profile_for); the forge learns it from the relay /health.",
