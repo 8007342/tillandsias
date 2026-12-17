@@ -36,6 +36,14 @@ local PATTERNS = {
     "update%-ca%-trust", "trust anchor", "certutil[^\n]-%-A[%s\"']", "ca%-trust/source/anchors",
     "share/ca%-certificates", "add%-trusted%-cert", "Import%-Certificate",
 }
+-- 2910-k2ny: a file holding none of these has no site on any line. Each is a
+-- PATTERNS entry with its escapes undone; an entry that is a real pattern (only
+-- certutil's today) cannot be one, and needs a word of its own here.
+local scan = require "common.line_scan"
+local NEEDS = { "certutil" }
+for _, p in ipairs(PATTERNS) do
+    if not p:find("^certutil") then NEEDS[#NEEDS + 1] = (p:gsub("%%(%p)", "%1")) end
+end
 -- 1761-bvyn: an NSS add built as an argument list (Rust's
 -- `vec!["-A", "-t", ...]`, a shell array) puts `-A` on a line without the word
 -- certutil. In a file that runs certutil, a quoted "-A" token is a site too.
@@ -66,7 +74,8 @@ for _, root in ipairs(roots) do
                     files = files + 1
                     local prev = ""
                     local runs_certutil = src:find("certutil", 1, true) ~= nil
-                    for i, l in ipairs(text.lines(src)) do
+                    local may = scan.may_contain(src, NEEDS)
+                    for i, l in ipairs(may and text.lines(src) or {}) do
                         local code = not (l:match("^%s*#") or l:match("^%s*//") or l:match("^%s*%-%-"))
                         if code and is_site(l, runs_certutil) then
                             if l:find("host-trust-ok:", 1, true) or prev:find("host-trust-ok:", 1, true) then

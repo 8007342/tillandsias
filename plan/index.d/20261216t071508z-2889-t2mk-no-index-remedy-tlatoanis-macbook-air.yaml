@@ -1,0 +1,26 @@
+packets:
+  - packet_id: experts-no-index-refusal-names-remedy
+    order: 2889-t2mk
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.5
+    owner_host: tlatoanis-macbook-air
+    pickup_role: any
+    capability_tags: [local-experts, spec-index, diagnostics]
+    title: "The no-index refusal names its remedy: dev-host-experts.sh --enable && spec-index-ensure.sh on a dev host, a relaunch in a forge"
+    context: |
+      macuahuitl's Local Experts trial 2026-12-16: experts_retrieve answered unsupported (no usable index) on a dev
+      host until scripts/dev-host-experts.sh --enable and scripts/spec-index-ensure.sh were run by hand; the refusal
+      named only spec-index-ensure.sh. Sites: experts-retrieve CLI, expert-serve, experts-probe, groundtruth,
+      forge-plan.sh spec_answer.
+    next_action: "work/2889-t2mk: spec_index::no_index_remedy (host-aware), used at every no-index site; forge-plan.sh carries the same text."
+    exit_criteria:
+      - "on a dev host the refusal names scripts/dev-host-experts.sh --enable && scripts/spec-index-ensure.sh"
+      - "inside a forge it names a relaunch"
+      - "the fixture fails on the tree before this change"
+    verifiable_closure: "tillandsias-plan script run scripts/lua/test-no-index-refusal-names-remedy.lua"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus-no-index-refusal-names-remedy.yaml lands with the change on work/2889-t2mk"
+    events:
+    - {type: filed, ts: "2026-12-16T07:15:08Z", host: tlatoanis-macbook-air, summary: "coordinator row (b) via macuahuitl 2026-12-16"}
+    - {type: claim, ts: "2026-12-16T07:15:08Z", host: tlatoanis-macbook-air, summary: "claimed at filing"}

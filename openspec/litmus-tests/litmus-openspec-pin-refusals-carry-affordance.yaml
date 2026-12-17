@@ -5,7 +5,7 @@ phase: pre-build
 size: instant
 severity: medium
 description: >
-  Every refusal of scripts/openspec-pin.sh (the project's one openspec CLI
+  Every refusal of scripts/lua/openspec-pin.lua (the project's one openspec CLI
   pin) says WHY it refused and WHAT would make it not a refusal, as labelled
   "  why:" / "  remedy:" stderr lines beside its unchanged stdout verdict
   (1247-amcu). The fixture is hermetic (a scratch cache, npm replaced by
@@ -14,7 +14,7 @@ description: >
   static arm fails any verdict site added later without an affordance.
 
 preconditions:
-  - workspace contains scripts/openspec-pin.sh
+  - workspace contains scripts/lua/openspec-pin.lua
   - workspace contains scripts/lua/test-openspec-pin-affordances.lua
 
 critical_path:
@@ -32,4 +32,4 @@ observability:
     test: "openspec-pin-refusals-carry-affordance"
 
 failure_modes:
-  - "a new refusal in openspec-pin.sh ships without why/remedy"
+  - "a new refusal in openspec-pin.lua ships without why/remedy"

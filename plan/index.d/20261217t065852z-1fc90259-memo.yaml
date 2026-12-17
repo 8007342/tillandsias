@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: port-check-bash-dialect-slice2-regex-groups
+    field: status
+    value: completed
+    ts: "2026-12-17T06:58:52Z"
+    host: memo
+
+events:
+  - packet_id: port-check-bash-dialect-slice2-regex-groups
+    event:
+      type: completed
+      ts: "2026-12-17T06:58:52Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2468 merged 0418e7cb1: bash-dialect slice 2: 7 regex groups in Rust; snapshot EQUIV fixes population flake; 0.86s to 0.44s

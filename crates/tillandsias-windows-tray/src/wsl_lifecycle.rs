@@ -504,6 +504,8 @@ enum DistroExecProbeResult {
     Healthy,
     DistroFailure(String),
     ServiceFailure(String),
+    /// WSL reports the distro's virtual disk corrupted (order 2887-suki).
+    DiskCorrupted(String),
     Timeout,
     InfrastructureFailure(String),
 }
@@ -514,6 +516,7 @@ impl DistroExecProbeResult {
             Self::Healthy => DistroExecProbeClass::Healthy,
             Self::DistroFailure(_) => DistroExecProbeClass::DistroFailure,
             Self::ServiceFailure(_) => DistroExecProbeClass::ServiceFailure,
+            Self::DiskCorrupted(_) => DistroExecProbeClass::DiskCorrupted,
             Self::Timeout => DistroExecProbeClass::Timeout,
             Self::InfrastructureFailure(_) => DistroExecProbeClass::InfrastructureFailure,
         }
@@ -528,6 +531,13 @@ impl DistroExecProbeResult {
             Self::ServiceFailure(error) => format!(
                 "registered distro exec probe {attempt} hit a WSL-service failure: {error}; \
                  refusing destructive self-heal because the distro result is inconclusive"
+            ),
+            Self::DiskCorrupted(error) => format!(
+                "refused:guest-disk-corrupted \u{2014} WSL cannot start the Tillandsias guest because \
+                 its virtual disk is corrupted ({error}); refusing destructive self-heal \
+                 because the disk may hold work that was never pushed. Free disk space on \
+                 this drive first, then try to recover the guest disk; reset Tillandsias \
+                 only if nothing in the guest is needed"
             ),
             Self::InfrastructureFailure(error) => format!(
                 "registered distro exec probe {attempt} could not run: {error}; \
@@ -1285,7 +1295,7 @@ impl WslLifecycle {
     /// exec may boot the utility VM). A partial/corrupt import returns an
     /// explicit non-zero exit; a healthy distro exits 0. A non-zero result is
     /// damage evidence only when a separate service-sanity probe passes and
-    /// stderr carries no WSL-service failure marker. Timeout, service failure,
+    /// neither stream carries a WSL-service failure marker. Timeout, service failure,
     /// and spawn/wait errors remain distinct, inconclusive outcomes.
     async fn distro_exec_probe(&self) -> DistroExecProbeResult {
         let mut cmd = wsl_cmd();
@@ -1299,11 +1309,26 @@ impl WslLifecycle {
                 // No NUL scrub: `wsl_cmd()` sets WSL_UTF8=1 (2026-08-17), so
                 // wsl.exe's own stderr arrives as UTF-8.
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                // wsl.exe prints its own errors on stdout (2887-suki).
+                let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
                 let service_sane = WslRuntime::is_wsl_service_sane().await;
-                match classify_nonzero_distro_exec(&stderr, service_sane) {
+                match classify_nonzero_distro_exec(&stdout, &stderr, service_sane) {
+                    DistroExecProbeClass::DiskCorrupted => {
+                        tracing::error!(
+                            status = %output.status,
+                            stdout = %stdout,
+                            stderr = %stderr,
+                            "guest virtual disk is corrupted; leaving the distro registered"
+                        );
+                        DistroExecProbeResult::DiskCorrupted(format!(
+                            "{}: WSL_E_DISK_CORRUPTED",
+                            output.status
+                        ))
+                    }
                     DistroExecProbeClass::DistroFailure => {
                         tracing::warn!(
                             status = %output.status,
+                            stdout = %stdout,
                             stderr = %stderr,
                             "distro exec probe failed while WSL service was independently sane"
                         );
@@ -1312,12 +1337,13 @@ impl WslLifecycle {
                     DistroExecProbeClass::ServiceFailure => {
                         tracing::warn!(
                             status = %output.status,
+                            stdout = %stdout,
                             stderr = %stderr,
                             service_sane,
                             "distro exec probe hit a WSL-service failure; distro damage is unproven"
                         );
                         DistroExecProbeResult::ServiceFailure(format!(
-                            "{}: {stderr}",
+                            "{}: {stdout} {stderr}",
                             output.status
                         ))
                     }
@@ -2788,10 +2814,16 @@ mod tests {
             DistroExecProbeResult::Timeout,
             DistroExecProbeResult::ServiceFailure("E_UNEXPECTED".into()),
             DistroExecProbeResult::InfrastructureFailure("spawn denied".into()),
+            DistroExecProbeResult::DiskCorrupted("exit code: 127".into()),
         ] {
             let error = result.inconclusive_error("test attempt");
             assert!(error.contains("refusing destructive self-heal"));
         }
+
+        let disk = DistroExecProbeResult::DiskCorrupted("exit code: 127".into())
+            .inconclusive_error("test attempt");
+        assert!(disk.starts_with("refused:guest-disk-corrupted"));
+        assert!(disk.contains("Free disk space"));
 
         let damage = DistroExecProbeResult::DistroFailure("exit code 1".into());
         assert_eq!(damage.class(), DistroExecProbeClass::DistroFailure);

@@ -62,10 +62,11 @@ end
 table.sort(files)
 
 local SRC = require("common.listed_read").read_all("expect-none-fixture-only", files)
+local scan = require "common.line_scan"   -- 2910-k2ny
 local checked, violations = 0, {}
 for _, f in ipairs(files) do
     local body = SRC[f]
-    if body then
+    if body and scan.may_contain(body, { "--expect", "TILLANDSIAS_ENCLAVE_EXPECTED_SERVICES" }) then
         local rel = f:sub(#prefix + 1)
         local n = 0
         for l in (body .. "\n"):gmatch("(.-)\n") do

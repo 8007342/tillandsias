@@ -1,5 +1,6 @@
 # @trace spec:inference-policy-router
 # @trace order:2875-3w9v
+# @trace order:2882-23cm
 #
 # Coordinator review of #2450 (2026-12-15), ruling (c)+(a): linux-cuda's
 # Qwen3-4B advertises 14745, below OpenCode's ~42.3k first turn, so an agent
@@ -7,10 +8,14 @@
 # from the role map (the guard's own NEGATIVE arm runs exactly that), a
 # linux-cuda delegate turn lands on the 4B and the guard flags it; with the
 # router and lib-local-models.sh of 90e46a9da, AGENTS, CONFIG, EXEMPT and REROUTE fail.
+# Order 2882-23cm: windows-small and linux get a slim first-turn prompt (role map
+# first_turn_prompts) instead of first_turn_exempt. Falsified by NEGSLIM: the
+# slim windows-small prompt with the nine instruction files put back measures
+# past 8192/1.10 and is caught; FULL fails if any other tier's config changes.
 name: litmus:router-first-turn-guard
 spec: inference-policy-router
 phase: pre-build
-description: "No OpenCode agent model has a per-sequence limit below first_turn_tokens (images/default/local-models-roles.json: ~42.3k coordinator-measured 2026-12-15, plus 10% = 46530), over every profile of the role map: agent turns (auto/fast/delegate/code/think) reroute to the main model, opencode_router_limits drops such models from the lemonade provider and repoints local-router; the router's own classification call still uses the small model; a profile where no model reaches the first turn names why in first_turn_exempt."
+description: "No OpenCode agent model has a per-sequence limit below first_turn_tokens (images/default/local-models-roles.json: ~42.3k coordinator-measured 2026-12-15, plus 10% = 46530), over every profile of the role map: agent turns (auto/fast/delegate/code/think) reroute to the main model, opencode_router_limits drops such models from the lemonade provider and repoints local-router; the router's own classification call still uses the small model; a profile where no model reaches the first turn names why in first_turn_exempt. Order 2882-23cm: each profile's generated OpenCode prompt is MEASURED (forge pieces from the tree and the MCP servers' live tools/list, OpenCode's own from images/default/opencode-first-turn.json); a small tier's slim first_turn_prompt must fit its best agent model / 1.10 and its own first_turn_tokens with experts_retrieve the only forge-plan tool; at launch a project AGENTS.md over the budget logs first-turn-over-budget:<n> and drops drop_order pieces until it fits (else first-turn-over-budget:unfixable:<n>), a small one changes nothing; the slim prompt with the full instructions put back is caught, and every other tier keeps the full prompt byte-identical."
 severity: high
 size: instant
 
@@ -18,15 +23,15 @@ preconditions:
   - node on PATH (every arm is live; build.sh runs them through the tillandsias-builder toolbox when the host has none); the plan binary (resolve_plan_binary) and bash; a stub Lemonade reached by name on localhost, no network
 
 critical_path:
-  - step: "every profile: agent models at or above the first turn, generated config, named exemptions, no-reroute negative control, classify stays on the 4B"
+  - step: "every profile: agent models at or above the first turn, generated config, named exemptions, no-reroute negative control, classify stays on the 4B, measured slim prompts fit, full prompt unchanged elsewhere, project AGENTS.md big/small/impossible at launch"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-first-turn-guard.lua 2>&1"
     timeout_ms: 180000
-    expected_behavior: "ok:router-first-turn-guard:6 arms"
+    expected_behavior: "ok:router-first-turn-guard:12 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "arms AGENTS, CONFIG, EXEMPT, NEGATIVE, POSITIVE, REROUTE"
+  expected_log: "arms AGENTS, CONFIG, EXEMPT, NEGATIVE, POSITIVE, REROUTE, FITS, NEGSLIM, FULL, AGENTS-BIG, AGENTS-SMALL, UNFIXABLE"
   log_fields:
     spec: "inference-policy-router"
     test: "router-first-turn-guard"

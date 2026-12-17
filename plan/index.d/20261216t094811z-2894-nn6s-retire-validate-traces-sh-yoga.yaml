@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: retire-validate-traces-sh
+    order: 2894-nn6s
+    title: "Retire validate-traces.sh: its last caller runs the existing Lua port, and a validator that did not run is no longer a PASS"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/validate-traces.sh
+      - scripts/lua/generate-evidence-bundle.lua
+      - docs/cheatsheets/trace-enforcement.md
+      - openspec/specs/enforce-trace-presence/spec.md
+    unscoreable: "fixture-scored"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). scripts/lua/validate-traces.lua landed with 2622-vtrc and the .sh
+      stayed beside it for generate-evidence-bundle.lua. On trunk both give the same exit code and stderr in seven modes,
+      and the same stdout but for the Lua's verdict line. The bundle counts ERROR: lines and writes PASS at zero, so a
+      validator that failed to start would be recorded as a PASS.
+    exit_criteria:
+      - "traces-coverage.json carries the same error and warning counts and status as with the .sh"
+      - "a validator that prints no verdict fails the bundle, with exit 2, and leaves no tarball"
+      - "the .sh is deleted and the docs name the Lua"

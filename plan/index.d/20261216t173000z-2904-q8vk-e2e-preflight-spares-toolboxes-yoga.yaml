@@ -1,0 +1,29 @@
+packets:
+  - packet_id: e2e-preflight-does-not-count-toolboxes
+    order: 2904-q8vk
+    title: "The e2e probe does not count toolbox containers as a live runtime"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: [port-e2e-preflight-to-lua]
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/e2e-preflight.lua
+      - scripts/lua/test-e2e-preflight-live-runtime.lua
+    verifiable_closure: "litmus:e2e-eligibility-probe-shape"
+    context: >-
+      The probe matches running containers by the name prefix tillandsias-, so the
+      tillandsias-builder and tillandsias-nix toolboxes read as a live runtime and a
+      host that keeps them running is never eligible (yoga, 2026-12-16, with no forge
+      up). scripts/lua/tillandsias-substrate-reset.lua never removes a container
+      labelled com.github.containers.toolbox, so they need no protection.
+      Decided by the coordinator (macuahuitl-fedora, 2026-12-16): exclude them, in a
+      PR after the port (PR 2483).
+      Use the reset's own rule, the label, and not a list of names: a container the
+      reset would remove must stay counted whatever it is called.
+    exit_criteria:
+      - "An arm shows a host with only the builder and nix toolboxes running is eligible."
+      - "An arm shows a host with a forge or enclave container running is refused, with the toolboxes beside it and without."
+      - "An arm shows a container named tillandsias-builder without the toolbox label is still refused."
+      - "A container listing that fails or cannot be parsed still counts as live."

@@ -1,5 +1,5 @@
 -- @trace order:1528-gxzf, order:1395-ue3i, order:2860-wp5r
--- @env TILLANDSIAS_REPO_ROOT TILLANDSIAS_CENTICOLON_DIR
+-- @env TILLANDSIAS_REPO_ROOT TILLANDSIAS_CENTICOLON_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- check-centicolon-ratchet.lua — the advisory CentiColon R line, ported from
 -- check-centicolon-ratchet.sh without changing its protocol stdout or status.
@@ -35,7 +35,7 @@ end
 -- can reproduce arbitrary shell `2>&1` interleaving; diagnostics on stderr
 -- remain the grade pipeline's diagnostics, not ratchet protocol lines.
 local SCRIPTS = (arg[0] or "scripts/lua/check-centicolon-ratchet.lua"):gsub("/lua/[^/]+$", "")
-local grade = proc.run({ argv = { "bash", SCRIPTS .. "/centicolon-grade.sh" } })
+local grade = proc.run({ argv = { require("common.fixture").plan_binary(), "script", "run", SCRIPTS .. "/lua/centicolon-grade.lua" }, timeout_ms = 0 })
 local protocol = grade.stdout or ""
 for _, l in ipairs(lines(protocol)) do
     if l:sub(1, 5) == "warn:" then out.line(l) end

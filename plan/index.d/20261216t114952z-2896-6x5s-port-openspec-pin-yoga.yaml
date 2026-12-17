@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-openspec-pin
+    order: 2896-6x5s
+    title: "Port openspec-pin.sh to Lua with the same pin, check, drift, install and bump decisions, and retire the .sh"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/openspec-pin.sh
+      - scripts/lua/openspec-pin.lua
+      - scripts/lua/test-openspec-pin.lua
+      - scripts/lua/test-openspec-pin-affordances.lua
+      - openspec/litmus-tests/litmus-openspec-cli-pin-shape.yaml
+      - openspec/litmus-tests/litmus-openspec-pin-refusals-carry-affordance.yaml
+    verifiable_closure: "litmus:openspec-cli-pin-shape"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). The coordinator runs this tool by hand from the
+      meta-orchestration skill; no script branches on its exit codes. The Lua runner pairs the words absent, due and
+      drift with fixed codes and does not know bumped and review, so those codes and two words change with the port.
+    exit_criteria:
+      - "every arm of test-openspec-pin.lua that drove the .sh drives the Lua, with the changed codes named in its header"
+      - "the skill, the cheatsheet and both litmus files name the Lua, and the .sh is deleted"

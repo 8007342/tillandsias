@@ -1646,13 +1646,198 @@ pub fn tiered_top_k(
     (hits, cov)
 }
 
-/// Retrieve-only answer for `query` over `entry`: the top hits with path,
-/// lines, key, kind, score, whether each clears the per-chunk floor, and an
-/// excerpt, inside [`RETRIEVE_EXCERPT_BUDGET`]. Never calls a chat endpoint.
+// ── ORDER 2886-v3eh: targeted queries ("exactly this one, full detail") ──
+//
+// Operator direction 2026-12-16. A survey answer is up to RETRIEVE_K scored
+// excerpts in 6000 chars; macuahuitl's live trial asked "where does the land
+// queue decide a PR is too small for a train" and got 8 hits and ~6000 chars
+// when the first was exact. `mode=exact` returns the ONE best above-floor
+// span, expanded to its full section, or `ambiguous:` with at most
+// EXACT_MAX_CANDIDATES names when the top sections score within
+// EXACT_AMBIGUITY_MARGIN of each other. It never returns a long list.
+
+/// How a retrieve answer is shaped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetrieveMode {
+    /// Up to `max_results` scored excerpts (the default).
+    Survey,
+    /// One span in full, or `ambiguous:` with at most 3 names.
+    Exact,
+}
+
+/// How much text an exact answer carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetrieveExpand {
+    /// Every indexed chunk of the hit's section (same path and key), merged in
+    /// line order (the default for exact).
+    Section,
+    /// The hit's own chunk, uncut.
+    Chunk,
+}
+
+/// Options for [`run_retrieve_with`]. `Default` is the survey answer
+/// `run_retrieve` has always given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetrieveOptions {
+    pub mode: RetrieveMode,
+    /// Survey only: at most this many results, 1..=RETRIEVE_K.
+    pub max_results: usize,
+    pub expand: RetrieveExpand,
+}
+
+impl Default for RetrieveOptions {
+    fn default() -> Self {
+        Self {
+            mode: RetrieveMode::Survey,
+            max_results: RETRIEVE_K,
+            expand: RetrieveExpand::Section,
+        }
+    }
+}
+
+impl RetrieveOptions {
+    /// Parse the CLI/MCP spellings. Unknown values are an error naming the
+    /// accepted ones, never a silent default.
+    pub fn parse(
+        mode: Option<&str>,
+        max_results: Option<&str>,
+        expand: Option<&str>,
+    ) -> Result<Self, String> {
+        let mut o = Self::default();
+        match mode.unwrap_or("survey") {
+            "survey" => {}
+            "exact" => o.mode = RetrieveMode::Exact,
+            m => return Err(format!("--mode {m}: expected exact or survey")),
+        }
+        if let Some(n) = max_results {
+            match n.parse::<usize>() {
+                Ok(n) if (1..=RETRIEVE_K).contains(&n) => o.max_results = n,
+                _ => return Err(format!("--max-results {n}: expected 1..={RETRIEVE_K}")),
+            }
+        }
+        match expand.unwrap_or("section") {
+            "section" => {}
+            "chunk" => o.expand = RetrieveExpand::Chunk,
+            e => return Err(format!("--expand {e}: expected section or chunk")),
+        }
+        Ok(o)
+    }
+}
+
+/// Top sections closer than this to the best one make an exact query
+/// ambiguous. Hybrid scores of distinct sections in the live 2026-12-16 trial
+/// were 0.77 vs 0.72 for a clear winner; 0.02 keeps that a single answer.
+pub const EXACT_AMBIGUITY_MARGIN: f32 = 0.02;
+/// The most names an `ambiguous:` answer lists.
+pub const EXACT_MAX_CANDIDATES: usize = 3;
+/// Characters an exact answer's text may carry before it is cut (and marked
+/// `truncated: true`).
+pub const EXACT_TEXT_BUDGET: usize = 16000;
+
+/// What an exact query picked from the ranked hits.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExactPick {
+    One(usize, f32),
+    /// 2..=EXACT_MAX_CANDIDATES distinct sections, best first.
+    Ambiguous(Vec<(usize, f32)>),
+    NoHit,
+}
+
+/// Choose from `top` (any order): only above-floor hits count; hits of the
+/// same section (path and key) collapse to their best; the best one wins
+/// unless another section is within [`EXACT_AMBIGUITY_MARGIN`].
+pub fn exact_pick(entry: &SpecIndexEntry, top: &[(usize, f32)], min_score: f32) -> ExactPick {
+    let mut above: Vec<(usize, f32)> = top
+        .iter()
+        .copied()
+        .filter(|(_, s)| *s >= min_score)
+        .collect();
+    above.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    let mut sections: Vec<(usize, f32)> = Vec::new();
+    for (i, s) in above {
+        let c = &entry.chunks[i];
+        if seen.contains(&(c.path.as_str(), c.key.as_str())) {
+            continue;
+        }
+        seen.push((c.path.as_str(), c.key.as_str()));
+        sections.push((i, s));
+    }
+    let Some(&(best, best_s)) = sections.first() else {
+        return ExactPick::NoHit;
+    };
+    let close: Vec<(usize, f32)> = sections
+        .iter()
+        .copied()
+        .filter(|(_, s)| best_s - *s <= EXACT_AMBIGUITY_MARGIN)
+        .take(EXACT_MAX_CANDIDATES)
+        .collect();
+    if close.len() >= 2 {
+        ExactPick::Ambiguous(close)
+    } else {
+        ExactPick::One(best, best_s)
+    }
+}
+
+/// The text an exact answer returns for chunk `idx`, with its line span and
+/// whether it was cut: the whole section (every chunk sharing its path and
+/// key, in line order, overlaps dropped) or the chunk alone.
+pub fn exact_text(
+    entry: &SpecIndexEntry,
+    idx: usize,
+    expand: RetrieveExpand,
+) -> (String, usize, usize, bool) {
+    let hit = &entry.chunks[idx];
+    let mut parts: Vec<&crate::spec::Chunk> = match expand {
+        RetrieveExpand::Chunk => vec![hit],
+        RetrieveExpand::Section => entry
+            .chunks
+            .iter()
+            .filter(|c| c.path == hit.path && c.key == hit.key)
+            .collect(),
+    };
+    parts.sort_by_key(|c| (c.line_start, c.line_end));
+    let mut text = String::new();
+    let mut last_end = 0usize;
+    for c in &parts {
+        if c.line_end <= last_end {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(c.text.trim_end());
+        last_end = c.line_end;
+    }
+    let start = parts.first().map_or(hit.line_start, |c| c.line_start);
+    let end = last_end.max(hit.line_end);
+    let truncated = text.chars().count() > EXACT_TEXT_BUDGET;
+    if truncated {
+        text = excerpt_of(&text, EXACT_TEXT_BUDGET);
+    }
+    (text, start, end, truncated)
+}
+
+/// Retrieve-only answer for `query` over `entry` in the default survey shape:
+/// the top hits with path, lines, key, kind, score, whether each clears the
+/// per-chunk floor, and an excerpt, inside [`RETRIEVE_EXCERPT_BUDGET`]. Never
+/// calls a chat endpoint.
 pub fn run_retrieve(
     entry: &SpecIndexEntry,
     cfg: &GroundedConfig,
     query: &str,
+) -> serde_json::Value {
+    run_retrieve_with(entry, cfg, query, &RetrieveOptions::default())
+}
+
+/// [`run_retrieve`] with a mode: `Survey` (up to `max_results` excerpts) or
+/// `Exact` (one section in full, `ambiguous:` with at most 3 names, or a
+/// typed `unsupported:` when nothing clears the floor).
+pub fn run_retrieve_with(
+    entry: &SpecIndexEntry,
+    cfg: &GroundedConfig,
+    query: &str,
+    opts: &RetrieveOptions,
 ) -> serde_json::Value {
     // 2870-3339: the entry's frame, aged against the forge's HEAD.
     let freshness = entry.freshness().aged_against(&cfg.root);
@@ -1736,7 +1921,24 @@ pub fn run_retrieve(
         &thresholds,
         domain.is_some(),
     );
-    let (top, ordering) = above_floor_first(top, thresholds.min_score);
+    let (mut top, ordering) = above_floor_first(top, thresholds.min_score);
+    if opts.mode == RetrieveMode::Exact {
+        let mut v = exact_answer(
+            entry,
+            query,
+            &top,
+            &thresholds,
+            &embed_model,
+            &floor_source,
+            opts.expand,
+            &freshness,
+        );
+        if let Some(r) = route {
+            v["route"] = serde_json::json!(r);
+        }
+        return v;
+    }
+    top.truncate(opts.max_results);
     let mut left = RETRIEVE_EXCERPT_BUDGET;
     let results: Vec<serde_json::Value> = top
         .iter()
@@ -1807,6 +2009,98 @@ pub fn run_retrieve(
     }
     v
 }
+/// The exact-mode envelope (2886-v3eh): one `result` (also as the single
+/// entry of `results`, so a survey reader still finds it), an `ambiguous:`
+/// answer with `candidates`, or a typed `unsupported:`.
+#[allow(clippy::too_many_arguments)]
+fn exact_answer(
+    entry: &SpecIndexEntry,
+    query: &str,
+    top: &[(usize, f32)],
+    thresholds: &spec::RefusalThresholds,
+    embed_model: &str,
+    floor_source: &spec::FloorSource,
+    expand: RetrieveExpand,
+    freshness: &crate::answer::Freshness,
+) -> serde_json::Value {
+    let commit = freshness.source_commit();
+    let base = |confidence: &str| {
+        serde_json::json!({
+            "confidence": confidence,
+            "mode": "exact",
+            "query": query,
+            "freshness": freshness.to_json(),
+            "rag_source_commit": commit,
+        })
+    };
+    let name = |c: &crate::spec::Chunk| format!("{}#{}", c.path, c.key);
+    match exact_pick(entry, top, thresholds.min_score) {
+        ExactPick::NoHit => {
+            let best = top.iter().map(|(_, s)| *s).fold(0.0f32, f32::max);
+            let mut v = base("unsupported");
+            v["answer"] = serde_json::json!(format!(
+                "unsupported: no section clears {embed_model}'s per-hit floor {:.2} (best {best:.2}, {}) — ask again naming the file, function or rule, or use mode=survey to see the nearest chunks",
+                thresholds.min_score,
+                floor_source.label()
+            ));
+            v["results"] = serde_json::json!([]);
+            v["verify"] = serde_json::json!(crate::answer::VERIFY_REFUSAL_LINE);
+            v
+        }
+        ExactPick::Ambiguous(hits) => {
+            let names: Vec<String> = hits.iter().map(|(i, _)| name(&entry.chunks[*i])).collect();
+            let mut v = base("ambiguous");
+            v["answer"] = serde_json::json!(format!(
+                "ambiguous: {} — ask again naming one of these",
+                names.join(" | ")
+            ));
+            v["candidates"] = serde_json::json!(
+                hits.iter()
+                    .map(|(i, s)| {
+                        let c = &entry.chunks[*i];
+                        serde_json::json!({
+                            "name": name(c),
+                            "path": c.path,
+                            "key": c.key,
+                            "line_start": c.line_start,
+                            "line_end": c.line_end,
+                            "id": excerpt_id(commit, c),
+                            "score": s,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            );
+            v["results"] = serde_json::json!([]);
+            v
+        }
+        ExactPick::One(i, score) => {
+            let c = &entry.chunks[i];
+            let (text, start, end, truncated) = exact_text(entry, i, expand);
+            let result = serde_json::json!({
+                "name": name(c),
+                "path": c.path,
+                "line_start": start,
+                "line_end": end,
+                "id": excerpt_id(commit, c),
+                "key": c.key,
+                "kind": c.kind,
+                "tier": if c.kind == "cheatsheet" { "cheatsheet" } else { "project" },
+                "score": score,
+                "above_floor": true,
+                "expand": match expand { RetrieveExpand::Section => "section", RetrieveExpand::Chunk => "chunk" },
+                "text": text,
+                "truncated": truncated,
+            });
+            let mut v = base("retrieved");
+            v["result"] = result.clone();
+            v["results"] = serde_json::json!([result]);
+            v["relevance"] = serde_json::json!({ "verdict": "relevant" });
+            v["verify"] = serde_json::json!(crate::answer::VERIFY_ANSWER_LINE);
+            v
+        }
+    }
+}
+
 /// ORDER 2761-kb3f. The order a retrieve answer lists its hits in. The tiers
 /// (`tiered_top_k`) decide WHICH chunks are returned; once any of them clears
 /// the per-hit floor, the caller reads them above-floor first, by score
@@ -2675,6 +2969,160 @@ mod tests {
             "{v}"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2886-v3eh: targeted queries (mode=exact) ───────────────────
+
+    fn sec(id: usize, key: &str, path: &str, a: usize, b: usize, text: &str) -> Chunk {
+        let mut c = chunk(id, key, "spec", path);
+        c.line_start = a;
+        c.line_end = b;
+        c.text = text.to_string();
+        c
+    }
+
+    /// The live trial's shape: a clear winner (0.77 vs 0.72) is ONE answer.
+    #[test]
+    fn exact_picks_one_clear_winner() {
+        let root = fixture_root("exact-one");
+        let e = entry_with(
+            &root.join("entry"),
+            vec![
+                sec(0, "queue_rules", "methodology/a.yaml", 1, 9, "a"),
+                sec(1, "land", "scripts/land.sh", 1, 9, "b"),
+            ],
+            Some("c0ffee1"),
+        );
+        assert_eq!(
+            exact_pick(&e, &[(1, 0.72), (0, 0.77)], 0.5),
+            ExactPick::One(0, 0.77)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Sections within the margin are ambiguous, and never more than 3 are
+    /// named, however many are close.
+    #[test]
+    fn exact_close_sections_are_ambiguous_with_at_most_three_names() {
+        let root = fixture_root("exact-amb");
+        let e = entry_with(
+            &root.join("entry"),
+            (0..4)
+                .map(|i| sec(i, &format!("k{i}"), &format!("f{i}.md"), 1, 2, "t"))
+                .collect(),
+            Some("c0ffee1"),
+        );
+        match exact_pick(&e, &[(0, 0.77), (1, 0.765), (2, 0.76), (3, 0.755)], 0.5) {
+            ExactPick::Ambiguous(h) => {
+                assert_eq!(h.iter().map(|(i, _)| *i).collect::<Vec<_>>(), vec![0, 1, 2]);
+            }
+            other => panic!("expected ambiguous, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Two chunks of ONE section are one candidate, not an ambiguity; a
+    /// below-floor hit never counts; nothing above the floor is NoHit.
+    #[test]
+    fn exact_collapses_one_section_and_ignores_below_floor() {
+        let root = fixture_root("exact-collapse");
+        let e = entry_with(
+            &root.join("entry"),
+            vec![
+                sec(0, "rules", "m.yaml", 1, 10, "a"),
+                sec(1, "rules", "m.yaml", 11, 20, "b"),
+                sec(2, "other", "x.md", 1, 2, "c"),
+            ],
+            Some("c0ffee1"),
+        );
+        assert_eq!(
+            exact_pick(&e, &[(1, 0.765), (0, 0.77), (2, 0.49)], 0.5),
+            ExactPick::One(0, 0.77)
+        );
+        assert_eq!(exact_pick(&e, &[(2, 0.49)], 0.5), ExactPick::NoHit);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// expand=section merges every chunk of the hit's section in line order
+    /// (an overlapping chunk is not repeated); expand=chunk is the hit alone.
+    #[test]
+    fn exact_text_expands_to_the_whole_section_or_the_chunk() {
+        let root = fixture_root("exact-text");
+        let e = entry_with(
+            &root.join("entry"),
+            vec![
+                sec(0, "rules", "m.yaml", 11, 20, "second half"),
+                sec(1, "rules", "m.yaml", 1, 10, "first half"),
+                sec(2, "rules", "m.yaml", 5, 9, "overlap"),
+                sec(3, "other", "m.yaml", 21, 30, "not mine"),
+            ],
+            Some("c0ffee1"),
+        );
+        let (t, a, b, cut) = exact_text(&e, 0, RetrieveExpand::Section);
+        assert_eq!(
+            (t.as_str(), a, b, cut),
+            ("first half\nsecond half", 1, 20, false)
+        );
+        let (t, a, b, _) = exact_text(&e, 0, RetrieveExpand::Chunk);
+        assert_eq!((t.as_str(), a, b), ("second half", 11, 20));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// End to end: mode=exact answers ONE result whose text is uncut (longer
+    /// than a survey excerpt may be), names it, and makes no chat call;
+    /// survey max_results caps the list.
+    #[test]
+    fn exact_mode_answers_one_full_section_and_survey_honours_max_results() {
+        let root = fixture_root("exact-e2e");
+        let long = "x".repeat(RETRIEVE_EXCERPT_PER_HIT * 2);
+        let entry = entry_with_vectors(
+            &root.join("entry"),
+            vec![
+                sec(
+                    0,
+                    "queue_rules",
+                    "methodology/distributed-work.yaml",
+                    1,
+                    40,
+                    &long,
+                ),
+                sec(1, "unrelated", "README.md", 1, 5, "unrelated text"),
+            ],
+            &["[1.0,0.0]", "[0.0,1.0]"],
+        );
+        let (synth, chat_calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let exact = RetrieveOptions::parse(Some("exact"), None, None).unwrap();
+        let v = run_retrieve_with(&entry, &cfg, "queue rules", &exact);
+        assert_eq!(v["confidence"], "retrieved", "{v}");
+        assert_eq!(v["mode"], "exact", "{v}");
+        assert_eq!(v["results"].as_array().map(Vec::len), Some(1), "{v}");
+        assert_eq!(
+            v["result"]["name"], "methodology/distributed-work.yaml#queue_rules",
+            "{v}"
+        );
+        assert_eq!(
+            v["result"]["text"].as_str().map(str::len),
+            Some(long.len()),
+            "uncut: {v}"
+        );
+        let survey = RetrieveOptions::parse(None, Some("1"), None).unwrap();
+        let s = run_retrieve_with(&entry, &cfg, "queue rules", &survey);
+        assert_eq!(s["results"].as_array().map(Vec::len), Some(1), "{s}");
+        assert_eq!(chat_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn retrieve_options_refuse_unknown_values() {
+        assert!(RetrieveOptions::parse(Some("fuzzy"), None, None).is_err());
+        assert!(RetrieveOptions::parse(None, Some("0"), None).is_err());
+        assert!(RetrieveOptions::parse(None, Some("99"), None).is_err());
+        assert!(RetrieveOptions::parse(None, None, Some("file")).is_err());
+        assert_eq!(
+            RetrieveOptions::parse(None, None, None).unwrap(),
+            RetrieveOptions::default()
+        );
     }
 
     // ── ORDER 2685-jvp6: excerpt ids bound to the source commit ──────────

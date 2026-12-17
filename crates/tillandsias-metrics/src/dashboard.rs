@@ -15,7 +15,7 @@ use tracing::info;
 
 /// Shape of the `metrics` block embedded in the convergence dashboard JSON.
 ///
-/// The renderer (`scripts/update-convergence-dashboard.sh`) reads this
+/// The renderer (`scripts/lua/update-convergence-dashboard.lua`) reads this
 /// structure to project the latest resource sample alongside the existing
 /// CentiColon trend metrics. Fields are intentionally flat to make the JSON
 /// trivially diffable. Disk-I/O and PSI fields default to zero on older

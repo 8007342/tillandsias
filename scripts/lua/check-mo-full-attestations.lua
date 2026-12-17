@@ -30,42 +30,24 @@ local function declared(n)
     if ok and type(v) == "string" and v ~= "" then return v end
     return nil
 end
--- The frozen Lua's order: the shared resolver when lib/lua/common/fixture.lua
--- loads, else TILLANDSIAS_PLAN_BIN read directly (the plan-only lane litmus runs
--- this from a scratch repo that copies only mofull_host/git/proc/shell, so
--- common.fixture is absent and the lane names the binary only there), then the
--- runner. 2872-ntxp: without the direct read the lane refused no-plan-binary.
-local function named_plan_binary()
+-- 2884-shbl: ONE lookup, common.fixture's shim_plan_binary (a named binary,
+-- then the runner running this script, arg[-1], then the builds and the
+-- probe). A tree with no lib/lua (a lane or preflight scratch copy) cannot
+-- load it, so its first two rungs are the floor here.
+local function plan_binary()
     local ok, fx = pcall(require, "common.fixture")
-    if ok then
-        local b = fx.named_plan_binary()
-        if b then return b end
+    if ok then return fx.shim_plan_binary{ runner_first = false } end
+    local p = declared("TILLANDSIAS_PLAN_BIN") or declared("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: floor when lib/lua/common/fixture.lua is absent
+    if p then return p end
+    p = (arg or {})[-1]
+    if type(p) == "string" and (p:sub(1, 1) == "/" or p:match("^%a:[/\\]")) then
+        local t = proc.run{ argv = { "test", "-x", p }, timeout_ms = 5000 }
+        if t.status == "exited" and t.code == 0 then return p end
     end
-    return declared("TILLANDSIAS_PLAN_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua/common/fixture.lua is absent
+    return nil
 end
-local PLAN = named_plan_binary() or declared("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
--- the frozen Lua's own fallback order: the checkout's builds
-for _, p in ipairs({ "target/release/tillandsias-plan", "target/debug/tillandsias-plan" }) do
-    if PLAN == "" and fs.exists(p) then PLAN = p end
-end
--- last, the shared probe (the runner, then the checkout beside this script):
--- a fixture's scratch repo has no target/, and a stripped regime names nothing
-if PLAN == "" then
-    local co = ((arg or {})[0] or ""):match("^(.*)/scripts/lua/[^/]+%.lua$")
-    if co and (co:sub(1, 1) == "/" or co:match("^%a:[/\\]")) then
-        for _, p in ipairs({ co .. "/target/release/tillandsias-plan", co .. "/target/debug/tillandsias-plan" }) do
-            -- fs.exists refuses a path outside the scratch repo's root: ask test(1)
-            if PLAN == "" then
-                local t = proc.run{ argv = { "test", "-x", p }, timeout_ms = 5000 }
-                if t.status == "exited" and t.code == 0 then PLAN = p end
-            end
-        end
-    end
-end
-if PLAN == "" then
-    local ok, fx = pcall(require, "common.fixture")
-    if ok then PLAN = fx.plan_binary() or "" end
-end
+local PLAN = plan_binary() or ""
+
 if PLAN == "" then
     log.raw("[check-mo-full-attestations] no plan binary named (TILLANDSIAS_SCRIPT_RUNNER_BIN or TILLANDSIAS_PLAN_BIN): the check is the plan binary's check-mo-full-attestations subcommand (2872-ntxp)")
     verdict.emit("could-not-run:mo-full-attestations:no-plan-binary", 3)
