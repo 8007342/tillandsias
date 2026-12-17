@@ -10,7 +10,9 @@
 -- 2026-09-13: no GPU/NPU reported on a host with both). The resolver must refuse a candidate
 -- whose --capabilities omits accel_side, by name. Fakes differ by what they PRINT, never by
 -- mtime. Hermetic once the host's own candidates are shadowed: a failing `tillandsias` is
--- prefixed on PATH and the probe runs from scratch (no ./target/release candidate).
+-- prefixed on PATH and the scratch dir is a repository of its own, since the runner starts the
+-- probe's children at the root of the checkout it is run in. As a plain directory, the
+-- ./target/release candidate was this checkout's real build wherever one existed (2898-habu).
 -- TILLANDSIAS_* and LOCALAPPDATA never reach the child unless an arm sets them.
 --
 --   1a a stale candidate is refused (rc=2)          1b ... by name      1c ... naming accel_side
@@ -35,6 +37,7 @@ local PROBE = ROOT .. "/scripts/lua/host-capability-probe.lua"
 if not fs.exists("scripts/lua/host-capability-probe.lua") then T:refuse("subject-missing", PROBE) end
 
 local D = T:scratch()
+T:must{ "git", "init", "-q", D.abs }
 local function fake(name, body, rel)
     local p = (rel or D.rel) .. "/" .. name
     fs.write(p, "#!/usr/bin/env bash\n" .. body)
@@ -152,6 +155,14 @@ local o8, rc8 = probe{}
 T:arm("7c with LOCALAPPDATA unset the install candidate does not exist (rc 1 or 2)", rc8 == 1 or rc8 == 2,
     "rc=" .. tostring(rc8) .. " " .. o8)
 
+
+-- 7d: the ./target candidates are the scratch repository's, or every arm above could be
+-- answered by a binary this checkout happens to have built.
+fs.mkdir(D.rel .. "/target/release")
+local built = fake("target/release/tillandsias", STALE)
+local o9, rc9 = probe{}
+T:arm("7d ./target/release is the scratch repository's own", rc9 == 2 and refused(o9, "./target/release/tillandsias"), "rc=" .. tostring(rc9) .. " " .. o9)
+T:must{ "rm", "-f", built }
 
 -- 8: the row itself. The document keeps the probe's own bytes, indented.
 local function doc_bin(name, host, extra)
