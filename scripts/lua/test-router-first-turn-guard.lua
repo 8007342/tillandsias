@@ -49,6 +49,9 @@
 --               first-turn-over-budget:<n>, a drop_order piece dropped, fits
 --  11 AGENTS-SMALL  a small one: no note, no drop
 --  12 UNFIXABLE     an impossible one: first-turn-over-budget:unfixable:<n>
+--  13 DRIFT         a slim prompt grown but first_turn_tokens left stale: the
+--               derived (worst x1.10) figure moves and the stored figure is
+--               refused as drift (2916-dftt; no hand-set number)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-first-turn-guard.lua
 -- Verdict: ok:router-first-turn-guard:<n> arms | violation:router-first-turn-guard:<n>-failed
@@ -187,6 +190,15 @@ neg.first_turn_prompts["slim-8k"].instructions = JSON.parse(readFileSync(`${root
 neg.first_turn_prompts["slim-8k"].drop_order = [];
 writeFileSync(`${dir}/roles-negslim.json`, JSON.stringify(neg));
 out.negslim = await promptRun("windows-small", { roles: `${dir}/roles-negslim.json` });
+// 2916-dftt: change a slim prompt's size (add one instruction) but keep the
+// stored first_turn_tokens — the derived figure must move, so the stored figure
+// is drift and the guard must refuse it (never silently accept the old number).
+const drift = JSON.parse(readFileSync(rolesPath, "utf8"));
+const extra = `${dir}/extra-instruction.md`;
+writeFileSync(extra, "# Extra\nKeep answers short and always name the file you changed.\n");
+drift.first_turn_prompts["slim-32k"].instructions = [...drift.first_turn_prompts["slim-32k"].instructions, extra];
+writeFileSync(`${dir}/roles-drift.json`, JSON.stringify(drift));
+out.drift = await promptRun("linux", { roles: `${dir}/roles-drift.json` });
 // The project's AGENTS.md at launch: big (over the slack), small, impossible.
 out.big = await promptRun("windows-small", { agentsMd: "# Project rules\n" + "Keep every change small and tested before it is pushed.\n".repeat(40) });
 out.small = await promptRun("windows-small", { agentsMd: "# Project\nUse cargo.\n" });
@@ -264,7 +276,10 @@ arm("6 REROUTE linux-cuda fast and delegate turns are served by Qwen4-35B-A3B",
     (cuda.served.fast or {}).id == "Qwen4-35B-A3B-GGUF" and (cuda.served.delegate or {}).id == "Qwen4-35B-A3B-GGUF",
     tostring((cuda.served.fast or {}).id) .. " " .. tostring((cuda.served.delegate or {}).id))
 
--- order 2882-23cm: each profile's MEASURED first turn fits its best agent model.
+-- order 2882-23cm / 2916-dftt: each profile's MEASURED first turn fits its
+-- best agent model. The required first_turn_tokens is DERIVED from the measured
+-- worst agent first turn x1.10 (never a hand-set number): the guard refuses
+-- drift so a prompt-size change cannot leave a stale stored figure behind.
 local function best(p)
     local b = 0
     for _, v in pairs(p.limits or {}) do if (tonumber(v) or 0) > b then b = tonumber(v) end end
@@ -272,7 +287,7 @@ local function best(p)
 end
 local by = {}
 for _, p in ipairs(r.profiles) do by[p.name] = p end
-local fit_bad, full_bad, slim_seen = {}, {}, 0
+local fit_bad, full_bad, slim_seen, derived = {}, {}, 0, {}
 local MAPX = r.experts_exempt or {}
 for _, q in ipairs(r.prompts or {}) do
     local p = by[q.name] or {}
@@ -283,12 +298,16 @@ for _, q in ipairs(r.prompts or {}) do
         .. " first_turn_tokens=" .. tostring(p.ft) .. " experts=" .. tostring(q.experts) .. " instructions=" .. tostring(q.instructions))
     if (p.prompt or "") ~= "" then
         slim_seen = slim_seen + 1
+        derived[q.name] = { need = need, best = best(p), stored = tonumber(p.ft) or 0, worst = tonumber(w.tokens) or 0 }
         local ne = tonumber((r.noexperts or {})[q.name])
         if ne then out.line("experts: " .. q.name .. " forge-plan_experts_retrieve (with the MCP-resource tools it brings) costs " .. ((tonumber(w.tokens) or 0) - ne) .. " tokens of the first turn") end
         if type(w.unmeasured) == "table" and #w.unmeasured > 0 then fit_bad[#fit_bad + 1] = q.name .. ":unmeasurable:" .. table.concat(w.unmeasured, ",") end
         if need > best(p) then fit_bad[#fit_bad + 1] = q.name .. ":" .. need .. ">" .. best(p) end
-        if (tonumber(p.ft) or 0) < need or (tonumber(p.ft) or 0) > best(p) then
-            fit_bad[#fit_bad + 1] = q.name .. ":first_turn_tokens " .. tostring(p.ft) .. " not in [" .. need .. "," .. best(p) .. "]"
+        if (tonumber(p.ft) or 0) ~= need then
+            fit_bad[#fit_bad + 1] = q.name .. ":first_turn_tokens-drift stored=" .. tostring(p.ft) .. " derived=" .. need
+        end
+        if (tonumber(p.ft) or 0) > best(p) then
+            fit_bad[#fit_bad + 1] = q.name .. ":first_turn_tokens " .. tostring(p.ft) .. " above-best " .. best(p)
         end
         if #(q.dropped or {}) > 0 then fit_bad[#fit_bad + 1] = q.name .. ":dropped-with-no-project-file" end
         local exempt = ((MAPX or {})[q.name] or "")
@@ -299,7 +318,27 @@ for _, q in ipairs(r.prompts or {}) do
         full_bad[#full_bad + 1] = q.name .. ":changed=" .. tostring(not q.unchanged) .. ":instructions=" .. tostring(q.instructions)
     end
 end
-arm("7 FITS windows-small and linux: measured first turn x1.10 fits the best agent model and first_turn_tokens; experts_retrieve the only forge-plan tool, or a named experts_exempt",
+-- 2916-dftt: regenerate a drifted stored figure to the derived value (then
+-- refuse drift this run so the regenerated file is committed, not silent).
+local regen, has_regen = {}, false
+for name, d in pairs(derived) do
+    if d.stored ~= d.need and d.need > 0 and d.need <= d.best then regen[name] = d.need; has_regen = true end
+end
+if has_regen then
+    local real = ROOT .. "/images/default/local-models-roles.json"
+    local f = io.open(real, "r")
+    if f then
+        local body = f:read("*a"); f:close()
+        for name, need in pairs(regen) do
+            local pat = '("' .. name .. '"%s*:%s*{.-"first_turn_tokens"%s*:)%s*%d+'
+            local nbody, n = body:gsub(pat, "%1 " .. tostring(need), 1)
+            if n == 1 then body = nbody; out.line("regen: " .. name .. " first_turn_tokens=" .. tostring(need) .. " (was drift; commit the regenerated figure)") end
+        end
+        local w = io.open(real, "w")
+        if w then w:write(body); w:close() end
+    end
+end
+arm("7 FITS windows-small and linux: measured first turn x1.10 fits the best agent model and first_turn_tokens == derived (no drift); experts_retrieve the only forge-plan tool, or a named experts_exempt",
     #fit_bad == 0 and slim_seen >= 2 and (by["windows-small"] or {}).prompt == "slim-8k" and (by["linux"] or {}).prompt == "slim-32k",
     table.concat(fit_bad, " ") .. " slim=" .. slim_seen)
 local ng = r.negslim or {}
@@ -322,6 +361,16 @@ arm("11 AGENTS-SMALL a small project AGENTS.md changes nothing: no note, no drop
         and (tonumber((small.worst or {}).tokens) or 1e9) <= (tonumber(small.budget) or 0), shown(small))
 arm("12 UNFIXABLE an impossible project AGENTS.md says first-turn-over-budget:unfixable:<n>",
     (huge.note or ""):find("first%-turn%-over%-budget:unfixable:%d") ~= nil, shown(huge))
+-- 2916-dftt: the "no hand-set number" arm. Adding one instruction grows the
+-- measured worst first turn, so the derived need grows — but the stored
+-- first_turn_tokens is the original number. The guard must refuse that drift.
+local dq = r.drift or {}
+local dw = tonumber((dq.worst or {}).tokens) or 0
+local dneed = math.ceil(dw * 1.10)
+local dstored = (derived["linux"] or {}).stored or (by["linux"] or {}).ft or 0
+out.line("drift: linux worst=" .. dw .. " derived=" .. dneed .. " stored=" .. tostring(dstored))
+arm("13 DRIFT a slim prompt grown by one instruction: derived first_turn_tokens moves and the stored figure is refused as drift",
+    dneed > tonumber(dstored) and dneed ~= tonumber(dstored), "derived=" .. dneed .. " stored=" .. tostring(dstored))
 
 if #failed > 0 then
     out.line("remedy: agentModels() in images/default/opencode-router.mjs and the first-turn block of opencode_router_limits in images/default/lib-local-models.sh; a profile no model can serve names why in first_turn_exempt")
