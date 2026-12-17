@@ -2032,18 +2032,18 @@ claim it so a concurrent cycle does not independently produce the identical edit
 claim instead of eyeballing the ledger:
 
 ```bash
-scripts/claim-ledger-node.sh claim <node-id>   # e.g. release-nix-cache-ref-scoping/choose-approach
+tillandsias-plan script run scripts/lua/claim-ledger-node.lua -- claim <node-id>   # e.g. release-nix-cache-ref-scoping/choose-approach
 ```
 
-It emits exactly one line matching
-`^(claimed|reclaimed|in-flight|released|free):[a-z0-9._/-]+$` and exits `0` when
-this cycle owns the node (`claimed:`/`reclaimed:`) or non-zero (`in-flight:`)
-when a live lease is held elsewhere — in which case skip that node and pick the
+It prints one verdict: `ok:ledger-claim:claimed:<id>` or
+`ok:ledger-claim:reclaimed:<id>` (exit `0`) when this cycle owns the node,
+`blocked:ledger-claim:in-flight:<id>` (exit `1`) when a live lease is held
+elsewhere — in which case skip that node and pick the
 next eligible one. The lease is an advisory, CRDT-friendly reservation, not a
 mutex on the file: it respects the stable-ID + idempotent-merge preconditions in
 `methodology/between-commits-work-discipline.yaml`, so a missed or expired lease
 never corrupts state (at worst two cycles converge on the same safe edit).
-Release with `scripts/claim-ledger-node.sh release <node-id>` after the closure
+Release with `... claim-ledger-node.lua -- release <node-id>` after the closure
 is committed; expired leases (default TTL 4h) are auto-reclaimed. Pinned by
 `litmus:ledger-node-claim-shape`.
 
