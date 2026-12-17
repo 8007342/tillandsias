@@ -9,7 +9,7 @@ size: instant
 preconditions:
   - workspace contains scripts/lua/test-forge-git-identity-source.lua
   - workspace contains images/default/lib-common.sh
-  - workspace contains scripts/fleet-activity.sh
+  - workspace contains scripts/lua/fleet-activity.lua
 
 critical_path:
   - step: "order 1453-7rzd: App identity as config, scratch -c wins, Tillandsias-Host trailer attributed, no host identity leaks (13 arms, negative controls)"

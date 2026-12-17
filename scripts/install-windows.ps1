@@ -52,7 +52,7 @@ $ExeName    = 'tillandsias-tray.exe'
 # ORDER 1171-ccf2. The headless probe binary ships beside the tray and installs
 # beside it. It is NOT added to PATH: that is a permanent change to state the
 # platform does not own, made on every install, and the capability probe reaches
-# it through the install directory instead (host-capability-probe.sh's
+# it through the install directory instead (host-capability-probe.lua's
 # _windows_install_candidate). Best-effort on install -- a release that predates
 # 1171-ccf2 carries no such file and must still install its tray.
 $HeadlessName  = 'tillandsias.exe'

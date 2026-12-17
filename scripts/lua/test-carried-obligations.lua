@@ -1,5 +1,5 @@
 -- @trace order:1577-g96z, order:1570-k5yt, order:1577-57u3, spec:ci-release
--- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+-- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN PATH
 --
 -- test-carried-obligations.lua — scripts/lua/check-carried-obligations.lua on
 -- CONSTRUCTED diffs in a scratch git repo (methodology carried_obligations,
@@ -73,7 +73,7 @@ end
 
 local PLAN
 for i = 1, #arg do if arg[i] == "--plan" then PLAN = arg[i + 1] end end
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("carried-obligations-fixture", "no plan binary named (--plan, TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")
@@ -675,10 +675,49 @@ check("SECOND-TAKEN: a change whose SECOND removed item another open ref deletes
     rc == 1 and has_line(o, "refused:carried:paid-but-taken-by:work/9995-scnd:scripts/test-z.sh")
         and hint2 ~= nil and text.starts_with(hint2, "Carried-Waiver: shell-to-lua conflict:scripts/test-z.sh"),
     "rc=" .. rc .. " out=[" .. o .. "] hint=[" .. tostring(hint2) .. "]")
+-- 18d. ONE QUERY (2911-fmid: 72 s on yoga over 807 work refs, a git process or two
+-- for each). A git in front of the real one logs every call; told to, it refuses
+-- --no-merged, as a git that cannot answer does. The state is 18c's: refused.
+local TOOK = "refused:carried:paid-but-taken-by:work/9995-scnd:scripts/test-z.sh"
+local real_git = require("common.fixture").which("git")
+fs.mkdir(REL .. "/.cache/shim")
+fs.write(REL .. "/.cache/shim/git", '#!/bin/sh\nd=$(dirname "$0")\necho "$*" >> "$d/log"\n'
+    .. 'if [ -f "$d/refuse" ]; then case "$*" in *--no-merged*) exit 129;; esac; fi\nexec "' .. tostring(real_git) .. '" "$@"\n')
+proc.run({ argv = { "chmod", "+x", R .. "/.cache/shim/git" }, timeout_ms = 10000 })
+local function judge_shimmed()
+    fs.write(REL .. "/.cache/shim/log", "")
+    local r = run({ PLAN, "script", "run", GUARD }, { cwd = R, env = { TILLANDSIAS_REPO_ROOT = R, TILLANDSIAS_CARRIED_BASE = "base",
+        PATH = R .. "/.cache/shim:" .. (env.get("PATH") or "/usr/bin:/bin") } })
+    return r.stdout or "", fs.read(REL .. "/.cache/shim/log")
+end
+local so, slog = judge_shimmed()
+check("ONE QUERY: the refs are asked about in one call, with no merge-base test per ref, and the verdict stands",
+    has_line(so, TOOK) and text.contains(slog, "--no-merged=base") and not text.contains(slog, "--is-ancestor"),
+    "out=[" .. so .. "] git calls=[" .. slog .. "]")
+fs.write(REL .. "/.cache/shim/refuse", "")
+so, slog = judge_shimmed()
+check("ONE QUERY (fallback): when git refuses the query each ref is asked, and the taken item is still refused",
+    has_line(so, TOOK) and text.contains(slog, "--is-ancestor"), "out=[" .. so .. "] git calls=[" .. slog .. "]")
+-- The ref has landed in BASE and our change is behind it: BASE holds the
+-- deletion, so no OPEN ref takes the item.
+local base_was = text.trim(G({ "rev-parse", "base" }).stdout or "")
+G({ "checkout", "-q", "base" }); G({ "merge", "-q", "--no-edit", "origin/work/9995-scnd" }); G({ "checkout", "-q", "work/1010-two" })
+rc, o, e = judge_with(GUARD)
+check("ONE QUERY: a ref BASE already contains takes nothing, though our change is behind it",
+    not text.contains(o .. e, "taken-by:work/9995-scnd"), "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+G({ "branch", "-q", "-f", "base", base_was })
+
 GL({ "push", "-q", "origin", "--delete", "work/9995-scnd" })
 rc, o, e = judge_with(GUARD)
 check("SECOND-TAKEN (control): with neither removed item taken, the same change is paid",
     rc == 0 and grep(o, [[^carried:shell-to-lua:paid:scripts/(check-x|test-z)\.sh$]]) ~= nil and not text.contains(o, "paid-but-taken-by"),
+    "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+-- AMENDED (2911-fmid): our pushed ref holds the commit we have since amended, so
+-- it has a deletion HEAD lacks. It is ours by name, and takes nothing from us.
+G({ "push", "-q", "origin", "work/1010-two" }); G({ "commit", "-q", "--amend", "-m", "the same port, amended after the push" })
+rc, o, e = judge_with(GUARD)
+check("AMENDED: our own pushed ref, rewritten since, does not take the item we pay",
+    rc == 0 and grep(o, [[^carried:shell-to-lua:paid:]]) ~= nil and not text.contains(o .. e, "taken-by:work/1010-two"),
     "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
 G({ "checkout", "-q", "base" }); G({ "reset", "-q", "--hard", base_before })
 G({ "checkout", "-q", "base" })

@@ -50,6 +50,12 @@
 --                 route answers that embedding 404 and sends nothing, and a
 --                 pipeline.rs text without the routed() calls fails arm 8's
 --                 static half
+--  12 NO-LOAD     (2778-dy4p, FORGE-ROUTER-8) the in-forge router keeps no load
+--                 path: POST /v1/load, /v1/pull, /api/v1/load, /api/v1/pull,
+--                 /api/v1/unload and /api/pull are each refused 403
+--                 host_owns_load (refused:local-router:host-owns-load:<path>)
+--                 and nothing reaches Lemonade; negative control: a router copy
+--                 without the refusal answers them untyped (404)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-start-router.lua
 -- Verdict: ok:forge-start-router:<n> arms | violation:forge-start-router:<n>-failed
@@ -380,6 +386,50 @@ local neg_pipe = pipe:gsub("cfg%.routed%(%)", "cfg.clone_unrouted()")
 arm("11 NEG-SERVE a router without the embeddings route answers 404 and sends nothing; a pipeline without routed() fails arm 8's static half",
     code_of("negembed") == 404 and sent("negembed") == 0 and not serve_static(neg_pipe) and serve_static(pipe),
     got3("negembed"))
+
+-- 12: no load path in the forge (2778-dy4p).
+local LOAD_PATHS = { "/v1/load", "/v1/pull", "/api/v1/load", "/api/v1/pull", "/api/v1/unload", "/api/pull" }
+local noload_src = read(IMG .. "/opencode-router.mjs")
+local negload = noload_src:gsub("if %(HOST_OWNED%.test%(", "if (false && HOST_OWNED.test(", 1)
+fs.write(REL .. "/router-noload-neg.mjs", negload)
+fs.write(REL .. "/pull.req", json.encode({ model = WANTED, model_name = WANTED, name = WANTED }))
+local drv4 = {
+    'export PATH="/usr/bin:/bin:$PATH"',
+    'd="$1"; router="$2"; curl="$3"; base="$4"; shift 4',
+    'four() { n="$1"; rs="$2"; lp=$((base + $3)); rp=$((base + $3 + 1)); : >"$d/$n.log"; : >"$d/$n.spans"; : >"$d/$n.codes"',
+    '  node "$d/lemonade.mjs" "$lp" "$d/$n.log" 0 2>/dev/null & l=$!',
+    '  env OPENCODE_ROUTER_PORT="$rp" TILLANDSIAS_LEMONADE_URL="http://127.0.0.1:$lp/api/v1" OPENCODE_ROUTER_HOST_PROFILE=windows \\',
+    '    OPENCODE_ROUTER_DECISION_FILE="$d/$n.spans" OPENCODE_ROUTER_HARNESS=claude OPENCODE_ROUTER_ROLES_FILE="$d/roles.json" \\',
+    '    OPENCODE_ROUTER_CLOUD_FILE="$d/none.txt" node "$rs" 2>>"$d/router.err" & r=$!',
+    '  for i in $(seq 1 60); do "$curl" -fsS -m 1 "http://localhost:$rp/health" >/dev/null 2>&1 && break; sleep 0.1; done',
+    '  for p in $PATHS; do "$curl" -sS -m 10 -o "$d/$n.one" -w "%{http_code}" -H "content-type: application/json" --data-binary "@$d/pull.req" "http://localhost:$rp$p" >> "$d/$n.codes"; printf " %s " "$p" >> "$d/$n.codes"; cat "$d/$n.one" >> "$d/$n.codes"; printf "\\n" >> "$d/$n.codes"; done',
+    '  sleep 0.2; kill "$r" "$l" 2>/dev/null; wait "$r" "$l" 2>/dev/null; }',
+    'PATHS="$*"',
+    'four noload "$router" 0',
+    'four negload "$d/router-noload-neg.mjs" 3',
+    'exit 0',
+}
+local args4 = { ABS, ROOT .. "/" .. IMG .. "/opencode-router.mjs", curl, tostring(port() + 70) }
+for _, p in ipairs(LOAD_PATHS) do args4[#args4 + 1] = p end
+sh.run("forge-start-router-no-load", table.concat(drv4, "\n") .. "\n", { args = args4, timeout_ms = 120000, strict = false })
+local function refused_all(n)
+    local lines, bad = 0, {}
+    for line in rd(n .. ".codes"):gmatch("[^\n]+") do
+        lines = lines + 1
+        local code, path = line:match("^(%d+) (%S+)")
+        if code ~= "403" or not has(line, '"type":"host_owns_load"')
+            or not has(line, "refused:local-router:host-owns-load:" .. tostring(path)) then bad[#bad + 1] = line:sub(1, 120) end
+    end
+    return lines == #LOAD_PATHS and #bad == 0, table.concat(bad, " ; ")
+end
+local ok_noload, why_noload = refused_all("noload")
+local neg_typed = has(rd("negload.codes"), "host_owns_load")
+local _, neg404 = rd("negload.codes"):gsub("\n404 ", "")
+neg404 = neg404 + (rd("negload.codes"):sub(1, 4) == "404 " and 1 or 0)
+arm("12 NO-LOAD the in-forge router refuses load/pull/unload typed (host_owns_load) and sends nothing to Lemonade; a copy without the refusal answers 404 untyped",
+    ok_noload and rd("noload.log") == "" and negload ~= noload_src and not neg_typed and neg404 == #LOAD_PATHS,
+    "noload: " .. why_noload .. " sent=" .. rd("noload.log"):sub(1, 120) .. " | neg typed=" .. tostring(neg_typed) .. " neg404=" .. neg404
+        .. " codes=" .. rd("noload.codes"):sub(1, 200))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

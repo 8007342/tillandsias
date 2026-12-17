@@ -1,0 +1,27 @@
+packets:
+  - packet_id: port-e2e-preflight-to-lua
+    order: 2903-3qtg
+    title: "Port scripts/e2e-preflight.sh to Lua"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/e2e-preflight.sh
+      - scripts/lua/e2e-preflight.lua
+      - scripts/lua/test-e2e-preflight-live-runtime.lua
+      - scripts/lua/forge-validate.lua
+      - openspec/litmus-tests/litmus-e2e-eligibility-probe-shape.yaml
+    verifiable_closure: "litmus:e2e-eligibility-probe-shape"
+    context: >-
+      Lua migration debt. The probe decides whether a destructive end-to-end smoke
+      may wipe this host's runtime. Its Darwin branch is only tested on a Mac and its
+      Windows branch is not tested at all; stubbed uname, lsof and podman let one
+      fixture drive all three branches on any host.
+    exit_criteria:
+      - "Every verdict the shell gives on this host and under the stubs is the same from Lua; any intended difference is named in the PR."
+      - "The fixture drives the Linux, Darwin and Windows branches, including the held and released VM image and one podman info per invocation."
+      - "A probe that cannot get an answer never prints eligible."
+      - "scripts/e2e-preflight.sh is gone and no live caller names it."

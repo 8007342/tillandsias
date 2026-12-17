@@ -118,6 +118,15 @@ The goal is a suite of models resident at the same time:
 
 1. Should the opt-in be per host (tray config) or always on when a host lemond
    answers? The design assumes an explicit opt-in.
+   OPERATOR CORRECTION 2026-12-14 (order 2862-m7m2; supersedes the same day's
+   "default-on" answer, which rested on a false premise): on a native Linux
+   host Lemonade runs ONLY inside the inference container
+   (`tillandsias-inference`, `http://inference:13305/api/v1` on the enclave);
+   it runs on the host only on Windows and macOS, and every host serves
+   inference through Lemonade. So Linux host mode stays opt-in
+   (`TILLANDSIAS_LEMONADE_HOST=1`) and is not made default-on; a Linux forge
+   gets the enclave URL, and Local Experts embeds there with the role map's
+   EMBED whenever that Lemonade answers.
 2. Where should the roles run on macuahuitl (GPU, NPU or CPU)? The design
    measures first and asks after.
 

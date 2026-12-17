@@ -1,4 +1,4 @@
--- @trace spec:methodology-accountability, order:631-wpkd, order:1238-u84w, order:1255-rvr7, order:1256-f7td, order:1247-amcu, order:2385-psbb
+-- @trace spec:methodology-accountability, order:631-wpkd, order:1238-u84w, order:1255-rvr7, order:1256-f7td, order:1247-amcu, order:2385-psbb, order:2913-w2di
 -- @env PATH HOME
 --
 -- test-skills-single-source.lua — fixture for scripts/lua/check-skills-single-source.lua (order
@@ -26,6 +26,8 @@
 --   10 a dangling link is refused (hole C)
 --   11 a genuine second source is still refused after the widening
 --   12 per-skill links are resolved too (found by mutation)
+--   14 a link whose target blob git cannot read is refused, beside links it can (2913-w2di)
+--   15 the whole check costs three git processes, however many links there are (2913-w2di)
 --   13 build.sh's skills refusal does not offer HARNESS-SCOPED for a link-shape mismatch (1256-f7td)
 --
 -- GRAMMAR ok:skills-single-source-fixture:<n> arms | violation:skills-single-source-fixture:<n>-failed
@@ -191,6 +193,26 @@ index_link(".harnessB/skills/alpha", "/somewhere/else/alpha")
 o, rc = run()
 T:arm("12 per-skill links are resolved too, not only the directory link",
     rc ~= 0 and starts(o, "violation:absolute-link-target:.harnessB/skills/alpha"), "rc=" .. tostring(rc) .. " " .. o)
+
+-- 14: the index names a blob the object store does not hold. The readable links around it
+-- must keep their own targets: the batch answers them all in one stream.
+uncache(".harnessB/skills/alpha")
+gm("update-index", "--add", "--cacheinfo", "120000," .. string.rep("ab", 20) .. ",.harnessB/skills/alpha")
+o, rc = run()
+T:arm("14 a link whose target blob cannot be read is refused by name",
+    rc ~= 0 and starts(o, "violation:unresolvable-link:.harnessB/skills/alpha"), "rc=" .. tostring(rc) .. " " .. o)
+uncache(".harnessB/skills/alpha"); link(".harnessB", "alpha")
+
+-- 15: one git process per question was 389 of them on the real tree.
+local GIT = fixture.which("git")
+T:must{ "mkdir", "-p", W.abs .. "/.git/shim" }
+fs.write(W.rel .. "/.git/shim/git", '#!/bin/sh\necho "$1" >> "$(dirname "$0")/log"\nexec "' .. tostring(GIT) .. '" "$@"\n')
+T:must{ "chmod", "+x", W.abs .. "/.git/shim/git" }
+local counted = T:run{ PLAN, "script", "run", CHECK, cwd = W.abs, timeout_ms = 60000, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" },
+    env = { SKILLS_CHECK_ROOT = W.abs, SKILLS_CHECK_RUNTIMES = ".harnessA .harnessB", PATH = W.abs .. "/.git/shim:" .. (env.get("PATH") or "/usr/bin:/bin") } }
+local calls = fs.exists(W.rel .. "/.git/shim/log") and fs.read(W.rel .. "/.git/shim/log") or ""
+T:arm("15 four links cost three git processes: the probe, one listing, one batch",
+    text.trim(counted.stdout or "") == OK22 and calls == "rev-parse\nls-files\ncat-file\n", text.trim(counted.stdout or "") .. " calls=[" .. calls:gsub("\n", " ") .. "]")
 
 -- 13: comments STRIPPED (the explanation beside the fix quotes the phrase it forbids). PRE-FIX
 -- the refusal read "declare it in skills/HARNESS-SCOPED.txt or link it (631-wpkd)".

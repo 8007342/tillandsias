@@ -1,0 +1,24 @@
+packets:
+  - packet_id: port-litmus-covering-specs-to-lua
+    order: 2908-tjnj
+    title: "Port scripts/litmus-covering-specs.sh to Lua"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/litmus-covering-specs.sh
+      - scripts/lua/litmus-covering-specs.lua
+      - scripts/lua/test-litmus-covering-relay-scope.lua
+    verifiable_closure: "litmus:covering-relay-scope-shape"
+    context: >-
+      652 lines that map a changed file to the litmus specs covering it. The bound-litmus
+      gate, the land script's notice and relay-preflight all ask it. Its awk broke on
+      macOS once (923-mp4w) and its tab splitting misread an empty field once (2326-b52d).
+      Its own fixture lives inside it as a mode.
+    exit_criteria:
+      - "The path, --run, --changed and --relay-scope answers are byte-identical to the shell script's over this tree's own paths."
+      - "The fixture mode's cases are arms of the Lua fixture, and the gate runs that."
+      - "A corpus or registry that cannot be read still gives no ok: verdict, and every caller runs the Lua script."

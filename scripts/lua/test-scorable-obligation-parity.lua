@@ -1,23 +1,26 @@
--- @trace order:2788-ttv7
+-- @trace order:2788-ttv7, order:2790-nnae
 -- @env PATH HOME TMPDIR
 --
--- test-scorable-obligation-parity.lua — scripts/check-scorable-obligation-added.sh
--- and its Lua port (stage 1) run SIDE BY SIDE over the same scratch repositories:
--- stdout, exit code and stderr must be byte-identical in every scenario. The
--- scenarios walk every branch of the .sh: skip, ok, each scorable form, a prose
--- closure, block scalars, quoting, unscoreable, the tombstone note, the fold
--- correction (another fragment supplies the obligation), committed/staged/
--- untracked arrivals, plan_index, awk's carried-over state on a deep-indented
--- packet_id, and the parse-failure witness.
+-- test-scorable-obligation-parity.lua — pins scripts/lua/check-scorable-obligation-added.lua
+-- to the verdicts the retired .sh gave. Stage 1 (2788-ttv7) ran the .sh and the Lua SIDE BY
+-- SIDE over these 17 scenarios and required stdout, stderr and exit code to be byte-identical;
+-- doris repeated it on msys. Stage 2 (2790-nnae) retired the .sh, so each scenario now asserts
+-- the exact verdict line and exit code both agreed on, plus the number of diagnostic lines.
+-- The scenarios walk every branch: skip, ok, each scorable form, a prose closure, block
+-- scalars, quoting, unscoreable, the tombstone note, the fold correction, committed/staged/
+-- untracked arrivals, channels, ordering, and awk's carried-over parser state. The
+-- parse-failure witness is pinned by test-scorable-obligation-splitter.lua's arm 4.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-scorable-obligation-parity.lua
--- Verdict: ok:scorable-obligation-parity:<n> arms | violation:...
+-- Verdict: ok:scorable-obligation-parity:<n> arms | violation:... | refused:...:no-plan-binary
 
 local fixture = require "common.fixture"
 local T = fixture.new("scorable-obligation-parity")
 local ROOT = fixture.repo_root()
 local PLAN = fixture.plan_binary()
-local SH = fixture.posix_shell()
+-- doris (msys, 2026-12-11): with no plan binary resolved, every arm failed on "spawn failed:
+-- program path has no file name", which reads as 17 verdict mismatches when nothing ran.
+if PLAN == nil or PLAN == "" then T:refuse("no-plan-binary", "build tillandsias-plan or set TILLANDSIAS_PLAN_BIN") end
 local PATH0 = env.get("PATH") or "/usr/bin:/bin"
 
 local R = T:scratch("repo")
@@ -30,8 +33,6 @@ local GENV = { PATH = PATH0, HOME = R.abs, TMPDIR = env.get("TMPDIR"), GIT_CONFI
 local function git(...) return run({ "git", ... }, { env = GENV }) end
 
 fs.mkdir(R.rel .. "/scripts/lua"); fs.mkdir(R.rel .. "/lib/lua/common"); fs.mkdir(R.rel .. "/plan/index.d")
-fs.write(R.rel .. "/scripts/check-scorable-obligation-added.sh", fs.read("scripts/check-scorable-obligation-added.sh"))
-run({ "chmod", "+x", R.abs .. "/scripts/check-scorable-obligation-added.sh" })
 fs.write(R.rel .. "/scripts/lua/check-scorable-obligation-added.lua", fs.read("scripts/lua/check-scorable-obligation-added.lua"))
 fs.write(R.rel .. "/lib/lua/common/proc.lua", fs.read("lib/lua/common/proc.lua"))
 fs.write(R.rel .. "/.gitignore", "")
@@ -61,75 +62,70 @@ local function frag(name, body, how)
 end
 local RENV = { PATH = PATH0, HOME = R.abs, TMPDIR = env.get("TMPDIR"), GIT_CONFIG_NOSYSTEM = "1",
     TILLANDSIAS_GATE_DIFF_BASE = BASE }
-local function both()
-    local s = run({ R.abs .. "/scripts/check-scorable-obligation-added.sh" }, { env = RENV })
+local function same(name, want, want_rc, want_err_lines)
     local l = run({ PLAN, "script", "run", "scripts/lua/check-scorable-obligation-added.lua" }, { env = RENV })
-    return s, l
-end
-local function same(name, want_prefix)
-    local s, l = both()
-    local so, lo = text.trim(s.stdout or ""), text.trim(l.stdout or "")
-    local ok = so == lo and s.code == l.code and (s.stderr or "") == (l.stderr or "")
-        and (want_prefix == nil or so:sub(1, #want_prefix) == want_prefix)
-    T:arm(name, ok, ("sh rc=%s [%s] | lua rc=%s [%s]\n--- sh stderr:\n%s\n--- lua stderr:\n%s"):format(
-        tostring(s.code), so, tostring(l.code), lo, (s.stderr or ""):sub(1, 700), (l.stderr or ""):sub(1, 700)))
+    local lo = text.trim(l.stdout or "")
+    local nerr = #text.lines(l.stderr or "")
+    T:arm(name, lo == want and l.code == want_rc and nerr == want_err_lines,
+        ("want rc=%d [%s] %d diagnostic line(s); got rc=%s [%s] %d\n%s"):format(
+            want_rc, want, want_err_lines, tostring(l.code), lo, nerr, (l.stderr or ""):sub(1, 700)))
     reset()
 end
 
 -- 1 nothing added
-same("1 SKIP no fragment added: skip:no-new-packets", "skip:no-new-packets")
+same("1 SKIP no fragment added", "skip:no-new-packets", 0, 0)
 
 -- 2-6 the scorable forms, committed
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-litmus\n    order: 2-a\n    verifiable_closure: \"litmus:some-pin\"\n", "committed")
-same("2 OK a quoted litmus closure", "ok:scorable-obligations:1 checked")
+same("2 OK a quoted litmus closure", "ok:scorable-obligations:1 checked", 0, 0)
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-script\n    verifiable_closure: scripts/check-x.sh prints ok\n  - packet_id: row-cargo\n    verifiable_closure: 'cargo test -p x --test y passes'\n  - packet_id: row-build\n    verifiable_closure: ./build.sh --check is green\n", "committed")
-same("3 OK script, single-quoted cargo test and ./build.sh closures", "ok:scorable-obligations:3 checked")
+same("3 OK script, single-quoted cargo test and ./build.sh closures", "ok:scorable-obligations:3 checked", 0, 0)
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-block\n    verifiable_closure: |\n\n      litmus:block-pin\n      and more prose\n    status: ready\n", "committed")
-same("4 OK a block-scalar closure whose first non-empty line is the pin", "ok:")
+same("4 OK a block-scalar closure whose first non-empty line is the pin", "ok:scorable-obligations:1 checked", 0, 0)
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-uns\n    unscoreable: \"research: a report\"\n", "committed")
-same("5 OK an explicit unscoreable", "ok:")
+same("5 OK an explicit unscoreable", "ok:scorable-obligations:1 checked", 0, 0)
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-folded\n    verifiable_closure: >-\n      bash scripts/run-me.sh says ok\n", "committed")
-same("6 OK a folded '>-' closure starting with bash scripts/*.sh", "ok:")
+same("6 OK a folded '>-' closure starting with bash scripts/*.sh", "ok:scorable-obligations:1 checked", 0, 0)
 
 -- 7-8 refusals
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-prose\n    verifiable_closure: the operator looks at it and agrees\n", "committed")
-same("7 MISSING a prose closure is not scorable", "violation:scorable-obligation-missing:1")
+same("7 MISSING a prose closure is not scorable", "violation:scorable-obligation-missing:1", 1, 5)
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-none\n    order: 3-x\n    status: ready\n", "committed")
-same("8 MISSING no closure at all", "violation:scorable-obligation-missing:1")
+same("8 MISSING no closure at all", "violation:scorable-obligation-missing:1", 1, 5)
 
 -- 9 tombstone note
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-tomb\n    verifiable_closure: litmus:pin\n    context: this row tombstones the old obligation\n", "committed")
-same("9 NOTE a scorable row that tombstones is noted outside the monotone regime", "ok:")
+same("9 NOTE a scorable row that tombstones is noted outside the monotone regime", "ok:scorable-obligations:1 checked", 0, 2)
 
 -- 10 fold correction: a new fragment repeats a packet another fragment pins
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: base-row-scorable\n    status: in_progress\n", "committed")
-same("10 CORRECTION the obligation comes from another fragment: accepted on the folded packet", "ok:")
+same("10 CORRECTION the obligation comes from another fragment: accepted on the folded packet", "ok:scorable-obligations:1 checked", 0, 2)
 
 -- 11-12 arrival channels
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-staged\n", "staged")
-same("11 STAGED an added-and-staged fragment is judged", "violation:scorable-obligation-missing:1")
+same("11 STAGED an added-and-staged fragment is judged", "violation:scorable-obligation-missing:1", 1, 5)
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-untracked\n    verifiable_closure: litmus:u\n", "untracked")
-same("12 UNTRACKED a wholly untracked fragment is judged", "ok:")
+same("12 UNTRACKED a wholly untracked fragment is judged", "ok:scorable-obligations:1 checked", 0, 0)
 
 -- 13 plan_index channel, and a non-packets channel that must be ignored
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-pi\n    verifiable_closure: litmus:p\nstatus:\n  - packet_id: not-a-row\n    field: status\n", "committed")
-same("13 CHANNELS rows under status: are not packets", "ok:scorable-obligations:1 checked")
+same("13 CHANNELS rows under status: are not packets", "ok:scorable-obligations:1 checked", 0, 0)
 
 -- 14 two files, details in file order
 frag("20300101t000000z-b.yaml", "packets:\n  - packet_id: row-b\n", "committed")
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-a\n", "committed")
-same("14 ORDER two failing files report in sorted order", "violation:scorable-obligation-missing:2")
+same("14 ORDER two failing files report in sorted order", "violation:scorable-obligation-missing:2", 1, 6)
 
 -- 15 awk's carried state: a deep-indented packet_id after a scorable row
 frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-first\n    verifiable_closure: litmus:first\n      - packet_id: row-deep\n", "committed")
-same("15 STATE a deep-indented packet_id is parsed the way awk does", nil)
+same("15 STATE a deep-indented packet_id after a scorable row is read the way awk read it: one row, scorable", "ok:scorable-obligations:1 checked", 0, 0)
 
--- 16 the parse-failure witness: an obligation the block parser cannot capture
+-- 16 an unindented packet list whose closure sits deeper than its keys (the witness is pinned by the splitter test)
 frag("20300101t000000z-a.yaml", "packets:\n- packet_id: row-noindent\n  status: ready\n      verifiable_closure: litmus:hidden\n", "committed")
-same("16 WITNESS a closure the parser misses is a parse failure, never 'says nothing'", nil)
+same("16 UNINDENTED a column-0 packet list with a deeper closure line is read as one scorable row", "ok:scorable-obligations:1 checked", 0, 0)
 
 -- 17 a fragment without a packets: line is not counted
 frag("20300101t000000z-a.yaml", "events:\n  - packet_id: x\n    event: {type: note}\n", "committed")
-same("17 SKIP a fragment with no packets: line counts nothing", "skip:no-new-packets")
+same("17 SKIP a fragment with no packets: line counts nothing", "skip:no-new-packets", 0, 0)
 
 T:finish()

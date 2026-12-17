@@ -56,9 +56,28 @@ end
 -- 2800-b8st: bare proc.run RAISES on a truncated capture; here truncation is
 -- TYPED instead (outcome "could-not-run"), so this door opts in to receive the
 -- clipped table. A caller passing allow_truncated itself keeps its own choice.
+--
+-- The checkout's library can run under an OLDER installed binary (a pre-push hook
+-- resolves the one on PATH), whose proc.run refuses the field it does not know,
+-- before it spawns anything. That binary never raises on truncation, so the same
+-- call without the field gives the same typed answer. Only the field added HERE is
+-- retried away; any other error, and a caller's own allow_truncated, still raises.
 function M.run(spec)
-    if spec.allow_truncated == nil then spec.allow_truncated = true end
-    local r = proc.run(spec)
+    local r
+    if spec.allow_truncated ~= nil then
+        r = proc.run(spec)
+    else
+        local opted = { allow_truncated = true }
+        for k, v in pairs(spec) do opted[k] = v end
+        local ok, res = pcall(proc.run, opted)
+        if ok then
+            r = res
+        elseif tostring(res):find("unknown field 'allow_truncated'", 1, true) then
+            r = proc.run(spec)
+        else
+            error(res, 0)
+        end
+    end
     r.outcome, r.why = M.outcome(r)
     return r
 end

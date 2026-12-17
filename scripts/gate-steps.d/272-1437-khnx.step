@@ -16,4 +16,4 @@ STEP_LANES="cargo port"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="plan/index.d/** plan/index.yaml scripts/plan-binary-probe.sh scripts/select-work-batch.sh scripts/lua/test-packet-tier-fields.lua"
+STEP_READS="plan/index.d/** plan/index.yaml scripts/plan-binary-probe.sh scripts/lua/select-work-batch.lua scripts/lua/test-packet-tier-fields.lua"

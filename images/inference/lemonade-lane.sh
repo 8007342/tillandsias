@@ -43,6 +43,16 @@ case "$(uname -m)" in
     aarch64 | arm64) LEMONADE_ARCH="arm64"; LEMONADE_SHA256="9cf51f6ac84ef3c4616fa5ebf5a11744e0d670fb127fbab4501f4c8498e87dcf" ;;
     *)               LEMONADE_ARCH="";      LEMONADE_SHA256="" ;;
 esac
+# lemond's web app (order 2874-i4tf): lemond serves its browser UI at / ONLY
+# when resources/web-app exists beside the binary at start (upstream
+# src/cpp/server/core/web_ui.cpp registers the / route behind an fs::exists),
+# and the embeddable tarball above ships no web-app. The release's Fedora rpm
+# of the SAME version carries it at /opt/share/lemonade-server/resources/web-app;
+# the bundle is JS/CSS/fonts, identical across arches, so one pinned rpm serves
+# both. Apache-2.0, a public release asset, no credentials.
+LEMONADE_WEBAPP_ASSET="${LEMONADE_WEBAPP_ASSET:-lemonade-server-${LEMONADE_VERSION}-fc44.x86_64.rpm}"
+LEMONADE_WEBAPP_SHA256="${LEMONADE_WEBAPP_SHA256:-a586a7c412a88b195cc973ff767c36a8b0d73d3e05c85b1d6142ce7d6d27c070}"
+LEMONADE_RELEASE_BASE="${LEMONADE_RELEASE_BASE:-https://github.com/lemonade-sdk/lemonade/releases/download/v${LEMONADE_VERSION}}"
 LEMONADE_TOOLS="${LEMONADE_TOOLS:-${OLLAMA_MODELS:-/home/ollama/.ollama/models/}.tools/lemonade/$LEMONADE_VERSION}"
 LEMONADE_BIN="${LEMONADE_BIN:-$LEMONADE_TOOLS/lemond}"
 LEMONADE_PORT="${LEMONADE_PORT:-13305}"
@@ -63,7 +73,7 @@ tillandsias_lemonade_install() {
     _tli_tmp="$(mktemp -d 2>/dev/null)" || { echo "[inference] lemonade: not started — no temp dir" >&2; return 1; }
     _tli_name="lemonade-embeddable-${LEMONADE_VERSION}-ubuntu-${LEMONADE_ARCH}"
     if ! curl -fsSL --retry 2 -o "$_tli_tmp/lemonade.tar.gz" \
-        "https://github.com/lemonade-sdk/lemonade/releases/download/v${LEMONADE_VERSION}/${_tli_name}.tar.gz"; then
+        "${LEMONADE_RELEASE_BASE}/${_tli_name}.tar.gz"; then
         echo "[inference] lemonade: not started — download of $LEMONADE_VERSION failed (ollama is unaffected)" >&2
         rm -rf "$_tli_tmp"; return 1
     fi
@@ -82,6 +92,43 @@ tillandsias_lemonade_install() {
     echo "[inference] lemonade: engine $LEMONADE_VERSION/$LEMONADE_ARCH verified (sha256 ok) and installed into the model volume" >&2
 }
 
+# Fetch, verify, then unpack lemond's web app into resources/web-app beside
+# the binary. Separate from the engine install so a volume that already holds
+# the engine (every host before 2874-i4tf) gains the web app on next start.
+# A refusal logs one line and returns non-zero; lemond still starts, API-only,
+# and the tray's Lemonade item stays hidden (it requires GET / = text/html).
+tillandsias_lemonade_webapp_install() {
+    _tlw_dir="${LEMONADE_BIN%/*}/resources/web-app"
+    [ -f "$_tlw_dir/index.html" ] && return 0
+    if [ -z "$LEMONADE_WEBAPP_SHA256" ] || ! command -v sha256sum >/dev/null 2>&1; then
+        echo "[inference] lemonade: web app not installed reason=webapp-integrity-refused:no-verifier" >&2
+        return 1
+    fi
+    _tlw_tmp="$(mktemp -d 2>/dev/null)" || { echo "[inference] lemonade: web app not installed — no temp dir" >&2; return 1; }
+    if ! curl -fsSL --retry 2 -o "$_tlw_tmp/webapp.rpm" "${LEMONADE_RELEASE_BASE}/${LEMONADE_WEBAPP_ASSET}"; then
+        echo "[inference] lemonade: web app not installed — download of $LEMONADE_WEBAPP_ASSET failed" >&2
+        rm -rf "$_tlw_tmp"; return 1
+    fi
+    _tlw_got="$(sha256sum "$_tlw_tmp/webapp.rpm" 2>/dev/null | cut -d" " -f1)"
+    if [ "$_tlw_got" != "$LEMONADE_WEBAPP_SHA256" ]; then
+        echo "[inference] lemonade: web app not installed — digest mismatch for $LEMONADE_WEBAPP_ASSET reason=webapp-integrity-refused:payload-digest-mismatch" >&2
+        rm -rf "$_tlw_tmp"; return 1
+    fi
+    if ! mkdir -p "$_tlw_tmp/x" \
+        || ! rpm2archive < "$_tlw_tmp/webapp.rpm" | tar -xzf - -C "$_tlw_tmp/x" ./opt/share/lemonade-server/resources/web-app \
+        || [ ! -f "$_tlw_tmp/x/opt/share/lemonade-server/resources/web-app/index.html" ]; then
+        echo "[inference] lemonade: web app not installed — cannot unpack $LEMONADE_WEBAPP_ASSET" >&2
+        rm -rf "$_tlw_tmp"; return 1
+    fi
+    rm -rf "$_tlw_dir"
+    if ! mkdir -p "${_tlw_dir%/*}" || ! mv "$_tlw_tmp/x/opt/share/lemonade-server/resources/web-app" "$_tlw_dir"; then
+        echo "[inference] lemonade: web app not installed — cannot place it in $_tlw_dir" >&2
+        rm -rf "$_tlw_tmp" "$_tlw_dir"; return 1
+    fi
+    rm -rf "$_tlw_tmp"
+    echo "[inference] lemonade: web app $LEMONADE_VERSION verified (sha256 ok) and installed beside lemond" >&2
+}
+
 tillandsias_lemonade_lane() {
     if [ "${TILLANDSIAS_LEMONADE:-1}" = "0" ]; then
         echo "[inference] lemonade: off (TILLANDSIAS_LEMONADE=0)" >&2
@@ -95,6 +142,7 @@ tillandsias_lemonade_lane() {
     # subshell execs lemond, so the job supervise.sh signals IS lemond.
     (
         tillandsias_lemonade_install || exit 0
+        tillandsias_lemonade_webapp_install || true
         tillandsias_lemonade_provision &
         echo "[inference] lemonade: starting — forges reach http://inference:${LEMONADE_PORT}/api/v1" >&2
         HF_HOME="$LEMONADE_ROOT/hf" exec "$LEMONADE_BIN" \
@@ -198,7 +246,7 @@ tillandsias_lemonade_provision() {
 # Measured on macuahuitl (RTX A5000 24 GB, 62 GB RAM, Lemonade 2026.50.5 CUDA,
 # 2026-12-09 bring-up; ~1030-token prompt, 256 tokens out, one run each):
 #   --parallel 4 --kv-unified on all three: four slots share ONE KV pool of
-#       ctx_size, so a single OpenCode turn still gets the whole 65536 window
+#       ctx_size, so a single OpenCode turn can still reach the whole ctx_size window
 #       and concurrent forge agents stop queueing behind each other.
 #   Qwen3-4B-Instruct   ctx 65536, -ub 512, q8 KV   149 tok/s single stream,
 #       341 tok/s aggregate at 4 streams (TTFT 0.20 s / 0.35 s)
@@ -207,18 +255,47 @@ tillandsias_lemonade_provision() {
 #       card than 99 (all in RAM) while still fitting beside the other two
 #   Qwen3-Embedding-4B  ctx 8192, -ub 2048          no gain from -np (GPU-bound,
 #       ~26 texts/s); --parallel 4 kept for uniform concurrency
-#   total 23.4 GB of 24.5 GB VRAM with all three resident.
+#   total 23.4 GB of 24.5 GB VRAM with all three resident (at 65536/65536/8192).
+# Re-sized 2026-12-15 (order 2875-3w9v; source: coordinator live measurement
+# 2026-12-15 on macuahuitl via lemond /api/v1/load, operator-requested):
+#   Qwen4-35B-A3B       ctx 65536 -> 131072 cost only ~+1.25 GB VRAM (hybrid
+#       attention, cheap q8 KV); 196608 took 12.1 GB and lemond evicted the
+#       embedder, so 131072 is the ceiling.
+#   Qwen3-4B-Instruct   ctx 65536 -> 32768, freeing ~2.6 GB.
+#   Qwen3-Embedding-4B  ctx 8192, unchanged.
+#   total 22.3 GB of 24.5 GB VRAM with all three resident. These ctx_size
+#   values are the role map's linux-cuda param_sets (check-lane-param-sets.lua).
 # Each line: <model>|<ctx_size>|<llamacpp_args>. TILLANDSIAS_LEMONADE_CUDA_RESIDENT
 # replaces the list ("" = save and load nothing). Fail-soft per model.
-TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='Qwen3-Embedding-4B-GGUF|8192|-b 2048 -ub 2048 --parallel 4 --kv-unified
-Qwen3-4B-Instruct-2507-GGUF|65536|-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 4 --kv-unified
-Qwen4-35B-A3B-GGUF|65536|-b 2048 -ub 512 --n-cpu-moe 36 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 4 --kv-unified'
+# Order 2917-tgbj (operator via coordinator 2026-12-16; sourced research):
+#   Qwen4-35B-A3B       ctx 131072 -> 262144 (native, no YaRN); each of the 4
+#       slots capped at 131072 (--kv-unified-per-slot, common/arg.cpp:1641 at
+#       b12973); --ctx-checkpoints 32 (arg.cpp:1689) and --cache-ram 8192
+#       (arg.cpp:1707) keep prompt-cache reuse; --chat-template-kwargs
+#       preserve_thinking (arg.cpp:3603); --reasoning-budget 4096 (arg.cpp:3803,
+#       the default a request's reasoning_budget_tokens overrides) and
+#       --reasoning-budget-message (arg.cpp:3811). lemond 2026.50.5 appends
+#       llamacpp_args after validate_custom_args (llamacpp_server.cpp:555-567);
+#       none of these flags is reserved there; its parse_custom_args
+#       (include/lemon/utils/custom_args.h:12) honours ' and " quoting.
+#   UNMEASURED: the 2026-12-15 note above saw 196608 evict the embedder. The
+#       macuahuitl verify list names checking that 262144 fits with the
+#       embedder resident, and the load log's llama_kv_cache type (q8_0 vs f16).
+# Read with a quoted heredoc: the args carry ' and " for lemond's own parser.
+TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=$(cat <<'RESIDENT'
+Qwen3-Embedding-4B-GGUF|8192|-b 2048 -ub 2048 --parallel 4 --kv-unified
+Qwen3-4B-Instruct-2507-GGUF|32768|-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 4 --kv-unified
+Qwen4-35B-A3B-GGUF|262144|-b 2048 -ub 512 --n-cpu-moe 36 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 4 --kv-unified --kv-unified-per-slot 131072 --ctx-checkpoints 32 --cache-ram 8192 --chat-template-kwargs '{"preserve_thinking":true}' --reasoning-budget 4096 --reasoning-budget-message "Budget exhausted; answer now from the reasoning so far."
+RESIDENT
+)
 tillandsias_lemonade_cuda_residency() {
     _tlr_base="http://127.0.0.1:$LEMONADE_PORT/api/v1"
     printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT}" |
         while IFS='|' read -r _tlr_model _tlr_ctx _tlr_args; do
             [ -n "$_tlr_model" ] || continue
-            _tlr_body="{\"model_name\":\"$_tlr_model\",\"ctx_size\":$_tlr_ctx,\"llamacpp_args\":\"$_tlr_args\"}"
+            # JSON-escape the args: they carry " (2917-tgbj).
+            _tlr_jargs=$(printf '%s' "$_tlr_args" | sed -e 's/[\\]/&&/g' -e 's/"/\\"/g')
+            _tlr_body="{\"model_name\":\"$_tlr_model\",\"ctx_size\":$_tlr_ctx,\"llamacpp_args\":\"$_tlr_jargs\"}"
             if curl -fsS -m 30 -X POST "$_tlr_base/models/$_tlr_model/options" \
                 -H 'content-type: application/json' -d "$_tlr_body" </dev/null >/dev/null 2>&1; then
                 echo "[inference] lemonade: options saved for $_tlr_model (ctx $_tlr_ctx)" >&2

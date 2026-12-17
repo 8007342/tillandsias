@@ -1,7 +1,7 @@
 -- @env PATH HOME
--- @trace order:1437-yfuh, order:2325-qmsb
+-- @trace order:1437-yfuh, order:2325-qmsb, order:748-tkjx, order:2908-tjnj
 --
--- test-litmus-covering-relay-scope.lua — `litmus-covering-specs.sh --relay-scope` partitions
+-- test-litmus-covering-relay-scope.lua — `litmus-covering-specs.lua --relay-scope` partitions
 -- the covering set into run and deferred (T4). Ported from the .sh of the same name
 -- (2325-qmsb). Six arms over a synthetic corpus pin the rules; two over the REAL corpus pin
 -- that the relay catches of 2026-09-27 are still selected (paths copied from the commits, so a
@@ -16,13 +16,15 @@
 --   7 f18dc0d74 (1428-v4tt): the PATH query answers 0 specs, relay-scope runs meta-orchestration
 --   8 562e6281a (1432-x3ug): both the full run and relay-scope run the harness's spec
 --   9-13 a file with no phase or size line (2326-b52d)   14 the reader and the runner agree on it
+--   15-30 the path query, --run and --changed (the .sh's own `fixture` mode, 2908-tjnj)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-litmus-covering-relay-scope.lua
 -- Verdict: ok:litmus-covering-relay-scope:<n> arms | violation:...
 
 local fixture = require "common.fixture"
 local T = fixture.new("litmus-covering-relay-scope")
-local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
+local ROOT, PB = fixture.repo_root(), fixture.plan_binary()
+if PB == "" then verdict.emit("could-not-run:litmus-covering-relay-scope:no-plan-binary", 3) end
 -- COMPOSED, never a literal name (721-77yu).
 local L = "lit" .. "mus:"
 local d
@@ -42,7 +44,7 @@ end
 local function map(real, ...)
     local e = { PATH = env.get("PATH"), HOME = env.get("HOME") }
     if not real then e.TILLANDSIAS_LITMUS_TESTS_DIR = d.abs .. "/tests"; e.TILLANDSIAS_LITMUS_BINDINGS = d.abs .. "/bind.yaml" end
-    local r = proc.run{ argv = { SH, ROOT .. "/scripts/litmus-covering-specs.sh", ... }, cwd = ROOT, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
+    local r = proc.run{ argv = { PB, "script", "run", ROOT .. "/scripts/lua/litmus-covering-specs.lua", "--", ... }, cwd = ROOT, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
     local o = (r.stdout or ""):gsub("\r", "")
     return { rc = r.code, out = o, err = r.stderr or "", why = "rc=" .. tostring(r.code) .. " " .. o:sub(1, 900) .. (r.stderr or "") }
 end
@@ -103,7 +105,7 @@ local function defaults(src, pattern)
 end
 local getter = ("\n" .. fs.read("scripts/run-litmus-test.sh")):match("\nget_test_phase%(%) {\n(.-)\n}\n") or ""
 local runner = defaults(getter, '%.phase // "([%w-]+)"') .. "/" .. defaults(getter, 'print "([%w-]+)"') .. "/" .. defaults(getter, "%${v:%-([%w-]+)}")
-local reader = defaults(fs.read("scripts/litmus-covering-specs.sh"), "%${phase:%-([%w-]+)}")
+local reader = defaults(fs.read("scripts/lua/litmus-covering-specs.lua"), 'local DEFAULT_PHASE[^\n]- = "([%w-]+)"')
 T:arm("14 the reader's default phase is the runner's, in every tier of the runner", reader ~= "" and runner == reader .. "/" .. reader .. "/" .. reader,
     "reader=" .. reader .. " runner=" .. runner)
 
@@ -118,4 +120,75 @@ full, x = map(true, "--run", P2), map(true, "--relay-scope", "--paths", P2)
 T:arm("8 CATCH 562e6281a: the full run and relay-scope both run forge-environment-discoverability",
     text.contains("\n" .. full.out, "\nscripts/run-litmus-test.sh forge-environment-discoverability ")
     and ("\n" .. x.out):find("\nrun:[a-z]*:forge%-environment%-discoverability\t") ~= nil, full.why .. x.why)
+-- 15-26: the path query. gamma is bound by nothing; alpha carries a nested size in a step.
+corpus{ "alpha", "beta" }
+mk("a", "alpha", "s-a", "pre-build", "instant", "images/thing.sh", "images/thing.sh")
+fs.write(d.rel .. "/tests/a.yaml", fs.read(d.rel .. "/tests/a.yaml") .. "    size: 2\n    phase: later\nsize: long\n")
+mk("b", "beta", "s-b", "post-build", "quick", nil, "images/thing.sh")
+mk("c", "gamma", "s-c", "pre-build", "instant", "images/thing.sh", nil)
+mk("d", "delta", "s-a", "pre-build", "instant", "images/other.sh.bak", "images/thing.sh.bak/x")
+local TP = "images/thing.sh"
+x = map(false, TP)
+T:arm("15 a declared path names its spec", has(x, TP .. "\tspec:s-a\ttest:" .. L .. "alpha\tmatch:declared\tbinding:bound"), x.why)
+T:arm("16 a path only a command names is found, and labelled", has(x, TP .. "\tspec:s-b\ttest:" .. L .. "beta\tmatch:command\tbinding:bound"), x.why)
+T:arm("17 a test no spec binds is printed as unbound and not counted", has(x, TP .. "\tspec:s-c\ttest:" .. L .. "gamma\tmatch:declared\tbinding:unbound") and has(x, "ok:litmus-coverage:2-spec(s)"), x.why)
+T:arm("18 a longer declared path is no claim on this one", has(x, TP .. "\tspec:s-a\ttest:" .. L .. "delta\tmatch:command\tbinding:unbound"), x.why)
+x = map(false, "docs/never-referenced.md")
+T:arm("19 CONTROL an uncovered path is the bare verdict, rc 0, silent", x.out == "ok:litmus-coverage:0-spec(s)\n" and x.rc == 0 and x.err == "", x.why)
+x = map(false, "--run", TP)
+T:arm("20 --run gives the commands of the bound specs, with the document's own phase and size", x.out == "scripts/run-litmus-test.sh s-a --phase pre-build --size instant --compact\n"
+    .. "scripts/run-litmus-test.sh s-b --phase post-build --size quick --compact\nok:litmus-coverage:2-spec(s)\n", x.why)
+T:arm("21 several paths at once, one of them uncovered (923-mp4w)", has(map(false, "docs/never-referenced.md", TP, TP), "ok:litmus-coverage:2-spec(s)"), "lost")
+local function without(name)
+
+    local r = proc.run{ argv = { PB, "script", "run", ROOT .. "/scripts/lua/litmus-covering-specs.lua", "--", TP }, cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000,
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_LITMUS_TESTS_DIR = d.abs .. (name == "tests" and "/nope" or "/tests"), TILLANDSIAS_LITMUS_BINDINGS = d.abs .. (name == "bind" and "/nope" or "/bind.yaml") } }
+    return r.code, r.stdout or ""
+end
+local rc, o = without("tests")
+T:arm("22 an unreadable corpus is no answer, never an empty one", rc == 3 and o == "could-not-run:litmus-coverage:corpus-unreadable\n", o)
+rc, o = without("bind")
+T:arm("23 nor is an unreadable registry", rc == 3 and o == "could-not-run:litmus-coverage:bindings-unreadable\n", o)
+local bad = { map(false, "--changed", "no-such-ref"), scope("no-such-ref"), map(false), scope() }
+T:arm("24 a base git cannot resolve is no answer, and no arguments are refused", bad[1].rc == 3 and bad[2].rc == 3 and text.contains(bad[1].out .. bad[2].out, "could-not-run:litmus-coverage:diff-failed")
+    and not text.contains(bad[1].out .. bad[2].out, "ok:") and bad[3].rc == 2 and bad[4].rc == 2, bad[1].why .. bad[2].why .. bad[3].why .. bad[4].why)
+
+-- --changed in a checkout of its own: a committed, a staged and an unstaged file, each covered once.
+local repo = T:git_repo("changed")
+local function put(p, body) fs.write(repo.rel .. "/" .. p, body) end
+for _, f in ipairs{ "c.txt", "s.txt", "u.txt", "same.txt" } do put(f, "1\n") end
+T:must{ "git", "-C", repo.abs, "add", "." }; T:must{ "git", "-C", repo.abs, "commit", "-qm", "base" }
+T:must{ "git", "-C", repo.abs, "branch", "base" }
+put("c.txt", "2\n"); T:must{ "git", "-C", repo.abs, "commit", "-qam", "work" }
+put("s.txt", "2\n"); T:must{ "git", "-C", repo.abs, "add", "s.txt" }
+put("u.txt", "2\n")
+corpus{ "c", "s", "u", "same" }
+for _, n in ipairs{ "c", "s", "u", "same" } do mk(n, n, "s-" .. n, "pre-build", "instant", n .. ".txt") end
+local function ch(...)
+    local r = proc.run{ argv = { PB, "script", "run", ROOT .. "/scripts/lua/litmus-covering-specs.lua", "--", ... }, cwd = repo.abs, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000,
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_GATE_DIFF_BASE = "base", TILLANDSIAS_LITMUS_TESTS_DIR = d.abs .. "/tests", TILLANDSIAS_LITMUS_BINDINGS = d.abs .. "/bind.yaml" } }
+    return (r.stdout or ""):gsub("[^\n]-spec:(s%-%w+)[^\n]*", "%1"), r.stderr or ""
+end
+local all, why = ch("--changed")
+T:arm("25 --changed is the branch, the index and the working tree", all == "s-c\ns-s\ns-u\nok:litmus-coverage:3-spec(s)\n", all .. why)
+local since, scoped = ch("--changed", "HEAD"), ch("--relay-scope", "base")
+T:arm("26 --changed <ref> and --relay-scope <base> diff against what they are given", since == "s-s\ns-u\nok:litmus-coverage:2-spec(s)\n"
+    and scoped == "run:declared:s-c\tc.txt\tinstant\nok:litmus-relay-scope:run=1 deferred=0\n", since .. scoped)
+
+-- 28-30: one spec with three tests, the first (by name) deferred and the widest running one last.
+corpus{ "m1", "m2", "m3" }
+mk("a", "m1", "s-m", "pre-build", "long", nil, "lib/m.sh")
+mk("b", "m2", "s-m", "pre-build", "instant", nil, "lib/m.sh")
+mk("c", "m3", "s-m", "pre-build", "quick", nil, "lib/m.sh")
+fs.write(d.rel .. "/tests/b.yaml", fs.read(d.rel .. "/tests/b.yaml") .. "    note: workspace contains lib/m.sh\n")
+T:arm("28 a spec runs if any of its tests runs, at the largest size among those", scope("--paths", "lib/m.sh").out
+    == "run:command:s-m\tlib/m.sh\tquick\nok:litmus-relay-scope:run=1 deferred=0\n", scope("--paths", "lib/m.sh").why)
+local once, twice = map(false, "lib/m.sh"), map(false, "lib/m.sh", "lib/m.sh")
+T:arm("29 a spec with three tests counts once, and a path given twice is asked once", has(once, "ok:litmus-coverage:1-spec(s)") and once.out == twice.out
+    and has(once, "lib/m.sh\tspec:s-m\ttest:" .. L .. "m3\tmatch:command\tbinding:bound"), twice.why)
+T:arm("30 a claim outside the preconditions is not a declaration", has(once, "lib/m.sh\tspec:s-m\ttest:" .. L .. "m2\tmatch:command\tbinding:bound"), once.why)
+
+-- 27: the real case (748-tkjx): lib-common.sh is pinned by a meta-orchestration test.
+x = map(true, "--run", "images/default/lib-common.sh")
+T:arm("27 images/default/lib-common.sh names meta-orchestration, on the real corpus", text.contains("\n" .. x.out, "\nscripts/run-litmus-test.sh meta-orchestration "), x.why)
 T:finish()

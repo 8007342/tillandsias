@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: land-queue-bound-litmus-before-plan-refresh
+    order: 2835-yu7t
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [land-queue, gate, plan-binary]
+    related: [2774-d5e3, 2815-heta, 2813-xihx]
+    title: "land queue: bound litmus runs before the per-candidate plan refresh, so candidates are judged by a binary not built from their tree"
+    context: |
+      Run314 (macuahuitl, target/land-queue-logs/20261212T114420Z-6914/) evicted two PRs whose arms only pass with a
+      binary built from the candidate tree:
+        #2353 litmus no-loopback-ip-literal arm 11: bin=/home/tlatoani/claudia/tillandsias/target/release/tillandsias-plan
+          0.1.0+71c3915dc, first6=1 (the PR's Rust client default change was not in the binary).
+        #2365 test-common-shell arm L: rc=0 ok:l:ran (a foreign-repo require of common.shell loads the copy EMBEDDED in
+          the binary; an old binary embeds the old shell.lua).
+      land-queue.sh rebuilds per candidate (PLAN_REFRESH, ~line 1343), skipping when the dep-info key is unchanged. But
+      the before-gate bound litmus appears to run before that refresh, and the key may miss changes under lib/lua
+      (embedded) or the client crates.
+    next_action: "refresh the plan binary before the bound litmus; key it on everything the binary embeds (crates + lib/lua/common); assert the binary's version label equals the candidate tree's hash before any fixture runs, refusing by name otherwise"
+    exit_criteria:
+      - "a candidate whose change is only in the binary's Rust or embedded Lua passes the bound litmus and the gate in the queue"
+    verifiable_closure: "replay #2353 arm 11 and #2365 arm L in the queue: both pass with the refreshed binary; a planted label mismatch refuses by name"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S. Filed by memo at the coordinator's request; the coordinator hands it to lenovinha (the queue owner).
+      Meanwhile both arms gain a stale-plan-binary could-not-run guard on their PRs.
+    events:
+    - {type: filed, ts: "2026-12-12T16:33:35Z", host: memo, summary: "run314 evictions reproduce the skew"}

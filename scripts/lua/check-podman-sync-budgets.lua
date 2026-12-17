@@ -83,12 +83,13 @@ if #unreadable > 0 then
         "  why: the listing named files this check could not read, so it cannot say they are clean (2416-pscn)\n"
         .. "  remedy: make them readable, or point PODMAN_SYNC_SEARCH_ROOT at a root this reader can open")
 end
+local scan = require "common.line_scan"   -- 2910-k2ny: skip a file no line of which can match
 local function lines_matching(pattern, filter, include_tests)
     local matches = {}
     for _, file in ipairs(files) do
         if include_tests or not text.is_match(file, [[/tests?/]]) then
             local source = sources[file]
-            if source then
+            if source and scan.may_match(source, pattern) then
                 local normalized, raw = text.lines(source), raw_lines(source)
                 for n, line in ipairs(normalized) do
                     if text.is_match(line, pattern) and (not filter or filter(file, line)) then

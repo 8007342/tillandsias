@@ -5,7 +5,7 @@
 -- WHAT IT NAMES, not on how YAML quoted it. Ported from
 -- scripts/test-scorable-closure-quoting.sh (2603-4pve); gate step 225 runs it.
 --
--- check-scorable-obligation-added.sh anchors its patterns to the first
+-- check-scorable-obligation-added (Lua since 2790-nnae) anchors its patterns to the first
 -- character of the closure (scripts/*.sh*, litmus:*, cargo test*). Written as a
 -- double-quoted scalar the value began with a quote character, matched nothing,
 -- and the row was refused as carrying no scorable obligation, while the same
@@ -32,7 +32,9 @@
 local fixture = require "common.fixture"
 local T = fixture.new("scorable-closure-quoting")
 local ROOT = fixture.repo_root()
-local GUARD = "scripts/check-scorable-obligation-added.sh"
+local GUARD = "scripts/lua/check-scorable-obligation-added.lua"  -- Lua since 2790-nnae
+local PLAN = fixture.plan_binary()
+if PLAN == nil or PLAN == "" then T:refuse("no-plan-binary", "build tillandsias-plan or set TILLANDSIAS_PLAN_BIN") end
 local E = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = env.get("HOME") or "" }
 local UNSET = { "TILLANDSIAS_GATE_DIFF_BASE", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE" }
 
@@ -92,7 +94,7 @@ local function verdict(closure_line)
         closure_line,
     }, "\n") .. "\n")
     T:run{ "git", "-C", wt.abs, "add", frag, env = E, env_unset = UNSET }
-    local r = T:run{ fixture.posix_shell(), GUARD, cwd = wt.abs, env = E, env_unset = UNSET, timeout_ms = 300000 }
+    local r = T:run{ PLAN, "script", "run", GUARD, cwd = wt.abs, env = E, env_unset = UNSET, timeout_ms = 300000 }
     -- -f drops it from the index AND the worktree: the runner has no fs delete.
     T:run{ "git", "-C", wt.abs, "rm", "-q", "-f", frag, env = E, env_unset = UNSET }
     return (r.stdout or "") .. (r.stderr or "")

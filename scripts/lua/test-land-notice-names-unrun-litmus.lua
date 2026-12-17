@@ -14,13 +14,13 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("land-notice-names-unrun-litmus")
-local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
+local ROOT = fixture.repo_root()
 local LAND = fs.read("scripts/land-on-platform-branch.sh")
 local code, n, notice, push, ask = {}, 0, nil, nil, nil
 for l in (LAND .. "\n"):gmatch("([^\n]*)\n") do
     n = n + 1
     code[n] = l:find("^%s*#") and "" or l
-    if text.contains(code[n], "litmus-covering-specs.sh") then ask = ask or n end
+    if text.contains(code[n], "litmus-covering-specs.lua") then ask = ask or n end
     if text.contains(code[n], "NOTICE — ") and text.contains(code[n], "1201-9it2") then notice = notice or n end
     if text.contains(code[n], "attempt $attempt — push") then push = push or n end
 end
@@ -28,13 +28,14 @@ T:arm("1 the land tool asks the map and prints the notice before the push", ask 
     tostring(ask) .. " " .. tostring(notice) .. " " .. tostring(push))
 
 local function map(paths)
-    local argv = { SH, ROOT .. "/scripts/litmus-covering-specs.sh" }
+    local argv = { fixture.plan_binary(), "script", "run", ROOT .. "/scripts/lua/litmus-covering-specs.lua", "--" }
     for _, p in ipairs(paths) do argv[#argv + 1] = p end
     local r = proc.run{ argv = argv, cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
     local specs = 0
     for l in ((r.stdout or "") .. "\n"):gmatch("([^\n]*)\n") do
         if l:find("^[^\t]*\tspec:") then specs = specs + 1 end
     end
+    T:arm("the map gave an answer", r.code == 0 and text.contains(r.stdout or "", "ok:litmus-coverage:"), (r.stdout or ""):sub(-200) .. (r.stderr or ""))
     return specs, (r.stdout or ""), "rc=" .. tostring(r.code) .. " " .. (r.stderr or "")
 end
 -- 4fc7be930 bumped WIRE_VERSION 3 -> 4 against a pin of 3 in this arm.

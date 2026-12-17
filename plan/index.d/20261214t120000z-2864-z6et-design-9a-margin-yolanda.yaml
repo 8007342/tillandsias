@@ -1,0 +1,25 @@
+packets:
+  - packet_id: small-host-design-9a-cites-the-landed-margin-and-floor
+    order: 2864-z6et
+    status: in_progress
+    kind: docs
+    priority: p3
+    desired_release: v0.5
+    owner_host: yolanda
+    pickup_role: windows
+    capability_tags: [openspec, local-models, memory]
+    related: [2848-iybw, 2845-fkc3]
+    title: "small-host-npu-local-models design 9a still uses a 0.5 GB placeholder margin and a 2.5 GB floor; cite the landed room_margin_mib and swap_floor_mib"
+    context: |
+      2848-iybw landed (dd5897bb7) binding to 2845-fkc3's experts_rungs::{ram_budget_mib, room_margin_mib}.
+      design.md 9a's worked example says "margin taken as 0.5 GB for the example only" and subtracts the
+      2.5 GB reap floor, while ram_budget_mib subtracts swap_floor_mib = max(10% of RAM, 1 GiB), ~1.5 GB on
+      15.2 GB. The example should state the shipped arithmetic.
+    next_action: "Rewrite 9a's preamble and budget row from the shipped functions; salvage for relay."
+    exit_criteria:
+      - "9a names room_margin_mib = max(10% of budget, 256 MiB) and swap_floor_mib, with the numbers for 7.8 GB on 15.2 GB"
+    verifiable_closure: "read openspec/changes/small-host-npu-local-models/design.md section 9a against crates/tillandsias-core/src/experts_rungs.rs"
+    unscoreable: "design prose; verified by reading against the code"
+    events:
+    - {type: filed, ts: "2026-12-14T12:00:00Z", host: yolanda, summary: "follow-up of 2848-iybw: design 9a placeholder margin"}
+    - {type: claim, ts: "2026-12-14T12:00:01Z", host: yolanda, summary: "claimed by yolanda at filing"}

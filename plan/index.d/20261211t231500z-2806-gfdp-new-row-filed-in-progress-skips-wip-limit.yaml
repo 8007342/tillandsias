@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: new-row-filed-in-progress-skips-wip-limit
+    order: 2806-gfdp
+    title: "A new row filed with status in_progress is a claim the WIP limit never sees"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    unscoreable: "a gate gap; the closure is a push of a new in_progress row over the limit being refused, shown by a fixture"
+    context: |
+      Filed at macuahuitl-fedora's request (2026-12-11). The WIP limit (5 in_progress packets per host outside a
+      story, 1367-2sbc) is enforced by `tillandsias-plan set-field <order> status in_progress`. A row written by
+      hand as a new fragment with `status: in_progress` and pushed through the plan-only lane is never checked.
+      Measured on yoga 2026-12-11: row 2805-6etw was filed that way while yoga held 5, leaving 6, and
+      push-plan-fragments-to-trunk.sh accepted it (ok:fragments-on-trunk:597384d1d).
+    exit_criteria:
+      - "The plan-only lane (and the gate's fragment checks) refuse an added fragment that introduces a packet at status in_progress when its owner host would then exceed the WIP limit, naming the limit and the held orders, the same way set-field does"
+      - "A fixture pushes such a fragment over the limit and asserts the refusal, and one at or under the limit and asserts it passes"

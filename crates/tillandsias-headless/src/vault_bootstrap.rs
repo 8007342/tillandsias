@@ -185,6 +185,56 @@ pub static IN_VM_CREDENTIALS: OnceLock<Mutex<Option<InVmCredentials>>> = OnceLoc
 #[allow(dead_code)]
 pub static PENDING_HANDOVER: OnceLock<Mutex<Option<PendingHandover>>> = OnceLock::new();
 
+/// Order 2878-rh2t (156, SC-01). Woken each time a handover is staged, so a
+/// first-boot `GetVaultHandover` parks instead of polling on a 1 s sleep.
+static HANDOVER_STAGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// The pending handover, waiting up to `budget` for one to be staged.
+#[cfg_attr(not(feature = "listen-vsock"), allow(dead_code))]
+pub(crate) async fn wait_for_pending_handover(
+    budget: Duration,
+) -> (Option<String>, Option<String>) {
+    wait_for_staged(&HANDOVER_STAGED, budget, get_pending_handover).await
+}
+
+/// Returns at once when `read` already yields a share; otherwise wakes on
+/// `staged`, never on a timer. The `Notified` future is enabled BEFORE the
+/// re-check, so a stage landing between the check and the wait is not missed.
+#[cfg_attr(not(feature = "listen-vsock"), allow(dead_code))]
+async fn wait_for_staged(
+    staged: &tokio::sync::Notify,
+    budget: Duration,
+    read: impl Fn() -> (Option<String>, Option<String>),
+) -> (Option<String>, Option<String>) {
+    let deadline = tokio::time::Instant::now() + budget;
+    loop {
+        let woken = staged.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        let result = read();
+        if result.0.is_some() {
+            return result;
+        }
+        if tokio::time::timeout_at(deadline, woken).await.is_err() {
+            return read();
+        }
+    }
+}
+
+/// Put `handover` in `cell`, then wake every waiter. The one way a handover is
+/// staged, so a stage that wakes nobody cannot be written by accident.
+#[cfg(feature = "vault")]
+fn stage_and_wake(
+    cell: &Mutex<Option<PendingHandover>>,
+    staged: &tokio::sync::Notify,
+    handover: PendingHandover,
+) {
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some(handover);
+    }
+    staged.notify_waiters();
+}
+
 /// ORDER 1200-ih38. What can be known about a delivered share WITHOUT a live
 /// vault, decided before anything is stored or persisted.
 #[derive(Debug, PartialEq, Eq)]
@@ -388,13 +438,14 @@ pub(crate) fn stage_handover_from_lane(share_b64: String, token: String) {
 /// heal, and a lane's push (order 1927-q6fk).
 #[cfg(feature = "vault")]
 fn store_handover_in_memory(share_b64: &str, token: &str) {
-    let cell = PENDING_HANDOVER.get_or_init(|| Mutex::new(None));
-    if let Ok(mut guard) = cell.lock() {
-        *guard = Some(PendingHandover {
+    stage_and_wake(
+        PENDING_HANDOVER.get_or_init(|| Mutex::new(None)),
+        &HANDOVER_STAGED,
+        PendingHandover {
             unseal_share_b64: Some(share_b64.to_string()),
             root_token: Some(token.to_string()),
-        });
-    }
+        },
+    );
     let creds_cell = IN_VM_CREDENTIALS.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = creds_cell.lock() {
         if let Some(creds) = guard.as_mut() {
@@ -11883,5 +11934,75 @@ mod cloudflare_token_rotation_tests {
             Ok(())
         );
         assert!(!started);
+    }
+}
+
+/// Order 2878-rh2t: the waiter wakes on the stage, not on a timer. Local state
+/// only: the process-wide handover and credentials also steer
+/// `is_running_in_vm`, so writing them here would leak into other tests.
+#[cfg(all(test, feature = "vault"))]
+mod handover_wait_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    type Cell = Mutex<Option<PendingHandover>>;
+
+    fn read(cell: &Cell) -> (Option<String>, Option<String>) {
+        match &*cell.lock().unwrap() {
+            Some(h) => (h.unseal_share_b64.clone(), h.root_token.clone()),
+            None => (None, None),
+        }
+    }
+
+    fn handover() -> PendingHandover {
+        PendingHandover {
+            unseal_share_b64: Some("c2hhcmU=".to_string()),
+            root_token: Some("tok-2878".to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_staged_handover_wakes_the_waiter_before_its_budget() {
+        let cell: Arc<Cell> = Arc::new(Mutex::new(None));
+        let staged = Arc::new(tokio::sync::Notify::new());
+        let waiter = {
+            let (cell, staged) = (cell.clone(), staged.clone());
+            tokio::spawn(async move {
+                let t0 = std::time::Instant::now();
+                let got = wait_for_staged(&staged, Duration::from_secs(5), || read(&cell)).await;
+                (got, t0.elapsed())
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiter.is_finished(), "nothing was staged yet");
+        stage_and_wake(&cell, &staged, handover());
+        let ((share, token), waited) = waiter.await.unwrap();
+        assert_eq!(share.as_deref(), Some("c2hhcmU="));
+        assert_eq!(token.as_deref(), Some("tok-2878"));
+        assert!(
+            waited < Duration::from_secs(2),
+            "waited {waited:?}: slept toward the 5 s budget instead of waking on the stage"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_handover_returns_empty_when_the_budget_ends() {
+        let cell: Cell = Mutex::new(None);
+        let staged = tokio::sync::Notify::new();
+        let budget = Duration::from_millis(200);
+        let t0 = std::time::Instant::now();
+        let got = wait_for_staged(&staged, budget, || read(&cell)).await;
+        assert_eq!(got, (None, None));
+        assert!(t0.elapsed() >= budget, "returned before the budget ended");
+    }
+
+    #[tokio::test]
+    async fn a_handover_already_held_is_returned_at_once() {
+        let cell: Cell = Mutex::new(Some(handover()));
+        let staged = tokio::sync::Notify::new();
+        let t0 = std::time::Instant::now();
+        let got = wait_for_staged(&staged, Duration::from_secs(5), || read(&cell)).await;
+        assert_eq!(got.0.as_deref(), Some("c2hhcmU="));
+        assert!(t0.elapsed() < Duration::from_secs(1));
     }
 }

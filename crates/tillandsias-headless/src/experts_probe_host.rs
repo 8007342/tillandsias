@@ -188,12 +188,40 @@ fn demote_now(model: &str, fault: &RuntimeFault) {
         tracing::warn!(error = %e, "experts probe: runtime demotion not written");
         return;
     }
-    let (plan, _) = crate::experts_measure::report_with(&m, &cache, &versions);
+    // The inventory is not re-read on this path: the status line is about the
+    // device, and Unknown plans as before (2778-dy4p).
+    let none = crate::experts_inventory::HostInventory::default();
+    let (plan, _) = crate::experts_measure::report_with(&m, &cache, &versions, &none);
     tracing::warn!(
         device = %r.key.device, %model, ?fault,
         status = %plan["status_line"].as_str().unwrap_or(""),
         "experts probe: device demoted for this model at runtime; plan re-derived"
     );
+}
+
+/// 2845-fkc3: the previous plan's main and embedder and any pending upgrade,
+/// beside the probe cache.
+pub(crate) fn plan_memory_path() -> PathBuf {
+    cache_path().with_file_name("experts-plan-memory.json")
+}
+
+pub(crate) fn load_plan_memory() -> tillandsias_core::experts_rungs::PlanMemory {
+    std::fs::read_to_string(plan_memory_path())
+        .map(|b| tillandsias_core::experts_rungs::PlanMemory::from_json(&b))
+        .unwrap_or_default()
+}
+
+/// Write the plan memory through a temporary file and a rename.
+pub(crate) fn save_plan_memory(
+    mem: &tillandsias_core::experts_rungs::PlanMemory,
+) -> Result<(), String> {
+    let path = plan_memory_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, mem.to_json()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
 /// Write the cache through a temporary file and a rename.
@@ -472,6 +500,7 @@ mod tests {
             },
             prefill_tps: Some(1.0),
             decode_tps: None,
+            p90_ms: None,
             measured_at: "t".into(),
         });
         let v = |d: &str| {
@@ -559,6 +588,7 @@ mod tests {
             },
             prefill_tps: Some(900.0),
             decode_tps: None,
+            p90_ms: None,
             measured_at: "t".into(),
         });
         let embedder_device = |c: &ProbeCache| {

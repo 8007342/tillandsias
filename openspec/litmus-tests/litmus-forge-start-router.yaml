@@ -26,12 +26,12 @@ critical_path:
   - step: "every lane reaches and starts the router; lane=expert travels and never waits; callers tag; negative control"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-start-router.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:forge-start-router:11 arms"
+    expected_behavior: "ok:forge-start-router:12 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "eleven arms: EVERY-LANE, LIVE-START, NO-WAIT, FIELD, PASSTHROUGH, CALLERS, NEG-LANE, SERVE-VIA, REFUSE, NO-LOOP, NEG-SERVE"
+  expected_log: "twelve arms: EVERY-LANE, LIVE-START, NO-WAIT, FIELD, PASSTHROUGH, CALLERS, NEG-LANE, SERVE-VIA, REFUSE, NO-LOOP, NEG-SERVE, NO-LOAD"
   log_fields:
     spec: "inference-policy-router"
     test: "forge-start-router"

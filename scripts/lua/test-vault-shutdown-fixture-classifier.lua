@@ -1,10 +1,11 @@
--- @trace order:1140-i6ct, order:2301-eny9, spec:tillandsias-vault
+-- @trace order:1140-i6ct, order:2301-eny9, order:2859-vktr, spec:tillandsias-vault
 --
 -- The guard 1140-i6ct's `unscoreable: unpinnable-until-the-guard-exists` was
--- waiting on. HERMETIC: sources the classifier out of
--- scripts/test-vault-shutdown-forwards-sigterm.sh and drives it with injected
--- values. No podman, no container, no clock, so it is safe to wire into the
--- gate, which the live fixture is not and must not be. Lua port of the .sh.
+-- waiting on. HERMETIC: drives common.vault_shutdown.classify, the verdict of
+-- the live fixture scripts/lua/test-vault-shutdown-forwards-sigterm.lua, with
+-- injected values. No podman, no container, no clock, so it is safe to wire
+-- into the gate, which the live fixture is not and must not be. Until 2859-vktr
+-- the classifier was a bash function this file sourced out of the retired .sh.
 --
 -- WHAT IT EXISTS TO PREVENT, in yoga's words on the row: "a vintage check that
 -- short-circuits the measurement would make the fixture unable to fail at all,
@@ -18,37 +19,25 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("vault-shutdown-fixture-classifier")
-local ROOT = fixture.repo_root()
-local SUBJECT = "scripts/test-vault-shutdown-forwards-sigterm.sh"
 
-local function could_not_run(reason)
-    verdict.emit("could-not-run:vault-shutdown-fixture-classifier:" .. reason, 3)
+local okm, vs = pcall(require, "common.vault_shutdown")
+if not okm or type(vs.classify) ~= "function" then
+    verdict.emit("could-not-run:vault-shutdown-fixture-classifier:classifier-absent", 3)
 end
-
-if not fs.exists(SUBJECT) then could_not_run("no-fixture") end
-
-local function bash(script, args)
-    local spec = { fixture.posix_shell(), "-s", "--", cwd = ROOT,
-        env = { TILLANDSIAS_VAULT_FIXTURE_LIB = "1" }, stdin = script }
-    for _, a in ipairs(args or {}) do spec[#spec + 1] = a end
-    return T:run(spec)
+-- The live fixture must classify through this module, or this file pins a
+-- classifier nobody runs.
+local LIVE = fs.read("scripts/lua/test-vault-shutdown-forwards-sigterm.lua") or ""
+if not LIVE:find('require "common.vault_shutdown"', 1, true) or not LIVE:find("vs.classify(", 1, true) then
+    verdict.emit("could-not-run:vault-shutdown-fixture-classifier:live-fixture-does-not-use-the-module", 3)
 end
-
--- The LIB guard is what makes this hermetic. If it ever stops working the
--- source below runs the live fixture, so assert the function arrived.
-local SOURCE = ". " .. SUBJECT .. " || exit 97\n"
-    .. "command -v vault_shutdown_classify >/dev/null 2>&1 || exit 98\n"
-local probe = bash(SOURCE .. "echo loaded\n")
-if probe.code == 97 then could_not_run("fixture-would-not-source") end
-if probe.code ~= 0 or text.trim(probe.stdout or "") ~= "loaded" then could_not_run("classifier-absent") end
 
 -- args: elapsed, budget, exit_code, entrypoint
 local function arm(name, want_rc, want_txt, args)
-    local r = bash(SOURCE .. 'vault_shutdown_classify "$@" 2>&1\n', args)
-    local said = tostring(r.stdout)
+    local rc, lines = vs.classify(args[1], args[2], args[3], args[4])
+    local said = table.concat(lines or {}, "\n")
     T:arm(name .. " (rc=" .. want_rc .. ", says '" .. want_txt .. "')",
-        r.code == want_rc and said:find(want_txt, 1, true) ~= nil,
-        "rc=" .. tostring(r.code) .. " " .. said)
+        rc == want_rc and said:find(want_txt, 1, true) ~= nil,
+        "rc=" .. tostring(rc) .. " " .. said)
 end
 
 -- ARM 1: the green. 1s against a 15s budget, exit 0, this tree's entrypoint.

@@ -1,5 +1,5 @@
--- @trace spec:dev-build, order:1596-ivhr, order:2708-itkj
--- @env TILLANDSIAS_PLAN_BIN
+-- @trace spec:dev-build, order:1596-ivhr, order:2708-itkj, order:2894-nn6s
+-- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-evidence-bundle-litmus-summary.lua — PORTED from
 -- test-evidence-bundle-litmus-summary.sh (1596-ivhr). The evidence bundle's
@@ -17,6 +17,9 @@
 --               prose FAIL token, so arm 1's logs report a failure
 --   5 DASHBOARD the evidence keys of an existing dashboard are rewritten in place,
 --               its other keys and their order untouched (2708-itkj)
+--   6 TRACES    the bundle carries the counts this checkout's validator reports; they come
+--               from the validator's verdict, and a validator
+--               that gives none ends the run with no bundle (2894-nn6s)
 --
 -- The parser arms ask scripts/lua/generate-evidence-bundle.lua itself (the .sh
 -- until 2708-itkj), through its --litmus-count-fixture=<log:log:...> mode; its
@@ -32,7 +35,7 @@ local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel"
 local REL = "target/plan-scratch/evidence-bundle-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 local S = ROOT .. "/" .. REL
 fs.mkdir(REL)
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").named_plan_binary() or ""
 if PLAN == "" then PLAN = ROOT .. "/target/release/tillandsias-plan" end
 local SUBJECT = ROOT .. "/scripts/lua/generate-evidence-bundle.lua"
 local passed, failed = 0, 0
@@ -126,6 +129,48 @@ else
         and v.zeta == 1 and zi and pi and ai and zi < pi and pi < ai then
         ok("DASHBOARD the evidence keys are rewritten in place, other keys and their order kept")
     else bad("DASHBOARD rc=" .. tostring(r.code) .. " " .. d:sub(1, 300)) end
+
+    local v6 = proc.run({ argv = { PLAN, "script", "run", "scripts/lua/validate-traces.lua" }, timeout_ms = 1800000 })
+    local we, ww = (v6.stdout or ""):match("validate%-traces:errors=(%d+),warnings=(%d+)")
+    local tj = proc.run({ argv = { "tar", "xzOf", okp and type(v) == "table" and v.evidence_bundle_path or "/none", "traces-coverage.json" } })
+    local okt, t = pcall(json.parse, tj.stdout or "")
+    if we and okt and type(t) == "table" and t.errors == tonumber(we) and t.warnings == tonumber(ww)
+        and t.status == (we == "0" and "PASS" or "FAIL") and t.validator == "validate-traces.lua" then
+        ok("TRACES recorded as the validator reports them: errors=" .. we .. " warnings=" .. ww)
+    else bad("TRACES want errors=" .. tostring(we) .. " warnings=" .. tostring(ww) .. ", got " .. (tj.stdout or ""):sub(1, 200)) end
+end
+
+-- 6 TRACES: a whole run in a checkout of its own, with cargo and the litmus runner stubbed.
+do
+    local fixture = require "common.fixture"
+    local T = fixture.new("evidence-bundle-traces")
+    local repo = T:git_repo("traces")
+    fs.mkdir(repo.rel .. "/scripts/lua"); fs.mkdir(repo.rel .. "/bin")
+    fs.write(repo.rel .. "/bin/cargo", "#!/bin/sh\necho 'test result: ok. 1 passed'\n")
+    T:must{ "chmod", "+x", repo.abs .. "/bin/cargo" }
+    fs.write(repo.rel .. "/scripts/run-litmus-test.sh", "printf 'PASS:  1\\nFAIL:  0\\n'\n")
+    local function traces(validator)
+        fs.write(repo.rel .. "/scripts/lua/validate-traces.lua", validator)
+        local r = proc.run({ argv = { PLAN, "script", "run", SUBJECT, "--", repo.abs .. "/out" }, cwd = repo.abs, timeout_ms = 300000,
+            env = { PATH = repo.abs .. "/bin:" .. (env.get("PATH") or ""), DASHBOARD_FILE = repo.abs .. "/none.json" } })
+        local bundle = (r.stdout or ""):match("\n(/[^\n]*/evidence%-bundle%-[^\n]*%.tar%.gz)\n")
+        local body = bundle and proc.run({ argv = { "tar", "xzOf", bundle, "traces-coverage.json" }, timeout_ms = 60000 }).stdout or ""
+        if bundle then proc.run({ argv = { "rm", "-f", bundle } }) end
+        local okj, j = pcall(json.parse, body)
+        return r, okj and type(j) == "table" and j or {}, bundle
+    end
+    local r, j = traces('log.raw("ERROR: one")\nlog.raw("WARN:  two")\nverdict.emit("violation:validate-traces:errors=3,warnings=2", 1)\n')
+    if r.code == 0 and j.errors == 3 and j.warnings == 2 and j.status == "FAIL" and has(j.details or "", "ERROR: one") then
+        ok("TRACES errors the validator finds are recorded, and the bundle is made")
+    else bad("TRACES errors: rc=" .. tostring(r.code) .. " " .. json.encode(j) .. (r.stderr or ""):sub(1, 300)) end
+    r, j = traces('verdict.emit("ok:validate-traces:errors=0,warnings=7", 0)\n')
+    if r.code == 0 and j.errors == 0 and j.warnings == 7 and j.status == "PASS" then ok("TRACES a clean validator is PASS")
+    else bad("TRACES clean: rc=" .. tostring(r.code) .. " " .. json.encode(j) .. (r.stderr or ""):sub(1, 300)) end
+    local made
+    r, j, made = traces("this is no script\n")
+    if r.code == 2 and not made and has(r.stdout or "", "could-not-run:evidence-bundle:trace-validation") then ok("TRACES a validator with no verdict makes no bundle")
+    else bad("TRACES no verdict: rc=" .. tostring(r.code) .. " " .. tostring(made) .. " " .. (r.stdout or ""):sub(-300)) end
+    T:cleanup()
 end
 
 proc.run({ argv = { "rm", "-rf", S } })

@@ -19,9 +19,16 @@
 -- Usage: tillandsias-plan script run scripts/lua/census-sigpipe-verdict-pipelines.lua [-- --list]
 -- Verdict: ok:sigpipe-verdict-standing:<sites> sites in <files> files
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local DECIDER = "scripts/lua/check-sigpipe-verdict-pipelines-added.lua" -- the .sh until 2701-gr4c
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-if PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+if PLAN == "" then PLAN = named_plan_bin() or "" end
 if PLAN == "" then PLAN = "target/release/tillandsias-plan" end
 local list = (arg or {})[1] == "--list"
 local NAME = "sigpipe-verdict-standing"

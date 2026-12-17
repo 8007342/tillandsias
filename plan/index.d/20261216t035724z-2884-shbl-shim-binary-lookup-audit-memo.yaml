@@ -1,0 +1,26 @@
+packets:
+  - packet_id: shim-binary-lookup-audit
+    order: 2884-shbl
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [plan, lua, linux]
+    related: [2872-847h, 2872-79zg, 2872-ntxp, 2877-k55a]
+    title: "shim binary-lookup audit; follow-up to 2872-847h/79zg/ntxp; yoga finding relay-preflight"
+    context: |
+      The three thin shims (check-shell-ratchet, check-bash-dialect, check-mo-full-attestations) each carry their own
+      plan-binary lookup and broke three ways: a lane fixture with only TILLANDSIAS_PLAN_BIN (#2447), yoga's stripped
+      relay-preflight scratch tree (could-not-run:bash-dialect:no-plan-binary; yoga fixes the call site in #2345), and
+      fresh worktrees with no target/ (#2453 skip). Fix: the script runner exposes its own path, one shared lookup.
+    next_action: "script run sets arg[-1] to its own executable; one common.fixture shim lookup; stripped-env arms with hidden/bogus self-path controls."
+    exit_criteria:
+      - "each shim under a stripped env (no TILLANDSIAS_*, no common.fixture, no target/) run via script run gives the real verdict"
+      - "a hidden or bogus runner self-path gives the shim's named could-not-run:<check>:no-plan-binary"
+      - "caller audit table recorded in the PR"
+    unscoreable: "unpinnable-until-the-guard-exists: test-shell-ratchet.lua, test-check-bash-dialect.lua, test-check-mo-full-attestations.lua gain the self-path STRIPPED arms and controls in the fix commit"
+    events:
+    - {type: filed, ts: "2026-12-16T03:57:24Z", host: memo, summary: "coordinator 2026-12-15 follow-up to 2872-847h/79zg/ntxp and yoga's relay-preflight finding"}
+    - {type: claim, ts: "2026-12-16T03:57:24Z", host: memo, summary: "claimed by memo at filing"}

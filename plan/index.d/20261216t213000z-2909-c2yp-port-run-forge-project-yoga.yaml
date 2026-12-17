@@ -1,0 +1,23 @@
+packets:
+  - packet_id: port-run-forge-project-to-lua
+    order: 2909-c2yp
+    title: "Port scripts/run-forge-project.sh to Lua"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/run-forge-project.sh
+      - scripts/lua/run-forge-project.lua
+      - scripts/lua/test-run-forge-project.lua
+    unscoreable: "fixture-scored"
+    context: >-
+      183 lines that launch one forge container without the tray, to reproduce launch
+      failures. Nothing calls it and no test runs it; 1118-zvai found it had been creating
+      the enclave network without --internal.
+    exit_criteria:
+      - "The podman calls and their arguments are the shell script's, on a stubbed podman and once for real on an isolated network."
+      - "A fixture pins the isolation flags, the internal network, the single proxy list and the CA path, and a litmus step runs it."
+      - "The shell script is gone and every reference names the Lua one."

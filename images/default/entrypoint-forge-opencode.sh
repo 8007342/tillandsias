@@ -41,6 +41,10 @@ if [ "${TILLANDSIAS_FORGE_MSG_DRY_RUN:-}" = "1" ]; then
     exit 0
 fi
 
+# ORDER 2862-m7m2: the lane is known BEFORE lib-common.sh is sourced, because
+# lib-embed-endpoint.sh resolves the embed endpoint at source time and picks
+# the forge default (inference:11434) only when it can see this.
+export TILLANDSIAS_HOST_KIND="forge"
 source /usr/local/lib/tillandsias/lib-common.sh
 source /usr/local/lib/tillandsias/lib-local-models.sh
 
@@ -55,7 +59,6 @@ load_agent_profile   # lib-common; 1517-p83m (the /opt path never existed), 1743
 # by the prepare-commit-msg hook installed in lib-common.sh.
 export TILLANDSIAS_AGENT_NAME="OpenCode"
 export TILLANDSIAS_GENERATED_BY="tool=opencode"
-export TILLANDSIAS_HOST_KIND="forge"
 
 # @trace spec:simplified-tray-ux
 # EXIT trap: pause on error so the popup terminal stays open long enough to
@@ -174,6 +177,9 @@ forge_step_done auth-check
 # latest OpenAI Luna/Terra/Sol/Astra only with an OpenAI login. After the auth
 # check so `opencode auth list` sees the login. Never fails the launch.
 opencode_cloud_agents_config "$OC_BIN" /home/forge/.config/opencode/config.json
+# @trace order:2882-23cm: the slim first-turn prompt of a small tier (role map
+# first_turn_prompt), after every agent exists. Other tiers: unchanged.
+opencode_first_turn_prompt /home/forge/.config/opencode/config.json
 
 trace_lifecycle "entrypoint" "opencode ready"
 
@@ -246,6 +252,22 @@ forge_step_mark
 show_banner "opencode"
 forge_step_done banner
 
+# ── TUI detail defaults (operator 2026-12-11) ──────────────
+# Thinking, timestamps and generic tool output are shown by default in the
+# OpenCode and Local Models lanes. Only ABSENT keys are seeded, so a choice the
+# user made in OpenCode's settings survives the next launch.
+_oc_kv="$HOME/.local/state/opencode/kv.json"
+mkdir -p "${_oc_kv%/*}" 2>/dev/null || true
+node -e '
+const fs = require("fs"), f = process.argv[1];
+let kv = {};
+try { kv = JSON.parse(fs.readFileSync(f, "utf8")) || {}; } catch {}
+const want = { thinking_mode: "show", timestamps: "show", generic_tool_output_visibility: true, tool_details_visibility: true };
+let changed = false;
+for (const [k, v] of Object.entries(want)) if (!(k in kv)) { kv[k] = v; changed = true; }
+if (changed) fs.writeFileSync(f, JSON.stringify(kv));
+' "$_oc_kv" 2>/dev/null || echo "[entrypoint] note: could not seed OpenCode TUI defaults in $_oc_kv" >&2
+
 # ── Synthetic first prompt (startup skill) ─────────────────
 # @trace spec:project-bootstrap-readme
 # Write a synthetic first message to OpenCode's init-prompt path so the
@@ -292,6 +314,19 @@ fi
 export TERM="${TERM:-xterm-256color}"
 export COLORTERM="${COLORTERM:-truecolor}"
 export FORCE_COLOR="${FORCE_COLOR:-3}"
+# ── Non-interactive tool shells (order 2870-5zz8) ───────────────────────────
+# The agent's bash tool has no TTY to answer a pager, an editor or a credential
+# prompt. A local-model agent prefixed ~every git command with
+# `CI=true GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat PAGER=cat GIT_EDITOR=: ...` out
+# of fear of hanging. Set them once here so its commands stay short. Each keeps
+# a value that arrived from outside.
+export GIT_TERMINAL_PROMPT="${GIT_TERMINAL_PROMPT:-0}"
+export GCM_INTERACTIVE="${GCM_INTERACTIVE:-never}"
+export GIT_PAGER="${GIT_PAGER:-cat}"
+export PAGER="${PAGER:-cat}"
+export GIT_EDITOR="${GIT_EDITOR:-:}"
+export GIT_MERGE_AUTOEDIT="${GIT_MERGE_AUTOEDIT:-no}"
+export DEBIAN_FRONTEND="${DEBIAN_FRONTEND:-noninteractive}"
 # One-line renderer self-diagnostic: size/colors/terminfo say instantly whether a
 # still-degraded render is a WIDTH problem (screen-on-serial winsize not seeding
 # the guest) or a MISSING-TERMINFO problem (ncurses-term absent in the image).
@@ -357,6 +392,21 @@ if [ -r /usr/local/lib/tillandsias/lib-provider-limit.sh ] \
     exit 75
 fi
 if [ -n "${TILLANDSIAS_OPENCODE_PROMPT:-}" ]; then
+    # 2918-9caj: the Local Models lane runs the prompt on the agent and model
+    # its config names (--agent/--model, opencode 1.19.6 `run`); otherwise
+    # OpenCode's own default (build · big-pickle) wins. A cloud model under
+    # --local-models is refused before anything runs. Other lanes: unchanged.
+    oc_lane_args=()
+    if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then
+        if ! _oc_sel="$(local_models_run_selection /home/forge/.config/opencode/config.json)"; then
+            echo "$_oc_sel"
+            trace_lifecycle "exec" "$_oc_sel (2918-9caj)"
+            exit 78
+        fi
+        { IFS= read -r _oc_agent; IFS= read -r _oc_model; } <<<"$_oc_sel"
+        [ -n "$_oc_agent" ] && oc_lane_args+=(--agent "$_oc_agent")
+        oc_lane_args+=(--model "$_oc_model")
+    fi
     # 2609-pqts: the guard's verdict on the lane log, measured, not inferred.
     forge_print_credential_guard_verdict "${PROJECT_DIR:-$PWD}"
     trace_lifecycle "exec" "launching prompted opencode run (supervised, 767-nkkq)"
@@ -369,7 +419,7 @@ if [ -n "${TILLANDSIAS_OPENCODE_PROMPT:-}" ]; then
         /usr/local/bin/opencode-tool-start-follower &
     fi
     exec /usr/local/bin/harness-supervisor opencode \
-        "$OC_BIN" run "${oc_auto_args[@]}" "${oc_format_args[@]}" "$TILLANDSIAS_OPENCODE_PROMPT"
+        "$OC_BIN" run "${oc_auto_args[@]}" "${oc_lane_args[@]}" "${oc_format_args[@]}" "$TILLANDSIAS_OPENCODE_PROMPT"
 elif [ "$IS_DIAGNOSTICS" = "true" ]; then
     trace_lifecycle "exec" "launching unattended opencode run (supervised, 767-nkkq)"
     # Execute the unattended loop run command.

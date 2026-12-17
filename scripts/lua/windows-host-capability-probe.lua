@@ -107,7 +107,7 @@ end
 -- STATUS=OK IS REPORTED, AND SEPARATELY FROM USABILITY. A device Windows calls healthy is still
 -- unusable BY US: every engine runs inside the guest, which cannot reach it (806-2r4s). The two
 -- reason strings are the fleet's existing vocabulary.
--- JSON null: json.null is nil in this runner (a key set to it vanishes), so take the sentinel that
+-- JSON null: json.null is that same sentinel since 2804-dybh; this local predates it. Take the sentinel that
 -- json.parse itself returns for null, which json.encode writes back as null.
 local NULL = json.parse("[null]")[1]
 local function nz(v) if v == nil or v == NULL then return nil end return v end

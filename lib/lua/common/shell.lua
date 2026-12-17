@@ -62,13 +62,30 @@ local function dir()
             else
                 local got, t = pcall(env.get, "TMPDIR")
                 local tmp = (got and t ~= nil and t ~= "") and t or "/tmp"
-                scratch.declare(tmp .. "/plan-shell")
+                -- 2815-heta: on a host whose TMPDIR is not /tmp (and a consumer
+                -- that did not declare TMPDIR) this legacy declare is refused
+                -- with an opaque scratch.declare message, read as script-error.
+                -- The binary is what is missing: say so, as could-not-run.
+                local dok, derr = pcall(scratch.declare, tmp .. "/plan-shell")
+                if not dok then
+                    io.stderr:write("why  this tillandsias-plan predates scratch.declare_temp (2801-i2bv), and the legacy fallback "
+                        .. tmp .. "/plan-shell was refused: " .. tostring(derr) .. "\n")
+                    io.stderr:write("remedy  rebuild tillandsias-plan (cargo build --release -p tillandsias-plan) and rerun\n")
+                    verdict.emit("could-not-run:common-shell:plan-binary-lacks-declare_temp", 3)
+                end
             end
         end
     end
     -- a per-process leaf, so two scripts sharing a root cannot collide
     local leaf = "common-shell-" .. hash.sha256(tostring({}) .. tostring(os and os.time and os.time() or "")):sub(1, 12)
-    DIR = { rel = leaf, abs = scratch.mkdir(leaf) }
+    -- native Windows: scratch.mkdir answers a \\?\C:\... path, which bash cannot open (rc 127;
+    -- doris, msys 2026-12-11). The same rewrite as fixture.plain_path (2158-vrb7), inlined so
+    -- common.shell needs no other module.
+    local abs = scratch.mkdir(leaf)
+    local unc = type(abs) == "string" and abs:match("^\\\\%?\\UNC\\(.*)$")
+    local drv = type(abs) == "string" and abs:match("^\\\\%?\\(%a:.*)$")
+    if unc then abs = "//" .. unc:gsub("\\", "/") elseif drv then abs = drv:gsub("\\", "/") end
+    DIR = { rel = leaf, abs = abs }
     return DIR
 end
 

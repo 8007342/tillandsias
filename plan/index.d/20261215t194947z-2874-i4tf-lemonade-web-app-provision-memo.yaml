@@ -1,0 +1,27 @@
+packets:
+  - packet_id: lemonade-menu-item-opens-json-404-web-app-not-provisioned
+    order: 2874-i4tf
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [inference, lemonade, tray, linux]
+    related: [2867-9nkg]
+    title: "Linux tray Lemonade item opens a JSON 404: lemond's web-app bundle is not provisioned"
+    context: |
+      operator-reported 2026-12-15. The Linux tray's Lemonade item (2867-9nkg, PR #2431/#2433) opens
+      http://inference:13305/, which answers 404 application/json. lemond 2026.50.5 serves its web app
+      from resources/web-app beside the binary, registering / and /web-app/ only when that directory
+      exists at start; the embeddable ubuntu tarball we install ships no web-app directory. The fedora
+      rpm of the same release carries /opt/share/lemonade-server/resources/web-app.
+    next_action: "Provision resources/web-app from the sha-pinned release rpm in lemonade-lane.sh; gate the menu item on GET / answering 200 text/html; fixtures for both."
+    exit_criteria:
+      - "lemonade-lane.sh installs resources/web-app/index.html from a sha256-pinned release asset; a wrong digest refuses"
+      - "the tray item is offered only when the web-app URL answers 200 text/html"
+      - "live: curl -sI http://inference:13305/ from the enclave shows 200 text/html after an inference rebuild"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus inference-lemonade-web-app-provisioned lands in the fix commit"
+    events:
+    - {type: filed, ts: "2026-12-15T19:49:47Z", host: memo, summary: "operator-reported 2026-12-15 priority bug"}
+    - {type: claim, ts: "2026-12-15T19:49:47Z", host: memo, summary: "claimed by memo at filing (over-wip: operator-reported priority bug)"}

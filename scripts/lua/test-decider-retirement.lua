@@ -81,14 +81,20 @@ end
 -- preflight-fixtures-default-target.sh: it judges the no-runner regime;
 -- 2710-q7tg adds provider-limit-relay.sh: the tray spawns it with no plan resolver;
 -- 2717-7v6d adds three fixtures that drive a real gate, a self-TERM trap, or nix.)
-for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/ensure_toolbox.sh", "scripts/check-yaml-reader-availability.sh", "scripts/check-issue-citation-convention.sh", "scripts/check-gate-memory-floor.sh", "scripts/verify-version-monotonic.sh", "scripts/setup-podman-registries.sh", "scripts/verify.sh",
+for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/ensure_toolbox.sh", "scripts/check-yaml-reader-availability.sh", "scripts/check-gate-memory-floor.sh", "scripts/verify-version-monotonic.sh", "scripts/setup-podman-registries.sh", "scripts/verify.sh",
     "scripts/preflight-fixtures-default-target.sh", "scripts/provider-limit-relay.sh",
     "scripts/test-gate-stamp-memoization.sh", "scripts/test-pending-capability-row-does-not-wedge.sh",
     "scripts/test-nix-cache-service.sh", "scripts/check-host-tools.sh",
     -- 2761-h4fg: runs before the plan binary exists; its control reads the wrapper env.
     "scripts/check-no-competing-gate.sh",
     -- 2763-gz9t: the plan binary hosts Lua (plan-binary-current); four release.yml jobs have no plan binary (release-asset-integrity).
-    "scripts/check-plan-binary-current.sh", "scripts/check-release-asset-integrity.sh" } do want[#want + 1] = f end
+    "scripts/check-plan-binary-current.sh", "scripts/check-release-asset-integrity.sh",
+    -- 2853-zmvs: GH_TOKEN is env-blocked in the runner and 1903-djsq forbids killing a keyring client.
+    "scripts/check-credential-channel.sh",
+    -- 2851-kzra: a keyring client is abandoned, never killed (1903-djsq), and the push probe's token is a name the runner refuses (2847-6u6c).
+    "scripts/credential-keyring-probes.sh",
+    -- 2872-fusw: the merge driver's fallback for when merge-floor-min.lua cannot run (no plan binary).
+    "scripts/merge-floor-driver.sh" } do want[#want + 1] = f end
 -- 2790-cj6j (triage R13): every file build.sh sources runs inside its bash process.
 for _, f in ipairs({ "scripts/with-tillandsias-builder.sh", "scripts/with-wsl2-builder.sh", "scripts/with-nix-builder.sh",
     "scripts/common.sh", "scripts/timing-log.sh", "scripts/change-class.sh", "scripts/shared-target.sh",

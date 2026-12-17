@@ -162,7 +162,7 @@ low-end hosts made the CPU bottlenecks visible. Until the counter in
   or the pre-push hook refuses is at least sonnet, opus if it could let a
   red tree land. An UNTAGGED row is opus (operator 2026-09-27: "No size
   tags get Opus") and the tier is a floor. A session states its tier to the
-  selector (`scripts/select-work-batch.sh <role> --tier <t>`, 1437-vdz5)
+  selector (`tillandsias-plan script run scripts/lua/select-work-batch.lua -- <role> --tier <t>`, 1437-vdz5)
   and runs a cheaper packet through `scripts/lua/claude-delegate.lua implement
   <order>` (1437-yjf6) or a dedicated `./repeat --model haiku` session
   (1437-m5yx); the host session keeps verify and commit. A host may also
@@ -185,7 +185,7 @@ low-end hosts made the CPU bottlenecks visible. Until the counter in
   harness with no transcript. The typed form was:
 
   ```
-  scripts/cycle-metrics.sh --emit-tokens host=<h> cycle=<id> \
+  tillandsias-plan metrics-emit tokens host=<h> cycle=<id> \
       main_ctx=<n> subagent_tokens=<n> agents=<n> \
       by_model=<opus:3,haiku:39> label=<what the delegation was for>
   ```
@@ -489,19 +489,19 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    `bash scripts/nix-toolbox.sh capability` answers `ok:nix-capability:*`
    (host OR toolbox), never `command -v nix`: on Silverblue hosts nix lives
    only in the toolbox, and a `command -v` read skipped all of these steps on
-   lenovinha and macuahuitl (order 2162-evv5) — (`scripts/test-nix-toolbox.sh`,
+   lenovinha and macuahuitl (order 2162-evv5) — (`scripts/lua/test-nix-toolbox.lua`,
    `scripts/check-nix-deps-stability.sh` — daily, not per-commit: each is a
    flake evaluation), the enclave nix binary cache on Linux hosts with a
    running enclave (`scripts/nix-cache-service.sh ensure` then
    `scripts/test-nix-cache-service.sh` — order 801-kqme; serves the persistent
    795-h8er store to the enclave so a disposable forge lands warm without any
    host path being mounted into it), reap defunct delegate handles
-   (`delegate-outcome.sh sweep`), verify the
+   (`tillandsias-plan script run scripts/lua/delegate-outcome.lua -- sweep`), verify the
    dev-environment expert containers are up + fresh (`dev_environment_experts` —
    the same ephemeral RAG experts + commit-hook RAG retraining the forge runs),
    and confirm this host is visible in the capability matrix (order 850-bif2):
    ```bash
-   scripts/check-capability-row.sh   # ok:capability-row-current:<host> | due:no-capability-row:<host>
+   tillandsias-plan script run scripts/lua/check-capability-row.lua   # ok:capability-row-current:<host> | due:no-capability-row:<host>
                                      # | stale:capability-row-drifted:<host>:row-only=…,probe-only=…
                                      # | stale:capability-row-expired:<host>:age=<n>s
    ```
@@ -540,7 +540,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    hosts because nothing ever asked, and capability routing (847-wgy4) cannot
    route to hardware it cannot see:
    ```bash
-   bash scripts/host-capability-probe.sh --fragment \
+   tillandsias-plan script run --helper scripts/lua/host-capability-probe.lua -- --fragment \
      > "plan/index.d/$(date -u +%Y%m%dt%H%M%Sz)-capability-row-$(hostname -s | tr 'A-Z' 'a-z').yaml"
    ```
    then commit it with the cycle's plan changes. Never hand-assemble a row
@@ -661,13 +661,13 @@ The criteria that gated the original rejoin, kept because they are still what
   both halves. What one host CANNOT prove is the cross-host half — a row
   claimed HERE being skipped THERE. That is the second host's first job, and it
   is worth doing deliberately before it drains anything.
-- **The selector separates hosts.** `select-work-batch.sh <role> --seed <host>`
+- **The selector separates hosts.** `select-work-batch.lua -- <role> --seed <host>`
   returns disjoint batches for different seeds — different epic, different
   packets, and `urgent=` no longer forces every host to one head. This FAILED
   on 2026-08-19 (three seeds, one byte-identical batch) and the `--seed` flag
   did not exist then. **Pass your hostname as `--seed`.** The default is
   `${TILLANDSIAS_HOST_KIND:-host}-$(date -u +%Y%m%d)`
-  (`scripts/select-work-batch.sh:232`), which varies by host KIND and date — not
+  (the `if SEED == ""` default in `scripts/lua/select-work-batch.lua`), which varies by host KIND and date — not
   by host. Two Linux boxes therefore derive the same seed every day whether or
   not that variable is set, so separation is available but NOT automatic: a
   second host that forgets the flag collides exactly as the fleet did before.
@@ -745,13 +745,13 @@ to be DOWN on first boot (`down:forge-plan`, `degraded(not-built)`):
 `scripts/cycle-preflight.sh` builds `./target/release/tillandsias-plan`, the
 same binary the MCP wrapper serves — work through it by path and record the
 outage, per `mcp_first_read_path`. And like every joining host, pass your
-hostname as `--seed` to `select-work-batch.sh`.
+hostname as `--seed` to `select-work-batch.lua`.
 
 **Publish your capability row before you drain anything** (order 850-bif2).
-`scripts/check-capability-row.sh` answers whether the matrix can see you AND
+`scripts/lua/check-capability-row.lua` answers whether the matrix can see you AND
 whether what it sees is still true (order 889-ewvt); on `due:`, `stale:…drifted`
 or `stale:…expired` generate and commit a row with
-`scripts/host-capability-probe.sh --fragment` (Linux/macOS/forge loci; the
+`tillandsias-plan script run --helper scripts/lua/host-capability-probe.lua -- --fragment` (Linux/macOS/forge loci; the
 windows-host locus keeps its own generator). `drifted` is the urgent one: the
 committed row disagrees with a live probe, and routing that consumes it will
 send work to hardware this host does not have — that is how the release gate
@@ -1304,7 +1304,7 @@ read at the start of the day and of every cycle.
 Run at Start-Of-Cycle, alongside the guards above:
 
 ```bash
-scripts/check-mcp-expert-health.sh
+tillandsias-plan script run scripts/lua/check-mcp-expert-health.lua
 ```
 
 It speaks the MCP `initialize` handshake to each expected expert and prints
@@ -1493,7 +1493,7 @@ useful, efficient, sound, and complete?* — and end in exactly one disposition:
 (fixed/tuned, update stamp), or **obsoleted** (delete/tombstone with same-commit
 removal of dependents). Apply the **discard-over-repair bias**: discard a stale
 component rather than repair it when a fresh implementation would be better.
-`scripts/freshness-inventory.sh` emits the coverage report + top stale
+`tillandsias-plan script run scripts/lua/freshness-inventory.lua` emits the coverage report + top stale
 components each `./build.sh --ci` run; the report grammar is pinned by
 `litmus:freshness-inventory-shape`. A freshness audit is a valid reduction step
 on its own and counts toward burndown.
@@ -1863,7 +1863,7 @@ it stranded.
 ### Cycle batch triage — decide the batch BEFORE draining
 
 ```bash
-scripts/select-work-batch.sh <linux|macos|windows|any>
+tillandsias-plan script run scripts/lua/select-work-batch.lua -- <linux|macos|windows|any>
 ```
 
 Run this once, at the top of the drain, and take the batch it prints. It selects
@@ -1893,7 +1893,7 @@ make the overhead smaller; it amortizes it across more delivered work, which is
 the only lever available without weakening the contract itself.
 
 Budgets, which the selector already implements — do not restate a different
-number here, and if this text and `scripts/select-work-batch.sh` ever disagree,
+number here, and if this text and `scripts/lua/select-work-batch.lua` ever disagree,
 the SCRIPT is right and this paragraph is stale:
 
 - non-forge hosts: adaptive **6 → 10** (order 682-yiz7, evidence-backed tuning)
@@ -1920,7 +1920,7 @@ batch — same `epic=socket-audit-master`, same `pick=2/3`, same score, same hea
 packet. Two independent reasons, and neither is fixable by reseeding:
 
 - The default seed is `${TILLANDSIAS_HOST_KIND:-host}-<date>`
-  (select-work-batch.sh:232). `TILLANDSIAS_HOST_KIND` is set only inside the
+  (the `if SEED == ""` default in scripts/lua/select-work-batch.lua). `TILLANDSIAS_HOST_KIND` is set only inside the
   forge, so every bare-metal host falls back to the literal `host` and they all
   seed identically. Even when set it is host KIND, so three Linux boxes collide
   with each other regardless.
@@ -2032,18 +2032,18 @@ claim it so a concurrent cycle does not independently produce the identical edit
 claim instead of eyeballing the ledger:
 
 ```bash
-scripts/claim-ledger-node.sh claim <node-id>   # e.g. release-nix-cache-ref-scoping/choose-approach
+tillandsias-plan script run scripts/lua/claim-ledger-node.lua -- claim <node-id>   # e.g. release-nix-cache-ref-scoping/choose-approach
 ```
 
-It emits exactly one line matching
-`^(claimed|reclaimed|in-flight|released|free):[a-z0-9._/-]+$` and exits `0` when
-this cycle owns the node (`claimed:`/`reclaimed:`) or non-zero (`in-flight:`)
-when a live lease is held elsewhere — in which case skip that node and pick the
+It prints one verdict: `ok:ledger-claim:claimed:<id>` or
+`ok:ledger-claim:reclaimed:<id>` (exit `0`) when this cycle owns the node,
+`blocked:ledger-claim:in-flight:<id>` (exit `1`) when a live lease is held
+elsewhere — in which case skip that node and pick the
 next eligible one. The lease is an advisory, CRDT-friendly reservation, not a
 mutex on the file: it respects the stable-ID + idempotent-merge preconditions in
 `methodology/between-commits-work-discipline.yaml`, so a missed or expired lease
 never corrupts state (at worst two cycles converge on the same safe edit).
-Release with `scripts/claim-ledger-node.sh release <node-id>` after the closure
+Release with `... claim-ledger-node.lua -- release <node-id>` after the closure
 is committed; expired leases (default TTL 4h) are auto-reclaimed. Pinned by
 `litmus:ledger-node-claim-shape`.
 
@@ -2152,17 +2152,19 @@ Only `linux_mutable` performs global coordination:
    based on `origin/linux-next` (a `work/<order>` ref or the coordinator's
    own checkout), with npm on PATH (host or `tillandsias-builder`):
    ```bash
-   scripts/openspec-pin.sh check    # ok:openspec-pin-current:<v> | due:openspec-bump:<pin>-><latest> | unknown:…
-   scripts/openspec-pin.sh bump     # only on due: (or `bump --to <v>` to re-level at the current pin)
-   scripts/openspec-pin.sh drift    # must print ok:openspec-generated-matches-pin before committing
+   tillandsias-plan script run scripts/lua/openspec-pin.lua -- check    # ok:openspec-pin-current:<v> | due:openspec-bump:<pin>-><latest> | unknown:…
+   tillandsias-plan script run scripts/lua/openspec-pin.lua -- bump     # only on due: (or `bump --to <v>` to re-level at the current pin)
+   tillandsias-plan script run scripts/lua/openspec-pin.lua -- drift    # must print ok:openspec-generated-matches-pin before committing
    ```
    `bump` installs the new version into a version-keyed cache, runs
    `openspec update --force` with an ISOLATED openspec config (the profile is
    derived from the committed workflows, never from the machine running it),
-   writes the pin, and never commits. On `bumped:openspec:<old>-><new>:<n>-paths`,
+   puts the local notes of `openspec/cli-overlay.md` back (a note written only
+   into a generated file is lost at a bump), writes the pin, and never commits.
+   On `ok:openspec-bumped:<old>-><new>:<n>-paths`,
    commit everything it changed as ONE change, subject
    `chore(openspec): bump CLI <old> -> <new>`, and land it like any work ref.
-   On `review:openspec-bump:…`, stop and read stderr. It names either
+   On `blocked:openspec-bump-review:…`, stop and read stderr. It names either
    generated files that still disagree with the pin, or a superseded copy the
    CLI left behind instead of overwriting (1.13.2: "Left 11 files in .codex/
    that differ from the copy in .agents/"). Remove only the copy the CLI names
@@ -2221,7 +2223,7 @@ distinct — measure before you optimize:
   here, right after running `scripts/cycle-metrics.sh` for the handoff and before
   Finalization commits — best-effort, the emit never fails the cycle:
   ```bash
-  scripts/cycle-metrics.sh --emit-flow \
+  tillandsias-plan metrics-emit flow \
     host=<this-host> \
     batch_epic=<from select-work-batch `batch: epic=`> \
     batch_seed=<from `batch: seed=`> \
@@ -2349,8 +2351,8 @@ Before exit:
    BEFORE the gate rather than after the next host finds the red:
 
    ```bash
-   scripts/litmus-covering-specs.sh --run --changed      # the specs to re-run
-   scripts/litmus-covering-specs.sh <path>...            # one file, with detail
+   tillandsias-plan script run scripts/lua/litmus-covering-specs.lua -- --run --changed   # the specs to re-run
+   tillandsias-plan script run scripts/lua/litmus-covering-specs.lua -- <path>...        # one file, with detail
    ```
 
    `./build.sh --check` runs NO litmus (deliberate — the suite is minutes, and

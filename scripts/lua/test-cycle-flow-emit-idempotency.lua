@@ -1,7 +1,7 @@
 -- @env PATH HOME
 -- @trace order:682-epud, order:801-tpxd, spec:meta-orchestration, order:2306-y8sg
 --
--- test-cycle-flow-emit-idempotency.lua — `cycle-metrics.sh --emit-flow` writes one record per
+-- test-cycle-flow-emit-idempotency.lua — `tillandsias-plan metrics-emit flow` (was cycle-metrics.sh --emit-flow, 2804-rvnj) writes one record per
 -- host+cycle. Ported from the .sh of the same name (2306-y8sg). Measured on windows
 -- 2026-08-15: one cycle whose finalization was retried wrote three records, and the reporter
 -- said cycles=8 over six. Retries happen on the cycles that went wrong, so duplicates add
@@ -22,11 +22,14 @@
 local fixture = require "common.fixture"
 local T = fixture.new("cycle-flow-emit-idempotency")
 local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
+local PLAN_ABS = fixture.plan_binary()
+if PLAN_ABS == "" then T:refuse("no-plan-binary", "metrics-emit needs a tillandsias-plan (2804-rvnj)") end
+if not fixture.is_abs(PLAN_ABS) then PLAN_ABS = fixture.repo_root() .. "/" .. PLAN_ABS:gsub("^%./", "") end
 local d = T:scratch()
 local LOG = d.abs .. "/flow.jsonl"
 
 local function emit(args, log)
-    local argv = { SH, ROOT .. "/scripts/cycle-metrics.sh", "--emit-flow" }
+    local argv = { PLAN_ABS, "metrics-emit", "flow" }
     for a in args:gmatch("%S+") do argv[#argv + 1] = a end
     return proc.run{ argv = argv, cwd = ROOT, timeout_ms = 60000, env = {
         PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_CYCLE_FLOW_LOG = log or LOG } }

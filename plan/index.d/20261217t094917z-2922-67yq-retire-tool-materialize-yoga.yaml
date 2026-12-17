@@ -1,0 +1,30 @@
+packets:
+  - packet_id: retire-tool-materialize-library
+    order: 2922-67yq
+    title: "Retire scripts/lib/tool-materialize.sh, its litmus and gate step 414"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lib/tool-materialize.sh
+      - scripts/lib/no-tool-path.sh
+      - scripts/lua/test-tool-materialize.lua
+      - scripts/lua/test-tool-materialize-litmus-surfaces-arm.lua
+      - openspec/litmus-tests/litmus-tool-materialization.yaml
+      - scripts/gate-steps.d/414-1269-gfdi.step
+    unscoreable: "fixture-scored"
+    context: |
+      Asked for by the coordinator (macuahuitl-fedora, 2026-12-17) once #2503 landed.
+      The library copies a toolbox tool onto the host so that a script running jq in a
+      loop is not slow. Its one caller, loop-success-probe.sh, is Lua since 2920-uhht
+      and parses JSON in the runner. Only its own fixture sources it now.
+      It was the design of 914-ahsy, still ready: of the 17 scripts that row names, 14
+      are no longer shell and the other three (bench-accel-lane, bench-inference-floor,
+      spec-index-ensure) never used it.
+      Gate step 414 took 17.9 s in each of three runs on yoga; the litmus fixture 12 s.
+      The gate skips the step while its declared inputs are unchanged.
+    exit_criteria:
+      - "the library, scripts/lib/no-tool-path.sh, their two fixtures, the litmus and gate step 414 are gone, and nothing names them outside history"

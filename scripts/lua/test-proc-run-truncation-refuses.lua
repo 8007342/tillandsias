@@ -13,6 +13,9 @@
 --   4 allow_truncated = true returns the clipped table, still truncated=true, ok=false
 --   5 common.proc.run TYPES it instead of raising: outcome "could-not-run"
 --   6 a non-boolean allow_truncated is a programmer error and raises
+--   7 an OLDER binary, whose proc.run does not know the field, still runs common.proc.run:
+--     one refused call, one retry without the field, truncation still typed
+--   8 ... and any other error is raised once, never retried
 --
 -- Verdict: ok:proc-run-truncation-refuses:<n> arms | violation:...:<n>-failed
 
@@ -45,4 +48,23 @@ T:arm("5 common.proc.run types truncation as could-not-run instead of raising", 
 local ok6, e6 = pcall(proc.run, { argv = bytes(1), allow_truncated = "yes", timeout_ms = 30000 })
 T:arm("6 a non-boolean allow_truncated raises", not ok6 and tostring(e6):find("allow_truncated must be a boolean", 1, true) ~= nil,
     "ok=" .. tostring(ok6) .. " err=" .. tostring(e6):sub(1, 200))
+
+-- 7/8 stand in for the binary by swapping the global proc common.proc calls through.
+local real, calls = proc, {}
+local function with_run(f, spec)
+    calls = {}
+    _G.proc = { run = function(s) calls[#calls + 1] = s; return f(s) end }
+    local ok, r = pcall(cproc.run, spec)
+    _G.proc = real
+    return ok, r
+end
+local ok7, r7 = with_run(function(s)
+    if s.allow_truncated ~= nil then error("proc.run: unknown field 'allow_truncated' (fields: argv, cwd)") end
+    return { status = "exited", code = 0, truncated = true, stdout = "clip" }
+end, { argv = { "x" } })
+T:arm("7 an older binary without the field still answers, typed", ok7 and r7.outcome == "could-not-run" and #calls == 2
+    and calls[2].allow_truncated == nil, "ok=" .. tostring(ok7) .. " calls=" .. #calls .. " r=" .. tostring(ok7 and r7.outcome or r7))
+local ok8, e8 = with_run(function() error("proc.run: unknown field 'argvv'") end, { argv = { "x" } })
+T:arm("8 another error raises once and is not retried", not ok8 and #calls == 1 and tostring(e8):find("argvv", 1, true) ~= nil,
+    "ok=" .. tostring(ok8) .. " calls=" .. #calls .. " err=" .. tostring(e8))
 T:finish()

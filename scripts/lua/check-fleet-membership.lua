@@ -193,8 +193,10 @@ else skip("daily-maintenance:no-gate") end
 
 -- ---- 8. experts (ask, don't read: the MCP experts must answer) -------------
 if PROBES ~= "1" then skip("experts:probes-disabled")
-elseif fs.exists(ROOT .. "/scripts/check-mcp-expert-health.sh") then
-    local o, rc = guard('bash scripts/check-mcp-expert-health.sh')
+elseif PB == "" then skip("experts:no-binary")
+elseif fs.exists(ROOT .. "/scripts/lua/check-mcp-expert-health.lua") then
+    -- 2826-xpwu: the probe is Lua on the one runner (PB, section 4)
+    local o, rc = sh('cd "$1" || exit 90\n"$2" script run scripts/lua/check-mcp-expert-health.lua 2>&1\n', ROOT, PB)
     if rc == 0 then ok("experts:" .. last_line(o)) else todo("experts:" .. last_line(o) .. ":scripts/dev-host-experts.sh") end
 else skip("experts:no-probe") end
 

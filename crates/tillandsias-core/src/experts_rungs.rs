@@ -38,7 +38,12 @@
 //!   an integrated GPU or an NPU at `probe-pending`, so nothing is placed on
 //!   one before its probe exists. Memory is still accounted the same way.
 //! - 2778-dy4p pulls: [`ModelInventory`]. A model reported missing makes its
-//!   rung `needs-download`; the plan never pulls.
+//!   rung `needs-download` with the catalog's download size
+//!   ([`Plan::needs_download`]); the plan never pulls. A candidate whose
+//!   licence class is not ungated and permissive ([`licence_admits`]) is
+//!   dropped before ranking and listed in [`Plan::excluded`]; it is never a
+//!   candidate, whatever it would fit. The host's inventory is
+//!   crates/tillandsias-headless/src/experts_inventory.rs.
 //! - 2778-zczq residency enforcement: [`Plan::actions`] lists the loads and
 //!   Experts unloads the plan implies. Nothing here sends them.
 //!
@@ -211,6 +216,186 @@ pub struct Candidate {
     pub overhead_mib: u64,
     pub ctx_max: u64,
     pub ctx_min: u64,
+    /// 2778-dy4p: the download size, reported with `needs-download`.
+    #[serde(default)]
+    pub download_bytes: u64,
+    /// 2778-dy4p: the licence class, as images/models/lemonade-catalog.tsv
+    /// spells it: `open:<spdx>` or `gated:<name>`. Only an `open:` class
+    /// whose SPDX id is in [`PERMISSIVE_LICENCES`] is ever a candidate.
+    #[serde(default)]
+    pub licence: String,
+}
+
+/// 2778-dy4p: the SPDX ids a model may carry and still be a candidate: the
+/// permissive register (crates/tillandsias-headless/src/imagegen_tiers.rs
+/// `PERMISSIVE_LICENCES`; a headless test keeps the two equal). Anything else
+/// (gated, community, research, non-commercial, unknown) needs the operator's
+/// accept-licence decision, which the router never makes.
+pub const PERMISSIVE_LICENCES: &[&str] = &[
+    "apache-2.0",
+    "mit",
+    "bsd-2-clause",
+    "bsd-3-clause",
+    "creativeml-openrail-m",
+    "openrail++",
+    "openrail",
+    "openrail-m",
+    "cc-by-4.0",
+];
+
+/// Whether a licence class admits a model as a candidate: `open:<spdx>` with
+/// a permissive id. `gated:*`, a non-permissive `open:*`, and an empty or
+/// unknown class are refused (fail closed).
+pub fn licence_admits(class: &str) -> bool {
+    class.strip_prefix("open:").is_some_and(|spdx| {
+        PERMISSIVE_LICENCES.contains(&spdx.trim().to_ascii_lowercase().as_str())
+    })
+}
+
+/// 2844-8bbc: the licence class of a present model that is not in the
+/// catalog. It is already on disk, so using it needs no licence decision; it
+/// is never a download candidate (its `download_bytes` is 0 and it is only
+/// ever planned when the inventory reports it on disk). A download still goes
+/// through [`licence_admits`].
+pub const ON_DISK_LICENCE: &str = "on-disk:present";
+
+fn admits_candidate(c: &Candidate) -> bool {
+    licence_admits(&c.licence) || c.licence == ON_DISK_LICENCE
+}
+
+/// 2844-8bbc: what a present model is for, from Lemonade's `type`/`labels`,
+/// else the catalog, else the name (`embed`, `rerank`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PresentKind {
+    Chat,
+    Embedding,
+    /// Reranker, image, speech, ...: never a main or an embedder.
+    Other,
+}
+
+/// 2844-8bbc: one model the host's engine reports on disk.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PresentModel {
+    pub id: String,
+    pub kind: PresentKind,
+    /// The engine's reported size, when it reports one.
+    pub size_bytes: Option<u64>,
+    /// The best agreeing decode speed a probe record holds for this id.
+    pub measured_decode_tps: Option<f64>,
+}
+
+/// The weights estimate for a present model: the reported size, else the
+/// largest `<n>B` parameter count in its id at Q4 (~0.6 GiB per billion).
+/// `None` when neither is known: such a model is never planned, since its fit
+/// cannot be shown.
+fn present_weights_mib(p: &PresentModel) -> Option<u64> {
+    if let Some(b) = p.size_bytes.filter(|b| *b > 0) {
+        return Some(b.div_ceil(1024 * 1024));
+    }
+    let id = p.id.to_ascii_lowercase();
+    let bytes = id.as_bytes();
+    let mut best: Option<f64> = None;
+    for (i, ch) in bytes.iter().enumerate() {
+        if *ch != b'b' || i == 0 || !bytes[i - 1].is_ascii_digit() {
+            continue;
+        }
+        if bytes.get(i + 1).is_some_and(|n| n.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let mut j = i;
+        while j > 0 && (bytes[j - 1].is_ascii_digit() || bytes[j - 1] == b'.') {
+            j -= 1;
+        }
+        if j > 0 && bytes[j - 1].is_ascii_alphabetic() {
+            continue;
+        }
+        if let Ok(n) = id[j..i].parse::<f64>() {
+            best = Some(best.map_or(n, |b: f64| b.max(n)));
+        }
+    }
+    best.map(|n| (n * 0.6 * 1024.0).ceil() as u64)
+}
+
+/// 2844-8bbc: the catalog extended with the present models it does not name,
+/// for the main and embedder roles.
+///
+/// Ranking rule within a role (the order [`derive`] tries candidates in; it
+/// takes the first that is on disk and fits, so a model too large for the
+/// budget is passed over for the next):
+/// 1. catalog candidates, in catalog order (their rung): a present one wins;
+/// 2. then present models the catalog does not name that carry a measured
+///    claim (an agreeing probe record), fastest first;
+/// 3. then the rest, largest estimated size first, so the largest that fits
+///    the role's headroom is taken.
+///
+/// A present model of [`PresentKind::Other`], or with no size estimate, is
+/// never added. Catalog candidates keep their place, so with nothing present
+/// the result is the catalog unchanged.
+pub fn with_present(cat: &[Candidate], present: &[PresentModel]) -> Vec<Candidate> {
+    let mut out = cat.to_vec();
+    // A present chat model the catalog names only as an explainer is also a
+    // main candidate, with the catalog's own figures: otherwise a host whose
+    // only present main is too large would admit that explainer and leave
+    // main none, although the same model fits as main.
+    let mut as_main: Vec<Candidate> = present
+        .iter()
+        .filter(|p| p.kind == PresentKind::Chat)
+        .filter(|p| {
+            !cat.iter()
+                .any(|c| c.role == CatalogRole::Main && c.id.eq_ignore_ascii_case(&p.id))
+        })
+        .filter_map(|p| {
+            cat.iter()
+                .find(|c| c.role == CatalogRole::Explainer && c.id.eq_ignore_ascii_case(&p.id))
+        })
+        .map(|c| Candidate {
+            role: CatalogRole::Main,
+            rung: None,
+            ..c.clone()
+        })
+        .collect();
+    as_main.sort_by(|a, b| b.weights_mib.cmp(&a.weights_mib).then(a.id.cmp(&b.id)));
+    as_main.dedup_by(|a, b| a.id == b.id);
+    let mut extra: Vec<(&PresentModel, Candidate)> = present
+        .iter()
+        .filter(|p| !cat.iter().any(|c| c.id.eq_ignore_ascii_case(&p.id)))
+        .filter_map(|p| {
+            let weights = present_weights_mib(p)?;
+            let (role, kv, overhead, ctx) = match p.kind {
+                PresentKind::Chat => (CatalogRole::Main, 160, 400, (32768, 8192)),
+                PresentKind::Embedding => (CatalogRole::Embedder, 56, 100, (8192, 2048)),
+                PresentKind::Other => return None,
+            };
+            Some((
+                p,
+                Candidate {
+                    id: p.id.clone(),
+                    role,
+                    rung: None,
+                    quant: "present".into(),
+                    weights_mib: weights,
+                    kv_mib_per_1k: kv,
+                    overhead_mib: overhead,
+                    ctx_max: ctx.0,
+                    ctx_min: ctx.1,
+                    download_bytes: 0,
+                    licence: ON_DISK_LICENCE.into(),
+                },
+            ))
+        })
+        .collect();
+    extra.sort_by(|(a, ca), (b, cb)| {
+        let ka = a.measured_decode_tps.unwrap_or(-1.0);
+        let kb = b.measured_decode_tps.unwrap_or(-1.0);
+        kb.total_cmp(&ka)
+            .then(cb.weights_mib.cmp(&ca.weights_mib))
+            .then(ca.id.cmp(&cb.id))
+    });
+    out.extend(extra.into_iter().map(|(_, c)| c));
+    // After every other main: a larger present main still wins when it fits.
+    out.extend(as_main);
+    out
 }
 
 impl Candidate {
@@ -240,6 +425,12 @@ fn cand(
         overhead_mib,
         ctx_max: ctx.0,
         ctx_min: ctx.1,
+        // A GGUF download is the weights file: its size is the resident
+        // weights estimate (the catalog's sizes are the GGUF file sizes).
+        download_bytes: weights_mib * 1024 * 1024,
+        // Every compiled-in candidate is Apache-2.0 (Qwen3, Qwen3.5,
+        // nomic-embed-text-v1; lemonade-catalog.tsv `open:apache-2.0`).
+        licence: "open:apache-2.0".to_string(),
     }
 }
 
@@ -445,6 +636,33 @@ pub enum ProbeVerdict {
 pub struct MeasuredSpeed {
     pub prefill_tps: Option<f64>,
     pub decode_tps: Option<f64>,
+    /// 2918-exrb: p90 per-prompt wall time on the probe set, in ms.
+    pub p90_ms: Option<f64>,
+}
+
+/// 2918-exrb: the latency SLO a small resident model's class must meet, as
+/// p90 per-prompt wall time on the probe set (experts-probe-v1, 16-token
+/// chat answers), in ms. A device whose measured p90 meets it is placed by
+/// least GPU memory first ([`vram_rank`]): RAM is plentiful and VRAM scarce
+/// (operator direction 2026-12-16). Measured on an APU 2026-12-17: the 4B
+/// classifier p90 is 658 ms on the CPU, the 0.6B embedder 58 ms
+/// (plan/issues/small-model-placement-design-2026-12-17.md).
+pub fn latency_slo_ms(role: CatalogRole) -> Option<f64> {
+    match role {
+        CatalogRole::Embedder => Some(100.0),
+        _ => Some(1000.0),
+    }
+}
+
+/// 2918-exrb: the order devices are preferred in when each meets the SLO:
+/// the device that spends the least GPU memory first.
+fn vram_rank(kind: DeviceKind) -> u8 {
+    match kind {
+        DeviceKind::Npu => 0,
+        DeviceKind::Cpu => 1,
+        DeviceKind::IntegratedGpu => 2,
+        DeviceKind::DiscreteGpu | DeviceKind::Metal => 3,
+    }
 }
 
 /// Whether a device has passed the repeated output-agreement probe against
@@ -542,6 +760,27 @@ pub struct RungStatus {
     pub remedy: Option<String>,
     /// The model that would serve it, when one was considered.
     pub model: Option<String>,
+    /// 2778-dy4p: with `needs-download`, the model's download size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_bytes: Option<u64>,
+}
+
+/// 2778-dy4p: a model the plan would use and that is not on disk. Reported,
+/// never pulled: the download is the operator's decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeedsDownload {
+    /// `main`, `embedder` or the rung's name.
+    pub role: String,
+    pub model: String,
+    pub bytes: u64,
+}
+
+/// 2778-dy4p: a catalog model dropped before ranking because its licence is
+/// not ungated and permissive. Never a candidate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Excluded {
+    pub model: String,
+    pub licence: String,
 }
 
 /// What the plan implies for the router to do. 2778-zczq enforces these.
@@ -593,6 +832,12 @@ pub struct Plan {
     pub unused_devices: Vec<DeviceNote>,
     pub budget: Budget,
     pub measurement_key: String,
+    /// 2778-dy4p: what the plan would download, with sizes. Nothing pulls it.
+    #[serde(default)]
+    pub needs_download: Vec<NeedsDownload>,
+    /// 2778-dy4p: catalog models excluded by licence before ranking.
+    #[serde(default)]
+    pub excluded: Vec<Excluded>,
 }
 
 impl Plan {
@@ -636,6 +881,277 @@ pub enum MeasurementRefusal {
 /// The ROUTE-4 / ZC-1 floor: at least 10% of RAM, never less than 1 GiB.
 pub fn swap_floor_mib(ram_total_mib: u64) -> u64 {
     (ram_total_mib * HEADROOM_PERCENT / 100).max(MIN_FLOOR_MIB)
+}
+
+/// Available RAM minus the reservation and the swap floor: the RAM pool's
+/// budget before any placement ([`Budget::ram_budget_mib`]).
+pub fn ram_budget_mib(m: &Measurement) -> u64 {
+    m.ram_available_mib
+        .min(m.ram_total_mib.saturating_sub(m.ram_reserved_mib))
+        .saturating_sub(swap_floor_mib(m.ram_total_mib))
+}
+
+/// 2845-fkc3: how long a strictly better (main, embedder) must keep fitting
+/// with the margin before the plan steps up to it.
+pub const UPGRADE_DWELL_SECS: u64 = 300;
+
+/// 2845-fkc3: the room a NEW admission must leave beyond its need. It is the
+/// pool headroom ([`HEADROOM_PERCENT`], the share a GPU pool already keeps
+/// back) applied to the RAM budget, which is what is left AFTER the swap
+/// floor, so the floor is not counted twice. It is never less than
+/// [`REDERIVE_GRAIN_MIB`], the noise the measurement key already ignores.
+/// Keeping a resident plan does not need it: the margin is the band.
+pub fn room_margin_mib(m: &Measurement) -> u64 {
+    (ram_budget_mib(m) * HEADROOM_PERCENT / 100).max(REDERIVE_GRAIN_MIB)
+}
+
+/// 2845-fkc3: what the planner remembers between launches.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanMemory {
+    /// The previous plan's main, embedder and explainer models.
+    #[serde(default)]
+    pub main: Option<String>,
+    #[serde(default)]
+    pub embedder: Option<String>,
+    #[serde(default)]
+    pub explainer: Option<String>,
+    /// A strictly better pick that fits with the margin, and when it was
+    /// first seen to (UNIX seconds).
+    #[serde(default)]
+    pub candidate: Option<Pick>,
+    #[serde(default)]
+    pub first_fit_at: Option<u64>,
+}
+
+impl PlanMemory {
+    pub fn from_json(s: &str) -> Self {
+        serde_json::from_str(s).unwrap_or_default()
+    }
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+    fn pick(&self) -> Pick {
+        Pick {
+            main: self.main.clone(),
+            embedder: self.embedder.clone(),
+            explainer: self.explainer.clone(),
+        }
+    }
+}
+
+/// The models a plan places, by role.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pick {
+    #[serde(default)]
+    pub main: Option<String>,
+    #[serde(default)]
+    pub embedder: Option<String>,
+    #[serde(default)]
+    pub explainer: Option<String>,
+}
+
+impl Pick {
+    pub fn of(p: &Plan) -> Self {
+        let id = |o: &Option<Placement>| o.as_ref().map(|x| x.model.clone());
+        Pick {
+            main: id(&p.main),
+            embedder: id(&p.embedder),
+            explainer: id(&p.explainer),
+        }
+    }
+    fn remember(&self) -> PlanMemory {
+        PlanMemory {
+            main: self.main.clone(),
+            embedder: self.embedder.clone(),
+            explainer: self.explainer.clone(),
+            candidate: None,
+            first_fit_at: None,
+        }
+    }
+}
+
+/// Rank of a model in its role, best first; none ranks last. An explainer
+/// ranks by its rung first (explain-large above explain-small).
+fn rank(cat: &[Candidate], role: CatalogRole, id: &Option<String>) -> usize {
+    id.as_ref().map_or(usize::MAX, |id| {
+        cat.iter()
+            .filter(|c| c.role == role)
+            .position(|c| &c.id == id)
+            .map(|i| {
+                let rung = cat
+                    .iter()
+                    .find(|c| c.role == role && &c.id == id)
+                    .and_then(|c| c.rung)
+                    .map_or(0, |r| r as usize);
+                rung * 100_000 + i
+            })
+            .unwrap_or(usize::MAX - 1)
+    })
+}
+
+fn ranks(cat: &[Candidate], p: &Pick) -> [usize; 3] {
+    [
+        rank(cat, CatalogRole::Main, &p.main),
+        rank(cat, CatalogRole::Embedder, &p.embedder),
+        rank(cat, CatalogRole::Explainer, &p.explainer),
+    ]
+}
+
+/// Whether `a` is strictly better than `b`, in the order main, embedder,
+/// explainer: a later role never outweighs an earlier one.
+fn better(cat: &[Candidate], a: &Pick, b: &Pick) -> bool {
+    ranks(cat, a) < ranks(cat, b)
+}
+
+/// 2845-fkc3: what launch did to one role, against the previous plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RoleChange {
+    /// The same model as the previous plan.
+    Kept,
+    /// A new model, or a better one, that fitted with the margin.
+    Admitted,
+    /// A worse model or none: the previous one no longer fitted.
+    SteppedDown,
+    /// No model, as before.
+    None,
+}
+
+impl RoleChange {
+    pub fn token(self) -> &'static str {
+        match self {
+            RoleChange::Kept => "kept",
+            RoleChange::Admitted => "admitted",
+            RoleChange::SteppedDown => "stepped-down",
+            RoleChange::None => "none",
+        }
+    }
+}
+
+/// Per role (`main`, `embedder`, `explainer`), what `now` is against `prev`.
+pub fn role_changes(
+    cat: &[Candidate],
+    prev: &PlanMemory,
+    now: &Pick,
+) -> [(&'static str, RoleChange); 3] {
+    let (pr, nr) = (ranks(cat, &prev.pick()), ranks(cat, now));
+    let was = prev.pick();
+    let ids = [
+        (&was.main, &now.main),
+        (&was.embedder, &now.embedder),
+        (&was.explainer, &now.explainer),
+    ];
+    let names = ["main", "embedder", "explainer"];
+    std::array::from_fn(|i| {
+        let (w, n) = ids[i];
+        let c = match (w, n) {
+            (None, None) => RoleChange::None,
+            _ if w == n => RoleChange::Kept,
+            _ if nr[i] < pr[i] => RoleChange::Admitted,
+            _ => RoleChange::SteppedDown,
+        };
+        (names[i], c)
+    })
+}
+
+/// `cat` with the main, embedder and explainer roles each limited to the one
+/// model `keep` names (none when it names none).
+fn limited(cat: &[Candidate], keep: &Pick) -> Vec<Candidate> {
+    cat.iter()
+        .filter(|c| {
+            let k = match c.role {
+                CatalogRole::Main => &keep.main,
+                CatalogRole::Embedder => &keep.embedder,
+                CatalogRole::Explainer => &keep.explainer,
+            };
+            k.as_ref() == Some(&c.id)
+        })
+        .cloned()
+        .collect()
+}
+
+/// 2845-fkc3: [`derive`] with a margin and hysteresis, pure over
+/// (measurement, previous memory, now).
+///
+/// - A new admission or a step up needs need + [`room_margin_mib`]: the
+///   fresh plan is derived with the margin taken out of available RAM.
+/// - The previous main, embedder and explainer are kept while they still fit
+///   WITHOUT the margin, placed in that order (main, then embedder, then the
+///   explainer), so keeping an explainer never crowds out the other two.
+///   When only the explainer no longer fits, it alone steps down; when main
+///   or the embedder no longer fits, the plan steps down to the fresh one at
+///   once.
+/// - A strictly better pick (main first, then embedder, then explainer)
+///   replaces the kept one only after it has kept fitting with the margin
+///   for [`UPGRADE_DWELL_SECS`].
+/// - A loaded main is never evicted: [`derive`] keeps it in either plan.
+pub fn derive_steady(
+    m: &Measurement,
+    cat: &[Candidate],
+    probe: &dyn AgreementProbe,
+    inventory: &dyn ModelInventory,
+    prev: &PlanMemory,
+    now: u64,
+) -> Result<(Plan, PlanMemory), MeasurementRefusal> {
+    let mut strict_m = m.clone();
+    strict_m.ram_available_mib = m
+        .ram_available_mib
+        .min(m.ram_total_mib.saturating_sub(m.ram_reserved_mib))
+        .saturating_sub(room_margin_mib(m));
+    let fresh = derive(&strict_m, cat, probe, inventory)?;
+    let fresh_pick = Pick::of(&fresh);
+    let prev_pick = prev.pick();
+    if prev_pick == Pick::default() {
+        return Ok((fresh, fresh_pick.remember()));
+    }
+    // Keep: only the previous models, no margin. First all three, then main
+    // and embedder alone (the explainer steps down by itself).
+    let mut held = None;
+    for keep in [
+        prev_pick.clone(),
+        Pick {
+            explainer: None,
+            ..prev_pick.clone()
+        },
+    ] {
+        let kept = derive(m, &limited(cat, &keep), probe, inventory)?;
+        if Pick::of(&kept) == keep {
+            held = Some((kept, keep));
+            break;
+        }
+    }
+    let Some((mut kept, kept_pick)) = held else {
+        // Main or the embedder is below need without the margin.
+        return Ok((fresh, fresh_pick.remember()));
+    };
+    // What the limited catalog cannot say, the fresh plan does.
+    if kept.main.is_none() {
+        kept.main_reason = fresh.main_reason;
+    }
+    if kept.explainer.is_none() {
+        for r in kept.rungs.iter_mut() {
+            if r.status == "unavailable"
+                && let Some(f) = fresh.rungs.iter().find(|f| f.rung == r.rung)
+                && f.status == "unavailable"
+            {
+                *r = f.clone();
+            }
+        }
+    }
+    if !better(cat, &fresh_pick, &kept_pick) {
+        return Ok((kept, kept_pick.remember()));
+    }
+    let since = match (&prev.candidate, prev.first_fit_at) {
+        (Some(c), Some(t)) if *c == fresh_pick => t,
+        _ => now,
+    };
+    if now.saturating_sub(since) >= UPGRADE_DWELL_SECS {
+        return Ok((fresh, fresh_pick.remember()));
+    }
+    let mut mem = kept_pick.remember();
+    mem.candidate = Some(fresh_pick);
+    mem.first_fit_at = Some(since);
+    Ok((kept, mem))
 }
 
 struct Pool {
@@ -735,9 +1251,12 @@ fn slots(
     probe: &dyn AgreementProbe,
     model: &str,
     metric: fn(&MeasuredSpeed) -> Option<f64>,
+    slo_ms: Option<f64>,
     notes: &mut Vec<DeviceNote>,
 ) -> Vec<Slot> {
     let mut all: Vec<(Slot, u8, Option<f64>)> = Vec::new();
+    // 2918-exrb: devices measured within the SLO, ranked by least VRAM.
+    let mut within: Vec<(Slot, u8)> = Vec::new();
     for (i, pool) in pools.list.iter().enumerate() {
         for id in &pool.devices {
             let d = device_or_cpu(m, id);
@@ -756,14 +1275,24 @@ fn slots(
                 }
                 ProbeVerdict::Pending => continue,
             }
-            let speed = probe.speed(&d, model).as_ref().and_then(metric);
+            let measured = probe.speed(&d, model);
+            let p90 = measured.as_ref().and_then(|s| s.p90_ms);
+            if let (Some(p), Some(slo)) = (p90, slo_ms)
+                && p <= slo
+            {
+                within.push(((i, id.clone()), vram_rank(d.kind)));
+                continue;
+            }
+            let speed = measured.as_ref().and_then(metric);
             all.push(((i, id.clone()), preference(d.kind), speed));
         }
     }
     all.sort_by_key(|(_, rank, _)| *rank);
-    // Selection: the first in preference order, unless a later device is
-    // measured faster than it (both measured).
-    let mut out = Vec::new();
+    within.sort_by_key(|(_, rank)| *rank);
+    // Selection: every device within the SLO first, least VRAM first; then
+    // the first in preference order, unless a later device is measured
+    // faster than it (both measured).
+    let mut out: Vec<Slot> = within.into_iter().map(|(s, _)| s).collect();
     while !all.is_empty() {
         let mut best = 0;
         for j in 1..all.len() {
@@ -852,11 +1381,31 @@ pub fn derive(
     if m.ram_total_mib == 0 {
         return Err(MeasurementRefusal::NoMemoryReading);
     }
+    // 2778-dy4p: a model whose licence is not ungated and permissive is never
+    // a candidate. It is dropped here, before any ranking or fit, so the best
+    // fit cannot be one; the plan names it with its licence class.
+    let mut excluded: Vec<Excluded> = Vec::new();
+    for c in cat.iter().filter(|c| !admits_candidate(c)) {
+        if !excluded.iter().any(|e| e.model == c.id) {
+            excluded.push(Excluded {
+                model: c.id.clone(),
+                licence: if c.licence.is_empty() {
+                    "unknown".into()
+                } else {
+                    c.licence.clone()
+                },
+            });
+        }
+    }
+    let admitted: Vec<Candidate> = cat
+        .iter()
+        .filter(|c| admits_candidate(c))
+        .cloned()
+        .collect();
+    let full_cat = cat;
+    let cat = admitted.as_slice();
     let floor = swap_floor_mib(m.ram_total_mib);
-    let ram_budget = m
-        .ram_available_mib
-        .min(m.ram_total_mib.saturating_sub(m.ram_reserved_mib))
-        .saturating_sub(floor);
+    let ram_budget = ram_budget_mib(m);
 
     // Experts models already loaded are ours to re-plan: their memory returns
     // to the pool they sit on. Main (and unknown-lane) models are never touched.
@@ -1000,14 +1549,27 @@ pub fn derive(
         // Already loaded: kept, and its memory is already out of `available`.
         Some(loaded_placement("main", l, cat))
     } else {
-        // The main lane keeps its model (the first candidate that fits at
-        // all); only its context gives way, down to its own minimum, to leave
-        // room for the Experts' smallest set: explain-large, then
-        // explain-small, then the embedder alone (ZC-2, ZC-4).
+        // 2844-8bbc rule. The main lane is planned first (ZC-2) but must
+        // leave the embedder room, since every Experts rung above
+        // excerpts-lexical needs it. So the main candidate is chosen at two
+        // floors in turn: first the first candidate in rank order that fits
+        // beside the embedder's smallest resident, then (only when none does)
+        // the first that fits at all. A smaller main beside the embedder thus
+        // beats a larger one that crowds it out. Once chosen, the model keeps
+        // its place and only its context gives way, down to its own minimum,
+        // to leave room for explain-large, then explain-small, then the
+        // embedder alone (ZC-2, ZC-4): an explainer never downgrades main.
+        // When no main fits beside the embedder, main is still kept (it is
+        // not itself a rung) and the trade is recorded as the excerpts
+        // rung's `would-evict-main`. The margin is the existing one: the
+        // swap floor and the pool headroom.
         let levels = [embed_min + large_min, embed_min + small_min, embed_min, 0];
-        let pick = by_role(CatalogRole::Main)
-            .filter(present)
-            .find_map(|c| pools.fit_reserving(c, &[1], &levels).map(|f| (c, f)));
+        let pick = [embed_min, 0].iter().find_map(|&floor_r| {
+            let at: Vec<i64> = levels.iter().copied().filter(|l| *l >= floor_r).collect();
+            by_role(CatalogRole::Main)
+                .filter(present)
+                .find_map(|c| pools.fit_reserving(c, &[1], &at).map(|f| (c, f)))
+        });
         match pick {
             Some((c, f)) => {
                 let device = pools.list[f.0].devices[0].clone();
@@ -1044,7 +1606,18 @@ pub fn derive(
         status: "unavailable".into(),
         reason: Some(reason),
         remedy: Some(reason.remedy().into()),
+        download_bytes: model
+            .as_ref()
+            .filter(|_| reason == Reason::NeedsDownload)
+            .and_then(|id| cat.iter().find(|c| &c.id == id))
+            .map(|c| c.download_bytes),
         model,
+    };
+    // Whether the licence filter removed every candidate a stage had.
+    let excluded_in = |role: CatalogRole, rung: Option<Rung>| {
+        full_cat
+            .iter()
+            .any(|c| c.role == role && c.rung == rung && !admits_candidate(c))
     };
 
     // Embedder decides between excerpts and excerpts-lexical.
@@ -1052,7 +1625,15 @@ pub fn derive(
     let embed_pick = by_role(CatalogRole::Embedder)
         .filter(present)
         .find_map(|c| {
-            let sl = slots(&pools, m, probe, &c.id, |s| s.prefill_tps, &mut unused);
+            let sl = slots(
+                &pools,
+                m,
+                probe,
+                &c.id,
+                |s| s.prefill_tps,
+                latency_slo_ms(c.role),
+                &mut unused,
+            );
             [large_min, small_min, 0].iter().find_map(|&reserve| {
                 sl.iter().find_map(|(i, dev)| {
                     pools
@@ -1065,10 +1646,31 @@ pub fn derive(
         embed_pick.map(|(c, dev, f)| place(&mut pools, "embedder", c, dev, f, &mut actions));
 
     let mut explainer = None;
-    let active = if embedder.is_none() {
+    let active = if main.is_none() && embedder.is_some() {
+        // 2844-8bbc: main takes precedence over every explainer. With no
+        // main (none present fits, or none is on disk), no explainer is
+        // admitted: the explainer rungs carry main's reason and the
+        // embedder alone answers at excerpts.
+        let r = main_reason.unwrap_or(Reason::DoesNotFit);
+        for rung in [Rung::ExplainLarge, Rung::ExplainSmall] {
+            rungs.push(unavailable(rung, r, None));
+        }
+        Rung::Excerpts
+    } else if embedder.is_none() {
         let any_embedder = by_role(CatalogRole::Embedder).any(|c| present(&c));
-        let r = if any_embedder {
+        let r = if any_embedder
+            && by_role(CatalogRole::Embedder)
+                .filter(present)
+                .any(|c| pools.fit(c, &[1], main_bonus, 0).is_some())
+        {
+            // 2844-8bbc: the main lane holds the room the embedder needs.
+            Reason::WouldEvictMain
+        } else if any_embedder {
             Reason::DoesNotFit
+        } else if by_role(CatalogRole::Embedder).next().is_none()
+            && excluded_in(CatalogRole::Embedder, None)
+        {
+            Reason::LicenceNotAccepted
         } else {
             Reason::NeedsDownload
         };
@@ -1078,7 +1680,9 @@ pub fn derive(
         rungs.push(unavailable(
             Rung::Excerpts,
             r,
-            by_role(CatalogRole::Embedder).next().map(|c| c.id.clone()),
+            by_role(CatalogRole::Embedder)
+                .find(|c| c.licence != ON_DISK_LICENCE)
+                .map(|c| c.id.clone()),
         ));
         Rung::ExcerptsLexical
     } else {
@@ -1088,7 +1692,14 @@ pub fn derive(
                 .filter(|c| c.rung == Some(rung))
                 .collect();
             if cands.is_empty() {
-                rungs.push(unavailable(rung, Reason::NeedsDownload, None));
+                // Every candidate was excluded by licence: the operator's
+                // accept-licence decision, not a download.
+                let reason = if excluded_in(CatalogRole::Explainer, Some(rung)) {
+                    Reason::LicenceNotAccepted
+                } else {
+                    Reason::NeedsDownload
+                };
+                rungs.push(unavailable(rung, reason, None));
                 continue;
             }
             let on_disk: Vec<&Candidate> = cands.iter().copied().filter(present).collect();
@@ -1105,7 +1716,15 @@ pub fn derive(
             // the rung's reason.
             let mut held: Option<(ProbeVerdict, &Candidate)> = None;
             'cands: for c in &on_disk {
-                let sl = slots(&pools, m, probe, &c.id, |s| s.decode_tps, &mut unused);
+                let sl = slots(
+                    &pools,
+                    m,
+                    probe,
+                    &c.id,
+                    |s| s.decode_tps,
+                    latency_slo_ms(c.role),
+                    &mut unused,
+                );
                 for (i, dev) in sl {
                     let Some((ctx, par, r)) = pools.fit_on(i, c, &parallels, None, 0) else {
                         continue;
@@ -1176,9 +1795,42 @@ pub fn derive(
             reason: None,
             remedy: None,
             model,
+            download_bytes: None,
         });
     }
     rungs.sort_by_key(|r| r.rung);
+
+    // 2778-dy4p: what the plan would download, with sizes. Reported only.
+    let mut needs_download: Vec<NeedsDownload> = Vec::new();
+    let size_of = |id: &str| cat.iter().find(|c| c.id == id).map(|c| c.download_bytes);
+    if main.is_none()
+        && main_reason == Some(Reason::NeedsDownload)
+        && let Some(c) = by_role(CatalogRole::Main).find(|c| c.licence != ON_DISK_LICENCE)
+    {
+        needs_download.push(NeedsDownload {
+            role: "main".into(),
+            model: c.id.clone(),
+            bytes: c.download_bytes,
+        });
+    }
+    for r in rungs
+        .iter()
+        .filter(|r| r.reason == Some(Reason::NeedsDownload))
+    {
+        if let Some(model) = &r.model
+            && !needs_download.iter().any(|n| &n.model == model)
+        {
+            needs_download.push(NeedsDownload {
+                role: if r.rung == Rung::Excerpts {
+                    "embedder".into()
+                } else {
+                    r.rung.name().into()
+                },
+                model: model.clone(),
+                bytes: size_of(model).unwrap_or(0),
+            });
+        }
+    }
 
     // Experts models loaded now and not in the plan: unload (zczq enforces).
     let planned: Vec<&str> = [&embedder, &explainer]
@@ -1226,6 +1878,8 @@ pub fn derive(
             ram_new_resident_mib: new_ram,
         },
         measurement_key: m.rederive_key(),
+        needs_download,
+        excluded,
     })
 }
 

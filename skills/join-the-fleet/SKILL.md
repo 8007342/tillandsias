@@ -129,7 +129,7 @@ Bare metal (all three OSes):
    --with-token`, stdin), never an agent.
 6. **Start-of-day maintenance**: `tillandsias-plan script run scripts/lua/check-daily-maintenance.lua`;
    on `due:*` run the Start Of Day gate in skills/meta-orchestration once.
-7. **Experts answer**: `scripts/check-mcp-expert-health.sh`; if not,
+7. **Experts answer**: `tillandsias-plan script run scripts/lua/check-mcp-expert-health.lua`; if not,
    `scripts/dev-host-experts.sh`. Reads go through the experts first
    (`plan_next`, `plan_status`, `methodology_ask`); the filesystem is the named
    fallback (CLAUDE.md, Bootstrap).
@@ -299,7 +299,7 @@ there.
      check-sigpipe-verdict-pipelines-added,
      check-plan-binary-probe-usage, check-litmus-pin-claims,
      check-script-exec-bits, check-added-fragments-parse,
-     check-scorable-obligation-added, and `cargo fmt --check`.
+     check-scorable-obligation-added (Lua), and `cargo fmt --check`.
      ONE COMMAND FOR THE WHOLE SEQUENCE (trims 2026-09-27, 1437-664a,
      landed): `scripts/relay-preflight.sh work/<order>` merges onto a
      scratch branch, runs cycle-preflight, the deciders above plus
@@ -307,7 +307,7 @@ there.
      check-jq-callsite-ratchet, preflight-fixtures-default-target and
      check-issue-citation-convention, `cargo fmt --check`, the touched
      fixtures, the touched crates' tests and the SCOPED covering litmus
-     (`litmus-covering-specs.sh --relay-scope`, 1437-yfuh), and prints
+     (`litmus-covering-specs.lua --relay-scope`, 1437-yfuh), and prints
      ONE verdict line on stdout with per-item lines on stderr. Canonical:
      `methodology/multi-host-development.yaml` →
      `pull_merge_cadence.relay_preflight`.
@@ -461,7 +461,7 @@ there.
   the verbatim `scripts/cycle-metrics.sh` block and a `tokens:` line
   (1119-6wn6); `subagent_tokens=0 agents=0` when nothing was spawned.
   The line's numbers come from the INSTRUMENT, not from memory: run
-  `scripts/cycle-metrics.sh --emit-tokens --from-transcript cycle=<id>
+  `tillandsias-plan metrics-emit tokens --from-transcript cycle=<id>
   label=<what>` at cycle end (1437-3pj7; it reads this session's own
   harness transcript and fills `main_ctx`, the sub-agent totals and
   `by_model`, or records `source=absent` when no transcript exists). A

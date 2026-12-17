@@ -26,7 +26,7 @@
 -- or `FAIL: ...` then violation:groundtruth-regime-fails-closed:<n>.
 
 local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
-local CHECK = env.get("TILLANDSIAS_TEST_CHECK") or (root .. "/scripts/check-groundtruth-regime-invariance.sh")
+local CHECK = env.get("TILLANDSIAS_TEST_CHECK") or (root .. "/scripts/lua/check-groundtruth-regime-invariance.lua")
 local rel = "target/plan-scratch/gt-fails-closed-" .. tostring(time.now_ms())
 local W = root .. "/" .. rel
 proc.run{ argv = { "mkdir", "-p", W } }
@@ -50,6 +50,9 @@ local function bad(m) log.raw("FAIL: " .. m); fail = fail + 1 end
 -- The fake: GT_MODE=kill|failcase, GT_SET=<basename>, GT_REGIME=live|dead.
 -- The dead regime is recognised by EXACTLY the check's closed-port endpoint.
 fs.write(rel .. "/plan", ([[#!/usr/bin/env bash
+# 2801-j55b: the mode comes from a FILE beside this wrapper, not the environment: the
+# Lua decider hands its grade children an allowlisted env, so GT_* would not arrive.
+[ -f "@W@/gt.env" ] && . "@W@/gt.env"
 if [ "${1:-}" = grade ] && [ -n "${GT_MODE:-}" ] && [ "$(basename "${2:-}")" = "${GT_SET:-}" ]; then
     regime=live
     [ "${TILLANDSIAS_INFERENCE_ENDPOINT:-}" = "http://127.0.0.1:1" ] && regime=dead
@@ -65,7 +68,7 @@ if [ "${1:-}" = grade ] && [ -n "${GT_MODE:-}" ] && [ "$(basename "${2:-}")" = "
     fi
 fi
 exec "@REAL@" "$@"
-]]):gsub("@REAL@", function() return REAL end))
+]]):gsub("@REAL@", function() return REAL end):gsub("@W@", function() return W end))
 proc.run{ argv = { "chmod", "+x", W .. "/plan" } }
 
 -- The first set in `ls` order (byte order under the runner's C locale).
@@ -88,8 +91,12 @@ local function run(extra)
         local v = env.get(k)
         if v then e[k] = v end
     end
-    for k, v in pairs(extra) do e[k] = v end
-    local p = proc.run{ argv = { "bash", CHECK, "--strict" }, env = e, timeout_ms = 600000 }
+    local mode = {}
+    for k, v in pairs(extra) do mode[#mode + 1] = k .. "=" .. v end
+    fs.write(rel .. "/gt.env", table.concat(mode, "\n") .. "\n")
+    -- 2801-j55b: the decider is Lua, run by the REAL runner; the fake `plan` reaches it
+    -- through TILLANDSIAS_PLAN_BIN, which it tries first, as resolve_plan_binary did.
+    local p = proc.run{ argv = { REAL, "script", "run", CHECK, "--strict" }, env = e, timeout_ms = 600000 }
     return text.trim(p.stdout or ""), p.code
 end
 

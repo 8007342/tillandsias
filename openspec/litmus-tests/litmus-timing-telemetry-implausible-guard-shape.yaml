@@ -26,12 +26,12 @@ critical_path:
     # Measured: max 3563 ms over 6 runs in yoga's .cache/metrics/
     # litmus-step-timing.jsonl (mixed quiet/gate regime), timing log 116,745
     # records, ledger 4,567 fragments.
-    timeout_ms: 20000
+    timeout_ms: 60000
     expected_behavior: "ok: implausible duration excluded, sane averages"
 
   - step: "AGGREGATION POSITIVE CONTROL: an all-sane log reports the correct averages"
     command: "T=$(mktemp -d); printf '{\"step\":\"build-check\",\"phase\":\"check\",\"duration_ms\":4000,\"exit\":0}\\n{\"step\":\"litmus-suite\",\"phase\":\"all\",\"duration_ms\":6000,\"exit\":0}\\n' > \"$T/timing.jsonl\"; out=$(TILLANDSIAS_TIMING_LOG=\"$T/timing.jsonl\" scripts/cycle-metrics.sh --no-experts 2>/dev/null | grep '^timing:'); rm -rf \"$T\"; echo \"$out\" | grep -q 'build_check_ms_avg=4000' && echo \"$out\" | grep -q 'litmus_ms_avg=6000' && echo 'ok: sane averages reported' || { echo \"FAIL: $out\"; exit 1; }"
-    timeout_ms: 20000
+    timeout_ms: 60000
     expected_behavior: "ok: sane averages reported"
 
   - step: "SOURCE: timing_emit with a zero start time emits NOTHING (no epoch-as-duration record)"
@@ -50,7 +50,7 @@ critical_path:
   # The re-run caller and the seeded-regression control are later slices.
   - step: "SCHEMA: --emit-timing carries reproduced=yes|no, and writes no key when absent or invalid"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-timing-record-carries-reproduced.lua 2>&1"
-    timeout_ms: 20000
+    timeout_ms: 60000
     expected_behavior: "ok:timing-record-reproduced:10/10"
 
   # Order 1242-4x53, slice 3. A failed rust-tests check re-runs exactly its

@@ -1,4 +1,4 @@
--- @env TILLANDSIAS_MCP_SURFACE_STAMP TILLANDSIAS_EXPERT_HEALTH_LOG TILLANDSIAS_MCP_SURFACE_MAX_AGE TILLANDSIAS_MCP_SURFACE_NOW TILLANDSIAS_AGENT_ID TILLANDSIAS_PLAN_BIN
+-- @env TILLANDSIAS_MCP_SURFACE_STAMP TILLANDSIAS_EXPERT_HEALTH_LOG TILLANDSIAS_MCP_SURFACE_MAX_AGE TILLANDSIAS_MCP_SURFACE_NOW TILLANDSIAS_AGENT_ID TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:801-m9tk, order:737-zcj5, order:770-f6u4, order:531, order:1125-92xa, order:2761-h4fg
 -- @trace invariant:plan_is_queried_via_mcp_server_avoiding_heuristic_parsing
 --
@@ -44,7 +44,7 @@
 -- on stdout too (the .sh: stderr only; both exit 2).
 --
 -- THE HEALTH-LOG PATH (1125-92xa, 890-t9pu): the reader and the writer
--- (check-mcp-expert-health.sh) must resolve one path. The .sh sourced
+-- (check-mcp-expert-health.lua) must resolve one path. The .sh sourced
 -- scripts/metrics-log-path.sh; the runner refuses a bash child, so this asks
 -- the plan binary's `metrics-log-path`, the Rust mirror of that rule which
 -- test-metrics-log-path-agreement.lua holds equal to it. When it cannot be
@@ -77,7 +77,7 @@ end
 local function health_log()
     local p = env.get("TILLANDSIAS_EXPERT_HEALTH_LOG") or ""
     if p ~= "" then return p end
-    local bin = env.get("TILLANDSIAS_PLAN_BIN") or ""
+    local bin = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.named_plan_binary() or nil end)() or ""
     if bin == "" then bin = "target/release/tillandsias-plan" end
     local top = run({ "git", "rev-parse", "--show-toplevel" })
     local root = top.code == 0 and trim(top.stdout) or ""

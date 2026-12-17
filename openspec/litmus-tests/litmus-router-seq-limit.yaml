@@ -1,0 +1,36 @@
+# @trace spec:inference-policy-router
+# @trace order:2875-3w9v
+#
+# Operator-requested 2026-12-15, coordinator-measured on macuahuitl: Qwen4-35B-A3B
+# runs at ctx 131072 and Qwen3-4B at 32768, both --parallel 4 --kv-unified, yet
+# every lemonade-router model advertised a flat 65536 to OpenCode. Falsified: with
+# the router and lib-local-models.sh of linux-next 5063c339d (before 2875-3w9v)
+# arms LIVE, WRITE, STATIC, REAL and POSITIVE fail (every model says its whole
+# pool); only the NEGATIVE control (a pure verifier) passes.
+name: litmus:router-seq-limit
+spec: inference-policy-router
+phase: pre-build
+description: "OpenCode's limit.context per local model is what ONE sequence of its server holds: np 1 -> ctx; without --kv-unified -> floor(ctx/np); with it -> min(ctx, floor(ctx/np * 2 * 0.9)) (own slot plus one spare sibling slot, less 10% headroom). The router's /v1/limits and opencode_router_limits (live and static from the role map's param_sets) agree; a model with no ctx info keeps the pool / chat_ctx_size; linux-cuda's Qwen4 says 58982, above OpenCode's ~42.3k first turn."
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH (every arm is live; build.sh runs them through the tillandsias-builder toolbox when the host has none); the plan binary (resolve_plan_binary) and bash; a stub Lemonade reached by name on localhost, no network
+
+critical_path:
+  - step: "per-model per-sequence limits, live and static, the real linux-cuda profile, and the flat-65536 negative control"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-seq-limit.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:router-seq-limit:6 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "arms LIVE, WRITE, STATIC, REAL, NEGATIVE, POSITIVE"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-seq-limit"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is seqLimit()/seqShape()/limits() in images/default/opencode-router.mjs and opencode_router_limits in images/default/lib-local-models.sh"
+  command: "grep -nE 'function seqLimit|function seqShape|async function limits|SEQ_SPARE_SLOTS' images/default/opencode-router.mjs"

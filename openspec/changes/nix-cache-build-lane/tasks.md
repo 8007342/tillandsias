@@ -40,7 +40,7 @@ from the design's "What remains" so completion is checkable).
 
 ## Remaining
 
-- [ ] End-to-end verdict on this host: `scripts/check-nix-builder-e2e.sh`
+- [ ] End-to-end verdict on this host: `tillandsias-plan script run scripts/lua/check-nix-builder-e2e.lua`
       against a running cache (blocked at reconciliation time — see the
       ledger event on 790-6n2k for the exact state).
 - [ ] Store-topology measurement: (A) copy-based populate vs (B)
