@@ -1,0 +1,31 @@
+packets:
+  - packet_id: port-claim-ledger-node-to-lua
+    order: 2921-zza8
+    title: "Port scripts/claim-ledger-node.sh to Lua and give an expired lease one winner"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/claim-ledger-node.sh
+      - scripts/lua/claim-ledger-node.lua
+      - scripts/lua/test-ledger-node-claim-resolution.lua
+      - openspec/litmus-tests/litmus-ledger-node-claim-shape.yaml
+      - scripts/drain-queue.sh
+      - skills/meta-orchestration/SKILL.md
+    unscoreable: "fixture-scored"
+    context: |
+      scripts/claim-ledger-node.sh promises one winner per node. That holds for a
+      fresh node and fails for an expired lease: each claimer that saw it expired
+      removes the directory, a faster winner's new lease included, and makes its own.
+      Measured on yoga 2026-12-17, 8 claimers on one expired lease: more than one
+      winner in 40 rounds of 40, four in the last. The litmus races a fresh node only.
+      scripts/drain-queue.sh goes on to launch an agent on every answer except
+      in-flight, so also on unknown, when nothing was leased.
+      The holder file is read by crates/tillandsias-plan/src/main.rs inspect_lease and
+      keeps its fields.
+    exit_criteria:
+      - "scripts/lua/claim-ledger-node.lua replaces the .sh; racing claimers of a fresh node and of an expired lease have one winner each, in the fixture"
+      - "scripts/drain-queue.sh launches an agent only after a claim succeeded"
