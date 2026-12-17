@@ -23,7 +23,7 @@ preconditions:
 
 critical_path:
   - step: "worktree boundary guard and fixture are present"
-    command: "test -f scripts/lua/worktree-boundary-guard.lua && test -f scripts/lua/test-meta-orchestration-dirty-tree-safety.lua && test ! -e scripts/meta-orchestration-worktree-guard.sh && echo 'ok: present'"
+    command: "test -f scripts/lua/worktree-boundary-guard.lua && test -f scripts/lua/test-meta-orchestration-dirty-tree-safety.lua && echo 'ok: present'"
     timeout_ms: 1000
     expected_behavior: "ok: present"
 

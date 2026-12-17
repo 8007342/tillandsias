@@ -109,6 +109,8 @@ local function mkdir(...)
     for _, d in ipairs{ ... } do argv[#argv + 1] = native(d) end
     must(argv, here)
 end
+-- native-argv: the stamps hold the form bash prints (finalize-cycle.sh and boundaries the
+-- .sh recorded compare with it); every spawn converts it with native().
 local function canon(dir) return (must({ "pwd", "-P" }, dir):gsub("\r?\n$", "")) end
 local function basename(p) return p:match("([^/]+)/*$") or p end
 
