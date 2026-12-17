@@ -6,7 +6,7 @@
 # its mmproj OOMed the GPU, lemond evicted every model and reloaded Qwen3.6 at
 # its default ctx 32768, the next turn got 400 exceed_context and OpenCode
 # hard-stopped; the embedder was gone. Red on linux-next before 2935-w5e4
-# (arms 1, 2, 4, 5, 6, 7 and 8 failed).
+# (arms 1, 2, 4, 5, 6, 7, 8, 11 and 12 failed).
 name: litmus:router-resident-guard
 spec: inference-policy-router
 phase: pre-build
@@ -21,12 +21,12 @@ critical_path:
   - step: "resident-only large routing, re-apply after drift, bounded retries before streaming"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-resident-guard.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:router-resident-guard:10 arms"
+    expected_behavior: "ok:router-resident-guard:12 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "ten arms: OVERFLOW, NO-SECOND, BUSY, SMALL-NOFIT, EVICT-ALL, WRONG-CTX, RETRY-OK, EXHAUSTED, STREAM, IDENTICAL"
+  expected_log: "twelve arms: OVERFLOW, NO-SECOND, BUSY, SMALL-NOFIT, EVICT-ALL, WRONG-CTX, RETRY-OK, EXHAUSTED, STREAM, IDENTICAL, UNKNOWN-CTX, KVU-SEQ"
   log_fields:
     spec: "inference-policy-router"
     test: "router-resident-guard"

@@ -1081,7 +1081,17 @@ function seqLimit(ctx, np, unified) {
   const n = Math.max(1, Math.floor(Number(np) || 1));
   if (n === 1) return ctx;
   if (!unified) return Math.floor(ctx / n);
-  return Math.min(ctx, Math.floor(ctx / n * (1 + SEQ_SPARE_SLOTS) * (100 - SEQ_HEADROOM_PERCENT) / 100));
+  // 2935-w5e4 (coordinator ruling 2026-12-17, after the 21:38 and 21:55
+  // incidents): with --kv-unified ONE sequence may use the whole unified pool,
+  // so its limit is the (live) ctx, capped by --kv-unified-per-slot where the
+  // param_set sets it (seqCap). The spare-slots share above under-counted:
+  // Qwen4 at 131072 np 4 said 58982 and an 80k turn was sent elsewhere.
+  return ctx;
+}
+// The per-sequence limit of a model at `ctx`, its kv_unified_per_slot cap applied.
+function seqCap(ctx, shape) {
+  const seq = seqLimit(ctx, shape.np, shape.unified);
+  return shape.perSlot > 0 ? Math.min(seq, shape.perSlot) : seq;
 }
 // A model's server shape from the role map: its default (not _treatment)
 // param_set, else the --parallel / -np and --kv-unified of its llamacpp_args.
@@ -1105,7 +1115,7 @@ async function limits(signal) {
     if (!(ctx > 0)) continue;
     const shape = seqShape(m.id);
     // 2917-tgbj: --kv-unified-per-slot caps one sequence (common/arg.cpp:1641 at b12973).
-    const seq = shape.perSlot > 0 ? Math.min(seqLimit(ctx, shape.np, shape.unified), shape.perSlot) : seqLimit(ctx, shape.np, shape.unified);
+    const seq = seqCap(ctx, shape);
     per[m.id] = { context: seq, output: outputLimit(seq), ctx_size: ctx, np: shape.np, kv_unified: shape.unified,
       source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && (shape.ctx || PROFILE.chat_ctx_size) ? "profile" : "models" };
   }
@@ -1269,7 +1279,7 @@ async function countTurn(payload, chars, models, signal) {
 // first_turn_exempt), the list is left as it was: nothing better exists.
 function agentLimit(m) {
   const shape = seqShape(m.id);
-  return seqLimit(Number(m.context_length) || 0, shape.np, shape.unified);
+  return seqCap(Number(m.context_length) || 0, shape);
 }
 function agentModels(models) {
   const floor = PROFILE.first_turn_tokens || 0;
@@ -1316,7 +1326,9 @@ function overflowOf(status, text) {
 }
 function fitsFor(tools, need) {
   return m => (!tools || m.labels.includes("tool-calling")) &&
-    (!m.context_length || (FIT_BY_SEQ ? agentLimit(m) : m.context_length) >= need);
+    // 2935-w5e4: an UNKNOWN context does not fit (fail closed): a model with no
+    // context_length was picked for an 80k turn, cold-loaded and OOMed.
+    Number(m.context_length) > 0 && (FIT_BY_SEQ ? agentLimit(m) : Number(m.context_length)) >= need;
 }
 function pick(models, task, images, tools, need, pinnedRole = null) {
   const fits = fitsFor(tools, need);
@@ -1458,7 +1470,9 @@ async function selectTurn(res, payload, controller, span) {
     // 2935-w5e4: a RESIDENT model's loaded ctx is a fact, not a guess: a turn
     // clearly past it is refused even on the uncalibrated chars/3 estimate.
     const residentCtx = isResident(lastHealthForLimits, widest.id);
-    if ((count.exact && count.tokens >= ctx) || (!count.exact && (count.calibrated || residentCtx) && count.tokens > ctx * 1.15)) {
+    // An uncalibrated estimate half again past a known ctx is not uncertain either.
+    if ((count.exact && count.tokens >= ctx) || (!count.exact && (count.calibrated || residentCtx) && count.tokens > ctx * 1.15) ||
+        (!count.exact && ctx > 0 && count.tokens > ctx * 1.5)) {
       span.outcome = "fit_fail";
       return void overflowReply(res, overflowText(count.tokens, count.source, ctx, widest.id),
         countHeaders);
@@ -1474,7 +1488,13 @@ async function selectTurn(res, payload, controller, span) {
   // resident model is waited for (takeSlot), never replaced.
   let stripImages = false;
   const catalog = models.catalog ?? models;
-  if (!named && await coldLoadRefused(selected, lastHealth, catalog, controller.signal)) {
+  // 2935-w5e4 (3): beside a resident large model, a turn no RESIDENT model
+  // holds never cold-loads another, whatever the free memory says: it gets the
+  // compaction-shaped 400 (context_length_exceeded) OpenCode compacts on.
+  const noResidentFit = !named && selected && !isResident(lastHealth, selected.id) &&
+    residentLarge(lastHealth, catalog).length > 0 &&
+    !models.some(m => isResident(lastHealth, m.id) && fitsFor(tools, turnNeed)(m));
+  if (noResidentFit || (!named && await coldLoadRefused(selected, lastHealth, catalog, controller.signal))) {
     const fitsTurn = fitsFor(tools, turnNeed);
     const resident = models.filter(m => isResident(lastHealth, m.id) && (!tools || m.labels.includes("tool-calling")));
     const roleFirst = roleModels(span.role === "VISION" ? "THINK" : span.role).map(id => resident.find(m => m.id === id)).filter(Boolean);
@@ -1483,7 +1503,7 @@ async function selectTurn(res, payload, controller, span) {
     span.coldRefused = selected.id;
     if (!home) {
       span.outcome = "fit_fail";
-      span.note = "router:cold-load-refused-no-resident-fit";
+      span.note = "router:no-resident-fit-compact";
       const big = order[0] ?? null;
       return void overflowReply(res, overflowText(count.tokens, count.source, Number(big?.context_length) || 0, big?.id ?? "the resident model") +
         ` (refused:cold-load-would-not-fit: loading ${selected.id} beside the resident large model would not fit the free memory.)`,

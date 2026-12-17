@@ -40,12 +40,15 @@ local REL = "target/plan-scratch/router-loaded-context-" .. tostring(time.now_ms
 local ABS = ROOT .. "/" .. REL
 fs.mkdir(REL)
 fs.write(REL .. "/roles.json", json.encode({ profiles = { windows = { max_resident = 5, chat_ctx_size = 65536,
-    roles = { THINK = { "Warm-35B", "Cold-27B" } } } } }))
+    -- 2935-w5e4: none of these is LARGE (a small role shares them, size 8), so
+    -- the resident-only large-model guard (test-router-resident-guard.lua) stays
+    -- out of the way and these arms test the context alone.
+    roles = { THINK = { "Warm-35B", "Cold-27B" }, FAST = { "Warm-35B", "Cold-27B" } } } } }))
 
 fs.write(REL .. "/drive.mjs", table.concat({
     'import http from "node:http"; import { spawn } from "node:child_process";',
     'const [router, roles, basePort] = process.argv.slice(2);',
-    'const model = (id, context_length) => ({ id, context_length, downloaded: true, labels: ["chat", "tool-calling"], recipe: "llamacpp", size: 22 });',
+    'const model = (id, context_length) => ({ id, context_length, downloaded: true, labels: ["chat", "tool-calling"], recipe: "llamacpp", size: 8 });',
     'const MODELS = [model("Warm-35B", 32768), model("Cold-27B", 65536), model("Wide-Other", 262144), model("Narrow-Other", 32768)];',
     'let loaded = [];',
     'const stub = http.createServer((req, res) => { let raw = ""; req.on("data", c => raw += c); req.on("end", () => {',

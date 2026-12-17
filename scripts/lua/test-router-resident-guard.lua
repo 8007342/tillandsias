@@ -31,7 +31,11 @@
 --   9 STREAM      control: a stream cut after its first bytes is never retried
 --  10 IDENTICAL   control: nothing failing, the upstream body is byte-identical
 --                 to the client's with the model set, and no load/unload is sent
--- Arms 1, 2, 4, 5, 6, 7 and 8 are red on linux-next before 2935-w5e4.
+--  11 UNKNOWN-CTX a model with no context_length is never chosen for a turn
+--                 past the default: an unknown context does not fit
+--  12 KVU-SEQ     with fit_by_seq, an ~80k turn fits a resident kv-unified
+--                 131072 model by its whole pool (the old share said 58982)
+-- Arms 1, 2, 4, 5, 6, 7, 8, 11 and 12 are red on linux-next before 2935-w5e4.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-resident-guard.lua
 -- Verdict: ok:router-resident-guard:<n> arms | violation:router-resident-guard:<n>-failed
@@ -63,11 +67,14 @@ const CAT = [
   { id: "Big-A", size: 20, labels: ["chat", "tool-calling", "reasoning"], recipe: "llamacpp", context_length: 32768 },
   { id: "Big-B", size: 21, labels: ["chat", "tool-calling", "vision", "reasoning"], recipe: "llamacpp", context_length: 262144 },
   { id: "Mid-6B", size: 6, labels: ["chat", "tool-calling"], recipe: "llamacpp", context_length: 32768 },
-  { id: "Emb", size: 4, labels: ["embeddings"], recipe: "llamacpp", context_length: 8192 }
+  { id: "Emb", size: 4, labels: ["embeddings"], recipe: "llamacpp", context_length: 8192 },
+  { id: "NoCtx", size: 3, labels: ["chat", "tool-calling"], recipe: "llamacpp" }
 ].map(m => ({ ...m, downloaded: true }));
 const profile = (o = {}) => ({ max_resident: 3, chat_ctx_size: 131072, preload: ["Small-4B", "Emb", "Big-A"],
   roles: { ROUTER: ["Small-4B"], FAST: ["Small-4B"], DELEGATE: ["Small-4B"], CODE: ["Big-A"], THINK: ["Big-A"], VISION: [], EMBED: ["Emb"], ...(o.roles || {}) },
-  param_sets: { a: { model: "Small-4B", ctx_size: 32768 }, b: { model: "Emb", ctx_size: 8192 }, c: { model: "Big-A", ctx_size: o.bigCtx ?? 131072 } } });
+  ...(o.fitBySeq ? { turn_knobs: { fit_by_seq: true, classes: {} } } : {}),
+  param_sets: { a: { model: "Small-4B", ctx_size: 32768 }, b: { model: "Emb", ctx_size: 8192 },
+    c: { model: "Big-A", ctx_size: o.bigCtx ?? 131072, ...(o.fitBySeq ? { np: 4, kv_unified: 1 } : {}) } } });
 const loadedOf = (bigCtx = 131072) => [
   { model_name: "Small-4B", type: "llm", status: "ready", recipe_options: { ctx_size: 32768 } },
   { model_name: "Emb", type: "embedding", status: "ready", recipe_options: { ctx_size: 8192 } },
@@ -76,7 +83,7 @@ let S;
 const stub = http.createServer((req, res) => { let raw = ""; req.on("data", c => raw += c); req.on("end", () => {
   const json = (v, s = 200, h = {}) => { res.writeHead(s, { "content-type": "application/json", ...h }); res.end(JSON.stringify(v)); };
   const u = req.url;
-  if (u.endsWith("/models")) return json({ data: CAT });
+  if (u.endsWith("/models")) return json({ data: CAT.filter(m => !S.hide.includes(m.id)) });
   if (u.endsWith("/health")) return json({ status: "ok", max_models: { llm: -1 }, all_models_loaded: S.loaded });
   if (u.endsWith("/system-info")) return json({ devices: { gpu: { free_vram_gb: 2 } } });
   if (u.endsWith("/tokenize")) return json({ error: "no" }, 404);
@@ -100,7 +107,7 @@ let n = 0;
 async function scenario(prof, st, payload, extraEnv = {}) {
   n++; const d = `${dir}/s${n}`; mkdirSync(`${d}/home`, { recursive: true });
   writeFileSync(`${d}/roles.json`, JSON.stringify({ profiles: { cuda: prof } }));
-  S = { loaded: st.loaded, chat: [...(st.chat || [])], chatDefault: st.chatDefault || "ok", calls: [], bodies: [] };
+  S = { loaded: st.loaded, chat: [...(st.chat || [])], chatDefault: st.chatDefault || "ok", hide: st.hide || [], calls: [], bodies: [] };
   for (let tries = 0; tries < 5; tries++) {
     const rp = await freePort(); let err = "";
     const env = { PATH, HOME: `${d}/home`, TMPDIR: `${d}/home`, LANG: "C.UTF-8", OPENCODE_ROUTER_PORT: String(rp),
@@ -142,6 +149,8 @@ outv.wrongctx = await scenario(profile(), { loaded: loadedOf(32768) }, msg("hell
 outv.retry = await scenario(profile(), { loaded: loadedOf(), chat: ["500"] }, msg("hello"));
 outv.exhausted = await scenario(profile(), { loaded: loadedOf(), chatDefault: "500" }, msg("hello"));
 outv.stream = await scenario(profile(), { loaded: loadedOf(), chat: ["cut"] }, { ...msg("hello"), stream: true });
+outv.noctx = await scenario(profile({ bigCtx: 32768 }), { loaded: [loadedOf()[0]], hide: ["Big-B"] }, msg(big));
+outv.kvu = await scenario(profile({ fitBySeq: true }), { loaded: loadedOf() }, msg("y".repeat(240000)));
 const plain = msg("hello");
 outv.identical = await scenario(profile(), { loaded: loadedOf() }, plain);
 outv.identical.expected = JSON.stringify({ ...plain, model: "Big-A" });
@@ -208,6 +217,13 @@ arm("9 STREAM control: a stream cut after its first bytes is not retried", ops(s
 local i = r.identical
 arm("10 IDENTICAL control: nothing failing, the body is byte-identical and nothing is loaded",
     i.status == 200 and (i.bodies or {})[1] == i.expected and ops(i, "load") == 0 and ops(i, "unload") == 0, show(i))
+
+local nc = r.noctx
+arm("11 UNKNOWN-CTX a model with no context_length is never chosen for a turn past the default (fail closed)",
+    ops(nc, "chat", "NoCtx") == 0 and ops(nc, "chat") == 0 and nc.status == 400 and nc.code == "context_length_exceeded", show(nc))
+local k = r.kvu
+arm("12 KVU-SEQ an ~80k turn fits the resident kv-unified 131072 model by its whole pool, never a second large model",
+    k.status == 200 and ops(k, "chat", "Big-A") == 1 and ops(k, "chat", "Big-B") == 0 and ops(k, "load") == 0, show(k))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end
