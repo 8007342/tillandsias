@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace spec:browser-isolation
+-- @trace spec:subdomain-routing-via-reverse-proxy
 --
 -- litmus-helper-browser-isolation.lua — PORTED from
 -- litmus-helper-browser-isolation.sh (2111-y8ch, lenovinha shell slice).
