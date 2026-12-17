@@ -21,8 +21,16 @@
 // (chat_ctx_size / 1.10) it says first-turn-over-budget:<n> and drops the
 // prompt's drop_order pieces, lowest priority first, until it fits; if nothing
 // is left it says first-turn-over-budget:unfixable:<n>. Never silent.
+// Order 2916-irmp: the drop_order step `project:agents-md` DEFERS the project
+// file instead of truncating it: the local agents' first turn carries ONE
+// pointer line in its place (pointer() below; it offers the Local Experts first
+// when the local agents keep experts_retrieve, else only reading the file), the
+// step says first-turn-over-budget:agents-md-deferred:<n>, and the pointer is
+// written to first-turn-defer.json beside the config, which the router
+// (opencode-router.mjs deferProjectFile) applies to every local turn. The forge
+// facts come AFTER it in drop_order: they are never dropped before it.
 // Prints note: lines and the measurement as one `measure:` JSON line.
-import { readFileSync, writeFileSync, renameSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, readdirSync, existsSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 const env = process.env;
@@ -83,11 +91,32 @@ function skills() {
 function projectChars() {
   for (const f of ["AGENTS.md", "CLAUDE.md"]) {
     const p = `${PROJECT}/${f}`;
-    if (existsSync(p)) { try { return { file: f, chars: esc(`Instructions from: ${p}\n${readFileSync(p, "utf8")}\n`) }; } catch {} }
+    if (existsSync(p)) { try { return { file: f, path: p, chars: esc(`Instructions from: ${p}\n${readFileSync(p, "utf8")}\n`) }; } catch {} }
   }
   return { file: "", chars: 0 };
 }
 const isLocal = a => a && typeof a.model === "string" && /^lemonade/.test(a.model);
+// The Local Experts are offered only where every local agent keeps the tool.
+function hasExperts() {
+  const local = Object.values(cfg.agent || {}).filter(isLocal);
+  return cfg.mcp?.["forge-plan"] && cfg.mcp["forge-plan"].enabled !== false && local.length > 0
+    && local.every(a => a.permission?.["forge-plan_experts_retrieve"] !== "deny" && a.tools?.["forge-plan_experts_retrieve"] !== false);
+}
+// 2916-irmp: the ONE line a deferred project file becomes (wording for operator
+// review; the operator may amend). Never names a tool the local agents lack.
+function pointer(file, tokens) {
+  return hasExperts()
+    ? `This project's rules (${file}, ${tokens} tokens) are not preloaded: ask the Local Experts (experts_retrieve) before editing, or read ${file}.`
+    : `This project's rules (${file}, ${tokens} tokens) are not preloaded: read ${file} before editing.`;
+}
+let deferred = false;
+function projectPiece() {
+  const proj = projectChars();
+  if (!deferred || !proj.file) return proj;
+  const tokens = Math.ceil(proj.chars / 3);
+  const line = pointer(proj.file, tokens);
+  return { ...proj, deferred: true, tokens, pointer: line, chars: esc(line + "\n") };
+}
 
 function apply() {
   if (Array.isArray(fp.instructions)) cfg.instructions = fp.instructions.slice();
@@ -131,7 +160,7 @@ function measureAgent(k, proj) {
   return { agent: k, chars, tokens: Math.ceil(chars / 3) + 2048, unmeasured };
 }
 function measure() {
-  const proj = projectChars();
+  const proj = projectPiece();
   const agents = Object.keys(cfg.agent || {}).filter(k => isLocal(cfg.agent[k])).map(k => measureAgent(k, proj));
   const worst = agents.reduce((m, x) => x.tokens > m.tokens ? x : m, { agent: "-", tokens: 0, chars: 0, unmeasured: [] });
   return { worst, agents, project: proj };
@@ -140,7 +169,8 @@ function measure() {
 // servers are global in OpenCode).
 function drop(step) {
   const [kind, what] = step.split(":", 2);
-  if (kind === "instruction") cfg.instructions = (cfg.instructions || []).filter(f => !f.endsWith("/" + what));
+  if (kind === "project") deferred = true;
+  else if (kind === "instruction") cfg.instructions = (cfg.instructions || []).filter(f => !f.endsWith("/" + what));
   else if (kind === "mcp") { if (cfg.mcp?.[what]) cfg.mcp[what].enabled = false; }
   else for (const a of Object.values(cfg.agent || {})) {
     if (!isLocal(a)) continue;
@@ -157,14 +187,22 @@ const dropped = [];
 if (budget > 0 && m.worst.tokens > budget) {
   say(`note:first-turn-over-budget:${m.worst.tokens} (profile ${env.OC_PROFILE}, budget ${budget}, worst ${m.worst.agent}${m.project.file ? ", project " + m.project.file : ""}; dropping ${name} pieces in drop_order)`);
   for (const step of fp.drop_order || []) {
+    if (step.startsWith("project:") && !m.project.file) continue;
     drop(step); dropped.push(step);
     m = measure();
+    if (step.startsWith("project:")) say(`note:first-turn-over-budget:agents-md-deferred:${m.project.tokens} (profile ${env.OC_PROFILE}, ${m.project.file} not preloaded; pointer: ${m.project.pointer})`);
     if (m.worst.tokens <= budget) break;
   }
+  // A later drop (the Local Experts) may change what the pointer may offer.
+  if (deferred) m = measure();
   if (m.worst.tokens > budget) say(`note:first-turn-over-budget:unfixable:${m.worst.tokens} (profile ${env.OC_PROFILE}, budget ${budget}, every drop_order piece dropped)`);
 }
 writeFileSync(cfgPath + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
 renameSync(cfgPath + ".tmp", cfgPath);
+// The router reads this to put the pointer in place of the whole file on local turns.
+const deferPath = cfgPath.replace(/[^/]*$/, "first-turn-defer.json");
+if (m.project.deferred) writeFileSync(deferPath, JSON.stringify({ order: "2916-irmp", file: m.project.file, path: m.project.path, tokens: m.project.tokens, pointer: m.project.pointer }) + "\n");
+else rmSync(deferPath, { force: true });
 say(`note:first-turn-prompt:${name} (profile ${env.OC_PROFILE}, worst ${m.worst.agent} ${m.worst.tokens} of ${budget}, ${(cfg.instructions || []).length} instruction files${dropped.length ? ", dropped " + dropped.join(" ") : ""})`);
 say("measure:" + JSON.stringify({ profile: env.OC_PROFILE, prompt: name, budget, worst: m.worst, project: m.project, dropped,
   agents: m.agents.map(a => ({ agent: a.agent, tokens: a.tokens })) }));

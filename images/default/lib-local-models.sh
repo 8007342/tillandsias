@@ -356,7 +356,9 @@ const seq = (ctx, np, unified) => {
 # applies it to <config.json>, then MEASURES each local agent's first turn with
 # the project's AGENTS.md (else CLAUDE.md) and, over chat_ctx_size / 1.10, says
 # first-turn-over-budget:<n> and drops drop_order pieces until it fits (else
-# first-turn-over-budget:unfixable:<n>). A profile with no first_turn_prompt
+# first-turn-over-budget:unfixable:<n>); the step project:agents-md defers the
+# project file to one pointer line (order 2916-irmp, first-turn-defer.json beside
+# <config.json>, applied by the router). A profile with no first_turn_prompt
 # (linux-cuda, windows, macos, macos-large) is left byte-identical.
 # scripts/lua/test-router-first-turn-guard.lua runs THIS function. Note: lines
 # only (the measure: line goes to the lifecycle log); never fails the launch.
