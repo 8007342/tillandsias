@@ -121,6 +121,10 @@ mod gpu_queue;
 mod load_admission;
 // 2778-zczq: the router's lane-tagged residency (Experts never evict main).
 mod router_residency;
+// Placement slice 3: unload/pre-warm advice from router.decision spans. Advisory;
+// the residency loop consumes it in the next slice.
+#[cfg_attr(not(test), allow(dead_code))]
+mod router_usage;
 // 2568-tyqn: the measured forecast behind gpu.forecast.
 #[cfg(feature = "host-services")]
 mod forecast;
