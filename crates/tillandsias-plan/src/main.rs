@@ -591,7 +591,11 @@ const USAGE: &str = concat!(
     "                                     --envelope grades ONE case against an envelope captured\n",
     "                                     elsewhere (e.g. off the MCP server). Exit 1 = graded RED,\n",
     "                                     exit 2 = the harness could not run at all.\n",
-    "           spec-index --out <dir> [--root D]\n",
+    "           spec-index --out <dir> [--root D] [--project [--prev <dir>]]\n",
+    "                                     ORDER 2934-qdpy. --project: the whole project (source by\n",
+    "                                     symbol, plan rows, manifests by key, forge tier), files.jsonl\n",
+    "                                     + coverage.tsv beside chunks.jsonl, coverage lines on stderr;\n",
+    "                                     --prev reuses chunks of files whose sha256 is unchanged.\n",
     "                                     ORDER 547. Chunk the whole-spec corpus into <dir>/chunks.jsonl\n",
     "           spec-retrieve --index-dir <dir> --query-vec <f> [--query-text Q] [--k N]\n",
     "                                     network-free cosine top-k over caller-supplied embeddings\n",
@@ -7327,6 +7331,11 @@ fn main() {
         // envelope would stamp the reader's own HEAD onto spans it never read
         // there, which is a worse lie than no stamp at all.
         let mut corpus_commit: Option<String> = None;
+        // ORDER 2934-qdpy: spec-index --project indexes the whole project
+        // (source by symbol, plan rows, manifests, a forge tier) with a
+        // per-directory coverage report; --prev <dir> reuses unchanged files.
+        let mut project = false;
+        let mut prev: Option<PathBuf> = None;
         let mut k = 8usize;
         let mut i = 1;
         while i < args.len() {
@@ -7373,6 +7382,11 @@ fn main() {
                     i += 1;
                     corpus_commit = args.get(i).cloned();
                 }
+                "--project" => project = true,
+                "--prev" => {
+                    i += 1;
+                    prev = args.get(i).map(PathBuf::from);
+                }
                 "--k" => {
                     i += 1;
                     if let Some(v) = args.get(i) {
@@ -7396,6 +7410,35 @@ fn main() {
                 if let Err(e) = std::fs::create_dir_all(&out_dir) {
                     eprintln!("error: cannot create {}: {e}", out_dir.display());
                     std::process::exit(1);
+                }
+                if project {
+                    let t0 = std::time::Instant::now();
+                    let pc = tillandsias_plan::project_corpus::chunk_project_corpus(
+                        &root,
+                        prev.as_deref(),
+                    );
+                    if let Err(e) = tillandsias_plan::project_corpus::write_outputs(&pc, &out_dir) {
+                        eprintln!("error: write {}: {e}", out_dir.display());
+                        std::process::exit(1);
+                    }
+                    // The coverage report goes to stderr: the build log.
+                    for l in pc.coverage_lines() {
+                        eprintln!("{l}");
+                    }
+                    let bytes: usize = pc.chunks.iter().map(|c| c.text.len()).sum();
+                    eprintln!(
+                        "coverage:total chunks={} files={} reused_files={} text_bytes={bytes} ms={}",
+                        pc.chunks.len(),
+                        pc.files.len(),
+                        pc.reused_files,
+                        t0.elapsed().as_millis()
+                    );
+                    println!(
+                        "spec-index: {} chunks -> {}",
+                        pc.chunks.len(),
+                        out_dir.join("chunks.jsonl").display()
+                    );
+                    return;
                 }
                 let chunks = spec::chunk_corpus(&root);
                 let chunks_path = out_dir.join("chunks.jsonl");
