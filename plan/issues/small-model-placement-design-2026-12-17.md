@@ -8,7 +8,7 @@ OpenTelemetry signals, not by guesswork.
 
 ## (a) Measurement, 2026-12-17, doris (Windows 11, Ryzen AI with Radeon 890M iGPU and XDNA NPU, Lemonade 2026.50.10)
 
-- **Method:** `plan/evidence/2918-exrb-small-model-placement-2026-12-17/placement_measure.py`.
+- **Method:** `scripts/lua/measure-small-model-placement.lua` (a port of the Python script that produced these numbers; a 3-repeat rerun of the port matched them. The port times each request with curl's own time_total, so its embedder latencies read about 10 ms lower than the Python client's).
   Raw results are in `placement.json` in the same folder.
 - **Prompts:** the experts-probe-v1 prompt set, from
   `crates/tillandsias-core/src/experts_probe.rs`, run 20 times, so 80 requests per row.
