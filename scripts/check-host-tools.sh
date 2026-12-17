@@ -301,7 +301,7 @@ while IFS= read -r t; do
     [ -n "$t" ] || continue
     # Skip repo-defined shell functions and project binaries: they are not host
     # tools, and reporting them would bury the real answer in noise.
-    case "$t" in tillandsias*|resolve_*|timing_emit|metrics_default_log|fast_tool|materialize_tool|make_no_tool_path|ensure_forge_git_index|harness_contract_ok) continue ;; esac
+    case "$t" in tillandsias*|resolve_*|timing_emit|metrics_default_log|ensure_forge_git_index|harness_contract_ok) continue ;; esac
     have "$t" || absent_probed="${absent_probed:+$absent_probed,}$t"
 done <<EOF
 $(derived_probed_tools)
