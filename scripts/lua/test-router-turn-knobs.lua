@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2891-v9mr, order:2917-tgbj, spec:inference-policy-router
+-- @trace order:2891-v9mr, order:2917-tgbj, order:2930-frvk, spec:inference-policy-router
 --
 -- test-router-turn-knobs.lua — per-class turn knobs in the forge router
 -- (operator question 2026-12-16): the real images/default/opencode-router.mjs
@@ -48,6 +48,12 @@
 --  12 FLAGS     every flag on the lane's Qwen4 line is in the list verified
 --               present at llama.cpp b12973 (common/arg.cpp lines); control: a
 --               flag absent there (--kv-unified-per-seq) is caught
+-- Order 2930-frvk (operator via coordinator 2026-12-17: track the slim-8k tool trade-off):
+--  13 SHAPE     router.decision carries agent (orchestrator/worker/full/chat/
+--               other, from the offered tools), tools_sig, tools_offered, conv
+--               (task id digest), tool_calls, task_calls, experts_calls and
+--               tool_names of the previous assistant message; allowlisted in
+--               curated.rs and OTEL_MAP; upstream bodies byte-identical to BASE
 -- node is needed (arms 1-6 are live); none: could-not-run.
 -- Usage: tillandsias-plan script run scripts/lua/test-router-turn-knobs.lua
 -- Verdict: ok:router-turn-knobs:<n> arms | violation:router-turn-knobs:<n>-failed
@@ -172,6 +178,17 @@ MODELS = [mk("Small", 32768), mk("Big", 131072)];
 const long = [["long", turn("fast", { messages: [{ role: "user", content: "x".repeat(60000) }] })]];
 out.seqOff = await session("seqoff", after, `${dir}/seq-off.json`, "t", long);
 out.seqOn = await session("seqon", after, `${dir}/seq-on.json`, "t", long);
+// 13 SHAPE (2930-frvk): an orchestrator turn (task, no bash/edit/write) whose
+// previous assistant message called task and experts_retrieve, and a worker turn.
+MODELS = [mk(MODEL, 65536)];
+const fn = n => ({ type: "function", function: { name: n, description: "d", parameters: { type: "object" } } });
+const tc = (id, n) => ({ id, type: "function", function: { name: n, arguments: "{}" } });
+const SHAPE = [["orch", turn("code", { tools: [fn("task"), fn("read"), fn("forge-plan_experts_retrieve")],
+  messages: [{ role: "user", content: "fix it" }, { role: "assistant", content: "", tool_calls: [tc("a", "task"), tc("b", "forge-plan_experts_retrieve")] },
+    { role: "tool", tool_call_id: "a", content: "x" }, { role: "tool", tool_call_id: "b", content: "y" }] })],
+  ["worker", turn("code", { tools: [fn("bash"), fn("read")], messages: [{ role: "user", content: "sub task" }] })]];
+out.shapeBefore = await session("shape-before", before, shipped, "linux", SHAPE);
+out.shape = await session("shape", after, shipped, "linux", SHAPE);
 for (const s of [out.seqOff, out.seqOn]) s.bodies.long = (s.bodies.long || []).map(b => JSON.stringify({ model: JSON.parse(b).model }));
 writeFileSync(`${dir}/result.json`, JSON.stringify(out)); process.exit(0);
 ]==])
@@ -376,6 +393,25 @@ local fbad = unverified(q4args)
 local ctl = unverified((q4args or "") .. " --kv-unified-per-seq 131072")
 arm("12 FLAGS every flag on the lane's Qwen4 line is verified present at b12973; an absent flag (--kv-unified-per-seq) is caught",
     q4args ~= nil and #fbad == 0 and #ctl == 1 and ctl[1] == "--kv-unified-per-seq", "unverified=" .. table.concat(fbad, ",") .. " control=" .. table.concat(ctl, ","))
+
+-- 13 SHAPE (2930-frvk)
+local function by_agent(evs, a)
+    for _, e in ipairs(evs or {}) do if e.agent == a then return e end end
+    return {}
+end
+local oe, we = by_agent(r.shape.events, "orchestrator"), by_agent(r.shape.events, "worker")
+local sstray = {}
+for _, k in ipairs({ "agent", "tools_sig", "tools_offered", "conv", "tool_calls", "task_calls", "experts_calls", "tool_names" }) do
+    if not MJS_FIELDS[k] or not RS_FIELDS[k] or not omap[k] then sstray[#sstray + 1] = k end
+end
+arm("13 SHAPE router.decision names the agent kind, tool set, task id and the previous turn's calls; bodies byte-identical to BASE",
+    oe.tools_offered == 3 and oe.tool_calls == 2 and oe.task_calls == 1 and oe.experts_calls == 1
+        and oe.tool_names == "forge-plan_experts_retrieve+task" and type(oe.conv) == "string" and #oe.conv == 12
+        and type(oe.tools_sig) == "string" and #oe.tools_sig == 8
+        and we.tool_calls == 0 and we.task_calls == 0 and we.tool_names == nil and we.conv ~= oe.conv and we.tools_sig ~= oe.tools_sig
+        and same(r.shape.bodies.orch, r.shapeBefore.bodies.orch) and same(r.shape.bodies.worker, r.shapeBefore.bodies.worker)
+        and #sstray == 0,
+    "orch=" .. json.encode(oe) .. " worker=" .. json.encode(we) .. " stray=" .. table.concat(sstray, ",") .. " err=" .. tostring(r.shape.err))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then

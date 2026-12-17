@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2722-eyvg, order:2724-v2qd, spec:inference-policy-router
+-- @trace order:2722-eyvg, order:2724-v2qd, order:2930-frvk, spec:inference-policy-router
 --
 -- test-router-decision-span.lua — router.decision (lane A of openspec change
 -- router-adaptive-runtime-and-ab-testing, exit criteria A1 and A3): the real
@@ -176,7 +176,9 @@ for _, k in ipairs({ "v", "kind", "session", "trace", "span", "parent", "harness
     "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome",
     -- 2891-v9mr: the per-turn decision fields (test-router-turn-knobs.lua holds their values)
     "ts_ms", "provider", "model_version", "class", "thinking", "reasoning_budget", "max_tokens", "est_ctx", "seq_limit",
-    "tokens_in", "tokens_out", "latency_ms" }) do ALLOW[k] = true end
+    "tokens_in", "tokens_out", "latency_ms",
+    -- 2930-frvk: the turn's agent kind, task id and previous calls (test-router-turn-knobs.lua arm 13 holds their values)
+    "agent", "tools_sig", "tools_offered", "conv", "tool_calls", "task_calls", "experts_calls", "tool_names" }) do ALLOW[k] = true end
 local REQUIRED = { "v", "kind", "session", "trace", "harness", "profile", "lane", "role", "model", "candidates",
     "param_set", "params_source", "total", "outcome" }
 local stray = {}
