@@ -19,8 +19,8 @@ local T = fixture.new("build-sh-ci-full-install-prep")
 local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
 local SRC = "\n" .. fs.read("build.sh"):gsub("\r", "")
 -- 2708-itkj: the evidence bundle is Lua since its port; it is not a shell file to parse.
-local EVIDENCE, DASH = "scripts/lua/generate-evidence-bundle.lua", "scripts/update-convergence-dashboard.sh"
-for _, f in ipairs{ "build.sh", DASH } do
+local EVIDENCE, DASH = "scripts/lua/generate-evidence-bundle.lua", "scripts/lua/update-convergence-dashboard.lua"
+for _, f in ipairs{ "build.sh" } do
     local r = T:run{ SH, "-n", ROOT .. "/" .. f, cwd = ROOT }
     T:arm("1 " .. f .. " parses", r.code == 0, r.stderr or "")
 end
@@ -61,7 +61,7 @@ T:arm("6 the Silverblue builder installs no Python", not text.contains(fs.read("
 local TRACKED = { "docs/convergence/centicolon-dashboard.md", "docs/convergence/centicolon-dashboard.json" }
 local function clean() return not fs.exists(TRACKED[1]) and not fs.exists(TRACKED[2]) end
 local was, d = clean(), T:scratch()
-local r = proc.run{ argv = { SH, ROOT .. "/" .. DASH }, cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000, stdin = "",
+local r = proc.run{ argv = { fixture.plan_binary(), "script", "run", ROOT .. "/" .. DASH }, cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000, stdin = "",
     env = { PATH = env.get("PATH"), HOME = env.get("HOME"), SOURCE = "/dev/null", MD_OUT = d.abs .. "/d.md", JSON_OUT = d.abs .. "/d.json", SUMMARY_OUT = d.abs .. "/s.md", TERMINAL_PREVIEW = "0" } }
 local ok = fs.exists(d.rel .. "/d.json") and pcall(json.parse, fs.read(d.rel .. "/d.json"))
 T:arm("7a the dashboard renders where it is told, as JSON too", r.code == 0 and ok and fs.exists(d.rel .. "/d.md") and fs.read(d.rel .. "/d.md") ~= "", "rc=" .. tostring(r.code) .. " " .. (r.stderr or ""):sub(1, 300))

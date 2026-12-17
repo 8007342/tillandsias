@@ -361,7 +361,6 @@ scripts scripts/lib-sigpipe-verdict.sh 9
 scripts scripts/lib-wsl-exec.sh 2
 scripts scripts/lib/no-tool-path.sh 1
 scripts scripts/lib/tool-materialize.sh 4
-scripts scripts/litmus-covering-specs.sh 9
 scripts scripts/litmus-stdlib.sh 10
 scripts scripts/local-ci.sh 49
 scripts scripts/loop-success-probe.sh 1
@@ -380,7 +379,6 @@ scripts scripts/relay-preflight.sh 13
 scripts scripts/release-freeze.sh 8
 scripts scripts/release-preflight-local.sh 1
 scripts scripts/release-preflight.sh 9
-scripts scripts/run-forge-project.sh 4
 scripts scripts/run-litmus-test.sh 56
 scripts scripts/run-observatorium.sh 3
 scripts scripts/run-safe-browser.sh 1
@@ -397,7 +395,6 @@ scripts scripts/tillandsias-cycle-driver.sh 2
 scripts scripts/timing-log.sh 4
 scripts scripts/tray-diagnose.sh 1
 scripts scripts/uninstall.sh 2
-scripts scripts/update-convergence-dashboard.sh 32
 scripts scripts/verify-version-monotonic.sh 2
 scripts scripts/with-nix-builder.sh 4
 scripts scripts/with-tillandsias-builder.sh 10

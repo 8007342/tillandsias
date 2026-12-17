@@ -34,7 +34,6 @@ scripts/timing-log.sh                          infra      sourced library
 scripts/lua/convergence-log-path.lua            infra      the check-log index path rule (888-vgs8): a resolver both gates' writers and readers ask, not a check
 scripts/build-sidecar.sh                       infra      builder, not a check
 scripts/run-litmus-test.sh                     infra      the litmus runner; see the litmus note below
-scripts/update-convergence-dashboard.sh        infra      reporter, writes a dashboard
 scripts/freshness-inventory.sh                 infra      advisory report, already non-blocking
 scripts/hooks/pre-commit-openspec.sh           infra      a commit hook; runs earlier, not a gate step
 
@@ -42,7 +41,7 @@ scripts/hooks/pre-commit-openspec.sh           infra      a commit hook; runs ea
 # written down. build.sh:2252 records the cost argument and, in the same comment,
 # the failure it creates: "a green gate plus the spec you happened to run can
 # both pass over another spec's broken pin. Measured twice." The mitigation it
-# shipped, scripts/litmus-covering-specs.sh, is a reverse map an editor may
+# shipped, scripts/lua/litmus-covering-specs.lua, is a reverse map an editor may
 # consult — and nothing makes anyone consult it. That gap is 1087-h2z9's fourth
 # exit criterion, not a reason to reverse the exclusion.
 scripts/lua/test-litmus-runner-reports-rc.lua excluded   litmus-suite adjacent; the suite is out of --check by 748-tkjx
@@ -65,3 +64,4 @@ scripts/lua/local-ci-strict-specs.lua  infra      2220-yj8f (local-ci.sh to Lua,
 scripts/lua/local-ci-check-catalog.lua  infra      2223-bzsn (local-ci.sh to Lua, slice 3): the check catalog local-ci.sh reads for convergence weights, spec refs and failure reasons, not a check. Its fixture scripts/lua/test-local-ci-check-catalog.lua carries the check (litmus:local-ci-check-catalog).
 scripts/lua/test-litmus-grep-escapes.lua  excluded   1087-h2z9: litmus-suite adjacent, and 748-tkjx keeps that suite out of --check; test-litmus-runner-reports-rc.sh above is already excluded on exactly this ground.
 scripts/lua/check-deslop-sweep-health.lua excluded   829-dkuc: the de-slop sweep's ritual detector, a REPORT over plan/deslop-sweeps.d (exit 0 whatever it finds); release-tier because a sweep is a once-per-200-orders event, not a per-land property — wired into scripts/local-ci.sh 2026-09-11 after audit-guard-activation flagged it orphaned
+scripts/lua/update-convergence-dashboard.lua  infra      reporter, writes a dashboard

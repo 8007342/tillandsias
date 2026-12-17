@@ -38,8 +38,9 @@ runtime / build / tests
   `scripts/tillandsias-podman`; it is not the orchestration layer.
 - Launch-path shell that still creates certs or containers must either call
   `scripts/tillandsias-podman` or be recorded as an explicit bootstrap
-  grandfather. Do not add fresh raw `podman` orchestration in `build.sh` or
-  `scripts/run-forge-project.sh`.
+  grandfather. Do not add fresh raw `podman` orchestration in `build.sh`.
+- To reproduce a tray launch failure without the tray, run the real launcher:
+  `tillandsias <path> --opencode --debug` (or `--bash`, `--claude`).
 - CA/cert creation that feeds Podman mounts must be serialized and published
   atomically. A container should only ever see complete cert/key files.
 
