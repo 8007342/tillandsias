@@ -2,7 +2,8 @@
 -- @trace order:914-ahsy, order:1269-gfdi, order:1300-q7eq, order:2626-yzqe, order:2795-yr68, spec:ci-release
 --
 -- test-tool-materialize.lua — fixture for order 914-ahsy: scripts/lib/tool-materialize.sh and
--- scripts/lib/no-tool-path.sh, plus the pilot caller loop-success-probe.sh. Ported from
+-- scripts/lib/no-tool-path.sh, plus a pilot: a script that runs jq once per line of a log
+-- (loop-success-probe.sh until its port, 2920-uhht). Ported from
 -- scripts/test-tool-materialize.sh (2795-yr68); same arms in the same order, and the
 -- same output lines, because scripts/lua/test-tool-materialize-litmus-surfaces-arm.lua reads
 -- them ("ARM 7", the measurements, "tool-materialize: FAIL", the named margin skip).
@@ -28,7 +29,7 @@
 --      Arm 4 asserts via `ldd` that the PRIVATE library copies are the ones loaded.
 --   3. OVERRIDING XDG_RUNTIME_DIR BREAKS TOOLBOX. podman loses its user-session socket,
 --      materialization silently falls back to per-call dispatch, and the probe reports a
---      false `timeout`. The fixture log lives UNDER the real runtime dir.
+--      false `timeout`. The pilot keeps the real one.
 --
 -- PORT NOTE: the .sh timed runs with GNU `date +%s%N` and skipped arm 7 on BSD date; the
 -- runner's clock (time.now_ms) works everywhere, so that skip is gone.
@@ -166,7 +167,7 @@ LD_LIBRARY_PATH="$2" ldd "$1" 2>/dev/null | awk '/libjq/{print "loaded:" $3}'
     if rt == "" or rtok ~= 0 then
         skip("arms 6-7 need a usable XDG_RUNTIME_DIR")
     else
-        FIXLOG = rt .. "/tillandsias/logs/opencode-web/tm-fixture-914ahsy.jsonl"
+        FIXLOG = W .. "/pilot.jsonl"
         sh("fixlog", [==[
 mkdir -p "$(dirname "$1")" 2>/dev/null; : > "$1"
 i=1; while [ "$i" -le 60 ]; do printf '{"ts":%d,"stage":"proxy","state":"progress","detail":"chatter %d with spaces"}\n' "$i" "$i" >> "$1"; i=$((i + 1)); done
@@ -174,10 +175,18 @@ for st in proxy git inference forge; do printf '{"ts":9,"stage":"%s","state":"st
 printf '{"ts":9,"stage":"browser","state":"route_ready","detail":"ok"}\n' >> "$1"
 printf '{"ts":9,"stage":"browser","state":"launched","detail":"ok"}\n'    >> "$1"
 ]==], { FIXLOG })
+        -- fast_tool is asked once, outside the loop: inside it, every line pays for it again.
         local function pilot(extra)
             local t0 = time.now_ms()
-            local r = shell.run("tool-materialize-pilot", 'bash "$1/scripts/loop-success-probe.sh" tm-fixture-914ahsy 120 2>/dev/null\n',
-                { args = { ROOT }, cwd = ROOT, env = with(extra), strict = false, timeout_ms = 600000 })
+            local r = shell.run("tool-materialize-pilot", [==[
+. "$1/scripts/lib/tool-dispatch.sh"; . "$1/scripts/lib/tool-materialize.sh"
+JQ="$(fast_tool jq)"; n=0; last=""
+while IFS= read -r line; do
+    last="$($JQ -r .state 2>/dev/null <<< "$line")" && n=$((n + 1))
+done < "$2"
+printf 'lines=%s last=%s\n' "$n" "$last"
+]==],
+                { args = { ROOT, FIXLOG }, cwd = ROOT, env = with(extra), strict = false, timeout_ms = 600000 })
             return trim(r.stdout), time.now_ms() - t0
         end
         sh("rm-cache", 'rm -rf "$1"\n', { CACHE })
@@ -189,7 +198,7 @@ printf '{"ts":9,"stage":"browser","state":"launched","detail":"ok"}\n'    >> "$1
         else pc_out, pc_ms = pilot{ PATH = W .. "/bin", TILLANDSIAS_TOOL_CACHE = "/proc/nonexistent-914ahsy", XDG_RUNTIME_DIR = rt, HOME = BASE.HOME or "/tmp" } end
 
         -- 6
-        if not host_out:find('"status":"ok"', 1, true) then bad("the pilot did not succeed even with host jq — fixture log is wrong, not the code: " .. host_out) end
+        if host_out ~= "lines=66 last=launched" then bad("the pilot did not read the log even with host jq — fixture log is wrong, not the code: " .. host_out) end
         if host_out ~= mat_out then bad("MATERIALIZED path gives a DIFFERENT verdict than host jq: host='" .. host_out .. "' materialized='" .. mat_out .. "'")
         elseif host_out ~= pc_out then bad("PER-CALL path gives a DIFFERENT verdict than host jq: host='" .. host_out .. "' percall='" .. pc_out .. "'")
         else ok("pilot verdict identical on all three tool paths (host / materialized / per-call): " .. host_out) end

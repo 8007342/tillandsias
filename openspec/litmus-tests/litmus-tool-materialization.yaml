@@ -22,8 +22,8 @@ description: >
   PATH genuinely lacks the tool and every entry in it resolves; materialize_tool
   declines when the host has the tool; on a tool-less host it produces a native
   binary that loads its PRIVATE library closure rather than the host's; a
-  corrupt cache entry is re-extracted rather than trusted; and the pilot caller
-  loop-success-probe.sh returns an IDENTICAL verdict on all three tool paths
+  corrupt cache entry is re-extracted rather than trusted; and the fixture's pilot,
+  one jq call per line of a log, returns an IDENTICAL verdict on all three tool paths
   while the materialized path beats per-call dispatch by a measured margin.
 severity: high
 size: instant
@@ -39,16 +39,6 @@ critical_path:
     command: "bash -n scripts/lib/tool-materialize.sh && bash -n scripts/lib/no-tool-path.sh && test -f scripts/lua/test-tool-materialize.lua && echo 'ok: parses'"
     timeout_ms: 5000
     expected_behavior: "ok: parses"
-
-  - step: "the pilot resolves its tool ONCE outside every loop — resolving inside a loop is the mistake the whole packet is about"
-    command: "awk '/^[[:space:]]*(for|while|until)[[:space:]]/{d++} /^[[:space:]]*done([[:space:]]|;|$)/{if(d>0)d--} /fast_tool[[:space:]]+jq/{if(d>0){print \"FAIL: fast_tool called at loop depth \" d; found=1}} END{if(!found) print \"ok: resolved once, outside the loops\"}' scripts/loop-success-probe.sh"
-    timeout_ms: 5000
-    expected_behavior: "ok: resolved once, outside the loops"
-
-  - step: "the pilot walks UP to find the lib rather than resolving it at a fixed depth (hazard 4)"
-    command: "if grep -q 'while \\[ -n \"$_lsp_dir\" \\]' scripts/loop-success-probe.sh; then echo 'ok: walk-up resolver'; else echo 'FAIL: fixed-depth lib resolution reintroduced'; fi"
-    timeout_ms: 5000
-    expected_behavior: "ok: walk-up resolver"
 
   - step: "all materialization arms pass (curated PATH, no self-symlinks, decline-when-host-has-it, private library closure, corrupt-cache re-extraction, identical pilot verdict on three tool paths, measured margin)"
     # ORDER 1269-gfdi. The `| tail -1` that used to end this command threw away
@@ -72,7 +62,7 @@ critical_path:
     assert_output_contains: "ok:tool-materialize:all"
 
 evidence:
-  artifact: "scripts/lib/tool-materialize.sh + scripts/lib/no-tool-path.sh + scripts/lua/test-tool-materialize.lua + the pilot scripts/loop-success-probe.sh"
+  artifact: "scripts/lib/tool-materialize.sh + scripts/lib/no-tool-path.sh + scripts/lua/test-tool-materialize.lua"
   measured_on: >
     lenovinha (Fedora Silverblue) 2026-08-28 — 8/8 arms green.
 
@@ -81,7 +71,8 @@ evidence:
     materialized jq 2 ms/call after a ~1.0 s one-off extraction. The packet's
     filed figure of ~264 ms is independently confirmed.
 
-    END TO END on the pilot over a 200-line event log: host jq 595 ms,
+    END TO END on the pilot of the time, loop-success-probe.sh (ported in
+    2920-uhht; the fixture carries its own loop since), over a 200-line event log: host jq 595 ms,
     materialized 2306 ms (cold, extraction included), per-call dispatch
     51520 ms. 22x. Over the fixture's 66-line log the same three arms measure
     202 / 1838 / 17467 ms.
