@@ -100,7 +100,7 @@
     "linux": {
       "_why": "memo-class host (iGPU, one GPU backend per container): at most 3 resident models (embed + router + one coder); a fourth evicts, and model churn froze an iGPU host. ROUTER and DELEGATE: Qwen3-4B-Instruct-2507-GGUF (memo's measurement; never gpt-oss-20b, which scored 0/10 on the 780M with a small max_tokens). The heavy coder is left unset until memo measures one: set OPENCODE_ROUTER_MODEL_CODE on the host.",
       "first_turn_prompt": "slim-32k",
-      "first_turn_tokens": 23356,
+      "first_turn_tokens": 23670,
       "max_resident": 3,
       "chat_ctx_size": 32768,
       "roles": {
