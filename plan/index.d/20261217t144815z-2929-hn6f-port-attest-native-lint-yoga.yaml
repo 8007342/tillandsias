@@ -1,0 +1,26 @@
+packets:
+  - packet_id: port-attest-native-lint-sh-to-lua
+    order: 2929-hn6f
+    title: "Port scripts/attest-native-lint.sh to scripts/lua/attest-native-lint.lua"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/attest-native-lint.sh
+      - scripts/lua/attest-native-lint.lua
+      - scripts/lua/test-native-lint-attested.lua
+      - scripts/lua/test-native-lint-hold.lua
+    unscoreable: "fixture-scored"
+    context: |
+      The writer of the Native-Lint attestation is still bash, while its checker has
+      been Lua since 2710-7mu4. The script already needs a plan binary for the list of
+      gated crates, so the port adds no requirement. Its one automatic caller is the
+      darwin branch of ./build.sh --preflight, so a Mac must run it before it lands.
+    exit_criteria:
+      - "the .sh is gone, build.sh runs the Lua one, and every text that tells a host to run it names the new command"
+      - "same verdict lines and exit codes; a trailer and a ref written by the port are accepted by check-native-lint-attested.lua"
+      - "--at returns the checkout to where it was, also when clippy fails"
+      - "a darwin host runs it for real, with the result recorded on the PR"
