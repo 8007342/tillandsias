@@ -93,16 +93,33 @@ for _, f in ipairs(listed or {}) do
 end
 table.sort(files)
 
+-- 2914-dfpp: each pinned packet is asked for once, and the questions run side by
+-- side, four at a time; one takes about 0.2 s. One `query --json` is no substitute:
+-- the packets pinned here are archived, and it lists only the live ledger.
+local pinned_in, asked, LIVE = {}, {}, {}
+for _, name in ipairs(files) do
+    pinned_in[name] = pins(fs.read(GT_DIR .. "/" .. name) or "")
+    for _, pair in ipairs(pinned_in[name]) do
+        if not LIVE[pair[1]] then LIVE[pair[1]] = {}; asked[#asked + 1] = pair[1] end
+    end
+end
+for i = 1, #asked, 4 do
+    local jobs = {}
+    for j = i, math.min(i + 3, #asked) do
+        jobs[#jobs + 1] = proc.spawn({ argv = { BIN, "status", asked[j] }, cwd = LEDGER_ROOT, timeout_ms = 30000 })
+    end
+    for k, r in ipairs(proc.all(jobs)) do
+        if r.status == "exited" and r.code == 0 then
+            LIVE[asked[i + k - 1]].status = (r.stdout or ""):match("^%S+%s+(%S+)")
+        end
+    end
+end
+
 local checked, violations = 0, 0
 for _, name in ipairs(files) do
-    local body = fs.read(GT_DIR .. "/" .. name) or ""
-    for _, pair in ipairs(pins(body)) do
+    for _, pair in ipairs(pinned_in[name]) do
         local pid, pinned = pair[1], pair[2]
-        local r = proc.run({ argv = { BIN, "status", pid }, cwd = LEDGER_ROOT, timeout_ms = 30000 })
-        local live = nil
-        if r.status == "exited" and r.code == 0 then
-            live = (r.stdout or ""):match("^%S+%s+(%S+)")
-        end
+        local live = LIVE[pid].status
         if live then
             checked = checked + 1
             if not TERMINAL[live] then
