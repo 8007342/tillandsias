@@ -980,6 +980,7 @@ specs:
   - litmus:openspec-cli-pin-shape
   - litmus:openspec-pin-refusals-carry-affordance
   - litmus:pre-push-linux-next-merged-shape
+  - litmus:proc-run-truncation-refuses
   - litmus:resumable-claim-dirt-shape
   - litmus:salvage-net-roundtrip
   - litmus:select-work-batch-refusals-carry-affordance
