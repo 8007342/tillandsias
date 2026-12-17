@@ -1,4 +1,4 @@
--- @trace order:371, order:606-vaua, order:640-iujb, order:720-bmm9, order:730-j26z, order:768-9eut, order:1038-d7vw, order:2899-pgj3
+-- @trace order:371, order:606-vaua, order:640-iujb, order:720-bmm9, order:730-j26z, order:768-9eut, order:1038-d7vw, order:2899-pgj3, order:2900-88fw
 -- @env FRESHNESS_SEED FRESHNESS_THRESHOLD_DAYS FRESHNESS_FIXTURE_DIR
 --
 -- freshness-inventory.lua — FRESHNESS rung 2: which auditable components carry a
@@ -44,7 +44,8 @@ local FIXTURE = env.get("FRESHNESS_FIXTURE_DIR") or ""
 local CACHE = "target/freshness-inventory.last"
 -- The trees of the subset, and the extensions that make a file in one a component.
 local TREES = {
-    { "scripts", { "sh", "c" } },
+    { "scripts", { "sh", "c", "lua" } },
+    { "lib/lua", { "lua" } },
     { "images/default", { "yaml", "yml", "md" } },
     { "cheatsheets", { "yaml", "yml", "md" } },
     { "openspec/litmus-tests", { "yaml", "yml", "md" } },
@@ -113,8 +114,9 @@ end
 
 -- ── stamps ──────────────────────────────────────────────────────────────────
 local VERDICTS = { refreshed = true, updated = true, obsoleted = true }
--- The leaders a record may follow: none, `#`, `//`, `*`, or an HTML comment (768-9eut).
-local LEADERS = { "", "#", "//", "%*+", "<!%-%-%s*#?" }
+-- The leaders a record may follow: none, `#`, `//`, `*`, an HTML comment
+-- (768-9eut), or a Lua `--` (2900-88fw).
+local LEADERS = { "", "#", "//", "%*+", "<!%-%-%s*#?", "%-%-+" }
 
 local function parse_stamp(line)
     for _, l in ipairs(LEADERS) do
