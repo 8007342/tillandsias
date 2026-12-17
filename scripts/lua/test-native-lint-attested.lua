@@ -166,7 +166,7 @@ local L = "scripts/land-on-platform-branch.sh"
 local Ls = fs.read(L) or ""
 local ln_alloc, ln_nl, ln_gate
 for i, l in ipairs(text.lines(Ls)) do
-    if not ln_alloc and l:find("allocate-gate-step-prefix.sh --base", 1, true) then ln_alloc = i end
+    if not ln_alloc and l:find("script run scripts/lua/allocate-gate-step-prefix.lua --", 1, true) then ln_alloc = i end
     if not ln_nl and l:find("script run scripts/lua/check-native-lint-attested.lua -- --base", 1, true) then ln_nl = i end
     if not ln_gate and l:find("build.sh --check", 1, true) and not l:find("#", 1, true) then ln_gate = i end
 end

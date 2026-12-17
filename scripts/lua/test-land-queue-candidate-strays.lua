@@ -1,5 +1,5 @@
 -- @trace order:2698-dy4z, spec:ci-release
--- inputs: scripts/land-queue.sh scripts/plan-binary-probe.sh scripts/lib-freeze-paths.sh scripts/release-freeze.sh scripts/change-class.sh scripts/agent-identity.sh scripts/allocate-gate-step-prefix.sh scripts/lua/land-queue-host-door.lua scripts/lua/shadow-intake.lua lib/lua/common/ crates/tillandsias-plan/
+-- inputs: scripts/land-queue.sh scripts/plan-binary-probe.sh scripts/lib-freeze-paths.sh scripts/release-freeze.sh scripts/change-class.sh scripts/agent-identity.sh scripts/lua/allocate-gate-step-prefix.lua scripts/lua/land-queue-host-door.lua scripts/lua/shadow-intake.lua lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME TMPDIR
 --
 -- test-land-queue-candidate-strays.lua — litmus:land-queue-removes-candidate-strays.
