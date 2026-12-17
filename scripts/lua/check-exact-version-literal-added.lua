@@ -7,7 +7,7 @@
 -- 2066-obsv carried. Its history is in
 -- `git log -- scripts/check-exact-version-literal-added.sh`.)
 --
--- THE DEFECT (968-uhzg, found by lenovinha 2026-09-02). host-capability-probe.sh
+-- THE DEFECT (968-uhzg, found by lenovinha 2026-09-02). host-capability-probe.sh (now .lua)
 -- validated `schema_version == 2` EXACTLY, so the bump to 3 — the change that
 -- made the row worth republishing — made the row unpublishable. An exact pin
 -- makes the FIRST bump fail, and stays latent until someone bumps.

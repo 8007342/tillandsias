@@ -524,7 +524,7 @@ pub fn load_or_probe(effective_tier: &str) -> CapabilityDocument {
 }
 
 /// Order 852-dk9z. Publication must never be able to emit a cached document.
-/// `scripts/host-capability-probe.sh` takes this path, so a published capability
+/// `scripts/lua/host-capability-probe.lua` takes this path, so a published capability
 /// row is fresh BY CONSTRUCTION rather than by the operator having remembered to
 /// clear a cache directory first.
 // @trace order:852-dk9z, spec:accel-capability-probe

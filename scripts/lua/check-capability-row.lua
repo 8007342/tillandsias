@@ -92,7 +92,7 @@ local function live_matrix()
 d="$(mktemp -d)" || exit 1
 trap 'rm -rf "$d"' EXIT
 mkdir -p "$d/plan/index.d" && printf 'packets: []\n' >"$d/plan/index.yaml" \
-  && bash scripts/host-capability-probe.sh --fragment >"$d/plan/index.d/live.yaml" 2>/dev/null \
+  && "$1" script run --helper scripts/lua/host-capability-probe.lua -- --fragment >"$d/plan/index.d/live.yaml" 2>/dev/null \
   && [ -s "$d/plan/index.d/live.yaml" ] || exit 1
 "$1" --index "$d/plan/index.yaml" capability-matrix 2>/dev/null
 ]==], { args = { PLAN }, strict = false, timeout_ms = 300000 })

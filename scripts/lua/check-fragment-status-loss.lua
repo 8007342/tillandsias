@@ -171,19 +171,34 @@ end
 -- not "never read it" (787-f7dh). Batched so no argv outgrows Windows' ~32k
 -- command line (1307-kic6 measured 1302 paths ≈ 91k characters).
 local BATCH = 200
-local function frames_for(verb)
-    local out = {}
+-- 2912-zcgp: the verbs do not need each other's answers, so each batch is handed to
+-- all of them at once (three children at most; the batches follow one another).
+-- Every verb's frames stay in fragment order. Measured on yoga over 9 400
+-- fragments: three passes of 0.38 s each became one of 0.4 s. The fold is not started this
+-- way: proc.spawn refuses a line as long as the one `query --json` prints.
+local FRAMES = {}
+if caps["fragment-terminal-events"] then
+    local verbs = {}
+    for _, v in ipairs({ "fragment-terminal-events", "fragment-event-packets", "fragment-misplaced-definitions" }) do
+        if caps[v] then verbs[#verbs + 1] = v; FRAMES[v] = {} end
+    end
     for i = 1, #frags, BATCH do
-        local argv = { PLAN, verb, "--files" }
-        for j = i, math.min(i + BATCH - 1, #frags) do argv[#argv + 1] = frags[j] end
-        local r = run(argv)
-        for _, l in ipairs(text.lines(r.stdout or "")) do
-            local st, path, payload = l:match("^([^\t]*)\t([^\t]*)\t?(.*)$")
-            if st and st ~= "" then out[#out + 1] = { st, path, payload } end
+        local jobs = {}
+        for k, verb in ipairs(verbs) do
+            local argv = { PLAN, verb, "--files" }
+            for j = i, math.min(i + BATCH - 1, #frags) do argv[#argv + 1] = frags[j] end
+            jobs[k] = proc.spawn({ argv = argv, timeout_ms = 300000 })
+        end
+        for k, r in ipairs(proc.all(jobs)) do
+            local out = FRAMES[verbs[k]]
+            for _, l in ipairs(text.lines(r.stdout or "")) do
+                local st, path, payload = l:match("^([^\t]*)\t([^\t]*)\t?(.*)$")
+                if st and st ~= "" then out[#out + 1] = { st, path, payload } end
+            end
         end
     end
-    return out
 end
+local function frames_for(verb) return FRAMES[verb] end
 
 local unparseable = {}
 local declared_events, event_packets, misdef = {}, {}, {}

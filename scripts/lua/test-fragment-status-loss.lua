@@ -1,4 +1,4 @@
--- @trace spec:ci-release, order:783-xyk5, order:785-sqe6, order:787-f7dh, order:696-6byc, order:797-qm4t, order:812-d45t, order:864-hv2n, order:2717-7v6d
+-- @trace spec:ci-release, order:783-xyk5, order:785-sqe6, order:787-f7dh, order:696-6byc, order:797-qm4t, order:812-d45t, order:864-hv2n, order:2717-7v6d, order:2912-zcgp
 -- @env PATH HOME
 --
 -- test-fragment-status-loss.lua — hermetic scenarios for the status-loss gate
@@ -220,6 +220,22 @@ packets:
 rc, out = run_guard(S)
 check("FAIL-SAFE unusable batch falls back and still refuses", 1, "alpha-packet: declared 'completed' in a fragment, folds as 'ready'", rc, out)
 T:arm("the fallback announces itself", has(out, "batched fold unavailable"), "fallback taken silently: " .. out:sub(1, 400))
+
+-- 8b. 2912-zcgp: the three verbs run side by side, 200 fragments at a time. What
+-- each one finds sits in the SECOND batch here, and each must land in its own pass.
+S = sandbox("second-batch")
+for i = 1, 200 do frag(S, string.format("a%03d.yaml", i), "events: []\n") end
+frag(S, "b1.yaml", "events:\n  - packet_id: alpha-packet\n    event:\n      type: completed\n      ts: \"2026-01-01T00:00:00Z\"\n")
+frag(S, "b2.yaml", "events:\n  - packet_id: nobody-filed-this\n    event:\n      type: note\n      ts: \"2026-01-01T00:00:00Z\"\n")
+frag(S, "b3.yaml", "events:\n  - packet_id: misfiled-packet\n    order: 901\n    title: \"a definition\"\n")
+rc, out = run_guard(S)
+check("second batch: the closure event is refused", 1, "alpha-packet: has a 'completed' EVENT but folds as 'ready'", rc, out)
+T:arm("second batch: the unknown addressee and the misfiled definition are each reported by their own pass",
+    has(out, "nobody-filed-this: an events block addresses it") and has(out, "b3.yaml: misfiled-packet is a packet DEFINITION")
+        and not has(out, "nobody-filed-this: has a 'completed' EVENT"), out:sub(1, 600))
+frag(S, "b4.yaml", "a: [\n")
+rc, out = run_guard(S)
+check("second batch: an unparseable fragment is refused by name", 1, "unparseable: plan/index.d/b4.yaml", rc, out)
 
 -- 9. the batch path is the DEFAULT with a real binary (control for 8).
 S = sandbox("batchdefault")
