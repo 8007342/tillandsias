@@ -9,7 +9,7 @@
 --
 -- NEVER run the real script bare to reproduce that. Every arm here runs a
 -- COPY inside a scratch repo (under target/plan-scratch) whose ./repeat,
--- scripts/claim-ledger-node.sh and plan binary are stubs that only RECORD
+-- scripts/lua/claim-ledger-node.lua and plan binary are stubs that only RECORD
 -- being called. The script reaches both by relative path, so the copy cannot
 -- touch the real ones.
 --
@@ -18,8 +18,14 @@
 -- ARM 2  --dry-run alone still prints the plan and records nothing.
 -- ARM 3  POSITIVE CONTROL: --drain --limit 1 claims and launches exactly once.
 --        Without it, ARM 1 could pass because the stubs were unreachable.
+-- ARM 4  no claim, no launch.
+-- ARM 5  (2928-7dzt) two packets, the first agent FAILS and both agents read
+--        their stdin: both are drained, the summary says 2 processed, 1 failed,
+--        and the exit is 1.
+-- ARM 6  (2928-7dzt) no plan binary, or a query that fails, is refused (rc 2)
+--        and never read as a packet or as an empty queue.
 --
--- Verdict: ok:drain-queue-bare-refuses:3 | violation:drain-queue-bare-refuses:<pass>/<total>
+-- Verdict: ok:drain-queue-bare-refuses:9 | violation:drain-queue-bare-refuses:<pass>/<total>
 
 local DQ = "scripts/drain-queue.sh"
 if not fs.exists(DQ) then verdict.skip("drain-queue-bare-fixture:script-absent") end
@@ -32,25 +38,25 @@ local function ok(m) out.line("ok:   " .. m); pass = pass + 1 end
 local function bad(m) out.line("FAIL: " .. m); fail = fail + 1 end
 local function oneline(s) return ((s or ""):gsub("\n+$", ""):gsub("\n", ";")) end
 
-local function sandbox(name)
+local function sandbox(name, claim)
     local rel = relW .. "/" .. name
     local r, rec = W .. "/" .. name, W .. "/" .. name .. ".calls"
     proc.run{ argv = { "mkdir", "-p", r .. "/scripts", r .. "/plan" } }
     proc.run{ argv = { "cp", DQ, r .. "/scripts/drain-queue.sh" } }
     fs.write(relW .. "/" .. name .. ".calls", "")
     fs.write(rel .. "/repeat", '#!/bin/sh\necho "repeat $*" >> "' .. rec .. '"\nexit 0\n')
-    fs.write(rel .. "/scripts/claim-ledger-node.sh",
-        '#!/bin/sh\necho "claim-ledger-node $*" >> "' .. rec .. '"\necho "ok:$1:$2"\n')
-    -- The plan binary answers the one query the script makes with one ready row.
-    fs.write(rel .. "/fake-plan", '#!/bin/sh\nprintf "278\\tfixture-packet\\tv0.5\\tlinux\\n"\n')
-    proc.run{ argv = { "chmod", "+x", r .. "/repeat", r .. "/scripts/claim-ledger-node.sh", r .. "/fake-plan" } }
+    -- The plan binary answers the query the script makes with one ready row, and
+    -- stands in for the claim, which it runs.
+    fs.write(rel .. "/fake-plan", '#!/bin/sh\nif [ "$1" = script ]; then shift 4; echo "claim-ledger-node $*" >> "' .. rec .. '"; echo "'
+        .. (claim or "ok:ledger-claim:claimed:fixture-packet") .. '"; exit 0; fi\nprintf "278\\tfixture-packet\\tv0.5\\tlinux\\n"\n')
+    proc.run{ argv = { "chmod", "+x", r .. "/repeat", r .. "/fake-plan" } }
     proc.run{ argv = { "git", "init", "-q", r } }
     return r, relW .. "/" .. name .. ".calls"
 end
-local function run(r, args)
+local function run(r, args, plan)
     local a = { "bash", "scripts/drain-queue.sh" }
     for _, x in ipairs(args) do a[#a + 1] = x end
-    local p = proc.run{ argv = a, cwd = r, env = { TILLANDSIAS_PLAN_BIN = r .. "/fake-plan" }, stdin = "",
+    local p = proc.run{ argv = a, cwd = r, env = { TILLANDSIAS_PLAN_BIN = plan or (r .. "/fake-plan") }, stdin = "",
         timeout_ms = 120000 }
     return (p.stdout or "") .. (p.stderr or ""), p.code
 end
@@ -88,6 +94,64 @@ if rc3 == 0 and n_claim == 1 and n_repeat == 1 then
     ok("ARM 3 --drain --limit 1 claims once and launches once")
 else
     bad("ARM 3 --drain --limit 1 rc=" .. tostring(rc3) .. " claims=" .. n_claim .. " launches=" .. n_repeat)
+end
+
+-- --- ARM 4: no claim, no launch -------------------------------------------
+for _, answer in ipairs{ "blocked:ledger-claim:in-flight:fixture-packet", "refused:ledger-claim:unknown:fixture-packet", "" } do
+    local r4, c4 = sandbox("refused-" .. #answer, answer)
+    local _, rc4 = run(r4, { "--drain", "--limit", "1" })
+    local rec4 = fs.read(c4) or ""
+    local what = answer == "" and "a claim that says nothing" or answer
+    if rc4 == 0 and rec4:find("claim-ledger-node claim ", 1, true) and not rec4:find("repeat ", 1, true) then
+        ok("ARM 4 " .. what .. " launches nothing")
+    else
+        bad("ARM 4 " .. what .. " rc=" .. tostring(rc4) .. " record='" .. oneline(rec4) .. "'")
+    end
+end
+
+-- --- ARM 5: a failed packet is counted, and the next one still runs --------
+do
+    local r5, c5 = sandbox("fails")
+    local rel = relW .. "/fails"
+    local plan = fs.read(rel .. "/fake-plan")
+    local row = '278\\tfixture-packet\\tv0.5\\tlinux\\n'
+    local at, to = plan:find(row, 1, true)
+    if not at then
+        bad("ARM 5 premise: the stub plan prints one row to double")
+    else
+        fs.write(rel .. "/fake-plan", plan:sub(1, to) .. '279\\tsecond-packet\\tv0.5\\tlinux\\n' .. plan:sub(to + 1))
+        fs.write(rel .. "/repeat", '#!/bin/sh\necho "repeat $*" >> "' .. r5 .. '.calls"\ncat >/dev/null\ncase "$*" in *fixture-packet*) exit 1 ;; esac\n')
+        proc.run{ argv = { "chmod", "+x", r5 .. "/fake-plan", r5 .. "/repeat" } }
+        local o5, rc5 = run(r5, { "--drain" })
+        local _, launched = (fs.read(c5) or ""):gsub("repeat %-%-prompt", "")
+        if rc5 == 1 and launched == 2 and o5:find("2 packets processed, 1 failed", 1, true) and o5:find("COMPLETE: [279]", 1, true) then
+            ok("ARM 5 a failed packet exits 1 and is counted; the next packet still runs")
+        else
+            bad("ARM 5 rc=" .. tostring(rc5) .. " launched=" .. launched .. " [" .. oneline(o5):sub(-300) .. "]")
+        end
+    end
+end
+
+-- --- ARM 6: a ledger that cannot be read is not an empty queue ------------
+do
+    local r6, c6 = sandbox("query")
+    fs.write(relW .. "/query/fake-plan", '#!/bin/sh\necho "ledger is broken" >&2\nexit 1\n')
+    proc.run{ argv = { "chmod", "+x", r6 .. "/fake-plan" } }
+    local o6, rc6 = run(r6, { "--drain" })
+    if rc6 == 2 and o6:find("refused:drain-queue:query-failed", 1, true) and o6:find("ledger is broken", 1, true) and (fs.read(c6) or "") == "" then
+        ok("ARM 6 a failing query is refused and its message is shown")
+    else
+        bad("ARM 6 query rc=" .. tostring(rc6) .. " [" .. oneline(o6):sub(-300) .. "]")
+    end
+    -- The probe is a stub that finds nothing: this host's own binary must not answer.
+    local r7 = sandbox("nobin")
+    fs.write(relW .. "/nobin/scripts/plan-binary-probe.sh", "resolve_plan_binary() { return 1; }\n")
+    local o7, rc7 = run(r7, { "--dry-run" }, "/nonexistent/plan")
+    if rc7 == 2 and o7:find("refused:drain-queue:no-plan-binary", 1, true) and not o7:find("Ready packets found", 1, true) then
+        ok("ARM 6b no plan binary is refused, not read as a packet")
+    else
+        bad("ARM 6b no binary rc=" .. tostring(rc7) .. " [" .. oneline(o7):sub(-300) .. "]")
+    end
 end
 
 proc.run{ argv = { "find", W, "-delete" }, timeout_ms = 60000 }

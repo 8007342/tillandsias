@@ -1,5 +1,5 @@
 -- @trace order:2723-zfsa, order:2725-mghs, order:2786-xc26, spec:ci-release
--- inputs: scripts/lua/check-bound-prebuild-litmus.lua scripts/plan-binary-probe.sh scripts/litmus-covering-specs.sh openspec/litmus-tests/ openspec/litmus-bindings.yaml
+-- inputs: scripts/lua/check-bound-prebuild-litmus.lua scripts/plan-binary-probe.sh scripts/lua/litmus-covering-specs.lua openspec/litmus-tests/ openspec/litmus-bindings.yaml
 --
 -- test-check-bound-prebuild-litmus.lua — the selection the land queue runs
 -- after a green gate (2723-zfsa), in list mode so no litmus runs here.
@@ -161,10 +161,10 @@ if have.ok then
     -- review of #2183). A stub covering map binds README.md to the test; two
     -- commits on MERGE differ only in README.md. Without the selecting path in
     -- the key the second is a cache hit and a breaking change lands green.
-    local COV = S.abs .. "/covering.sh"
-    fs.write(S.rel .. "/covering.sh", table.concat({
-        'for p in "$@"; do printf "%s\\tspec:methodology-accountability\\ttest:litmus:plan-only-push-lane-shape\\tmatch:declared\\tbinding:bound\\n" "$p"; done',
-        'echo "ok:litmus-coverage:stub"',
+    local COV = S.abs .. "/covering.lua"
+    fs.write(S.rel .. "/covering.lua", table.concat({
+        'for _, p in ipairs(arg) do out.line(p .. "\\tspec:methodology-accountability\\ttest:litmus:plan-only-push-lane-shape\\tmatch:declared\\tbinding:bound") end',
+        'verdict.emit("ok:litmus-coverage:stub", 0)',
     }, "\n") .. "\n")
     local R = "README.md"
     local function readme_commit(tag)
@@ -217,15 +217,15 @@ if have.ok then
     -- else (behaviour changed). List mode: nothing runs.
     local L = "scripts/plan-binary-probe.sh"
     local SUBJ, OWN = "litmus:plan-only-push-lane-shape", "litmus:litmus-no-plan-binary-refusal"
-    local LCOV = S.abs .. "/covering-launcher.sh"
-    fs.write(S.rel .. "/covering-launcher.sh", table.concat({
-        'for p in "$@"; do',
-        '  if [ "$p" = "' .. L .. '" ]; then',
-        '    printf "%s\\tspec:methodology-accountability\\ttest:' .. SUBJ .. '\\tmatch:command\\tbinding:bound\\n" "$p"',
-        '    printf "%s\\tspec:spec-traceability\\ttest:' .. OWN .. '\\tmatch:declared\\tbinding:bound\\n" "$p"',
-        '  else printf "%s\\tspec:methodology-accountability\\ttest:' .. SUBJ .. '\\tmatch:declared\\tbinding:bound\\n" "$p"; fi',
-        'done',
-        'echo "ok:litmus-coverage:stub"',
+    local LCOV = S.abs .. "/covering-launcher.lua"
+    fs.write(S.rel .. "/covering-launcher.lua", table.concat({
+        'for _, p in ipairs(arg) do',
+        '  if p == "' .. L .. '" then',
+        '    out.line(p .. "\\tspec:methodology-accountability\\ttest:' .. SUBJ .. '\\tmatch:command\\tbinding:bound")',
+        '    out.line(p .. "\\tspec:spec-traceability\\ttest:' .. OWN .. '\\tmatch:declared\\tbinding:bound")',
+        '  else out.line(p .. "\\tspec:methodology-accountability\\ttest:' .. SUBJ .. '\\tmatch:declared\\tbinding:bound") end',
+        'end',
+        'verdict.emit("ok:litmus-coverage:stub", 0)',
     }, "\n") .. "\n")
     local lsrc = g({ "git", "show", MERGE .. ":" .. L }).stdout or ""
     local function commit_with(files, tag)

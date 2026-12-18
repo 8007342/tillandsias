@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: linux-cuda-turn-knobs-step-0-thinking-ladder
+    field: status
+    value: completed
+    ts: "2026-12-17T12:28:58Z"
+    host: memo
+
+events:
+  - packet_id: linux-cuda-turn-knobs-step-0-thinking-ladder
+    event:
+      type: completed
+      ts: "2026-12-17T12:28:58Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2508 merged aeb5fc401: linux-cuda turn knobs (FAST off; CODE 2048/8192; DELEGATE 4096/8192; THINK 16384/24576; sampling per Qwen), Qwen4 ctx 262144 + verified b12973 flags, ladder telemetry fields; first_turn_tokens 46771 measured with instruction files; router-turn-knobs 12 arms

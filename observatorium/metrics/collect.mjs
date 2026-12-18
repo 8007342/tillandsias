@@ -119,7 +119,7 @@ export function collect(root, {grade = false, now = new Date().toISOString(), re
   let residual = {value: null, source: 'centicolon-grade-observed/1', reason: 'Fresh obligation grading was not requested; cached grades are not treated as current.'};
   if (grade) {
     try {
-      command(root, 'bash', ['scripts/centicolon-grade.sh'], 120000, {...process.env, TILLANDSIAS_REPO_ROOT: root, TILLANDSIAS_CENTICOLON_DIR: 'target/observatorium-centicolon'});
+      command(root, process.env.TILLANDSIAS_PLAN_BIN || 'tillandsias-plan', ['script', 'run', 'scripts/lua/centicolon-grade.lua'], 120000, {...process.env, TILLANDSIAS_REPO_ROOT: root, TILLANDSIAS_CENTICOLON_DIR: 'target/observatorium-centicolon'});
       const artifact = 'target/observatorium-centicolon/grade.json';
       const bytes = readFileSync(join(root, artifact), 'utf8');
       const result = JSON.parse(bytes);

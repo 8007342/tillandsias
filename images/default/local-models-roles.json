@@ -1,17 +1,30 @@
 {
   "schema": 1,
   "_doc": "Per-host role map for the in-forge OpenCode router (images/default/opencode-router.mjs, order 2574-lmrc). DATA, not code: each role is an ordered list of Lemonade model ids; the router uses the first one Lemonade lists as downloaded that fits the turn, then falls back to capability scoring. OPENCODE_ROUTER_MODEL_<ROLE> overrides a role on one host; OPENCODE_ROUTER_ROLES_FILE replaces this file; OPENCODE_ROUTER_HOST_PROFILE picks the profile (windows when the forge reaches Lemonade through the tray relay, linux-cuda when the forge's TILLANDSIAS_INFERENCE_TIER is gpu-cuda, macos / macos-large on darwin by unified memory (order 2709-rphq), else linux). max_resident bounds how many models the router lets Lemonade hold: a pick that is not loaded is never sent when that would load past the bound (it picks a loaded model or answers busy). preload is the set the HOST loads (ruling b: the forge's relay denies /load and /unload). chat_ctx_size is the ctx_size the host sends with every chat-role model it loads: lemond's default -1 sizes a chat model to its maximum context (Qwen3-4B to ~194k tokens, ~30 GB, OOM-killed; order 2611-m2w7); embedding models keep their pinned args. Role choices are justified in cheatsheets/runtime/lemonade-role-model-benchmark.md. param_sets (order 2722-eyvg) declares every runtime parameter a preloaded model runs with, keyed by its id: the first 12 hex of sha256 over the canonical form (one key=value line per field, keys in ascending byte order, joined by LF, integers in decimal; crates/tillandsias-metrics/src/param_set.rs). The router names that id in every router.decision span; scripts/lua/check-lane-param-sets.lua fails when images/inference/lemonade-lane.sh resident args, or a key, disagree with these fields, so a changed arg is a new id.",
-  "first_turn_tokens": 46530,
-  "_first_turn_tokens_doc": "Order 2875-3w9v. The ONE place the OpenCode first-turn size lives; read by images/default/opencode-router.mjs (agent reroute) and opencode_router_limits in images/default/lib-local-models.sh (which models OpenCode may pick), and held by scripts/lua/test-router-first-turn-guard.lua. Provenance: coordinator-measured 2026-12-15, ~42.3k tokens for OpenCode's first forge turn (system prompt, instructions, tool schemas; the same ~42.3k the linux-cuda chat_ctx_size note records from order 2657-2i7f), plus a 10% margin (experts_rungs HEADROOM_PERCENT): 42300 * 1.10 = 46530. A model whose per-sequence limit is below it is never an OpenCode agent model: agent turns reroute to a model at or above it, and only the router's own short classification call uses the small model. A profile where NO chat model reaches it names why in first_turn_exempt. Order 2882-23cm: a small tier instead names a slim first_turn_prompt (first_turn_prompts below) and its own measured first_turn_tokens; windows-small and linux do, and are no longer exempt.",
+  "first_turn_tokens": 46771,
+  "_first_turn_tokens_doc": "Order 2875-3w9v. The ONE place the OpenCode first-turn size lives; read by images/default/opencode-router.mjs (agent reroute) and opencode_router_limits in images/default/lib-local-models.sh (which models OpenCode may pick), and held by scripts/lua/test-router-first-turn-guard.lua. Provenance: coordinator-measured 2026-12-15, ~42.3k tokens for OpenCode's first forge turn (system prompt, instructions, tool schemas; the same ~42.3k the linux-cuda chat_ctx_size note records from order 2657-2i7f), plus a 10% margin (experts_rungs HEADROOM_PERCENT): 42300 * 1.10 = 46530. Order 2917-tgbj (2026-12-17), re-measured on the 2921-xsns tree (the nine instruction files actually present at ~/.config-overlay/opencode/instructions/): opencode-first-turn.mjs over the full overlay config, every MCP server's live tools/list, skills, local-build/local-plan added: worst local agent local-build 42519 tokens on windows, linux-cuda, macos and macos-large alike (25576 with the instruction files removed, so they cost 16943); 42519 * 1.10 = 46771. Not measured: host-browser, which the tray serves and cannot answer offline. An earlier derivation in this order (42300 + 17067 = 65304) assumed the coordinator's 42.3k carried no instruction files; this offline measurement with them is 42519, so that live capture's remaining ~16.7k is unexplained (host-browser alone or the 42.3k already included the files): a live capture on a host with 2921-xsns settles it.",
+  "turn_knobs": {
+    "fit_by_seq": false,
+    "classes": {
+      "FAST": {"thinking": null, "reasoning_budget": null, "max_tokens": null, "temperature": null, "top_p": null, "top_k": null, "presence_penalty": null},
+      "CODE": {"thinking": null, "reasoning_budget": null, "max_tokens": null, "temperature": null, "top_p": null, "top_k": null, "presence_penalty": null},
+      "THINK": {"thinking": null, "reasoning_budget": null, "max_tokens": null, "temperature": null, "top_p": null, "top_k": null, "presence_penalty": null},
+      "VISION": {"thinking": null, "reasoning_budget": null, "max_tokens": null, "temperature": null, "top_p": null, "top_k": null, "presence_penalty": null},
+      "DELEGATE": {"thinking": null, "reasoning_budget": null, "max_tokens": null, "temperature": null, "top_p": null, "top_k": null, "presence_penalty": null}
+    }
+  },
+  "_turn_knobs_doc": "Order 2891-v9mr. Per-class knobs the router applies to a chat turn, keyed by the role the turn routes to (FAST, CODE, THINK, VISION; DELEGATE is the pinned lemon-delegate model id, not /v1/delegate). Every knob is OFF while null: with this table as shipped the request body sent upstream is byte-identical to before (scripts/lua/test-router-turn-knobs.lua arm 1). thinking (bool) sends chat_template_kwargs.enable_thinking; reasoning_budget (int >= 0) sends reasoning_budget_tokens, which llama.cpp b12973 (the build Lemonade 2026.50.5 bundles) honours per request on a template with thinking tags, and is not sent when thinking is false; max_tokens (int > 0) caps the answer (a client's smaller value wins) and is the turn's output reserve when the router sizes the context. fit_by_seq: true fits a turn against a model's per-sequence limit (the /v1/limits context) instead of its whole ctx_size. A profile may carry its own turn_knobs, which replaces this one. The measured file:line citations are in opencode-router.mjs beside TURN_KNOBS.",
   "first_turn_prompts": {
-    "_doc": "Order 2882-23cm. The OpenCode first-turn prompt a SMALL tier gets, named by a profile's first_turn_prompt and applied by opencode_first_turn_prompt (images/default/lib-local-models.sh -> images/default/opencode-first-turn.mjs) after every agent exists: instructions REPLACES the instruction files; mcp_off disables those MCP servers; mcp_only keeps ONLY the named tools of a server on the local agents (each other tool denied by name: in OpenCode 1.19.6 a wildcard deny plus a later allow removes them all; the Local Experts' experts_retrieve stays on every lane, operator direction); deny denies those built-in tools on the local agents (model lemonade*); local_prompt replaces those agents' prompts (by agent name, else *). At LAUNCH the step measures each local agent's first turn WITH the project's AGENTS.md (else CLAUDE.md); over chat_ctx_size / 1.10 it logs first-turn-over-budget:<n> and drops drop_order pieces (lowest priority first) until it fits, else first-turn-over-budget:unfixable:<n>. A profile with no first_turn_prompt keeps the full prompt, byte-identical. A profile that names one also carries its own first_turn_tokens (the slim first turn plus 10 percent), which the router and opencode_router_limits read instead of the top-level one. scripts/lua/test-router-first-turn-guard.lua MEASURES each profile's generated prompt (chars/3 + 2048, the router's rule; OpenCode's own pieces from images/default/opencode-first-turn.json) and requires it to fit the profile's best agent model / 1.10. _saves records what each dropped piece costs, measured 2026-12-16 with OpenCode 1.19.6 against a stub (order 2882-23cm).",
+    "_doc": "Order 2882-23cm. The OpenCode first-turn prompt a SMALL tier gets, named by a profile's first_turn_prompt and applied by opencode_first_turn_prompt (images/default/lib-local-models.sh -> images/default/opencode-first-turn.mjs) after every agent exists: instructions REPLACES the instruction files; mcp_off disables those MCP servers; mcp_only keeps ONLY the named tools of a server on the local agents (each other tool denied by name: in OpenCode 1.19.6 a wildcard deny plus a later allow removes them all; the Local Experts' experts_retrieve stays on every lane, operator direction); deny denies those built-in tools on the local agents (model lemonade*); local_prompt replaces those agents' prompts (by agent name, else *). At LAUNCH the step measures each local agent's first turn WITH the project's AGENTS.md (else CLAUDE.md); over chat_ctx_size / 1.10 it logs first-turn-over-budget:<n> and drops drop_order pieces (lowest priority first) until it fits, else first-turn-over-budget:unfixable:<n>. The step project:agents-md (order 2916-irmp, coordinator + operator 2026-12-16) never truncates the project file: the local agents' first turn carries ONE pointer line in its place (the Local Experts first where the local agents keep experts_retrieve, else read the file), logged first-turn-over-budget:agents-md-deferred:<n>; the router applies it from first-turn-defer.json beside the OpenCode config. The forge facts sit after it in drop_order, so they are never dropped before it. A profile with no first_turn_prompt keeps the full prompt, byte-identical. A profile that names one also carries its own first_turn_tokens (the slim first turn plus 10 percent), which the router and opencode_router_limits read instead of the top-level one. scripts/lua/test-router-first-turn-guard.lua MEASURES each profile's generated prompt (chars/3 + 2048, the router's rule; OpenCode's own pieces from images/default/opencode-first-turn.json) and requires it to fit the profile's best agent model / 1.10. _saves records what each dropped piece costs, measured 2026-12-16 with OpenCode 1.19.6 against a stub (order 2882-23cm).",
     "slim-8k": {
       "instructions": ["/home/forge/.config-overlay/opencode/instructions/forge-slim-facts.md"],
-      "mcp_off": ["forge-plan", "project-info", "git-tools", "host-browser"],
-      "experts_exempt": "experts-retrieve-does-not-fit: measured 2026-12-16 with OpenCode 1.19.6 against a stub, the slim-8k first turn WITH forge-plan reduced to experts_retrieve is 7770 tokens (experts_retrieve 508 plus OpenCode's three MCP-resource tools 478, which a permission deny does not remove) against 7447 (8192 / 1.10); windows-small keeps no MCP server and the Local Experts are reachable only from cloud agents there (coordinator ruling 2026-12-16)",
-      "deny": ["task", "skill", "todowrite", "webfetch"],
-      "drop_order": ["instruction:forge-slim-facts.md"],
-      "_drop_order_doc": "lowest priority first, dropped at launch only while the measured first turn (with the project's AGENTS.md/CLAUDE.md) is over chat_ctx_size / 1.10: the forge facts are the only piece left to drop.",
+      "mcp_off": ["project-info", "git-tools", "host-browser"],
+      "mcp_only": { "forge-plan": ["experts_retrieve"] },
+      "deny": ["skill", "todowrite", "webfetch", "glob", "grep"],
+      "deny_by_agent": { "Router LemonadeLocal": ["bash", "edit", "write"], "*": ["task"] },
+      "_deny_doc": "Order 2916-irmp (operator 2026-12-17 via coordinator: agents chatty with the Local Experts, using targeted sub-agents; context never cut). Every local agent keeps experts_retrieve. task (1674 tokens) fits only on the orchestrator, Router LemonadeLocal, which delegates to the lemon-* sub-agents and so gives up bash, edit and write (2753 tokens); every other local agent gives up task. glob and grep (765 tokens) are denied on every local agent: bash runs both. Measured with the real overlay files: Router LemonadeLocal 6194, the others 7283, of 7447 (8192 / 1.10).",
+      "drop_order": ["project:agents-md", "instruction:forge-slim-facts.md"],
+      "_drop_order_doc": "lowest priority first, dropped at launch only while the measured first turn (with the project's AGENTS.md/CLAUDE.md) is over chat_ctx_size / 1.10: the project's AGENTS.md/CLAUDE.md is deferred first (order 2916-irmp: one pointer line in its place, never truncated), then the forge facts, which outrank it.",
       "local_prompt": {
         "Router LemonadeLocal": "You are Router LemonadeLocal, the orchestrator of the Local Models lane: every model you reach runs on this host. Never call a cloud agent.",
         "*": "You are working inside a Tillandsias forge: an isolated container with the project checked out, a git mirror, and no credentials of its own. Never call a cloud agent."
@@ -22,65 +35,68 @@
       "instructions": ["/home/forge/.config-overlay/opencode/instructions/forge-quick-intro.md"],
       "mcp_off": ["host-browser"],
       "mcp_only": { "forge-plan": ["experts_retrieve"] },
-      "drop_order": ["deny:skill", "deny:webfetch", "deny:todowrite", "mcp:git-tools", "mcp:project-info", "instruction:forge-quick-intro.md", "deny:task", "mcp-tool:forge-plan_experts_retrieve", "mcp:forge-plan"],
-      "_drop_order_doc": "lowest priority first, dropped at launch only while the measured first turn (with the project's AGENTS.md/CLAUDE.md) is over chat_ctx_size / 1.10: the skills listing, webfetch, todowrite, the git-tools and project-info servers, forge-quick-intro.md, subagents (task), then the Local Experts.",
+      "drop_order": ["deny:skill", "deny:webfetch", "deny:todowrite", "mcp:git-tools", "mcp:project-info", "project:agents-md", "instruction:forge-quick-intro.md", "deny:task", "mcp-tool:forge-plan_experts_retrieve", "mcp:forge-plan"],
+      "_drop_order_doc": "lowest priority first, dropped at launch only while the measured first turn (with the project's AGENTS.md/CLAUDE.md) is over chat_ctx_size / 1.10: the skills listing, webfetch, todowrite, the git-tools and project-info servers, the project's AGENTS.md/CLAUDE.md (deferred to one pointer line that offers the Local Experts first, order 2916-irmp), forge-quick-intro.md, subagents (task), then the Local Experts.",
       "_saves": "tokens per first turn (ceil(chars/3)), OpenCode 1.19.6, empty project: 8 instruction files dropped, forge-quick-intro.md kept -15769 (methodology 581, forge-discovery 1871, cache-discipline 3040, nix-first 1758, openspec-workflow 2730, flutter 238, model-routing 2182, web-services 3369); forge-plan reduced to experts_retrieve -5345 (experts_retrieve alone +508); host-browser MCP (tray-served, not measurable offline) all of it. Kept: task and the lemon-* subagents, skills, project-info, git-tools. Result: worst local agent (local-build, OpenCode base prompt) 21232 of 29789 (32768 / 1.10)."
     }
   },
   "profiles": {
     "windows": {
-      "_why": "doris-class host: Ryzen AI (XDNA2 NPU + Radeon 890M), 64 GB. ROUTER: gemma4-it-e4b-FLM is the fastest NPU classifier measured (0.61 s TTFT, cls_acc 0.9, 10 turns in 8.2 s; qwen3.5-9b-FLM 18.3 s and qwen3.6-moe-35b-a3b-FLM 35.2 s), so classification runs at low energy on the NPU and leaves the iGPU to the coders; ryzenai-llm NPU models (2-4 tok/s) are never the router. When no FLM model is listed it falls back to Qwen3-4B-Instruct-2507-GGUF (0.07 s TTFT, cls_acc 0.8). gpt-oss-20b is never the router (its reasoning tokens eat the 8-token budget). CODE/THINK: the big Qwen MoE models. Preload ~28 GB of 64 GB: router (NPU), embedder, the tiny delegator and the 35B coder. THINK also admits Qwen3.8-27B-ThinkingCoder as a fat swap-in (operator 2026-12-08: no hand pins, the large models swap through Lemonade auto_evict; ChatGuard had refused it not-a-role).",
+      "_why": "doris-class host: Ryzen AI (XDNA2 NPU + Radeon 890M), 64 GB. ROUTER: gemma4-it-e4b-FLM is the fastest NPU classifier measured (0.61 s TTFT, cls_acc 0.9, 10 turns in 8.2 s; qwen3.5-9b-FLM 18.3 s and qwen3.6-moe-35b-a3b-FLM 35.2 s), so classification runs at low energy on the NPU and leaves the iGPU to the coders; ryzenai-llm NPU models (2-4 tok/s) are never the router. When no FLM model is listed it falls back to Qwen3-4B-Instruct-2507-GGUF (0.07 s TTFT, cls_acc 0.8). gpt-oss-20b is never the router (its reasoning tokens eat the 8-token budget). CODE/THINK: Qwen4-35B-A3B first (order 2918-evwy, operator 2026-12-17; measured here on Lemonade 2026.50.10 llamacpp vulkan: loads in 44 s, 16.1 tok/s with MTP drafts, 114 of 254 accepted), then the Qwen3.6 MoE models. Preload ~28 GB of 64 GB: router (NPU), embedder, the tiny delegator and the 35B coder. THINK also admits Qwen3.8-27B-ThinkingCoder as a fat swap-in (operator 2026-12-08: no hand pins, the large models swap through Lemonade auto_evict; ChatGuard had refused it not-a-role). NPU HELPERS (order 2918-evwy, operator 2026-12-17, measured on doris, Lemonade 2026.50.10, FLM 1.0.14): only ONE FastFlowLM model is resident on the NPU (loading qwen3-it-4b-FLM evicted gemma4-it-e4b-FLM), so qwen3-it-4b-FLM is the one NPU home for ROUTER, DELEGATE and FAST, and no other FLM model is a windows role (gemma4-it-e4b-FLM and qwen3.6-moe-35b-a3b-FLM left VISION, CODE and THINK): live on doris 2026-12-17, with Qwen4 at its one-request cap the router fell back to gemma4-it-e4b-FLM, which evicted the NPU 4B. A ~1400-token, 128-token-out helper request took 13.5-14.9 s on the NPU 4B while Qwen4 generated (11-14 s alone) vs 28.2-29.8 s on the iGPU 4B (18 s alone), and Qwen4 kept 10.9 tok/s with the NPU helper vs 7.4 with the iGPU one (14.6 solo). On short probe prompts the NPU 4B is slower (p50 1.68 s vs 0.68 s on the CPU) and does not match the GGUF word for word, so the GGUF 4B stays every helper role's fallback. Its param_set caps it at ctx 8192 (yolanda: at 32768 it does not load); the router reads that as its context and sends longer turns to the fallback.",
       "max_resident": 5,
       "chat_ctx_size": 65536,
       "_llamacpp_args_why": "order 2708-mmnv, measured on doris 2026-12-08 at ctx 32768: Qwen3-4B-Instruct-2507-GGUF with --parallel 4 --kv-unified served 57.0 tok/s aggregate at 4 concurrent (p50 4.24 s) vs 21.7 at --parallel 1, single-request p50 2.80 s vs 3.12 s; -np 2 gave 37.6. --kv-unified keeps one shared KV pool so each slot is not cut to ctx/4. The embedder stays at its pinned EMBED_LLAMACPP_ARGS (-np 2 measured no gain, GPU-bound at ~16 inputs/s); the fat models stay at one request in flight.",
       "llamacpp_args": {"Qwen3-4B-Instruct-2507-GGUF": "--parallel 4 --kv-unified"},
-      "fat": ["Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.8-27B-ThinkingCoder"],
+      "fat": ["Qwen4-35B-A3B-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.8-27B-ThinkingCoder"],
       "roles": {
-        "ROUTER": ["gemma4-it-e4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],
-        "DELEGATE": ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3.5-4B-MTP-GGUF"],
-        "FAST": ["Qwen3.5-4B-MTP-GGUF", "Qwen3-4B-Instruct-2507-GGUF"],
-        "CODE": ["Qwen3.6-35B-A3B-MTP-GGUF", "qwen3.6-moe-35b-a3b-FLM"],
-        "THINK": ["Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.8-27B-ThinkingCoder", "qwen3.6-moe-35b-a3b-FLM"],
-        "VISION": ["gemma4-it-e4b-FLM", "Qwen3.5-4B-MTP-GGUF"],
+        "ROUTER": ["qwen3-it-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],
+        "DELEGATE": ["qwen3-it-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3.5-4B-MTP-GGUF"],
+        "FAST": ["qwen3-it-4b-FLM", "Qwen3.5-4B-MTP-GGUF", "Qwen3-4B-Instruct-2507-GGUF"],
+        "CODE": ["Qwen4-35B-A3B-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF"],
+        "THINK": ["Qwen4-35B-A3B-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.8-27B-ThinkingCoder"],
+        "VISION": ["Qwen3.5-4B-MTP-GGUF"],
         "EMBED": ["Qwen3-Embedding-0.6B-GGUF"],
         "IMAGE": ["SD-Turbo", "Flux-2-Klein-4B"],
         "TTS": ["kokoro-v1"],
         "TRANSCRIBE": ["Whisper-Large-v3-Turbo", "Whisper-Base"],
         "MUSIC": ["ACE-Step-Music"]
       },
-      "preload": ["gemma4-it-e4b-FLM", "Qwen3-Embedding-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF"]
+      "preload": ["qwen3-it-4b-FLM", "Qwen3-Embedding-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "Qwen4-35B-A3B-GGUF"],
+      "param_sets": {
+        "fa774f5221ef": {"model": "qwen3-it-4b-FLM", "backend": "flm:npu", "ctx_size": 8192}
+      }
     },
     "windows-small": {
-      "_why": "Low-power Windows host (yolanda: Ryzen AI 7 350, XDNA NPU + Radeon 860M, 15 GB; operator 2026-12-08). Home is Qwen3-4B-Instruct-2507-GGUF: the one chat model measured answering through the relay and the forge router on yolanda (2026-12-11, 'OK' in ~2.4 s). qwen3-it-4b-FLM (NPU) answered on 2026-12-08 but Lemonade answered 'Failed to load qwen3-it:4b model!' on 2026-12-11, so it is second until that is understood. Ternary-Bonsai-2.5-27B is not a role: its load failed (500) beside a running forge on 15 GB, and with no swap logic (2717-px7p) a CODE/THINK pick of it only produced busy answers. ROUTER, FAST and DELEGATE share one home list so first picks do not evict each other. EMBED stays Qwen3-Embedding-0.6B-GGUF, the model the expert index is built with. Selected by the tray below 48 GB (role_preload::windows_profile_for); the forge learns it from the relay /health.",
+      "_why": "Low-power Windows host (yolanda: Ryzen AI 7 350, XDNA2 NPU + Radeon 860M, 15 GB). Operator 2026-12-17: local models and Local Experts run at the same time, NPU first, then GPU. Chat home is qwen3-it-4b-FLM on the NPU, so the embedder keeps the GPU. Measured there 2026-12-17, Lemonade 2026.47.1, ~1440-token prompt, one run each: NPU 4B reads 555 and writes 19.6 tok/s, GPU 4B (Qwen3-4B-Instruct-2507-GGUF) 238 and 13.8; embed p50 while chat runs 231 ms (NPU chat) vs 527 ms (GPU chat), 181 ms alone; three 1380-token sub-agent requests at once 10.7 s on the NPU (queued one by one) vs 18.7 s on the GPU with --parallel 4 --kv-unified. The GPU 4B is the fallback: the NPU load failed once, on 2026-12-11. chat_ctx_size stays 8192: at 16384 the NPU 4B loads but its first long prompt fails (0xc01e0200), at 32768 it does not load. Ternary-Bonsai-2.5-27B is not a role: its load failed (500) on 15 GB. ROUTER, FAST and DELEGATE share one home list so first picks do not evict each other. EMBED stays Qwen3-Embedding-0.6B-GGUF, the model the expert index is built with. Selected by the tray below 48 GB (role_preload::windows_profile_for); the forge learns it from the relay /health.",
       "first_turn_prompt": "slim-8k",
-      "first_turn_tokens": 7459,
+      "first_turn_tokens": 7842,
       "max_resident": 2,
       "chat_ctx_size": 8192,
       "fat": [],
       "roles": {
         "ROUTER": [
-          "Qwen3-4B-Instruct-2507-GGUF",
           "qwen3-it-4b-FLM",
+          "Qwen3-4B-Instruct-2507-GGUF",
           "Qwen3-1.7B-GGUF"
         ],
         "DELEGATE": [
-          "Qwen3-4B-Instruct-2507-GGUF",
           "qwen3-it-4b-FLM",
+          "Qwen3-4B-Instruct-2507-GGUF",
           "Qwen3-1.7B-GGUF"
         ],
         "FAST": [
-          "Qwen3-4B-Instruct-2507-GGUF",
           "qwen3-it-4b-FLM",
+          "Qwen3-4B-Instruct-2507-GGUF",
           "Qwen3-1.7B-GGUF"
         ],
         "CODE": [
-          "Qwen3-4B-Instruct-2507-GGUF",
           "qwen3-it-4b-FLM",
+          "Qwen3-4B-Instruct-2507-GGUF",
           "Qwen3-1.7B-GGUF"
         ],
         "THINK": [
-          "Qwen3-4B-Instruct-2507-GGUF",
           "qwen3-it-4b-FLM",
+          "Qwen3-4B-Instruct-2507-GGUF",
           "Qwen3-1.7B-GGUF"
         ],
         "VISION": [],
@@ -94,7 +110,7 @@
       },
       "preload": [
         "Qwen3-Embedding-0.6B-GGUF",
-        "Qwen3-4B-Instruct-2507-GGUF"
+        "qwen3-it-4b-FLM"
       ]
     },
     "linux": {
@@ -121,9 +137,20 @@
       "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]
     },
     "linux-cuda": {
+      "turn_knobs": {
+        "fit_by_seq": false,
+        "classes": {
+          "CLASSIFY": {"thinking": null, "reasoning_budget": null, "max_tokens": 256, "temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 0},
+          "FAST": {"thinking": false, "reasoning_budget": null, "max_tokens": 2048, "temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 0},
+          "CODE": {"thinking": true, "reasoning_budget": 2048, "max_tokens": 8192, "temperature": 0.6, "top_p": 0.95, "top_k": 20, "presence_penalty": 0},
+          "DELEGATE": {"thinking": true, "reasoning_budget": 4096, "max_tokens": 8192, "temperature": 0.6, "top_p": 0.95, "top_k": 20, "presence_penalty": 0},
+          "THINK": {"thinking": true, "reasoning_budget": 16384, "max_tokens": 24576, "temperature": 1.0, "top_p": 0.95, "top_k": 20, "presence_penalty": 1.5}
+        }
+      },
+      "_turn_knobs_doc": "Order 2917-tgbj (operator via coordinator 2026-12-16; sourced research). linux-cuda ONLY; every other profile keeps the top-level all-off turn_knobs (byte-identical bodies). max_tokens INCLUDES thinking. Sampling is temperature / top_p / top_k / presence_penalty, as given by the coordinator's sourced research brief of 2026-12-16 (thinking-off 0.7/0.8/20/0, thinking code 0.6/0.95/20/0, thinking general 1.0/0.95/20/1.5). VISION has no sourced values and stays off. CLASSIFY is the router's own one-word call on the 4B: its max_tokens 256 only bounds the router's 8 (the smaller wins). FAST (tool-call follow-ups) thinks off; CODE budget 2048 of 8192; DELEGATE 4096 of 8192; THINK (COMPLEX: research/design) 16384 of 24576. A PLAN class (budget 8192, max 12288, 1.0/0.95/20/1.5) is NOT in the table: the classifier emits only FAST, CODE and COMPLEX, so plan turns are THINK. Each per-request budget is reasoning_budget_tokens (b12973 tools/server/server-common.cpp:1683-1697), honoured only when the chat template has thinking end tags (Qwen4's <think>...</think>; verify on macuahuitl). LADDER: per class, router.decision logs reasoning_tokens, budget_exhausted, tool_args_valid, repeated_call, cache_n/prompt_n/cache_ratio_x100 and outcome. A class's budget steps DOWN 25-30 percent only when its reasoning_tokens p90 is under 50 percent of the budget, held over at least 200 turns with a 10 percent holdout at the old budget; revert when the failure rate rises more than 2 points against the holdout. Alert when cache_ratio drops below 0.9. Context is never reduced (operator rule): only thinking is tuned. COMPACTION at about 100k tokens per slot is NOT wired: whether OpenCode 1.19.6 has a compaction-threshold knob was not verified; it compacts against the context limit opencode_router_limits writes from /v1/limits (117964 per sequence here). LOAD (param_set and images/inference/lemonade-lane.sh): 262144 native (no YaRN), --parallel 4 --kv-unified --kv-unified-per-slot 131072, --ctx-checkpoints 32 --cache-ram 8192, --chat-template-kwargs {preserve_thinking:true}, --reasoning-budget 4096 with --reasoning-budget-message; flags verified at b12973 common/arg.cpp 1641/1689/1707/3603/3803/3811, passed through by lemond 2026.50.5 llamacpp_server.cpp:555-567. MACUAHUITL VERIFY (unmeasured here): the load log's llama_kv_cache type (q8_0 vs f16: the measured +1.25 GB per 64k suggests f16); VRAM fits at 262144 with the embedder still resident (2026-12-15: 196608 evicted it); Qwen4's template has thinking end tags, else reasoning_budget_tokens is ignored; preserve_thinking is a template kwarg the Qwen4 template must read.",
       "_why": "macuahuitl-class host: a discrete NVIDIA card (RTX A5000, 24 GB VRAM) delivered by CDI on the gpu-cuda tier, 62 GB RAM; the inference container's one llama.cpp backend is cuda and the operator's existing Lemonade store is mounted in place (TILLANDSIAS_LEMONADE_STORE). ROUTER/DELEGATE/FAST: Qwen3-4B-Instruct-2507-GGUF (never gpt-oss). CODE/THINK: Qwen4-35B-A3B-GGUF, falling back to Qwen3.6-35B-A3B-MTP-GGUF. EMBED: Qwen3-Embedding-4B-GGUF. chat_ctx_size 65536 (order 2657-2i7f): OpenCode's first turn in a forge measured 25,246 chars of messages + 95,638 chars of tool schemas (125 tools) = ~42.3k tokens by the router's chars/3+2048 rule, so at 32768 no model fitted and the Router tab refused every turn. Residency (images/inference/lemonade-lane.sh tillandsias_lemonade_cuda_residency saves per-model options and preloads; macuahuitl bring-up 2026-12-09, Lemonade 2026.50.5 CUDA, ~1030-token prompt, 256 tokens out, one run each): every resident model runs --parallel 4 --kv-unified (four slots sharing one ctx_size KV pool). Qwen3-4B-Instruct ctx 65536 -ub 512 q8_0 KV = 149 tok/s single, 341 tok/s aggregate at 4 streams (TTFT 0.20 s / 0.35 s); Qwen4-35B-A3B ctx 65536 --n-cpu-moe 36 q8_0 KV = 29.8 / 11.3 tok/s per stream, 22.2 / 34.7 tok/s aggregate; Qwen3-Embedding-4B ctx 8192 -ub 2048 gains nothing from -np (GPU-bound, ~26 texts/s). VRAM 23.4 of 24.5 GB with all three resident (per-model nvidia-smi deltas at these args are not yet split out; at --parallel 1 and --n-cpu-moe 99 on 2026-12-06 they were embedder 5.8 GB, 4B 7.9 GB, Qwen4 5.6 GB), so there is no room for a swap-in: max_resident 3 = exactly these three. CTX PER MODEL (order 2875-3w9v, operator-requested 2026-12-15, coordinator live measurement on macuahuitl via lemond /api/v1/load): Qwen4-35B-A3B q8 KV --kv-unified --parallel 4 at 131072 costs only ~+1.25 GB over 65536 (hybrid attention, cheap KV); 196608 took 12.1 GB and lemond evicted the embedder, so 131072 is the ceiling. Qwen3-4B runs at 32768 (65536 cost ~2.6 GB more); Embed-4B stays 8192; 22.3 of 24.5 GB resident. chat_ctx_size is now 131072 (the main chat model's); a chat model's own param_set ctx_size overrides it, in the host role preload's /load and in the router's per-model context and OpenCode limit.",
       "max_resident": 3,
-      "chat_ctx_size": 131072,
+      "chat_ctx_size": 262144,
       "roles": {
         "ROUTER": ["Qwen3-4B-Instruct-2507-GGUF"],
         "DELEGATE": ["Qwen3-4B-Instruct-2507-GGUF"],
@@ -141,7 +168,7 @@
       "param_sets": {
         "716356666a25": {"model": "Qwen3-Embedding-4B-GGUF", "backend": "llamacpp:cuda", "ctx_size": 8192, "b": 2048, "ub": 2048, "np": 4, "kv_unified": 1},
         "b3a7cfb8f14e": {"model": "Qwen3-4B-Instruct-2507-GGUF", "backend": "llamacpp:cuda", "ctx_size": 32768, "b": 2048, "ub": 512, "fa": "on", "ctk": "q8_0", "ctv": "q8_0", "np": 4, "kv_unified": 1},
-        "44a482ba56d0": {"model": "Qwen4-35B-A3B-GGUF", "backend": "llamacpp:cuda", "ctx_size": 131072, "b": 2048, "ub": 512, "n_cpu_moe": 36, "fa": "on", "ctk": "q8_0", "ctv": "q8_0", "spec_type": "draft-mtp", "np": 4, "kv_unified": 1}
+        "5c0e86c5c8f6": {"model": "Qwen4-35B-A3B-GGUF", "backend": "llamacpp:cuda", "ctx_size": 262144, "b": 2048, "ub": 512, "n_cpu_moe": 36, "fa": "on", "ctk": "q8_0", "ctv": "q8_0", "spec_type": "draft-mtp", "np": 4, "kv_unified": 1, "kv_unified_per_slot": 131072, "ctx_checkpoints": 32, "cache_ram": 8192, "chat_template_kwargs": "{\"preserve_thinking\":true}", "reasoning_budget": 4096, "reasoning_budget_message": "Budget exhausted; answer now from the reasoning so far."}
       },
       "pin": ["Qwen3-Embedding-4B-GGUF"],
       "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]

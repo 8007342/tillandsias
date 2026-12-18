@@ -1,0 +1,31 @@
+packets:
+  - packet_id: linux-cuda-small-profile-for-8-gb-discrete-cuda-hosts
+    order: 2940-tey7
+    status: ready
+    kind: enhancement
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [local-models, inference, cuda, router, lemonade]
+    related: [2918-exrb, 2933-f9n7, 2657-2i7f, 2935-w5e4]
+    title: "A linux-cuda-small role-map profile for 8 GB discrete CUDA hosts: Qwen3.5-4B-MTP at 131072 with every layer pinned to the GPU, the 0.6B embedder in RAM"
+    context: |
+      Measured on lenovinha 2026-12-17 (RTX 3070 Laptop 8 GB, 13.5 GB RAM, llama.cpp cuda b12973):
+      plan/issues/linux-cuda-small-measurement-2026-12-17.md, raw in plan/evidence/2940-tey7-linux-cuda-small-2026-12-17/.
+      Qwen3.5-4B-MTP at ctx 131072 with -ngl 99: about 175 tok/s, bench 4/4 plus 1 capped, toolcall 3/3,
+      TTFT p90 0.64 s on 2k tokens, 6.8 GB. With Qwen3-Embedding-0.6B at -ngl 0 beside it: 7.0 GB, embed p90 47 ms.
+      The 9B (61 tok/s, 64k ceiling, edit 0/3) and the RAM-spilling 14B (8 tok/s) lose.
+      Without -ngl 99, llama.cpp's fit moved layers to RAM silently (9B 19 vs 61 tok/s).
+      Agreed with memo 2026-12-17: param_sets keys ngl and mmproj_offload (0/1), taught to check-lane-param-sets.lua
+      with a negative control; profile chosen ONCE on the lane/tray side by total VRAM (below 16 GiB, or unknown, is small),
+      reading VRAM from the same source as #2525; the router reads the profile name it is given.
+    next_action: "Implement on work/2940-tey7: profile and param_sets in local-models-roles.json, the lane's resident list and tier for small cards, check-lane-param-sets keys, and selection arms (8 GB small, 24 GB linux-cuda, unknown small)."
+    exit_criteria:
+      - "an 8 GB gpu-cuda host picks linux-cuda-small; a 24 GB one still picks linux-cuda; unknown VRAM picks small"
+      - "its resident set loads with every coder layer on the GPU and the embedder in RAM, and fits"
+      - "check-lane-param-sets holds ngl and mmproj_offload, with a negative control"
+    unscoreable: "the measurement lands first; the profile PR brings the fixtures"
+    events:
+    - {type: filed, ts: "2026-12-17T23:14:22Z", host: lenovinha, summary: "8 GB CUDA tier measured at the coordinator's request; field names agreed with memo"}

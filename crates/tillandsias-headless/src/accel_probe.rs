@@ -524,7 +524,7 @@ pub fn load_or_probe(effective_tier: &str) -> CapabilityDocument {
 }
 
 /// Order 852-dk9z. Publication must never be able to emit a cached document.
-/// `scripts/host-capability-probe.sh` takes this path, so a published capability
+/// `scripts/lua/host-capability-probe.lua` takes this path, so a published capability
 /// row is fresh BY CONSTRUCTION rather than by the operator having remembered to
 /// clear a cache directory first.
 // @trace order:852-dk9z, spec:accel-capability-probe
@@ -3878,7 +3878,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
         // NVIDIA dGPU was invisible to the matrix — and hardcoded vendor
         // "amd" for whatever it hit. /sys/class/drm/card*/device carries the
         // real vendor id and driver, so nothing here substring-matches prose
-        // (the comp-ATI-ble trap; see scripts/derive-host-identity.sh).
+        // (the comp-ATI-ble trap; see lib/lua/common/host_identity.lua).
         let rocm_gfx = rocm_gfx_present();
         let kfd = Path::new("/dev/kfd").exists();
         let intel_rt = intel_compute_runtime_present();

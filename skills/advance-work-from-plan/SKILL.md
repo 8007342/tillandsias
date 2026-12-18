@@ -156,10 +156,9 @@ doing local work. A host whose gh token went bad kept merging and porting for
     the daily-maintenance body, the capability-row republish, or any edit:
     ```bash
     boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
-    scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
+    tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua snapshot "$boundary_dir"
     ```
-    `scripts/finalize-cycle.sh` (§7) refuses without it, and the fleet
-    heartbeat reads a host that commits without attesting as WEDGED. The
+    `scripts/finalize-cycle.sh` (§7) refuses without it. The
     order is the whole rule, learned three times on 2026-09-04: yoga landed a
     cycle unattested because no snapshot was taken; lenovinha and yolanda
     snapshotted AFTER a preamble guard had already written a fragment (a
@@ -180,7 +179,7 @@ doing local work. A host whose gh token went bad kept merging and porting for
     **PASS YOUR PRECISE ROLE TO THE SELECTOR, not just the platform** (order
     1115-yvrq). On Linux, say `linux-immutable` or `linux-mutable` — a
     read-only `/usr` (Fedora Silverblue, bootc) is immutable; anything you can
-    `dnf install` into is mutable. `scripts/host-capability-probe.sh` reports
+    `dnf install` into is mutable. `scripts/lua/host-capability-probe.lua` reports
     it if you are unsure.
 
     `pickup_role` on a packet means **REQUIRES**, not authored-on (coordinator
@@ -371,7 +370,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
         -   **Before taking a 30-port row:** count which fixtures in your range are free.
 4.  **Long-running packets** (`multi_cycle: true`): claims are CYCLE-SCOPED — you claim one session's slice, not the packet. A `ready` multi_cycle packet with prior progress events is claimable (that's the design, not a stale lease). Canonical rules: `methodology/distributed-work.yaml` → `long_running_packets`.
 5.  **Constraint**: ONE logical commit per batch/cycle. If an individual slice estimates >2h, split it and ship the first half. (Unattended litmus-hosted sessions (`TILLANDSIAS_LITMUS_STEP`) drain **at most ONE packet per session** to fit the 600s timeout; autonomous/pairing forge cycles execute **adaptive batches of 3–6 packets** to maximize the work-to-orchestration ratio. Decided by The Tlatoāni, order 707-3x9d; canonical: `methodology/distributed-work.yaml` `worker_agent_protocol.forge_cycle_budget`.)
-6.  **Standing FRESHNESS audit class** (order 372, methodology `component_freshness`): each cycle, after worker drain, pick ONE component the `freshness-advisory` CI phase flagged as stale (or any unstamped component) and re-validate it against the audit question — *last properly looked at and confirmed still meaningful, useful, efficient, sound, and complete?* End in exactly one disposition: **refreshed** (re-validated, update its `# freshness:` stamp), **updated** (fixed/tuned, update stamp), or **obsoleted** (delete/tombstone with a same-commit removal of dependents). Apply the **discard-over-repair bias**: discard a stale component rather than repair it when a fresh implementation would be better. Record a `# freshness: auditor=<id> date=<ISO> verdict=<...> scope=<one-line>` stamp (grammar in methodology.yaml). `scripts/freshness-inventory.sh` emits the coverage report + the top stale components each `./build.sh --ci` run.
+6.  **Standing FRESHNESS audit class** (order 372, methodology `component_freshness`): each cycle, after worker drain, pick ONE component the `freshness-advisory` CI phase flagged as stale (or any unstamped component) and re-validate it against the audit question — *last properly looked at and confirmed still meaningful, useful, efficient, sound, and complete?* End in exactly one disposition: **refreshed** (re-validated, update its `# freshness:` stamp), **updated** (fixed/tuned, update stamp), or **obsoleted** (delete/tombstone with a same-commit removal of dependents). Apply the **discard-over-repair bias**: discard a stale component rather than repair it when a fresh implementation would be better. Record a `# freshness: auditor=<id> date=<ISO> verdict=<...> scope=<one-line>` stamp (grammar in methodology.yaml). `tillandsias-plan script run scripts/lua/freshness-inventory.lua` emits the coverage report + the top stale components each `./build.sh --ci` run.
 6.  **Delegate Parallelizable Research — inside the sub-agent budget** (operator directive 2026-09-11; packet 1119-6wn6; canonical rules in `skills/meta-orchestration/SKILL.md` → "Sub-agent and token budget"): Use sub-agents for file inventories, grep searches, ancestry checks and diff summaries, but keep ownership of specs, verification, and commits — and pass `model` and `effort` explicitly: haiku/low for lookups, sonnet/medium for summaries and prose, opus/medium for judgment; at most 8 per cycle and 3 concurrent; never the main model's tier for fan-out or refuters; never an agent for a read the plan experts answer. Measured 2026-09-11: a 42-agent sweep at the main tier cost 4.48M tokens in 21 minutes. Report the spend in the handoff's `tokens:` line.
 
 ---

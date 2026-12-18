@@ -1665,7 +1665,8 @@ _T0="$(timing_now_ms)"
 timing_begin smoke-forge-lane smoke
 # 1275-ngrc: the agent-death watch runs BESIDE the lane (see §4a, third state).
 rm -f target/smoke-e2e/04-agent-watch.txt
-scripts/smoke-agent-watch.sh watch --out target/smoke-e2e --grace 300 > target/smoke-e2e/04-agent-watch.log 2>&1 &
+"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/smoke-agent-watch.lua -- \
+  watch --out target/smoke-e2e --grace 300 > target/smoke-e2e/04-agent-watch.log 2>&1 &
 _WATCH_PID=$!
 # 2027-e2cf: record the lane's sockets to the proxy, opencode's own log and the
 # proxy's opencode lines WHILE the lane runs; the forge's state is gone after
@@ -1793,7 +1794,7 @@ with all six containers Up, no oom-kill, the supervisor alive, and even a
 | agent working | Up | alive | lines keep arriving |
 | **agent dead, process idling** | Up | alive | last non-housekeeping line is a terminal ERROR, nothing after it |
 
-The third state is what `scripts/smoke-agent-watch.sh` detects, from the
+The third state is what `scripts/lua/smoke-agent-watch.lua` detects, from the
 AGENT's log and never from the clock: a terminal error (retries exhausted, a
 bad key, no such model) that stays the agent's last line for 300s. It then
 copies the log out of the forge to `target/smoke-e2e/04-opencode-agent.log`
@@ -1805,8 +1806,8 @@ stops the forge container so the lane returns in minutes instead of never.
 working figure kills long healthy lanes and still waits 70 minutes to notice a
 death at minute 2; any agent activity after an error resets the watch, which
 is the negative control (`scripts/lua/test-smoke-agent-watch.lua` arm 4).
-To classify a lane by hand: `scripts/smoke-agent-watch.sh classify
-target/smoke-e2e/04-opencode-agent.log`.
+To classify a lane by hand: `tillandsias-plan script run
+scripts/lua/smoke-agent-watch.lua -- classify target/smoke-e2e/04-opencode-agent.log`.
 LIMIT, by name: the watch finds the forge by `podman ps` on THIS host, so on
 macOS and Windows (forge inside the VM) it finds nothing and the lane behaves
 as before; the log path above is still where to look.

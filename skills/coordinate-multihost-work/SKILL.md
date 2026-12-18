@@ -592,7 +592,7 @@ The relay lane's preflight is ONE command (1437-664a, landed):
 `scripts/relay-preflight.sh work/<a> work/<b> …` (merge onto `relay/<utc>`,
 cycle-preflight, the full decider list, `cargo fmt --check`, touched
 fixtures, touched crates' tests, and the SCOPED covering litmus from
-`litmus-covering-specs.sh --relay-scope origin/linux-next`, 1437-yfuh),
+`litmus-covering-specs.lua --relay-scope origin/linux-next`, 1437-yfuh),
 printing one verdict line and leaving your branch checked out again
 (2252-2mnf: a green run keeps `relay/<utc>` as a branch, named on stderr;
 check it out to land it); `--plan` prints the selection without running

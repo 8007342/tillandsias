@@ -132,7 +132,6 @@ scripts/lua/test-mirror-discipline.lua
 scripts/lua/test-mirror-receive-wrapper.lua
 scripts/lua/test-mirror-refuses-when-broken.lua
 scripts/lua/test-mirror-sync-state.lua
-scripts/lua/test-mo-full-record-precedes-marker.lua
 scripts/lua/test-must-ship-rows.lua
 scripts/lua/test-no-stale-base-revert-pre-receive.lua
 scripts/lua/test-no-stale-base-revert.lua
@@ -198,7 +197,6 @@ scripts/lua/test-timing-record-carries-reproduced.lua
 scripts/lua/test-timing-supervisor-lost.lua
 scripts/lua/test-tool-dispatch-lib.lua
 scripts/lua/test-tool-dispatch-rejects-unusable-host-tool.lua
-scripts/lua/test-tool-materialize-litmus-surfaces-arm.lua
 scripts/lua/test-toolbox-refusal-wsl-exception.lua
 scripts/lua/test-trace-coverage.lua
 scripts/lua/test-tracked-files-unwritten-guard.lua

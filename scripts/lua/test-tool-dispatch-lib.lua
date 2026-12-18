@@ -67,7 +67,7 @@ end
 
 local bare_jq = {}
 for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/local-ci.sh",
-                    "scripts/manage-cache.sh", "scripts/host-capability-probe.sh" } do
+                    "scripts/manage-cache.sh" } do
     if #hits(f, { "| jq ", "^%s*jq ", "%$%(jq " }) > 0 then bare_jq[#bare_jq + 1] = f end
 end
 T:arm("the converted callers route jq through the dispatch", #bare_jq == 0, table.concat(bare_jq, " ") .. " still call jq bare")
@@ -97,7 +97,8 @@ T:arm("no $JQ inside any heredoc — generated scripts keep bare jq", hd.code ==
 -- CERTS_DIR, so it left this population. The population arm below keeps the list
 -- honest: a listed file that never invokes "$OPENSSL" is a stale entry, and it
 -- read here as a CERTS_DIR outside a measured root.
-local OPENSSL_CALLERS = { "scripts/run-forge-project.sh", "scripts/orchestrate-enclave.sh" }
+-- 2909-c2yp retired run-forge-project.sh.
+local OPENSSL_CALLERS = { "scripts/orchestrate-enclave.sh" }
 local idle = {}
 for _, f in ipairs(OPENSSL_CALLERS) do
     if #hits(f, { '"%$OPENSSL"' }) == 0 then idle[#idle + 1] = f end

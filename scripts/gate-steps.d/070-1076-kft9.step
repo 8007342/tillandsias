@@ -21,4 +21,4 @@ STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-25 darwin ok:sigpipe-verdict-m
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="scripts/lib-sigpipe-verdict.sh scripts/litmus-covering-specs.sh scripts/lua/test-sigpipe-verdict-measured.lua"
+STEP_READS="scripts/lib-sigpipe-verdict.sh scripts/lua/litmus-covering-specs.lua scripts/lua/test-sigpipe-verdict-measured.lua"

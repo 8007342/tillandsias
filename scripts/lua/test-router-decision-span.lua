@@ -115,13 +115,18 @@ fs.write(REL .. "/tray.mjs", table.concat({
 }, "\n") .. "\n")
 
 local base = 20000 + (time.now_ms() % 15000)
+-- The sockets are named RELATIVE to the scratch dir, where the stub tray and the router
+-- both run: sun_path holds 107 bytes and node cuts a longer path silently, so from a
+-- worktree under target/work every socket of a run became ONE path and all arms after
+-- the first read ECONNREFUSED (2793-69kq).
 -- run: one stub Lemonade, one stub tray, one router, one request; then wait a
 -- moment for the fire-and-forget span to land.
 local DRIVER = table.concat({
     'export PATH="/usr/bin:/bin:$PATH"',
     'd="$1"; router="$2"; curl="$3"; name="$4"; rp="$5"; lp="$6"; path="$7"; shift 7',
+    'cd "$d" || exit 1',
     'node "$d/lemonade.mjs" "$lp" 2>/dev/null & l=$!',
-    'node "$d/tray.mjs" "$d/$name.sock" "$d/tray-$name.log" 2>/dev/null & t=$!',
+    'node "$d/tray.mjs" "./$name.sock" "$d/tray-$name.log" 2>/dev/null & t=$!',
     'sleep 0.5',
     'env "$@" OPENCODE_ROUTER_PORT="$rp" TILLANDSIAS_LEMONADE_URL="http://localhost:$lp/api/v1" TILLANDSIAS_EXPERT_SERVE_PORT=1 OPENCODE_ROUTER_CLOUD_FILE="$d/none.txt" OPENCODE_ROUTER_FORECAST_URL= OPENCODE_ROUTER_EXPERIMENT= node "$router" 2>"$d/$name.err" & r=$!',
     'for i in $(seq 1 60); do "$curl" -fsS -m 1 "http://localhost:$rp/health" >/dev/null 2>&1 && break; sleep 0.1; done',
@@ -155,7 +160,7 @@ local SECRET = "SYNTHETIC-PROMPT-TEXT fix the parser"
 local TURN = json.encode({ model = "lemonade-router/fast", stream = false,
     messages = { { role = "user", content = SECRET } } })
 
-run("s", 1, TURN, env(ABS .. "/s.sock"))
+run("s", 1, TURN, env("./s.sock"))
 local slog = rd("tray-s.log")
 local sd = decisions(slog)
 local ev = sd[1] or {}
@@ -173,7 +178,12 @@ for _, k in ipairs({ "v", "kind", "session", "trace", "span", "parent", "harness
     "lane", "role", "model", "model_digest", "candidates", "rejected_fit", "rejected_busy", "pinned_role",
     "tokens", "budget", "over", "param_set", "params_source", "np", "ctx", "kv_unified", "batch", "ubatch",
     "tune_session", "tune_project", "tune_host", "exp", "arm", "warm", "cold_load_ms",
-    "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome" }) do ALLOW[k] = true end
+    "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome",
+    -- 2891-v9mr: the per-turn decision fields (test-router-turn-knobs.lua holds their values)
+    "ts_ms", "provider", "model_version", "class", "thinking", "reasoning_budget", "max_tokens", "est_ctx", "seq_limit",
+    "tokens_in", "tokens_out", "latency_ms",
+    -- 2938-qxq6: prompt-prefix stability (test-router-prefix-stable.lua holds their values)
+    "prefix_stable", "prefix_common_bytes" }) do ALLOW[k] = true end
 local REQUIRED = { "v", "kind", "session", "trace", "harness", "profile", "lane", "role", "model", "candidates",
     "param_set", "params_source", "total", "outcome" }
 local stray = {}
@@ -191,7 +201,7 @@ end
 arm("4 NOTEXT no prompt text on the socket; every string is a token",
     slog ~= "" and not slog:find("SYNTHETIC", 1, true) and not slog:find("parser", 1, true) and tokens_ok, slog)
 
-run("p", 2, TURN, env(ABS .. "/p.sock", nil, ABS .. "/roles-np1.json"))
+run("p", 2, TURN, env("./p.sock", nil, ABS .. "/roles-np1.json"))
 local pd = decisions(rd("tray-p.log"))
 arm("5 PARAM --parallel 1 in the role map gives a new id (the np=1 vector), not the stale key",
     #pd == 1 and pd[1].param_set == NP1_ID and pd[1].param_set ~= KEY and tonumber(pd[1].np) == 1,
@@ -210,7 +220,7 @@ arm("7 UNSET neither set: nothing written, turn still served",
 
 local BIG = json.encode({ model = "lemonade-router/fast", stream = false,
     messages = { { role = "user", content = string.rep("x ", 120000) } } })
-run("x", 5, BIG, env(ABS .. "/x.sock"))
+run("x", 5, BIG, env("./x.sock"))
 local xd = decisions(rd("tray-x.log"))
 arm("8 FITFAIL a turn no model holds: outcome fit_fail, model -",
     #xd == 1 and xd[1].outcome == "fit_fail" and xd[1].model == "-" and xd[1].param_set == "-",
@@ -232,7 +242,7 @@ local function tunings(name, host, verdict)
     return ROOT .. "/" .. d
 end
 local function tuned(name, n, dir)
-    run(name, n, TURN, env(ABS .. "/" .. name .. ".sock", nil, nil, dir))
+    run(name, n, TURN, env("./" .. name .. ".sock", nil, nil, dir))
     return decisions(rd("tray-" .. name .. ".log"))[1] or {}
 end
 
@@ -283,7 +293,7 @@ arm("13 NOWRITE the tunings dir holds exactly what it was given after every run"
 -- excerpt ids, so no expert-serve is needed.
 local DSECRET = "SYNTHETIC-DELEGATE-TASK refactor the lexer"
 local function delegated(name, n, role)
-    local e = env(ABS .. "/" .. name .. ".sock")
+    local e = env("./" .. name .. ".sock")
     e[#e + 1] = "OPENCODE_ROUTER_MODEL_CODE=" .. MODEL
     run(name, n, json.encode({ role = role, task = DSECRET, max_output_tokens = 64 }), e, "/v1/delegate")
     local log = rd("tray-" .. name .. ".log")

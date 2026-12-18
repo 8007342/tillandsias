@@ -34,4 +34,4 @@ STEP_LANES="timing"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="images/default/lib-common.sh scripts/land-on-platform-branch.sh scripts/litmus-covering-specs.sh scripts/lua/test-land-notice-names-unrun-litmus.lua"
+STEP_READS="images/default/lib-common.sh scripts/land-on-platform-branch.sh scripts/lua/litmus-covering-specs.lua scripts/lua/test-land-notice-names-unrun-litmus.lua"

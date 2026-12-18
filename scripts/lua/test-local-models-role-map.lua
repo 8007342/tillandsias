@@ -9,8 +9,8 @@
 --   1 DATA       images/default/local-models-roles.json: windows ROUTER starts
 --                with an FLM (NPU) model, no profile's ROUTER is gpt-oss, linux
 --                max_resident <= 3 with CODE unset, preload within max_resident
---   2 PROFILE    live, windows: the judge is gemma4-it-e4b-FLM and a CODE turn
---                goes to Qwen3.6-35B-A3B-MTP-GGUF
+--   2 PROFILE    live, windows: the judge is qwen3-it-4b-FLM and a CODE turn
+--                goes to Qwen4-35B-A3B-GGUF
 --   3 NO-FLM     live, windows, no FLM listed: the judge falls back to
 --                Qwen3-4B-Instruct-2507-GGUF (never gpt-oss)
 --   4 BUSY       live: two 503 busy replies with retry_after, then success: the
@@ -39,7 +39,8 @@
 --  13 EMPTIED    live (2587-rbsy): /health empties after a failed load; the
 --                router does not read that as free capacity
 --  14 DOWNSIZED  live (2690-4e6h): Lemonade 2026.50.7's "downsized" status is
---                loaded and serving; "loading" is still in flight
+--                loaded and serving; "loading" is still in flight. Judged on the
+--                caller, a fake big-GPU and a tiny host: one verdict (2919-pccf)
 --  15 PLACEMENT  static (2656-qc8s): the role map's placement block orders
 --                N, I, G, C (NPU, iGPU, GPU, CPU); the N row requires
 --                npu:intel:openvino on the openvino engine and names no model
@@ -87,7 +88,7 @@ end
 if not (tonumber(lin.max_resident) and tonumber(lin.max_resident) <= 3) then bad1[#bad1 + 1] = "linux max_resident" end
 if #list(lin, "CODE") ~= 0 then bad1[#bad1 + 1] = "linux CODE set" end
 if list(lin, "ROUTER")[1] ~= "Qwen3-4B-Instruct-2507-GGUF" then bad1[#bad1 + 1] = "linux ROUTER" end
-if list(win, "CODE")[1] ~= "Qwen3.6-35B-A3B-MTP-GGUF" then bad1[#bad1 + 1] = "windows CODE" end
+if list(win, "CODE")[1] ~= "Qwen4-35B-A3B-GGUF" then bad1[#bad1 + 1] = "windows CODE" end
 arm("1 DATA per-host role map: NPU router on windows, no gpt-oss router, linux <= 3 resident", not table.is_empty(P) and #bad1 == 0,
     table.concat(bad1, ", "))
 
@@ -166,6 +167,7 @@ else
     fs.mkdir(REL)
     fs.write(REL .. "/fake.mjs", table.concat({
         'import http from "node:http";',
+        'import { writeFileSync, renameSync } from "node:fs";',
         'const all = (process.env.FAKE_MODELS || "").split(",").filter(Boolean);',
         'const loaded = (process.env.FAKE_LOADED || "").split(",").filter(Boolean).map(s => s.split(":"));',
         'const maxModels = process.env.FAKE_MAX ? Object.fromEntries(process.env.FAKE_MAX.split("/").map(kv => kv.split("=")).map(([k, v]) => [k, Number(v)])) : undefined;',
@@ -188,7 +190,7 @@ else
         '  if (req.url.endsWith("/health")) { health++; const now = process.env.FAKE_DROP && health > 1 ? [] : loaded;',
         '    return json(200, { status: "ok", max_models: maxModels, all_models_loaded: now.map(([model_name, type]) => ({ model_name, type: type || typeOf(model_name),',
         '      slot_pool: "standard/" + (type || typeOf(model_name)), is_busy: false, is_streaming: false, pinned: false, status: statusOf[model_name] || "ready",',
-        '      backend_url: "http://127.0.0.1:8001/v1" })) }); }',
+        '      backend_url: "http://localhost:8001/v1" })) }); }',
         '  if (req.url.endsWith("/models")) { stats.models++; return json(200, { data: all.map(m) }); }',
         '  const b = JSON.parse(raw || "{}");',
         '  if (evicts(b.model)) stats.evict++;',
@@ -197,39 +199,60 @@ else
         '  stats.chat++;',
         '  if (busy === "always" || stats.chat <= Number(busy)) return json(503, { error: { message: "model busy", type: "busy" }, retry_after: 1 }, { "retry-after": "1" });',
         '  json(200, { choices: [{ message: { role: "assistant", content: "served-by:" + b.model } }] });',
-        '}).listen(Number(process.env.FAKE_PORT), "127.0.0.1");',
+        '}).listen(0, "localhost", function () {',
+        '  // 2919-pccf: an OS-assigned port, published (atomically) only once listening.',
+        '  const f = process.env.FAKE_PORT_FILE; writeFileSync(f + ".t", String(this.address().port)); renameSync(f + ".t", f);',
+        '});',
     }, "\n") .. "\n")
-    fs.write(REL .. "/run.sh", table.concat({
-        "#!/usr/bin/env bash",
-        'router="$1"; fake="$2"; fport="$3"; rport="$4"; path="$5"; body="$6"; shift 6',
-        'env "$@" FAKE_PORT="$fport" node "$fake" 2>/dev/null & fpid=$!',
-        'env "$@" OPENCODE_ROUTER_PORT="$rport" TILLANDSIAS_LEMONADE_URL="http://127.0.0.1:$fport/api/v1" OPENCODE_ROUTER_BACKOFF_UNIT_MS=20 node "$router" 2>/dev/null & rpid=$!',
-        'for i in $(seq 1 80); do curl -fsS -m 1 "http://localhost:$rport/health" >/dev/null 2>&1 && break; sleep 0.1; done',
-        'curl -sS -m 30 -D - -H "content-type: application/json" -d "$body" "http://localhost:$rport$path" | tr -d "\\r"',
-        'echo; echo "STATS:$(curl -sS -m 3 "http://127.0.0.1:$fport/__stats")"',
-        'kill "$fpid" "$rpid" 2>/dev/null; wait 2>/dev/null; exit 0',
-    }, "\n") .. "\n")
-    local base = 21000 + (time.now_ms() % 14000)
+    -- 2919-pccf: hermetic. The router sees ONLY what an arm passes: env -i drops
+    -- every inherited OPENCODE_ROUTER_* / TILLANDSIAS_* / TMPDIR (a host's own
+    -- router env, its /tmp/opencode-router-cloud.txt, its tunings dir), HOME and
+    -- TMPDIR are the call's scratch. No guessed ports: the fake takes a port the
+    -- OS hands it and the router starts only once the fake answers; a router
+    -- port lost to another listener is retried on a fresh one. "@FAKE@" in an
+    -- arm's env names the fake's base URL.
+    fs.write(REL .. "/run.sh", [==[#!/usr/bin/env bash
+router="$1"; fake="$2"; dir="$3"; path="$4"; body="$5"; shift 5
+mkdir -p "$dir/home" "$dir/tmp"
+base=(env -i PATH="$PATH" HOME="$dir/home" TMPDIR="$dir/tmp" LANG=C.UTF-8 OPENCODE_ROUTER_CLOUD_FILE="$dir/cloud.txt")
+"${base[@]}" "$@" FAKE_PORT_FILE="$dir/fport" node "$fake" 2>"$dir/fake.err" & fpid=$!
+fport=""; for i in $(seq 1 300); do [ -s "$dir/fport" ] && fport=$(cat "$dir/fport") && break; sleep 0.1; done
+envs=(); for e in "$@"; do envs+=("${e//@FAKE@/http://localhost:$fport}"); done
+rpid=""; rport=""
+for try in 1 2 3 4 5; do
+  rport=$(node -e 'const s=require("net").createServer().listen(0,"localhost",()=>{console.log(s.address().port);s.close()})')
+  : >"$dir/router.err"
+  "${base[@]}" "${envs[@]}" OPENCODE_ROUTER_PORT="$rport" TILLANDSIAS_LEMONADE_URL="http://localhost:$fport/api/v1" OPENCODE_ROUTER_BACKOFF_UNIT_MS=20 node "$router" 2>"$dir/router.err" & rpid=$!
+  up=""; for i in $(seq 1 300); do kill -0 "$rpid" 2>/dev/null || break; curl -fsS -m 1 "http://localhost:$rport/health" >/dev/null 2>&1 && up=1 && break; sleep 0.1; done
+  if [ -n "$up" ] && ! grep -q "EADDRINUSE" "$dir/router.err"; then break; fi
+  kill "$rpid" 2>/dev/null; wait "$rpid" 2>/dev/null; rpid=""
+done
+curl -sS -m 30 -D - -H "content-type: application/json" -d "$body" "http://localhost:$rport$path" | tr -d "\r"
+echo; echo "STATS:$(curl -sS -m 3 "http://localhost:$fport/__stats")"
+kill "$fpid" $rpid 2>/dev/null; wait 2>/dev/null; exit 0
+]==])
     local CODE_TURN = '{"model":"auto","messages":[{"role":"user","content":"write a function"}]}'
-    local function live(n, path, body, envs)
-        local argv = { SH, ABS .. "/run.sh", ROUTER, ABS .. "/fake.mjs", tostring(base + 2 * n + 1), tostring(base + 2 * n + 2), path, body }
+    local calls = 0
+    local function live(n, path, body, envs, outer)
+        calls = calls + 1
+        local argv = { SH, ABS .. "/run.sh", ROUTER, ABS .. "/fake.mjs", ABS .. "/c" .. n .. "-" .. calls, path, body }
         for _, e in ipairs(envs or {}) do argv[#argv + 1] = e end
-        local res = proc.run({ argv = argv, timeout_ms = 90000 })
+        local res = proc.run({ argv = argv, env = outer, timeout_ms = 120000 })
         local o = res.stdout or ""
         local low = o:lower()
         return low:match("x%-local%-route%-model: ([^\n]*)") or "", low:match("x%-local%-route%-judge: ([^\n]*)") or "",
             o, pj(o:match("STATS:([^\n]*)") or "")
     end
-    local WIN = "gemma4-it-e4b-FLM,Qwen3-4B-Instruct-2507-GGUF,Qwen3.6-35B-A3B-MTP-GGUF,gpt-oss-20b-mxfp4-GGUF,Qwen3.5-4B-MTP-GGUF"
+    local WIN = "qwen3-it-4b-FLM,gemma4-it-e4b-FLM,Qwen3-4B-Instruct-2507-GGUF,Qwen4-35B-A3B-GGUF,Qwen3.6-35B-A3B-MTP-GGUF,gpt-oss-20b-mxfp4-GGUF,Qwen3.5-4B-MTP-GGUF"
     local m2, j2, o2 = live(1, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN })
-    arm("2 PROFILE windows: NPU judge gemma4-it-e4b-FLM, CODE -> Qwen3.6-35B-A3B-MTP-GGUF",
-        j2 == "gemma4-it-e4b-flm" and m2 == "qwen3.6-35b-a3b-mtp-gguf", "j=" .. j2 .. " m=" .. m2 .. " " .. o2)
+    arm("2 PROFILE windows: NPU judge qwen3-it-4b-FLM, CODE -> Qwen4-35B-A3B-GGUF",
+        j2 == "qwen3-it-4b-flm" and m2 == "qwen4-35b-a3b-gguf", "j=" .. j2 .. " m=" .. m2 .. " " .. o2)
     local _, j3, o3 = live(2, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows",
         "FAKE_MODELS=Qwen3-4B-Instruct-2507-GGUF,Qwen3.6-35B-A3B-MTP-GGUF,gpt-oss-20b-mxfp4-GGUF" })
     arm("3 NO-FLM windows without an FLM model: judge Qwen3-4B-Instruct-2507-GGUF", j3 == "qwen3-4b-instruct-2507-gguf", "j=" .. j3 .. " " .. o3)
     local m4, _, o4, s4 = live(3, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=2" })
     arm("4 BUSY two busy replies then success: the router backs off and returns the answer",
-        o4:find("served-by:Qwen3.6-35B-A3B-MTP-GGUF", 1, true) ~= nil and s4.chat == 3, "chat=" .. tostring(s4.chat) .. " " .. o4)
+        o4:find("served-by:Qwen4-35B-A3B-GGUF", 1, true) ~= nil and s4.chat == 3, "chat=" .. tostring(s4.chat) .. " " .. o4)
     local _, _, o5, s5 = live(4, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=always" })
     local _, _, o5b = live(5, "/v1/route", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=always" })
     arm("5 BUSY-CAP always busy: 1+4 tries, a resource-busy answer, no /load, /v1/route stays local",
@@ -243,9 +266,8 @@ else
         "FAKE_MAX=llm=3/embedding=1" })
     arm("6 RESIDENT linux, 3 loaded, CODE override not loaded: a loaded model serves, none evicted",
         m6 ~= "" and m6 ~= "big-coder-gguf" and (m6 == "mid-coder-gguf" or m6 == "qwen3-4b-instruct-2507-gguf"), "m=" .. m6 .. " " .. o6)
-    local fport7 = base + 2 * 7 + 1
     local _, _, o7, s7 = live(7, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN,
-        "OPENCODE_ROUTER_FORECAST_URL=http://127.0.0.1:" .. fport7 .. "/forecast" })
+        "OPENCODE_ROUTER_FORECAST_URL=@FAKE@/forecast" })
     arm("7 FORECAST a forecast hook that refuses makes the answer busy, with no model call (the tray's load forecast hook)",
         o7:find("resource busy, try again", 1, true) ~= nil and s7.chat == 0 and (s7.forecast or 0) >= 1
             and src:find("OPENCODE_ROUTER_FORECAST_URL", 1, true) ~= nil,
@@ -264,7 +286,7 @@ else
     local m11, _, o11, s11 = live(9, "/v1/chat/completions", CODE_TURN,
         with(POOL, "FAKE_LOADED=Busy-A-GGUF:llm,Busy-B-GGUF:llm"))
     arm("11 POOL-FREE one free llm slot: the CODE pick is sent and served, nothing evicted",
-        m11 == "qwen3.6-35b-a3b-mtp-gguf" and s11.chat == 1 and s11.evict == 0,
+        m11 == "qwen4-35b-a3b-gguf" and s11.chat == 1 and s11.evict == 0,
         "m=" .. m11 .. " chat=" .. tostring(s11.chat) .. " evict=" .. tostring(s11.evict) .. " " .. o11)
     -- 12: the doris shape, every pool -1 (unlimited): the role map's max_resident
     -- (windows 5) bounds the llm pool; -1 is never read as zero.
@@ -276,7 +298,7 @@ else
         with(W12, "FAKE_LOADED=Busy-A-GGUF:llm,Busy-B-GGUF:llm,Busy-C-GGUF:llm,Qwen3-Embedding-0.6B-GGUF:embedding"))
     arm("12 UNLIMITED max_models all -1: max_resident 5 bounds llm (5 loaded: busy, no call); 3 loaded: sent",
         o12:find("resource busy, try again", 1, true) ~= nil and s12.chat == 0 and s12.judge == 0
-            and m12b == "qwen3.6-35b-a3b-mtp-gguf" and s12b.chat == 1,
+            and m12b == "qwen4-35b-a3b-gguf" and s12b.chat == 1,
         "chat=" .. tostring(s12.chat) .. " judge=" .. tostring(s12.judge) .. " m=" .. m12b .. " " .. o12 .. o12b)
     -- 13: a failed load empties all_models_loaded; the empty list right after a
     -- full one is not free capacity (busy, no call).
@@ -290,14 +312,44 @@ else
     -- model is loaded-but-downsized is served by it, not answered busy; a
     -- "loading" one is still a load in flight (busy).
     local FULLD = "FAKE_LOADED=Qwen3.6-35B-A3B-MTP-GGUF:llm,Busy-A-GGUF:llm,Busy-B-GGUF:llm"
-    local m14, _, o14, s14 = live(13, "/v1/chat/completions", CODE_TURN,
-        with(with(POOL, FULLD), "FAKE_STATUS=Qwen3.6-35B-A3B-MTP-GGUF=downsized"))
-    local _, _, o14b, s14b = live(14, "/v1/chat/completions", CODE_TURN,
-        with(with(POOL, FULLD), "FAKE_STATUS=Qwen3.6-35B-A3B-MTP-GGUF=loading"))
-    arm("14 DOWNSIZED a loaded-but-downsized role model serves (no busy, no evict); a loading one is still busy",
-        m14 == "qwen3.6-35b-a3b-mtp-gguf" and s14.chat == 1 and s14.evict == 0
-            and o14b:find("resource busy, try again", 1, true) ~= nil and s14b.chat == 0,
-        "m=" .. m14 .. " chat=" .. tostring(s14.chat) .. " evict=" .. tostring(s14.evict) .. " | " .. o14 .. " | " .. o14b)
+    -- 2919-pccf: arm 14 went red twice on macuahuitl's land queue (A5000 24 GB,
+    -- a live lemond at inference:13305) on a tree green elsewhere. Its verdict
+    -- must not depend on the host, so it is judged under three hosts: the
+    -- caller's own env, a BIG host (a fake nvidia-smi reporting 24 GB first on
+    -- PATH, a live-looking lemond URL, the caller's router env leaking a CODE
+    -- override, relay transport, a forecast hook, a slow back-off and a /tmp
+    -- cloud list) and a TINY host (a fake 1 GB nvidia-smi, a 512-token budget).
+    -- Each host must reach the same, unweakened verdict.
+    fs.mkdir(REL .. "/hosts/big/bin"); fs.mkdir(REL .. "/hosts/tiny/bin")
+    local function fakegpu(h, mib)
+        fs.write(REL .. "/hosts/" .. h .. "/bin/nvidia-smi", "#!/bin/sh\necho 'NVIDIA RTX A5000, " .. mib .. " MiB, " .. mib .. " MiB'\n")
+        proc.run({ argv = { "chmod", "+x", ABS .. "/hosts/" .. h .. "/bin/nvidia-smi" } })
+    end
+    fakegpu("big", 24564); fakegpu("tiny", 1024)
+    fs.write(REL .. "/hosts/big/opencode-router-cloud.txt", "openai/gpt-9-sol opencode/big-pickle\n")
+    local PATH0 = env.get("PATH") or "/usr/bin:/bin"
+    local HOSTS = {
+        { "caller", nil },
+        { "big", { PATH = ABS .. "/hosts/big/bin:" .. PATH0, TMPDIR = ABS .. "/hosts/big",
+            TILLANDSIAS_LEMONADE_URL = "http://inference:13305/api/v1", TILLANDSIAS_LEMONADE_TRANSPORT = "relay",
+            OPENCODE_ROUTER_MODEL_CODE = "gpt-oss-20b-mxfp4-GGUF", OPENCODE_ROUTER_HOST_PROFILE = "linux",
+            OPENCODE_ROUTER_FORECAST_URL = "http://localhost:9/forecast", OPENCODE_ROUTER_BACKOFF_UNIT_MS = "1000",
+            OPENCODE_ROUTER_ROLES_FILE = ABS .. "/hosts/big/missing.json", TILLANDSIAS_ROUTER_TUNINGS_DIR = ABS .. "/hosts/big" } },
+        { "tiny", { PATH = ABS .. "/hosts/tiny/bin:" .. PATH0, OPENCODE_ROUTER_CONTEXT_BUDGET = "512" } },
+    }
+    local verdicts, got14 = {}, {}
+    for _, h in ipairs(HOSTS) do
+        local m14, _, o14, s14 = live(13, "/v1/chat/completions", CODE_TURN,
+            with(with(POOL, FULLD), "FAKE_STATUS=Qwen3.6-35B-A3B-MTP-GGUF=downsized"), h[2])
+        local _, _, o14b, s14b = live(14, "/v1/chat/completions", CODE_TURN,
+            with(with(POOL, FULLD), "FAKE_STATUS=Qwen3.6-35B-A3B-MTP-GGUF=loading"), h[2])
+        local ok = m14 == "qwen3.6-35b-a3b-mtp-gguf" and s14.chat == 1 and s14.evict == 0
+            and o14b:find("resource busy, try again", 1, true) ~= nil and s14b.chat == 0
+        verdicts[#verdicts + 1] = h[1] .. "=" .. (ok and "ok" or "red")
+        if not ok then got14[#got14 + 1] = h[1] .. ": m=" .. m14 .. " chat=" .. tostring(s14.chat) .. " evict=" .. tostring(s14.evict) .. " | " .. o14 .. " | " .. o14b end
+    end
+    arm("14 DOWNSIZED a loaded-but-downsized role model serves (no busy, no evict); a loading one is still busy; the same on a caller, a big-GPU and a tiny host",
+        #got14 == 0, table.concat(verdicts, " ") .. " " .. table.concat(got14, " || "))
     proc.run({ argv = { "rm", "-rf", ABS } })
 end
 

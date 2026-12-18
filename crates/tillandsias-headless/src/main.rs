@@ -121,6 +121,10 @@ mod gpu_queue;
 mod load_admission;
 // 2778-zczq: the router's lane-tagged residency (Experts never evict main).
 mod router_residency;
+// Placement slice 3: unload/pre-warm advice from router.decision spans. Advisory;
+// the residency loop consumes it in the next slice.
+#[cfg_attr(not(test), allow(dead_code))]
+mod router_usage;
 // 2568-tyqn: the measured forecast behind gpu.forecast.
 #[cfg(feature = "host-services")]
 mod forecast;
@@ -9273,6 +9277,18 @@ fn build_inference_run_args(
         effective_tier,
         &usable_nodes,
     ));
+    // Order 481 (SLOT-5): the NPU, on any engine. Its user is the Lemonade
+    // server this container also runs; ollama never uses it (SLOT-3). Not tied
+    // to the GPU withholding above: that records a failed GPU start.
+    let (npu_nodes, npu_denied) = engine_slots::usable_accel_nodes(Path::new("/dev/accel"));
+    for node in &npu_denied {
+        eprintln!(
+            "[tillandsias] NPU {} is not readable+writable by this user: not delivered, inference continues without it (SLOT-5). Remedy: a udev rule giving it to the render group, as your distribution documents",
+            node.display()
+        );
+    }
+    let npu_args = engine_slots::npu_run_args(&npu_nodes, &args);
+    args.extend(npu_args);
     args.extend(proxy_env_args_for("inference"));
     // Order 524: this env pair MUST be built before the mount/image tail.
     // It used to be spliced in afterwards with two `args.insert(args.len() - 2,

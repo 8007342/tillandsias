@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2875-3w9v, order:2765-6kud, spec:inference-policy-router
+-- @trace order:2935-w5e4, order:2875-3w9v, order:2765-6kud, spec:inference-policy-router
 --
 -- test-router-seq-limit.lua — OpenCode's limit.context for each local model is
 -- what ONE sequence of that model's server can hold, so OpenCode compacts
@@ -11,13 +11,13 @@
 -- The rule (seqLimit in images/default/opencode-router.mjs, mirrored in
 -- opencode_router_limits in images/default/lib-local-models.sh): np 1 -> ctx;
 -- without --kv-unified -> floor(ctx / np); with it -> min(ctx,
--- floor(ctx / np * (1 + 1 spare slot) * 90 / 100)). A model with no ctx info
+-- the whole ctx since 2935-w5e4, capped by kv_unified_per_slot). A model with no ctx info
 -- keeps today's limit (its pool, the profile's chat_ctx_size).
 --
 -- Live arms, against a stub Lemonade reached BY NAME (localhost), no network:
---   1 LIVE      GET /v1/limits per model: unified np 4 at 131072 -> 58982,
---               unified np 4 at 32768 -> 14745, split np 4 at 65536 -> 16384,
---               unified np 2 at 65536 -> 58982, np 1 at 65536 -> 65536, and a
+--   1 LIVE      GET /v1/limits per model: unified np 4 at 131072 -> 131072,
+--               unified np 4 at 32768 -> 32768, split np 4 at 65536 -> 16384,
+--               unified np 2 at 65536 -> 65536, np 1 at 65536 -> 65536, and a
 --               role model with no param_set -> chat_ctx_size 131072 (fallback)
 --   2 WRITE     opencode_router_limits writes those per-model limits (and
 --               output = a quarter, at most 8192) into opencode.json, from
@@ -25,8 +25,9 @@
 --   3 STATIC    with the router down, the same per-model limits from the role
 --               map's param_sets; a model without one keeps chat_ctx_size
 --   4 REAL      the real role map's linux-cuda profile: Qwen4-35B-A3B says
---               58982, comfortably above OpenCode's ~42.3k first turn (not
---               the 32768 a plain ctx/np would give), Qwen3-4B says 14745
+--               131072 (262144 unified, capped by kv_unified_per_slot), and
+--               Qwen3-4B 32768 (2935-w5e4: one sequence may use the whole
+--               unified pool; the old share said 58982 and rerouted an 80k turn)
 --   5 NEGATIVE  negative control: today's flat 65536 on every model is caught
 --               as over-claiming for the models whose server holds less
 --   6 POSITIVE  positive control: the written limits over-claim nothing
@@ -63,7 +64,9 @@ writeFileSync(roles, JSON.stringify({ profiles: { t: { max_resident: 6, chat_ctx
   preload: ["Main", "Small", "Split", "Two", "One"],
   param_sets: { a: ps("Main", 131072, 4, true), b: ps("Small", 32768, 4, true), c: ps("Split", 65536, 4, false),
     d: ps("Two", 65536, 2, true), e: ps("One", 65536, 1, true) } } } }));
-const WANT = { Main: 58982, Small: 14745, Split: 16384, Two: 58982, One: 65536, Bare: 131072 };
+// 2935-w5e4 (coordinator ruling 2026-12-17): with --kv-unified one sequence may use the whole pool,
+// so a unified model's limit is its ctx; the earlier own-plus-one-spare-less-10% share under-counted.
+const WANT = { Main: 131072, Small: 32768, Split: 16384, Two: 65536, One: 65536, Bare: 131072 };
 const IDS = Object.keys(WANT);
 const cfg = dir + "/config.json";
 const baseCfg = { provider: { "lemonade-router": { models: { auto: { name: "auto" } } },
@@ -158,11 +161,12 @@ arm("2 WRITE opencode_router_limits writes the per-model limits from the router'
 local ok3, why3 = eq_all(r.static.limits, "context")
 arm("3 STATIC with the router down, the same limits from the role map's param_sets", ok3 and r.static.note:find("static-profile", 1, true) ~= nil,
     why3 .. " " .. r.static.note)
-arm("4 REAL linux-cuda: Qwen4-35B-A3B 58982 (> 42.3k first turn, not 32768), Qwen3-4B 14745",
-    r.real.qwen4 == 58982 and r.real.qwen4 > 42300 * 1.25 and r.real.small == 14745, json.encode(r.real))
+arm("4 REAL linux-cuda: Qwen4-35B-A3B 131072 (262144 unified, capped by kv_unified_per_slot 131072; 2935-w5e4), Qwen3-4B 32768",
+    r.real.qwen4 == 131072 and r.real.small == 32768, json.encode(r.real))
 local neg = table.concat(r.negative or {}, ",")
 arm("5 NEGATIVE today's flat 65536 is caught for the models whose server holds less",
-    neg:find("Main", 1, true) and neg:find("Small", 1, true) and neg:find("Split", 1, true) and not neg:find("One", 1, true), neg)
+    -- 2935-w5e4: Main (unified 131072) now holds more than 65536, so it is not caught.
+    neg:find("Small", 1, true) and neg:find("Split", 1, true) and not neg:find("Main", 1, true) and not neg:find("One", 1, true), neg)
 arm("6 POSITIVE the written limits over-claim nothing", #(r.positive or {}) == 0, table.concat(r.positive or {}, ","))
 
 if #failed > 0 then

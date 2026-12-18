@@ -7,10 +7,10 @@
 -- pre-build litmus landed green and the red surfaced only at the release cut.
 -- The v56.12.9.1 cut found 16 at once (2026-12-09); one was #2161 removing the
 -- plan-lane path-set fallback while litmus:plan-only-push-lane-shape's scaffold
--- copied the hook without the file. scripts/litmus-covering-specs.sh (748-tkjx's
+-- copied the hook without the file. scripts/lua/litmus-covering-specs.lua (748-tkjx's
 -- reverse map) names that test for #2161's paths; only the running was missing.
 --
--- Selection: every test litmus-covering-specs.sh maps a changed path to, at
+-- Selection: every test litmus-covering-specs.lua maps a changed path to, at
 -- either match tier, whose binding is `bound` and whose `phase:` is pre-build.
 -- Each runs alone: run-litmus-test.sh <spec> --test <test> --phase pre-build.
 --
@@ -30,7 +30,7 @@
 --   bound-litmus: selected=<n> ran=<n> cached=<n> red=<n> trunk-red=<n> could-not-run=<n> unrun=<n> <s>s
 -- TILLANDSIAS_BOUND_LITMUS_BUDGET_S caps the run (default 600).
 -- TILLANDSIAS_BOUND_LITMUS_RUNNER replaces scripts/run-litmus-test.sh (fixtures; an absolute path).
--- TILLANDSIAS_BOUND_LITMUS_COVERING replaces scripts/litmus-covering-specs.sh (fixtures; an absolute path).
+-- TILLANDSIAS_BOUND_LITMUS_COVERING replaces scripts/lua/litmus-covering-specs.lua (fixtures; a Lua script's absolute path).
 -- @env PATH TILLANDSIAS_BOUND_LITMUS_LIST TILLANDSIAS_BOUND_LITMUS_BUDGET_S TILLANDSIAS_BOUND_LITMUS_RUNNER TILLANDSIAS_BOUND_LITMUS_NO_CACHE TILLANDSIAS_BOUND_LITMUS_CACHE_TTL_S TILLANDSIAS_BOUND_LITMUS_CACHE_DIR TILLANDSIAS_BOUND_LITMUS_COVERING
 
 -- ORDER 2868-26c2: `--plan-bin <path>` first names the plan binary the caller
@@ -59,13 +59,14 @@ for _, f in ipairs(text.lines(d.stdout or "")) do
 end
 if #files == 0 then verdict.ok("bound-prebuild-litmus", "0 ran") end
 
--- native-argv: the land queue runs this on its Linux host only (2723-zfsa)
-local cargv = { "bash", env.get("TILLANDSIAS_BOUND_LITMUS_COVERING") or "scripts/litmus-covering-specs.sh" }
+local cplan = PLAN_BIN or require("common.fixture").shim_plan_binary()
+if not cplan then verdict.could_not_run("bound-prebuild-litmus", "no tillandsias-plan binary to ask which litmus covers the change") end
+local cargv = { cplan, "script", "run", env.get("TILLANDSIAS_BOUND_LITMUS_COVERING") or "scripts/lua/litmus-covering-specs.lua", "--" }
 for _, f in ipairs(files) do cargv[#cargv + 1] = f end
 local c = proc.run({ argv = cargv, timeout_ms = 120000 })
 local cov = c.stdout or ""
-if not cov:find("ok:litmus%-coverage:") and not cov:find("\tspec:") then
-    verdict.could_not_run("bound-prebuild-litmus", "litmus-covering-specs.sh gave no coverage verdict: " .. text.trim(c.stderr or ""))
+if not ("\n" .. cov):find("\nok:litmus%-coverage:") then
+    verdict.could_not_run("bound-prebuild-litmus", "litmus-covering-specs.lua gave no coverage verdict: " .. text.trim(c.stderr or ""))
 end
 
 local function phase_of(test)
@@ -80,7 +81,7 @@ end
 --
 -- LAUNCHERS (2786-xc26). A launcher is a file nearly every test's command names
 -- only to start the plan binary: `"$(. scripts/plan-binary-probe.sh &&
--- resolve_plan_binary)" script run ...`. litmus-covering-specs.sh maps it by
+-- resolve_plan_binary)" script run ...`. litmus-covering-specs.lua maps it by
 -- match:command to every such test: on #2286 (17 files) it selected 414 of 404
 -- picked, and the run ended could-not-run with 335 unrun after 590 s. A
 -- launcher-only command match stops selecting a test ONLY when the launcher is
@@ -184,7 +185,7 @@ end
 -- and most of them see the same inputs on the next candidate. A test's key is
 -- the sha256 of `git ls-tree <head> -- <paths>`, the object ids at <head> of:
 -- its own yaml, every repo path the yaml names (the same tokens
--- litmus-covering-specs.sh matches), every changed path that SELECTED it (a
+-- litmus-covering-specs.lua matches), every changed path that SELECTED it (a
 -- file can bind a test without its yaml naming it), the runner, and two transitive inputs
 -- every test shares (lib/lua, the plan crate). HEAD itself is not in the key,
 -- so an unrelated commit does not invalidate it. Only a GREEN run is stored:

@@ -455,7 +455,7 @@ it in the checkout you will work in, exactly as step 3 does, and reuse it there:
 
 ```bash
 boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
-scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
+tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua snapshot "$boundary_dir"
 ```
 
 It prints exactly one line matching
@@ -496,7 +496,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    `scripts/test-nix-cache-service.sh` — order 801-kqme; serves the persistent
    795-h8er store to the enclave so a disposable forge lands warm without any
    host path being mounted into it), reap defunct delegate handles
-   (`delegate-outcome.sh sweep`), verify the
+   (`tillandsias-plan script run scripts/lua/delegate-outcome.lua -- sweep`), verify the
    dev-environment expert containers are up + fresh (`dev_environment_experts` —
    the same ephemeral RAG experts + commit-hook RAG retraining the forge runs),
    and confirm this host is visible in the capability matrix (order 850-bif2):
@@ -540,7 +540,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    hosts because nothing ever asked, and capability routing (847-wgy4) cannot
    route to hardware it cannot see:
    ```bash
-   bash scripts/host-capability-probe.sh --fragment \
+   tillandsias-plan script run --helper scripts/lua/host-capability-probe.lua -- --fragment \
      > "plan/index.d/$(date -u +%Y%m%dt%H%M%Sz)-capability-row-$(hostname -s | tr 'A-Z' 'a-z').yaml"
    ```
    then commit it with the cycle's plan changes. Never hand-assemble a row
@@ -751,7 +751,7 @@ hostname as `--seed` to `select-work-batch.lua`.
 `scripts/lua/check-capability-row.lua` answers whether the matrix can see you AND
 whether what it sees is still true (order 889-ewvt); on `due:`, `stale:…drifted`
 or `stale:…expired` generate and commit a row with
-`scripts/host-capability-probe.sh --fragment` (Linux/macOS/forge loci; the
+`tillandsias-plan script run --helper scripts/lua/host-capability-probe.lua -- --fragment` (Linux/macOS/forge loci; the
 windows-host locus keeps its own generator). `drifted` is the urgent one: the
 committed row disagrees with a live probe, and routing that consumes it will
 send work to hardware this host does not have — that is how the release gate
@@ -932,7 +932,7 @@ filing — not the prompt.
    ```bash
    cd <the clone or worktree you will actually work in>
    boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
-   scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
+   tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua snapshot "$boundary_dir"
    ```
 
    The guard's stamps live in `$(git rev-parse --git-dir)`, so they are ALREADY
@@ -963,7 +963,7 @@ filing — not the prompt.
 3. Snapshot the startup boundary before classifying or changing any path:
    ```bash
    boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
-   scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
+   tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua snapshot "$boundary_dir"
    ```
    **Already taken at Start Of Day? Reuse it; do not snapshot again** (order
    888-3d6x). When the daily check answered `due:*`, the boundary was taken
@@ -1031,7 +1031,7 @@ filing — not the prompt.
    `resumable:` is a licence to REVIEW AND LAND, never to auto-commit: read
    the diff against each named order's packet, land what implements it as its
    own commit(s) citing the orders, then re-anchor with the guard's
-   `re-snapshot` (scripts/meta-orchestration-worktree-guard.sh). Whether an edit
+   `re-snapshot` (scripts/lua/worktree-boundary-guard.lua). Whether an edit
    IMPLEMENTS the packet beside it is the agent's judgment; the detector only
    removes the deadlock. Any `refused:` or `could-not-run:` verdict falls
    through to the dirty-start refusal exactly as written. Pinned by
@@ -1493,7 +1493,7 @@ useful, efficient, sound, and complete?* — and end in exactly one disposition:
 (fixed/tuned, update stamp), or **obsoleted** (delete/tombstone with same-commit
 removal of dependents). Apply the **discard-over-repair bias**: discard a stale
 component rather than repair it when a fresh implementation would be better.
-`scripts/freshness-inventory.sh` emits the coverage report + top stale
+`tillandsias-plan script run scripts/lua/freshness-inventory.lua` emits the coverage report + top stale
 components each `./build.sh --ci` run; the report grammar is pinned by
 `litmus:freshness-inventory-shape`. A freshness audit is a valid reduction step
 on its own and counts toward burndown.
@@ -2032,18 +2032,18 @@ claim it so a concurrent cycle does not independently produce the identical edit
 claim instead of eyeballing the ledger:
 
 ```bash
-scripts/claim-ledger-node.sh claim <node-id>   # e.g. release-nix-cache-ref-scoping/choose-approach
+tillandsias-plan script run scripts/lua/claim-ledger-node.lua -- claim <node-id>   # e.g. release-nix-cache-ref-scoping/choose-approach
 ```
 
-It emits exactly one line matching
-`^(claimed|reclaimed|in-flight|released|free):[a-z0-9._/-]+$` and exits `0` when
-this cycle owns the node (`claimed:`/`reclaimed:`) or non-zero (`in-flight:`)
-when a live lease is held elsewhere — in which case skip that node and pick the
+It prints one verdict: `ok:ledger-claim:claimed:<id>` or
+`ok:ledger-claim:reclaimed:<id>` (exit `0`) when this cycle owns the node,
+`blocked:ledger-claim:in-flight:<id>` (exit `1`) when a live lease is held
+elsewhere — in which case skip that node and pick the
 next eligible one. The lease is an advisory, CRDT-friendly reservation, not a
 mutex on the file: it respects the stable-ID + idempotent-merge preconditions in
 `methodology/between-commits-work-discipline.yaml`, so a missed or expired lease
 never corrupts state (at worst two cycles converge on the same safe edit).
-Release with `scripts/claim-ledger-node.sh release <node-id>` after the closure
+Release with `... claim-ledger-node.lua -- release <node-id>` after the closure
 is committed; expired leases (default TTL 4h) are auto-reclaimed. Pinned by
 `litmus:ledger-node-claim-shape`.
 
@@ -2152,17 +2152,19 @@ Only `linux_mutable` performs global coordination:
    based on `origin/linux-next` (a `work/<order>` ref or the coordinator's
    own checkout), with npm on PATH (host or `tillandsias-builder`):
    ```bash
-   scripts/openspec-pin.sh check    # ok:openspec-pin-current:<v> | due:openspec-bump:<pin>-><latest> | unknown:…
-   scripts/openspec-pin.sh bump     # only on due: (or `bump --to <v>` to re-level at the current pin)
-   scripts/openspec-pin.sh drift    # must print ok:openspec-generated-matches-pin before committing
+   tillandsias-plan script run scripts/lua/openspec-pin.lua -- check    # ok:openspec-pin-current:<v> | due:openspec-bump:<pin>-><latest> | unknown:…
+   tillandsias-plan script run scripts/lua/openspec-pin.lua -- bump     # only on due: (or `bump --to <v>` to re-level at the current pin)
+   tillandsias-plan script run scripts/lua/openspec-pin.lua -- drift    # must print ok:openspec-generated-matches-pin before committing
    ```
    `bump` installs the new version into a version-keyed cache, runs
    `openspec update --force` with an ISOLATED openspec config (the profile is
    derived from the committed workflows, never from the machine running it),
-   writes the pin, and never commits. On `bumped:openspec:<old>-><new>:<n>-paths`,
+   puts the local notes of `openspec/cli-overlay.md` back (a note written only
+   into a generated file is lost at a bump), writes the pin, and never commits.
+   On `ok:openspec-bumped:<old>-><new>:<n>-paths`,
    commit everything it changed as ONE change, subject
    `chore(openspec): bump CLI <old> -> <new>`, and land it like any work ref.
-   On `review:openspec-bump:…`, stop and read stderr. It names either
+   On `blocked:openspec-bump-review:…`, stop and read stderr. It names either
    generated files that still disagree with the pin, or a superseded copy the
    CLI left behind instead of overwriting (1.13.2: "Left 11 files in .codex/
    that differ from the copy in .agents/"). Remove only the copy the CLI names
@@ -2349,8 +2351,8 @@ Before exit:
    BEFORE the gate rather than after the next host finds the red:
 
    ```bash
-   scripts/litmus-covering-specs.sh --run --changed      # the specs to re-run
-   scripts/litmus-covering-specs.sh <path>...            # one file, with detail
+   tillandsias-plan script run scripts/lua/litmus-covering-specs.lua -- --run --changed   # the specs to re-run
+   tillandsias-plan script run scripts/lua/litmus-covering-specs.lua -- <path>...        # one file, with detail
    ```
 
    `./build.sh --check` runs NO litmus (deliberate — the suite is minutes, and
@@ -2622,7 +2624,7 @@ Before exit:
    tillandsias-plan script run scripts/lua/mo-full-attest.lua record                                  # verify + append + print the marker
    git add plan/mo-full-attestations.d/ && git commit -m "record(mo-full): attest <branch> cycle"
    git push
-   scripts/meta-orchestration-worktree-guard.sh verify "$boundary_dir"   # re-stamp the new head
+   tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua verify "$boundary_dir"   # re-stamp the new head
    tillandsias-plan script run scripts/lua/mo-full-attest.lua self                                   # terminal marker at the head containing the record
    ```
    Emit the FINAL `self` line verbatim as your final line — do not retype or

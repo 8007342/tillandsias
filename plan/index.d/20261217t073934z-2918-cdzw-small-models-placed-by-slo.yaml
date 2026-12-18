@@ -1,0 +1,31 @@
+packets:
+  - packet_id: small-models-placed-least-vram-first-within-slo
+    order: 2918-cdzw
+    status: implemented
+    kind: feature
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [local-experts, inference-policy-router, npu]
+    related: [2918-exrb, 2778-47r5]
+    title: "Slice 2 of 2918-exrb: the probe record carries a p90 latency, and a small model whose measured p90 meets its class SLO is placed on the device that spends the least GPU memory (NPU, CPU, iGPU, GPU)"
+    context: |
+      Design and measurement: 2918-exrb (#2501). ProbeRecord gains p90_ms (serde default, so older records read as
+      unmeasured); the runner fills it from each run's per-prompt wall time (the CPU reference from its one run).
+      latency_slo_ms: embedder 100 ms, chat 1000 ms on the probe set. slots() puts every device measured within the SLO
+      first, ranked by vram_rank, then the old preference/faster-wins order. Unmeasured devices plan exactly as before.
+      Clippy -D warnings: native clean (core plus headless); core clean on musl. Headless on musl stops in the
+      tillandsias-embed build script on this Windows host, and the gnu target is not installed here, so a Linux host
+      should run clippy on gnu/musl. Two core tests (guest_bin_path, ca_path) fail identically on trunk under Windows.
+    next_action: "Land; Linux clippy gnu/musl on a Linux host; then slice 3 (unload/reload from gen_ai.* router events) after #2472."
+    exit_criteria:
+      - "an embedder whose CPU p90 meets the SLO is placed on the CPU even when the GPU is measured faster"
+      - "over the SLO, the GPU keeps it; within the SLO the NPU still beats the CPU"
+      - "a record without p90_ms reads as unmeasured"
+    verifiable_closure: "cargo test -p tillandsias-core -- slo p90 passes 7 tests, including a_small_model_within_its_slo_goes_to_the_cpu_not_the_gpu (on the parent the embedder goes to gpu0)"
+    unscoreable: "pinned by cargo tests in tillandsias-core, not a litmus"
+    events:
+    - {type: filed, ts: "2026-12-17T07:39:34Z", host: doris, summary: "slice 2 of 2918-exrb at coordinator's request"}
+    - {type: implemented, ts: "2026-12-17T07:39:34Z", host: doris, summary: "p90_ms in the probe record, SLO-first least-VRAM placement; 4 new placement tests plus p90_of"}
