@@ -1833,7 +1833,28 @@ pub fn run_retrieve(
 /// [`run_retrieve`] with a mode: `Survey` (up to `max_results` excerpts) or
 /// `Exact` (one section in full, `ambiguous:` with at most 3 names, or a
 /// typed `unsupported:` when nothing clears the floor).
+/// ORDER 2937-xdxy: the optional `index_coverage` line, present only while
+/// the entry's project queue is still embedding in the background
+/// (`lib partial 412/1290, test pending`), so the agent knows what is not
+/// indexed yet. Absent once complete: the envelope is then byte-identical to
+/// the pre-2937 one.
+pub fn with_index_coverage(mut v: serde_json::Value, entry: &SpecIndexEntry) -> serde_json::Value {
+    if let (Some(c), Some(obj)) = (entry.index_coverage.as_ref(), v.as_object_mut()) {
+        obj.insert("index_coverage".into(), serde_json::json!(c));
+    }
+    v
+}
+
 pub fn run_retrieve_with(
+    entry: &SpecIndexEntry,
+    cfg: &GroundedConfig,
+    query: &str,
+    opts: &RetrieveOptions,
+) -> serde_json::Value {
+    with_index_coverage(run_retrieve_inner(entry, cfg, query, opts), entry)
+}
+
+fn run_retrieve_inner(
     entry: &SpecIndexEntry,
     cfg: &GroundedConfig,
     query: &str,

@@ -114,6 +114,10 @@ pub mod pipeline;
 /// ORDER 2934-qdpy — the whole-project corpus for a forge's Local Experts
 /// (source by symbol, plan rows, manifests, forge tier, coverage, reuse).
 pub mod project_corpus;
+/// ORDER 2937-xdxy — the project corpus embeds in the background: value
+/// order, atomically published segments, coverage while partial, yields to
+/// chat turns.
+pub mod project_embed;
 /// ORDER 706-f7mq — modular semantic explanation and fallback for documentation & plan corpora.
 pub mod semantic_expert;
 pub mod session_tokens;

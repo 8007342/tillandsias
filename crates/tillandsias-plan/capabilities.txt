@@ -100,6 +100,9 @@ plan-events
 # policy: order 1443-isrk — command policy evaluator (eval|show).
 policy
 predicate
+# project-embed: order 2937-xdxy — background embedder the forge launches
+# (lib-common.sh ensure_forge_spec_index); declared so dispatch and manifest agree.
+project-embed
 query
 # reader.
 ready

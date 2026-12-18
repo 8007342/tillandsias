@@ -3152,7 +3152,7 @@ if [[ "$FLAG_INIT" == true ]]; then
     # Ordering is the property being fixed, not the message. Everything that
     # mutates state or gates on external services now happens only once the
     # thing we are about to run is known to exist.
-    if [[ ! -x "$SCRIPT_DIR/target/debug/tillandsias" ]]; then
+    if [[ ! -x "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/tillandsias" ]]; then
         _step "target/debug/tillandsias is absent — building it first (723-whrx)..."
         if ! cargo build -p tillandsias-headless 2>&1; then
             _error "--init needs target/debug/tillandsias and the build failed."
@@ -3160,7 +3160,7 @@ if [[ "$FLAG_INIT" == true ]]; then
             exit 1
         fi
     fi
-    if [[ ! -x "$SCRIPT_DIR/target/debug/tillandsias" ]]; then
+    if [[ ! -x "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/tillandsias" ]]; then
         # Built without error yet still absent: refuse rather than fall through
         # to a confusing exec failure three steps later.
         _error "--init: target/debug/tillandsias is still absent after a successful build."
@@ -3176,7 +3176,7 @@ if [[ "$FLAG_INIT" == true ]]; then
     _check_trace_coverage
     _step "Running tillandsias --init (builds all images with versioned tags)..."
     # Runs on the host where podman works.
-    "$SCRIPT_DIR/target/debug/tillandsias" --init 2>&1
+    "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/tillandsias" --init 2>&1
     # Also prune old images
     _step "Pruning old images..."
     "$PODMAN_CTL" image prune -f 2>/dev/null || true
@@ -3190,7 +3190,7 @@ if [[ "${FLAG_OBSERVATORIUM:-false}" == true ]]; then
     _require_host_build_tools
     (cd "$SCRIPT_DIR" && cargo build --workspace)
     _step "Running tillandsias --observatorium ${OBSERVATORIUM_PROJECT}..."
-    "$SCRIPT_DIR/target/debug/tillandsias" --observatorium "$OBSERVATORIUM_PROJECT"
+    "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/tillandsias" --observatorium "$OBSERVATORIUM_PROJECT"
     exit 0
 fi
 
@@ -4443,7 +4443,7 @@ if [[ "$FLAG_INSTALL" == true ]]; then
     _run cargo build --package tillandsias-headless --bin tillandsias --release --target x86_64-unknown-linux-musl --features tray --manifest-path "$SCRIPT_DIR/Cargo.toml" 2>&1
 
     # Validate musl-static headless launcher
-    RELEASE_BIN="$SCRIPT_DIR/target/x86_64-unknown-linux-musl/release/tillandsias"
+    RELEASE_BIN="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/x86_64-unknown-linux-musl/release/tillandsias"
     if [[ ! -f "$RELEASE_BIN" ]]; then
         _error "Portable headless launcher not found at $RELEASE_BIN"
         exit 1
@@ -8185,7 +8185,7 @@ if [[ "$FLAG_RELEASE" == true ]]; then
     _step "Building release (native launcher)..."
 
     # Clean old binaries to avoid confusion
-    rm -rf "$SCRIPT_DIR/target/release/tillandsias"
+    rm -rf "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/release/tillandsias"
 
     # Build optimized release binary
     _run cargo build --workspace --release --manifest-path "$SCRIPT_DIR/Cargo.toml" 2>&1
@@ -8196,7 +8196,7 @@ if [[ "$FLAG_RELEASE" == true ]]; then
     "$PODMAN_CTL" image prune -f 2>/dev/null && _info "Dangling images pruned" || true
 
     # Show built artifacts
-    RELEASE_BIN="$SCRIPT_DIR/target/release/tillandsias"
+    RELEASE_BIN="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/release/tillandsias"
     if [[ -f "$RELEASE_BIN" ]]; then
         _info "Binary: tillandsias ($(du -h "$RELEASE_BIN" | cut -f1))"
     fi
