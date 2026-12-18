@@ -36,6 +36,7 @@
 --   BENCH_ENDPOINT=http://127.0.0.1:11435 BENCH_ENGINE_LABEL=cpu-wsl2 scripts/bench-inference-floor.sh
 -- Verdict: ok:bench-inference-floor:<n>-models | refused:bench-inference-floor:<reason> (code 2)
 
+local cp = require "common.proc"
 local NAME = "bench-inference-floor"
 local function refuse(reason, detail)
     io.stderr:write("bench: ERROR " .. detail .. "\n")
@@ -64,8 +65,8 @@ local PREFILL_REPS = tonumber(getenv("BENCH_PREFILL_REPS", "3")) or 3
 local TOOLCALL_TRIALS = tonumber(getenv("BENCH_TOOLCALL_TRIALS", "5")) or 5
 
 local function sh_out(argv)
-    local r = proc.run({ argv = argv, timeout_ms = 10000 })
-    if r.code ~= 0 then return nil end
+    local r = cp.run({ argv = argv, timeout_ms = 10000 })
+    if r.outcome ~= "ran" then return nil end
     return text.trim(r.stdout or "")
 end
 local HOST_NAME = getenv("BENCH_HOST_NAME", nil) or sh_out({ "hostname" }) or "unknown"
@@ -78,8 +79,8 @@ local function req(path, body, max_s)
         for _, a in ipairs({ "-H", "Content-Type: application/json", "-d", "@-" }) do argv[#argv + 1] = a end
     end
     argv[#argv + 1] = EP .. path
-    local r = proc.run({ argv = argv, stdin = body, timeout_ms = ((max_s or 900) + 10) * 1000 })
-    if r.code ~= 0 or (r.stdout or "") == "" then return nil end
+    local r = cp.run({ argv = argv, stdin = body, timeout_ms = ((max_s or 900) + 10) * 1000 })
+    if r.outcome ~= "ran" or (r.stdout or "") == "" then return nil end
     return r.stdout
 end
 local function parse(s)
@@ -256,8 +257,11 @@ if engine_bin then
     local plan = getenv("TILLANDSIAS_PLAN_BIN", nil) or getenv("TILLANDSIAS_SCRIPT_RUNNER_BIN", nil)
     if plan then
         local root = sh_out({ "git", "rev-parse", "--show-toplevel" }) or "."
-        local r = proc.run({ argv = { plan, "script", "run", root .. "/scripts/lua/check-engine-cpu-dispatch.lua", "--", engine_bin }, timeout_ms = 60000 })
-        DISPATCH = text.trim((r.stdout or ""):match("^[^\n]*") or "")
+        local r = cp.run({ argv = { plan, "script", "run", root .. "/scripts/lua/check-engine-cpu-dispatch.lua", "--", engine_bin }, timeout_ms = 60000 })
+        -- "failed" is the checker's answer (refused: exits non-zero); only a
+        -- checker that could not run has no answer.
+        if r.outcome == "could-not-run" then DISPATCH = ""
+        else DISPATCH = text.trim((r.stdout or ""):match("^[^\n]*") or "") end
     else
         DISPATCH = "unavailable:no-runnable-plan-binary"
     end

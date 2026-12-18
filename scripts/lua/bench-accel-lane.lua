@@ -30,6 +30,7 @@
 -- Verdict: ok:bench-accel-lane:<lane>:<observed> | refused:bench-accel-lane:<reason> (code 2).
 -- Never non-zero because a lane was slow.
 
+local cp = require "common.proc"
 local NAME = "bench-accel-lane"
 local function refuse(reason, detail)
     io.stderr:write("bench-accel-lane: " .. detail .. "\n")
@@ -37,8 +38,8 @@ local function refuse(reason, detail)
 end
 local function getenv(k) local v = env.get(k); if v == "" then return nil end; return v end
 local function sh_out(argv, ms)
-    local r = proc.run({ argv = argv, timeout_ms = ms or 30000 })
-    if r.code ~= 0 then return nil end
+    local r = cp.run({ argv = argv, timeout_ms = ms or 30000 })
+    if r.outcome ~= "ran" then return nil end
     return r.stdout or ""
 end
 local ROOT = text.trim(sh_out({ "git", "rev-parse", "--show-toplevel" }) or ".")
@@ -92,8 +93,8 @@ local function curl(path, body, max_s, timed)
     if timed then for _, x in ipairs({ "-o", "/dev/null", "-w", "%{time_total}" }) do argv[#argv + 1] = x end end
     if body then for _, x in ipairs({ "-H", "Content-Type: application/json", "-d", "@-" }) do argv[#argv + 1] = x end end
     argv[#argv + 1] = o.endpoint .. path
-    local r = proc.run({ argv = argv, stdin = body, timeout_ms = (max_s + 10) * 1000 })
-    if r.code ~= 0 then return nil, -1 end
+    local r = cp.run({ argv = argv, stdin = body, timeout_ms = (max_s + 10) * 1000 })
+    if r.outcome ~= "ran" then return nil, -1 end
     if timed then
         local s = tonumber(text.trim(r.stdout or ""))
         if not s then return nil, -1 end
@@ -142,7 +143,7 @@ end
 -- placement it was loaded with, and /api/ps would confirm the stale one.
 if o.force then
     curl("/api/generate", json.encode({ model = o.gen_model, keep_alive = 0 }), 30)
-    proc.run({ argv = { "sleep", "2" } })
+    cp.run({ argv = { "sleep", "2" } })
 end
 
 local function embed_body(t) return json.encode({ model = o.embed_model, input = t }) end
@@ -214,9 +215,9 @@ if o.record then
     local payload = json.encode({ device = o.lane, engine = "ollama", prefill_tps = med(gen_ptps), decode_tps = med(gen_tps),
         joules_per_token = json.null, degraded = degraded, degraded_reason = reason, workload_suite = WORKLOAD_SUITE,
         locus = LOCUS or json.null, model = o.gen_model, model_params_b = params or json.null })
-    local r = proc.run({ argv = { bin, "--record-measurement", "-" }, stdin = payload, timeout_ms = 60000 })
+    local r = cp.run({ argv = { bin, "--record-measurement", "-" }, stdin = payload, timeout_ms = 60000 })
     io.stderr:write((r.stdout or "") .. (r.stderr or ""))
-    if r.code ~= 0 then io.stderr:write("note:bench-accel-lane:record-failed (numbers still on stdout)\n") end
+    if r.outcome ~= "ran" then io.stderr:write("note:bench-accel-lane:record-failed (numbers still on stdout)\n") end
 end
 
 out.line(json.encode({
