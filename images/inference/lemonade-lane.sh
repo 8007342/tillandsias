@@ -230,10 +230,53 @@ tillandsias_lemonade_backend() {
     if [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ] || [ -e /dev/nvidia0 ]; then
         echo cuda; return 0
     fi
-    for _tlb_node in /dev/dri/renderD*; do
+    # TILLANDSIAS_LANE_DRI_GLOB: the render nodes probed (a test points it at a fixture).
+    for _tlb_node in ${TILLANDSIAS_LANE_DRI_GLOB:-/dev/dri/renderD*}; do
         if [ -r "$_tlb_node" ] && [ -w "$_tlb_node" ]; then echo vulkan; return 0; fi
     done
     echo cpu
+}
+
+# The GPU runtime family of a llamacpp backend name (lemond 2026.48.3
+# resources/backend_versions.json lists vulkan, rocm-stable, rocm-nightly, cuda,
+# metal, cpu, and the vulkan/rocm builds nathanw and halobox).
+_tll_backend_family() {
+    case "$1" in
+        vulkan | nathanw) printf '%s\n' vulkan ;;
+        rocm | rocm-* | halobox) printf '%s\n' rocm ;;  # a family name, never the automatic pick
+        *) echo "$1" ;;
+    esac
+}
+
+# ONE GPU RUNTIME ON DISK (order 2557-9tjn). Selecting llamacpp.backend and
+# locking downloads does not stop a /load that names "llamacpp_backend" from
+# starting ANOTHER build the volume already holds (the bench pinned backends that
+# way, cheatsheets/runtime/lemonade-linux-igpu-benchmark.md), and memo's volume
+# held both ROCm and Vulkan when the display froze. So after the select, every
+# other GPU llamacpp build in the volume is removed with `lemonade backends
+# uninstall` (lemond's POST /api/v1/uninstall); cpu is kept, it never touches the
+# GPU. A later start that pins another family installs it again (2933-f9n7 order).
+# Only after a successful select: a failed select keeps the previous build, the
+# one that serves the models. TILLANDSIAS_LEMONADE_PRUNE_BACKENDS: auto (default)
+# prunes on every tier but gpu-cuda, whose volume may be the operator's own store
+# (TILLANDSIAS_LEMONADE_STORE) and whose card does not drive the display; 1
+# always, 0 never.
+tillandsias_lemonade_prune_backends() {  # $1 the lemonade CLI, $2 the pinned backend
+    case "${TILLANDSIAS_LEMONADE_PRUNE_BACKENDS:-auto}" in
+        0 | off) return 0 ;;
+        auto) [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ] && return 0 ;;
+    esac
+    _tlx_keep=$(_tll_backend_family "$2")
+    for _tlx_b in vulkan nathanw rocm rocm-stable rocm-nightly halobox cuda metal; do
+        [ -d "$LEMONADE_ROOT/cache/bin/llamacpp/$_tlx_b" ] || continue
+        [ "$(_tll_backend_family "$_tlx_b")" = "$_tlx_keep" ] && continue
+        if "$1" --host localhost --port "$LEMONADE_PORT" backends uninstall "llamacpp:$_tlx_b" >/dev/null 2>&1; then
+            echo "[inference] lemonade: note:lane:backend-pruned:$_tlx_b (this container runs llamacpp:$2 only)" >&2
+        else
+            echo "[inference] lemonade: note:lane:backend-prune-failed:$_tlx_b — a /load naming it could still start a second GPU runtime" >&2
+        fi
+    done
+    return 0
 }
 
 # Configure lemond, install its backend and pull the default models. Runs in
@@ -281,6 +324,7 @@ tillandsias_lemonade_provision() {
     if "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" backends install "llamacpp:$_tlp_backend" >/dev/null 2>&1; then
         if "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" config set "llamacpp.backend=$_tlp_backend" >/dev/null 2>&1; then
             echo "[inference] lemonade: backend llamacpp:$_tlp_backend ready" >&2
+            tillandsias_lemonade_prune_backends "$_tlp_cli" "$_tlp_backend"
         else
             echo "[inference] lemonade: backend llamacpp:$_tlp_backend installed but NOT selected — models run on the previous backend, if any" >&2
         fi
@@ -394,7 +438,7 @@ RESIDENT
 # container log (podman logs) is NOT capped by the tee cap above; while it is
 # off each load logs note:lane:offload-unknown:<model>:verbosity-off, once, and
 # the log is not read. -lv is log verbosity, not a performance parameter, so it
-# is not part of any param_set. Loads are serial from the lane; a load another
+# is not part of any param_set. Loads are serial from the lane (the load gate); a load another
 # client starts at the same moment could interleave its line (the first line
 # after the mark is taken).
 _tll_send_args() {  # $1 the resident line's args -> the args sent to lemond
@@ -445,6 +489,85 @@ tillandsias_lemonade_offload_note() {
     return 0
 }
 
+# ---------------------------------------------------------------------------
+# LOAD GATE AND LOAD-RATE FLOOR (order 2557-9tjn). Every /load the lane sends
+# (the preload below and the re-apply further down) goes through this one gate:
+#   SERIAL  one load at a time per container: flock on
+#           $TILLANDSIAS_LANE_LOAD_STATE/lock, waited for at most
+#           TILLANDSIAS_LANE_LOAD_LOCK_WAIT_S (900 s: one 600 s load timeout plus
+#           margin); past that the load fails with note:lane:load-gate-timeout and
+#           the caller's own failure path (preload failed, re-apply backoff) runs.
+#   FLOOR   a load that would EVICT waits until TILLANDSIAS_LANE_LOAD_FLOOR_S
+#           have passed since the previous evicting load on this device ended,
+#           and logs note:lane:load-floor-wait:<model>:<s>. It waits, bounded by
+#           the floor itself; it is never dropped.
+#   EVICTS  the model is not in /health's all_models_loaded AND the loaded count
+#           has reached max_loaded_models (TILLANDSIAS_LEMONADE_MAX_LOADED, 3), or
+#           /health did not answer (assume the worst). A model already resident,
+#           or one that fits a free slot, is not delayed.
+# DEFAULT 20 s, UNMEASURED. The only number on record is the failure: loads every
+# 3-6 s, alternating ROCm and Vulkan on memo's 780M, hard-froze the display
+# (2026-12-01, row 2557-9tjn). No safe spacing has been measured. 20 s is more
+# than three times the slowest churn seen, and it is the figure proposed in
+# 2568-tj5m Q3 for the tray's floor (2568-ghcn), still awaiting the operator's
+# ruling; this lane value is provisional and gives way to that ruling.
+# Configurable: TILLANDSIAS_LANE_LOAD_FLOOR_S (0 turns the floor off; the lock
+# stays). Per device: TILLANDSIAS_LANE_LOAD_DEVICE (gpu0), one GPU per container.
+# SCOPE: the lane's own loads. A forge never loads (FORGE-ROUTER-8); loads that
+# lemond starts on a client's request are 2568-ghcn's, at the tray.
+_tll_load_floor_s() {
+    _tlf=${TILLANDSIAS_LANE_LOAD_FLOOR_S:-20}
+    case "$_tlf" in '' | *[!0-9]*) _tlf=20 ;; esac
+    printf '%s' "$_tlf"
+}
+# 0 (true) when loading $1 would evict another model. $2 the gate's state dir.
+_tll_load_evicts() {
+    curl -fsS -m 10 "http://${LEMONADE_HOST:-localhost}:$LEMONADE_PORT/api/v1/health" \
+        -o "$2/health.json" </dev/null 2>/dev/null || return 0
+    _tle_n=0
+    for _tle_m in $(_tll_objects "$2/health.json" all_models_loaded | while IFS= read -r _tle_o; do
+        _tll_field "$_tle_o" model_name; echo; done); do
+        [ "$_tle_m" = "$1" ] && return 1
+        _tle_n=$((_tle_n + 1))
+    done
+    [ "$_tle_n" -ge "${TILLANDSIAS_LEMONADE_MAX_LOADED:-3}" ]
+}
+# $1 model, $2 the JSON body, $3 the load's timeout in s. The /load's own rc.
+tillandsias_lemonade_gated_load() {
+    _tlg_dir="${TILLANDSIAS_LANE_LOAD_STATE:-/tmp/tillandsias-lane-load}"
+    mkdir -p "$_tlg_dir" 2>/dev/null
+    (
+        if command -v flock >/dev/null 2>&1; then
+            if ! flock -w "${TILLANDSIAS_LANE_LOAD_LOCK_WAIT_S:-900}" 9; then
+                echo "[inference] lemonade: note:lane:load-gate-timeout:$1 — another lane load held the gate for ${TILLANDSIAS_LANE_LOAD_LOCK_WAIT_S:-900} s" >&2
+                exit 1
+            fi
+        else
+            echo "[inference] lemonade: note:lane:load-gate-unserialised:$1 (no flock in this image)" >&2
+        fi
+        _tlg_floor=$(_tll_load_floor_s)
+        _tlg_stamp="$_tlg_dir/last-evicting.${TILLANDSIAS_LANE_LOAD_DEVICE:-gpu0}"
+        _tlg_evicts=0
+        if _tll_load_evicts "$1" "$_tlg_dir"; then
+            _tlg_evicts=1
+            _tlg_last=$(cat "$_tlg_stamp" 2>/dev/null || echo 0)
+            case "$_tlg_last" in '' | *[!0-9]*) _tlg_last=0 ;; esac
+            _tlg_wait=$((_tlg_last + _tlg_floor - $(date +%s)))
+            [ "$_tlg_wait" -gt "$_tlg_floor" ] && _tlg_wait=$_tlg_floor  # a stamp from the future
+            if [ "$_tlg_wait" -gt 0 ]; then
+                echo "[inference] lemonade: note:lane:load-floor-wait:$1:$_tlg_wait" >&2
+                sleep "$_tlg_wait"
+            fi
+        fi
+        curl -fsS -m "$3" -X POST "http://${LEMONADE_HOST:-localhost}:$LEMONADE_PORT/api/v1/load" \
+            -H 'content-type: application/json' -d "$2" </dev/null >/dev/null 2>&1
+        _tlg_rc=$?
+        # Stamped when the load ENDS, failed or not: a failed load churned the GPU too.
+        [ "$_tlg_evicts" = 1 ] && date +%s > "$_tlg_stamp"
+        exit "$_tlg_rc"
+    ) 9>"$_tlg_dir/lock"
+}
+
 tillandsias_lemonade_cuda_residency() {
     _tlr_base="http://${LEMONADE_HOST:-localhost}:$LEMONADE_PORT/api/v1"
     printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT}" |
@@ -461,8 +584,7 @@ tillandsias_lemonade_cuda_residency() {
                 continue
             fi
             _tlr_mark=$(_tll_log_mark)
-            if curl -fsS -m 600 -X POST "$_tlr_base/load" -H 'content-type: application/json' \
-                -d "{\"model_name\":\"$_tlr_model\"}" </dev/null >/dev/null 2>&1; then
+            if tillandsias_lemonade_gated_load "$_tlr_model" "{\"model_name\":\"$_tlr_model\"}" 600; then
                 echo "[inference] lemonade: $_tlr_model resident" >&2
                 tillandsias_lemonade_offload_note "$_tlr_model" "$_tlr_mark" "$_tlr_args"
             else
@@ -610,7 +732,7 @@ tillandsias_lemonade_reapply_tick() {
         _tll_body="{\"model_name\":\"$_tll_m\",\"ctx_size\":$_tll_ctx,\"llamacpp_args\":\"$_tll_jargs\"}"
         _tll_post "/models/$_tll_m/options" "$_tll_body" 30 || true
         _tll_mark=$(_tll_log_mark)
-        if _tll_post /load "$_tll_body" 600; then
+        if tillandsias_lemonade_gated_load "$_tll_m" "$_tll_body" 600; then
             _tll_done="$_tll_done,$_tll_m"
             tillandsias_lemonade_offload_note "$_tll_m" "$_tll_mark" "$_tll_args"
         else
