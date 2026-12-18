@@ -764,6 +764,9 @@ specs:
   - litmus:inference-firstrun-default-models-shape
   - litmus:inference-gpu-device-args
   - litmus:inference-lemonade-backend-switch
+  - litmus:inference-lemonade-flm-pinned
+  - litmus:inference-lemonade-load-churn-rate-floor
+  - litmus:inference-lemonade-profile-reapply
   - litmus:inference-lemonade-web-app-provisioned
   - litmus:inference-model-preload-policy
   - litmus:inference-model-warm-timing
@@ -814,6 +817,7 @@ specs:
   - litmus:opencode-local-lanes-parallel-experts
   - litmus:render-surfaces-from-cap
   - litmus:router-ab-verdict
+  - litmus:router-compaction-loop
   - litmus:router-context-meter
   - litmus:router-curated-emit
   - litmus:router-decision-span
@@ -828,6 +832,7 @@ specs:
   - litmus:router-tokenize-relay
   - litmus:router-turn-count
   - litmus:router-turn-knobs
+  - litmus:slim-tool-tradeoff-report
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command

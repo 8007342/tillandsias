@@ -94,6 +94,8 @@ pub mod hv {
                     Relay::new(config, Arc::new(LaneRegistry::default()), catalog)
                         .with_lane_source(Arc::new(ControlWireLanes))
                         .with_embed_guard(Arc::new(admin))
+                        // 2918-gnyp: a forge cannot read the host's free memory itself.
+                        .with_host_ram(Arc::new(crate::residency::TrayRam))
                         // 2683-g4e6: bounded host-side chat loads, fat models one at a time.
                         .with_chat_guard(Arc::new({
                             let g = ChatGuard::new(Arc::new(chat_admin), chat_policy);

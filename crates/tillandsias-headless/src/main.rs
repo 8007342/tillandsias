@@ -12307,6 +12307,10 @@ fn build_opencode_forge_args(
             "--env".into(),
             format!("{}={profile}", host_profile::PROFILE_ENV),
         ]);
+        // 2946-wvya: the experts synthesis model the profile pins.
+        if let Some((name, value)) = host_profile::forge_synth_env(&profile) {
+            args.extend(["--env".into(), format!("{name}={value}")]);
+        }
     }
     // 1957-msjs: another host's live provider usage limit, folded offline.
     if let Some((name, value)) = provider_limit_relay::launch_env() {
@@ -24440,6 +24444,10 @@ fn build_forge_agent_run_args_with_vault(
     }
     // 2609-kncz: the one role-map profile selector (not on a VM guest).
     if let Some(profile) = host_profile::host_profile() {
+        // 2946-wvya: the experts synthesis model the profile pins.
+        if let Some((name, value)) = host_profile::forge_synth_env(&profile) {
+            spec = spec.env(name, value);
+        }
         spec = spec.env(host_profile::PROFILE_ENV, profile);
     }
     // Order 437: clone-only (default) selects the mirror network-clone

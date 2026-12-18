@@ -1,0 +1,25 @@
+packets:
+  - packet_id: fleet-hosts-lists-bare-metal-doris
+    order: 2948-3978
+    title: "fleet_hosts lists bare-metal doris beside doris-forge, so the Windows host can claim rows"
+    status: ready
+    kind: task
+    priority: p3
+    size: S
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: any
+    related: [1588-27v3, 2918-gnyp]
+    owned_files:
+      - methodology/distributed-work.yaml
+    context: |
+      set-field refused a claim of 2918-gnyp on 2026-12-18 with refused:set-field:unknown-host:doris. Only
+      doris-forge is listed, yet the Windows host itself does fleet work and signs its events as doris.
+      Until this lands, doris records progress as events and does not claim.
+    next_action: "Add doris to packet_discipline.fleet_hosts, then claim a row as doris."
+    exit_criteria:
+      - "set-field accepts a claim with --host doris, and still refuses an unlisted host"
+    verifiable_closure: "a set-field claim with --host doris succeeds on trunk"
+    unscoreable: "a one-line list entry; closure is the accepted claim"
+    events:
+    - {type: filed, ts: "2026-12-18T20:35:03Z", host: doris, summary: "asked for by the coordinator instead of an ad hoc edit"}

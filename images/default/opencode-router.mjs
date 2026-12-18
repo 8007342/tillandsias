@@ -262,6 +262,37 @@ function toolEvidence(messages, span) {
   const prev = new Set((asst[asst.length - 2]?.tool_calls ?? []).map(key));
   span.repeatedCall = last.tool_calls.some(c => prev.has(key(c)));
 }
+// 2930-frvk: who took the turn and what it called, from the request alone (the
+// body sent upstream is untouched). agent is the agent's KIND read off the tools
+// it is offered (OpenCode sends no agent name): orchestrator = task without
+// bash/edit/write (Router LemonadeLocal on slim-8k after #2510), worker = bash,
+// edit or write without task (the lemon-* sub-agents there), full = both, chat =
+// no tools, other = neither; tools_sig is 8 hex of sha256 over the sorted offered
+// names, which tells two agents of one kind apart. The previous assistant
+// message's calls (one turn late, like tool_args_valid): how many, how many were
+// task (delegations) and experts_retrieve, and their sorted distinct names
+// ("+"-joined, left out when over 64 chars, which keeps a full span under the 2048-byte event cap). conv is 12 hex of sha256 over the
+// first user message: one id per task (a sub-agent's task is its own conv).
+// Digests and names only, never text.
+function turnShape(payload, span) {
+  const name = t => String(t?.function?.name ?? t?.name ?? "");
+  const offered = (Array.isArray(payload?.tools) ? payload.tools : []).map(name).filter(Boolean);
+  const has = n => offered.includes(n);
+  const task = has("task"), hands = has("bash") || has("edit") || has("write");
+  span.agent = !offered.length ? "chat" : task && hands ? "full" : task ? "orchestrator" : hands ? "worker" : "other";
+  span.toolsOffered = offered.length;
+  if (offered.length) span.toolsSig = createHash("sha256").update([...offered].sort().join("\n")).digest("hex").slice(0, 8);
+  const msgs = Array.isArray(payload?.messages) ? payload.messages : [];
+  const first = msgs.find(m => m?.role === "user");
+  if (first) span.conv = createHash("sha256").update(JSON.stringify(first.content ?? "")).digest("hex").slice(0, 12);
+  const asst = msgs.filter(m => m?.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length);
+  const calls = asst.length ? asst[asst.length - 1].tool_calls.map(c => name(c)) : [];
+  span.toolCalls = calls.length;
+  span.taskCalls = calls.filter(n => n === "task").length;
+  span.expertsCalls = calls.filter(n => /(^|_)experts_retrieve$/.test(n)).length;
+  const names = [...new Set(calls.filter(Boolean).map(curatedToken))].sort().join("+");
+  if (names && names.length <= 64) span.toolNames = names;
+}
 // 2938-qxq6: prompt-prefix stability, the router's f_sim. A llama-server slot
 // reuses its KV cache only up to the first byte where a turn's prompt differs
 // from what the slot last held, so every turn is serialised the way the chat
@@ -484,8 +515,10 @@ const DECISION_FIELDS = new Set(["v", "kind", "session", "trace", "span", "paren
   "ts_ms", "provider", "model_version", "class", "thinking", "reasoning_budget", "max_tokens", "est_ctx", "seq_limit",
   "tokens_in", "tokens_out", "latency_ms",
   "reasoning_tokens", "budget_exhausted", "tool_args_valid", "repeated_call", "cache_n", "prompt_n", "cache_ratio_x100",
+  "agent", "tools_sig", "tools_offered", "conv", "tool_calls", "task_calls", "experts_calls", "tool_names",
   "attempt", "backoff_ms", "retry_reason", "note", "reapplied", "cold_refused", "classifier_absent",
-  "prefix_stable", "prefix_common_bytes"]);
+  "prefix_stable", "prefix_common_bytes",
+  "refusal", "fixed_tokens", "bytes_before", "bytes_after"]);
 const TEXT_FIELDS = /^(prompt|answer|body|content|contents|messages|message|text|query|question|excerpt|completion|system|input)$/i;
 function newSpan() {
   return { t0: Date.now(), trace: `t-${randomBytes(6).toString("hex")}`, role: "-", model: "-", candidates: 0,
@@ -507,7 +540,10 @@ export const OTEL_MAP = {
   reasoning_tokens: "gen_ai.usage.reasoning_tokens", budget_exhausted: "tillandsias.response.budget_exhausted",
   tool_args_valid: "tillandsias.request.tool_args_valid", repeated_call: "tillandsias.request.repeated_call",
   cache_n: "gen_ai.usage.cache_read.input_tokens", prompt_n: "tillandsias.usage.prompt_processed_tokens",
-  cache_ratio_x100: "tillandsias.usage.cache_ratio_x100"
+  cache_ratio_x100: "tillandsias.usage.cache_ratio_x100",
+  agent: "gen_ai.agent.name", tools_sig: "tillandsias.agent.tools_sig", tools_offered: "tillandsias.agent.tools_offered",
+  conv: "tillandsias.task.id", tool_calls: "tillandsias.request.tool_calls", task_calls: "tillandsias.request.task_calls",
+  experts_calls: "tillandsias.request.experts_calls", tool_names: "tillandsias.request.tool_call_names"
 };
 function decisionEvent(span) {
   const ps = PARAM_SETS.get(span.model);
@@ -530,7 +566,9 @@ function decisionEvent(span) {
     // 2891-v9mr: the per-turn decision, named for OpenTelemetry (see OTEL_MAP).
     ts_ms: count(span.t0), provider: span.model !== "-" && span.lane !== "expert" ? "lemonade" : undefined,
     model_version: span.model !== "-" ? curatedToken(span.modelVersion || "unknown") : undefined,
-    class: span.class ? curatedToken(span.class) : undefined,
+    // 2943-f7su: class is a short enum (CODE, pinned:THINK, expert); capped at
+    // 32 so a full span with the 2943 fields stays under the 2048-byte event cap.
+    class: span.class ? curatedToken(span.class).slice(0, 32) : undefined,
     thinking: typeof span.thinking === "boolean" ? span.thinking : undefined,
     reasoning_budget: count(span.reasoningBudget), max_tokens: count(span.maxTokens),
     est_ctx: count(span.estCtx), seq_limit: count(span.seqLimit),
@@ -543,6 +581,10 @@ function decisionEvent(span) {
     cache_n: count(span.cacheN), prompt_n: count(span.promptN),
     cache_ratio_x100: span.cacheN !== undefined && span.promptN !== undefined && span.cacheN + span.promptN > 0
       ? count(Math.round(span.cacheN * 100 / (span.cacheN + span.promptN))) : undefined,
+    // 2930-frvk: the turn's agent kind, task id and the previous turn's calls (see turnShape).
+    agent: span.agent, tools_sig: span.toolsSig, tools_offered: count(span.toolsOffered), conv: span.conv,
+    tool_calls: count(span.toolCalls), task_calls: count(span.taskCalls), experts_calls: count(span.expertsCalls),
+    tool_names: span.toolNames,
     // 2935-w5e4: retries, re-apply and the cold-load guard (counts and tokens only).
     attempt: count(span.attempt), backoff_ms: count(span.backoffMs),
     retry_reason: span.retryReason ? curatedToken(span.retryReason) : undefined,
@@ -550,7 +592,11 @@ function decisionEvent(span) {
     cold_refused: span.coldRefused ? curatedToken(span.coldRefused) : undefined,
     classifier_absent: span.classifierAbsent === true ? true : undefined,
     prefix_stable: typeof span.prefixStable === "boolean" ? span.prefixStable : undefined,
-    prefix_common_bytes: count(span.prefixCommon) };
+    prefix_common_bytes: count(span.prefixCommon),
+    // 2943-f7su: the refusal token, the fixed
+    // part's tokens, and a trimmed compaction's size before and after.
+    refusal: span.refusal ? curatedToken(span.refusal) : undefined,
+    fixed_tokens: count(span.fixedTokens), bytes_before: count(span.bytesBefore), bytes_after: count(span.bytesAfter) };
   for (const k of Object.keys(ev)) if (ev[k] === undefined) delete ev[k];
   return ev;
 }
@@ -568,6 +614,10 @@ function decisionRefusal(ev) {
 }
 function emitDecision(span) {
   noteServed(span);
+  // 2943-f7su (d): every refusal reaches the router log, decision sink or not
+  // (yolanda's opencode-router.log held 3 startup lines through 62 refusals).
+  if (span.refusal) console.error(`Lemonade router: refusal ${span.refusal} agent=${span.agent ?? "-"} ` +
+    `tokens=${span.refusedTokens ?? span.estCtx ?? 0} fixed=${span.fixedTokens ?? 0} limit=${span.limit ?? 0} model=${span.refusedModel ?? span.model} session=${span.turn?.session || "-"}`);
   const path = process.env.OPENCODE_ROUTER_METRICS_SOCKET;
   const file = process.env.OPENCODE_ROUTER_DECISION_FILE;
   if (!path && !file) return;
@@ -1078,6 +1128,15 @@ async function inventory(signal) {
   return chat;
 }
 const outputLimit = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
+// 2943-f7su (macuahuitl 2026-12-18: one test-suite tool output took a Qwen4
+// turn from under OpenCode's trigger to 133810 > 131072 and nothing compacted).
+// OpenCode 1.19.6 compacts after a step when tokens >= usable, usable =
+// limit.input - min(20000, limit.output) when limit.input is set, else
+// limit.context - min(limit.output, 32000) (session/overflow `fs`/`Ro`). It
+// checks only between steps, so one tool result can jump the trigger: limit.input
+// keeps a tool-burst headroom of an eighth of the per-sequence limit, at most
+// 16384 (131072 -> 114688, compacting at 106496; 8192 -> 7168, at 5120).
+const inputLimit = ctx => ctx > 0 ? ctx - Math.min(16384, Math.floor(ctx / 8)) : 0;
 // 2875-3w9v: what ONE sequence of a model can hold, which is what OpenCode's
 // limit.context must say so it compacts BEFORE lemond refuses. A model's
 // ctx_size is the server's whole KV pool. Without --kv-unified llama-server
@@ -1132,7 +1191,7 @@ async function limits(signal) {
     const shape = seqShape(m.id);
     // 2917-tgbj: --kv-unified-per-slot caps one sequence (common/arg.cpp:1641 at b12973).
     const seq = seqCap(ctx, shape);
-    per[m.id] = { context: seq, output: outputLimit(seq), ctx_size: ctx, np: shape.np, kv_unified: shape.unified,
+    per[m.id] = { context: seq, input: inputLimit(seq), output: outputLimit(seq), ctx_size: ctx, np: shape.np, kv_unified: shape.unified,
       source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && (shape.ctx || PROFILE.chat_ctx_size) ? "profile" : "models" };
   }
   const roleCtx = Object.entries(per).filter(([id]) => hosted.has(id)).map(([, v]) => v);
@@ -1144,7 +1203,7 @@ async function limits(signal) {
   const floor = PROFILE.first_turn_tokens || 0;
   const anyFits = Object.values(per).some(v => v.context >= floor);
   for (const v of Object.values(per)) v.agent = !floor || !anyFits || v.context >= floor;
-  return { profile: PROFILE.name, context, output: context ? outputLimit(context) : 0, source, models: per,
+  return { profile: PROFILE.name, context, input: inputLimit(context), output: context ? outputLimit(context) : 0, source, models: per,
     first_turn_tokens: floor, first_turn_exempt: PROFILE.first_turn_exempt || "" };
 }
 function contentText(content) {
@@ -1319,7 +1378,10 @@ function agentModels(models) {
 }
 function widestCapable(models, images, tools) {
   return models.filter(m => (!images || m.labels.includes("vision")) && (!tools || m.labels.includes("tool-calling")))
-    .sort((a, b) => (Number(b.context_length) || 0) - (Number(a.context_length) || 0) || a.id.localeCompare(b.id))[0] ?? null;
+    // 2943-f7su: on a tie the RESIDENT model is the one named (yolanda's refusal
+    // named a non-resident Qwen3-1.7B, first by name, beside the loaded 4B).
+    .sort((a, b) => (Number(b.context_length) || 0) - (Number(a.context_length) || 0) ||
+      Number(isResident(lastHealthForLimits, b.id)) - Number(isResident(lastHealthForLimits, a.id)) || a.id.localeCompare(b.id))[0] ?? null;
 }
 // The typed refusal for a turn past the context, with why and remedy.
 function overflowText(tokens, source, ctx, model) {
@@ -1385,10 +1447,184 @@ function pick(models, task, images, tools, need, pinnedRole = null) {
 // classifies the turn; a role name pins it (lemon-coder -> code, lemon-delegate
 // -> delegate), so a small thinker's subagent call lands on the coder directly.
 const PINNED = { fast: "FAST", code: "CODE", think: "THINK", delegate: "DELEGATE", vision: "VISION" };
+// 2943-f7su (yolanda + macuahuitl 2026-12-18): what OpenCode 1.19.6 does with
+// a refusal, read from the pinned binary (opencode-linux-x64-1.19.6):
+//   provider error -> ContextOverflowError when the message matches its
+//   overflow list (/context[_ ]length[_ ]exceeded/, /exceeds the available
+//   context size/, /too many tokens/, /prompt is too long/ ...), the status is
+//   413, or error.code is "context_length_exceeded" (session/message error
+//   conversion `en`); that COMPACTS and re-sends the turn. Any other APIError
+//   is retried (5 tries, back-off) only when isRetryable (408/409/429/5xx) or
+//   its message/body matches /429|500|502|503|504|524/ or a busy/overloaded/
+//   "try again later" phrase (session/retry `sd`/`hs`); else the session
+//   stops with the error shown. So a refusal compaction cannot cure is HTTP 400
+//   with a code and text that match none of those: it fails ONCE, visibly.
+// yolanda's loop: the fixed part (system + tools) alone was ~30k tokens on an
+// 8192 model; overflow -> compaction (succeeds) -> the same-size re-send ->
+// overflow, every ~55 s, forever. Such an overflow is FINAL instead when
+//   (a) the fixed part (system messages, tools, first user message: what a
+//       compaction cannot remove) alone exceeds the limit,
+//   (b) it is the first turn after a compaction in this session (OpenCode's
+//       synthetic "Continue if you have next steps" or "exceeded the
+//       provider's size limit" text, or a compaction request seen since the
+//       session's last served turn), or
+//   (c) the identical request (session + hash) was already refused
+//       OVERFLOW_REPEAT_LIMIT - 1 times.
+const OVERFLOW_REPEAT_LIMIT = Math.max(1, Number(process.env.OPENCODE_ROUTER_OVERFLOW_REPEAT_LIMIT || 3));
+const COMPACTION_MARK = /(^|\n)Here is the conversation so far:\s*\n\s*<conversation>\n/;
+const AFTER_COMPACTION = /Continue if you have next steps, or stop and ask for clarification|exceeded the provider's size limit/;
+const compactedSessions = new Map(); // session -> ms of the compaction request
+const overflowRepeats = new Map();   // session|hash -> refusals so far
+function partText(c) {
+  if (typeof c === "string") return c;
+  return Array.isArray(c) ? c.map(p => typeof p?.text === "string" ? p.text : "").join("\n") : "";
+}
+function isCompactionRequest(payload) {
+  if (Array.isArray(payload.tools) && payload.tools.length) return false;
+  return (payload.messages || []).some(m => m?.role === "user" && COMPACTION_MARK.test(partText(m.content)));
+}
+function turnFacts(payload, session) {
+  const msgs = payload.messages || [];
+  const firstUser = msgs.find(m => m?.role === "user");
+  const lastUser = [...msgs].reverse().find(m => m?.role === "user");
+  const fixedChars = JSON.stringify(msgs.filter(m => m?.role === "system" || m === firstUser)).length +
+    JSON.stringify(payload.tools ?? []).length;
+  const compaction = isCompactionRequest(payload);
+  return { session: session || "", compaction, fixedChars,
+    afterCompaction: !compaction && (AFTER_COMPACTION.test(partText(lastUser?.content)) || (session && compactedSessions.has(session))),
+    hash: createHash("sha256").update(JSON.stringify([msgs, payload.tools ?? []])).digest("hex").slice(0, 16) };
+}
+// Break every run of digits or words OpenCode's retry test matches, so a final
+// refusal is never retried for a number in it (24500 contains "500").
+const RETRY_LOOKALIKE = /429|500|502|503|504|524/g;
+function retrySafe(text) {
+  let s = String(text), prev;
+  do { prev = s; s = s.replace(RETRY_LOOKALIKE, m => `${m[0]} ${m.slice(1)}`); } while (s !== prev);
+  return s;
+}
+function finalReply(res, refusal, message, extra = {}) {
+  if (res.headersSent) return res.destroy();
+  res.writeHead(400, { ...jsonHeaders, "cache-control": "no-store", "x-local-route-model": "none", ...extra, "x-router-refusal": refusal });
+  res.end(JSON.stringify({ error: { message: retrySafe(message), type: "invalid_request_error", code: "router_refused_final", param: null } }));
+}
+// Every context refusal goes through here: the compaction shape when a
+// compaction can help, else ONE final named error. Logged either way (emitDecision).
+function refuseOverflow(res, span, { tokens, source, ctx, model, extra = {}, suffix = "" }) {
+  const f = span.turn ?? { fixedChars: 0, hash: "", session: "" };
+  span.outcome = "fit_fail";
+  span.refusedTokens = tokens; span.limit = ctx; span.refusedModel = model;
+  const fixed = span.chars > 0 && tokens > 0 ? Math.ceil(tokens * f.fixedChars / span.chars) : 0;
+  span.fixedTokens = fixed;
+  const key = `${f.session}|${f.hash}`;
+  const seen = (overflowRepeats.get(key) ?? 0) + 1;
+  overflowRepeats.set(key, seen);
+  if (overflowRepeats.size > 512) overflowRepeats.delete(overflowRepeats.keys().next().value);
+  const who = `${model || "the resident model"}`;
+  if (!f.compaction && ctx > 0 && fixed > 0 && fixed + OUTPUT_RESERVE > ctx) {
+    span.refusal = "router:fixed-prompt-exceeds-context";
+    return finalReply(res, "fixed-prompt-exceeds-context", `refused:router:fixed-prompt-exceeds-context:${fixed}/${ctx} ` +
+      `fixed prompt ${fixed} tokens > ctx ${ctx}: the slim prompt is not applied (${who}). Compacting the conversation cannot shrink the system prompt and tools.`, extra);
+  }
+  if (!f.compaction && f.afterCompaction) {
+    span.refusal = "router:overflow-after-compaction";
+    return finalReply(res, "overflow-after-compaction", `refused:router:overflow-after-compaction:${tokens}/${ctx} ` +
+      `the session was just compacted and the next turn is still ${tokens} tokens > ctx ${ctx} of ${who}; compacting again cannot shrink it.`, extra);
+  }
+  if (!f.compaction && seen >= OVERFLOW_REPEAT_LIMIT) {
+    span.refusal = "router:overflow-repeated";
+    return finalReply(res, "overflow-repeated", `refused:router:overflow-repeated:${seen} ` +
+      `the same request was refused ${seen} times for ${tokens} tokens > ctx ${ctx} of ${who}; stopping instead of looping.`, extra);
+  }
+  span.refusal = "router:context-overflow";
+  return overflowReply(res, overflowText(tokens, source, ctx, model) + suffix, extra);
+}
+// 2943-f7su (3): a compaction request over the limit is TRIMMED to fit, never
+// refused while it can be. OpenCode 1.19.6 sends it with no tools and one user
+// message: "Here is the conversation so far:\n\n<conversation>\n" + entries
+// ("[User]: ", "[Assistant]: ", "[Tool result]: " ...) joined by blank lines
+// + "\n</conversation>" + the summary instructions. Kept: every system
+// message, the instructions after </conversation>, the first entries, the last
+// COMPACT_KEEP_TAIL entries and the latest [User] entry. In order: long tool
+// results (oldest first) become head+tail; then the middle entries become one
+// elision line; then long tail entries (never the latest user request) become
+// head+tail. A request in any other shape keeps its system messages, its
+// first and latest user messages and its last messages, and loses the middle.
+const COMPACT_KEEP_TAIL = 6, COMPACT_KEEP_HEAD = 1, CUT_EDGE = 400;
+const ENTRY_SPLIT = /\n\n(?=\[(?:User|Assistant|Tool|System|Synthetic|Shell)[^\]\n]{0,40}\]:)/;
+const headTail = (t, edge = CUT_EDGE) => t.length <= edge * 3 ? t :
+  `${t.slice(0, edge)}\n[router: ${t.length - edge * 2} chars elided to fit the context]\n${t.slice(-edge)}`;
+function trimEntries(entries, over) {
+  const lastUser = entries.map((e, i) => /^\[User\]:/.test(e) ? i : -1).filter(i => i >= 0).pop() ?? -1;
+  const tailFrom = Math.max(COMPACT_KEEP_HEAD, entries.length - COMPACT_KEEP_TAIL);
+  let saved = 0;
+  const cut = i => { const b = entries[i].length; entries[i] = headTail(entries[i]); saved += b - entries[i].length; };
+  for (let i = 0; i < entries.length && saved < over; i++)
+    if (i !== lastUser && i < tailFrom && /^\[(Tool|Shell)/.test(entries[i])) cut(i);
+  if (saved < over) {
+    const mid = [];
+    for (let i = COMPACT_KEEP_HEAD; i < tailFrom; i++) if (i !== lastUser) mid.push(i);
+    let dropped = 0;
+    for (const i of mid) { if (saved >= over) break; saved += entries[i].length; entries[i] = null; dropped++; }
+    if (dropped) {
+      const at = entries.indexOf(null);
+      entries.splice(at, 0, `[router: ${dropped} earlier messages elided to fit the context]`);
+    }
+  }
+  for (let i = 0; i < entries.length && saved < over; i++) if (entries[i] !== null && i !== lastUser && entries[i] !== undefined) cut(i);
+  return { entries: entries.filter(e => e !== null), saved };
+}
+function trimCompaction(payload, budgetChars) {
+  const before = JSON.stringify(payload.messages).length;
+  let over = before - budgetChars;
+  if (over <= 0) return null;
+  const msgs = payload.messages.map(m => ({ ...m }));
+  const idx = msgs.findIndex(m => m?.role === "user" && COMPACTION_MARK.test(partText(m.content)));
+  if (idx >= 0 && typeof msgs[idx].content === "string") {
+    const t = msgs[idx].content, open = t.indexOf("<conversation>\n") + 15, close = t.lastIndexOf("\n</conversation>");
+    if (open > 14 && close > open) {
+      const { entries } = trimEntries(t.slice(open, close).split(ENTRY_SPLIT), over);
+      msgs[idx].content = t.slice(0, open) + entries.join("\n\n") + t.slice(close);
+    }
+  } else {
+    // Message shape: keep system, the first user and the latest user message
+    // and the last COMPACT_KEEP_TAIL messages; long tool outputs become
+    // head+tail, then the middle goes.
+    const last = msgs.map((m, i) => m?.role === "user" ? i : -1).filter(i => i >= 0).pop();
+    const keep = i => msgs[i]?.role === "system" || i === last || i >= msgs.length - COMPACT_KEEP_TAIL;
+    for (let i = 0; i < msgs.length && over > 0; i++) if (!keep(i) && msgs[i].role === "tool" && typeof msgs[i].content === "string") {
+      const b = msgs[i].content.length; msgs[i].content = headTail(msgs[i].content); over -= b - msgs[i].content.length;
+    }
+    let dropped = 0, at = -1;
+    for (let i = 0; i < msgs.length && over > 0; i++) if (!keep(i) && msgs[i]) {
+      if (msgs[i].role === "user" && !msgs.slice(0, i).some(m => m?.role === "user")) continue;
+      over -= JSON.stringify(msgs[i]).length; msgs[i] = null; dropped++; if (at < 0) at = i;
+    }
+    // An assistant tool call without its result (or the reverse) is invalid: a
+    // dropped run never leaves a "tool" message at its edge.
+    for (let i = at; dropped && i >= 0 && i < msgs.length && msgs[i]?.role === "tool" && !keep(i); i++) { over -= JSON.stringify(msgs[i]).length; msgs[i] = null; }
+    if (dropped) msgs[at] = { role: "user", content: `[router: ${dropped} earlier messages elided to fit the context]` };
+  }
+  let out = msgs.filter(Boolean);
+  const calls = new Set(out.flatMap(m => (m.tool_calls || []).map(c => c.id)));
+  out = out.filter(m => m.role !== "tool" || !m.tool_call_id || calls.has(m.tool_call_id));
+  const after = JSON.stringify(out).length;
+  if (after > budgetChars) return null;
+  return { messages: out, before, after };
+}
 async function route(req, res, payload, controller) {
   if (!Array.isArray(payload.messages)) return fail(res, 400, "messages must be an array.");
   const span = newSpan();
   if (onExpertLane()) span.lane = "expert";
+  // 2943-f7su: the session (OpenCode's x-opencode-session-id) and what the turn is.
+  const session = String(req.headers["x-opencode-session-id"] ?? req.headers["x-session-affinity"] ?? "").slice(0, 128);
+  span.turn = turnFacts(payload, session);
+  if (span.turn.compaction) span.agent = "compaction";
+  // A refused turn never reaches sendTurn: its agent kind is set here too.
+  turnShape(payload, span);
+  if (span.turn.compaction && session) {
+    compactedSessions.set(session, Date.now());
+    if (compactedSessions.size > 256) compactedSessions.delete(compactedSessions.keys().next().value);
+  }
   try {
     return await routeTurn(res, payload, controller, span);
   } catch (e) {
@@ -1463,7 +1699,8 @@ async function selectTurn(res, payload, controller, span) {
   const images = hasImages(payload.messages);
   const tools = Array.isArray(payload.tools) && payload.tools.length > 0;
   const text = [...payload.messages].reverse().find(m => m.role === "user");
-  const chars = JSON.stringify(payload.messages).length + JSON.stringify(payload.tools ?? []).length;
+  let chars = JSON.stringify(payload.messages).length + JSON.stringify(payload.tools ?? []).length;
+  span.chars = chars;
   const pinned = PINNED[String(payload.model || "").replace(/^lemonade-router\//, "")] ?? null;
   // 2778-zczq: expert-serve names its rung's model; on the Experts lane a
   // model the host lists is served as named (still behind the residency bound).
@@ -1478,7 +1715,28 @@ async function selectTurn(res, payload, controller, span) {
   if (pinned && models.rerouted?.length && !roleModels(pinned).some(id => models.some(m => m.id === id))) pinnedFor = "CODE";
   span.pinned = pinned !== null;
   span.role = pinned ?? (images ? "VISION" : task === "FAST" ? "FAST" : task === "CODE" ? "CODE" : "THINK");
-  const count = await countTurn(payload, chars, models, controller.signal);
+  let count = await countTurn(payload, chars, models, controller.signal);
+  // 2943-f7su (3): a compaction request past the limit of the model that will
+  // summarise (the widest resident one, else the widest) is trimmed to fit.
+  if (span.turn?.compaction && !named) {
+    const resident = models.filter(m => isResident(lastHealthForLimits, m.id));
+    const lim = Math.max(0, ...(resident.length ? resident : models).map(m => Number(m.context_length) > 0 ? agentLimit(m) : 0));
+    const reserve = knobsFor(span.role).max_tokens ?? OUTPUT_RESERVE;
+    if (lim > 0 && count.tokens + reserve > lim) {
+      const cpt = chars / Math.max(1, count.tokens);
+      const fixed = JSON.stringify(payload.tools ?? []).length;
+      const cut = trimCompaction(payload, Math.floor((lim - reserve) * 0.9 * cpt) - fixed);
+      if (cut) {
+        payload.messages = cut.messages;
+        span.note = "router:compaction-trimmed";
+        span.bytesBefore = cut.before; span.bytesAfter = cut.after;
+        console.error(`Lemonade router: note=router:compaction-trimmed bytes_before=${cut.before} bytes_after=${cut.after} limit=${lim}`);
+        chars = JSON.stringify(payload.messages).length + fixed;
+        span.chars = chars;
+        count = await countTurn(payload, chars, models, controller.signal);
+      }
+    }
+  }
   const countHeaders = { "x-context-count-tokens": String(count.tokens), "x-context-count-source": count.source };
   // 2891-v9mr: the class's output cap, when the role map sets one, is the reserve.
   const knobs = onExpertLane() ? {} : knobsFor(span.role);
@@ -1502,9 +1760,7 @@ async function selectTurn(res, payload, controller, span) {
     // An uncalibrated estimate half again past a known ctx is not uncertain either.
     if ((count.exact && count.tokens >= ctx) || (!count.exact && (count.calibrated || residentCtx) && count.tokens > ctx * 1.15) ||
         (!count.exact && ctx > 0 && count.tokens > ctx * 1.5)) {
-      span.outcome = "fit_fail";
-      return void overflowReply(res, overflowText(count.tokens, count.source, ctx, widest.id),
-        countHeaders);
+      return void refuseOverflow(res, span, { tokens: count.tokens, source: count.source, ctx, model: widest.id, extra: countHeaders });
     }
     // Uncertain: send it to the widest model and let the server judge.
     selected = widest;
@@ -1531,16 +1787,29 @@ async function selectTurn(res, payload, controller, span) {
     const home = order.find(m => fitsTurn(m) && (!images || m.labels.includes("vision"))) ?? order.find(fitsTurn) ?? null;
     span.coldRefused = selected.id;
     if (!home) {
-      span.outcome = "fit_fail";
       span.note = "router:no-resident-fit-compact";
       const big = order[0] ?? null;
-      return void overflowReply(res, overflowText(count.tokens, count.source, Number(big?.context_length) || 0, big?.id ?? "the resident model") +
-        ` (refused:cold-load-would-not-fit: loading ${selected.id} beside the resident large model would not fit the free memory.)`,
-        { ...countHeaders, "x-router-refusal": "cold-load-would-not-fit" });
+      return void refuseOverflow(res, span, { tokens: count.tokens, source: count.source, ctx: Number(big?.context_length) || 0,
+        model: big?.id ?? "the resident model", extra: { ...countHeaders, "x-router-refusal": "cold-load-would-not-fit" },
+        suffix: ` (refused:cold-load-would-not-fit: loading ${selected.id} beside the resident large model would not fit the free memory.)` });
     }
     if (images && !home.labels.includes("vision")) { span.note = "router:vision-unavailable-resident-only"; stripImages = true; }
     else span.note = "router:cold-load-refused-resident-reroute";
     selected = home;
+  }
+  // 2943-f7su (macuahuitl): a turn past the selected model's PER-SEQUENCE
+  // limit (Qwen4: ctx 262144, kv_unified_per_slot 131072) is refused in
+  // OpenCode's overflow shape before it is sent, on any count but a bare
+  // estimate of a model that is not resident, when no other model's sequence
+  // holds it; the pool ctx alone let 133810 through.
+  const seqLim = !named && Number(selected.context_length) > 0 ? agentLimit(selected) : 0;
+  if (seqLim > 0 && seqLim < Number(selected.context_length) && count.tokens > seqLim &&
+      (count.exact || count.calibrated || isResident(lastHealthForLimits, selected.id)) &&
+      // With fit_by_seq off a wider model's sequence may still hold it: then
+      // the legacy send stands (litmus:router-turn-knobs SEQFIT); only a turn
+      // NO model's sequence holds is refused here.
+      !models.some(m => m.id !== selected.id && Number(m.context_length) > 0 && agentLimit(m) >= count.tokens)) {
+    return void refuseOverflow(res, span, { tokens: count.tokens, source: count.source, ctx: seqLim, model: selected.id, extra: countHeaders });
   }
   span.model = selected.id;
   span.modelVersion = modelVersion(selected);
@@ -1581,6 +1850,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
       ? { type: "text", text: "[image omitted: no vision model is resident on this host]" } : p) });
   applyKnobs(body, knobs, span);
   toolEvidence(body.messages, span);
+  turnShape(body, span);
   prefixTrack(body, span);
   let sent;
   const send = () => {
@@ -1641,9 +1911,9 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
       }
     }
     if (over) {
-      span.outcome = "fit_fail";
-      return overflowReply(res, overflowText(over.promptTokens, "counted by the server", over.ctx || Number(selected.context_length) || 0, selected.id),
-        { ...countHeaders, ...metered.headers });
+      return refuseOverflow(res, span, { tokens: over.promptTokens || Number(countHeaders["x-context-count-tokens"]) || 0,
+        source: over.promptTokens ? "counted by the server" : countHeaders["x-context-count-source"],
+        ctx: over.ctx || Number(selected.context_length) || 0, model: selected.id, extra: { ...countHeaders, ...metered.headers } });
     }
     if (!response.ok) {
       // A host-relay refusal (403) or busy answer (503) is a reason the agent can
@@ -1663,6 +1933,8 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     break;
   }
   span.outcome = response.ok ? "ok" : "upstream_err";
+  // 2943-f7su: a served turn ends the "just compacted" window of its session.
+  if (response.ok && span.turn?.session && !span.turn.compaction) compactedSessions.delete(span.turn.session);
   res.writeHead(response.status, {
     "content-type": response.headers.get("content-type") || "application/json",
     "x-local-route-model": selected.id,

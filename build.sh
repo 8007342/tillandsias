@@ -5964,7 +5964,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # the helper directly.
     _step "Checking bench prompt uniqueness (858-ihcb)..."
     if ! _run_lua_decider "scripts/lua/test-bench-prompt-uniqueness.lua" 2>&1; then
-        _error "bench-inference-floor.sh can reach a measured call with a reused prompt — prefill numbers would be cache hits"
+        _error "bench-inference-floor.lua can reach a measured call with a reused prompt — prefill numbers would be cache hits"
         exit 1
     fi
     _info "Bench prompt-uniqueness fixture passed"

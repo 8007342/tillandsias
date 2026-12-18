@@ -355,10 +355,9 @@ impl Arbiter {
             .map(|r| serde_json::json!({ "name": r.name, "kind": "llm", "engine": "ollama", "vram_gb": gb(r.vram_bytes) }))
             .collect();
         // 2568-w65c: Lemonade's residents sit on the same device.
-        let lemonade = lemonade()
-            .health()
-            .as_deref()
-            .and_then(parse_lemonade_health);
+        let health = lemonade().health();
+        let lemonade = health.as_deref().and_then(parse_lemonade_health);
+        let memory = health.as_deref().and_then(relayed_memory);
         holders.extend(lemonade.iter().flatten().map(LemonadeResident::to_json));
         // 2778-zczq: the engines' live residents reconcile the router's book
         // (lanes come from the router's spans; see router_residency).
@@ -383,7 +382,14 @@ impl Arbiter {
             "holders": holders,
             "inference_engine_answered": residents.is_some(),
             "lemonade_answered": lemonade.is_some(),
-            "free_vram_gb": self.meter.free_bytes().map(gb),
+            "free_vram_gb": self
+                .meter
+                .free_bytes()
+                .or_else(|| memory.as_ref().and_then(relayed_free_bytes))
+                .map(gb),
+            // 2918-gnyp: RAM and per-GPU figures the tray measured on the host;
+            // null on a host whose counters are read here.
+            "memory": memory,
             // 2778-zczq: per-lane residents and the router's last refusal.
             "residency": residency,
         })
@@ -490,13 +496,15 @@ pub struct LemonadeResident {
     pub slot_pool: String,
     pub device: String,
     pub busy: bool,
+    /// The context it was loaded with, when Lemonade said (2918-gnyp).
+    pub ctx: Option<u64>,
 }
 
 impl LemonadeResident {
     fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "name": self.name, "kind": "llm", "engine": "lemonade", "type": self.kind,
-            "slot_pool": self.slot_pool, "device": self.device, "busy": self.busy, "vram_gb": null,
+            "slot_pool": self.slot_pool, "device": self.device, "busy": self.busy, "ctx": self.ctx, "vram_gb": null,
         })
     }
 }
@@ -524,10 +532,86 @@ pub fn parse_lemonade_health(body: &str) -> Option<Vec<LemonadeResident>> {
                         || m.get("is_streaming")
                             .and_then(|b| b.as_bool())
                             .unwrap_or(false),
+                    // The relay's projection says ctx_size; lemond nests it.
+                    ctx: m
+                        .get("ctx_size")
+                        .or_else(|| m.pointer("/recipe_options/ctx_size"))
+                        .and_then(|c| c.as_u64()),
                 })
             })
             .collect(),
     )
+}
+
+/// The host's memory as the tray's relay measured it (`tillandsias_memory` in
+/// its `/health`, order 2918-gnyp); None when the body carries none.
+fn relayed_memory(health: &str) -> Option<serde_json::Value> {
+    let v: serde_json::Value = serde_json::from_str(health).ok()?;
+    v.get("tillandsias_memory")
+        .filter(|m| m.is_object())
+        .cloned()
+}
+
+/// The most free memory any GPU in a relayed block has; None when none says.
+fn relayed_free_bytes(memory: &serde_json::Value) -> Option<u64> {
+    memory
+        .get("gpus")?
+        .as_array()?
+        .iter()
+        .filter_map(|g| g.get("free_mib")?.as_u64())
+        .max()
+        .map(|mib| mib * 1024 * 1024)
+}
+
+/// Order 2918-gnyp: a VM guest's way to the HOST's Lemonade. The guest has no
+/// inference container, only the tray's relay, reached through the socket of
+/// any armed forge lane under `root` ([`crate::lemonade_lane::LANE_ROOT`]).
+/// Read-only: the relay refuses `/unload`, so this never asks.
+#[cfg(unix)]
+pub struct RelayLemonade {
+    root: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl RelayLemonade {
+    pub fn at(root: impl Into<std::path::PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    fn ask(sock: &std::path::Path) -> Option<String> {
+        use std::io::{Read, Write};
+        let mut s = std::os::unix::net::UnixStream::connect(sock).ok()?;
+        let wait = Some(Duration::from_secs(3));
+        s.set_read_timeout(wait).ok()?;
+        s.set_write_timeout(wait).ok()?;
+        s.write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .ok()?;
+        let mut raw = Vec::new();
+        s.take(64 * 1024).read_to_end(&mut raw).ok()?;
+        let raw = String::from_utf8(raw).ok()?;
+        let (head, body) = raw.split_once("\r\n\r\n")?;
+        (head.split_whitespace().nth(1) == Some("200")).then(|| body.to_string())
+    }
+}
+
+#[cfg(unix)]
+impl LemonadeEngine for RelayLemonade {
+    fn health(&self) -> Option<String> {
+        std::fs::read_dir(&self.root)
+            .ok()?
+            .flatten()
+            // A socket left by a dead lane refuses at once. One that accepts
+            // and stays silent costs its timeout, so at most two are tried.
+            .map(|lane| lane.path().join("relay.sock"))
+            .filter(|s| s.exists())
+            .take(2)
+            .find_map(|s| Self::ask(&s))
+    }
+    fn unload(&self, model: &str) -> Result<(), String> {
+        Err(format!(
+            "host_only: {model} is on the host's Lemonade; only the tray or the operator unloads it"
+        ))
+    }
 }
 
 /// Production: the inference container's Lemonade, asked from inside it over
@@ -664,7 +748,8 @@ pub fn lemonade() -> Arc<dyn LemonadeEngine> {
         .unwrap_or_else(default_lemonade)
 }
 
-/// `HostLemonade` in host mode (2609-kncz), `ContainerLemonade` otherwise.
+/// `HostLemonade` in host mode (2609-kncz), `RelayLemonade` in a VM guest whose
+/// tray armed the relay (2918-gnyp), `ContainerLemonade` otherwise.
 /// The decision is cached (on 30 s, off 10 s) so gpu.* calls do not each probe.
 #[cfg(not(test))]
 fn default_lemonade() -> Arc<dyn LemonadeEngine> {
@@ -674,6 +759,10 @@ fn default_lemonade() -> Arc<dyn LemonadeEngine> {
         crate::lemonade_host::HostMode::On(_)
     ) {
         return Arc::new(HostLemonade::host_default());
+    }
+    #[cfg(unix)]
+    if crate::lemonade_lane::armed() {
+        return Arc::new(RelayLemonade::at(crate::lemonade_lane::LANE_ROOT));
     }
     Arc::new(ContainerLemonade)
 }
@@ -766,11 +855,8 @@ impl VramMeter for HostVram {
 // VRAM total - used.
 // ---------------------------------------------------------------------------
 
-/// The display reserve on an integrated GPU: the larger of this floor and
-/// [`DISPLAY_RESERVE_PERCENT`] of its carveout + GTT. PROVISIONAL figures
-/// (2568-tj5m question Q2, awaiting the operator's ruling).
-pub const DISPLAY_RESERVE_MIN: u64 = 2 << 30;
-pub const DISPLAY_RESERVE_PERCENT: u64 = 10;
+// One definition, shared with the relay's figure for a Windows host.
+use tillandsias_lemonade_relay::memory::display_reserve_bytes;
 
 /// `MemAvailable` from a /proc/meminfo body, in bytes.
 pub fn mem_available_bytes(meminfo: &str) -> Option<u64> {
@@ -808,7 +894,7 @@ pub fn free_bytes_at(sys: &std::path::Path, mem_available: Option<u64>) -> Optio
             let gtt = read(&dev.join("mem_info_gtt_total")).unwrap_or(0);
             let gtt_free = gtt.saturating_sub(read(&dev.join("mem_info_gtt_used")).unwrap_or(0));
             let gtt_free = mem_available.map_or(gtt_free, |m| gtt_free.min(m));
-            let reserve = DISPLAY_RESERVE_MIN.max((vram + gtt) / 100 * DISPLAY_RESERVE_PERCENT);
+            let reserve = display_reserve_bytes(vram + gtt);
             Some((vram_free + gtt_free).saturating_sub(reserve))
         })
         .max()
@@ -872,7 +958,7 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "gpu.status",
-            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device and busy; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB. residency (2778-zczq) lists the router's resident models per lane (main, experts; an unknown-lane model is listed as main), room_mib, and last_refusal {model, lane, reason: would-evict-main|does-not-fit|not-experts-lane|not-in-plan|engine-refused, why, remedy}: Experts loads never evict the main model.",
+            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device, busy and ctx, the context it was loaded with; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). memory, when not null, is what the host itself measured: ram {total_mib, free_mib} and gpus [{kind, total_mib, used_mib, free_mib}]; kind unified means the GPU shares system RAM, and free_mib is then never more than the free RAM, less display_reserve_mib. A figure that could not be read is null, with a reason: do not treat it as zero. image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB. residency (2778-zczq) lists the router's resident models per lane (main, experts; an unknown-lane model is listed as main), room_mib, and last_refusal {model, lane, reason: would-evict-main|does-not-fit|not-experts-lane|not-in-plan|engine-refused, why, remedy}: Experts loads never evict the main model.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         serde_json::json!({
@@ -890,18 +976,26 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
 /// 2568-ghcn: `gpu.load_advice` for `lane` (the caller's project lane). Reads
 /// Lemonade's residents now (no poll) and asks [`crate::load_admission`].
 pub fn load_advice(lane: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
-    lemonade_decision(lane, args, true).map(|(advice, _, _)| advice.to_json())
+    lemonade_decision(lane, args, true).map(|(advice, ..)| advice.to_json())
 }
 
 /// The admission decision for `args` on `lane`, from Lemonade's residents now.
 /// `record` false is a dry run: the host state is not changed (gpu.forecast).
-/// Also returns the backend Lemonade is using (if any model is loaded) and the
-/// model name.
+/// Also returns the backend Lemonade is using (if any model is loaded), the
+/// model name and the host's free GPU memory when a tray relayed it.
 fn lemonade_decision(
     lane: &str,
     args: &serde_json::Value,
     record: bool,
-) -> Result<(crate::load_admission::Advice, Option<String>, String), String> {
+) -> Result<
+    (
+        crate::load_admission::Advice,
+        Option<String>,
+        String,
+        Option<u64>,
+    ),
+    String,
+> {
     let model = args
         .get("model")
         .and_then(|m| m.as_str())
@@ -949,12 +1043,15 @@ fn lemonade_decision(
         host.clone()
             .advise(lane, model, &pool, max, &slots, Instant::now())
     };
-    Ok((advice, backend, model.to_string()))
+    let free = relayed_memory(&health)
+        .as_ref()
+        .and_then(relayed_free_bytes);
+    Ok((advice, backend, model.to_string(), free))
 }
 
 /// 2568-tyqn: gpu.forecast. A dry run of gpu.load_advice plus the measured table.
 pub fn forecast(lane: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let (advice, backend, model) = lemonade_decision(lane, args, false)?;
+    let (advice, backend, model, relayed_free) = lemonade_decision(lane, args, false)?;
     let ids = crate::forecast::gpu_ids_at(std::path::Path::new("/sys"));
     Ok(crate::forecast::forecast(
         &crate::forecast::table(),
@@ -962,7 +1059,7 @@ pub fn forecast(lane: &str, args: &serde_json::Value) -> Result<serde_json::Valu
             model: &model,
             backend: backend.as_deref(),
             gpu_ids: &ids,
-            free_bytes: arbiter().meter.free_bytes(),
+            free_bytes: arbiter().meter.free_bytes().or(relayed_free),
             advice: &advice,
         },
     ))
@@ -1548,6 +1645,74 @@ mod tests {
                 .starts_with("bad_request:")
         );
         install_lemonade(None);
+    }
+
+    /// 2918-gnyp: in a VM guest gpu.status and gpu.forecast get the host's
+    /// residents and free memory over a forge lane's relay socket. Figures:
+    /// doris, 2026-12-18, Qwen4 on the GPU and a 4B on the NPU.
+    #[cfg(unix)]
+    #[test]
+    fn a_guest_reads_the_hosts_residents_and_free_memory_through_a_lane_socket() {
+        use std::io::{Read, Write};
+        struct Blind;
+        impl VramMeter for Blind {
+            fn free_bytes(&self) -> Option<u64> {
+                None
+            }
+        }
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let root = tempfile::tempdir().unwrap();
+        // A dead lane's leftover socket is passed over.
+        let dead = root.path().join("forge-a");
+        std::fs::create_dir(&dead).unwrap();
+        drop(std::os::unix::net::UnixListener::bind(dead.join("relay.sock")).unwrap());
+        let live = root.path().join("forge-b");
+        std::fs::create_dir(&live).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(live.join("relay.sock")).unwrap();
+        std::thread::spawn(move || {
+            const BODY: &str = r#"{"status":"ok","all_models_loaded":[{"model_name":"Qwen4","type":"llm","device":"gpu","ctx_size":65536},{"model_name":"qwen3-it-4b-FLM","type":"llm","device":"npu"}],"tillandsias_memory":{"ram":{"total_mib":63097,"free_mib":8816},"gpus":[{"kind":"unified","total_mib":48587,"used_mib":28108,"free_mib":8816}]}}"#;
+            for s in listener.incoming() {
+                let Ok(mut s) = s else { continue };
+                let _ = s.read(&mut [0u8; 1024]);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{BODY}",
+                    BODY.len()
+                );
+            }
+        });
+        let ollama = StubOllama::start("qwen2.5:14b", GIB);
+        let blind = || Arbiter {
+            llm: Arc::new(HttpOllama(ollama.addr.clone())),
+            meter: Arc::new(Blind),
+            policy: Policy::Evict,
+            settle: Duration::from_secs(1),
+        };
+        let unanswered = blind().status();
+        assert!(unanswered["memory"].is_null(), "{unanswered}");
+        assert!(unanswered["free_vram_gb"].is_null(), "{unanswered}");
+
+        install_lemonade(Some(Arc::new(RelayLemonade::at(root.path()))));
+        install_arbiter(Some(blind()));
+        let s = arbiter().status();
+        assert_eq!(s["lemonade_answered"], true, "{s}");
+        assert_eq!(s["holders"][1]["ctx"], 65_536, "{s}");
+        assert_eq!(s["holders"][2]["device"], "npu", "{s}");
+        assert!(s["holders"][2]["ctx"].is_null(), "{s}");
+        assert_eq!(s["memory"]["gpus"][0]["free_mib"], 8_816);
+        assert_eq!(s["memory"]["gpus"][0]["kind"], "unified");
+        assert!(s["free_vram_gb"].as_f64().is_some_and(|g| g < 9.5), "{s}");
+        // 1024 tokens, at a pessimistic three bytes a token.
+        assert!(s.to_string().len() <= 3072, "{} bytes", s.to_string().len());
+        let (.., free) =
+            lemonade_decision("relay-t", &serde_json::json!({"model": "Qwen4"}), false).unwrap();
+        assert_eq!(free, Some(8_816 * 1024 * 1024));
+        let refused = arbiter().unload_model_as("Qwen4", Caller::Host);
+        install_arbiter(None);
+        install_lemonade(None);
+        assert!(refused.unwrap_err().contains("host_only"));
     }
 
     /// 2609-kncz: a fake host lemond on a temp port, bound and reached by the
