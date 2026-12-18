@@ -970,17 +970,14 @@ async function coldLoadRefused(model, h, catalog, signal) {
   return !(Number(room) > 0 && size * 1024 * 1.1 <= room);
 }
 // 2935-w5e4 (b): after an evict-all, a wrong-ctx reload or a large model the
-// profile does not preload, re-apply the profile's residency on lemond: unload
-// the stray large model, then /load each missing or wrong-ctx preload model
-// (the embedder included) at its role-map ctx. Its llamacpp_args are the options
-// images/inference/lemonade-lane.sh saved per model (/models/<id>/options), so
-// a plain /load carries them; a profile llamacpp_args entry is sent as well.
-// Direct lemond only (inference:13305 in the enclave): the host relay denies
-// /load, and the host's role preload owns residency there. At most once per
-// OPENCODE_ROUTER_REAPPLY_GAP_MS.
+// profile does not preload, the residency has DRIFTED from the role map. The
+// forge never loads or unloads (FORGE-ROUTER-8, 2799-px3k: the host owns load
+// and pull; litmus:local-experts-lemonade-backend arm 18), so the router only
+// DETECTS it: router.decision note router:profile-drift, and the cold-load
+// guard keeps every turn on what is resident meanwhile. The re-apply itself
+// (/load of the preload list and embedder at the role-map ctx) belongs to the
+// host side, beside the lane's preload (images/inference/lemonade-lane.sh).
 const seenResident = new Set();
-let lastReapplyAt = -Infinity;
-const canReapply = () => process.env.TILLANDSIAS_LEMONADE_TRANSPORT !== "relay" && (PROFILE.preload || []).length > 0;
 function profileCtx(id) {
   const own = seqShape(id).ctx;
   if (own) return own;
@@ -998,30 +995,17 @@ function driftOf(h, catalog) {
     const want = profileCtx(id);
     return l && l.ctx > 0 && want > 0 && l.ctx !== want;
   });
-  if (!missing.length && !wrongCtx.length && !(stray.length && preload.some(id => isLarge(catalog.find(m => m.id === id) ?? { id })))) return null;
+  if (!missing.length && !wrongCtx.length && !stray.length) return null;
   return { stray, missing, wrongCtx };
 }
-async function reapplyIfDrifted(h, catalog, signal, span, force = false) {
-  if (!canReapply()) return false;
-  if (!force && Date.now() - lastReapplyAt < Number(process.env.OPENCODE_ROUTER_REAPPLY_GAP_MS || 30000)) return false;
+// Notes drift on the span; returns false: the forge fixes nothing itself.
+async function reapplyIfDrifted(h, catalog, signal, span) {
   const d = driftOf(h, catalog);
-  if (!d) return false;
-  lastReapplyAt = Date.now();
-  const post = (path, body, ms) => fetch(`${upstream}${path}`, { method: "POST", headers: jsonHeaders, body: JSON.stringify(body),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(ms)]) }).then(r => r.ok, e => { if (signal.aborted) throw e; return false; });
-  for (const id of [...d.stray, ...d.wrongCtx]) await post("/unload", { model_name: id }, 60000);
-  let n = 0;
-  for (const id of PROFILE.preload) {
-    if (!d.missing.includes(id) && !d.wrongCtx.includes(id)) continue;
-    const body = { model_name: id };
-    const ctx = profileCtx(id);
-    if (ctx) body.ctx_size = ctx;
-    if (PROFILE.llamacpp_args?.[id]) body.llamacpp_args = PROFILE.llamacpp_args[id];
-    if (await post("/load", body, 600000)) n++;
+  if (d && span) {
+    span.note = span.note ?? "router:profile-drift";
+    span.reapplied = 0;
   }
-  if (span) span.reapplied = (span.reapplied ?? 0) + n;
-  console.error(`Lemonade router: re-applied the ${PROFILE.name} profile residency (unloaded ${d.stray.concat(d.wrongCtx).join(",") || "none"}; loaded ${n})`);
-  return true;
+  return false;
 }
 let lastHealthForLimits = null;
 async function inventory(signal) {
@@ -1334,11 +1318,15 @@ function overflowOf(status, text) {
   const e = b?.error ?? {};
   return { promptTokens: Number(e.n_prompt_tokens) || 0, ctx: Number(e.n_ctx) || 0 };
 }
+// Lemonade's default llama.cpp ctx_size for a model loaded without options
+// (the 2026-12-17 incident: Qwen3.6 came up at 32768).
+const LEMONADE_DEFAULT_CTX = Number(process.env.OPENCODE_ROUTER_DEFAULT_CTX || 32768);
 function fitsFor(tools, need) {
   return m => (!tools || m.labels.includes("tool-calling")) &&
-    // 2935-w5e4: an UNKNOWN context does not fit (fail closed): a model with no
-    // context_length was picked for an 80k turn, cold-loaded and OOMed.
-    Number(m.context_length) > 0 && (FIT_BY_SEQ ? agentLimit(m) : Number(m.context_length)) >= need;
+    // 2935-w5e4: an UNKNOWN context is Lemonade's default load ctx, never
+    // "fits anything" (fail closed): a model with no context_length was picked
+    // for an 80k turn, cold-loaded at 32768 and refused it.
+    (Number(m.context_length) > 0 ? (FIT_BY_SEQ ? agentLimit(m) : Number(m.context_length)) : LEMONADE_DEFAULT_CTX) >= need;
 }
 function pick(models, task, images, tools, need, pinnedRole = null) {
   const fits = fitsFor(tools, need);

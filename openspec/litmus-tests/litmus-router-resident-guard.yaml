@@ -10,7 +10,7 @@
 name: litmus:router-resident-guard
 spec: inference-policy-router
 phase: pre-build
-description: The forge router never sends a turn to a model that cannot hold it, never cold-loads a model that does not fit the free memory beside a resident large model (a busy model is waited for, never replaced), re-applies the profile's ctx and the embedder after an evict-all or a wrong-ctx reload, and retries 5xx/reset with jittered exponential back-off only before any byte reaches the client.
+description: The forge router never sends a turn to a model that cannot hold it, never cold-loads a model that does not fit the free memory beside a resident large model (a busy model is waited for, never replaced), detects and logs residency drift after an evict-all or a wrong-ctx reload without loading anything itself (the host owns load), and retries 5xx/reset with jittered exponential back-off only before any byte reaches the client.
 severity: high
 size: instant
 
@@ -32,5 +32,5 @@ observability:
     test: "router-resident-guard"
 
 rollback:
-  on_failure: "read the FAIL lines; the code is coldLoadRefused, resourcesNow, reapplyIfDrifted and the sendTurn retry loop in images/default/opencode-router.mjs"
+  on_failure: "read the FAIL lines; the code is coldLoadRefused, resourcesNow, driftOf/reapplyIfDrifted and the sendTurn retry loop in images/default/opencode-router.mjs"
   command: "grep -nE 'function coldLoadRefused|function resourcesNow|function reapplyIfDrifted|RETRY_ATTEMPTS' images/default/opencode-router.mjs"

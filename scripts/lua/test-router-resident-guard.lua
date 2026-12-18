@@ -20,10 +20,10 @@
 --                 non-resident large fallback is never asked
 --   4 SMALL-NOFIT a small non-resident FAST model bigger than the free VRAM is
 --                 never loaded; the resident model serves
---   5 EVICT-ALL   only the stray large model is resident: it is unloaded and
---                 the profile's preload (embedder included) is /loaded at ctx
---   6 WRONG-CTX   the main model resident at the wrong ctx is reloaded at the
---                 profile's ctx
+--   5 EVICT-ALL   only the stray large model is resident: drift is logged
+--                 (reapplied 0), nothing is loaded or unloaded by the forge
+--                 (FORGE-ROUTER-8: the host owns load), no cold load of Big-A
+--   6 WRONG-CTX   the main model at the wrong ctx: drift logged, no forge load
 --   7 RETRY-OK    a 500 then a 200 is served after a back-off; router.decision
 --                 logs attempt, backoff_ms and retry_reason
 --   8 EXHAUSTED   a persistent 500 ends in a named 503 refusal
@@ -37,7 +37,7 @@
 --                 resident primary, router.decision classifier_absent: true
 --  12 KVU-SEQ     with fit_by_seq, an ~80k turn fits a resident kv-unified
 --                 131072 model by its whole pool (the old share said 58982)
--- Arms 1, 2, 4, 5, 6, 7, 8, 11, 12 and 13 are red on linux-next before 2935-w5e4.
+-- Arms 1, 2, 4, 5, 6, 7, 8, 11, 12 and 13 are red (5 and 6: no drift is logged) on linux-next before 2935-w5e4.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-resident-guard.lua
 -- Verdict: ok:router-resident-guard:<n> arms | violation:router-resident-guard:<n>-failed
@@ -199,14 +199,12 @@ local s = r.small
 arm("4 SMALL-NOFIT a small model bigger than the free VRAM is never loaded; the resident model serves",
     s.status == 200 and ops(s, "chat", "Mid-6B") == 0 and ops(s, "load") == 0 and ops(s, "chat") == 1, show(s))
 local e = r.evict
-local el, ee = loadOf(e, "Big-A"), loadOf(e, "Emb")
-arm("5 EVICT-ALL the stray large model is unloaded; the profile's models and the embedder are re-loaded at ctx",
-    ops(e, "unload", "Big-B") == 1 and el ~= nil and el.ctx == 131072 and ee ~= nil and ee.ctx == 8192
-        and ops(e, "chat", "Big-B") == 0 and e.status == 200, show(e))
+arm("5 EVICT-ALL drift (only a stray large model resident) is detected and logged; the forge loads and unloads nothing (FORGE-ROUTER-8) and the turn stays on what is resident",
+    e.status == 200 and ops(e, "load") == 0 and ops(e, "unload") == 0 and ops(e, "chat", "Big-A") == 0
+        and lastDecision(e).reapplied == 0, show(e))
 local w = r.wrongctx
-local wl = loadOf(w, "Big-A")
-arm("6 WRONG-CTX the main model at the wrong ctx is re-loaded at the profile's ctx",
-    ops(w, "unload", "Big-A") == 1 and wl ~= nil and wl.ctx == 131072 and w.status == 200, show(w))
+arm("6 WRONG-CTX the main model at the wrong ctx is detected as drift; no forge load, the turn is served by the resident model",
+    w.status == 200 and ops(w, "load") == 0 and ops(w, "unload") == 0 and lastDecision(w).reapplied == 0, show(w))
 local t = r.retry
 local td = lastDecision(t)
 arm("7 RETRY-OK a 500 then a 200 is served; router.decision logs attempt, backoff_ms and retry_reason",
