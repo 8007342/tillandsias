@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: resources-now-mcp-tool
+    event:
+      type: progress
+      ts: "2026-12-18T20:31:01Z"
+      agent_id: windows-doris-claude-20261218t203101z
+      host: doris
+      summary: |-
+        Windows slice on work/2918-gnyp by doris (not set in_progress: doris is not in fleet_hosts). Decision: extend gpu.status, no second tool. Probe 2026-12-18: on unified memory the GPU counter implied 20 GB free while Windows had 8.6 GB of RAM free, because it does not see an NPU model; free is the smaller of the two. Remaining: the Linux memory block (needs a recorded nvidia-smi line from macuahuitl), router queue depth, pending GPU jobs.
