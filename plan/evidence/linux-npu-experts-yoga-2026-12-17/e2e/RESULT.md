@@ -35,8 +35,12 @@ the file the answer came from."`
 
 ## Found on the way
 
-- `./build.sh --release --install` exited 0 and printed "Portable headless
-  launcher not found" (the musl target). The same cargo command run directly
-  built it. The install had silently kept the old binary (v56.12.5.1).
+- `./build.sh --release --install` refused with "Portable headless launcher not
+  found" (the musl target) and exited 1. An earlier draft of this file said it
+  exited 0; that was my compound command's status, which was the last
+  element's. Cause: the launcher was built in the shared CARGO_TARGET_DIR
+  (1807-shtg), and build.sh looked in the worktree's own target/. Fixed in
+  2948-nars (#2550). The old binary (v56.12.5.1) stayed installed until the
+  musl launcher was installed by hand.
 
 Limits: one question, one run per lane.
