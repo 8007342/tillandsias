@@ -719,6 +719,8 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
+        // Removed at process exit (2408-rkvd: no /tmp leftovers).
+        crate::test_scratch::remember(&d);
         d
     }
 
