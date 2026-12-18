@@ -1019,6 +1019,28 @@ daily_auto_cut() {
     daily_full_run
 }
 
+still_landable() { # <num> -> rc 1 printing hold|draft|unreadable when it must not push now; else rc 0
+    # ORDER 2951-ywu5: read_queue reads land:hold and drafts ONCE, at batch
+    # start, and a gate takes many minutes. #2548 landed at 22:08Z with a hold
+    # set at 21:57Z (2026-12-18). So the push re-asks, with the same gh list the
+    # batch read uses. An unreadable answer does not push: the next run retries.
+    # Only a hold or a draft stops the push. A PR missing from the open list
+    # (closed, retargeted, or a fixture's partial list) keeps the behaviour it
+    # had before this check: the push's own remote answer judges it.
+    local _sj
+    _sj="$("$GH" pr list --base "$TRUNK" --state open --limit "$GH_LIST_LIMIT" \
+            --json number,headRefName,isDraft,labels,title 2>/dev/null)" \
+        && "$PLAN" json get -e 'type == "array"' <<<"$_sj" >/dev/null 2>&1 \
+        || { echo unreadable; return 1; }
+    if [ -n "$("$PLAN" json get -r ".[] | select(.number == $1) | select(.labels[]?.name == \"land:hold\") | .number" <<<"$_sj" 2>/dev/null)" ]; then
+        echo hold; return 1
+    fi
+    if [ -n "$("$PLAN" json get -r ".[] | select(.number == $1) | select(.isDraft) | .number" <<<"$_sj" 2>/dev/null)" ]; then
+        echo draft; return 1
+    fi
+    return 0
+}
+
 read_queue() { # <first>
     local _qjson _qrc _qlen _all _prio _hold _drafts n h
     _qjson="$(mktemp)"
@@ -1728,7 +1750,17 @@ try_batch() {
     # race both read train:push-did-not-land, and a refusal that named the file
     # one member deletes (blocked:stale-base-revert, run294: #1175 sank two
     # green 4-PR trains) split every member instead of the one that caused it.
-    local _tout _trc _tref _tfiles _tcul="" _tcf="" i f
+    local _tout _trc _tref _tfiles _tcul="" _tcf="" i f _hn
+    # 2951-ywu5: a member held or drafted while the train gated sinks the
+    # train's push; its members go on one at a time, where each is re-asked.
+    for i in "${nums[@]}"; do
+        if ! _hn="$(still_landable "$i")"; then
+            say "train:skipped:$_hn-set-mid-run:#$i — member #$i is $_hn now; nothing pushed, members go one at a time"
+            train_log "$ids" "$base" "$union" "green:member-$_hn-mid-run" "$gs"
+            git checkout -q --detach "$base" 2>/dev/null
+            return 0
+        fi
+    done
     _tout="$(git push "$REMOTE" "$c:refs/heads/$TRUNK" 2>&1)"; _trc=$?
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null
     # A remote hook's lines arrive as "remote: <text>" padded with spaces; strip both.
@@ -2485,6 +2517,14 @@ Full gate log kept on the landing host at \`$_glog\`.$(evict_marker "$num" "$hea
             requeued=$((requeued + 1))
             continue
         fi
+    fi
+
+    # ── A HOLD OR DRAFT SET WHILE THIS GATED IS NOT PUSHED (2951-ywu5) ──────
+    # Skipped, not evicted: the gate was green and nobody failed. No comment.
+    if ! _hn="$(still_landable "$num")"; then
+        say "skipped:$_hn-set-mid-run:#$num — the batch read found it landable; re-read before the push, it is $_hn now, so nothing was pushed"
+        skipped=$((skipped + 1))
+        continue
     fi
 
     # ── PUSH, AND PROVE IT LANDED BY ASKING THE REMOTE ───────────────────────

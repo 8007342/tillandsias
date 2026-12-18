@@ -240,6 +240,7 @@ specs:
   - litmus:installer-reprovisions-on-install
   - litmus:installer-swap-atomicity
   - litmus:land-queue-attest-fetch
+  - litmus:land-queue-hold-set-mid-run
   - litmus:land-queue-host-door-names-its-cause
   - litmus:land-queue-removes-candidate-strays
   - litmus:land-refusals-carry-affordance
