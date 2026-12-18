@@ -76,7 +76,7 @@ local function read_outside(p) return sh_out({ "cat", p }, 60000) or "" end
 -- Ask the producer where it publishes (801-a2by), else the legacy tmpfs path,
 -- so a host with a warm legacy index still benchmarks.
 if not o.chunks then
-    local where = sh_out({ "bash", ROOT .. "/scripts/spec-index-ensure.sh", "--where" }, 60000) or ""
+    local where = sh_out({ require("common.shell").posix_shell(), ROOT .. "/scripts/spec-index-ensure.sh", "--where" }, 60000) or ""
     local dir = where:match("spec%-index:serving=([^\n]+)")
     if dir and read_outside(dir .. "/chunks.jsonl") ~= "" then
         o.chunks = dir .. "/chunks.jsonl"
