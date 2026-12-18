@@ -1014,6 +1014,12 @@ function residentLarge(h, catalog) {
 // in: { devices: [{ device: "gpu"|"cpu", free_mib, free_reason }] }. Until it
 // lands it reads Lemonade's GET /system-info for a free-VRAM / free-RAM figure,
 // cached a few seconds; nothing found is null with a reason, never a guess.
+// On Windows the relay refuses /system-info, so the answer there is null and
+// coldLoadRefused keeps turns on the resident model. The relay's /health does
+// carry tillandsias_memory; do not read it here until coldLoadRefused counts the
+// context cache and treats unified GPU memory and RAM as one pool. It compares
+// the file size only: wired up on doris (2026-12-18), it passed the GPU 4B,
+// which took 12.5 GB at ctx 65536 beside Qwen4 and left 14 MiB of RAM (2918-hy7e).
 let resourcesCache = { at: 0, v: null };
 const FREE_KEYS = { gpu: /^(free_vram|vram_free|available_vram)(_gb|_mb|_mib|_bytes)?$/i, cpu: /^(free_ram|ram_free|available_ram|free_memory|available_memory)(_gb|_mb|_mib|_bytes)?$/i };
 function findFreeMib(o, re, depth = 0) {
