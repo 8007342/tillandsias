@@ -1,0 +1,36 @@
+# @trace spec:inference-policy-router
+# @trace order:2935-w5e4
+#
+# Operator incident 2026-12-17 21:38 macuahuitl (linux-cuda, A5000 24.5 GB):
+# the router cold-loaded Qwen3.6-35B-A3B-MTP beside a resident Qwen4-35B-A3B;
+# its mmproj OOMed the GPU, lemond evicted every model and reloaded Qwen3.6 at
+# its default ctx 32768, the next turn got 400 exceed_context and OpenCode
+# hard-stopped; the embedder was gone. Red on linux-next before 2935-w5e4
+# (arms 1, 2, 4, 5, 6, 7, 8, 11, 12 and 13 failed).
+name: litmus:router-resident-guard
+spec: inference-policy-router
+phase: pre-build
+description: The forge router never sends a turn to a model that cannot hold it, never cold-loads a model that does not fit the free memory beside a resident large model (a busy model is waited for, never replaced), detects and logs residency drift after an evict-all or a wrong-ctx reload without loading anything itself (the host owns load), and retries 5xx/reset with jittered exponential back-off only before any byte reaches the client.
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH and the plan binary (resolve_plan_binary); a stub Lemonade on an OS-assigned localhost port, no network
+
+critical_path:
+  - step: "resident-only large routing, re-apply after drift, bounded retries before streaming"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-resident-guard.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:router-resident-guard:13 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "thirteen arms: OVERFLOW, NO-SECOND, BUSY, SMALL-NOFIT, EVICT-ALL, WRONG-CTX, RETRY-OK, EXHAUSTED, STREAM, IDENTICAL, UNKNOWN-CTX, KVU-SEQ, NO-CLASSIFIER"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-resident-guard"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is coldLoadRefused, resourcesNow, driftOf/reapplyIfDrifted and the sendTurn retry loop in images/default/opencode-router.mjs"
+  command: "grep -nE 'function coldLoadRefused|function resourcesNow|function reapplyIfDrifted|RETRY_ATTEMPTS' images/default/opencode-router.mjs"
