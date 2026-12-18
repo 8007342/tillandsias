@@ -178,9 +178,15 @@ elseif mode == "opencode" then
     if not rok or not craw then die(2, "refused:local-models:opencode-config-unreadable:" .. cpath) end
     local jok, cfg = pcall(json.parse, craw)
     if not jok or type(cfg) ~= "table" then die(2, "refused:local-models:opencode-config-not-json") end
+    -- 2938-qxq6: OpenCode 1.19.6 sends a prior assistant turn's reasoning back
+    -- (as reasoning_content) only when the model declares interleaved.field
+    -- (provider/transform.ts). Without it the next turn re-renders that turn
+    -- WITHOUT the reasoning the slot's KV cache holds, and llama-server
+    -- re-prefills from there on every turn.
+    local REASONING = { field = "reasoning_content" }
     local mlist = {}
-    for _, m in ipairs(models) do mlist[m.id] = { name = m.id .. " (Lemonade, local)" } end
-    mlist["local-router"] = { id = best.id, name = "local-router → " .. best.id .. " (Lemonade, local)" }
+    for _, m in ipairs(models) do mlist[m.id] = { name = m.id .. " (Lemonade, local)", interleaved = REASONING } end
+    mlist["local-router"] = { id = best.id, name = "local-router → " .. best.id .. " (Lemonade, local)", interleaved = REASONING }
     cfg.provider = cfg.provider or {}
     cfg.provider.lemonade = {
         npm = "@ai-sdk/openai-compatible",

@@ -181,7 +181,9 @@ for _, k in ipairs({ "v", "kind", "session", "trace", "span", "parent", "harness
     "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome",
     -- 2891-v9mr: the per-turn decision fields (test-router-turn-knobs.lua holds their values)
     "ts_ms", "provider", "model_version", "class", "thinking", "reasoning_budget", "max_tokens", "est_ctx", "seq_limit",
-    "tokens_in", "tokens_out", "latency_ms" }) do ALLOW[k] = true end
+    "tokens_in", "tokens_out", "latency_ms",
+    -- 2938-qxq6: prompt-prefix stability (test-router-prefix-stable.lua holds their values)
+    "prefix_stable", "prefix_common_bytes" }) do ALLOW[k] = true end
 local REQUIRED = { "v", "kind", "session", "trace", "harness", "profile", "lane", "role", "model", "candidates",
     "param_set", "params_source", "total", "outcome" }
 local stray = {}

@@ -764,6 +764,7 @@ specs:
   - litmus:inference-firstrun-default-models-shape
   - litmus:inference-gpu-device-args
   - litmus:inference-lemonade-backend-switch
+  - litmus:inference-lemonade-flm-pinned
   - litmus:inference-lemonade-web-app-provisioned
   - litmus:inference-model-preload-policy
   - litmus:inference-model-warm-timing
@@ -821,6 +822,8 @@ specs:
   - litmus:router-experts-passthrough
   - litmus:router-first-turn-guard
   - litmus:router-meter-dump
+  - litmus:router-prefix-stable
+  - litmus:router-resident-guard
   - litmus:router-runtime-hints
   - litmus:router-seq-limit
   - litmus:router-tokenize-relay

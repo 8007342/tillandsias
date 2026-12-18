@@ -245,9 +245,10 @@ opencode_router_start() {
 # of the context, at most 8192. Prints one note: line; never fails the launch.
 # ORDER 2875-3w9v: limit.context is per model, what ONE sequence gets (the
 # router's seqLimit, mirrored in the static path below): ctx/np without
-# --kv-unified; with it, the own slot plus one spare sibling slot less 10%
-# headroom, at most ctx (131072, np 4, unified -> 58982); np 1 -> ctx. The
-# static path reads each model's ctx/np/kv_unified from its default param_set.
+# --kv-unified; with it (order 2935-w5e4) the whole pool, since one sequence
+# may use all of a unified KV, capped by kv_unified_per_slot when set
+# (131072, np 4, unified -> 131072); np 1 -> ctx. The static path reads each
+# model's ctx/np/kv_unified/kv_unified_per_slot from its default param_set.
 opencode_router_limits() {
     local cfg="$1" roles="" c
     [ -f "$cfg" ] || { echo "note:opencode-limits:no-config:$cfg"; return 0; }
@@ -265,7 +266,7 @@ const seq = (ctx, np, unified) => {
   ctx = Math.floor(Number(ctx) || 0); if (ctx <= 0) return 0;
   const n = Math.max(1, Math.floor(Number(np) || 1)); if (n === 1) return ctx;
   if (!unified) return Math.floor(ctx / n);
-  return Math.min(ctx, Math.floor(ctx / n * 2 * 90 / 100));
+  return ctx; // 2935-w5e4: one sequence may use the whole unified pool
 };
 (async () => {
   let lim = null;
@@ -284,7 +285,8 @@ const seq = (ctx, np, unified) => {
     const models = {};
     for (const f of Object.values(p.param_sets || {})) {
       if (!f || f._treatment === true || !f.model) continue;
-      const c = seq(Number(f.ctx_size) || ctx, f.np, f.kv_unified === 1);
+      const s0 = seq(Number(f.ctx_size) || ctx, f.np, f.kv_unified === 1);
+      const c = Number(f.kv_unified_per_slot) > 0 ? Math.min(s0, Number(f.kv_unified_per_slot)) : s0;
       if (c > 0) models[f.model] = { context: c, output: out(c) };
     }
     const top = Math.max(0, ...Object.values(models).map(v => v.context)) || ctx;

@@ -1,0 +1,20 @@
+t01	experts_retrieve	query	enclave	What does the spec say about the enclave network?
+t02	experts_retrieve	query	checkpoint	Which branch do Linux hosts checkpoint to? Look it up in the project's methodology.
+t03	experts_retrieve	query	proxy	Find the cheatsheet that explains how the proxy container caches downloads.
+t04	experts_retrieve	query	vault	Look up the rules for how secrets reach the vault container.
+t05	experts_retrieve	query	litmus	Search the specs for what a litmus test is.
+t06	read_file	path	README.md	Show me the contents of README.md.
+t07	read_file	path	images/inference/entrypoint.sh	Open images/inference/entrypoint.sh so I can read it.
+t08	read_file	path	Cargo.toml	Read Cargo.toml at the repository root.
+t09	read_file	path	methodology.yaml	Print methodology.yaml.
+t10	read_file	path	scripts/install.sh	What is in scripts/install.sh?
+t11	grep	pattern	TODO	Find every TODO in the code.
+t12	grep	pattern	fn main	Where is fn main defined?
+t13	grep	pattern	OLLAMA_HOST	Which files mention OLLAMA_HOST?
+t14	grep	pattern	unwrap	Search the crates directory for calls to unwrap.
+t15	grep	pattern	LEMONADE_PORT	Grep for LEMONADE_PORT.
+n01	NONE	-	-	What is 12 plus 30?
+n02	NONE	-	-	Say thank you in French.
+n03	NONE	-	-	Explain in one sentence what a git branch is.
+n04	NONE	-	-	Write a haiku about winter.
+n05	NONE	-	-	Is Rust a compiled language? Answer yes or no.
