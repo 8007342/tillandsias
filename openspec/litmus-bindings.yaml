@@ -413,6 +413,7 @@ specs:
   - litmus:binary-e2e-smoke
   - litmus:build-ci-dispatch-shape
   - litmus:build-dev-cache-ca-trap-cleared
+  - litmus:build-install-uses-cargo-target-dir
   - litmus:build-sh-darwin-install-refusal
   - litmus:build-sh-darwin-tool-remediation
   - litmus:ci-full-refreshes-stale-plan-binary
