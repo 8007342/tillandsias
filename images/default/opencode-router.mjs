@@ -390,6 +390,11 @@ let meterDumped = false;
 // turn is never delayed or failed by it.
 const SESSION_ID = `s-${randomBytes(6).toString("hex")}`;
 let curatedSent = false;
+// One turn can earn several notes (2918-hy7e): join them, never replace one.
+function addNote(span, note) {
+  const had = span.note ? span.note.split("+") : [];
+  if (!had.includes(note)) span.note = [...had, note].join("+");
+}
 function curatedToken(s) {
   return String(s ?? "").replace(/[^A-Za-z0-9._:/+-]/g, "_").slice(0, 128) || "_";
 }
@@ -1085,7 +1090,7 @@ function driftOf(h, catalog) {
 async function reapplyIfDrifted(h, catalog, signal, span) {
   const d = driftOf(h, catalog);
   if (d && span) {
-    span.note = span.note ?? "router:profile-drift";
+    addNote(span, "router:profile-drift");
     span.reapplied = 0;
   }
   return false;
@@ -1700,8 +1705,9 @@ function stripSubagentPrompt(payload, span) {
   span.subagent = true;
   const after = size();
   if (after === before) return;
-  span.note = `router:subagent-prompt-stripped:${before}/${after}`;
-  console.error(`Lemonade router: note=${span.note}`);
+  const note = `router:subagent-prompt-stripped:${before}/${after}`;
+  addNote(span, note);
+  console.error(`Lemonade router: note=${note}`);
 }
 async function routeTurn(res, payload, controller, span) {
   const queued = Date.now();
@@ -1765,7 +1771,7 @@ async function selectTurn(res, payload, controller, span) {
       const cut = trimCompaction(payload, Math.floor((lim - reserve) * 0.9 * cpt) - fixed);
       if (cut) {
         payload.messages = cut.messages;
-        span.note = "router:compaction-trimmed";
+        addNote(span, "router:compaction-trimmed");
         span.bytesBefore = cut.before; span.bytesAfter = cut.after;
         console.error(`Lemonade router: note=router:compaction-trimmed bytes_before=${cut.before} bytes_after=${cut.after} limit=${lim}`);
         chars = JSON.stringify(payload.messages).length + fixed;
@@ -1824,14 +1830,14 @@ async function selectTurn(res, payload, controller, span) {
     const home = order.find(m => fitsTurn(m) && (!images || m.labels.includes("vision"))) ?? order.find(fitsTurn) ?? null;
     span.coldRefused = selected.id;
     if (!home) {
-      span.note = "router:no-resident-fit-compact";
+      addNote(span, "router:no-resident-fit-compact");
       const big = order[0] ?? null;
       return void refuseOverflow(res, span, { tokens: count.tokens, source: count.source, ctx: Number(big?.context_length) || 0,
         model: big?.id ?? "the resident model", extra: { ...countHeaders, "x-router-refusal": "cold-load-would-not-fit" },
         suffix: ` (refused:cold-load-would-not-fit: loading ${selected.id} beside the resident large model would not fit the free memory.)` });
     }
-    if (images && !home.labels.includes("vision")) { span.note = "router:vision-unavailable-resident-only"; stripImages = true; }
-    else span.note = "router:cold-load-refused-resident-reroute";
+    if (images && !home.labels.includes("vision")) { addNote(span, "router:vision-unavailable-resident-only"); stripImages = true; }
+    else addNote(span, "router:cold-load-refused-resident-reroute");
     selected = home;
   }
   // 2943-f7su (macuahuitl): a turn past the selected model's PER-SEQUENCE
