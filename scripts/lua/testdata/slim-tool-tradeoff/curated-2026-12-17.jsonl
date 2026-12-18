@@ -1,0 +1,1 @@
+{"v": 1, "kind": "router.decision", "session": "s-fx", "trace": "t-fx", "harness": "opencode", "profile": "windows-small", "lane": "chat", "role": "FAST", "model": "qwen3-it-4b-FLM", "candidates": 1, "param_set": "-", "params_source": "unknown", "total": 900, "outcome": "ok"}

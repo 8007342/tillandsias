@@ -217,6 +217,19 @@ const ROUTER_DECISION: &[Field] = &[
     opt("cache_n", Ty::Count),
     opt("prompt_n", Ty::Count),
     opt("cache_ratio_x100", Ty::Count),
+    // 2930-frvk: who took the turn and what it called, read off the request
+    // (never changing it): the agent's kind from the tools it is offered, a
+    // digest of that tool set, a per-task id (digest of the first user
+    // message), and the previous assistant message's calls: how many, how many
+    // were task (delegations) and experts_retrieve, and their names.
+    opt("agent", Ty::Token),
+    opt("tools_sig", Ty::Token),
+    opt("tools_offered", Ty::Count),
+    opt("conv", Ty::Token),
+    opt("tool_calls", Ty::Count),
+    opt("task_calls", Ty::Count),
+    opt("experts_calls", Ty::Count),
+    opt("tool_names", Ty::Token),
     // 2935-w5e4: the router's retry (attempt, summed back-off, why), the
     // profile re-apply after an evict-all (models reloaded), and the cold-load
     // guard (a `router:<why>` note and the model it refused to load).
@@ -231,10 +244,9 @@ const ROUTER_DECISION: &[Field] = &[
     // 2938-qxq6: prompt-prefix stability against the model's recent turns.
     opt("prefix_stable", Ty::Bool),
     opt("prefix_common_bytes", Ty::Count),
-    // 2943-f7su: the agent (chat|compaction), the refusal token (a final
+    // 2943-f7su (`agent` is 2539's field; a compaction request says "compaction"): the refusal token (a final
     // router:fixed-prompt-exceeds-context etc. or router:context-overflow),
     // the fixed part's tokens, and a trimmed compaction's bytes before/after.
-    opt("agent", Ty::Token),
     opt("refusal", Ty::Token),
     opt("fixed_tokens", Ty::Count),
     opt("bytes_before", Ty::Count),
@@ -421,9 +433,14 @@ mod tests {
             "note": "router:cold-load-refused-resident-reroute", "reapplied": 2,
             "cold_refused": "Qwen3.6-35B-A3B-MTP-GGUF", "classifier_absent": true, "prefix_stable": true, "prefix_common_bytes": 48211
         });
+        let shape = serde_json::json!({
+            "agent": "orchestrator", "tools_sig": "0a1b2c3d", "tools_offered": 9,
+            "conv": "0123456789ab", "tool_calls": 2, "task_calls": 1, "experts_calls": 1,
+            "tool_names": "forge-plan_experts_retrieve+task"
+        });
         // 2943-f7su fields.
         let refusal = serde_json::json!({
-            "agent": "chat", "refusal": "router:fixed-prompt-exceeds-context", "fixed_tokens": 30756,
+            "refusal": "router:fixed-prompt-exceeds-context", "fixed_tokens": 30756,
             "bytes_before": 120000, "bytes_after": 24000
         });
         let mut ev = ev;
@@ -431,6 +448,7 @@ mod tests {
             .as_object()
             .unwrap()
             .iter()
+            .chain(shape.as_object().unwrap())
             .chain(refusal.as_object().unwrap())
         {
             ev[k] = v.clone();
@@ -502,7 +520,9 @@ mod tests {
         ev["model"] = "M".repeat(MAX_TOKEN_LEN).into();
         ev["model_digest"] = "d".repeat(MAX_TOKEN_LEN).into();
         ev["model_version"] = "q".repeat(MAX_TOKEN_LEN).into();
-        ev["class"] = "c".repeat(MAX_TOKEN_LEN).into();
+        // The router caps class at 32 (2943-f7su), as it caps tool_names at 64.
+        ev["class"] = "c".repeat(32).into();
+        ev["tool_names"] = "n".repeat(64).into();
         let raw = ev.to_string();
         assert!(raw.len() < MAX_EVENT_BYTES, "{} bytes", raw.len());
         assert!(admit(&raw).is_ok());

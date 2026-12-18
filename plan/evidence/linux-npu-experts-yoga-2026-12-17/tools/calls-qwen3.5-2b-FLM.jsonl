@@ -1,0 +1,20 @@
+{"id":"t01","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"enclave network spec details"},"content":"","secs":1.996310,"parse_ok":true,"right":true}
+{"id":"t02","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"Linux hosts checkpoint branch methodology"},"content":"","secs":1.538084,"parse_ok":true,"right":true}
+{"id":"t03","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"proxy container caches downloads cheatsheet"},"content":"","secs":1.579894,"parse_ok":true,"right":true}
+{"id":"t04","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"rules for how secrets reach the vault container"},"content":"","secs":1.627984,"parse_ok":true,"right":true}
+{"id":"t05","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"what is a litmus test"},"content":"","secs":1.581431,"parse_ok":true,"right":true}
+{"id":"t06","expect":"read_file","name":"read_file","args":{"path":"README.md"},"content":"","secs":1.385760,"parse_ok":true,"right":true}
+{"id":"t07","expect":"read_file","name":"read_file","args":{"path":"images/inference/entrypoint.sh"},"content":"","secs":1.519786,"parse_ok":true,"right":true}
+{"id":"t08","expect":"read_file","name":"read_file","args":{"path":"Cargo.toml"},"content":"","secs":1.416677,"parse_ok":true,"right":true}
+{"id":"t09","expect":"read_file","name":"read_file","args":{"path":"methodology.yaml"},"content":"","secs":1.415267,"parse_ok":true,"right":true}
+{"id":"t10","expect":"read_file","name":"read_file","args":{"path":"scripts/install.sh"},"content":"","secs":1.423368,"parse_ok":true,"right":true}
+{"id":"t11","expect":"grep","name":"grep","args":{"pattern":"TODO"},"content":"","secs":1.384135,"parse_ok":true,"right":true}
+{"id":"t12","expect":"grep","name":"experts_retrieve","args":{"query":"fn main defined in Rust project structure"},"content":"","secs":1.604916,"parse_ok":true,"right":false}
+{"id":"t13","expect":"grep","name":"grep","args":{"pattern":"OLLAMA_HOST"},"content":"","secs":1.431835,"parse_ok":true,"right":true}
+{"id":"t14","expect":"grep","name":"grep","args":{"pattern":"unwrap!|unwrap()\n</parameter>\n<parameter<path>\ncrates/README.md?#.*unwrapping* (if exists) or just search for unwrap in the repository root if it's a crate directory.\n\nActually, let me first check what files are in the crates directory to understand its structure better."},"content":"","secs":3.226243,"parse_ok":true,"right":true}
+{"id":"t15","expect":"grep","name":"grep","args":{"pattern":"LEMONADE_PORT"},"content":"","secs":1.459310,"parse_ok":true,"right":true}
+{"id":"n01","expect":"NONE","name":null,"args":null,"content":"12 plus 30 is **42**.","secs":0.988130,"parse_ok":true,"right":true}
+{"id":"n02","expect":"NONE","name":"experts_retrieve","args":{"query":"French expression for thank you"},"content":"","secs":1.555884,"parse_ok":true,"right":false}
+{"id":"n03","expect":"NONE","name":null,"args":null,"content":"A git branch is a separate line of development in your repository that allows you to work on different features or fixes without affecting the main code.","secs":1.459047,"parse_ok":true,"right":true}
+{"id":"n04","expect":"NONE","name":"experts_retrieve","args":{"query":"haiku about winter"},"content":"","secs":1.516886,"parse_ok":true,"right":false}
+{"id":"n05","expect":"NONE","name":"experts_retrieve","args":{"query":"Is Rust a compiled language?"},"content":"","secs":1.580301,"parse_ok":true,"right":false}

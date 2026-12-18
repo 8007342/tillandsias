@@ -262,6 +262,37 @@ function toolEvidence(messages, span) {
   const prev = new Set((asst[asst.length - 2]?.tool_calls ?? []).map(key));
   span.repeatedCall = last.tool_calls.some(c => prev.has(key(c)));
 }
+// 2930-frvk: who took the turn and what it called, from the request alone (the
+// body sent upstream is untouched). agent is the agent's KIND read off the tools
+// it is offered (OpenCode sends no agent name): orchestrator = task without
+// bash/edit/write (Router LemonadeLocal on slim-8k after #2510), worker = bash,
+// edit or write without task (the lemon-* sub-agents there), full = both, chat =
+// no tools, other = neither; tools_sig is 8 hex of sha256 over the sorted offered
+// names, which tells two agents of one kind apart. The previous assistant
+// message's calls (one turn late, like tool_args_valid): how many, how many were
+// task (delegations) and experts_retrieve, and their sorted distinct names
+// ("+"-joined, left out when over 64 chars, which keeps a full span under the 2048-byte event cap). conv is 12 hex of sha256 over the
+// first user message: one id per task (a sub-agent's task is its own conv).
+// Digests and names only, never text.
+function turnShape(payload, span) {
+  const name = t => String(t?.function?.name ?? t?.name ?? "");
+  const offered = (Array.isArray(payload?.tools) ? payload.tools : []).map(name).filter(Boolean);
+  const has = n => offered.includes(n);
+  const task = has("task"), hands = has("bash") || has("edit") || has("write");
+  span.agent = !offered.length ? "chat" : task && hands ? "full" : task ? "orchestrator" : hands ? "worker" : "other";
+  span.toolsOffered = offered.length;
+  if (offered.length) span.toolsSig = createHash("sha256").update([...offered].sort().join("\n")).digest("hex").slice(0, 8);
+  const msgs = Array.isArray(payload?.messages) ? payload.messages : [];
+  const first = msgs.find(m => m?.role === "user");
+  if (first) span.conv = createHash("sha256").update(JSON.stringify(first.content ?? "")).digest("hex").slice(0, 12);
+  const asst = msgs.filter(m => m?.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length);
+  const calls = asst.length ? asst[asst.length - 1].tool_calls.map(c => name(c)) : [];
+  span.toolCalls = calls.length;
+  span.taskCalls = calls.filter(n => n === "task").length;
+  span.expertsCalls = calls.filter(n => /(^|_)experts_retrieve$/.test(n)).length;
+  const names = [...new Set(calls.filter(Boolean).map(curatedToken))].sort().join("+");
+  if (names && names.length <= 64) span.toolNames = names;
+}
 // 2938-qxq6: prompt-prefix stability, the router's f_sim. A llama-server slot
 // reuses its KV cache only up to the first byte where a turn's prompt differs
 // from what the slot last held, so every turn is serialised the way the chat
@@ -484,9 +515,10 @@ const DECISION_FIELDS = new Set(["v", "kind", "session", "trace", "span", "paren
   "ts_ms", "provider", "model_version", "class", "thinking", "reasoning_budget", "max_tokens", "est_ctx", "seq_limit",
   "tokens_in", "tokens_out", "latency_ms",
   "reasoning_tokens", "budget_exhausted", "tool_args_valid", "repeated_call", "cache_n", "prompt_n", "cache_ratio_x100",
+  "agent", "tools_sig", "tools_offered", "conv", "tool_calls", "task_calls", "experts_calls", "tool_names",
   "attempt", "backoff_ms", "retry_reason", "note", "reapplied", "cold_refused", "classifier_absent",
   "prefix_stable", "prefix_common_bytes",
-  "agent", "refusal", "fixed_tokens", "bytes_before", "bytes_after"]);
+  "refusal", "fixed_tokens", "bytes_before", "bytes_after"]);
 const TEXT_FIELDS = /^(prompt|answer|body|content|contents|messages|message|text|query|question|excerpt|completion|system|input)$/i;
 function newSpan() {
   return { t0: Date.now(), trace: `t-${randomBytes(6).toString("hex")}`, role: "-", model: "-", candidates: 0,
@@ -508,7 +540,10 @@ export const OTEL_MAP = {
   reasoning_tokens: "gen_ai.usage.reasoning_tokens", budget_exhausted: "tillandsias.response.budget_exhausted",
   tool_args_valid: "tillandsias.request.tool_args_valid", repeated_call: "tillandsias.request.repeated_call",
   cache_n: "gen_ai.usage.cache_read.input_tokens", prompt_n: "tillandsias.usage.prompt_processed_tokens",
-  cache_ratio_x100: "tillandsias.usage.cache_ratio_x100"
+  cache_ratio_x100: "tillandsias.usage.cache_ratio_x100",
+  agent: "gen_ai.agent.name", tools_sig: "tillandsias.agent.tools_sig", tools_offered: "tillandsias.agent.tools_offered",
+  conv: "tillandsias.task.id", tool_calls: "tillandsias.request.tool_calls", task_calls: "tillandsias.request.task_calls",
+  experts_calls: "tillandsias.request.experts_calls", tool_names: "tillandsias.request.tool_call_names"
 };
 function decisionEvent(span) {
   const ps = PARAM_SETS.get(span.model);
@@ -531,7 +566,9 @@ function decisionEvent(span) {
     // 2891-v9mr: the per-turn decision, named for OpenTelemetry (see OTEL_MAP).
     ts_ms: count(span.t0), provider: span.model !== "-" && span.lane !== "expert" ? "lemonade" : undefined,
     model_version: span.model !== "-" ? curatedToken(span.modelVersion || "unknown") : undefined,
-    class: span.class ? curatedToken(span.class) : undefined,
+    // 2943-f7su: class is a short enum (CODE, pinned:THINK, expert); capped at
+    // 32 so a full span with the 2943 fields stays under the 2048-byte event cap.
+    class: span.class ? curatedToken(span.class).slice(0, 32) : undefined,
     thinking: typeof span.thinking === "boolean" ? span.thinking : undefined,
     reasoning_budget: count(span.reasoningBudget), max_tokens: count(span.maxTokens),
     est_ctx: count(span.estCtx), seq_limit: count(span.seqLimit),
@@ -544,6 +581,10 @@ function decisionEvent(span) {
     cache_n: count(span.cacheN), prompt_n: count(span.promptN),
     cache_ratio_x100: span.cacheN !== undefined && span.promptN !== undefined && span.cacheN + span.promptN > 0
       ? count(Math.round(span.cacheN * 100 / (span.cacheN + span.promptN))) : undefined,
+    // 2930-frvk: the turn's agent kind, task id and the previous turn's calls (see turnShape).
+    agent: span.agent, tools_sig: span.toolsSig, tools_offered: count(span.toolsOffered), conv: span.conv,
+    tool_calls: count(span.toolCalls), task_calls: count(span.taskCalls), experts_calls: count(span.expertsCalls),
+    tool_names: span.toolNames,
     // 2935-w5e4: retries, re-apply and the cold-load guard (counts and tokens only).
     attempt: count(span.attempt), backoff_ms: count(span.backoffMs),
     retry_reason: span.retryReason ? curatedToken(span.retryReason) : undefined,
@@ -552,9 +593,8 @@ function decisionEvent(span) {
     classifier_absent: span.classifierAbsent === true ? true : undefined,
     prefix_stable: typeof span.prefixStable === "boolean" ? span.prefixStable : undefined,
     prefix_common_bytes: count(span.prefixCommon),
-    // 2943-f7su: which agent (chat|compaction), the refusal token, the fixed
+    // 2943-f7su: the refusal token, the fixed
     // part's tokens, and a trimmed compaction's size before and after.
-    agent: span.agent ? curatedToken(span.agent) : undefined,
     refusal: span.refusal ? curatedToken(span.refusal) : undefined,
     fixed_tokens: count(span.fixedTokens), bytes_before: count(span.bytesBefore), bytes_after: count(span.bytesAfter) };
   for (const k of Object.keys(ev)) if (ev[k] === undefined) delete ev[k];
@@ -1578,7 +1618,9 @@ async function route(req, res, payload, controller) {
   // 2943-f7su: the session (OpenCode's x-opencode-session-id) and what the turn is.
   const session = String(req.headers["x-opencode-session-id"] ?? req.headers["x-session-affinity"] ?? "").slice(0, 128);
   span.turn = turnFacts(payload, session);
-  span.agent = span.turn.compaction ? "compaction" : "chat";
+  if (span.turn.compaction) span.agent = "compaction";
+  // A refused turn never reaches sendTurn: its agent kind is set here too.
+  turnShape(payload, span);
   if (span.turn.compaction && session) {
     compactedSessions.set(session, Date.now());
     if (compactedSessions.size > 256) compactedSessions.delete(compactedSessions.keys().next().value);
@@ -1808,6 +1850,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
       ? { type: "text", text: "[image omitted: no vision model is resident on this host]" } : p) });
   applyKnobs(body, knobs, span);
   toolEvidence(body.messages, span);
+  turnShape(body, span);
   prefixTrack(body, span);
   let sent;
   const send = () => {

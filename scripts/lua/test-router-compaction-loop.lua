@@ -260,9 +260,9 @@ arm("8 RESIDENT-NAME the refusal names the resident Qwen3-4B, not the non-reside
     has(o.msg, "Qwen3-4B-Instruct-2507-GGUF") and not has(o.msg, "Qwen3-1.7B") and has(f.msg, "Qwen3-4B-Instruct-2507-GGUF"), o.msg .. " | " .. f.msg)
 local fd = (r.fixed.decisions or {})[#(r.fixed.decisions or {})] or {}
 arm("9 LOGGED every refusal is in the router log (agent, tokens, model) and router.decision (refusal, agent)",
-    has(r.fixed.log, "refusal router:fixed-prompt-exceeds-context agent=chat tokens=") and has(r.fixed.log, "model=Qwen3-4B-Instruct-2507-GGUF")
-        and has(r.overflow.log, "refusal router:context-overflow agent=chat")
-        and fd.refusal == "router:fixed-prompt-exceeds-context" and fd.agent == "chat" and type(fd.fixed_tokens) == "number",
+    has(r.fixed.log, "refusal router:fixed-prompt-exceeds-context agent=") and has(r.fixed.log, "model=Qwen3-4B-Instruct-2507-GGUF")
+        and has(r.overflow.log, "refusal router:context-overflow agent=")
+        and fd.refusal == "router:fixed-prompt-exceeds-context" and type(fd.agent) == "string" and type(fd.fixed_tokens) == "number",
     r.fixed.log .. " " .. show(fd))
 local q = rep(r.seq, 1)
 arm("10 SEQ-PRESEND Qwen4 (pool 262144, per-slot 131072, resident): a ~133810-token turn gets OpenCode's overflow shape, never sent",

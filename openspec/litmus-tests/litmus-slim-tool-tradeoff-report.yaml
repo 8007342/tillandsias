@@ -1,0 +1,34 @@
+# @trace spec:inference-policy-router
+# @trace order:2930-frvk
+#
+# Operator via coordinator 2026-12-17: keep close track of the slim-8k tool
+# trade-off of #2510 (2916-irmp), before and after. The report reads
+# router.decision spans (the tray's curated digest, a forge's local NDJSON or a
+# fixture) and groups them by period x profile x agent.
+name: litmus:slim-tool-tradeoff-report
+spec: inference-policy-router
+phase: pre-build
+description: slim-tool-tradeoff-report.lua splits router.decision spans before/after a cutoff and groups them by profile and agent (turns per task, task success, refusals, tool-call failures, repeated calls, delegations, experts_retrieve calls); a field no span recorded is n/a, never 0; other profiles never leak into windows-small.
+severity: low
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary); the fixture corpus scripts/lua/testdata/slim-tool-tradeoff
+
+critical_path:
+  - step: "the fixture: grouping, before/after split, n/a not 0, profile control, exclusions, JSON, no-cutoff refusal"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-slim-tool-tradeoff-report.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:slim-tool-tradeoff-report-fixture:7 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "arms GROUP, SPLIT, NA, CONTROL, EXCLUDE, JSON, NOCUT"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "slim-tool-tradeoff-report"
+
+rollback:
+  on_failure: "read the FAIL arm: the period placement, the group key, or an n/a column drifted in scripts/lua/slim-tool-tradeoff-report.lua"
+  command: "tillandsias-plan script run scripts/lua/test-slim-tool-tradeoff-report.lua"
