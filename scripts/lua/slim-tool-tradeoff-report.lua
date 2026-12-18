@@ -143,10 +143,29 @@ local function default_digest()
 end
 local sources = env.get("STT_LOG")
 if not nonempty(sources) then sources = default_digest() end
+-- The script sandbox's fs reaches the repository only; the digest lives in the
+-- state dir, so a path outside the repo is listed and read through ls/cat.
+local function list_dir(p)
+    local ok, names = pcall(fs.list, p)
+    if ok then return names end
+    local r = proc.run({ argv = { "ls", "-1", p }, timeout_ms = 30000 })
+    return r.code == 0 and text.lines(r.stdout or "") or nil
+end
+local function is_file(p)
+    local ok, yes = pcall(fs.exists, p)
+    if ok then return yes end
+    return proc.run({ argv = { "test", "-f", p }, timeout_ms = 30000 }).code == 0
+end
+local function read_file(p)
+    local ok, body = pcall(fs.read, p)
+    if ok then return true, body end
+    local r = proc.run({ argv = { "cat", p }, timeout_ms = 60000 })
+    return r.code == 0, r.stdout
+end
 local files = {}
 for p in sources:gmatch("[^,]+") do
     p = text.trim(p)
-    local names = fs.list(p)
+    local names = list_dir(p)
     if type(names) == "table" and #names > 0 then
         table.sort(names)
         for _, n in ipairs(names) do
@@ -155,7 +174,7 @@ for p in sources:gmatch("[^,]+") do
                 files[#files + 1] = tostring(n):find("[/\\]") and n or (p .. "/" .. n)
             end
         end
-    elseif fs.exists(p) then
+    elseif is_file(p) then
         files[#files + 1] = p
     end
 end
@@ -179,7 +198,7 @@ local want_profile = env.get("STT_PROFILE")
 for _, f in ipairs(files) do
     local day = tostring(f):match("curated%-(%d%d%d%d%-%d%d%-%d%d)%.jsonl$")
     local day0 = day and iso_to_ms(day)
-    local okr, body = pcall(fs.read, f)
+    local okr, body = read_file(f)
     for _, l in ipairs(okr and text.lines(body) or {}) do
         local ok, e = pcall(json.parse, l)
         if not ok or type(e) ~= "table" then

@@ -508,7 +508,7 @@ mod tests {
         ev["model_digest"] = "d".repeat(MAX_TOKEN_LEN).into();
         ev["model_version"] = "q".repeat(MAX_TOKEN_LEN).into();
         ev["class"] = "c".repeat(MAX_TOKEN_LEN).into();
-        ev["tool_names"] = "n".repeat(96).into();
+        ev["tool_names"] = "n".repeat(64).into();
         let raw = ev.to_string();
         assert!(raw.len() < MAX_EVENT_BYTES, "{} bytes", raw.len());
         assert!(admit(&raw).is_ok());

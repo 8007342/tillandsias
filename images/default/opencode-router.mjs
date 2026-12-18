@@ -271,7 +271,7 @@ function toolEvidence(messages, span) {
 // names, which tells two agents of one kind apart. The previous assistant
 // message's calls (one turn late, like tool_args_valid): how many, how many were
 // task (delegations) and experts_retrieve, and their sorted distinct names
-// ("+"-joined, left out when over 96 chars). conv is 12 hex of sha256 over the
+// ("+"-joined, left out when over 64 chars, which keeps a full span under the 2048-byte event cap). conv is 12 hex of sha256 over the
 // first user message: one id per task (a sub-agent's task is its own conv).
 // Digests and names only, never text.
 function turnShape(payload, span) {
@@ -291,7 +291,7 @@ function turnShape(payload, span) {
   span.taskCalls = calls.filter(n => n === "task").length;
   span.expertsCalls = calls.filter(n => /(^|_)experts_retrieve$/.test(n)).length;
   const names = [...new Set(calls.filter(Boolean).map(curatedToken))].sort().join("+");
-  if (names && names.length <= 96) span.toolNames = names;
+  if (names && names.length <= 64) span.toolNames = names;
 }
 // 2938-qxq6: prompt-prefix stability, the router's f_sim. A llama-server slot
 // reuses its KV cache only up to the first byte where a turn's prompt differs
