@@ -296,7 +296,12 @@ tillandsias_lemonade_provision() {
             echo "[inference] lemonade: model $_tlp_model pull failed" >&2
         fi
     done
-    [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ] && tillandsias_lemonade_cuda_residency
+    if [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ]; then
+        tillandsias_lemonade_cuda_residency
+        # Order 2941-5cc6: keep that residency. This subshell is already in the
+        # background, so the watch loops here for the container's life.
+        tillandsias_lemonade_reapply_watch
+    fi
     return 0
 }
 
@@ -352,7 +357,7 @@ Qwen4-35B-A3B-GGUF|262144|-b 2048 -ub 512 --n-cpu-moe 36 -fa on -ctk q8_0 -ctv q
 RESIDENT
 )
 tillandsias_lemonade_cuda_residency() {
-    _tlr_base="http://127.0.0.1:$LEMONADE_PORT/api/v1"
+    _tlr_base="http://${LEMONADE_HOST:-localhost}:$LEMONADE_PORT/api/v1"
     printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT}" |
         while IFS='|' read -r _tlr_model _tlr_ctx _tlr_args; do
             [ -n "$_tlr_model" ] || continue
@@ -373,4 +378,178 @@ tillandsias_lemonade_cuda_residency() {
                 echo "[inference] lemonade: $_tlr_model preload failed" >&2
             fi
         done
+}
+
+# ---------------------------------------------------------------------------
+# PROFILE RE-APPLY WATCH (order 2941-5cc6, follow-up of 2935-w5e4 / #2531).
+# Incident 2026-12-17 on macuahuitl (linux-cuda): a failed cold load made lemond
+# "evict all models and retry"; the profile came back with the wrong ctx and
+# without the embedder. The forge router only DETECTS that (note
+# router:profile-drift): it never loads (FORGE-ROUTER-8, 2799-px3k). The host
+# side owns load, so the re-apply lives here, beside the preload above.
+#
+# Every TILLANDSIAS_LANE_REAPPLY_INTERVAL_S (15 s) one GET /health is compared
+# with the resident list. DRIFT is any of:
+#   missing    a resident-list model that is downloaded but not loaded
+#   wrong ctx  a resident-list model loaded at another ctx_size than its line
+#   stray      a model NOT on the list, of TILLANDSIAS_LANE_STRAY_GB (8) GB or
+#              more, or of unknown size: on a single-GPU host it holds the
+#              VRAM the profile needs
+# A model still loading/evicting means lemond is mid-change: the tick waits.
+# RE-APPLY, in an order that never overflows VRAM: unload every stray, unload
+# every wrong-ctx model, THEN load in resident-list order (embedder first, so
+# the Local Experts recover fastest, then the classifier, then the primary),
+# each with its saved options re-saved and sent with the /load at its ctx.
+# Logged as note:lane:profile-reapplied:<models> (or reapply-failed).
+# BOUNDS: at most TILLANDSIAS_LANE_REAPPLY_MAX (3) re-applies per 600 s, then
+# note:lane:reapply-throttled once per window; after a failed re-apply the next
+# waits BACKOFF_S * 2^(fails-1) (cap 600 s) plus a random jitter of 0..BACKOFF_S.
+# OPERATOR STOPGAP: TILLANDSIAS_LANE_REAPPLY=0, or the file
+# $LEMONADE_ROOT/config/manual-residency (live: `podman exec inference touch
+# ...`), makes the tick do nothing at all, not even the health GET.
+# TIERS: gpu-cuda only. The other tiers preload nothing (they pull only, and
+# lemond loads the embedder on first use), so there is nothing to put back and
+# nothing churns on an iGPU.
+tillandsias_lemonade_reapply_disabled() {
+    [ "${TILLANDSIAS_LANE_REAPPLY:-1}" = "0" ] && return 0
+    [ -e "$LEMONADE_ROOT/config/manual-residency" ] && return 0
+    return 1
+}
+
+# Print each object of the JSON array under "$2" in the JSON file $1, one per
+# line. Strings are skipped while counting braces: the args carry {"..."}.
+_tll_objects() {
+    tr -d '\n\r' < "$1" | awk -v key="\"$2\"" '{
+        i = index($0, key); if (!i) exit
+        s = substr($0, i + length(key)); n = length(s); d = 0; q = 0; e = 0; o = ""
+        for (j = 1; j <= n; j++) {
+            c = substr(s, j, 1)
+            if (d >= 2) o = o c
+            if (q) { if (e) e = 0; else if (c == "\\") e = 1; else if (c == "\"") q = 0; continue }
+            if (c == "\"") q = 1
+            else if (c == "[" || c == "{") { d++; if (d == 2) o = c }
+            else if (c == "]" || c == "}") { d--; if (d == 1) { print o; o = "" } else if (d == 0) exit }
+        }
+    }'
+}
+# The value of key $2 in the one-line JSON object $1 (its last occurrence; strings unquoted).
+_tll_field() {
+    printf '%s\n' "$1" | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",}]*\).*/\1/p" | head -n 1
+}
+
+_tll_post() {  # $1 path, $2 body, $3 timeout
+    curl -fsS -m "$3" -X POST "$_tll_base$1" -H 'content-type: application/json' \
+        -d "$2" </dev/null >/dev/null 2>&1
+}
+
+# Echo "<model> <ctx> <status>" per loaded model into $1; non-zero if /health fails.
+_tll_loaded() {
+    curl -fsS -m 10 "$_tll_base/health" -o "$_tll_dir/health.json" </dev/null 2>/dev/null || return 1
+    _tll_objects "$_tll_dir/health.json" all_models_loaded | while IFS= read -r _tll_o; do
+        _tll_n=$(_tll_field "$_tll_o" model_name)
+        [ -n "$_tll_n" ] || continue
+        _tll_c=$(_tll_field "$_tll_o" ctx_size)
+        _tll_s=$(_tll_field "$_tll_o" status)
+        echo "$_tll_n ${_tll_c:-0} ${_tll_s:-ready}"
+    done > "$1"
+}
+
+# One watch step. Returns 0 always; its outcome is the log line.
+tillandsias_lemonade_reapply_tick() {
+    tillandsias_lemonade_reapply_disabled && return 0
+    _tll_base="http://${LEMONADE_HOST:-localhost}:$LEMONADE_PORT/api/v1"
+    _tll_dir="${TILLANDSIAS_LANE_REAPPLY_STATE:-/tmp/tillandsias-lane-reapply}"
+    mkdir -p "$_tll_dir" 2>/dev/null || return 0
+    _tll_now=$(date +%s)
+    _tll_next=$(cat "$_tll_dir/next" 2>/dev/null || echo 0)
+    [ "$_tll_now" -lt "${_tll_next:-0}" ] && return 0
+    printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT}" \
+        | grep '|' > "$_tll_dir/want" || return 0
+    _tll_loaded "$_tll_dir/loaded" || return 0
+    # lemond is mid-change (loading, evicting): never fight it.
+    awk '$3 == "loading" || $3 == "evicting" || $3 == "downsizing" { b = 1 } END { exit !b }' "$_tll_dir/loaded" && return 0
+    _tll_missing=""; _tll_wrong=""; _tll_stray=""
+    while IFS='|' read -r _tll_m _tll_ctx _tll_args; do
+        _tll_have=$(awk -v m="$_tll_m" '$1 == m { print $2; exit }' "$_tll_dir/loaded")
+        if [ -z "$_tll_have" ]; then _tll_missing="$_tll_missing $_tll_m"
+        elif [ "$_tll_have" -gt 0 ] && [ "$_tll_have" != "$_tll_ctx" ]; then _tll_wrong="$_tll_wrong $_tll_m"
+        fi
+    done < "$_tll_dir/want"
+    _tll_others=$(awk 'NR == FNR { split($0, f, "|"); w[f[1]] = 1; next } !($1 in w) { print $1 }' "$_tll_dir/want" "$_tll_dir/loaded")
+    [ -z "$_tll_missing$_tll_wrong$_tll_others" ] && return 0
+    # Only now the catalogue: sizes for the strays, and which missing models are
+    # downloaded at all (one never pulled is not drift; the lane does not pull here).
+    curl -fsS -m 10 "$_tll_base/models" -o "$_tll_dir/models.json" </dev/null 2>/dev/null || return 0
+    _tll_objects "$_tll_dir/models.json" data | while IFS= read -r _tll_o; do
+        echo "$(_tll_field "$_tll_o" id) $(_tll_field "$_tll_o" size)"
+    done > "$_tll_dir/catalog"
+    _tll_dl=""
+    for _tll_m in $_tll_missing; do
+        awk -v m="$_tll_m" '$1 == m { f = 1 } END { exit !f }' "$_tll_dir/catalog" && _tll_dl="$_tll_dl $_tll_m"
+    done
+    _tll_missing="$_tll_dl"
+    for _tll_m in $_tll_others; do
+        awk -v m="$_tll_m" -v g="${TILLANDSIAS_LANE_STRAY_GB:-8}" \
+            '$1 == m { f = 1; if ($2 == "" || $2 + 0 >= g + 0) big = 1 } END { exit !(big || !f) }' "$_tll_dir/catalog" \
+            && _tll_stray="$_tll_stray $_tll_m"
+    done
+    [ -z "$_tll_missing$_tll_wrong$_tll_stray" ] && return 0
+    echo "[inference] lemonade: note:lane:profile-drift missing=[${_tll_missing# }] wrong_ctx=[${_tll_wrong# }] stray=[${_tll_stray# }]" >&2
+    # The cap: re-applies in the last 600 s.
+    awk -v t="$_tll_now" '$1 > t - 600' "$_tll_dir/window" > "$_tll_dir/window.new" 2>/dev/null
+    mv "$_tll_dir/window.new" "$_tll_dir/window"
+    if [ "$(wc -l < "$_tll_dir/window")" -ge "${TILLANDSIAS_LANE_REAPPLY_MAX:-3}" ]; then
+        _tll_said=$(cat "$_tll_dir/throttle-said" 2>/dev/null || echo 0)
+        if [ "$_tll_said" -le $((_tll_now - 600)) ]; then
+            echo "[inference] lemonade: note:lane:reapply-throttled — ${TILLANDSIAS_LANE_REAPPLY_MAX:-3} re-applies in 10 min; residency left as is until the window clears" >&2
+            echo "$_tll_now" > "$_tll_dir/throttle-said"
+        fi
+        return 0
+    fi
+    echo "$_tll_now" >> "$_tll_dir/window"
+    # Free VRAM first: strays, then the wrong-ctx models.
+    for _tll_m in $_tll_stray $_tll_wrong; do
+        _tll_post /unload "{\"model_name\":\"$_tll_m\"}" 120 \
+            || echo "[inference] lemonade: unload of $_tll_m failed" >&2
+    done
+    _tll_done=""; _tll_ok=1
+    while IFS='|' read -r _tll_m _tll_ctx _tll_args; do
+        case " $_tll_missing $_tll_wrong " in *" $_tll_m "*) ;; *) continue ;; esac
+        _tll_jargs=$(printf '%s' "$_tll_args" | sed -e 's/[\\]/&&/g' -e 's/"/\\"/g')
+        _tll_body="{\"model_name\":\"$_tll_m\",\"ctx_size\":$_tll_ctx,\"llamacpp_args\":\"$_tll_jargs\"}"
+        _tll_post "/models/$_tll_m/options" "$_tll_body" 30 || true
+        if _tll_post /load "$_tll_body" 600; then
+            _tll_done="$_tll_done,$_tll_m"
+        else
+            _tll_ok=0
+            echo "[inference] lemonade: re-apply load of $_tll_m failed" >&2
+        fi
+    done < "$_tll_dir/want"
+    if [ "$_tll_ok" = 1 ]; then
+        echo 0 > "$_tll_dir/fails"; echo 0 > "$_tll_dir/next"
+        echo "[inference] lemonade: note:lane:profile-reapplied:${_tll_done#,}" >&2
+    else
+        _tll_f=$(( $(cat "$_tll_dir/fails" 2>/dev/null || echo 0) + 1 ))
+        echo "$_tll_f" > "$_tll_dir/fails"
+        _tll_b=${TILLANDSIAS_LANE_REAPPLY_BACKOFF_S:-15}
+        _tll_wait=$_tll_b; _tll_i=1
+        while [ "$_tll_i" -lt "$_tll_f" ] && [ "$_tll_wait" -lt 600 ]; do _tll_wait=$((_tll_wait * 2)); _tll_i=$((_tll_i + 1)); done
+        [ "$_tll_wait" -gt 600 ] && _tll_wait=600
+        _tll_r=$(od -An -N2 -tu2 /dev/urandom 2>/dev/null | tr -d ' ')
+        _tll_wait=$((_tll_wait + ${_tll_r:-0} % (_tll_b + 1)))
+        echo $((_tll_now + _tll_wait)) > "$_tll_dir/next"
+        echo "[inference] lemonade: note:lane:reapply-failed:${_tll_done#,} fails=$_tll_f retry_in=${_tll_wait}s" >&2
+    fi
+    return 0
+}
+
+tillandsias_lemonade_reapply_watch() {
+    [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ] || return 0
+    if tillandsias_lemonade_reapply_disabled; then
+        echo "[inference] lemonade: note:lane:reapply-disabled (TILLANDSIAS_LANE_REAPPLY=0 or config/manual-residency); checked again every tick" >&2
+    fi
+    while :; do
+        sleep "${TILLANDSIAS_LANE_REAPPLY_INTERVAL_S:-15}"
+        tillandsias_lemonade_reapply_tick
+    done
 }
