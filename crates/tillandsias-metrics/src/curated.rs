@@ -228,6 +228,9 @@ const ROUTER_DECISION: &[Field] = &[
     opt("cold_refused", Ty::Token),
     // 2935-w5e4: the classifier was not resident, so the turn took CODE unasked.
     opt("classifier_absent", Ty::Bool),
+    // 2938-qxq6: prompt-prefix stability against the model's recent turns.
+    opt("prefix_stable", Ty::Bool),
+    opt("prefix_common_bytes", Ty::Count),
 ];
 
 fn schema_for(kind: &str) -> Option<&'static [Field]> {
@@ -408,7 +411,7 @@ mod tests {
             "tool_args_valid": true, "repeated_call": false, "cache_n": 41000, "prompt_n": 1311,
             "cache_ratio_x100": 96, "attempt": 2, "backoff_ms": 750, "retry_reason": "5xx",
             "note": "router:cold-load-refused-resident-reroute", "reapplied": 2,
-            "cold_refused": "Qwen3.6-35B-A3B-MTP-GGUF", "classifier_absent": true
+            "cold_refused": "Qwen3.6-35B-A3B-MTP-GGUF", "classifier_absent": true, "prefix_stable": true, "prefix_common_bytes": 48211
         });
         let mut ev = ev;
         for (k, v) in turn.as_object().unwrap() {

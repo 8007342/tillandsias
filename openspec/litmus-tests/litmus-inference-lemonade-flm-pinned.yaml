@@ -1,0 +1,36 @@
+# @trace spec:inference-container
+# @trace order:2936-rsgq, order:543
+#
+# Order 2936-rsgq (slice of 543): the NPU reaches the inference container since
+# 2932-v7kd, and its Lemonade serves NPU models through the flm:npu backend,
+# FastFlowLM. The lane locks lemond's own fetching once the llama.cpp backend is
+# in, so FastFlowLM comes from a sha256-pinned fetch here, only when an NPU node
+# was passed in. Fetch-only: vendoring the binary is an operator decision.
+name: litmus:inference-lemonade-flm-pinned
+spec: inference-container
+phase: pre-build
+description: >
+  With a usable NPU node the inference lane installs FastFlowLM for Lemonade
+  from a sha256-pinned release archive, checking the digest before unpacking;
+  a wrong digest refuses with a named reason and installs nothing (negative
+  control); no NPU node fetches nothing; a second start does not fetch again.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains images/inference/lemonade-lane.sh
+
+critical_path:
+  - step: "FastFlowLM is installed from a pinned digest only with an NPU node; a wrong digest refuses (behavioural, stubbed curl)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-inference-lemonade-flm-pinned.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:inference-lemonade-flm-pinned:8 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-container"
+  expected_log: "flm:npu installed from a pinned digest only when an NPU was passed in"
+  log_fields:
+    spec: "inference-container"
+    test: "litmus-inference-lemonade-flm-pinned"
+    artifact: "images/inference/lemonade-lane.sh"

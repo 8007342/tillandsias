@@ -1,0 +1,5 @@
+[
+ {"type":"function","function":{"name":"experts_retrieve","description":"Search the project's specs, methodology and cheatsheets. Returns cited excerpts.","parameters":{"type":"object","properties":{"query":{"type":"string","description":"what to look up"}},"required":["query"]}}},
+ {"type":"function","function":{"name":"read_file","description":"Read a file in the repository.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"repository-relative path"}},"required":["path"]}}},
+ {"type":"function","function":{"name":"grep","description":"Search file contents for a regular expression.","parameters":{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string","description":"directory or file to search, default the repository root"}},"required":["pattern"]}}}
+]
