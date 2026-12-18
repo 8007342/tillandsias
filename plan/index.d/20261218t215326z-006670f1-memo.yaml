@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lemonade-model-churn-must-not-hang-a-shared-gpu
+    field: status
+    value: completed
+    ts: "2026-12-18T21:53:26Z"
+    host: memo
+
+events:
+  - packet_id: lemonade-model-churn-must-not-hang-a-shared-gpu
+    event:
+      type: completed
+      ts: "2026-12-18T21:53:26Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2545 merged 01e85dec4: one llamacpp backend per profile with the others pruned (gpu-cuda opt-in); every lane /load flock-serialised with a 20 s evicting-load floor (provisional pending 2568-tj5m M3); litmus inference-lemonade-load-churn-rate-floor 6 arms
