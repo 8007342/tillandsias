@@ -58,6 +58,20 @@ LEMONADE_BIN="${LEMONADE_BIN:-$LEMONADE_TOOLS/lemond}"
 LEMONADE_PORT="${LEMONADE_PORT:-13305}"
 LEMONADE_ROOT="${LEMONADE_ROOT:-/home/ollama/.ollama/models/.lemonade}"
 
+# FastFlowLM, Lemonade's flm:npu backend (order 2936-rsgq, slice of 543). Only
+# with an NPU node passed in (2932-v7kd), and only by this pinned fetch: the
+# lane locks lemond's own fetching (no_fetch_executables) once its llama.cpp
+# backend is in place. Fetch-only, never vendored: LICENSE_BINARY.txt allows
+# unmodified redistribution, but shipping it is an operator decision.
+# 1.0.14 is the version Lemonade 2026.50.5 asks for (system-info
+# download_filename). Its archive has no top folder; lemond reads
+# cache/bin/flm/npu and its version.txt. TO BUMP: version and digest together,
+# in step with LEMONADE_VERSION.
+FLM_VERSION="1.0.14"
+FLM_SHA256="${FLM_SHA256:-5b72ad4292e7348d6aa7170c26527aa5a5ea87a49557dd19290fadd4fbf3291c}"
+FLM_URL="${FLM_URL:-https://github.com/FastFlowLM/FastFlowLM/releases/download/v${FLM_VERSION}/fastflowlm_${FLM_VERSION}_linux.tar.gz}"
+FLM_ACCEL_DIR="${FLM_ACCEL_DIR:-/dev/accel}"
+
 # Fetch, verify, then unpack the pinned engine. Returns non-zero (and logs one
 # line with a reason=) on any refusal; never executes an unverified payload.
 tillandsias_lemonade_install() {
@@ -90,6 +104,41 @@ tillandsias_lemonade_install() {
     rm -rf "$_tli_tmp" "$LEMONADE_TOOLS"
     mv "$LEMONADE_TOOLS.partial" "$LEMONADE_TOOLS"
     echo "[inference] lemonade: engine $LEMONADE_VERSION/$LEMONADE_ARCH verified (sha256 ok) and installed into the model volume" >&2
+}
+
+# Fetch, verify, then unpack the pinned FastFlowLM where lemond looks for it.
+# Returns 0 with nothing to do when no NPU node is usable here or the pinned
+# version is already in place; non-zero with a reason= on any refusal.
+tillandsias_lemonade_flm_install() {
+    _tlf_dir="$LEMONADE_ROOT/cache/bin/flm/npu"
+    _tlf_npu=""
+    for _tlf_node in "$FLM_ACCEL_DIR"/accel*; do
+        if [ -r "$_tlf_node" ] && [ -w "$_tlf_node" ]; then _tlf_npu="$_tlf_node"; break; fi
+    done
+    [ -n "$_tlf_npu" ] || return 0
+    [ "$(cat "$_tlf_dir/version.txt" 2>/dev/null)" = "v$FLM_VERSION" ] && return 0
+    if ! command -v sha256sum >/dev/null 2>&1; then
+        echo "[inference] lemonade: flm:npu not installed reason=engine-integrity-refused:no-verifier" >&2
+        return 1
+    fi
+    _tlf_tmp="$(mktemp -d 2>/dev/null)" || { echo "[inference] lemonade: flm:npu not installed — no temp dir" >&2; return 1; }
+    if ! curl -fsSL --retry 2 -o "$_tlf_tmp/flm.tar.gz" "$FLM_URL"; then
+        echo "[inference] lemonade: flm:npu not installed — download of FastFlowLM $FLM_VERSION failed" >&2
+        rm -rf "$_tlf_tmp"; return 1
+    fi
+    _tlf_got="$(sha256sum "$_tlf_tmp/flm.tar.gz" 2>/dev/null | cut -d" " -f1)"
+    if [ "$_tlf_got" != "$FLM_SHA256" ]; then
+        echo "[inference] lemonade: flm:npu not installed — FastFlowLM $FLM_VERSION digest mismatch reason=engine-integrity-refused:payload-digest-mismatch" >&2
+        rm -rf "$_tlf_tmp"; return 1
+    fi
+    if ! mkdir -p "$_tlf_dir.partial" || ! tar -xzf "$_tlf_tmp/flm.tar.gz" -C "$_tlf_dir.partial"; then
+        echo "[inference] lemonade: flm:npu not installed — cannot unpack into $_tlf_dir" >&2
+        rm -rf "$_tlf_tmp" "$_tlf_dir.partial"; return 1
+    fi
+    printf 'v%s' "$FLM_VERSION" > "$_tlf_dir.partial/version.txt"
+    rm -rf "$_tlf_tmp" "$_tlf_dir"
+    mv "$_tlf_dir.partial" "$_tlf_dir"
+    echo "[inference] lemonade: flm:npu $FLM_VERSION verified (sha256 ok) for $_tlf_npu" >&2
 }
 
 # Fetch, verify, then unpack lemond's web app into resources/web-app beside
@@ -143,6 +192,7 @@ tillandsias_lemonade_lane() {
     (
         tillandsias_lemonade_install || exit 0
         tillandsias_lemonade_webapp_install || true
+        tillandsias_lemonade_flm_install || true
         tillandsias_lemonade_provision &
         echo "[inference] lemonade: starting — forges reach http://inference:${LEMONADE_PORT}/api/v1" >&2
         HF_HOME="$LEMONADE_ROOT/hf" exec "$LEMONADE_BIN" \
