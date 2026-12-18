@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2891-v9mr, order:2917-tgbj, order:2930-frvk, spec:inference-policy-router
+-- @trace order:2935-w5e4, order:2891-v9mr, order:2917-tgbj, order:2930-frvk, spec:inference-policy-router
 --
 -- test-router-turn-knobs.lua — per-class turn knobs in the forge router
 -- (operator question 2026-12-16): the real images/default/opencode-router.mjs
@@ -21,7 +21,7 @@
 --               class with thinking false never sends it; no default body has a
 --               reasoning_budget_tokens or thinking_budget_tokens
 --   5 SEQFIT    a ~20k-token turn whose role prefers Small (ctx 32768, np 4,
---               kv-unified: 14745 per sequence): fit_by_seq off picks Small
+--               split slots: 8192 per sequence): fit_by_seq off picks Small
 --               (today: the pool fits), on picks Big (131072); the span names
 --               est_ctx and seq_limit
 --   6 EVENT     router.decision carries class, model, thinking, reasoning_budget,
@@ -171,7 +171,8 @@ out.knobs = await session("knobs", after, knobFile, "linux-cuda", [...CLASSES,
 // SEQFIT: FAST prefers Small; a ~20k-token turn fits Small's pool but not its sequence.
 const seqRoles = fit => ({ turn_knobs: { fit_by_seq: fit, classes: {} }, profiles: { t: { max_resident: 4,
   roles: { FAST: ["Small", "Big"], CODE: ["Big"], THINK: ["Big"] }, preload: ["Small", "Big"],
-  llamacpp_args: { Small: "--parallel 4 --kv-unified" } } } });
+  // 2935-w5e4: split slots (no --kv-unified): one unified sequence may now use the whole pool.
+  llamacpp_args: { Small: "--parallel 4" } } } });
 writeFileSync(`${dir}/seq-off.json`, JSON.stringify(seqRoles(false)));
 writeFileSync(`${dir}/seq-on.json`, JSON.stringify(seqRoles(true)));
 MODELS = [mk("Small", 32768), mk("Big", 131072)];
@@ -253,9 +254,9 @@ arm("4 BUDGET reasoning_budget_tokens sent per request when set, never with thin
 -- 5 SEQFIT
 local so, sn = body(last(r.seqOff.bodies.long)), body(last(r.seqOn.bodies.long))
 local eo, en = r.seqOff.events[1] or {}, r.seqOn.events[1] or {}
-arm("5 SEQFIT fit_by_seq off keeps Small (pool fits); on picks Big (Small's sequence holds 14745)",
-    so.model == "Small" and sn.model == "Big" and en.seq_limit == 131072 and eo.seq_limit == 14745
-        and tonumber(en.est_ctx) and en.est_ctx > 14745 and en.est_ctx < 32768,
+arm("5 SEQFIT fit_by_seq off keeps Small (pool fits); on picks Big (Small's sequence holds 8192)",
+    so.model == "Small" and sn.model == "Big" and en.seq_limit == 131072 and eo.seq_limit == 8192
+        and tonumber(en.est_ctx) and en.est_ctx > 8192 and en.est_ctx < 32768,
     "off=" .. tostring(so.model) .. " on=" .. tostring(sn.model) .. " ev=" .. json.encode(en) .. " err=" .. tostring(r.seqOn.err))
 
 -- 6 EVENT
@@ -278,7 +279,7 @@ for _, e in ipairs({ fe, te, de }) do
 end
 arm("6 EVENT router.decision names the turn's class, knobs, sizing, usage and provenance; keys allowlisted",
     fe.class == "pinned:FAST" and fe.model == "Qwen3-4B-Instruct-2507-GGUF" and fe.thinking == false
-        and fe.max_tokens == 256 and tonumber(fe.est_ctx) and fe.seq_limit == 14745
+        and fe.max_tokens == 256 and tonumber(fe.est_ctx) and fe.seq_limit == 32768
         and fe.tokens_in == 20 and fe.tokens_out == 7 and tonumber(fe.latency_ms) and fe.outcome == "ok"
         and tonumber(fe.ts_ms) and fe.ts_ms > 1700000000000 and fe.provider == "lemonade" and fe.model_version == "Q4_K_M"
         and te.reasoning_budget == 512 and de.outcome == "ok" and de.thinking == nil and de.max_tokens == nil

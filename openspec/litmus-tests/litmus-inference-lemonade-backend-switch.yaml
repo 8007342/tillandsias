@@ -1,0 +1,30 @@
+# @trace spec:inference-container
+# @trace order:2933-f9n7, order:2557-9tjn
+#
+# Order 2933-f9n7 (measured on lenovinha 2026-12-17): the lane's one-backend lock is
+# saved in the model volume, so a volume first provisioned with vulkan refused cuda on
+# every later start and served the models with the old build.
+name: litmus:inference-lemonade-backend-switch
+spec: inference-container
+phase: pre-build
+description: "A model volume first provisioned with one llama.cpp backend ends up serving the backend the host asks for now, with the one-backend lock restored after success and after failure"
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains images/inference/lemonade-lane.sh
+
+critical_path:
+  - step: "a locked vulkan volume asked for cuda serves cuda; a failed install stays put, says so, and is locked (behavioural, stubbed lemonade CLI)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-inference-lemonade-backend-switch.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:inference-lemonade-backend-switch:5 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-container"
+  expected_log: "backend llamacpp:cuda ready"
+  log_fields:
+    spec: "inference-container"
+    test: "litmus-inference-lemonade-backend-switch"
+    artifact: "images/inference/lemonade-lane.sh"

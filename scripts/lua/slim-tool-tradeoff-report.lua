@@ -1,4 +1,4 @@
--- @trace order:2930-frvk, order:2916-irmp, order:2886-qv5i, spec:inference-policy-router
+-- @trace order:2930-frvk, order:2916-irmp, order:2886-qv5i, order:2935-w5e4, order:2938-qxq6, spec:inference-policy-router
 -- @env HOME XDG_STATE_HOME LOCALAPPDATA STT_LOG STT_CUTOFF STT_FORMAT STT_JSON STT_PROFILE STT_NO_GIT GIT_CEILING_DIRECTORIES
 -- @read-env STT_LOG
 --
@@ -20,7 +20,8 @@
 -- Other kinds and unparsable lines are skipped (and counted).
 --
 -- Split: STT_CUTOFF = ISO UTC (2026-12-17T18:00:00Z) or epoch ms. Default: the
--- committer time of the #2510 commit on HEAD (git log --grep '(#2510)'); not on
+-- committer time of the commit landing #2510 on HEAD (land-train 1b2102b0e,
+-- found by git log -E --grep '[(,]#2510[,)]'); not on
 -- HEAD and no STT_CUTOFF: could-not-run. A span is placed by ts_ms (2891-v9mr);
 -- without ts_ms, by its digest file's day when that day is wholly before/after
 -- the cutoff, else "undated".
@@ -44,6 +45,12 @@
 --   delegations      sum of task_calls (2930-frvk)
 --   experts_calls    sum of experts_calls (2930-frvk)
 --   tool_calls       sum of tool_calls (2930-frvk)
+--   cold_refused     spans whose cold-load guard refused a model (2935-w5e4)
+--   classifier_absent spans that took CODE unasked, the classifier not resident (2935-w5e4)
+--   retried          spans with attempt > 1 (2935-w5e4)
+--   (these three are only sent when they happened, so they are n/a for a group
+--   with no span carrying prefix_stable/prefix_common_bytes (2938-qxq6, landed
+--   with them), i.e. recorded before the router could say so)
 -- The call counts are the PREVIOUS assistant message's (one turn late), so a
 -- task's last turn's calls, if any, are not counted.
 --
@@ -116,7 +123,7 @@ if nonempty(cutoff_src) then
     if not cutoff then verdict.could_not_run(NAME, "bad STT_CUTOFF (" .. cutoff_src .. "): ISO UTC like 2026-12-17T18:00:00Z, or epoch ms") end
     cutoff_src = "STT_CUTOFF"
 elseif use_git then
-    local r = git({ "log", "-1", "--format=%ct %h", "--grep=(#2510)", "HEAD" })
+    local r = git({ "log", "-1", "--format=%ct %h", "-E", "--grep=[(,]#2510[,)]", "HEAD" })
     local ct, sha = (r.stdout or ""):match("^(%d+) (%x+)")
     if r.code ~= 0 or not ct then
         verdict.could_not_run(NAME, "#2510 (2916-irmp) is not on HEAD yet: pass STT_CUTOFF=<ISO UTC or epoch ms>")
@@ -162,7 +169,8 @@ local function group(period, profile, agent)
     if not g then
         g = { period = period, profile = profile, agent = agent, spans = 0, ok = 0, refusals = 0,
             tav_n = 0, tav_bad = 0, rep_n = 0, rep_yes = 0, conv_turns = 0, convs = {},
-            task_n = 0, task_sum = 0, exp_n = 0, exp_sum = 0, tc_n = 0, tc_sum = 0 }
+            task_n = 0, task_sum = 0, exp_n = 0, exp_sum = 0, tc_n = 0, tc_sum = 0,
+            new_n = 0, cold = 0, cls_absent = 0, retried = 0 }
         groups[k] = g; order[#order + 1] = k
     end
     return g
@@ -201,6 +209,10 @@ for _, f in ipairs(files) do
                 local v = tonumber(e[p[1]])
                 if v then g[p[2] .. "_n"] = g[p[2] .. "_n"] + 1; g[p[2] .. "_sum"] = g[p[2] .. "_sum"] + v end
             end
+            if e.prefix_stable ~= nil or e.prefix_common_bytes ~= nil or e.attempt ~= nil then g.new_n = g.new_n + 1 end
+            if e.cold_refused ~= nil then g.cold = g.cold + 1 end
+            if e.classifier_absent == true then g.cls_absent = g.cls_absent + 1 end
+            if (tonumber(e.attempt) or 1) > 1 then g.retried = g.retried + 1 end
             if type(e.conv) == "string" then
                 g.conv_turns = g.conv_turns + 1
                 local c = g.convs[e.conv]
@@ -222,7 +234,8 @@ local function ratio(a, n) return n > 0 and string.format("%d/%d", a, n) or NA e
 local function per(a, n) return n > 0 and string.format("%.2f", a / n) or NA end
 local function sum(s, n) return n > 0 and s or NA end
 local COLS = { "period", "profile", "agent", "spans", "tasks", "turns_per_task", "task_success", "turn_ok",
-    "refusals", "tool_fail", "repeated_call", "delegations", "experts_calls", "tool_calls" }
+    "refusals", "tool_fail", "repeated_call", "delegations", "experts_calls", "tool_calls",
+    "cold_refused", "classifier_absent", "retried" }
 local rows = {}
 for _, k in ipairs(order) do
     local g = groups[k]
@@ -232,7 +245,8 @@ for _, k in ipairs(order) do
         tasks = tasks > 0 and tasks or NA, turns_per_task = per(g.conv_turns, tasks), task_success = ratio(succ, tasks),
         turn_ok = ratio(g.ok, g.spans), refusals = g.refusals, tool_fail = ratio(g.tav_bad, g.tav_n),
         repeated_call = ratio(g.rep_yes, g.rep_n), delegations = sum(g.task_sum, g.task_n),
-        experts_calls = sum(g.exp_sum, g.exp_n), tool_calls = sum(g.tc_sum, g.tc_n) }
+        experts_calls = sum(g.exp_sum, g.exp_n), tool_calls = sum(g.tc_sum, g.tc_n),
+        cold_refused = sum(g.cold, g.new_n), classifier_absent = sum(g.cls_absent, g.new_n), retried = sum(g.retried, g.new_n) }
 end
 
 -- provenance: Model:/Lane: trailers before/after the cutoff
@@ -265,7 +279,7 @@ else
 end
 
 local notes = {
-    "n/a = not recorded on any span of the group: agent, tasks, turns_per_task, task_success, delegations, experts_calls and tool_calls are recorded from 2930-frvk on; tool_fail and repeated_call from 2917-tgbj on",
+    "n/a = not recorded on any span of the group: agent, tasks, turns_per_task, task_success, delegations, experts_calls and tool_calls are recorded from 2930-frvk on; tool_fail and repeated_call from 2917-tgbj on; cold_refused, classifier_absent and retried from 2935-w5e4/2938-qxq6 on",
     "call counts are the previous assistant message's (one turn late)",
 }
 local before_spans = 0

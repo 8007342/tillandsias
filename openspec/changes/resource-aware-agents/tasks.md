@@ -1,0 +1,19 @@
+# Tasks — resource-aware-agents (2918-wpqb)
+
+Measure before code. Each packet's first task is its probe.
+
+## 2918-gnyp — resources_now (S-M)
+- [ ] Probe: list the readable sources on doris (Lemonade /health, Windows GPU shared-memory counters, WSL meminfo) and on macuahuitl (nvidia-smi, /proc/meminfo); note which fields are null on which host
+- [ ] Pure function: sources -> the per-device answer, with a size test (at most 1024 tokens)
+- [ ] Expose it through forge-plan; red-first fixture with a recorded /health and a recorded nvidia-smi line
+
+## 2918-ciqi — GPU job room by host strategy (M-L)
+- [ ] Probe A (macuahuitl, coordinator): CUDA demote/restore. --n-cpu-moe 36 -> 40 -> 44 -> N -> 36 at the param_set ctx. Time unload_ms and load_ms; record VRAM, RSS, TTFT and tok/s for each
+- [ ] Probe B (doris): unified-memory pause/reload. Qwen4 at ctx 65536: unload_ms, then cold and warm load_ms, free RAM before and after
+- [ ] Broker: GPU-need branch on the 2094-65yz admission queue. Strategy chosen by memory kind; restore after the job; demote/pause/restore events carry the cost and the freed room
+- [ ] Router (with memo): busy fat model waited for, never replaced by another fat model; no load larger than resources_now's free memory
+
+## 2918-hy7e — delegation by resource (M)
+- [ ] Exit criterion 1: a slim sub-agent prompt that fits 8192 tokens, measured by the router's counter (windows-small's slim-8k is the starting point)
+- [ ] Role map: orchestrator and sub-agent roles per profile; the forge methodology note says the orchestrator plans and reviews, and sub-agents run long tool loops
+- [ ] Yield: while a pause or demote holds, the orchestrator sends no GPU turn

@@ -12,7 +12,9 @@
 --              span without ts_ms in curated-2026-12-17 is undated at the
 --              default cutoff and before at the moved one
 --   3 NA       a field no span of the group recorded is n/a, never 0; a
---              recorded zero (the workers' delegations) stays 0
+--              recorded zero (the workers' delegations) stays 0; cold_refused,
+--              classifier_absent and retried (2935-w5e4) are n/a for a group
+--              with no 2935/2938-era span
 --   4 CONTROL  linux spans never leak into windows-small (its tool_fail stays
 --              1/2 though linux holds two failures; delegations 2, not 9), and
 --              STT_PROFILE=windows-small drops linux rows and changes none
@@ -66,7 +68,8 @@ T:arm("1 GROUP windows-small: before/-, after/orchestrator, after/worker, undate
         and orc.spans == "3" and orc.tasks == "1" and orc.turns_per_task == "3.00" and orc.task_success == "1/1"
         and orc.delegations == "2" and orc.experts_calls == "1" and orc.repeated_call == "1/3"
         and wk.spans == "3" and wk.tasks == "2" and wk.turns_per_task == "1.50" and wk.task_success == "1/2"
-        and wk.tool_fail == "1/1" and ud.spans == "1", o)
+        and wk.tool_fail == "1/1" and ud.spans == "1"
+        and orc.cold_refused == "1" and orc.classifier_absent == "1" and orc.retried == "1", o)
 
 -- 2 SPLIT
 local moved = run{ STT_CUTOFF = "2026-12-19T00:00:00Z" }
@@ -78,7 +81,8 @@ T:arm("2 SPLIT a later cutoff puts every span before; the undated day file is pl
 -- 3 NA
 T:arm("3 NA an unrecorded field is n/a, never 0; a recorded zero stays 0",
     b.delegations == "n/a" and b.experts_calls == "n/a" and b.tasks == "n/a" and b.turns_per_task == "n/a"
-        and b.task_success == "n/a" and ud.tool_fail == "n/a" and wk.delegations == "0", json.encode(b) .. json.encode(wk))
+        and b.task_success == "n/a" and ud.tool_fail == "n/a" and wk.delegations == "0"
+        and wk.cold_refused == "n/a" and b.classifier_absent == "n/a", json.encode(b) .. json.encode(wk))
 
 -- 4 CONTROL
 local only = run{ STT_CUTOFF = CUT, STT_PROFILE = "windows-small" }
@@ -87,7 +91,7 @@ for k, r in pairs(only) do
     for c, x in pairs(r) do if (rows[k] or {})[c] ~= x then same = false end end
 end
 T:arm("4 CONTROL other profiles never leak into windows-small; STT_PROFILE drops them and changes nothing",
-    b.tool_fail == "1/2" and orc.delegations == "2" and orc.tool_fail == "0/3" and has(rows, "/linux/") == 2 and same,
+    b.tool_fail == "1/2" and orc.delegations == "2" and orc.cold_refused == "1" and orc.tool_fail == "0/3" and has(rows, "/linux/") == 2 and same,
     json.encode(only))
 
 -- 5 EXCLUDE
