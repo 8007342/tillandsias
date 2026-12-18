@@ -19,7 +19,8 @@ packets:
       - "same outputs on a recorded fixture"
       - "both .sh retired or reduced to a toolbox shim"
       - "the shell-to-lua ratchet count drops by 2"
-    verifiable_closure: "a Lua fixture test that is red before the port and green after"
+    verifiable_closure: "scripts/lua/test-bench-accel-lane.lua and scripts/lua/test-bench-prompt-uniqueness.lua, each red before its port"
+    unscoreable: "fixture-scored"
     events:
     - {type: filed, ts: "2026-12-17T23:18:46Z", host: doris, summary: "filed with the coordinator's OK"}
     - {type: claimed, ts: "2026-12-17T23:18:46Z", host: doris, summary: "claimed by doris"}
