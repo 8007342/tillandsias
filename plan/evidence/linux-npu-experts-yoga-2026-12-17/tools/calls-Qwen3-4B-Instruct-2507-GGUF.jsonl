@@ -1,0 +1,20 @@
+{"id":"t01","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"enclave network specification"},"content":"","secs":2.731966,"parse_ok":true,"right":true}
+{"id":"t02","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"which branch do linux hosts checkpoint to in the project's methodology"},"content":"","secs":1.788098,"parse_ok":true,"right":true}
+{"id":"t03","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"how the proxy container caches downloads"},"content":"","secs":1.414864,"parse_ok":true,"right":true}
+{"id":"t04","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"rules for how secrets reach the vault container"},"content":"","secs":1.506720,"parse_ok":true,"right":true}
+{"id":"t05","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"what is a litmus test"},"content":"","secs":1.405933,"parse_ok":true,"right":true}
+{"id":"t06","expect":"read_file","name":"read_file","args":{"path":"README.md"},"content":"","secs":1.125849,"parse_ok":true,"right":true}
+{"id":"t07","expect":"read_file","name":"read_file","args":{"path":"images/inference/entrypoint.sh"},"content":"","secs":1.384632,"parse_ok":true,"right":true}
+{"id":"t08","expect":"read_file","name":"read_file","args":{"path":"Cargo.toml"},"content":"","secs":1.176219,"parse_ok":true,"right":true}
+{"id":"t09","expect":"read_file","name":"read_file","args":{"path":"methodology.yaml"},"content":"","secs":1.173885,"parse_ok":true,"right":true}
+{"id":"t10","expect":"read_file","name":"read_file","args":{"path":"scripts/install.sh"},"content":"","secs":1.177783,"parse_ok":true,"right":true}
+{"id":"t11","expect":"grep","name":"grep","args":{"pattern":"TODO","path":"."},"content":"","secs":1.293795,"parse_ok":true,"right":true}
+{"id":"t12","expect":"grep","name":"grep","args":{"pattern":"fn main","path":"."},"content":"I'll help you find where `fn main` is defined. Since this is a Rust project, I'll search for the main function definition in the codebase.\n\n","secs":2.893423,"parse_ok":true,"right":true}
+{"id":"t13","expect":"grep","name":"grep","args":{"pattern":"OLLAMA_HOST","path":"."},"content":"","secs":1.386443,"parse_ok":true,"right":true}
+{"id":"t14","expect":"grep","name":"grep","args":{"pattern":"unwrap","path":"crates"},"content":"","secs":1.415662,"parse_ok":true,"right":true}
+{"id":"t15","expect":"grep","name":"grep","args":{"pattern":"LEMONADE_PORT"},"content":"","secs":1.203584,"parse_ok":true,"right":true}
+{"id":"n01","expect":"NONE","name":null,"args":null,"content":"12 plus 30 is 42.","secs":0.735340,"parse_ok":true,"right":true}
+{"id":"n02","expect":"NONE","name":null,"args":null,"content":"You're welcome! In French, \"Thank you\" is \"Merci.\" 😊","secs":1.060049,"parse_ok":true,"right":true}
+{"id":"n03","expect":"NONE","name":null,"args":null,"content":"A git branch is a parallel line of development in a version control system, allowing multiple features or changes to be developed independently without affecting the main codebase.","secs":1.688638,"parse_ok":true,"right":true}
+{"id":"n04","expect":"NONE","name":null,"args":null,"content":"Five lines, each with five syllables, to capture the essence of winter:\n\nSnow falls softly,  \nSilent, still, and white—  \nWinter's hush, deep and still.","secs":2.053282,"parse_ok":true,"right":true}
+{"id":"n05","expect":"NONE","name":null,"args":null,"content":"Yes","secs":0.278700,"parse_ok":true,"right":true}

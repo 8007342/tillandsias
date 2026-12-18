@@ -1,0 +1,20 @@
+{"id":"t01","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"enclave network"},"content":"","secs":2.517349,"parse_ok":true,"right":true}
+{"id":"t02","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"which branch do linux hosts checkpoint to"},"content":"","secs":2.604387,"parse_ok":true,"right":true}
+{"id":"t03","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"proxy container caches downloads"},"content":"","secs":2.449228,"parse_ok":true,"right":true}
+{"id":"t04","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"rules for how secrets reach the vault container"},"content":"","secs":2.704802,"parse_ok":true,"right":true}
+{"id":"t05","expect":"experts_retrieve","name":"experts_retrieve","args":{"query":"what is a litmus test"},"content":"","secs":2.579264,"parse_ok":true,"right":true}
+{"id":"t06","expect":"read_file","name":"read_file","args":{"path":"README.md"},"content":"","secs":2.221344,"parse_ok":true,"right":true}
+{"id":"t07","expect":"read_file","name":null,"args":null,"content":"I cannot read or access files directly as per the tools available. The requested file \"images/inference/entrypoint.sh\" cannot be opened or read using the available functions. Please let me know if the","secs":3.612801,"parse_ok":true,"right":false}
+{"id":"t08","expect":"read_file","name":"read_file","args":{"path":"Cargo.toml"},"content":"","secs":2.360663,"parse_ok":true,"right":true}
+{"id":"t09","expect":"read_file","name":"read_file","args":{"path":"methodology.yaml"},"content":"","secs":2.277838,"parse_ok":true,"right":true}
+{"id":"t10","expect":"read_file","name":"read_file","args":{"path":"scripts/install.sh"},"content":"","secs":2.320628,"parse_ok":true,"right":true}
+{"id":"t11","expect":"grep","name":"grep","args":{"path":".","pattern":"TODO"},"content":"","secs":2.452799,"parse_ok":true,"right":true}
+{"id":"t12","expect":"grep","name":"grep","args":{"path":".","pattern":"fn\\s+main"},"content":"I need to find where `fn main` is defined in the codebase. I'll search for this function definition.","secs":3.460928,"parse_ok":true,"right":false}
+{"id":"t13","expect":"grep","name":"grep","args":{"path":".","pattern":"OLLAMA_HOST"},"content":"","secs":2.451354,"parse_ok":true,"right":true}
+{"id":"t14","expect":"grep","name":"grep","args":{"path":"crates/","pattern":"unwrap"},"content":"","secs":2.436944,"parse_ok":true,"right":true}
+{"id":"t15","expect":"grep","name":"grep","args":{"path":".","pattern":"LEMONADE_PORT"},"content":"","secs":2.521069,"parse_ok":true,"right":true}
+{"id":"n01","expect":"NONE","name":null,"args":null,"content":"12 plus 30 is 42.","secs":1.961268,"parse_ok":true,"right":true}
+{"id":"n02","expect":"NONE","name":null,"args":null,"content":"You're welcome! Merci. 😊","secs":1.851260,"parse_ok":true,"right":true}
+{"id":"n03","expect":"NONE","name":null,"args":null,"content":"A git branch is a parallel line of development in a project, allowing multiple features or changes to be developed independently without affecting the main codebase.","secs":2.698944,"parse_ok":true,"right":true}
+{"id":"n04","expect":"NONE","name":null,"args":null,"content":"Here is a haiku about winter:\n\nSnow blankets the land,  \nSilent trees stand still,  \nWinter's hush falls.","secs":2.564008,"parse_ok":true,"right":true}
+{"id":"n05","expect":"NONE","name":null,"args":null,"content":"Yes","secs":1.680960,"parse_ok":true,"right":true}
