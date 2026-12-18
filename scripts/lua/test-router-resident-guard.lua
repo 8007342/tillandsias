@@ -139,9 +139,11 @@ async function scenario(prof, st, payload, extraEnv = {}) {
   return { status: -1, calls: [], bodies: [], decisions: [] };
 }
 const msg = (content) => ({ model: "think", messages: [{ role: "user", content }] });
+// 2943-f7su: an over-limit turn after a short first exchange (its fixed part fits).
+const msgLong = (content) => ({ model: "think", messages: [{ role: "user", content: "start" }, { role: "assistant", content: "ok" }, { role: "user", content }] });
 const big = "x".repeat(180000); // ~60k tokens by chars/3
 const outv = {};
-outv.overflow = await scenario(profile({ bigCtx: 32768 }), { loaded: loadedOf(32768) }, msg(big));
+outv.overflow = await scenario(profile({ bigCtx: 32768 }), { loaded: loadedOf(32768) }, msgLong(big));
 outv.vision = await scenario(profile(), { loaded: loadedOf() }, { model: "think", messages: [{ role: "user", content: [
   { type: "text", text: "what is in this picture" }, { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }] }] });
 outv.busy = await scenario(profile({ roles: { CODE: ["Big-A", "Big-B"], THINK: ["Big-A", "Big-B"] } }), { loaded: loadedOf(), chat: ["busy", "busy"] }, msg("hello"));
@@ -151,7 +153,7 @@ outv.wrongctx = await scenario(profile(), { loaded: loadedOf(32768) }, msg("hell
 outv.retry = await scenario(profile(), { loaded: loadedOf(), chat: ["500"] }, msg("hello"));
 outv.exhausted = await scenario(profile(), { loaded: loadedOf(), chatDefault: "500" }, msg("hello"));
 outv.stream = await scenario(profile(), { loaded: loadedOf(), chat: ["cut"] }, { ...msg("hello"), stream: true });
-outv.noctx = await scenario(profile({ bigCtx: 32768 }), { loaded: [loadedOf()[0]], hide: ["Big-B"] }, msg(big));
+outv.noctx = await scenario(profile({ bigCtx: 32768 }), { loaded: [loadedOf()[0]], hide: ["Big-B"] }, msgLong(big));
 outv.kvu = await scenario(profile({ fitBySeq: true }), { loaded: loadedOf() }, msg("y".repeat(240000)));
 outv.noclass = await scenario(profile(), { loaded: loadedOf().slice(1) }, { ...msg("write a sort function"), model: "auto" }, { OPENCODE_ROUTER_REAPPLY_GAP_MS: "0" });
 const plain = msg("hello");

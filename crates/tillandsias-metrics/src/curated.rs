@@ -231,6 +231,14 @@ const ROUTER_DECISION: &[Field] = &[
     // 2938-qxq6: prompt-prefix stability against the model's recent turns.
     opt("prefix_stable", Ty::Bool),
     opt("prefix_common_bytes", Ty::Count),
+    // 2943-f7su: the agent (chat|compaction), the refusal token (a final
+    // router:fixed-prompt-exceeds-context etc. or router:context-overflow),
+    // the fixed part's tokens, and a trimmed compaction's bytes before/after.
+    opt("agent", Ty::Token),
+    opt("refusal", Ty::Token),
+    opt("fixed_tokens", Ty::Count),
+    opt("bytes_before", Ty::Count),
+    opt("bytes_after", Ty::Count),
 ];
 
 fn schema_for(kind: &str) -> Option<&'static [Field]> {
@@ -413,8 +421,18 @@ mod tests {
             "note": "router:cold-load-refused-resident-reroute", "reapplied": 2,
             "cold_refused": "Qwen3.6-35B-A3B-MTP-GGUF", "classifier_absent": true, "prefix_stable": true, "prefix_common_bytes": 48211
         });
+        // 2943-f7su fields.
+        let refusal = serde_json::json!({
+            "agent": "chat", "refusal": "router:fixed-prompt-exceeds-context", "fixed_tokens": 30756,
+            "bytes_before": 120000, "bytes_after": 24000
+        });
         let mut ev = ev;
-        for (k, v) in turn.as_object().unwrap() {
+        for (k, v) in turn
+            .as_object()
+            .unwrap()
+            .iter()
+            .chain(refusal.as_object().unwrap())
+        {
             ev[k] = v.clone();
         }
         ev

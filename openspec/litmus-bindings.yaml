@@ -815,6 +815,7 @@ specs:
   - litmus:opencode-local-lanes-parallel-experts
   - litmus:render-surfaces-from-cap
   - litmus:router-ab-verdict
+  - litmus:router-compaction-loop
   - litmus:router-context-meter
   - litmus:router-curated-emit
   - litmus:router-decision-span
