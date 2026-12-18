@@ -484,6 +484,7 @@ const DECISION_FIELDS = new Set(["v", "kind", "session", "trace", "span", "paren
   "ts_ms", "provider", "model_version", "class", "thinking", "reasoning_budget", "max_tokens", "est_ctx", "seq_limit",
   "tokens_in", "tokens_out", "latency_ms",
   "reasoning_tokens", "budget_exhausted", "tool_args_valid", "repeated_call", "cache_n", "prompt_n", "cache_ratio_x100",
+  "attempt", "backoff_ms", "retry_reason", "note", "reapplied", "cold_refused", "classifier_absent",
   "prefix_stable", "prefix_common_bytes"]);
 const TEXT_FIELDS = /^(prompt|answer|body|content|contents|messages|message|text|query|question|excerpt|completion|system|input)$/i;
 function newSpan() {
@@ -542,6 +543,12 @@ function decisionEvent(span) {
     cache_n: count(span.cacheN), prompt_n: count(span.promptN),
     cache_ratio_x100: span.cacheN !== undefined && span.promptN !== undefined && span.cacheN + span.promptN > 0
       ? count(Math.round(span.cacheN * 100 / (span.cacheN + span.promptN))) : undefined,
+    // 2935-w5e4: retries, re-apply and the cold-load guard (counts and tokens only).
+    attempt: count(span.attempt), backoff_ms: count(span.backoffMs),
+    retry_reason: span.retryReason ? curatedToken(span.retryReason) : undefined,
+    note: span.note ? curatedToken(span.note) : undefined, reapplied: count(span.reapplied),
+    cold_refused: span.coldRefused ? curatedToken(span.coldRefused) : undefined,
+    classifier_absent: span.classifierAbsent === true ? true : undefined,
     prefix_stable: typeof span.prefixStable === "boolean" ? span.prefixStable : undefined,
     prefix_common_bytes: count(span.prefixCommon) };
   for (const k of Object.keys(ev)) if (ev[k] === undefined) delete ev[k];
@@ -921,6 +928,116 @@ async function pickResident(selected, models, fits, catalog, signal) {
     return resident.find(m => m.labels.includes("tool-calling")) ?? resident[0];
   });
 }
+// 2935-w5e4 (operator incident 2026-12-17 21:38 macuahuitl; doris hit it twice
+// on Windows): a busy or too-small resident model is WAITED FOR or the turn is
+// refused; it is never replaced by a COLD LOAD that does not fit the free
+// memory. On linux-cuda the router asked for Qwen3.6-35B-A3B-MTP beside a
+// resident Qwen4-35B-A3B: its mmproj OOMed on the GPU, lemond evicted every
+// model and reloaded Qwen3.6 at its default ctx 32768, and the embedder was gone.
+// LARGE is derived from the role map, never a name: the profile's fat list, a
+// CODE/THINK role model that no small role (ROUTER/FAST/DELEGATE/EMBED) shares,
+// or a catalog size (GB, Lemonade /models) of at least OPENCODE_ROUTER_LARGE_GB.
+const LARGE_GB = Number(process.env.OPENCODE_ROUTER_LARGE_GB || 16);
+function isLarge(m) {
+  const id = m?.id;
+  if (!id) return false;
+  if ((PROFILE.fat || []).includes(id)) return true;
+  const small = new Set(["ROUTER", "FAST", "DELEGATE", "EMBED"].flatMap(r => PROFILE.roles[r] || []));
+  if (!small.has(id) && ["CODE", "THINK"].some(r => (PROFILE.roles[r] || []).includes(id))) return true;
+  return Number(m.size) >= LARGE_GB;
+}
+const isResident = (h, id) => Boolean(h?.loaded.some(l => l.id === id && serving(l)));
+function residentLarge(h, catalog) {
+  return (h?.loaded ?? []).filter(l => serving(l) && isLarge(catalog.find(m => m.id === l.id) ?? { id: l.id }));
+}
+// resources_now, the router's stand-in. THE ONE FUNCTION TO SWAP: doris is
+// coordinating the host's read-only resources_now (PR #2525, 2918-gnyp: per
+// device cpu / gpu / npu, total and free memory in MiB, memory kind, a field the
+// host cannot read is null with a reason). This returns that shape so hers drops
+// in: { devices: [{ device: "gpu"|"cpu", free_mib, free_reason }] }. Until it
+// lands it reads Lemonade's GET /system-info for a free-VRAM / free-RAM figure,
+// cached a few seconds; nothing found is null with a reason, never a guess.
+let resourcesCache = { at: 0, v: null };
+const FREE_KEYS = { gpu: /^(free_vram|vram_free|available_vram)(_gb|_mb|_mib|_bytes)?$/i, cpu: /^(free_ram|ram_free|available_ram|free_memory|available_memory)(_gb|_mb|_mib|_bytes)?$/i };
+function findFreeMib(o, re, depth = 0) {
+  if (!o || typeof o !== "object" || depth > 4) return null;
+  for (const [k, v] of Object.entries(o)) {
+    if (re.test(k) && v !== null && Number.isFinite(Number(v))) {
+      const n = Number(v);
+      return /_mi?b$/i.test(k) ? n : /_bytes$/i.test(k) ? n / 2 ** 20 : n * 1024;
+    }
+  }
+  for (const v of Object.values(o)) { const r = findFreeMib(v, re, depth + 1); if (r !== null) return r; }
+  return null;
+}
+async function resourcesNow(signal) {
+  if (resourcesCache.v && Date.now() - resourcesCache.at < 3000) return resourcesCache.v;
+  let info = null, why = "lemonade system-info did not answer";
+  try {
+    const r = await fetch(`${upstream}/system-info`, { signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]) });
+    if (r.ok) info = await r.json(); else why = `lemonade system-info HTTP ${r.status}`;
+  } catch (e) { if (signal.aborted) throw e; }
+  const dev = device => {
+    const free = info ? findFreeMib(info, FREE_KEYS[device]) : null;
+    return { device, free_mib: free, free_reason: free === null ? (info ? "no free-memory figure in lemonade system-info" : why) : null };
+  };
+  const v = { devices: [dev("gpu"), dev("cpu")] };
+  resourcesCache = { at: Date.now(), v };
+  return v;
+}
+// Whether sending to `model` would be a cold load that does not fit. Only while
+// a LARGE model is resident (with none, nothing changes: the pool bound in
+// admits() decides as before). A model of unknown size, or unknown free memory,
+// does not fit (fail safe). A GPU-placed model is measured against free VRAM,
+// a CPU one (recipe/labels say cpu) against free RAM.
+async function coldLoadRefused(model, h, catalog, signal) {
+  if (!model || !h || isResident(h, model.id)) return false;
+  if (!residentLarge(h, catalog).some(l => l.id !== model.id)) return false;
+  const size = Number(model.size);
+  if (!(size > 0)) return true;
+  const rn = await resourcesNow(signal);
+  const cpu = /cpu/i.test(`${model.recipe ?? ""} ${(model.labels || []).join(" ")}`);
+  const room = rn.devices.find(d => d.device === (cpu ? "cpu" : "gpu"))?.free_mib;
+  return !(Number(room) > 0 && size * 1024 * 1.1 <= room);
+}
+// 2935-w5e4 (b): after an evict-all, a wrong-ctx reload or a large model the
+// profile does not preload, the residency has DRIFTED from the role map. The
+// forge never loads or unloads (FORGE-ROUTER-8, 2799-px3k: the host owns load
+// and pull; litmus:local-experts-lemonade-backend arm 18), so the router only
+// DETECTS it: router.decision note router:profile-drift, and the cold-load
+// guard keeps every turn on what is resident meanwhile. The re-apply itself
+// (/load of the preload list and embedder at the role-map ctx) belongs to the
+// host side, beside the lane's preload (images/inference/lemonade-lane.sh).
+const seenResident = new Set();
+function profileCtx(id) {
+  const own = seqShape(id).ctx;
+  if (own) return own;
+  const chat = ["ROUTER", "FAST", "DELEGATE", "CODE", "THINK"].some(r => (PROFILE.roles[r] || []).includes(id));
+  return chat ? PROFILE.chat_ctx_size || 0 : 0;
+}
+function driftOf(h, catalog) {
+  if (!h || h.unsettled) return null;
+  for (const l of h.loaded) if (serving(l)) seenResident.add(l.id);
+  const preload = PROFILE.preload || [];
+  const stray = h.loaded.filter(l => !preload.includes(l.id) && isLarge(catalog.find(m => m.id === l.id) ?? { id: l.id })).map(l => l.id);
+  const missing = preload.filter(id => !isResident(h, id) && (seenResident.has(id) || stray.length));
+  const wrongCtx = preload.filter(id => {
+    const l = h.loaded.find(x => x.id === id);
+    const want = profileCtx(id);
+    return l && l.ctx > 0 && want > 0 && l.ctx !== want;
+  });
+  if (!missing.length && !wrongCtx.length && !stray.length) return null;
+  return { stray, missing, wrongCtx };
+}
+// Notes drift on the span; returns false: the forge fixes nothing itself.
+async function reapplyIfDrifted(h, catalog, signal, span) {
+  const d = driftOf(h, catalog);
+  if (d && span) {
+    span.note = span.note ?? "router:profile-drift";
+    span.reapplied = 0;
+  }
+  return false;
+}
 let lastHealthForLimits = null;
 async function inventory(signal) {
   let r;
@@ -980,7 +1097,17 @@ function seqLimit(ctx, np, unified) {
   const n = Math.max(1, Math.floor(Number(np) || 1));
   if (n === 1) return ctx;
   if (!unified) return Math.floor(ctx / n);
-  return Math.min(ctx, Math.floor(ctx / n * (1 + SEQ_SPARE_SLOTS) * (100 - SEQ_HEADROOM_PERCENT) / 100));
+  // 2935-w5e4 (coordinator ruling 2026-12-17, after the 21:38 and 21:55
+  // incidents): with --kv-unified ONE sequence may use the whole unified pool,
+  // so its limit is the (live) ctx, capped by --kv-unified-per-slot where the
+  // param_set sets it (seqCap). The spare-slots share above under-counted:
+  // Qwen4 at 131072 np 4 said 58982 and an 80k turn was sent elsewhere.
+  return ctx;
+}
+// The per-sequence limit of a model at `ctx`, its kv_unified_per_slot cap applied.
+function seqCap(ctx, shape) {
+  const seq = seqLimit(ctx, shape.np, shape.unified);
+  return shape.perSlot > 0 ? Math.min(seq, shape.perSlot) : seq;
 }
 // A model's server shape from the role map: its default (not _treatment)
 // param_set, else the --parallel / -np and --kv-unified of its llamacpp_args.
@@ -1004,7 +1131,7 @@ async function limits(signal) {
     if (!(ctx > 0)) continue;
     const shape = seqShape(m.id);
     // 2917-tgbj: --kv-unified-per-slot caps one sequence (common/arg.cpp:1641 at b12973).
-    const seq = shape.perSlot > 0 ? Math.min(seqLimit(ctx, shape.np, shape.unified), shape.perSlot) : seqLimit(ctx, shape.np, shape.unified);
+    const seq = seqCap(ctx, shape);
     per[m.id] = { context: seq, output: outputLimit(seq), ctx_size: ctx, np: shape.np, kv_unified: shape.unified,
       source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && (shape.ctx || PROFILE.chat_ctx_size) ? "profile" : "models" };
   }
@@ -1051,11 +1178,20 @@ function classifyKnobs() {
   for (const key of ["top_p", "top_k", "presence_penalty"]) if (k[key] !== undefined) out[key] = k[key];
   return out;
 }
-async function classify(models, text, signal) {
+async function classify(models, text, signal, span = null) {
   const judge = judgeFor(models);
   if (!judge || !text.trim()) return "COMPLEX";
+  // 2935-w5e4 (coordinator): a classifier that is not RESIDENT is never loaded
+  // for a one-word answer (on linux-cuda that load would land beside the 35B).
+  // The turn degrades to the default class CODE, served by the resident
+  // primary, and router.decision says classifier_absent.
+  const h = await residency(signal);
+  if (h && !h.unsettled && !isResident(h, judge.id)) {
+    if (span) span.classifierAbsent = true;
+    return "CODE";
+  }
   // 2587-rbsy: a judge that is not loaded, in a full pool, is not asked.
-  if (!admits(await residency(signal), judge, models.catalog ?? models)) return "COMPLEX";
+  if (!admits(h, judge, models.catalog ?? models)) return "COMPLEX";
   const judges = [judge];
   try {
     const r = await fetch(`${upstream}/chat/completions`, {
@@ -1168,7 +1304,7 @@ async function countTurn(payload, chars, models, signal) {
 // first_turn_exempt), the list is left as it was: nothing better exists.
 function agentLimit(m) {
   const shape = seqShape(m.id);
-  return seqLimit(Number(m.context_length) || 0, shape.np, shape.unified);
+  return seqCap(Number(m.context_length) || 0, shape);
 }
 function agentModels(models) {
   const floor = PROFILE.first_turn_tokens || 0;
@@ -1213,9 +1349,15 @@ function overflowOf(status, text) {
   const e = b?.error ?? {};
   return { promptTokens: Number(e.n_prompt_tokens) || 0, ctx: Number(e.n_ctx) || 0 };
 }
+// Lemonade's default llama.cpp ctx_size for a model loaded without options
+// (the 2026-12-17 incident: Qwen3.6 came up at 32768).
+const LEMONADE_DEFAULT_CTX = Number(process.env.OPENCODE_ROUTER_DEFAULT_CTX || 32768);
 function fitsFor(tools, need) {
   return m => (!tools || m.labels.includes("tool-calling")) &&
-    (!m.context_length || (FIT_BY_SEQ ? agentLimit(m) : m.context_length) >= need);
+    // 2935-w5e4: an UNKNOWN context is Lemonade's default load ctx, never
+    // "fits anything" (fail closed): a model with no context_length was picked
+    // for an 80k turn, cold-loaded at 32768 and refused it.
+    (Number(m.context_length) > 0 ? (FIT_BY_SEQ ? agentLimit(m) : Number(m.context_length)) : LEMONADE_DEFAULT_CTX) >= need;
 }
 function pick(models, task, images, tools, need, pinnedRole = null) {
   const fits = fitsFor(tools, need);
@@ -1308,6 +1450,13 @@ async function selectTurn(res, payload, controller, span) {
     if (e instanceof Unreachable) return void transient(res, payload, 503, unreachable(e.message));
     throw e;
   }
+  // 2935-w5e4 (b): an evict-all or a wrong-ctx reload is put right before the turn.
+  if (!onExpertLane() && await reapplyIfDrifted(lastHealthForLimits, models.catalog ?? models, controller.signal, span)) {
+    try { models = await inventory(controller.signal); } catch (e) {
+      if (e instanceof Unreachable) return void transient(res, payload, 503, unreachable(e.message));
+      throw e;
+    }
+  }
   if (!models.length) return void explain(res, payload, models.excluded?.length
     ? `Router LemonadeLocal cannot route: none of this host's ${PROFILE.name} profile role models (${[...new Set(Object.values(PROFILE.roles).flat())].join(", ")}) is downloaded in Lemonade, and the downloaded ones (${models.excluded.join(", ")}) are not role models the host relay will load. Download a role model on the host, or ask the operator to set OPENCODE_ROUTER_HOST_PROFILE to a profile that lists a downloaded model.`
     : "Router LemonadeLocal cannot route: Lemonade answered but lists no downloaded local chat model. Download one in Lemonade on the host, then ask again.");
@@ -1319,7 +1468,7 @@ async function selectTurn(res, payload, controller, span) {
   // 2778-zczq: expert-serve names its rung's model; on the Experts lane a
   // model the host lists is served as named (still behind the residency bound).
   const named = onExpertLane() ? models.find(m => m.id === payload.model) ?? null : null;
-  const task = pinned ?? (named ? "THINK" : await classify(models, contentText(text?.content), controller.signal));
+  const task = pinned ?? (named ? "THINK" : await classify(models, contentText(text?.content), controller.signal, span));
   // 2875-3w9v: classify() above may ask the small model; the turn itself goes
   // only to a model whose per-sequence limit holds OpenCode's first turn.
   if (!named) models = agentModels(models);
@@ -1334,6 +1483,7 @@ async function selectTurn(res, payload, controller, span) {
   // 2891-v9mr: the class's output cap, when the role map sets one, is the reserve.
   const knobs = onExpertLane() ? {} : knobsFor(span.role);
   let need = count.tokens + (knobs.max_tokens ?? OUTPUT_RESERVE);
+  const turnNeed = need;
   span.class = pinned ? `pinned:${pinned}` : named ? "expert" : task;
   span.estCtx = need;
   span.candidates = models.filter(m => (!images || m.labels.includes("vision")) && fitsFor(tools, need)(m)).length;
@@ -1346,7 +1496,12 @@ async function selectTurn(res, payload, controller, span) {
       return void explain(res, payload, "Router LemonadeLocal cannot route: no downloaded local chat model in Lemonade has the image/tool capabilities this turn needs. Download one in Lemonade on the host, then ask again.");
     }
     const ctx = Number(widest.context_length) || 0;
-    if ((count.exact && count.tokens >= ctx) || (!count.exact && count.calibrated && count.tokens > ctx * 1.15)) {
+    // 2935-w5e4: a RESIDENT model's loaded ctx is a fact, not a guess: a turn
+    // clearly past it is refused even on the uncalibrated chars/3 estimate.
+    const residentCtx = isResident(lastHealthForLimits, widest.id);
+    // An uncalibrated estimate half again past a known ctx is not uncertain either.
+    if ((count.exact && count.tokens >= ctx) || (!count.exact && (count.calibrated || residentCtx) && count.tokens > ctx * 1.15) ||
+        (!count.exact && ctx > 0 && count.tokens > ctx * 1.5)) {
       span.outcome = "fit_fail";
       return void overflowReply(res, overflowText(count.tokens, count.source, ctx, widest.id),
         countHeaders);
@@ -1356,6 +1511,37 @@ async function selectTurn(res, payload, controller, span) {
     need = ctx;
   }
   selected = await pickResident(selected, models, fitsFor(tools, need), models.catalog ?? models, controller.signal);
+  // 2935-w5e4 (a): never a cold load that does not fit the free memory beside a
+  // resident large model. The turn goes to a resident model that holds it (the
+  // class's own resident model first), else it is refused by name; a busy
+  // resident model is waited for (takeSlot), never replaced.
+  let stripImages = false;
+  const catalog = models.catalog ?? models;
+  // 2935-w5e4 (3): beside a resident large model, a turn no RESIDENT model
+  // holds never cold-loads another, whatever the free memory says: it gets the
+  // compaction-shaped 400 (context_length_exceeded) OpenCode compacts on.
+  const noResidentFit = !named && selected && !isResident(lastHealth, selected.id) &&
+    residentLarge(lastHealth, catalog).length > 0 &&
+    !models.some(m => isResident(lastHealth, m.id) && fitsFor(tools, turnNeed)(m));
+  if (noResidentFit || (!named && await coldLoadRefused(selected, lastHealth, catalog, controller.signal))) {
+    const fitsTurn = fitsFor(tools, turnNeed);
+    const resident = models.filter(m => isResident(lastHealth, m.id) && (!tools || m.labels.includes("tool-calling")));
+    const roleFirst = roleModels(span.role === "VISION" ? "THINK" : span.role).map(id => resident.find(m => m.id === id)).filter(Boolean);
+    const order = [...roleFirst, ...resident.filter(m => isLarge(m)), ...resident];
+    const home = order.find(m => fitsTurn(m) && (!images || m.labels.includes("vision"))) ?? order.find(fitsTurn) ?? null;
+    span.coldRefused = selected.id;
+    if (!home) {
+      span.outcome = "fit_fail";
+      span.note = "router:no-resident-fit-compact";
+      const big = order[0] ?? null;
+      return void overflowReply(res, overflowText(count.tokens, count.source, Number(big?.context_length) || 0, big?.id ?? "the resident model") +
+        ` (refused:cold-load-would-not-fit: loading ${selected.id} beside the resident large model would not fit the free memory.)`,
+        { ...countHeaders, "x-router-refusal": "cold-load-would-not-fit" });
+    }
+    if (images && !home.labels.includes("vision")) { span.note = "router:vision-unavailable-resident-only"; stripImages = true; }
+    else span.note = "router:cold-load-refused-resident-reroute";
+    selected = home;
+  }
   span.model = selected.id;
   span.modelVersion = modelVersion(selected);
   if (Number(selected.context_length) > 0) span.seqLimit = agentLimit(selected);
@@ -1370,10 +1556,29 @@ async function selectTurn(res, payload, controller, span) {
       "Start a new session, trim the conversation, or use fewer tools, then ask again.", metered.headers);
   }
   await admitted(selected.id, controller.signal);
-  return { selected, models, task, metered, countHeaders, chars, knobs };
+  return { selected, models, task, metered, countHeaders, chars, knobs, stripImages };
 }
-async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars, knobs }, queued) {
+// 2935-w5e4 (c): a recoverable upstream failure (5xx, a reset connection, or a
+// 400 context overflow right after (b) re-applied the profile's ctx) is retried
+// with exponential back-off and full jitter, at most RETRY_ATTEMPTS more tries
+// within RETRY_DEADLINE_MS, so OpenCode does not hard-stop. Stream safety: every
+// retry happens BEFORE res.writeHead; once a byte has gone to the client, a
+// failure is never retried. Busy (503/429) keeps its own back-off in upstreamFetch.
+const RETRY_ATTEMPTS = () => Math.max(0, Number(process.env.OPENCODE_ROUTER_RETRY_ATTEMPTS ?? 4));
+const RETRY_DEADLINE_MS = () => Math.max(0, Number(process.env.OPENCODE_ROUTER_RETRY_DEADLINE_MS ?? 120000));
+const RETRY_BASE_MS = 500, RETRY_CAP_MS = 8000;
+function retryDelay(attempt) {
+  const scale = backoffUnit() / 1000;
+  const top = Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** attempt) * scale;
+  return Math.round(top / 2 + Math.random() * top / 2);
+}
+async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars, knobs, stripImages }, queued) {
   const body = { ...payload, model: selected.id };
+  // 2935-w5e4: no vision model is resident and none may be cold-loaded: the
+  // image parts become a short note, so a text model can still answer.
+  if (stripImages) body.messages = body.messages.map(m => !Array.isArray(m.content) ? m : { ...m, content: m.content.map(p =>
+    p?.type === "image_url" || p?.type === "input_image" || p?.type === "image"
+      ? { type: "text", text: "[image omitted: no vision model is resident on this host]" } : p) });
   applyKnobs(body, knobs, span);
   toolEvidence(body.messages, span);
   prefixTrack(body, span);
@@ -1385,41 +1590,77 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
       method: "POST", headers: jsonHeaders, body: JSON.stringify(body)
     }, controller.signal);
   };
+  const catalog = models.catalog ?? models;
+  const started = Date.now();
   let response;
-  try {
-    // The model may have been evicted while this turn waited for its slot, so
-    // residency is read again. A send that will load holds serial() until
-    // Lemonade answers: no other turn selects or loads meanwhile.
-    response = await serial(async () => {
-      await awaitSlot(selected, models.catalog ?? models, controller.signal);
-      span.warm = lastHealth.loaded.some(l => l.id === selected.id && serving(l));
-      return span.warm ? null : await send();
-    }) ?? await send();
-  } catch (e) {
-    if (controller.signal.aborted || e instanceof Busy) throw e;
-    return transient(res, payload, 503, unreachable(e.cause?.code || e.message));
-  }
-  if (!response.ok) {
-    const errText = await response.text();
-    const over = overflowOf(response.status, errText);
+  for (let attempt = 0; ; attempt++) {
+    let reason = null, errText = "", over = null, cause = null;
+    try {
+      // The model may have been evicted while this turn waited for its slot, so
+      // residency is read again. A send that will load holds serial() until
+      // Lemonade answers: no other turn selects or loads meanwhile.
+      response = await serial(async () => {
+        await awaitSlot(selected, catalog, controller.signal);
+        span.warm = lastHealth.loaded.some(l => l.id === selected.id && serving(l));
+        return span.warm ? null : await send();
+      }) ?? await send();
+    } catch (e) {
+      if (controller.signal.aborted || e instanceof Busy) throw e;
+      reason = "reset"; cause = e.cause?.code || e.message;
+    }
+    if (!reason && !response.ok) {
+      errText = await response.text();
+      over = overflowOf(response.status, errText);
+      if (over) {
+        // Only an overflow the re-apply just put right is worth another try.
+        const fixed = await serial(async () => reapplyIfDrifted(lastHealth = await residency(controller.signal), catalog, controller.signal, span, true));
+        if (fixed) reason = "exceed_context";
+      } else if (response.status >= 500 && response.status !== 503) {
+        reason = "5xx";
+        await serial(async () => reapplyIfDrifted(lastHealth = await residency(controller.signal), catalog, controller.signal, span, true));
+      }
+    }
+    if (reason) {
+      const wait = retryDelay(attempt);
+      if (attempt < RETRY_ATTEMPTS() && Date.now() - started + wait <= RETRY_DEADLINE_MS()) {
+        span.attempt = attempt + 1;
+        span.backoffMs = (span.backoffMs ?? 0) + wait;
+        span.retryReason = reason;
+        await sleep(wait, controller.signal);
+        continue;
+      }
+      span.attempt = attempt + 1;
+      span.retryReason = reason;
+      if (reason === "reset") span.outcome = "upstream_err";
+      if (reason === "reset") return transient(res, payload, 503, unreachable(cause), RETRY_AFTER_S, { "x-router-refusal": "upstream-retries-exhausted" });
+      if (reason === "5xx") {
+        span.outcome = "upstream_err";
+        return transient(res, payload, 503, `Router LemonadeLocal refused this turn (refused:upstream-retries-exhausted): ${selected.id} answered HTTP ${response.status} ` +
+          `on ${attempt + 1} tries within ${Math.round((Date.now() - started) / 1000)} s. Remedy: wait and ask again; on the host, check the inference container's lemond log.`,
+          RETRY_AFTER_S, { "x-router-refusal": "upstream-retries-exhausted", ...metered.headers });
+      }
+    }
     if (over) {
       span.outcome = "fit_fail";
       return overflowReply(res, overflowText(over.promptTokens, "counted by the server", over.ctx || Number(selected.context_length) || 0, selected.id),
         { ...countHeaders, ...metered.headers });
     }
-    // A host-relay refusal (403) or busy answer (503) is a reason the agent can
-    // act on; relayed raw, OpenCode shows only "Forbidden". Answer it in words.
-    const relayed = relayExplanation(response.status, errText, selected.id);
-    if (relayed) {
-      span.outcome = response.status === 503 ? "busy" : "upstream_err";
-      if (response.status === 503) {
-        let after = RETRY_AFTER_S;
-        try { after = Number(JSON.parse(errText)?.retry_after_seconds) || after; } catch {}
-        return transient(res, payload, 503, relayed, after, { "x-router-refusal": "host-busy", ...metered.headers });
+    if (!response.ok) {
+      // A host-relay refusal (403) or busy answer (503) is a reason the agent can
+      // act on; relayed raw, OpenCode shows only "Forbidden". Answer it in words.
+      const relayed = relayExplanation(response.status, errText, selected.id);
+      if (relayed) {
+        span.outcome = response.status === 503 ? "busy" : "upstream_err";
+        if (response.status === 503) {
+          let after = RETRY_AFTER_S;
+          try { after = Number(JSON.parse(errText)?.retry_after_seconds) || after; } catch {}
+          return transient(res, payload, 503, relayed, after, { "x-router-refusal": "host-busy", ...metered.headers });
+        }
+        return explain(res, payload, relayed, { "x-router-refusal": "host-refused", ...metered.headers });
       }
-      return explain(res, payload, relayed, { "x-router-refusal": "host-refused", ...metered.headers });
+      response = new Response(errText, { status: response.status, headers: response.headers });
     }
-    response = new Response(errText, { status: response.status, headers: response.headers });
+    break;
   }
   span.outcome = response.ok ? "ok" : "upstream_err";
   res.writeHead(response.status, {

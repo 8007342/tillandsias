@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2755-6zuw, spec:inference-policy-router
+-- @trace order:2935-w5e4, order:2755-6zuw, spec:inference-policy-router
 --
 -- test-router-loaded-context.lua — a turn fits a model by the context the HOST
 -- loads it with, not the idle default Lemonade's /models prints. doris
@@ -40,18 +40,23 @@ local REL = "target/plan-scratch/router-loaded-context-" .. tostring(time.now_ms
 local ABS = ROOT .. "/" .. REL
 fs.mkdir(REL)
 fs.write(REL .. "/roles.json", json.encode({ profiles = { windows = { max_resident = 5, chat_ctx_size = 65536,
-    roles = { THINK = { "Warm-35B", "Cold-27B" } } } } }))
+    -- 2935-w5e4: none of these is LARGE (a small role shares them, size 8), so
+    -- the resident-only large-model guard (test-router-resident-guard.lua) stays
+    -- out of the way and these arms test the context alone.
+    roles = { THINK = { "Warm-35B", "Cold-27B" }, FAST = { "Warm-35B", "Cold-27B" } } } } }))
 
 fs.write(REL .. "/drive.mjs", table.concat({
     'import http from "node:http"; import { spawn } from "node:child_process";',
     'const [router, roles, basePort] = process.argv.slice(2);',
-    'const model = (id, context_length) => ({ id, context_length, downloaded: true, labels: ["chat", "tool-calling"], recipe: "llamacpp", size: 22 });',
+    'const model = (id, context_length) => ({ id, context_length, downloaded: true, labels: ["chat", "tool-calling"], recipe: "llamacpp", size: 8 });',
     'const MODELS = [model("Warm-35B", 32768), model("Cold-27B", 65536), model("Wide-Other", 262144), model("Narrow-Other", 32768)];',
     'let loaded = [];',
     'const stub = http.createServer((req, res) => { let raw = ""; req.on("data", c => raw += c); req.on("end", () => {',
     '  const json = v => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(v)); };',
     '  if (req.url.endsWith("/models")) return json({ data: MODELS });',
     '  if (req.url.endsWith("/health")) return json({ status: "ok", max_models: { llm: -1 }, all_models_loaded: loaded.map(([model_name, ctx_size]) => ({ model_name, type: "llm", status: "ready", recipe_options: { ctx_size } })) });',
+    '  // 2935-w5e4: free memory for the cold-load guard: room for any of these, so the arms test the context alone.',
+    '  if (req.url.endsWith("/system-info")) return json({ devices: { gpu: { free_vram_gb: 200 } } });',
     '  json({ model: JSON.parse(raw).model, choices: [{ message: { role: "assistant", content: "SERVED:" + JSON.parse(raw).model } }] }); }); });',
     'await new Promise(r => stub.listen(Number(basePort), "127.0.0.1", r));',
     'const rp = Number(basePort) + 1;',

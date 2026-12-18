@@ -822,6 +822,7 @@ specs:
   - litmus:router-first-turn-guard
   - litmus:router-meter-dump
   - litmus:router-prefix-stable
+  - litmus:router-resident-guard
   - litmus:router-runtime-hints
   - litmus:router-seq-limit
   - litmus:router-tokenize-relay

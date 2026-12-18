@@ -1,0 +1,26 @@
+packets:
+  - packet_id: lane-host-side-profile-reapply-after-lemonade-evict-all
+    order: 2941-5cc6
+    status: ready
+    kind: bug
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, inference, cuda, lemonade]
+    related: [2935-w5e4, 2875-3w9v]
+    title: "follow-up of #2531: host-side re-apply after Lemonade evict-all (FORGE-ROUTER-8 keeps the forge detect-only)"
+    context: |
+      On macuahuitl (linux-cuda: Qwen4-35B-A3B, Qwen3-4B classifier, Qwen3-Embedding-4B) a failed cold load made
+      lemond evict all models and retry; the profile models came back at the wrong ctx or missing (embedder gone).
+      #2531 made the forge router detect-only (note router:profile-drift). The re-apply belongs to the host side:
+      the inference container's lemonade lane (images/inference/lemonade-lane.sh), beside its gpu-cuda preload.
+    next_action: "On work/2941-5cc6: a lane watch every 15 s compares /api/v1/health with the resident list; on drift unload strays, then reload embedder, classifier, primary with the saved options at the profile ctx; backoff with jitter, a cap per 10 min, TILLANDSIAS_LANE_REAPPLY=0 / manual-residency file honoured; hermetic arms."
+    unscoreable: "unpinnable-until-the-guard-exists: litmus:inference-lemonade-profile-reapply (openspec/litmus-tests/litmus-inference-lemonade-profile-reapply.yaml) lands in the same commit as the watch"
+    exit_criteria:
+      - "evict-all: embedder, classifier, primary reloaded in that order at the profile ctx with the saved args"
+      - "wrong ctx reloaded; a stray large model unloaded before any load; throttled after N failures"
+      - "override disables every call; a matching residency makes zero load calls"
+    events:
+    - {type: filed, ts: "2026-12-18T00:56:48Z", host: memo, summary: "p1 follow-up of #2531 after the macuahuitl evict-all incident"}
