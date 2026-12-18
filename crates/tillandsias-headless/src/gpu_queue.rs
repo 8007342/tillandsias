@@ -65,6 +65,13 @@ fn wait_on(q: &'static GpuQueue, queued: &mut dyn FnMut(usize)) -> GpuTurn {
     GpuTurn(q)
 }
 
+/// Image and studio jobs on this queue now: (running, waiting).
+fn depth(q: &GpuQueue) -> (u64, u64) {
+    let st = q.state.lock().unwrap_or_else(|e| e.into_inner());
+    let held = st.0 - st.1;
+    (held.min(1), held.saturating_sub(1))
+}
+
 /// Who holds GPU memory now (nvidia-smi compute apps), when it can say.
 pub fn vram_holders() -> Option<String> {
     let out = std::process::Command::new("nvidia-smi")
@@ -357,7 +364,11 @@ impl Arbiter {
         // 2568-w65c: Lemonade's residents sit on the same device.
         let health = lemonade().health();
         let lemonade = health.as_deref().and_then(parse_lemonade_health);
-        let memory = health.as_deref().and_then(relayed_memory);
+        // The tray's figures in a Windows guest, else the ones read here.
+        let memory = health
+            .as_deref()
+            .and_then(relayed_memory)
+            .or_else(crate::gpu_memory::read);
         holders.extend(lemonade.iter().flatten().map(LemonadeResident::to_json));
         // 2778-zczq: the engines' live residents reconcile the router's book
         // (lanes come from the router's spans; see router_residency).
@@ -377,6 +388,7 @@ impl Arbiter {
             book.status()
         };
         holders.extend(crate::imagegen_warm::holder());
+        let (running, waiting) = depth(gpu_queue());
         serde_json::json!({
             "released_image_engine": released,
             "holders": holders,
@@ -385,11 +397,13 @@ impl Arbiter {
             "free_vram_gb": self
                 .meter
                 .free_bytes()
-                .or_else(|| memory.as_ref().and_then(relayed_free_bytes))
+                .or_else(|| memory.as_ref().and_then(most_free_bytes))
                 .map(gb),
-            // 2918-gnyp: RAM and per-GPU figures the tray measured on the host;
-            // null on a host whose counters are read here.
+            // 2918-gnyp: host RAM and per-GPU figures; null in a VM guest
+            // whose tray relayed none.
             "memory": memory,
+            // 2918-gnyp: image and studio jobs taking turns on the device.
+            "gpu_jobs": { "running": running, "waiting": waiting },
             // 2778-zczq: per-lane residents and the router's last refusal.
             "residency": residency,
         })
@@ -552,8 +566,8 @@ fn relayed_memory(health: &str) -> Option<serde_json::Value> {
         .cloned()
 }
 
-/// The most free memory any GPU in a relayed block has; None when none says.
-fn relayed_free_bytes(memory: &serde_json::Value) -> Option<u64> {
+/// The most free memory any GPU in a memory block has; None when none says.
+fn most_free_bytes(memory: &serde_json::Value) -> Option<u64> {
     memory
         .get("gpus")?
         .as_array()?
@@ -958,7 +972,7 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "gpu.status",
-            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device, busy and ctx, the context it was loaded with; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). memory, when not null, is what the host itself measured: ram {total_mib, free_mib} and gpus [{kind, total_mib, used_mib, free_mib}]; kind unified means the GPU shares system RAM, and free_mib is then never more than the free RAM, less display_reserve_mib. A figure that could not be read is null, with a reason: do not treat it as zero. image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB. residency (2778-zczq) lists the router's resident models per lane (main, experts; an unknown-lane model is listed as main), room_mib, and last_refusal {model, lane, reason: would-evict-main|does-not-fit|not-experts-lane|not-in-plan|engine-refused, why, remedy}: Experts loads never evict the main model.",
+            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device, busy and ctx, the context it was loaded with; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). memory, when not null, is what the host itself measured: ram {total_mib, free_mib} and gpus [{kind, total_mib, used_mib, free_mib}]; kind unified means the GPU shares system RAM, and free_mib is then never more than the free RAM, less display_reserve_mib. A figure that could not be read is null, with a reason: do not treat it as zero. gpu_jobs {running, waiting} counts the image and studio jobs taking turns on the GPU. image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB. residency (2778-zczq) lists the router's resident models per lane (main, experts; an unknown-lane model is listed as main), room_mib, and last_refusal {model, lane, reason: would-evict-main|does-not-fit|not-experts-lane|not-in-plan|engine-refused, why, remedy}: Experts loads never evict the main model.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         serde_json::json!({
@@ -1043,9 +1057,7 @@ fn lemonade_decision(
         host.clone()
             .advise(lane, model, &pool, max, &slots, Instant::now())
     };
-    let free = relayed_memory(&health)
-        .as_ref()
-        .and_then(relayed_free_bytes);
+    let free = relayed_memory(&health).as_ref().and_then(most_free_bytes);
     Ok((advice, backend, model.to_string(), free))
 }
 
@@ -1645,6 +1657,23 @@ mod tests {
                 .starts_with("bad_request:")
         );
         install_lemonade(None);
+    }
+
+    #[test]
+    fn depth_counts_the_running_job_apart_from_the_waiting_ones() {
+        let q: &'static GpuQueue = Box::leak(Box::new(GpuQueue::new()));
+        assert_eq!(depth(q), (0, 0));
+        let turn = wait_on(q, &mut |_| {});
+        assert_eq!(depth(q), (1, 0));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let second = std::thread::spawn(move || {
+            drop(wait_on(q, &mut |ahead| tx.send(ahead).unwrap()));
+        });
+        assert_eq!(rx.recv().unwrap(), 1, "the second job is now queued");
+        assert_eq!(depth(q), (1, 1));
+        drop(turn);
+        second.join().unwrap();
+        assert_eq!(depth(q), (0, 0));
     }
 
     /// 2918-gnyp: in a VM guest gpu.status and gpu.forecast get the host's

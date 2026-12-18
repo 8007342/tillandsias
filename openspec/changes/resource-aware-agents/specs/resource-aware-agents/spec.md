@@ -14,7 +14,7 @@ The host MUST offer this as the read-only MCP tool `gpu.status`, written
 - the memory kind (`discrete` or `unified`);
 - each resident model with its ctx, lane and whether it is fat;
 - the router's queue depth;
-- pending GPU jobs, with the GB each needs.
+- GPU jobs running and waiting, with the GB each needs.
 
 The answer MUST fit in 1024 tokens. A value the host cannot read MUST be
 `null` with a named reason, never a guess.

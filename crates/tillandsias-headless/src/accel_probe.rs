@@ -3580,6 +3580,15 @@ fn read_gpu_memory_evidence(pci_addr: &str) -> GpuMemoryEvidence {
     }
 }
 
+/// The first NVIDIA card's memory model, from its PCI evidence (964-r98h).
+#[cfg(target_os = "linux")]
+pub(crate) fn nvidia_memory_model() -> Option<&'static str> {
+    drm_cards()
+        .into_iter()
+        .find(|(_, vendor_id, _)| vendor_id == "0x10de")
+        .and_then(|(pci, _, _)| memory_model_from_evidence(&read_gpu_memory_evidence(&pci)))
+}
+
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 /// A device's own VRAM in GiB, or `None` (order 1903-6hkw).
@@ -3713,7 +3722,7 @@ fn gb_cell(gb: f64) -> String {
 /// an honest `None`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // @trace order:964-r98h, spec:accel-capability-probe
-fn largest_prefetchable_bar(resource_file: &str) -> u64 {
+pub(crate) fn largest_prefetchable_bar(resource_file: &str) -> u64 {
     const PCI_PREFETCHABLE: u64 = 0x8;
     let hex = |t: &str| u64::from_str_radix(t.trim_start_matches("0x"), 16).ok();
     resource_file
@@ -3839,13 +3848,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
             // one that shows why that matters — the NVIDIA card exports no
             // `mem_info_vram_total` at all, so it is classified from its 8 GiB
             // prefetchable BAR, which is evidence, or it is not classified.
-            let nvidia_memory_model = drm_cards()
-                .into_iter()
-                .find(|(_, vendor_id, _)| vendor_id == "0x10de")
-                .and_then(|(pci_addr, _, _)| {
-                    memory_model_from_evidence(&read_gpu_memory_evidence(&pci_addr))
-                })
-                .map(|m| m.to_string());
+            let nvidia_memory_model = nvidia_memory_model().map(|m| m.to_string());
             gpus.push(DeviceRecord {
                 device_class: "gpu".to_string(),
                 vendor: "nvidia".to_string(),
