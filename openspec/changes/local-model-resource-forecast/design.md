@@ -16,6 +16,20 @@
 | Heuristics as data (TOML) | — | missing (ghcn) |
 | Tray per-device view | — | missing (fb9c) |
 
+## Cross-OS evidence for the RAM cap (doris, 2026-12-18)
+
+- **Measurement (doris, unified memory, Windows, 2026-12-18, relayed by the
+  coordinator).** With Qwen4 on the GPU and a 4B on the NPU, the GPU counter
+  implied 20 GB free while host `MemAvailable` was 8.6 GB. A shared-memory
+  GPU's own counter therefore overstates room on every OS, not only Linux
+  GTT. The free figure for any shared-memory GPU SHALL be capped by host
+  available RAM (as `free_bytes_at` already does on Linux), then less the
+  ratified display reserve.
+- **2918-gnyp (doris).** `gpu.status` gains `memory` and a per-holder `ctx`,
+  relayed from the host into Windows guests. These fields are read-only and
+  never used for eviction decisions, and the relayed free figure must apply
+  the same RAM cap and the ratified reserve (max(2 GiB, 10%)).
+
 ## Decisions (made by this design)
 
 1. **One layer, two callers.** The tray owns the ledger, budget and
