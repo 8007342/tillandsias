@@ -132,7 +132,6 @@ scripts/lua/test-mirror-discipline.lua
 scripts/lua/test-mirror-receive-wrapper.lua
 scripts/lua/test-mirror-refuses-when-broken.lua
 scripts/lua/test-mirror-sync-state.lua
-scripts/lua/test-mo-full-record-precedes-marker.lua
 scripts/lua/test-must-ship-rows.lua
 scripts/lua/test-no-stale-base-revert-pre-receive.lua
 scripts/lua/test-no-stale-base-revert.lua

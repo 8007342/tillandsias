@@ -16,7 +16,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("meta-orchestration-opsx-sync-merge")
-local SH, ROOT, PLAN = fixture.posix_shell(), fixture.repo_root(), fixture.plan_binary()
+local ROOT, PLAN = fixture.repo_root(), fixture.plan_binary()
 if PLAN == "" then T:refuse("no-plan-binary") end
 local repo, b = T:git_repo(), T:scratch("boundary")
 local CMDS = { "apply", "archive", "bulk-archive", "continue", "explore", "ff", "new", "onboard", "propose", "sync", "verify" }
@@ -35,7 +35,7 @@ local function check()
     return text.trim(r.stdout or ""), r.code, "rc=" .. tostring(r.code) .. " " .. (r.stdout or "") .. (r.stderr or "")
 end
 local function guard(verb, n)
-    local r = T:run{ SH, ROOT .. "/scripts/meta-orchestration-worktree-guard.sh", verb, b.abs .. "/" .. n, cwd = repo.abs, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
+    local r = T:run{ PLAN, "script", "run", ROOT .. "/scripts/lua/worktree-boundary-guard.lua", verb, b.abs .. "/" .. n, cwd = repo.abs, env = { PWD = repo.abs }, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
     return r.code, (r.stdout or "") .. (r.stderr or "")
 end
 local PRESERVED = "ok: startup worktree boundary preserved"

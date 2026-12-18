@@ -31,3 +31,27 @@ source" and grants permission "to use, copy, and redistribute the Binaries for a
 purpose, including commercial use, provided that the Binaries are redistributed
 unmodified and this license is included with them". LICENSE_RUNTIME.txt is MIT.
 Order 543 stays fetch-only with a sha256 pin; vendoring is the operator's decision.
+
+## Embedder placement while the NPU serves chat (order 2939-fubk)
+
+Inference image built from work/2936-rsgq, with the NPU flags from 2932-v7kd.
+Lemonade 2026.50.5 inside it held qwen3.5-2b-FLM on the NPU and
+Qwen3-Embedding-0.6B-GGUF on llamacpp:vulkan. Each row is 80 requests
+(20 runs x the 4 experts-probe-v1 prompts), timed by curl (`embedder/emb.sh`).
+"NPU busy" means `embedder/chatload.sh` kept the NPU answering
+experts-sized prompts the whole time (35 and 36 chat requests in 60 s).
+
+| embedder on | NPU | p50 | p90 | max |
+|---|---|---|---|---|
+| GPU (840M, Vulkan) | idle | 25 ms | 27 ms | 106 ms |
+| GPU (840M, Vulkan) | busy | 29 ms | 34 ms | 35 ms |
+| CPU | idle | 39 ms | 57 ms | 71 ms |
+| CPU | busy | 50 ms | 71 ms | 80 ms |
+
+Every row meets the design's embed p90 <= 100 ms. The GPU is faster and hardly
+slows down while the NPU works.
+Limits:
+- The CPU rows come from per-model options with `-ngl 0`. The image has no `ps`,
+  so the running server's arguments were not read back.
+- Cosine agreement with the CPU was not computed here.
+- One host, one session.
