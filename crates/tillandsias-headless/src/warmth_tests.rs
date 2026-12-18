@@ -1265,6 +1265,41 @@ mod treatment_load_body {
         assert!(refusals(&sink).is_empty(), "{:?}", refusals(&sink));
     }
 
+    /// 2944-w9ms: `ngl` renders `-ngl <n>`; `mmproj_offload` 0 renders
+    /// `--no-mmproj-offload` and 1 renders nothing; 2 is refused.
+    #[test]
+    fn ngl_and_mmproj_offload_render_as_llama_cpp_flags() {
+        let mut f = treatment();
+        f.insert("ngl".into(), json!(99));
+        f.insert("mmproj_offload".into(), json!(0));
+        let id = tillandsias_metrics::param_set::id(&f).unwrap();
+        let (fake, sink, _) = run(&map_with(&id, &f), Some(&id));
+        assert_eq!(
+            rtr_body(&fake)["llamacpp_args"],
+            json!("-b 1024 -ub 256 -ngl 99 --parallel 2 --kv-unified --no-mmproj-offload")
+        );
+        assert!(refusals(&sink).is_empty(), "{:?}", refusals(&sink));
+
+        f.insert("mmproj_offload".into(), json!(1));
+        let id = tillandsias_metrics::param_set::id(&f).unwrap();
+        let (fake, _, _) = run(&map_with(&id, &f), Some(&id));
+        assert_eq!(
+            rtr_body(&fake)["llamacpp_args"],
+            json!("-b 1024 -ub 256 -ngl 99 --parallel 2 --kv-unified")
+        );
+
+        f.insert("mmproj_offload".into(), json!(2));
+        let id = tillandsias_metrics::param_set::id(&f).unwrap();
+        let (_, sink, _) = run(&map_with(&id, &f), Some(&id));
+        assert!(
+            refusals(&sink)
+                .iter()
+                .any(|r| r.contains("param-set-bad-value")),
+            "{:?}",
+            refusals(&sink)
+        );
+    }
+
     #[test]
     fn no_pin_leaves_the_load_body_byte_identical() {
         let id = trt_id();

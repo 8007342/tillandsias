@@ -1,5 +1,5 @@
 # @trace spec:inference-container
-# @trace order:2941-5cc6, order:2935-w5e4, order:2875-3w9v
+# @trace order:2941-5cc6, order:2935-w5e4, order:2875-3w9v, order:2944-w9ms
 #
 # Incident 2026-12-17 on macuahuitl (linux-cuda, A5000 24.5 GB): a failed cold load made
 # lemond evict every model and retry; the profile came back at the wrong ctx and without
@@ -17,15 +17,15 @@ preconditions:
   - node on PATH and the plan binary (resolve_plan_binary); a stub Lemonade on an OS-assigned localhost port, no network
 
 critical_path:
-  - step: "the lane's re-apply tick against a stub Lemonade (evict-all, wrong ctx, stray, throttle, disabled, control, busy, small)"
+  - step: "the lane's re-apply tick against a stub Lemonade (evict-all, wrong ctx, stray, throttle, disabled, control, busy, small) plus the -ngl 99 render, preload vs re-apply args, and the offload note on a fixture lemond log"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-inference-lemonade-profile-reapply.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:inference-lemonade-profile-reapply:8 arms"
+    expected_behavior: "ok:inference-lemonade-profile-reapply:13 arms"
 
 observability:
   traces:
     - "@trace spec:inference-container"
-  expected_log: "eight arms: EVICT-ALL, WRONG-CTX, STRAY, THROTTLE, DISABLED, CONTROL, BUSY, SMALL; note:lane:profile-reapplied:<models>"
+  expected_log: "thirteen arms: EVICT-ALL, WRONG-CTX, STRAY, THROTTLE, DISABLED, CONTROL, BUSY, SMALL, NGL, SAME-ARGS, OFFLOAD, CONTROL, VERBOSITY-OFF; note:lane:profile-reapplied:<models>, note:lane:offload:<model>:<N>/<M>, note:lane:offload-partial:<model>:<N>/<M>"
   log_fields:
     spec: "inference-container"
     test: "litmus-inference-lemonade-profile-reapply"

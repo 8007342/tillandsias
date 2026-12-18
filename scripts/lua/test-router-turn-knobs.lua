@@ -382,7 +382,7 @@ arm("11 LANE lemonade-lane.sh, the linux-cuda param_set and chat_ctx_size agree:
 local VERIFIED = { ["-b"] = 1660, ["-ub"] = 1667, ["--n-cpu-moe"] = 2754, ["-fa"] = 1746, ["-ctk"] = 2433, ["-ctv"] = 2446,
     ["--spec-type"] = 4357, ["--parallel"] = 2531, ["--kv-unified"] = 1716, ["--kv-unified-per-slot"] = 1641,
     ["--ctx-checkpoints"] = 1689, ["--cache-ram"] = 1707, ["--chat-template-kwargs"] = 3603,
-    ["--reasoning-budget"] = 3803, ["--reasoning-budget-message"] = 3811 }
+    ["--reasoning-budget"] = 3803, ["--reasoning-budget-message"] = 3811, ["-ngl"] = 2797, ["--no-mmproj-offload"] = 2589 }
 local function unverified(args)
     local bad = {}
     for t in (args or ""):gmatch("%S+") do
