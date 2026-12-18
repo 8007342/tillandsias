@@ -227,7 +227,8 @@ tillandsias_lemonade_backend() {
     # this container sees, so its one backend is llamacpp:cuda. On a host whose
     # Lemonade store is mounted (TILLANDSIAS_LEMONADE_STORE) the cuda backend is
     # usually already under cache/bin/llamacpp/cuda and is reused, not fetched.
-    if [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ] || [ -e /dev/nvidia0 ]; then
+    # TILLANDSIAS_LANE_NVIDIA_DEV: the NVIDIA device probed (a test points it at a fixture).
+    if [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ] || [ -e "${TILLANDSIAS_LANE_NVIDIA_DEV:-/dev/nvidia0}" ]; then
         echo cuda; return 0
     fi
     # TILLANDSIAS_LANE_DRI_GLOB: the render nodes probed (a test points it at a fixture).

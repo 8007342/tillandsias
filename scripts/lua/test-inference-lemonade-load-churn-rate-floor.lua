@@ -72,8 +72,15 @@ esac
 exit 0
 STUB
 chmod +x "$d/tools/lemonade" "$d/tools/curl"
-export FAKE_D="$d" PATH="$d/tools:$PATH" LEMONADE_ROOT="$d/root" LEMONADE_PORT=13305
+# Hermetic (2557-9tjn eviction on macuahuitl: its /dev/nvidia0 made the cpu profile pick
+# cuda). Every lane input is forced; nothing is inherited from the host: no TILLANDSIAS_*
+# or LEMONADE_* variable, no host tool ahead of the stubs, no real GPU device node.
+for v in $(env | sed -n 's/^\(TILLANDSIAS_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(LEMONADE_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+printf '#!/bin/sh\necho "GPU 0: stub"\n' > "$d/tools/nvidia-smi"; chmod +x "$d/tools/nvidia-smi"
+case "${FAKE_DRI:-empty}" in full) : > "$d/dri/card0" ;; esac
+export FAKE_D="$d" PATH="$d/tools:/usr/bin:/bin" LEMONADE_ROOT="$d/root" LEMONADE_PORT=13305 LEMONADE_HOST=localhost
 export TILLANDSIAS_LANE_LOAD_STATE="$d/gate" TILLANDSIAS_LANE_DRI_GLOB="$d/dri/renderD*"
+export TILLANDSIAS_LANE_NVIDIA_DEV="$d/no-nvidia0"
 LEMONADE_BIN="$d/tools/lemond"
 . "$lane"
 ]==]
