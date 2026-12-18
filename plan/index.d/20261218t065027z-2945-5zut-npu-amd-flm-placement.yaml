@@ -1,0 +1,23 @@
+packets:
+  - packet_id: npu-placement-amd-flm-token
+    order: 2945-5zut
+    title: "npu_placement gives npu:amd:flm for an AMD XDNA NPU that the host Lemonade's FastFlowLM serves; role map NF row"
+    status: in_progress
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - crates/tillandsias-headless/src/npu_placement.rs
+      - crates/tillandsias-headless/src/fixtures/system-info-yoga-2026-12-17.json
+      - images/default/local-models-roles.json
+      - scripts/lua/test-local-models-role-map.lua
+    context: |
+      memo-silverblue named the field and the row shape. doris-windows owns the placement code,
+      asked yoga to write it (only yoga has the hardware), and reviews it.
+      Measured inputs: plan/evidence/linux-npu-experts-yoga-2026-12-17 (router, tools).
+    verifiable_closure: "litmus:local-models-role-map (arm 15 with its 7 controls) and the npu_placement unit tests"
+    exit_criteria:
+      - "an amdxdna device with its /dev/accel node AND system-info recipes.flm.backends.npu installed gives npu:amd:flm; each miss has its own named reason; existing tokens unchanged"
+      - "the role map's NF row requires npu:amd:flm on engine flm and names no model; arm 15 refuses each wrong token/engine pair"
+      - "on yoga, tillandsias --experts-plan reports npu:amd:flm with the inference container running and flm-npu-engine-missing without it"
