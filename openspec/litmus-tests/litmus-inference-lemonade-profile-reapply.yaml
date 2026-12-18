@@ -1,11 +1,12 @@
 # @trace spec:inference-container
-# @trace order:2941-5cc6, order:2935-w5e4, order:2875-3w9v, order:2944-w9ms
+# @trace order:2941-5cc6, order:2935-w5e4, order:2875-3w9v, order:2944-w9ms, order:2950-sviz
 #
 # Incident 2026-12-17 on macuahuitl (linux-cuda, A5000 24.5 GB): a failed cold load made
 # lemond evict every model and retry; the profile came back at the wrong ctx and without
 # the embedder. The forge router only detects drift (FORGE-ROUTER-8, #2531), so the
 # inference lane's watch re-applies the resident list. Red on linux-next before
-# 2941-5cc6 (all 8 arms: no tick exists).
+# 2941-5cc6 (all 8 arms: no tick exists). 2950-sviz (macuahuitl 2026-12-18): the watch died under the
+# entrypoint's set -e on the first drift (awk on a missing window file); arms 9 and 14-17, 19 red before it.
 name: litmus:inference-lemonade-profile-reapply
 spec: inference-container
 phase: pre-build
@@ -20,12 +21,12 @@ critical_path:
   - step: "the lane's re-apply tick against a stub Lemonade (evict-all, wrong ctx, stray, throttle, disabled, control, busy, small) plus the -ngl 99 render, preload vs re-apply args, and the offload note on a fixture lemond log"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-inference-lemonade-profile-reapply.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:inference-lemonade-profile-reapply:13 arms"
+    expected_behavior: "ok:inference-lemonade-profile-reapply:19 arms"
 
 observability:
   traces:
     - "@trace spec:inference-container"
-  expected_log: "thirteen arms: EVICT-ALL, WRONG-CTX, STRAY, THROTTLE, DISABLED, CONTROL, BUSY, SMALL, NGL, SAME-ARGS, OFFLOAD, CONTROL, VERBOSITY-OFF; note:lane:profile-reapplied:<models>, note:lane:offload:<model>:<N>/<M>, note:lane:offload-partial:<model>:<N>/<M>"
+  expected_log: "nineteen arms: EVICT-ALL, WRONG-CTX, STRAY, THROTTLE, DISABLED, CONTROL, BUSY, SMALL, NGL, SAME-ARGS, OFFLOAD, CONTROL, VERBOSITY-OFF, SET-E, HELPER-FAIL, EXIT-LOG, WONT-FIT, FITS, JSON; note:lane:reapply-watch-exited:<rc>, note:lane:reapply-wont-fit:<model>:<need>/<free>, note:lane:profile-reapplied:<models>, note:lane:offload:<model>:<N>/<M>, note:lane:offload-partial:<model>:<N>/<M>"
   log_fields:
     spec: "inference-container"
     test: "litmus-inference-lemonade-profile-reapply"
