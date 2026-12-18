@@ -22,8 +22,9 @@ model with `host_only`.
 
 On an integrated GPU the free figure SHALL be carveout left plus GTT left,
 the GTT share capped by `MemAvailable`, less a display reserve. A discrete GPU
-SHALL report VRAM total minus used. The reserve values SHALL be those the
-operator rules on question Q2 of 2568-tj5m; until then they are provisional.
+SHALL report VRAM total minus used. The display reserve SHALL be the larger
+of 2 GiB and 10% of carveout + GTT (Q2 of 2568-tj5m, ratified 2026-12-18,
+operator, coordinator session).
 
 @trace order:2568-rnzy
 
@@ -34,12 +35,11 @@ operator rules on question Q2 of 2568-tj5m; until then they are provisional.
 
 ### Requirement: A model load that would evict is spaced and can be held
 
-A load whose model is not resident while its pool is full SHALL wait for the
-per-device load floor since the last evicting load, and SHALL be held while
-the churn breaker is tripped. A held load SHALL be answered with a reason and
+An evicting load (model not resident, pool full) SHALL wait for the
+per-device floor and SHALL be held while the churn breaker is tripped. A held load SHALL be answered with a reason and
 `retry_after_seconds`. A load that fits free memory, or of a resident model,
-SHALL NOT be limited. The floor and breaker values SHALL be those the operator
-rules on question Q3 of 2568-tj5m; until then they are provisional.
+SHALL NOT be limited. Floor and breaker values are provisional (20 s,
+3 in 60 s) pending research (Q3 of 2568-tj5m, not ratified).
 
 @trace order:2568-ghcn
 
@@ -81,8 +81,11 @@ and the table rows it used. It SHALL sample on the call.
 
 The tray SHALL show, per GPU device, the resident models, used and free
 memory against its budget, and the recent load/evict rate, and SHALL say
-when it held a request and why. It SHALL refresh only as the operator rules
-on question Q1 of 2568-tj5m; until that ruling it SHALL NOT poll on a timer.
+when it held a request and why. Per the operator's Q1 direction
+(2026-12-18) monitoring combines a non-intrusive always-on monitor with
+real-time checks, exported over OpenTelemetry for long-term patterns; the
+mechanism is pending sourced research, and until it is designed the tray
+SHALL NOT poll on a timer.
 
 @trace order:2568-fb9c
 

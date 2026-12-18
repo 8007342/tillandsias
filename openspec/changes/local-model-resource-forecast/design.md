@@ -33,7 +33,22 @@
 5. **Tray and container agree.** The lane's `TILLANDSIAS_LANE_LOAD_FLOOR_S`
    (#2545) takes the same ruled value as the tray floor.
 
-## Open questions — PENDING OPERATOR RULING
+## Operator rulings (2026-12-18, operator, coordinator session)
+
+- **Q1 — direction given; mechanism pending sourced research.** Verbatim:
+  "a good balance of an active all-time monitor plus real-time checks; if the
+  measuring is non-intrusive we can keep it running long term and observe
+  patterns over time using OpenTelemetry". None of options A-C below was
+  chosen. The mechanism is NOT designed here; it is pending sourced research
+  (PSI triggers, NVML/sysfs read cost, OS memory-pressure events, OTel
+  `hw.gpu` metrics).
+- **Q2 — RATIFIED** as recommended: display reserve = max(2 GiB, 10% of
+  carveout + GTT).
+- **Q3 — NOT ratified.** The operator asked for best practices to be
+  researched. 20 s floor / 3-in-60 s breaker stay explicitly PROVISIONAL,
+  pending the same research.
+
+## Open questions — as put to the operator (see rulings above)
 
 ### Q1 — May the tray sample GPU memory on a timer while a model is loaded?
 
@@ -65,7 +80,7 @@ on doris (62 GB unified) about 6 GB.
   4K/multi-monitor desktop.
 - **C. Flat 4 GiB.** Safer for the display on small hosts; costs model room.
 
-Recommendation: **A** — it scales with the host and memo's 2026-12-01 freeze
+Ruling: **A, RATIFIED** (2026-12-18, operator, coordinator session). Original reasoning: it scales with the host and memo's 2026-12-01 freeze
 argues for margin; revisit with a measured desktop footprint.
 
 ### Q3 — Minimum spacing between loads that evict, and the churn breaker

@@ -1,9 +1,9 @@
 # Tasks — local-model-resource-forecast (2568-tj5m)
 
 ## Rulings
-- [ ] Q1 sampling cadence — operator ruling recorded on 2568-tj5m
-- [ ] Q2 iGPU display reserve — operator ruling recorded
-- [ ] Q3 load floor and churn breaker — operator ruling recorded
+- [x] Q1 direction recorded (always-on non-intrusive monitor + real-time checks, OTel); [ ] mechanism pending sourced research
+- [x] Q2 iGPU display reserve — RATIFIED max(2 GiB, 10%) 2026-12-18
+- [ ] Q3 load floor and churn breaker — not ratified; 20 s provisional pending research
 
 ## 2568-w65c — residents across engines
 - [x] gpu.status lists ollama, Lemonade and image-engine residents (gpu_queue.rs)
@@ -12,7 +12,7 @@
 
 ## 2568-rnzy — iGPU budget
 - [x] free_bytes_at: carveout + GTT, capped by MemAvailable, less reserve
-- [ ] Apply the Q2 ruling to DISPLAY_RESERVE_MIN / _PERCENT
+- [ ] Drop the PROVISIONAL note on DISPLAY_RESERVE_MIN / _PERCENT (values already match Q2)
 - [ ] Litmus igpu-budget-fixture (780M and A5000 sysfs fixtures)
 
 ## 2568-ghcn — load admission

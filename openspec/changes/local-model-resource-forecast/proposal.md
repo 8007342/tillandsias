@@ -66,7 +66,14 @@ Local models collide in three ways (packet 2568-tj5m):
   (2941-5cc6, merged): the lane re-applies the profile after a Lemonade
   evict-all. This change does not alter either.
 
-## Open questions (pending operator ruling — not decided here)
+## Operator rulings 2026-12-18 (operator, coordinator session)
+
+Q2 ratified (max(2 GiB, 10%)). Q1: direction given (always-on non-intrusive
+monitor plus real-time checks, OpenTelemetry), mechanism pending sourced
+research. Q3: not ratified; 20 s stays provisional pending research. Details
+in design.md.
+
+## Open questions as put to the operator
 
 - **Q1 — sampling cadence.** May the tray sample GPU/GTT meters on a timer
   while a model is resident? See design.md.
