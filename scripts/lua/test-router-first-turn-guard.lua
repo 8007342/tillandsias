@@ -97,23 +97,24 @@ fs.mkdir(REL)
 
 fs.write(REL .. "/drive.mjs", [==[
 import http from "node:http"; import { spawn, execFile } from "node:child_process"; import { promisify } from "node:util"; import { lookup } from "node:dns/promises";
-import { readFileSync, writeFileSync, mkdirSync, cpSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, cpSync, rmSync } from "node:fs"; import { createHash } from "node:crypto";
 const [router, lib, rolesPath, dir, basePort, root] = process.argv.slice(2);
 const MAP = JSON.parse(readFileSync(rolesPath, "utf8"));
 const FT = Number(MAP.first_turn_tokens) || 0;
 const CHAT_ROLES = ["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "VISION"];
 let MODELS = [], LOADED = [], classifyModels = [], LAST = null;
+let COUNT = false; // true: the stub counts tokens (chars/4) instead of answering a fixed 3 and 10
 const hosts = [...new Set((await lookup("localhost", { all: true })).map(a => a.address))];
 const handler = (req, res) => { let raw = ""; req.on("data", c => raw += c); req.on("end", () => {
   const send = v => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(v)); };
   if (req.url.endsWith("/models")) return send({ data: MODELS });
   if (req.url.endsWith("/health")) return send({ status: "ok", max_models: { llm: -1 },
     all_models_loaded: LOADED.map(([model_name, ctx_size]) => ({ model_name, type: "llm", status: "ready", recipe_options: { ctx_size } })) });
-  if (req.url.endsWith("/tokenize")) return send({ tokens: [1, 2, 3] });
   let b = {}; try { b = JSON.parse(raw); } catch {}
+  if (req.url.endsWith("/tokenize")) return send(COUNT ? { count: Math.ceil(String(b.content ?? "").length / 4) } : { tokens: [1, 2, 3] });
   if (b.max_tokens === 8) { classifyModels.push(b.model); return send({ choices: [{ message: { role: "assistant", content: "CODE" } }] }); }
   LAST = b;
-  send({ model: b.model, choices: [{ message: { role: "assistant", content: "SERVED:" + b.model } }], usage: { prompt_tokens: 10, completion_tokens: 2 } });
+  send({ model: b.model, choices: [{ message: { role: "assistant", content: "SERVED:" + b.model } }], usage: { prompt_tokens: COUNT ? Math.ceil(raw.length / 4) : 10, completion_tokens: 2 } });
 }); };
 const base = Number(basePort);
 await Promise.all(hosts.map(h => new Promise(r => http.createServer(handler).listen(base, h, r))));
@@ -129,10 +130,11 @@ function shape(p, name) {
 let port = base + 1;
 async function startRouter(file, profile, extra = {}) {
   const rp = port++;
-  const env = { ...process.env, ...extra, OPENCODE_ROUTER_PORT: String(rp), TILLANDSIAS_LEMONADE_URL: `http://localhost:${base}/api/v1`, OPENCODE_ROUTER_HOST_PROFILE: profile,
+  const env = { ...process.env, OPENCODE_ROUTER_SUBAGENT_FILE: file + ".none", ...extra, OPENCODE_ROUTER_PORT: String(rp), TILLANDSIAS_LEMONADE_URL: `http://localhost:${base}/api/v1`, OPENCODE_ROUTER_HOST_PROFILE: profile,
     OPENCODE_ROUTER_CONTEXT_BUDGET: "900000", OPENCODE_ROUTER_ROLES_FILE: file, OPENCODE_ROUTER_CLOUD_FILE: file + ".none", NO_PROXY: "localhost", no_proxy: "localhost" };
   for (const k of Object.keys(env)) if (/^https?_proxy$/i.test(k) || k === "TILLANDSIAS_SCRIPT_RUNNER_BIN" || /^OPENCODE_ROUTER_MODEL_/.test(k)) delete env[k];
-  const p = spawn(process.execPath, [router], { env, stdio: "ignore" });
+  const p = spawn(process.execPath, [router], { env, stdio: ["ignore", "ignore", "pipe"] });
+  p.log = ""; p.stderr.on("data", d => p.log += d);
   for (let i = 0; i < 80; i++) { try { if ((await fetch(`http://localhost:${rp}/health`)).ok) break; } catch {} await new Promise(s => setTimeout(s, 100)); }
   return { p, rp };
 }
@@ -196,7 +198,11 @@ async function promptRun(name, opts = {}) {
     && local.every(a => a.permission?.["forge-plan_experts_retrieve"] !== "deny")
     && local.every(a => a.permission?.["forge-plan_plan_next"] === "deny");
   let defer = null; try { defer = JSON.parse(readFileSync(`${dir}/${tag}/first-turn-defer.json`, "utf8")); } catch {}
-  return { name, note, unchanged: readFileSync(file, "utf8") === before, instructions: (gen.instructions || []).length,
+  let sub = null; try { sub = JSON.parse(readFileSync(`${dir}/${tag}/first-turn-subagent.json`, "utf8")); } catch {}
+  // 2918-hy7e: what the step changed, apart from the delegate sub-agents.
+  const rest = c => JSON.stringify({ ...c, agent: Object.fromEntries(Object.entries(c.agent).filter(([, a]) => !/\/delegate$/.test(a?.model || ""))) });
+  return { name, note, sub, subPath: `${dir}/${tag}/first-turn-subagent.json`, rest_unchanged: rest(gen) === rest(JSON.parse(before)),
+    delegate_permission: gen.agent["lemon-delegate"]?.permission || {}, measure: m, unchanged: readFileSync(file, "utf8") === before, instructions: (gen.instructions || []).length,
     deferPath: `${dir}/${tag}/first-turn-defer.json`, task: local.filter(a => a.permission?.task !== "deny").length, tools_by: Object.fromEntries(Object.entries(gen.agent).filter(([, a]) => /^lemonade/.test(a?.model || ""))
       .map(([k, a]) => [k, { experts: a.permission?.["forge-plan_experts_retrieve"] !== "deny", task: a.permission?.task !== "deny" }])),
 files: (gen.instructions || []).map(f => f.replace(/^.*\//, "")), project: m.project || {}, defer, proj,
@@ -249,11 +255,71 @@ out.missing = await promptRun("windows-small", { overlay: `${dir}/overlay-missin
 out.routed = await deferTurn(out.big);
 writeFileSync(`${out.big.proj}/AGENTS.md`, readFileSync(`${out.big.proj}/AGENTS.md`, "utf8") + "Edited after launch.\n");
 out.routedStale = await deferTurn(out.big);
+// 2918-hy7e: the windows profile's delegate sub-agents on a slim prompt.
+const INSTR = JSON.parse(readFileSync(`${root}/images/default/config-overlay/opencode/config.json`, "utf8")).instructions;
+const block = f => `Instructions from: ${f}\n${readFileSync(f.replace("/home/forge/.config-overlay/", `${root}/images/default/config-overlay/`), "utf8")}`;
+const fullSys = "You are an agent.\n" + INSTR.map(block).join("\n") + "\nEND-OF-SYSTEM";
+async function subTurn(r, model, user, history = []) {
+  LAST = null;
+  const x = await fetch(`http://localhost:${r.rp}/v1/chat/completions`, { method: "POST", signal: AbortSignal.timeout(30000), headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model, tools: TOOLS, messages: [{ role: "system", content: fullSys }, ...history, { role: "user", content: user }] }) });
+  const reply = await x.text();
+  const id = (reply.match(/SERVED:([\w.\-]+)/) || [])[1] || "none";
+  return { id, status: x.status, final: reply.includes("router_refused_final"), sys: model === "delegate" && r.sub ? LAST?.messages?.[0]?.content ?? "" : "",
+    body: LAST ? createHash("sha256").update(JSON.stringify(LAST)).digest("hex") : "" };
+}
+const winRun = out.prompts.find(q => q.name === "windows");
+const winMap = JSON.parse(readFileSync(rolesPath, "utf8")).profiles.windows;
+const S = out.subagent = { fullChars: fullSys.length };
+async function withRouter(roles, subFile, fn) {
+  COUNT = true;
+  shape(winMap, "windows");
+  const r = await startRouter(roles, "windows", subFile ? { OPENCODE_ROUTER_SUBAGENT_FILE: subFile } : {});
+  r.sub = Boolean(subFile);
+  try { return await fn(r); } finally { r.p.kill(); COUNT = false; }
+}
+const LONG = "Line of earlier work.\n".repeat(3000); // ~16k tokens: past the NPU model, inside 65536
+await withRouter(rolesPath, winRun.subPath, async r => {
+  S.one = await subTurn(r, "delegate", "List the files.");
+  S.two = await subTurn(r, "delegate", "Now count them.", [{ role: "user", content: "List the files." }, { role: "assistant", content: "a b" }]);
+  S.long = await subTurn(r, "delegate", LONG);
+  // One conversation, turn by turn, until it has outgrown the NPU model.
+  const hist = []; S.grown = [];
+  for (let i = 0; i < 6; i++) {
+    const g = await subTurn(r, "delegate", `Step ${i}. ` + "Read the next part of the file. ".repeat(200), hist);
+    S.grown.push({ id: g.id, status: g.status, final: g.final });
+    hist.push({ role: "user", content: `Step ${i}. ` + "Read the next part of the file. ".repeat(200) }, { role: "assistant", content: "Done. ".repeat(50) });
+  }
+  const all = LOADED; LOADED = all.filter(([id]) => ["qwen3-it-4b-FLM", "Qwen4-35B-A3B-GGUF"].includes(id));
+  MODELS = MODELS.filter(m => LOADED.some(([id]) => id === m.id));
+  S.longBig = await subTurn(r, "delegate", LONG);
+  shape(winMap, "windows");
+  S.auto = await subTurn(r, "auto", "Write a function.");
+  S.code = await subTurn(r, "code", "Write a function.");
+  S.log = r.p.log;
+});
+await withRouter(rolesPath, null, async r => {
+  S.offDelegate = await subTurn(r, "delegate", "List the files.");
+  S.offAuto = await subTurn(r, "auto", "Write a function.");
+  S.offCode = await subTurn(r, "code", "Write a function.");
+});
+const noSub = JSON.parse(readFileSync(rolesPath, "utf8"));
+for (const p of Object.values(noSub.profiles)) { delete p.subagent_prompt; delete p.subagent_first_turn_tokens; }
+writeFileSync(`${dir}/roles-nosub.json`, JSON.stringify(noSub));
+await withRouter(`${dir}/roles-nosub.json`, winRun.subPath, async r => { S.nosubDelegate = await subTurn(r, "delegate", "List the files."); });
+out.winNoSub = await promptRun("windows", { roles: `${dir}/roles-nosub.json` });
+out.winHuge = await promptRun("windows", { agentsMd: "# Huge rules\n" + "Rule HUGE-LINE: every module documents its public surface in full.\n".repeat(900) });
+const tight = JSON.parse(readFileSync(rolesPath, "utf8"));
+for (const f of Object.values(tight.profiles.windows.param_sets)) if (f.model === "qwen3-it-4b-FLM") f.ctx_size = 4096;
+writeFileSync(`${dir}/roles-tight.json`, JSON.stringify(tight));
+out.winTight = await promptRun("windows", { roles: `${dir}/roles-tight.json` });
 // Negative control: the same role map without first_turn_tokens (no reroute).
 const bare = JSON.parse(readFileSync(rolesPath, "utf8")); delete bare.first_turn_tokens;
 writeFileSync(`${dir}/roles-noreroute.json`, JSON.stringify(bare));
 out.negative = await profileRun(`${dir}/roles-noreroute.json`, "linux-cuda", ["delegate"]);
-console.log(JSON.stringify(out)); process.exit(0);
+// Exit only after the pipe took it all: on Linux an exit right after a write
+// past the 64 KiB pipe buffer cuts the answer short.
+process.stdout.write(JSON.stringify(out) + "\n", () => process.exit(0));
 ]==])
 
 local base = 20000 + (time.now_ms() % 15000)
@@ -353,7 +419,7 @@ for _, q in ipairs(r.prompts or {}) do
         if exempt ~= "" then
             if q.experts_any or not exempt:find("^experts%-retrieve%-does%-not%-fit:") then fit_bad[#fit_bad + 1] = q.name .. ":experts_exempt-but-" .. (q.experts_any and "forge-plan-on" or "reason-unnamed") end
         elseif not q.experts then fit_bad[#fit_bad + 1] = q.name .. ":experts_retrieve-not-the-only-forge-plan-tool" end
-    elseif not q.unchanged or (tonumber(q.instructions) or 0) < 9 then
+    elseif (not q.unchanged and not (type(q.sub) == "table" and q.rest_unchanged)) or (tonumber(q.instructions) or 0) < 9 then
         full_bad[#full_bad + 1] = q.name .. ":changed=" .. tostring(not q.unchanged) .. ":instructions=" .. tostring(q.instructions)
     end
 end
@@ -412,6 +478,44 @@ local ms = r.missing or {}
 arm("17 MISSING-FILE a missing forge-slim-facts.md is named (instruction-missing) and the slim prompt still applies, never config unreadable",
     (ms.note or ""):find("instruction%-missing:[^ ]*forge%-slim%-facts%.md") ~= nil and not (ms.note or ""):find("unreadable", 1, true)
         and (ms.note or ""):find("note:first-turn-prompt:slim-8k", 1, true) ~= nil, tostring(ms.note))
+
+-- Order 2918-hy7e: on windows the delegate sub-agents run slim on the NPU 4B.
+local sb, win = r.subagent or {}, {}
+for _, q in ipairs(r.prompts or {}) do if q.name == "windows" then win = q end end
+local function tbl(x) return type(x) == "table" and x or {} end
+local function id(k) return tostring(tbl(sb[k]).id) end
+local one, two = tostring(tbl(sb.one).sys or ""), tostring(tbl(sb.two).sys or "")
+local wsub = tbl(win.sub)
+out.line("subagent: windows first turn " .. tostring(wsub.tokens) .. " of " .. tostring(wsub.budget) .. "; system " .. tostring(sb.fullChars) .. " -> " .. #one .. " chars; pointer: " .. tostring(wsub.pointer))
+arm("18 SUB-NPU windows: a delegate turn with the full instruction files is stripped and served by the NPU 4B; without the launch file it goes where it went before",
+    id("one") == "qwen3-it-4b-FLM" and #one > 0 and #one < (tonumber(sb.fullChars) or 0) / 4 and id("offDelegate") == "Qwen3-4B-Instruct-2507-GGUF"
+        and (tonumber(wsub.tokens) or 1e9) <= (tonumber(wsub.budget) or 0), id("one") .. " off=" .. id("offDelegate") .. " sys=" .. #one)
+arm("19 SUB-POINTER the stripped prompt names every file left out and where to read it, keeps the slim facts and the text around the blocks",
+    one:find("methodology.md", 1, true) ~= nil and one:find("web-services.md", 1, true) ~= nil and one:find("/home/forge/.config-overlay/opencode/instructions/", 1, true) ~= nil
+        and one:find("forge-slim-facts.md\n", 1, true) ~= nil and one:find("END-OF-SYSTEM", 1, true) ~= nil and one:sub(1, 17) == "You are an agent.", one:sub(1, 400))
+arm("20 SUB-PREFIX two delegate turns send the same system prompt, byte for byte", one ~= "" and one == two, #one .. " vs " .. #two)
+arm("21 SUB-LONG a delegate turn past the NPU 4B after stripping goes to a wider model (the next delegate model; Qwen4 when only that is there), never a refusal",
+    id("long") == "Qwen3-4B-Instruct-2507-GGUF" and id("longBig") == "Qwen4-35B-A3B-GGUF" and tbl(sb.long).status == 200, id("long") .. " " .. id("longBig"))
+arm("22 SUB-OTHERS orchestrator and code turns are byte-identical with and without it, and so is a delegate turn of a profile without subagent_prompt",
+    #tostring(tbl(sb.auto).body) == 64 and #tostring(tbl(sb.code).body) == 64 and #tostring(tbl(sb.offDelegate).body) == 64 and tbl(sb.auto).body == tbl(sb.offAuto).body and tbl(sb.code).body == tbl(sb.offCode).body
+        and tbl(sb.nosubDelegate).body == tbl(sb.offDelegate).body, id("auto") .. " " .. id("offAuto") .. " nosub=" .. id("nosubDelegate"))
+local path, grown_ok, moved = {}, true, false
+for i, g in ipairs(tbl(sb.grown)) do
+    path[i] = tostring(g.id)
+    if g.status ~= 200 or g.final then grown_ok = false end
+    if g.id == "Qwen3-4B-Instruct-2507-GGUF" then moved = true
+    elseif g.id ~= "qwen3-it-4b-FLM" or moved then grown_ok = false end
+end
+arm("25 SUB-GROWS a delegate conversation starts on the NPU 4B, moves to the GPU 4B when it outgrows it, and is never refused",
+    grown_ok and moved and path[1] == "qwen3-it-4b-FLM" and #path == 6, table.concat(path, " "))
+local perm, hg, tg = tbl(win.delegate_permission), tbl(tbl(r.winHuge).sub), r.winTight or {}
+arm("23 SUB-CONFIG the launch step changes only the delegate sub-agents; a huge AGENTS.md becomes their pointer; a model too small for the slim prompt, or no subagent_prompt, leaves the config as it was",
+    win.rest_unchanged == true and win.unchanged == false and perm.task == "deny" and perm["project-info_*"] == "deny" and perm["forge-plan_experts_retrieve"] ~= "deny"
+        and type(hg.project) == "table" and (hg.project.pointer or ""):find("AGENTS.md", 1, true) ~= nil and (tonumber(hg.tokens) or 1e9) <= (tonumber(hg.budget) or 0)
+        and tg.unchanged == true and type(tg.sub) ~= "table" and (tg.note or ""):find("subagent-prompt:over-budget", 1, true) ~= nil
+        and (r.winNoSub or {}).unchanged == true and type((r.winNoSub or {}).sub) ~= "table", tostring(win.note) .. " | " .. tostring(tg.note))
+local before, after = tostring(sb.log or ""):match("note=router:subagent%-prompt%-stripped:(%d+)/(%d+)")
+arm("24 SUB-LOG the router logs the size before and after", (tonumber(before) or 0) > (tonumber(after) or 1e9), tostring(sb.log):sub(1, 300))
 
 if #failed > 0 then
     out.line("remedy: agentModels() in images/default/opencode-router.mjs and the first-turn block of opencode_router_limits in images/default/lib-local-models.sh; a profile no model can serve names why in first_turn_exempt")

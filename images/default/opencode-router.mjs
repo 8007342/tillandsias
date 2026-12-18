@@ -173,6 +173,8 @@ function loadProfile() {
       if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [],
         // order 2882-23cm: a profile with a slim first_turn_prompt carries its own first_turn_tokens.
         first_turn_tokens: Number(p.first_turn_tokens) || Number(map.first_turn_tokens) || 0, first_turn_exempt: p.first_turn_exempt || "",
+        // order 2918-hy7e: the floor of a DELEGATE turn whose prompt was stripped.
+        subagent_floor: p.subagent_prompt ? Number(p.subagent_first_turn_tokens) || 0 : 0,
         context_budget: Number(p.context_budget) || 0, chat_ctx_size: Number(p.chat_ctx_size) || 0,
         param_sets: p.param_sets || {}, llamacpp_args: p.llamacpp_args || {}, fat: p.fat || [],
         turn_knobs: p.turn_knobs ?? map.turn_knobs ?? {} };
@@ -1365,8 +1367,8 @@ function agentLimit(m) {
   const shape = seqShape(m.id);
   return seqCap(Number(m.context_length) || 0, shape);
 }
-function agentModels(models) {
-  const floor = PROFILE.first_turn_tokens || 0;
+// 2918-hy7e: a stripped DELEGATE turn is held to its own, lower floor.
+function agentModels(models, floor = PROFILE.first_turn_tokens || 0) {
   if (!floor) return models;
   const ok = models.filter(m => !(Number(m.context_length) > 0) || agentLimit(m) >= floor);
   if (!ok.length) return models;
@@ -1447,6 +1449,7 @@ function pick(models, task, images, tools, need, pinnedRole = null) {
 // classifies the turn; a role name pins it (lemon-coder -> code, lemon-delegate
 // -> delegate), so a small thinker's subagent call lands on the coder directly.
 const PINNED = { fast: "FAST", code: "CODE", think: "THINK", delegate: "DELEGATE", vision: "VISION" };
+const pinnedRole = payload => PINNED[String(payload?.model || "").replace(/^lemonade-router\//, "")] ?? null;
 // 2943-f7su (yolanda + macuahuitl 2026-12-18): what OpenCode 1.19.6 does with
 // a refusal, read from the pinned binary (opencode-linux-x64-1.19.6):
 //   provider error -> ContextOverflowError when the message matches its
@@ -1617,6 +1620,8 @@ async function route(req, res, payload, controller) {
   if (onExpertLane()) span.lane = "expert";
   // 2943-f7su: the session (OpenCode's x-opencode-session-id) and what the turn is.
   const session = String(req.headers["x-opencode-session-id"] ?? req.headers["x-session-affinity"] ?? "").slice(0, 128);
+  // 2918-hy7e: before the facts, so the count and the fixed-prompt check are of what is sent.
+  stripSubagentPrompt(payload, span);
   span.turn = turnFacts(payload, session);
   if (span.turn.compaction) span.agent = "compaction";
   // A refused turn never reaches sendTurn: its agent kind is set here too.
@@ -1650,21 +1655,53 @@ function deferProjectFile(payload) {
   let d;
   try { d = JSON.parse(readFileSync(DEFER_FILE, "utf8")); } catch { return; }
   if (!d?.path || !d?.pointer || !Array.isArray(payload?.messages)) return;
-  const head = `Instructions from: ${d.path}\n`;
-  let body = null; try { body = readFileSync(d.path, "utf8"); } catch {}
-  const cut = t => {
-    const i = t.indexOf(head);
-    if (i < 0) return t;
-    let end;
-    if (body != null && t.startsWith(body, i + head.length)) end = i + head.length + body.length;
-    else { const n = t.indexOf("\nInstructions from: ", i + head.length); end = n < 0 ? t.length : n; }
-    return t.slice(0, i) + d.pointer + t.slice(end);
-  };
+  editSystem(payload, t => replaceInstruction(t, d.path, d.path, d.pointer));
+}
+function replaceInstruction(t, path, file, by) {
+  const head = `Instructions from: ${path}\n`;
+  const i = t.indexOf(head);
+  if (i < 0) return t;
+  let body = null; try { body = readFileSync(file, "utf8"); } catch {}
+  let end;
+  if (body != null && t.startsWith(body, i + head.length)) end = i + head.length + body.length;
+  else { const n = t.indexOf("\nInstructions from: ", i + head.length); end = n < 0 ? t.length : n; }
+  return t.slice(0, i) + by + t.slice(end);
+}
+function editSystem(payload, edit) {
   for (const m of payload.messages) {
     if (m?.role !== "system") continue;
-    if (typeof m.content === "string") m.content = cut(m.content);
-    else if (Array.isArray(m.content)) for (const part of m.content) if (typeof part?.text === "string") part.text = cut(part.text);
+    if (typeof m.content === "string") m.content = edit(m.content);
+    else if (Array.isArray(m.content)) for (const part of m.content) if (typeof part?.text === "string") part.text = edit(part.text);
   }
+}
+// Order 2918-hy7e: on a DELEGATE turn of a profile with a subagent_prompt, the
+// instruction files the launch listed in first-turn-subagent.json are replaced
+// by the slim prompt's own files and one pointer line, so the turn fits the NPU
+// 4B. Whole blocks only, and always the same text, so a sub-agent's turns keep
+// one prefix. No file, or any other turn: nothing is touched. A turn that is
+// still too long goes to the next model that holds it, as any turn does.
+const SUBAGENT_FILE = process.env.OPENCODE_ROUTER_SUBAGENT_FILE || "/home/forge/.config/opencode/first-turn-subagent.json";
+function stripSubagentPrompt(payload, span) {
+  if (!PROFILE.subagent_floor || pinnedRole(payload) !== "DELEGATE" || !Array.isArray(payload?.messages)) return;
+  let d;
+  try { d = JSON.parse(readFileSync(SUBAGENT_FILE, "utf8")); } catch { return; }
+  if (!Array.isArray(d?.strip) || !d.pointer) return;
+  const size = () => Buffer.byteLength(JSON.stringify(payload.messages));
+  const before = size();
+  editSystem(payload, t => {
+    let by = [...(d.add ?? []), d.pointer].join("\n");
+    for (const { path, file } of d.strip) {
+      const next = replaceInstruction(t, path, file, by);
+      if (next !== t) by = "";
+      t = next;
+    }
+    return d.project ? replaceInstruction(t, d.project.path, d.project.path, d.project.pointer) : t;
+  });
+  span.subagent = true;
+  const after = size();
+  if (after === before) return;
+  span.note = `router:subagent-prompt-stripped:${before}/${after}`;
+  console.error(`Lemonade router: note=${span.note}`);
 }
 async function routeTurn(res, payload, controller, span) {
   const queued = Date.now();
@@ -1701,14 +1738,14 @@ async function selectTurn(res, payload, controller, span) {
   const text = [...payload.messages].reverse().find(m => m.role === "user");
   let chars = JSON.stringify(payload.messages).length + JSON.stringify(payload.tools ?? []).length;
   span.chars = chars;
-  const pinned = PINNED[String(payload.model || "").replace(/^lemonade-router\//, "")] ?? null;
+  const pinned = pinnedRole(payload);
   // 2778-zczq: expert-serve names its rung's model; on the Experts lane a
   // model the host lists is served as named (still behind the residency bound).
   const named = onExpertLane() ? models.find(m => m.id === payload.model) ?? null : null;
   const task = pinned ?? (named ? "THINK" : await classify(models, contentText(text?.content), controller.signal, span));
   // 2875-3w9v: classify() above may ask the small model; the turn itself goes
   // only to a model whose per-sequence limit holds OpenCode's first turn.
-  if (!named) models = agentModels(models);
+  if (!named) models = span.subagent ? agentModels(models, PROFILE.subagent_floor) : agentModels(models);
   // A pinned role whose every model was rerouted (linux-cuda FAST/DELEGATE on
   // the 4B) goes to the main model: the CODE role's first fitting model.
   let pinnedFor = pinned;
