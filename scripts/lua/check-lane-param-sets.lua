@@ -360,7 +360,7 @@ local controls = {
     { "the N placement row names a param_set (2656-qc8s)", function(l, r)
         r.placement = r.placement or { rows = {} }
         r.placement.rows.N = r.placement.rows.N or {}
-        r.placement.rows.N.param_set = "22e6e826f7e5"
+        r.placement.rows.N.param_set = "bea59a271997"
         return l, r end },
     { "an openvino param_set in the cuda profile (2656-qc8s)", function(l, r)
         local f = { _treatment = true, model = "Qwen3-4B-Instruct-2507-GGUF", backend = "openvino:npu", ctx_size = 65536 }

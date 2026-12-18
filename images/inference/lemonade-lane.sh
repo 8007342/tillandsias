@@ -412,10 +412,22 @@ tillandsias_lemonade_provision() {
 #   at 19 tok/s instead of 61; a 4B-MTP at 128k at 71 instead of 175). On Qwen4
 #   -ngl 99 puts every layer on the card and --n-cpu-moe 36 then moves only the
 #   chosen experts to RAM. ctx unchanged (operator: never reduce context).
+# Order 2950-sviz (coordinator live test on macuahuitl, 2026-12-18): the three do
+#   NOT fit 24 GB together at these ctx values with -ngl 99 everywhere. A manual
+#   4B load beside Qwen4 (262144, -ngl 99, --n-cpu-moe 36) and the embedder failed,
+#   lemond EVICTED ALL, and reloading Qwen4 then evicted the 4B: resident Qwen4 +
+#   embedder = 20.5 GB. Before 2944-w9ms's -ngl 99 llama.cpp's auto-fit silently
+#   spilled 4B layers to RAM, which is how it squeezed in. So the classifier runs on
+#   the CPU (-ngl 0) at its ctx 32768 (never reduced): doris measured ~0.4 s per
+#   classify turn on the CPU (#2501). RAM estimate: ~2.5 GB Q4 weights + q8_0 KV at
+#   32768 (36 layers x 8 KV heads x 128 x K,V x 1.0625 B = ~77 KiB per token,
+#   ~2.4 GiB) = ~5 GiB, against macuahuitl's 62 GB beside Qwen4's RAM experts and
+#   --cache-ram 8192. No --threads: llama.cpp's default is used, as no thread count
+#   is measured on macuahuitl. Qwen4 and the embedder keep -ngl 99.
 # Read with a quoted heredoc: the args carry ' and " for lemond's own parser.
 TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=$(cat <<'RESIDENT'
 Qwen3-Embedding-4B-GGUF|8192|-b 2048 -ub 2048 -ngl 99 --parallel 4 --kv-unified
-Qwen3-4B-Instruct-2507-GGUF|32768|-b 2048 -ub 512 -ngl 99 -fa on -ctk q8_0 -ctv q8_0 --parallel 4 --kv-unified
+Qwen3-4B-Instruct-2507-GGUF|32768|-b 2048 -ub 512 -ngl 0 -fa on -ctk q8_0 -ctv q8_0 --parallel 4 --kv-unified
 Qwen4-35B-A3B-GGUF|262144|-b 2048 -ub 512 -ngl 99 --n-cpu-moe 36 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 4 --kv-unified --kv-unified-per-slot 131072 --ctx-checkpoints 32 --cache-ram 8192 --chat-template-kwargs '{"preserve_thinking":true}' --reasoning-budget 4096 --reasoning-budget-message "Budget exhausted; answer now from the reasoning so far."
 RESIDENT
 )
@@ -449,13 +461,18 @@ _tll_send_args() {  # $1 the resident line's args -> the args sent to lemond
         printf '%s' "$1"
     fi
 }
+# stdin -> the inside of a JSON string (2950-sviz): \ and " escaped, a tab as \t;
+# one line (the args never carry a newline). Shared by the preload and the re-apply.
+_tll_json_str() {
+    sed -e 's/[\\]/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g'
+}
 _tll_lemond_log_path() { printf '%s' "${TILLANDSIAS_LANE_LEMOND_LOG:-/tmp/tillandsias-lemond.log}"; }
 # The log's size in bytes now (0 if absent); empties it first when over the cap.
 _tll_log_mark() {
     _tll_lp=$(_tll_lemond_log_path)
     _tll_sz=$(wc -c < "$_tll_lp" 2>/dev/null | tr -d ' ')
     if [ "${_tll_sz:-0}" -gt "${TILLANDSIAS_LANE_LEMOND_LOG_MAX:-16777216}" ]; then
-        : > "$_tll_lp" 2>/dev/null; _tll_sz=0
+        : > "$_tll_lp" 2>/dev/null || true; _tll_sz=0
     fi
     printf '%s' "${_tll_sz:-0}"
 }
@@ -536,7 +553,7 @@ _tll_load_evicts() {
 # $1 model, $2 the JSON body, $3 the load's timeout in s. The /load's own rc.
 tillandsias_lemonade_gated_load() {
     _tlg_dir="${TILLANDSIAS_LANE_LOAD_STATE:-/tmp/tillandsias-lane-load}"
-    mkdir -p "$_tlg_dir" 2>/dev/null
+    mkdir -p "$_tlg_dir" 2>/dev/null || true
     (
         if command -v flock >/dev/null 2>&1; then
             if ! flock -w "${TILLANDSIAS_LANE_LOAD_LOCK_WAIT_S:-900}" 9; then
@@ -560,9 +577,10 @@ tillandsias_lemonade_gated_load() {
                 sleep "$_tlg_wait"
             fi
         fi
+        # 2950-sviz: the rc kept explicitly, so errexit never skips the stamp.
+        _tlg_rc=0
         curl -fsS -m "$3" -X POST "http://${LEMONADE_HOST:-localhost}:$LEMONADE_PORT/api/v1/load" \
-            -H 'content-type: application/json' -d "$2" </dev/null >/dev/null 2>&1
-        _tlg_rc=$?
+            -H 'content-type: application/json' -d "$2" </dev/null >/dev/null 2>&1 || _tlg_rc=$?
         # Stamped when the load ENDS, failed or not: a failed load churned the GPU too.
         [ "$_tlg_evicts" = 1 ] && date +%s > "$_tlg_stamp"
         exit "$_tlg_rc"
@@ -575,7 +593,7 @@ tillandsias_lemonade_cuda_residency() {
         while IFS='|' read -r _tlr_model _tlr_ctx _tlr_args; do
             [ -n "$_tlr_model" ] || continue
             # JSON-escape the args: they carry " (2917-tgbj).
-            _tlr_jargs=$(_tll_send_args "$_tlr_args" | sed -e 's/[\\]/&&/g' -e 's/"/\\"/g')
+            _tlr_jargs=$(_tll_send_args "$_tlr_args" | _tll_json_str)
             _tlr_body="{\"model_name\":\"$_tlr_model\",\"ctx_size\":$_tlr_ctx,\"llamacpp_args\":\"$_tlr_jargs\"}"
             if curl -fsS -m 30 -X POST "$_tlr_base/models/$_tlr_model/options" \
                 -H 'content-type: application/json' -d "$_tlr_body" </dev/null >/dev/null 2>&1; then
@@ -668,6 +686,103 @@ _tll_loaded() {
     done > "$1"
 }
 
+# FIT GUARD (order 2950-sviz; the rule of the router's cold-load guard, 2935-w5e4,
+# coldLoadRefused in images/default/opencode-router.mjs: catalogue size in GB *
+# 1024 * 1.1 against the free memory of the device the model is placed on; unknown
+# size or unknown free memory beside a resident model does not fit). Added here:
+# the KV cache at the line's ctx, per 1k tokens of ctx, as loaded with its args:
+#   Qwen4-35B-A3B-GGUF           20 MiB  measured: +1.25 GB per +64k (2875-3w9v)
+#   Qwen3-4B-Instruct-2507-GGUF  77 MiB  36 layers x 8 KV heads x 128 x 2 x 1.0625 B (q8_0)
+#   Qwen3-Embedding-4B-GGUF     144 MiB  the same shape at f16
+#   any other model             144 MiB
+# Placement: a line with -ngl 0 is a CPU model (free RAM), else GPU (free VRAM).
+# Free memory: lemond GET /system-info (the router's keys), else nvidia-smi for
+# the GPU, /proc/meminfo MemAvailable for the CPU. With nothing resident a load
+# evicts nothing, so it is sent. A model that does not fit is skipped and logged
+# once per change as note:lane:reapply-wont-fit:<model>:<need>/<free> (MiB);
+# a resident is never unloaded to make room. Also skipped when the loaded count
+# would pass TILLANDSIAS_LEMONADE_MAX_LOADED (lemond would evict to make a slot).
+TILLANDSIAS_LANE_KV_MIB_PER_1K_DEFAULT='Qwen4-35B-A3B-GGUF|20
+Qwen3-4B-Instruct-2507-GGUF|77
+Qwen3-Embedding-4B-GGUF|144'
+_tll_free_mib() {  # $1 gpu|cpu -> whole MiB free, or nothing when unknown
+    _tlf_re='free_vram|vram_free|available_vram'
+    [ "$1" = cpu ] && _tlf_re='free_ram|ram_free|available_ram|free_memory|available_memory'
+    _tlf_v=""
+    if curl -fsS -m 5 "$_tll_base/system-info" -o "$_tll_dir/system-info.json" </dev/null 2>/dev/null; then
+        _tlf_v=$(tr -d '\n\r' < "$_tll_dir/system-info.json" \
+            | grep -oiE "\"($_tlf_re)(_gb|_mb|_mib|_bytes)?\"[[:space:]]*:[[:space:]]*[0-9.]+" | head -n 1 \
+            | awk -F: '{ k = tolower($1); v = $2 + 0
+                if (k ~ /_mi?b"$/) m = v; else if (k ~ /_bytes"$/) m = v / 1048576; else m = v * 1024
+                printf "%d", m }')
+    fi
+    if [ -z "$_tlf_v" ] && [ "$1" = gpu ]; then
+        _tlf_v=$("${TILLANDSIAS_LANE_NVIDIA_SMI:-nvidia-smi}" --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null \
+            | head -n 1 | tr -dc '0-9')
+    fi
+    if [ -z "$_tlf_v" ] && [ "$1" = cpu ]; then
+        _tlf_v=$(awk '$1 == "MemAvailable:" { printf "%d", $2 / 1024 }' "${TILLANDSIAS_LANE_MEMINFO:-/proc/meminfo}" 2>/dev/null)
+    fi
+    printf '%s' "$_tlf_v"
+}
+# $@ the missing models -> those that fit, in order, on stdout; notes on stderr.
+_tll_fit_filter() {
+    # The strays this tick unloads first do not count, and their VRAM is freed.
+    _tlff_n=$(awk -v s=" $_tll_stray " 'index(s, " " $1 " ") == 0' "$_tll_dir/loaded" 2>/dev/null | wc -l | tr -d ' ')
+    _tlff_freed=0
+    for _tlff_s in $_tll_stray; do
+        _tlff_freed=$(awk -v m="$_tlff_s" -v f="$_tlff_freed" '$1 == m && $2 + 0 > 0 { f += $2 * 1024 } END { printf "%d", f }' "$_tll_dir/catalog")
+    done
+    _tlff_gpu=""; _tlff_cpu=""; _tlff_gq=0; _tlff_cq=0; _tlff_out=""
+    for _tlff_m in "$@"; do
+        _tlff_line=$(awk -F'|' -v m="$_tlff_m" '$1 == m { print; exit }' "$_tll_dir/want")
+        _tlff_ctx=$(printf '%s' "$_tlff_line" | cut -d'|' -f2)
+        _tlff_args=$(printf '%s' "$_tlff_line" | cut -d'|' -f3-)
+        _tlff_dev=gpu
+        case " $_tlff_args " in *" -ngl 0 "* | *" --gpu-layers 0 "* | *" --n-gpu-layers 0 "*) _tlff_dev=cpu ;; esac
+        _tlff_gb=$(awk -v m="$_tlff_m" '$1 == m { print $2; exit }' "$_tll_dir/catalog")
+        _tlff_kv=$(printf '%s\n' "${TILLANDSIAS_LANE_KV_MIB_PER_1K-$TILLANDSIAS_LANE_KV_MIB_PER_1K_DEFAULT}" \
+            | awk -F'|' -v m="$_tlff_m" '$1 == m { print $2; exit }')
+        _tlff_need=$(awk -v g="$_tlff_gb" -v c="${_tlff_ctx:-0}" -v k="${_tlff_kv:-144}" \
+            'BEGIN { if (g == "" || g + 0 <= 0) { print "unknown"; exit } printf "%d", g * 1024 * 1.1 + c / 1024 * k }')
+        _tlff_why=""
+        if [ "$_tlff_n" -gt 0 ]; then
+            if [ "$_tlff_n" -ge "${TILLANDSIAS_LEMONADE_MAX_LOADED:-3}" ]; then
+                _tlff_why="slots"
+            else
+                if [ "$_tlff_dev" = gpu ]; then
+                    if [ -z "$_tlff_gpu" ]; then
+                        _tlff_gpu=$(_tll_free_mib gpu)
+                        [ -n "$_tlff_gpu" ] && _tlff_gpu=$((_tlff_gpu + _tlff_freed))
+                    fi
+                    _tlff_free=$_tlff_gpu; _tlff_q=$_tlff_gq
+                else
+                    [ -n "$_tlff_cpu" ] || _tlff_cpu=$(_tll_free_mib cpu)
+                    _tlff_free=$_tlff_cpu; _tlff_q=$_tlff_cq
+                fi
+                if [ "$_tlff_need" = unknown ] || [ -z "$_tlff_free" ] \
+                    || [ $((_tlff_need + _tlff_q)) -gt "$_tlff_free" ]; then
+                    _tlff_why="$_tlff_need/${_tlff_free:-unknown}"
+                fi
+            fi
+        fi
+        if [ -n "$_tlff_why" ]; then
+            _tlff_said=$(cat "$_tll_dir/wont-fit.$_tlff_m" 2>/dev/null)
+            if [ "$_tlff_said" != "$_tlff_dev:$_tlff_why" ]; then
+                echo "[inference] lemonade: note:lane:reapply-wont-fit:$_tlff_m:$_tlff_why (MiB on the $_tlff_dev; a resident is never evicted to make room)" >&2
+                printf '%s' "$_tlff_dev:$_tlff_why" > "$_tll_dir/wont-fit.$_tlff_m" 2>/dev/null || true
+            fi
+            continue
+        fi
+        rm -f "$_tll_dir/wont-fit.$_tlff_m" 2>/dev/null
+        [ "$_tlff_need" = unknown ] && _tlff_need=0
+        if [ "$_tlff_dev" = gpu ]; then _tlff_gq=$((_tlff_gq + _tlff_need)); else _tlff_cq=$((_tlff_cq + _tlff_need)); fi
+        [ "$_tlff_n" -gt 0 ] && _tlff_n=$((_tlff_n + 1))
+        _tlff_out="$_tlff_out $_tlff_m"
+    done
+    printf '%s' "$_tlff_out"
+}
+
 # One watch step. Returns 0 always; its outcome is the log line.
 tillandsias_lemonade_reapply_tick() {
     tillandsias_lemonade_reapply_disabled && return 0
@@ -707,11 +822,16 @@ tillandsias_lemonade_reapply_tick() {
             '$1 == m { f = 1; if ($2 == "" || $2 + 0 >= g + 0) big = 1 } END { exit !(big || !f) }' "$_tll_dir/catalog" \
             && _tll_stray="$_tll_stray $_tll_m"
     done
+    # 2950-sviz: never a load that does not fit (it made lemond evict ALL).
+    _tll_missing=$(_tll_fit_filter $_tll_missing)
     [ -z "$_tll_missing$_tll_wrong$_tll_stray" ] && return 0
     echo "[inference] lemonade: note:lane:profile-drift missing=[${_tll_missing# }] wrong_ctx=[${_tll_wrong# }] stray=[${_tll_stray# }]" >&2
     # The cap: re-applies in the last 600 s.
-    awk -v t="$_tll_now" '$1 > t - 600' "$_tll_dir/window" > "$_tll_dir/window.new" 2>/dev/null
-    mv "$_tll_dir/window.new" "$_tll_dir/window"
+    # 2950-sviz: window is created first. On the first drift it did not exist, awk
+    # exited 2, and the entrypoint's inherited set -e killed the watch here.
+    [ -f "$_tll_dir/window" ] || : > "$_tll_dir/window" 2>/dev/null || true
+    awk -v t="$_tll_now" '$1 > t - 600' "$_tll_dir/window" > "$_tll_dir/window.new" 2>/dev/null || true
+    mv "$_tll_dir/window.new" "$_tll_dir/window" 2>/dev/null || true
     if [ "$(wc -l < "$_tll_dir/window")" -ge "${TILLANDSIAS_LANE_REAPPLY_MAX:-3}" ]; then
         _tll_said=$(cat "$_tll_dir/throttle-said" 2>/dev/null || echo 0)
         if [ "$_tll_said" -le $((_tll_now - 600)) ]; then
@@ -729,7 +849,7 @@ tillandsias_lemonade_reapply_tick() {
     _tll_done=""; _tll_ok=1
     while IFS='|' read -r _tll_m _tll_ctx _tll_args; do
         case " $_tll_missing $_tll_wrong " in *" $_tll_m "*) ;; *) continue ;; esac
-        _tll_jargs=$(_tll_send_args "$_tll_args" | sed -e 's/[\\]/&&/g' -e 's/"/\\"/g')
+        _tll_jargs=$(_tll_send_args "$_tll_args" | _tll_json_str)
         _tll_body="{\"model_name\":\"$_tll_m\",\"ctx_size\":$_tll_ctx,\"llamacpp_args\":\"$_tll_jargs\"}"
         _tll_post "/models/$_tll_m/options" "$_tll_body" 30 || true
         _tll_mark=$(_tll_log_mark)
@@ -764,9 +884,21 @@ tillandsias_lemonade_reapply_watch() {
     if tillandsias_lemonade_reapply_disabled; then
         echo "[inference] lemonade: note:lane:reapply-disabled (TILLANDSIAS_LANE_REAPPLY=0 or config/manual-residency); checked again every tick" >&2
     fi
-    while :; do
-        sleep "${TILLANDSIAS_LANE_REAPPLY_INTERVAL_S:-15}"
-        _tll_log_mark >/dev/null  # 2944-w9ms: keeps the teed lemond log under its cap
-        tillandsias_lemonade_reapply_tick
-    done
+    # 2950-sviz: entrypoint.sh runs under set -e and this background job inherits
+    # it; one failing command in a tick killed the watch silently on macuahuitl.
+    # The loop runs in its own subshell with errexit off, so a tick's failure stays
+    # in that tick, and an exit for any other reason is logged.
+    (
+        set +e
+        trap 'echo "[inference] lemonade: note:lane:reapply-watch-exited:$?" >&2' EXIT
+        while :; do
+            sleep "${TILLANDSIAS_LANE_REAPPLY_INTERVAL_S:-15}"
+            _tll_log_mark >/dev/null  # 2944-w9ms: keeps the teed lemond log under its cap
+            tillandsias_lemonade_reapply_tick
+            [ -n "${TILLANDSIAS_LANE_REAPPLY_TICKS:-}" ] && {  # test seam: stop after N ticks
+                TILLANDSIAS_LANE_REAPPLY_TICKS=$((TILLANDSIAS_LANE_REAPPLY_TICKS - 1))
+                [ "$TILLANDSIAS_LANE_REAPPLY_TICKS" -gt 0 ] || exit 0
+            }
+        done
+    )
 }
