@@ -136,6 +136,30 @@
       "pin": ["Qwen3-Embedding-0.6B-GGUF"],
       "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]
     },
+    "linux-small-npu": {
+      "_why": "Order 2946-wvya. Small Linux host with an AMD XDNA NPU (yoga: Ryzen AI 5 340, Radeon 840M, 14 GiB), selected below 24 GiB when an amdxdna device has its /dev/accel node (host_profile.rs). Measured on yoga 2026-12-17/18, evidence in plan/evidence/linux-npu-experts-yoga-2026-12-17. The NPU holds ONE FastFlowLM model: qwen3-it-4b-FLM, which serves DELEGATE and is pinned as the experts synthesis model (experts.synth_model), so a role change never reloads it. It scored 13/15 on the experts bench with 3/3 declined, 18/20 valid tool calls, and 35/36 router agreement, but at 1.2 s a classify call against 0.37 s for the GPU 4B; so ROUTER and FAST stay on Qwen3-4B-Instruct-2507-GGUF on the GPU, preloaded, or #2531's classifier_absent path would send every turn to CODE. qwen3.5-2b-FLM was measured and rejected for tools: experts 12/15, tool calls 16/20 (it calls experts_retrieve for a haiku), router 26/36. chat_ctx_size 16384: with the router and embedder loaded it leaves ~5 GB free, first token 26 s on a 12k-token prompt cold and 1.35 s on the next turn (FLM prefix cache). 24576 failed to load the NPU model twice on 14 GiB. 8192 is NOT the safe choice: FLM 1.0.14 at --ctx-len 8192 resets its backend on a 5.5k-token prompt every time while a 513-token prompt works (an FLM fault to report upstream). first_turn_prompt slim-8k leaves ~8k of conversation. The placement block's NF row is the report half of this: the router reads this profile, not the placement block.",
+      "first_turn_prompt": "slim-8k",
+      "first_turn_tokens": 7842,
+      "max_resident": 3,
+      "chat_ctx_size": 16384,
+      "roles": {
+        "ROUTER": ["Qwen3-4B-Instruct-2507-GGUF"],
+        "DELEGATE": ["qwen3-it-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],
+        "FAST": ["Qwen3-4B-Instruct-2507-GGUF"],
+        "CODE": [],
+        "THINK": [],
+        "VISION": [],
+        "EMBED": ["Qwen3-Embedding-0.6B-GGUF"],
+        "IMAGE": [],
+        "TTS": [],
+        "TRANSCRIBE": [],
+        "MUSIC": []
+      },
+      "preload": ["Qwen3-Embedding-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "qwen3-it-4b-FLM"],
+      "pin": ["Qwen3-Embedding-0.6B-GGUF"],
+      "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"],
+      "experts": {"synth_model": "qwen3-it-4b-FLM"}
+    },
     "linux-cuda": {
       "turn_knobs": {
         "fit_by_seq": false,
