@@ -1,4 +1,4 @@
--- @trace order:767-nkkq, order:2312-d2gf, spec:default-image
+-- @trace order:767-nkkq, order:2312-d2gf, order:2952-5rcx, spec:default-image
 --
 -- test-harness-supervisor.lua — hermetic arms for images/default/
 -- harness-supervisor.sh. Each one runs the real script on this host with a
@@ -11,10 +11,11 @@
 --   4 SIGTERM is forwarded (bounded exit), and an ordered shutdown is no crash
 --   5 an EXTERNAL kill of the child alone (the OOM-killer shape) is still loud
 --   6 a missing command is refused with rc 2
+--   8 (2952-5rcx) a recoverable exit 1 is continued (--continue), announced, bounded
 --   7 the entrypoints and the image are wired, and the matcher reds on a copy
 --     with the supervisor stripped (634-39ik)
 --
--- Verdict: ok:harness-supervisor:8 arms | violation:harness-supervisor:<n>-failed
+-- Verdict: ok:harness-supervisor:9 arms | violation:harness-supervisor:<n>-failed
 
 local fixture = require "common.fixture"
 local T = fixture.new("harness-supervisor")
@@ -82,6 +83,25 @@ T:arm("4 SIGTERM is forwarded, the exit is bounded, and an ordered shutdown is n
 local how5, text5 = signalled("ev4b", "child")
 T:arm("5 an external SIGKILL of the child alone is still loud (rc 137)",
     how5 == "rc=137" and text5:find("fail:harness-crashed:harness=testh:signal=9:rc=137", 1, true) ~= nil, how5 .. " " .. text5)
+
+-- 8 (2952-5rcx) a recoverable exit 1 (the router's marker is newer than the run)
+--   is continued with --continue <prompt>, announced on both streams, at most
+--   HARNESS_CONTINUE_MAX times, then a named give-up; with no marker an exit 1
+--   stays one launch, silent (arm 2's pass-through).
+fs.write(W.rel .. "/recover.sh", 'echo "$*" >> "$1"\necho "$(date -u +%FT%TZ) context-overflow" > "$2"\nexit 1\n')
+fs.write(W.rel .. "/runs", "")
+local CONT = { HARNESS_CONTINUE_MAX = "2", HARNESS_CONTINUE_MARKER = W.abs .. "/marker", HARNESS_CONTINUE_PROMPT = "go on" }
+r = sup("ev8", { "testh", SH, W.abs .. "/recover.sh", W.abs .. "/runs", W.abs .. "/marker", "first prompt" }, CONT)
+local runs = fs.read(W.rel .. "/runs")
+local note1 = "note:harness-continue:harness=testh:attempt=1/2:reason=context-overflow:rc=1"
+local gave = "fail:harness-continue-exhausted:harness=testh:attempts=2:reason=context-overflow:rc=1"
+fs.write(W.rel .. "/one.sh", "exit 1\n")
+local r8b = sup("ev8b", { "testh", SH, W.abs .. "/one.sh", "a prompt" },
+    { HARNESS_CONTINUE_MAX = "2", HARNESS_CONTINUE_MARKER = W.abs .. "/no-marker", HARNESS_CONTINUE_PROMPT = "go on" })
+T:arm("8 a recoverable exit 1 continues the session (--continue <prompt>), announced, bounded, then a named give-up; no marker: untouched",
+    r.code == 1 and #text.lines(runs) == 3 and runs:find("--continue go on", 1, true) ~= nil
+    and line(r.stdout, note1) and line(r.stderr, note1) and line(r.stdout, gave) and r8b.code == 1 and said(r8b) == "",
+    "rc=" .. tostring(r.code) .. " runs=" .. runs .. " " .. said(r) .. " | " .. said(r8b))
 
 r = sup("ev5", { "only-one-arg" })
 T:arm("6 a missing command is refused with rc 2", r.code == 2, "rc=" .. tostring(r.code))

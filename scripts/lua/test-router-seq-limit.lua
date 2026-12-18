@@ -20,7 +20,7 @@
 --               unified np 2 at 65536 -> 65536, np 1 at 65536 -> 65536, and a
 --               role model with no param_set -> chat_ctx_size 131072 (fallback)
 --   2 WRITE     opencode_router_limits writes those per-model limits (and
---               output = a quarter, at most 8192) into opencode.json, from
+--               output = a quarter, at most 16384) into opencode.json, from
 --               the router's /v1/limits (not the static fallback)
 --   3 STATIC    with the router down, the same per-model limits from the role
 --               map's param_sets; a model without one keeps chat_ctx_size
@@ -145,7 +145,7 @@ local function eq_all(got, field)
 end
 local function out_ok(limits)
     for id, l in pairs(limits) do
-        local want = math.max(1024, math.min(8192, math.floor((r.want[id] or 0) / 4)))
+        local want = math.max(1024, math.min(16384, math.floor((r.want[id] or 0) / 4)))
         if l.output ~= want then return false, id .. " output " .. tostring(l.output) end
     end
     return true, ""
