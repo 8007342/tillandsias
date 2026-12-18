@@ -1024,23 +1024,21 @@ still_landable() { # <num> -> rc 1 printing hold|draft|unreadable when it must n
     # start, and a gate takes many minutes. #2548 landed at 22:08Z with a hold
     # set at 21:57Z (2026-12-18). So the push re-asks, with the same gh list the
     # batch read uses. An unreadable answer does not push: the next run retries.
-    local _sj
-    _sj="$(mktemp)"
-    if ! "$GH" pr list --base "$TRUNK" --state open --limit "$GH_LIST_LIMIT" \
-            --json number,headRefName,isDraft,labels,title > "$_sj" 2>/dev/null \
-        || ! "$PLAN" json get -e 'type == "array"' < "$_sj" >/dev/null 2>&1; then
-        rm -f "$_sj"; echo unreadable; return 1
-    fi
     # Only a hold or a draft stops the push. A PR missing from the open list
     # (closed, retargeted, or a fixture's partial list) keeps the behaviour it
     # had before this check: the push's own remote answer judges it.
-    if [ -n "$("$PLAN" json get -r ".[] | select(.number == $1) | select(.labels[]?.name == \"land:hold\") | .number" < "$_sj" 2>/dev/null)" ]; then
-        rm -f "$_sj"; echo hold; return 1
+    local _sj
+    _sj="$("$GH" pr list --base "$TRUNK" --state open --limit "$GH_LIST_LIMIT" \
+            --json number,headRefName,isDraft,labels,title 2>/dev/null)" \
+        && "$PLAN" json get -e 'type == "array"' <<<"$_sj" >/dev/null 2>&1 \
+        || { echo unreadable; return 1; }
+    if [ -n "$("$PLAN" json get -r ".[] | select(.number == $1) | select(.labels[]?.name == \"land:hold\") | .number" <<<"$_sj" 2>/dev/null)" ]; then
+        echo hold; return 1
     fi
-    if [ -n "$("$PLAN" json get -r ".[] | select(.number == $1) | select(.isDraft) | .number" < "$_sj" 2>/dev/null)" ]; then
-        rm -f "$_sj"; echo draft; return 1
+    if [ -n "$("$PLAN" json get -r ".[] | select(.number == $1) | select(.isDraft) | .number" <<<"$_sj" 2>/dev/null)" ]; then
+        echo draft; return 1
     fi
-    rm -f "$_sj"; return 0
+    return 0
 }
 
 read_queue() { # <first>
