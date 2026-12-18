@@ -765,6 +765,7 @@ specs:
   - litmus:inference-gpu-device-args
   - litmus:inference-lemonade-backend-switch
   - litmus:inference-lemonade-flm-pinned
+  - litmus:inference-lemonade-load-churn-rate-floor
   - litmus:inference-lemonade-profile-reapply
   - litmus:inference-lemonade-web-app-provisioned
   - litmus:inference-model-preload-policy

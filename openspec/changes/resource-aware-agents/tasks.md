@@ -3,13 +3,16 @@
 Measure before code. Each packet's first task is its probe.
 
 ## 2918-gnyp — resources_now (S-M)
+- [x] Windows slice: the tray's relay adds host RAM and per-GPU memory to /health; gpu.status and gpu.forecast in the guest read it through a forge lane's socket; ctx per Lemonade resident
+- [ ] Linux slice: the same `memory` block from nvidia-smi and sysfs. Needs a recorded nvidia-smi line from macuahuitl
+- [ ] Router queue depth and pending GPU jobs
 - [ ] Probe: list the readable sources on doris (Lemonade /health, Windows GPU shared-memory counters, WSL meminfo) and on macuahuitl (nvidia-smi, /proc/meminfo); note which fields are null on which host
 - [ ] Pure function: sources -> the per-device answer, with a size test (at most 1024 tokens)
 - [ ] Expose it through forge-plan; red-first fixture with a recorded /health and a recorded nvidia-smi line
 
 ## 2918-ciqi — GPU job room by host strategy (M-L)
 - [ ] Probe A (macuahuitl, coordinator): CUDA demote/restore. --n-cpu-moe 36 -> 40 -> 44 -> N -> 36 at the param_set ctx. Time unload_ms and load_ms; record VRAM, RSS, TTFT and tok/s for each
-- [ ] Probe B (doris): unified-memory pause/reload. Qwen4 at ctx 65536: unload_ms, then cold and warm load_ms, free RAM before and after
+- [x] Probe B (doris, 2026-12-17, vulkan, ctx 65536, 3 cycles): load 40.9 / 36.0 / 38.9 s, first token 3.98 / 0.83 / 0.84 s, unload 3.98 / 4.06 / 4.02 s, about 37 GB freed. A pause round trip costs about 45 s, so it only pays for a GPU job well over 2 minutes, or when nobody is waiting on the chat
 - [ ] Broker: GPU-need branch on the 2094-65yz admission queue. Strategy chosen by memory kind; restore after the job; demote/pause/restore events carry the cost and the freed room
 - [ ] Router (with memo): busy fat model waited for, never replaced by another fat model; no load larger than resources_now's free memory
 

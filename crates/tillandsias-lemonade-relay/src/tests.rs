@@ -1955,3 +1955,44 @@ fn health_carries_the_residency_pick_only_when_the_host_has_one() {
     assert!(v["tillandsias_home_model"].is_null(), "embedder only");
     assert_eq!(crate::health_with_residency(body.clone(), None), body);
 }
+
+struct FixedRam;
+impl crate::memory::HostRamMeter for FixedRam {
+    fn measure(&self) -> Option<crate::memory::HostRam> {
+        Some(crate::memory::HostRam {
+            total_mib: 63_097,
+            available_mib: 8_816,
+        })
+    }
+}
+
+/// Order 2918-gnyp: a relay with a RAM meter adds the host's memory and each
+/// resident's context to /health; one without adds neither block nor traffic.
+#[tokio::test]
+async fn get_health_carries_host_memory_and_ctx_when_a_meter_is_installed() {
+    // One body answers both upstream reads: /health and /system-stats.
+    const BOTH: &str = r#"{"status":"ok","all_models_loaded":[{"model_name":"M","device":"gpu","recipe_options":{"ctx_size":65536,"llamacpp_args":"--secret"}}],"gpus":[{"memory_type":"shared","memory_total_gb":47.4482421875,"memory_used_gb":27.45}]}"#;
+    for metered in [true, false] {
+        let mut config = RelayConfig::tray_default();
+        config.upstream = stub_catalog(BOTH).await;
+        let lanes = Arc::new(LaneRegistry::default());
+        let cred = lanes.mint("forge-doris-memory");
+        let mut relay = Relay::new(config, lanes, Arc::new(StaticCatalog(vec![])));
+        if metered {
+            relay = relay.with_host_ram(Arc::new(FixedRam));
+        }
+        let get = b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\n\r\n";
+        let reply = exchange(&Arc::new(relay), with_preamble(&cred, get)).await;
+        let t = text(&reply);
+        let v: serde_json::Value =
+            serde_json::from_str(&t[t.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+        assert_eq!(v["all_models_loaded"][0]["ctx_size"], 65_536, "{t}");
+        assert_eq!(v["all_models_loaded"][0]["device"], "gpu", "{t}");
+        assert!(!t.contains("secret"), "{t}");
+        if metered {
+            assert_eq!(v["tillandsias_memory"]["gpus"][0]["free_mib"], 3_958);
+        } else {
+            assert!(v.get("tillandsias_memory").is_none(), "{t}");
+        }
+    }
+}
