@@ -156,7 +156,7 @@ doing local work. A host whose gh token went bad kept merging and porting for
     the daily-maintenance body, the capability-row republish, or any edit:
     ```bash
     boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
-    scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
+    tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua snapshot "$boundary_dir"
     ```
     `scripts/finalize-cycle.sh` (§7) refuses without it. The
     order is the whole rule, learned three times on 2026-09-04: yoga landed a

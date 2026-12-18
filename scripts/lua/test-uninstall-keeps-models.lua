@@ -1,4 +1,4 @@
--- @env PATH
+-- @env PATH HOME CARGO_HOME RUSTUP_HOME
 -- @trace order:1181-bkem, spec:app-lifecycle, order:2367-d5gx
 --
 -- test-uninstall-keeps-models.lua — TILLANDSIAS_RESET_KEEP_MODELS=1 makes `uninstall.sh --wipe` spare
@@ -28,6 +28,8 @@ done
 printf '#!/bin/sh\nexit 1\n' > stubbin/pgrep
 printf '#!/bin/sh\nexit 1\n' > stubbin/sudo
 chmod +x stubbin/*
+# 2936-zcww: keep the real toolchain homes, so no toolchain lands in the fake HOME.
+CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"; export CARGO_HOME RUSTUP_HOME
 HOME="$work/$home"; export HOME
 case "$HOME" in */plan-scratch/uninstall-*/h-*) ;; *) exit 97 ;; esac
 [ -d "$HOME" ] || exit 97
@@ -48,7 +50,8 @@ local function uninstall(h, keep, args, subject)
     local argv = { SH, "-s", "--", W.abs, h, subject or (ROOT .. "/" .. SUBJECT) }
     for _, a in ipairs(args) do argv[#argv + 1] = a end
     local r = proc.run{ argv = argv, stdin = RUN, timeout_ms = 60000, env_unset = { "TILLANDSIAS_*" },
-        env = { PATH = env.get("PATH"), TILLANDSIAS_RESET_KEEP_MODELS = keep and "1" or nil } }
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME"), CARGO_HOME = env.get("CARGO_HOME"),
+            RUSTUP_HOME = env.get("RUSTUP_HOME"), TILLANDSIAS_RESET_KEEP_MODELS = keep and "1" or nil } }
     if r.code ~= 0 then T:refuse("uninstall-did-not-run", "rc=" .. tostring(r.code) .. " " .. tostring(r.stdout) .. tostring(r.stderr)) end
     return r.stdout
 end

@@ -46,9 +46,23 @@
 # pins the two in agreement. Lines tagged `# 2839-asi9:marker` are the marker
 # writes; that fixture strips them for its negative control.
 # No jq (scripts/check-jq-callsite-ratchet.sh): node 22 is in the image.
+#
+# PROJECT CORPUS (order 2934-qdpy). The chunker runs as `spec-index --project`:
+# besides specs, cheatsheets and top-level docs it indexes the project's code
+# by symbol (lib/foo.dart: class Foo, with its line range), tests, plan rows,
+# docs/** and manifests by key path, and the forge's own facts as tier
+# "forge" (<root>/tillandsias-forge: the forge-quick-intro skill and the
+# forge-slim-facts instructions). Its per-directory coverage lines
+# (`coverage:<dir> files= chunks= skipped= <reason>=n`) go to stderr, the
+# build log. INCREMENTAL: the previous entry's files.jsonl lets the chunker
+# reuse unchanged files' chunks (--prev), and the embed step reuses the
+# previous entry's vector for every chunk whose text is unchanged, when the
+# model and prefix are the same.
 set -u
 
 FEC_IMAGE_CHEATSHEETS="${TILLANDSIAS_CHEATSHEETS_IMAGE:-/opt/cheatsheets-image}"
+# 2934-qdpy: the forge tier's sources (space-separated; missing ones skipped).
+FEC_FORGE_FACTS="${TILLANDSIAS_FORGE_FACTS:-/opt/skills/forge-quick-intro/SKILL.md /home/forge/.config/opencode/instructions/forge-slim-facts.md /home/forge/.config/opencode/instructions/forge-quick-intro.md}"
 
 # Owner convention of scripts/spec-index-ensure.sh (_si_owner_stale/_si_claim,
 # 2828-f77a): stale = on THIS host with a dead pid, or on another host with a
@@ -90,7 +104,7 @@ fec_plan_bin() {
 }
 
 fec_root() {
-    local project="$1" stage name
+    local project="$1" stage name f base
     stage="${TILLANDSIAS_EXPERT_CORPUS_ROOT:-${TILLANDSIAS_PROJECT_CACHE:-$HOME/.cache/tillandsias-project}/expert-corpus/root}"
     [ -d "$project" ] || { echo "skip:expert-corpus:no-checkout:$project"; return 1; }
     mkdir -p "$stage" 2>/dev/null || { echo "skip:expert-corpus:unwritable:$stage"; return 1; }
@@ -104,6 +118,16 @@ fec_root() {
     if [ ! -e "$stage/cheatsheets" ] && [ -r "$FEC_IMAGE_CHEATSHEETS/INDEX.md" ]; then
         ln -sfn "$FEC_IMAGE_CHEATSHEETS" "$stage/cheatsheets"
     fi
+    # 2934-qdpy: the forge tier, unless the checkout has an entry of that name.
+    if [ ! -L "$stage/tillandsias-forge" ] && mkdir -p "$stage/tillandsias-forge" 2>/dev/null; then
+        find "$stage/tillandsias-forge" -mindepth 1 -maxdepth 1 -type l -delete 2>/dev/null
+        for f in $FEC_FORGE_FACTS; do
+            [ -r "$f" ] || continue
+            base="${f##*/}"
+            [ "$base" = SKILL.md ] && base="forge-quick-intro-skill.md"
+            ln -sfn "$f" "$stage/tillandsias-forge/$base"
+        done
+    fi
     printf '%s\n' "$stage"
 }
 
@@ -115,23 +139,26 @@ fec_root() {
 # "AssertionError: assert(!this.paused)" after ~1,600 chunks (measured
 # 2026-12-06, node 22.23.1), so each batch is one plain non-keep-alive POST.
 FEC_EMBED_JS='
-const fs=require("fs"),http=require("http");const [ep,model,prefix,maxc,batch,cin,vout,prog,started,beat]=process.argv.slice(1);
-const lines=fs.readFileSync(cin,"utf8").split("\n").filter(l=>l.trim());
+const fs=require("fs"),http=require("http");const [ep,model,prefix,maxc,batch,cin,vout,prog,started,beat,prev]=process.argv.slice(1);
+const rd=f=>fs.readFileSync(f,"utf8").split("\n").filter(l=>l.trim());const lines=rd(cin);
 const texts=lines.map(l=>{let t="";try{t=JSON.parse(l).text||""}catch(e){}t=t.slice(0,+maxc);return prefix+(t.length?t:" ")});
+const old=new Map();if(prev){try{const pc=rd(prev+"/chunks.jsonl"),pv=rd(prev+"/vectors.jsonl");if(pc.length===pv.length)pc.forEach((l,i)=>{let t="";try{t=JSON.parse(l).text||""}catch(e){}t=t.slice(0,+maxc);old.set(prefix+(t.length?t:" "),pv[i])})}catch(e){}}
+const vec=texts.map(t=>old.get(t));const N=[];vec.forEach((v,i)=>{if(v===undefined)N.push(i)});const R=texts.length-N.length;
 function post(body){return new Promise((ok,no)=>{const u=new URL(ep+"/embeddings");
 const r=http.request({hostname:u.hostname,port:u.port||80,path:u.pathname,method:"POST",agent:false,timeout:300000,
 headers:{"content-type":"application/json","content-length":Buffer.byteLength(body)}},res=>{let d="";res.setEncoding("utf8");
 res.on("data",c=>d+=c);res.on("end",()=>res.statusCode<400?ok(d):no(new Error("HTTP "+res.statusCode+" "+d.slice(0,200))))});
 r.on("timeout",()=>r.destroy(new Error("timeout")));r.on("error",no);r.end(body)})}
-(async()=>{const out=fs.openSync(vout,"w");const B=+batch;
-for(let i=0;i<texts.length;i+=B){let tries=0;for(;;){try{
-const j=JSON.parse(await post(JSON.stringify({model,input:texts.slice(i,i+B)})));const d=(j.data||[]).sort((a,b)=>a.index-b.index);
-if(d.length!==Math.min(B,texts.length-i))throw new Error("got "+d.length+" vectors");
-for(const v of d)fs.writeSync(out,JSON.stringify(v.embedding)+"\n");
-const done=Math.min(i+B,texts.length);if(prog){try{fs.writeFileSync(prog+".tmp",done+" "+texts.length+" "+texts.length+" "+started+"\n");fs.renameSync(prog+".tmp",prog)}catch(e){}}
+(async()=>{const B=+batch;
+for(let i=0;i<N.length;i+=B){let tries=0;for(;;){try{const ix=N.slice(i,i+B);
+const j=JSON.parse(await post(JSON.stringify({model,input:ix.map(n=>texts[n])})));const d=(j.data||[]).sort((a,b)=>a.index-b.index);
+if(d.length!==ix.length)throw new Error("got "+d.length+" vectors");
+d.forEach((v,k)=>{vec[ix[k]]=JSON.stringify(v.embedding)});
+const done=R+Math.min(i+B,N.length);if(prog){try{fs.writeFileSync(prog+".tmp",done+" "+texts.length+" "+texts.length+" "+started+"\n");fs.renameSync(prog+".tmp",prog)}catch(e){}}
 if(beat){try{const t=new Date();fs.utimesSync(beat,t,t)}catch(e){}}break;
 }catch(e){if(++tries>=3){console.error("embed failed at chunk "+i+": "+e.message);process.exit(3)}await new Promise(s=>setTimeout(s,3000*tries))}}}
-fs.closeSync(out);console.log(texts.length)})();'
+const out=fs.openSync(vout,"w");for(const v of vec)fs.writeSync(out,v+"\n");
+fs.closeSync(out);console.log("embedded="+N.length+" reused="+R)})();'
 
 fec_build() {
     local project="$1" stage plan ep model prefix root work fp entry n commit
@@ -155,9 +182,15 @@ fec_build() {
     work="$(mktemp -d "$root/.build.XXXXXX")" || { echo "skip:expert-corpus:no-staging"; return 0; }
     FEC_WORK="$work"
     fec_claim "$work"
-    if ! "$plan" spec-index --root "$stage" --out "$work" >/dev/null 2>"$work/chunk.err"; then
+    # 2934-qdpy: the previous published entry, for file-hash and vector reuse.
+    local prev_entry="" prev_fp
+    prev_fp=""
+    [ -r "$root/current" ] && prev_fp="$(tr -d '[:space:]' < "$root/current")"
+    [ -n "$prev_fp" ] && [ -s "$root/$prev_fp/chunks.jsonl" ] && prev_entry="$root/$prev_fp"
+    if ! "$plan" spec-index --project ${prev_entry:+--prev "$prev_entry"} --root "$stage" --out "$work" >/dev/null 2>"$work/chunk.err"; then
         echo "blocked:expert-corpus:chunker-failed:$(head -c 200 "$work/chunk.err")"; return 0
     fi
+    grep '^coverage:' "$work/chunk.err" >&2 || true
     n="$(grep -c . "$work/chunks.jsonl" 2>/dev/null || echo 0)"
     [ "$n" -gt 0 ] || { echo "skip:expert-corpus:empty-corpus:$stage"; return 0; }
     fp="$({ cat "$work/chunks.jsonl"; printf '\n%s\n%s\n' "$model" "$prefix"; } | sha256sum | cut -c1-16)"
@@ -197,16 +230,24 @@ fec_build() {
 process.exit((j.data||[]).some(x=>x&&x.id===process.argv[1])?0:1)})' "$model" 2>/dev/null; then
         echo "refused:expert-corpus:embed-model-not-served:$model"; return 0
     fi
+    # Vectors are reused only from an entry embedded with this model + prefix.
+    local reuse=""
+    if [ -n "$prev_entry" ] && [ -s "$prev_entry/vectors.jsonl" ] \
+        && [ "$(cat "$prev_entry/.model" 2>/dev/null)" = "$model" ] \
+        && [ "$(cat "$prev_entry/.prefix" 2>/dev/null)" = "$prefix" ]; then
+        reuse="$prev_entry"
+    fi
     if ! node -e "$FEC_EMBED_JS" "$ep" "$model" "$prefix" "${TILLANDSIAS_SPEC_INDEX_MAX_CHARS:-6000}" \
         "${TILLANDSIAS_SPEC_INDEX_BATCH:-16}" "$work/chunks.jsonl" "$work/vectors.jsonl" \
-        "$prog" "$started" "$beat" >/dev/null 2>"$work/embed.err"; then
+        "$prog" "$started" "$beat" "$reuse" >"$work/embed.out" 2>"$work/embed.err"; then
         echo "blocked:expert-corpus:embed-failed:$(tail -c 300 "$work/embed.err" | tr '\n' ' ')"; return 0
     fi
     printf '%s\n' "$model" > "$work/.model"
     printf '%s\n' "$prefix" > "$work/.prefix"
     printf '%s\n' "$fp" > "$work/.fingerprint"
     commit="$(git -C "$project" rev-parse HEAD 2>/dev/null)" && printf '%s\n' "$commit" > "$work/.commit"
-    rm -f "$work/chunk.err" "$work/embed.err" "$work/pid" "$work/host"
+    echo "expert-corpus: $(cat "$work/embed.out" 2>/dev/null) (2934-qdpy)" >&2
+    rm -f "$work/chunk.err" "$work/embed.err" "$work/embed.out" "$work/pid" "$work/host"
     # PUBLISH (2839-asi9). The entry is complete before it gets its name, and
     # `current` flips by one rename. A same-fingerprint leftover (incomplete,
     # or the fresh check above would have served it) is moved aside first, so

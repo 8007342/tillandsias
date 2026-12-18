@@ -74,14 +74,17 @@ _step() { printf 'finalize: %s\n' "$1"; }
 # treats as a failure.
 _mofull() { ( . scripts/plan-binary-probe.sh && plan_lua_run scripts/lua/mo-full-attest.lua -- "$@" ); }
 
+# 2925-winj: the boundary guard is Lua too; a runner that cannot run is a failed verify.
+_guard() { ( . scripts/plan-binary-probe.sh && plan_lua_run scripts/lua/worktree-boundary-guard.lua -- "$@" ); }
+
 SD="$(_state_dir)" || {
-    _afford "this cycle never took a startup boundary snapshot, so nothing records what the tree looked like before its work" "report this cycle as landed but unattested; next cycle run scripts/meta-orchestration-worktree-guard.sh snapshot <dir> at Start Of Cycle, BEFORE any write"
+    _afford "this cycle never took a startup boundary snapshot, so nothing records what the tree looked like before its work" "report this cycle as landed but unattested; next cycle run tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua snapshot <dir> at Start Of Cycle, BEFORE any write"
     echo "refused:finalize:no-boundary-state — the cycle never snapshotted a startup boundary, so it cannot attest. Run the guard's snapshot at Start Of Cycle." >&2
     exit 2
 }
 
 _step "verify boundary at the work head"
-scripts/meta-orchestration-worktree-guard.sh verify "$SD" || {
+_guard verify "$SD" || {
     _afford "the tree no longer matches the startup boundary snapshot, so this cycle cannot prove it wrote only what it committed" "run git status: commit this cycle's own changes (or remove files it did not mean to write), then re-run scripts/finalize-cycle.sh. Never re-snapshot to pass: that compares the tree against itself"
     echo "refused:finalize:boundary-verify-failed — resolve by hand; do NOT re-snapshot to make this pass, which compares a tree against itself." >&2
     exit 3
@@ -141,7 +144,7 @@ scripts/land-on-platform-branch.sh "$BRANCH" 4 || {
 }
 
 _step "re-verify boundary after landing"
-scripts/meta-orchestration-worktree-guard.sh verify "$SD" || {
+_guard verify "$SD" || {
     _afford "landing changed the tree beyond the startup boundary, so the landed head cannot be attested" "run git status to see what landing wrote; commit it if it is this cycle's, then re-run scripts/finalize-cycle.sh"
     echo "refused:finalize:boundary-verify-failed-post-land" >&2; exit 3; }
 
@@ -208,7 +211,7 @@ scripts/land-on-platform-branch.sh "$BRANCH" 4 || {
 }
 
 _step "re-verify boundary at the head containing the record"
-scripts/meta-orchestration-worktree-guard.sh verify "$SD" || {
+_guard verify "$SD" || {
     _afford "committing the record left the tree differing from the startup boundary" "run git status: something beyond the attestation file changed; commit or remove it, then re-run scripts/finalize-cycle.sh"
     echo "refused:finalize:boundary-verify-failed-post-record" >&2; exit 3; }
 

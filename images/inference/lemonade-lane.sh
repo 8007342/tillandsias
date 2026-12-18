@@ -202,22 +202,35 @@ tillandsias_lemonade_provision() {
     # -b/-ub 2048: an embedding input must fit one micro-batch; the 512 default
     # turned every chunk over 512 tokens into an HTTP 500 (measured 2026-12-01).
     "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" config set \
-        "llamacpp.backend=$_tlp_backend" "llamacpp.args=-b 2048 -ub 2048" \
+        "llamacpp.args=-b 2048 -ub 2048" \
         broadcast=false auto_check_model_updates=false \
         "max_loaded_models=${TILLANDSIAS_LEMONADE_MAX_LOADED:-3}" \
         "ctx_size=${TILLANDSIAS_LEMONADE_CTX:-32768}" >/dev/null 2>&1 \
         || echo "[inference] lemonade: config set failed" >&2
+    # UNLOCK, INSTALL, SELECT, LOCK, in that order (order 2933-f9n7).
+    #   unlock   the lock is saved in config.json, in the model volume, so it outlives
+    #            the container and the GPU tier it was set for. A volume provisioned with
+    #            vulkan refused cuda on every later start and served the old build:
+    #            measured on an RTX 3070, Qwen3-4B at 11 tok/s where cuda gives 25.
+    #   select   only AFTER the install: lemond answers 400 for a backend it does not
+    #            hold, and drops every other key of that request with it.
+    "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" config set no_fetch_executables=false >/dev/null 2>&1 \
+        || echo "[inference] lemonade: could not unlock the backend set" >&2
     if "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" backends install "llamacpp:$_tlp_backend" >/dev/null 2>&1; then
-        echo "[inference] lemonade: backend llamacpp:$_tlp_backend ready" >&2
-        # One GPU runtime per container (order 2557-9tjn): once the pinned
-        # backend is in place, lemond may not fetch another, so a /load that
-        # asks for a different llamacpp_backend fails instead of bringing a
-        # second runtime onto the iGPU.
-        "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" config set no_fetch_executables=true >/dev/null 2>&1 \
-            || echo "[inference] lemonade: could not lock the backend set" >&2
+        if "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" config set "llamacpp.backend=$_tlp_backend" >/dev/null 2>&1; then
+            echo "[inference] lemonade: backend llamacpp:$_tlp_backend ready" >&2
+        else
+            echo "[inference] lemonade: backend llamacpp:$_tlp_backend installed but NOT selected — models run on the previous backend, if any" >&2
+        fi
     else
-        echo "[inference] lemonade: backend llamacpp:$_tlp_backend install failed — lemonade answers /models but cannot load" >&2
+        echo "[inference] lemonade: backend llamacpp:$_tlp_backend install failed — models run on the previous backend, if any; the next start retries" >&2
     fi
+    # One GPU runtime per container (order 2557-9tjn): lemond may not fetch another,
+    # so a /load that asks for a different llamacpp_backend fails instead of bringing
+    # a second runtime onto the iGPU. Locked after a FAILED install too: the unlock
+    # above must never outlive this step, and the next start retries the install.
+    "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" config set no_fetch_executables=true >/dev/null 2>&1 \
+        || echo "[inference] lemonade: could not lock the backend set" >&2
     # Qwen3-Embedding-0.6B: best recall per second on the spec corpus
     # (order 2556-3w7t; cheatsheets/runtime/lemonade-role-model-benchmark.md).
     # gpu-cuda: the linux-cuda role map's embedder and router instead
