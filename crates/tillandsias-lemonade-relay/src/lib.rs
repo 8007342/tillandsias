@@ -108,6 +108,9 @@ enum BodyKind {
     Media,
 }
 
+/// Longest wait for the host's memory counters inside one `/health` answer.
+const STATS_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// One allowlisted route.
 #[derive(Debug)]
 struct Route {
@@ -581,6 +584,7 @@ const HEALTH_MODEL_FIELDS: &[&str] = &[
     "model_name",
     "type",
     "slot_pool",
+    "device",
     "is_busy",
     "is_streaming",
     "pinned",
@@ -642,6 +646,14 @@ pub fn project_health(body: &[u8]) -> Result<String, String> {
                         .filter(|x| x.is_string() || x.is_boolean())
                         .map(|x| ((*k).to_string(), x.clone()))
                 })
+                .chain(
+                    // 2918-gnyp: the context it was loaded with, nothing else
+                    // from recipe_options.
+                    m.get("recipe_options")
+                        .and_then(|o| o.get("ctx_size"))
+                        .filter(|n| n.is_u64())
+                        .map(|n| ("ctx_size".to_string(), n.clone())),
+                )
                 .collect::<serde_json::Map<_, _>>()
                 .into()
         })
@@ -1104,6 +1116,7 @@ pub struct Relay {
     embed_guard: Option<EmbedGuard>,
     admission: Option<Arc<dyn LoadAdmission>>,
     chat_guard: Option<Arc<ChatGuard>>,
+    host_ram: Option<Arc<dyn memory::HostRamMeter>>,
     observer: Option<Arc<dyn ResultObserver>>,
 }
 
@@ -1169,6 +1182,7 @@ impl Relay {
             embed_guard: None,
             admission: None,
             chat_guard: None,
+            host_ram: None,
             observer: None,
         }
     }
@@ -1184,6 +1198,13 @@ impl Relay {
     /// routes (order 2683-g4e6).
     pub fn with_chat_guard(mut self, guard: Arc<ChatGuard>) -> Self {
         self.chat_guard = Some(guard);
+        self
+    }
+
+    /// Add the host's free memory to `/health` (order 2918-gnyp), read on each
+    /// call. Without a meter nothing extra is read or said.
+    pub fn with_host_ram(mut self, meter: Arc<dyn memory::HostRamMeter>) -> Self {
+        self.host_ram = Some(meter);
         self
     }
 
@@ -1323,6 +1344,16 @@ impl Relay {
                         body,
                         self.chat_guard.as_ref().and_then(|g| g.residency()),
                     );
+                    let body = match &self.host_ram {
+                        Some(meter) => {
+                            let stats = self.upstream_stats().await;
+                            memory::health_with_memory(
+                                body,
+                                memory::host_memory(stats.as_deref(), meter.measure()),
+                            )
+                        }
+                        None => body,
+                    };
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
                          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -1581,6 +1612,29 @@ impl Relay {
 
     /// `GET /api/v1/health` from the fixed upstream, projected (2587-rbsy).
     async fn upstream_health(&self) -> io::Result<String> {
+        let body = self.upstream_get("/api/v1/health").await?;
+        project_health(&body).map_err(io::Error::other)
+    }
+
+    /// Lemonade's `/system-stats` body, or None. Bounded: the counters are an
+    /// extra, so a slow answer never holds `/health` back (doris: 6-13 ms).
+    async fn upstream_stats(&self) -> Option<Vec<u8>> {
+        let read = self.upstream_get("/api/v1/system-stats");
+        match tokio::time::timeout(STATS_TIMEOUT, read).await {
+            Ok(Ok(body)) => Some(body),
+            Ok(Err(e)) => {
+                tracing::debug!(error = %e, "lemonade relay: /system-stats unavailable");
+                None
+            }
+            Err(_) => {
+                tracing::debug!("lemonade relay: /system-stats timed out");
+                None
+            }
+        }
+    }
+
+    /// One JSON GET from the fixed upstream; `path` is never a guest's.
+    async fn upstream_get(&self, path: &'static str) -> io::Result<Vec<u8>> {
         let mut sock = tokio::time::timeout(
             self.config.connect_timeout,
             tokio::net::TcpStream::connect(self.config.upstream),
@@ -1589,7 +1643,7 @@ impl Relay {
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connect timeout"))??;
         sock.write_all(
             format!(
-                "GET /api/v1/health HTTP/1.1\r\nHost: {host}\r\n\
+                "GET {path} HTTP/1.1\r\nHost: {host}\r\n\
                  Accept: application/json\r\nConnection: close\r\n\r\n",
                 host = upstream_host_header(self.config.upstream)
             )
@@ -1607,11 +1661,10 @@ impl Relay {
             }
             raw.extend_from_slice(&chunk[..n]);
             if raw.len() > JSON_BODY_CAP {
-                return Err(io::Error::other("health response too large"));
+                return Err(io::Error::other(format!("{path} response too large")));
             }
         }
-        let body = response_body(&raw).map_err(io::Error::other)?;
-        project_health(&body).map_err(io::Error::other)
+        response_body(&raw).map_err(io::Error::other)
     }
 
     async fn approved(&self) -> io::Result<BTreeSet<String>> {
@@ -2041,6 +2094,7 @@ async fn dial_worker<D, F, S>(
 
 pub mod chat;
 pub mod embed;
+pub mod memory;
 pub use chat::{
     AdmitError, ChatGuard, ChatPermit, ChatPolicy, RoomCheck, chat_load_body,
     chat_load_body_with_args,

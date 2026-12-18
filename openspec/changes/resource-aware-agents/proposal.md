@@ -42,8 +42,9 @@ room.
 
 ## What Changes
 
-1. **A resource view agents can read (2918-gnyp).** One MCP tool,
-   `resources_now`, small enough for a slim first turn. It reports, per
+1. **A resource view agents can read (2918-gnyp).** The existing MCP tool
+   `gpu.status` (called `resources_now` in this change) is extended, not
+   doubled, and stays small enough for a slim first turn. It reports, per
    device: total and free memory, resident models with their ctx and
    lane, queue depth, and pending GPU jobs. It is read-only.
 2. **Room for a GPU job, with one strategy per host (2918-ciqi).** A GPU job

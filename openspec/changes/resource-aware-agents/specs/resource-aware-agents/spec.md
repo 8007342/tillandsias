@@ -6,7 +6,8 @@
 
 ### Requirement: Agents can read the host's resources in one small call
 
-The host MUST offer a read-only MCP tool `resources_now`. For each device
+The host MUST offer this as the read-only MCP tool `gpu.status`, written
+`resources_now` below; there MUST NOT be a second tool for it. For each device
 (cpu, gpu per index, npu), it MUST report:
 
 - total and free memory in MiB;
@@ -24,6 +25,24 @@ The answer MUST fit in 1024 tokens. A value the host cannot read MUST be
 #### Scenario: A full GPU is visible before a load
 - **WHEN** an agent calls `resources_now` on macuahuitl with Qwen4, the 4B and the embedder resident
 - **THEN** the gpu entry reports free memory under 2.5 GB and lists the three models with their ctx
+
+On `unified` memory a GPU's free figure MUST be the smaller of the GPU
+counter's free figure and the host's free RAM, less the display reserve of
+2568-tj5m (the larger of 2 GiB and 10% of the memory the GPU can use). A host whose free RAM is not
+known MUST report that GPU's free memory as `null`.
+
+> Delta: on doris, 2026-12-18, with Qwen4 on the GPU and a 4B on the NPU, the
+> GPU counter implied 20 GB free while Windows had 8.6 GB of RAM free. The
+> counter does not see the NPU model.
+
+#### Scenario: Unified memory is not counted twice
+- **WHEN** the GPU counter leaves 20 GB and the host has 8.6 GB of RAM free
+- **THEN** the gpu entry reports 8.6 GB less the display reserve
+
+#### Scenario: A VM guest reports the host, not itself
+- **WHEN** an agent in the Windows guest calls `resources_now`
+- **THEN** the RAM and GPU figures are the ones the tray measured on the host
+- **AND** the guest's own memory size is not reported as the host's
 
 #### Scenario: An unreadable counter is null, not zero
 - **WHEN** the GPU memory counter cannot be read
