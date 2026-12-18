@@ -217,6 +217,19 @@ const ROUTER_DECISION: &[Field] = &[
     opt("cache_n", Ty::Count),
     opt("prompt_n", Ty::Count),
     opt("cache_ratio_x100", Ty::Count),
+    // 2930-frvk: who took the turn and what it called, read off the request
+    // (never changing it): the agent's kind from the tools it is offered, a
+    // digest of that tool set, a per-task id (digest of the first user
+    // message), and the previous assistant message's calls: how many, how many
+    // were task (delegations) and experts_retrieve, and their names.
+    opt("agent", Ty::Token),
+    opt("tools_sig", Ty::Token),
+    opt("tools_offered", Ty::Count),
+    opt("conv", Ty::Token),
+    opt("tool_calls", Ty::Count),
+    opt("task_calls", Ty::Count),
+    opt("experts_calls", Ty::Count),
+    opt("tool_names", Ty::Token),
     // 2935-w5e4: the router's retry (attempt, summed back-off, why), the
     // profile re-apply after an evict-all (models reloaded), and the cold-load
     // guard (a `router:<why>` note and the model it refused to load).
@@ -413,8 +426,18 @@ mod tests {
             "note": "router:cold-load-refused-resident-reroute", "reapplied": 2,
             "cold_refused": "Qwen3.6-35B-A3B-MTP-GGUF", "classifier_absent": true, "prefix_stable": true, "prefix_common_bytes": 48211
         });
+        let shape = serde_json::json!({
+            "agent": "orchestrator", "tools_sig": "0a1b2c3d", "tools_offered": 9,
+            "conv": "0123456789ab", "tool_calls": 2, "task_calls": 1, "experts_calls": 1,
+            "tool_names": "forge-plan_experts_retrieve+task"
+        });
         let mut ev = ev;
-        for (k, v) in turn.as_object().unwrap() {
+        for (k, v) in turn
+            .as_object()
+            .unwrap()
+            .iter()
+            .chain(shape.as_object().unwrap())
+        {
             ev[k] = v.clone();
         }
         ev
@@ -485,6 +508,7 @@ mod tests {
         ev["model_digest"] = "d".repeat(MAX_TOKEN_LEN).into();
         ev["model_version"] = "q".repeat(MAX_TOKEN_LEN).into();
         ev["class"] = "c".repeat(MAX_TOKEN_LEN).into();
+        ev["tool_names"] = "n".repeat(64).into();
         let raw = ev.to_string();
         assert!(raw.len() < MAX_EVENT_BYTES, "{} bytes", raw.len());
         assert!(admit(&raw).is_ok());

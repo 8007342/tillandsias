@@ -765,6 +765,7 @@ specs:
   - litmus:inference-gpu-device-args
   - litmus:inference-lemonade-backend-switch
   - litmus:inference-lemonade-flm-pinned
+  - litmus:inference-lemonade-profile-reapply
   - litmus:inference-lemonade-web-app-provisioned
   - litmus:inference-model-preload-policy
   - litmus:inference-model-warm-timing
@@ -829,6 +830,7 @@ specs:
   - litmus:router-tokenize-relay
   - litmus:router-turn-count
   - litmus:router-turn-knobs
+  - litmus:slim-tool-tradeoff-report
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command

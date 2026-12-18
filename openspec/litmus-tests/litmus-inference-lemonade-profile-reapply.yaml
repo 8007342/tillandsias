@@ -1,0 +1,36 @@
+# @trace spec:inference-container
+# @trace order:2941-5cc6, order:2935-w5e4, order:2875-3w9v
+#
+# Incident 2026-12-17 on macuahuitl (linux-cuda, A5000 24.5 GB): a failed cold load made
+# lemond evict every model and retry; the profile came back at the wrong ctx and without
+# the embedder. The forge router only detects drift (FORGE-ROUTER-8, #2531), so the
+# inference lane's watch re-applies the resident list. Red on linux-next before
+# 2941-5cc6 (all 8 arms: no tick exists).
+name: litmus:inference-lemonade-profile-reapply
+spec: inference-container
+phase: pre-build
+description: "On the gpu-cuda tier the inference lane puts the resident list back after an evict-all, a wrong-ctx reload or a large stray: strays unloaded first, then embedder, classifier, primary at their ctx with their saved args; throttled per 10 minutes; off under TILLANDSIAS_LANE_REAPPLY=0 or config/manual-residency; a matching residency is left alone"
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH and the plan binary (resolve_plan_binary); a stub Lemonade on an OS-assigned localhost port, no network
+
+critical_path:
+  - step: "the lane's re-apply tick against a stub Lemonade (evict-all, wrong ctx, stray, throttle, disabled, control, busy, small)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-inference-lemonade-profile-reapply.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:inference-lemonade-profile-reapply:8 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-container"
+  expected_log: "eight arms: EVICT-ALL, WRONG-CTX, STRAY, THROTTLE, DISABLED, CONTROL, BUSY, SMALL; note:lane:profile-reapplied:<models>"
+  log_fields:
+    spec: "inference-container"
+    test: "litmus-inference-lemonade-profile-reapply"
+    artifact: "images/inference/lemonade-lane.sh"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is tillandsias_lemonade_reapply_tick in images/inference/lemonade-lane.sh"
+  command: "grep -nE 'tillandsias_lemonade_reapply_(tick|watch|disabled)' images/inference/lemonade-lane.sh"
