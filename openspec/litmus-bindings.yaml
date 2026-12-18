@@ -545,6 +545,7 @@ specs:
   - litmus:expert-groundtruth-harness
   - litmus:expert-refresh-cargo-target-shape
   - litmus:experts-config-data-ranks
+  - litmus:experts-retrieve-authority
   - litmus:experts-retrieve-exact-mode
   - litmus:forge-entrypoints-source-agent-profile
   - litmus:forge-environment-discoverability-install-shape

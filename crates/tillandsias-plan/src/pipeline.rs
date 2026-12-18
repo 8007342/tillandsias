@@ -1173,6 +1173,9 @@ pub async fn run_grounded(
             &thresholds,
             domain.is_some(),
         );
+        // 2948-3spn: near-duplicate copies reach synthesis once, as their
+        // most authoritative member; no new text enters the prompt.
+        let (top, _also_in) = collapse_near_duplicates(entry, &top);
         // Coverage is decided by the BEST score; citation-worthiness per
         // chunk. A variant whose best hit is under the refusal floor is
         // out of coverage and never reaches synthesis. ONE implementation
@@ -1921,7 +1924,17 @@ pub fn run_retrieve_with(
         &thresholds,
         domain.is_some(),
     );
-    let (mut top, ordering) = above_floor_first(top, thresholds.min_score);
+    // 2948-3spn: near-duplicate copies collapse to one hit, and authority
+    // orders near-ties; scores and floors stay raw.
+    let (top, also_in) = collapse_near_duplicates(entry, &top);
+    let authority = |i: usize| source_authority(&entry.chunks[i].path, &entry.chunks[i].kind);
+    let (mut top, ordering) =
+        above_floor_first_weighted(top, thresholds.min_score, |i| authority(i).1);
+    let also_paths = |i: usize| -> Option<Vec<String>> {
+        also_in
+            .get(&i)
+            .map(|v| v.iter().map(|o| entry.chunks[*o].path.clone()).collect())
+    };
     if opts.mode == RetrieveMode::Exact {
         let mut v = exact_answer(
             entry,
@@ -1933,6 +1946,14 @@ pub fn run_retrieve_with(
             opts.expand,
             &freshness,
         );
+        let picked = top.iter().map(|(i, _)| *i).find(|i| {
+            let c = &entry.chunks[*i];
+            v["result"]["path"] == c.path.as_str() && v["result"]["key"] == c.key.as_str()
+        });
+        if let Some(also) = picked.and_then(also_paths) {
+            v["result"]["also_in"] = serde_json::json!(also);
+            v["results"][0]["also_in"] = serde_json::json!(also);
+        }
         if let Some(r) = route {
             v["route"] = serde_json::json!(r);
         }
@@ -1946,7 +1967,7 @@ pub fn run_retrieve_with(
             let c = &entry.chunks[*idx];
             let ex = excerpt_of(&c.text, left.min(RETRIEVE_EXCERPT_PER_HIT));
             left = left.saturating_sub(ex.chars().count());
-            serde_json::json!({
+            let mut r = serde_json::json!({
                 "path": c.path,
                 "line_start": c.line_start,
                 "line_end": c.line_end,
@@ -1954,10 +1975,15 @@ pub fn run_retrieve_with(
                 "key": c.key,
                 "kind": c.kind,
                 "tier": crate::project_corpus::tier_of(&c.kind),
+                "authority": authority(*idx).0,
                 "score": score,
                 "above_floor": *score >= thresholds.min_score,
                 "excerpt": ex,
-            })
+            });
+            if let Some(also) = also_paths(*idx) {
+                r["also_in"] = serde_json::json!(also);
+            }
+            r
         })
         .collect();
     let scored: Vec<ScoredChunk> = top
@@ -2112,19 +2138,187 @@ fn exact_answer(
 /// relevance are read off the same set, and an agent judging excerpts itself
 /// may still want the nearest chunks. When nothing clears the floor the tier
 /// order is kept unchanged. Scores and floors are never touched.
+#[cfg(test)]
 pub(crate) fn above_floor_first(
+    top: Vec<(usize, f32)>,
+    min_score: f32,
+) -> (Vec<(usize, f32)>, &'static str) {
+    above_floor_first_weighted(top, min_score, |_| 1.0)
+}
+
+/// [`above_floor_first`] with a per-chunk ordering factor (2948-3spn source
+/// authority): within each side of the floor, hits sort by score x factor.
+/// The floor test and the carried scores stay raw. With every factor 1.0
+/// this is exactly [`above_floor_first`] (the sort is stable).
+pub(crate) fn above_floor_first_weighted(
     mut top: Vec<(usize, f32)>,
     min_score: f32,
+    factor: impl Fn(usize) -> f32,
 ) -> (Vec<(usize, f32)>, &'static str) {
     if !top.iter().any(|(_, s)| *s >= min_score) {
         return (top, "tier");
     }
     top.sort_by(|a, b| {
-        (b.1 >= min_score)
-            .cmp(&(a.1 >= min_score))
-            .then(b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+        (b.1 >= min_score).cmp(&(a.1 >= min_score)).then(
+            (b.1 * factor(b.0))
+                .partial_cmp(&(a.1 * factor(a.0)))
+                .unwrap_or(std::cmp::Ordering::Equal),
+        )
     });
     (top, "above_floor_first_by_score")
+}
+
+// ── ORDER 2948-3spn: source authority and near-duplicate collapse ──────────
+//
+// yoga's e2e run (#2549, 2026-12-18) asked "which branch does Linux
+// checkpoint to" and got the same "Platform Branch Coordination" section
+// from AGENTS.md, CODEX.md and GEMINI.md: three root agent-instruction files
+// that declare themselves non-authoritative pointers to methodology.yaml.
+// The local model read three agreeing copies as ambiguity and never
+// answered. Two retrieval-side fixes, both deterministic:
+//
+// 1. AUTHORITY. Each chunk's path maps to a tier with an ORDERING factor:
+//    canonical (methodology/, openspec/specs/) 1.06, curated (cheatsheets,
+//    plan) 1.03, code and everything else 1.00, pointer (root agent files)
+//    0.94. The factor multiplies the score ONLY to order hits; the reported
+//    `score`, the floors and coverage all keep the raw score, so their
+//    calibration is unchanged. Why these values: canonical over pointer is
+//    1.06/0.94 = 1.128, i.e. at a typical on-topic score of 0.65 a pointer
+//    hit must lead by ~0.08 to stay ahead. That is 4x EXACT_AMBIGUITY_MARGIN
+//    (0.02, "the same relevance"), so a near-tie always goes to the
+//    authoritative source, yet well under the ~0.15-0.25 spread between an
+//    on-topic and an off-topic hit in the qwen3/nomic calibrations, so a
+//    pointer that is clearly the better match still wins. Adjacent tiers
+//    differ by ~3%, a tie-break more than a re-rank.
+// 2. COLLAPSE. Hits from different files whose normalized text (lowercase
+//    alphanumeric word sets) has Jaccard >= NEAR_DUPLICATE_JACCARD collapse
+//    to one result: the highest-authority member (then highest score, then
+//    path) represents the group and the others are listed in `also_in`.
+
+/// Ordering factor for a canonical source (methodology/, openspec/specs/).
+pub const AUTHORITY_CANONICAL: f32 = 1.06;
+/// Ordering factor for curated knowledge (cheatsheets, plan).
+pub const AUTHORITY_CURATED: f32 = 1.03;
+/// Ordering factor for code and every other path.
+pub const AUTHORITY_CODE: f32 = 1.00;
+/// Ordering factor for root agent-instruction pointer files.
+pub const AUTHORITY_POINTER: f32 = 0.94;
+/// Word-set Jaccard at or above which two hits are one passage.
+pub const NEAR_DUPLICATE_JACCARD: f32 = 0.9;
+
+/// Root agent-instruction files: they declare themselves pointers.
+const POINTER_FILES: &[&str] = &[
+    ".clinerules",
+    ".cursorrules",
+    ".windsurfrules",
+    "agent.md",
+    "agents.md",
+    "claude.md",
+    "codex.md",
+    "copilot.md",
+    "cursor.md",
+    "gemini.md",
+    "opencode.md",
+];
+
+/// The authority tier and ordering factor of a chunk's source.
+pub fn source_authority(path: &str, kind: &str) -> (&'static str, f32) {
+    let p = path.trim_start_matches("./");
+    let root_file = !p.contains('/');
+    if (root_file && POINTER_FILES.contains(&p.to_ascii_lowercase().as_str()))
+        || p == ".github/copilot-instructions.md"
+    {
+        return ("pointer", AUTHORITY_POINTER);
+    }
+    if p == "methodology.yaml" || p.starts_with("methodology/") || p.starts_with("openspec/specs/")
+    {
+        return ("canonical", AUTHORITY_CANONICAL);
+    }
+    if kind == "cheatsheet"
+        || p.starts_with("cheatsheets/")
+        || p.starts_with("docs/cheatsheets/")
+        || p == "plan.yaml"
+        || p.starts_with("plan/")
+    {
+        return ("curated", AUTHORITY_CURATED);
+    }
+    ("code", AUTHORITY_CODE)
+}
+
+fn word_set(text: &str) -> std::collections::BTreeSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn near_duplicate(
+    a: &std::collections::BTreeSet<String>,
+    b: &std::collections::BTreeSet<String>,
+) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let inter = a.intersection(b).count() as f32;
+    let union = (a.len() + b.len()) as f32 - inter;
+    inter / union >= NEAR_DUPLICATE_JACCARD
+}
+
+/// Representative chunk index -> the chunk indices it absorbed.
+pub type AlsoIn = std::collections::BTreeMap<usize, Vec<usize>>;
+
+/// Collapse near-duplicate hits (2948-3spn). Returns the surviving hits in
+/// their input order, each group represented by its most authoritative
+/// member, and for each representative the chunk indices it absorbed, in
+/// path order. A hit with no duplicate is untouched.
+pub fn collapse_near_duplicates(
+    entry: &SpecIndexEntry,
+    top: &[(usize, f32)],
+) -> (Vec<(usize, f32)>, AlsoIn) {
+    let sets: Vec<_> = top
+        .iter()
+        .map(|(i, _)| word_set(&entry.chunks[*i].text))
+        .collect();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (pos, (idx, _)) in top.iter().enumerate() {
+        let path = &entry.chunks[*idx].path;
+        let home = groups.iter_mut().find(|g| {
+            g.iter().all(|&o| entry.chunks[top[o].0].path != *path)
+                && near_duplicate(&sets[g[0]], &sets[pos])
+        });
+        match home {
+            Some(g) => g.push(pos),
+            None => groups.push(vec![pos]),
+        }
+    }
+    let mut out = Vec::with_capacity(groups.len());
+    let mut also = std::collections::BTreeMap::new();
+    for g in groups {
+        let key = |&pos: &usize| {
+            let c = &entry.chunks[top[pos].0];
+            (
+                source_authority(&c.path, &c.kind).1,
+                top[pos].1,
+                c.path.clone(),
+            )
+        };
+        let rep = *g
+            .iter()
+            .max_by(|a, b| {
+                let (fa, sa, pa) = key(a);
+                let (fb, sb, pb) = key(b);
+                fa.total_cmp(&fb).then(sa.total_cmp(&sb)).then(pb.cmp(&pa))
+            })
+            .expect("a group is never empty");
+        out.push(top[rep]);
+        if g.len() > 1 {
+            let mut others: Vec<usize> =
+                g.iter().filter(|&&p| p != rep).map(|&p| top[p].0).collect();
+            others.sort_by(|a, b| entry.chunks[*a].path.cmp(&entry.chunks[*b].path));
+            also.insert(top[rep].0, others);
+        }
+    }
+    (out, also)
 }
 
 /// ORDER 2693-masq. The retrieve envelope's one-word verdict for the caller,
@@ -3496,6 +3690,209 @@ mod tests {
             "{v}"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2948-3spn: source authority and near-duplicate collapse ──
+
+    /// A qwen3-scored entry with explicit (kind, path, text, cosine) hits.
+    fn authority_entry(dir: &Path, hits: &[(&str, &str, String, f32)]) -> SpecIndexEntry {
+        let chunks: Vec<Chunk> = hits
+            .iter()
+            .enumerate()
+            .map(|(i, (kind, path, text, _))| {
+                let mut c = chunk(i, &format!("Section {i}"), kind, path);
+                c.text = text.clone();
+                c
+            })
+            .collect();
+        let vectors: Vec<String> = hits
+            .iter()
+            .map(|(_, _, _, s)| format!("[{s},{}]", (1.0 - s * s).sqrt()))
+            .collect();
+        let refs: Vec<&str> = vectors.iter().map(String::as_str).collect();
+        let _ = entry_with_vectors(dir, chunks, &refs);
+        std::fs::write(dir.join(".model"), "Qwen3-Embedding-0.6B-GGUF\n").unwrap();
+        SpecIndexEntry::load_dir(dir).expect("authority entry reloads")
+    }
+
+    const PBC: &str = "## Platform Branch Coordination\nLinux checkpoints to linux-next. Windows \
+        checkpoints to windows-next. macOS checkpoints to osx-next. Before platform-branch work, \
+        fetch and pull the active branch and record sibling heads for main and every platform \
+        branch. Before every push merge origin/linux-next into it. AGENT";
+
+    /// yoga #2549: the same section copied into AGENTS/CODEX/GEMINI (scoring
+    /// slightly higher) and the methodology rule.
+    fn yoga_2549_entry(dir: &Path) -> SpecIndexEntry {
+        authority_entry(
+            dir,
+            &[
+                ("project", "AGENTS.md", PBC.replace("AGENT", "Codex agents"), 0.70),
+                ("project", "CODEX.md", PBC.replace("AGENT", "Codex"), 0.69),
+                ("project", "GEMINI.md", PBC.replace("AGENT", "Gemini"), 0.69),
+                (
+                    "methodology",
+                    "methodology/multi-host-development.yaml",
+                    "platform_branches:\n  linux: linux-next\n  windows: windows-next\n  macos: osx-next\ncheckpoint_rule: each host checkpoints to its platform branch".to_string(),
+                    0.66,
+                ),
+                ("code", "crates/x/src/lib.rs", "fn unrelated_helper() {}".to_string(), 0.40),
+            ],
+        )
+    }
+
+    /// The methodology chunk is listed first, and the three copies are ONE
+    /// result naming the others in `also_in`.
+    #[test]
+    fn retrieve_authority_ranks_methodology_over_agent_copies_and_collapses_them() {
+        let root = fixture_root("3spn-yoga");
+        let entry = yoga_2549_entry(&root.join("entry"));
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "which branch does Linux checkpoint to");
+        let r = v["results"].as_array().expect("results");
+        assert_eq!(
+            r[0]["path"], "methodology/multi-host-development.yaml",
+            "{v}"
+        );
+        assert_eq!(r[0]["authority"], "canonical", "{v}");
+        let agent: Vec<&serde_json::Value> = r
+            .iter()
+            .filter(|h| {
+                ["AGENTS.md", "CODEX.md", "GEMINI.md"].contains(&h["path"].as_str().unwrap())
+            })
+            .collect();
+        assert_eq!(agent.len(), 1, "three copies collapse to one: {v}");
+        assert_eq!(agent[0]["authority"], "pointer", "{v}");
+        let mut named: Vec<String> = vec![agent[0]["path"].as_str().unwrap().to_string()];
+        for p in agent[0]["also_in"].as_array().expect("also_in") {
+            named.push(p.as_str().unwrap().to_string());
+        }
+        named.sort();
+        assert_eq!(named, ["AGENTS.md", "CODEX.md", "GEMINI.md"], "{v}");
+        assert_eq!(r.len(), 3, "{v}");
+        assert!(
+            r[0]["also_in"].is_null(),
+            "a unique hit carries no also_in: {v}"
+        );
+        // Scores stay raw: the representative keeps its own cosine.
+        assert!(
+            (agent[0]["score"].as_f64().unwrap() - 0.70).abs() < 0.001,
+            "{v}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn retrieve_authority_exact_mode_is_not_ambiguous_over_agreeing_copies() {
+        let root = fixture_root("3spn-exact");
+        let entry = yoga_2549_entry(&root.join("entry"));
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let opts = RetrieveOptions {
+            mode: RetrieveMode::Exact,
+            ..RetrieveOptions::default()
+        };
+        let v = run_retrieve_with(&entry, &cfg, "which branch does Linux checkpoint to", &opts);
+        assert_ne!(v["confidence"], "ambiguous", "{v}");
+        assert!(
+            !v["result"]["also_in"].is_null() || v["result"]["path"] != "AGENTS.md",
+            "{v}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Control: a query whose hits are all code, none duplicated, ranks
+    /// exactly as the pre-2948 ordering (raw score, above floor first).
+    #[test]
+    fn retrieve_authority_control_ranking_is_unchanged() {
+        let root = fixture_root("3spn-control");
+        let hits = [
+            (
+                "code",
+                "crates/a/src/a.rs",
+                "fn alpha_parser() { tokens }".to_string(),
+                0.61,
+            ),
+            (
+                "code",
+                "crates/b/src/b.rs",
+                "fn beta_writer() { bytes }".to_string(),
+                0.72,
+            ),
+            (
+                "code",
+                "crates/c/src/c.rs",
+                "fn gamma_cache() { entries }".to_string(),
+                0.40,
+            ),
+            (
+                "code",
+                "crates/d/src/d.rs",
+                "fn delta_queue() { jobs }".to_string(),
+                0.66,
+            ),
+        ];
+        let entry = authority_entry(&root.join("entry"), &hits);
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "where is the parser");
+        let r = v["results"].as_array().expect("results");
+        let got: Vec<&str> = r.iter().map(|h| h["path"].as_str().unwrap()).collect();
+        let (thresholds, _) = spec::RefusalThresholds::for_embedder("Qwen3-Embedding-0.6B-GGUF");
+        let mut before: Vec<(usize, f32)> = Vec::new();
+        for p in &got {
+            let i = hits.iter().position(|h| h.1 == *p).unwrap();
+            before.push((i, hits[i].3));
+        }
+        before.sort_by_key(|(i, _)| *i);
+        let (old, _) = above_floor_first(before, thresholds.min_score);
+        let want: Vec<&str> = old.iter().map(|(i, _)| hits[*i].1).collect();
+        assert_eq!(got, want, "{v}");
+        assert_eq!(got.len(), 4, "{v}");
+        for h in r {
+            assert_eq!(h["authority"], "code", "{v}");
+            assert!(h["also_in"].is_null(), "{v}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn retrieve_authority_same_query_twice_is_byte_identical() {
+        let root = fixture_root("3spn-determinism");
+        let entry = yoga_2549_entry(&root.join("entry"));
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let q = "which branch does Linux checkpoint to";
+        let a = serde_json::to_string(&run_retrieve(&entry, &cfg, q)).unwrap();
+        let b = serde_json::to_string(&run_retrieve(&entry, &cfg, q)).unwrap();
+        assert_eq!(a, b);
+        assert!(a.contains("\"also_in\""), "{a}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn retrieve_authority_tiers_follow_the_source_path() {
+        assert_eq!(
+            source_authority("methodology.yaml", "methodology").0,
+            "canonical"
+        );
+        assert_eq!(
+            source_authority("openspec/specs/x/spec.md", "spec").0,
+            "canonical"
+        );
+        assert_eq!(
+            source_authority("cheatsheets/a.md", "cheatsheet").0,
+            "curated"
+        );
+        assert_eq!(source_authority("plan/issues/x.md", "project").0, "curated");
+        assert_eq!(source_authority("crates/x/src/lib.rs", "code").0, "code");
+        assert_eq!(source_authority("docs/AGENTS.md", "project").0, "code");
+        for f in ["AGENTS.md", "CLAUDE.md", "CODEX.md", "GEMINI.md"] {
+            assert_eq!(
+                source_authority(f, "project"),
+                ("pointer", AUTHORITY_POINTER)
+            );
+        }
     }
 
     /// Every hit clears the floor: they are listed by score across tiers and
