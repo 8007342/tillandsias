@@ -261,6 +261,8 @@ opencode_router_limits() {
 const fs = require("fs");
 const env = process.env;
 const out = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
+// 2943-f7su: inputLimit of the router: per-seq less a tool-burst headroom.
+const inp = ctx => ctx > 0 ? ctx - Math.min(16384, Math.floor(ctx / 8)) : 0;
 // 2875-3w9v: seqLimit of images/default/opencode-router.mjs, same constants.
 const seq = (ctx, np, unified) => {
   ctx = Math.floor(Number(ctx) || 0); if (ctx <= 0) return 0;
@@ -287,7 +289,7 @@ const seq = (ctx, np, unified) => {
       if (!f || f._treatment === true || !f.model) continue;
       const s0 = seq(Number(f.ctx_size) || ctx, f.np, f.kv_unified === 1);
       const c = Number(f.kv_unified_per_slot) > 0 ? Math.min(s0, Number(f.kv_unified_per_slot)) : s0;
-      if (c > 0) models[f.model] = { context: c, output: out(c) };
+      if (c > 0) models[f.model] = { context: c, input: inp(c), output: out(c) };
     }
     const top = Math.max(0, ...Object.values(models).map(v => v.context)) || ctx;
     // bare: a lemonade model with no param_set keeps the old limit, chat_ctx_size.
@@ -302,7 +304,7 @@ const seq = (ctx, np, unified) => {
     for (const [key, m] of Object.entries(models)) {
       const own = lim.models?.[m.id || key];
       const ctx = own?.context || (name === "lemonade" && lim.bare) || lim.context;
-      m.limit = { context: ctx, output: own?.output || out(ctx) };
+      m.limit = { context: ctx, input: own?.input || inp(ctx), output: own?.output || out(ctx) };
       n++;
     }
   }
@@ -341,6 +343,10 @@ const seq = (ctx, np, unified) => {
       }
     }
   }
+  // 2943-f7su: OpenCode 1.19.6 compaction knobs for the local lanes: auto
+  // (the default, stated so a later edit cannot drop it) and prune, which marks
+  // old tool outputs compacted before the window fills. An operator value wins.
+  cfg.compaction = { auto: true, prune: true, ...(cfg.compaction || {}) };
   fs.writeFileSync(env.OC_CFG + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
   fs.renameSync(env.OC_CFG + ".tmp", env.OC_CFG);
   console.log(`note:opencode-limits:set (${n} models, context ${lim.context}, output ${lim.output || out(lim.context)}, source ${lim.source}, first-turn ${firstTurn}${floor ? " " + floor : ""}${dropped.length ? ", not-agent " + dropped.join(" ") : ""})`);

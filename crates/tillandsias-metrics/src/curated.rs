@@ -244,6 +244,13 @@ const ROUTER_DECISION: &[Field] = &[
     // 2938-qxq6: prompt-prefix stability against the model's recent turns.
     opt("prefix_stable", Ty::Bool),
     opt("prefix_common_bytes", Ty::Count),
+    // 2943-f7su (`agent` is 2539's field; a compaction request says "compaction"): the refusal token (a final
+    // router:fixed-prompt-exceeds-context etc. or router:context-overflow),
+    // the fixed part's tokens, and a trimmed compaction's bytes before/after.
+    opt("refusal", Ty::Token),
+    opt("fixed_tokens", Ty::Count),
+    opt("bytes_before", Ty::Count),
+    opt("bytes_after", Ty::Count),
 ];
 
 fn schema_for(kind: &str) -> Option<&'static [Field]> {
@@ -431,12 +438,18 @@ mod tests {
             "conv": "0123456789ab", "tool_calls": 2, "task_calls": 1, "experts_calls": 1,
             "tool_names": "forge-plan_experts_retrieve+task"
         });
+        // 2943-f7su fields.
+        let refusal = serde_json::json!({
+            "refusal": "router:fixed-prompt-exceeds-context", "fixed_tokens": 30756,
+            "bytes_before": 120000, "bytes_after": 24000
+        });
         let mut ev = ev;
         for (k, v) in turn
             .as_object()
             .unwrap()
             .iter()
             .chain(shape.as_object().unwrap())
+            .chain(refusal.as_object().unwrap())
         {
             ev[k] = v.clone();
         }
@@ -507,7 +520,8 @@ mod tests {
         ev["model"] = "M".repeat(MAX_TOKEN_LEN).into();
         ev["model_digest"] = "d".repeat(MAX_TOKEN_LEN).into();
         ev["model_version"] = "q".repeat(MAX_TOKEN_LEN).into();
-        ev["class"] = "c".repeat(MAX_TOKEN_LEN).into();
+        // The router caps class at 32 (2943-f7su), as it caps tool_names at 64.
+        ev["class"] = "c".repeat(32).into();
         ev["tool_names"] = "n".repeat(64).into();
         let raw = ev.to_string();
         assert!(raw.len() < MAX_EVENT_BYTES, "{} bytes", raw.len());
