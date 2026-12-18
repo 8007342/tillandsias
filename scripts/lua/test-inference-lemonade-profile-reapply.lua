@@ -1,6 +1,6 @@
 -- @env PATH
 -- inputs: images/inference/lemonade-lane.sh
--- @trace order:2941-5cc6, order:2935-w5e4, order:2875-3w9v, spec:inference-container
+-- @trace order:2941-5cc6, order:2944-w9ms, order:2935-w5e4, order:2875-3w9v, spec:inference-container
 --
 -- test-inference-lemonade-profile-reapply.lua — incident 2026-12-17 on macuahuitl
 -- (linux-cuda): a failed cold load made lemond evict every model and retry; the
@@ -23,7 +23,19 @@
 --   6 CONTROL    the residency matches: no load, no unload
 --   7 BUSY       a model still loading: the tick waits, no load
 --   8 SMALL      a small non-profile model beside a matching profile is left alone
--- Red on linux-next before 2941-5cc6 (no tick exists).
+--   9 NGL        (2944-w9ms) the lane's linux-cuda Qwen4 line renders -ngl 99 beside
+--                --n-cpu-moe 36, and every resident line carries -ngl 99
+--  10 SAME-ARGS  with the real resident list, the preload's saved options and the
+--                re-apply's /load send the same args per model (-lv 4 on both when TILLANDSIAS_LANE_LOAD_VERBOSITY=4)
+--  11 OFFLOAD    a fixture lemond log: "offloaded 41/41" gives note:lane:offload:<m>:41/41
+--                only; "offloaded 30/41" on a -ngl 99 line gives offload-partial; on a
+--                line without -ngl 99 it gives the plain note only; no log line gives
+--                offload-unknown
+--  13 VERBOSITY-OFF TILLANDSIAS_LANE_LOAD_VERBOSITY empty (default): no -lv sent, one
+--                offload-unknown:verbosity-off per load
+--  12 CONTROL    no profile other than linux-cuda declares ngl or mmproj_offload, so
+--                their rendered args are unchanged
+-- Red on linux-next before 2941-5cc6 (no tick exists); 9-11 red before 2944-w9ms.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-inference-lemonade-profile-reapply.lua
 -- Verdict: ok:inference-lemonade-profile-reapply:<n> arms | violation:...
@@ -48,7 +60,7 @@ fs.mkdir(REL)
 
 fs.write(REL .. "/drive.mjs", [==[
 import http from "node:http"; import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, appendFileSync } from "node:fs";
 const [lane, dir, PATH] = process.argv.slice(2);
 // The resident list under test: embedder, classifier, primary; the primary's args
 // carry ' and " exactly as the real Qwen4 line does.
@@ -57,6 +69,7 @@ const WANT = [
   "Cls|32768|-ub 512 -fa on --parallel 4",
   `Big|131072|--n-cpu-moe 36 --chat-template-kwargs '{"preserve_thinking":true}' --reasoning-budget-message "Budget exhausted; answer now."`].join("\n");
 const CAT = [{ id: "Emb", size: 4.5 }, { id: "Cls", size: 2.5 }, { id: "Big", size: 21 },
+  { id: "Qwen3-Embedding-4B-GGUF", size: 4.5 }, { id: "Qwen3-4B-Instruct-2507-GGUF", size: 2.5 }, { id: "Qwen4-35B-A3B-GGUF", size: 21 },
   { id: "Stray", size: 20 }, { id: "Tiny", size: 0.6 }].map(m => ({ ...m, downloaded: true, recipe: "llamacpp" }));
 const ld = (m, ctx, status = "ready") => ({ model_name: m, type: m === "Emb" ? "embedding" : "llm", status,
   recipe_options: { ctx_size: ctx, llamacpp_args: m === "Big" ? `--chat-template-kwargs '{"a":{"b":1}}'` : "" } });
@@ -73,6 +86,9 @@ const stub = http.createServer((req, res) => { let raw = ""; req.on("data", c =>
   if (u === "/load") {
     if (S.failLoads) return json({ error: { message: "llama-server failed to start" } }, 500);
     S.loaded = S.loaded.filter(l => l.model_name !== b.model_name).concat([ld(b.model_name, b.ctx_size)]);
+    // 2944-w9ms: what llama-server prints while it loads, as lemond inherits it.
+    const nm = S.offload[b.model_name];
+    if (nm) appendFileSync(S.log, `llama_model_load: tensors\nload_tensors: offloaded ${nm} layers to GPU\nload_tensors: CUDA0 model buffer size = 1.0 MiB\n`);
     return json({ status: "success" });
   }
   json({ error: "unknown " + u }, 404); }); });
@@ -83,13 +99,16 @@ let n = 0;
 function scenario(name, loaded, o = {}) {
   n++; const d = `${dir}/s${n}`; mkdirSync(`${d}/root/config`, { recursive: true }); mkdirSync(`${d}/home`, { recursive: true });
   if (o.manualFile) writeFileSync(`${d}/root/config/manual-residency`, "");
-  S = { loaded, calls: [], failLoads: !!o.failLoads };
+  S = { loaded, calls: [], failLoads: !!o.failLoads, offload: o.offload || {}, log: `${d}/lemond.log` };
+  writeFileSync(S.log, "lemond starting\n");
   const env = { PATH, HOME: `${d}/home`, LANG: "C", LEMONADE_HOST: "localhost", LEMONADE_PORT: String(port),
-    LEMONADE_ROOT: `${d}/root`, TILLANDSIAS_LANE_REAPPLY_STATE: `${d}/state`, TILLANDSIAS_LEMONADE_CUDA_RESIDENT: WANT,
-    TILLANDSIAS_INFERENCE_TIER: "gpu-cuda", ...(o.env || {}) };
+    LEMONADE_ROOT: `${d}/root`, TILLANDSIAS_LANE_REAPPLY_STATE: `${d}/state`,
+    TILLANDSIAS_LANE_LEMOND_LOG: S.log, TILLANDSIAS_INFERENCE_TIER: "gpu-cuda", ...(o.env || {}) };
+  if (!o.realList) env.TILLANDSIAS_LEMONADE_CUDA_RESIDENT = WANT;
   const ticks = o.ticks || 1;
-  const sh = `. "$1"; command -v tillandsias_lemonade_reapply_tick >/dev/null || { echo NO-TICK; exit 3; }
-    i=0; while [ "$i" -lt ${ticks} ]; do tillandsias_lemonade_reapply_tick; echo "TICK $i"; i=$((i + 1)); done`;
+  const fn = o.preload ? "tillandsias_lemonade_cuda_residency" : "tillandsias_lemonade_reapply_tick";
+  const sh = `. "$1"; command -v ${fn} >/dev/null || { echo NO-TICK; exit 3; }
+    i=0; while [ "$i" -lt ${ticks} ]; do ${fn}; echo "TICK $i"; i=$((i + 1)); done`;
   // Async spawn: the stub answers on this same event loop.
   return new Promise(resolve => {
     const p = spawn("sh", ["-c", sh, "sh", lane], { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -107,6 +126,15 @@ await scenario("manual", [], { manualFile: true });
 await scenario("control", MATCH());
 await scenario("busy", [ld("Emb", 8192), ld("Cls", 32768, "loading")]);
 await scenario("small", MATCH().concat([ld("Tiny", 4096)]));
+// 2944-w9ms: the real resident list, through the preload and the re-apply.
+const REAL = { "Qwen3-Embedding-4B-GGUF": "37/37", "Qwen3-4B-Instruct-2507-GGUF": "41/41", "Qwen4-35B-A3B-GGUF": "30/41" };
+const V4 = { TILLANDSIAS_LANE_LOAD_VERBOSITY: "4" };
+await scenario("preload", [], { realList: true, preload: true, offload: REAL, env: V4 });
+await scenario("reapply", [], { realList: true, offload: REAL, env: V4 });
+// Default (verbosity off): no -lv sent, one verbosity-off note per load, log not read.
+await scenario("vdefault", [], { realList: true, offload: REAL });
+// Cls has no -ngl 99: a short count is reported, not called partial. Big prints no line.
+await scenario("nopin", [], { offload: { Emb: "37/37", Cls: "30/41" }, env: V4 });
 stub.close();
 writeFileSync(`${dir}/result.json`, JSON.stringify(out));
 ]==])
@@ -143,7 +171,7 @@ for _, c in ipairs(R.evict.calls) do
     if c.u == "/models/Emb/options" then opts_first = true; break end
     if c.u == "/load" then break end
 end
-arm("1 EVICT-ALL embedder, classifier, primary loaded in order at their ctx with their saved args",
+arm("1 EVICT-ALL embedder, classifier, primary loaded in order at their ctx with their saved args (no -lv by default, 2944-w9ms)",
     ticked("evict") and ops("evict") == "load:Emb load:Cls load:Big"
     and big.ctx_size == 131072 and emb.ctx_size == 8192 and (load_of("evict", "Cls") or {}).ctx_size == 32768
     and big.llamacpp_args == [[--n-cpu-moe 36 --chat-template-kwargs '{"preserve_thinking":true}' --reasoning-budget-message "Budget exhausted; answer now."]]
@@ -172,6 +200,70 @@ arm("6 CONTROL a matching residency: no load, no unload, no catalogue read",
 arm("7 BUSY a model still loading: the tick waits", ticked("busy") and ops("busy") == "", show("busy"))
 -- 8 SMALL
 arm("8 SMALL a small non-profile model beside the profile is left alone", ticked("small") and ops("small") == "", show("small"))
+
+-- 9 NGL
+local LANE = fs.read("images/inference/lemonade-lane.sh")
+local body = LANE:match("RESIDENT_DEFAULT=%$%(cat <<'RESIDENT'\n(.-)\nRESIDENT\n") or ""
+local q4 = body:match("Qwen4%-35B%-A3B%-GGUF|%d+|([^\n]*)") or ""
+local nres, nngl = 0, 0
+for line in body:gmatch("[^\n]+") do
+    nres = nres + 1
+    if (" " .. line .. " "):find(" %-ngl 99 ") then nngl = nngl + 1 end
+end
+arm("9 NGL the linux-cuda Qwen4 line renders -ngl 99 and --n-cpu-moe 36; all " .. nres .. " resident lines pin -ngl 99",
+    (" " .. q4 .. " "):find(" %-ngl 99 ") ~= nil and (" " .. q4 .. " "):find(" %-%-n%-cpu%-moe 36 ") ~= nil
+    and nres == 3 and nngl == nres, q4)
+-- 10 SAME-ARGS
+local function sent(s, path_of)
+    local t = {}
+    for _, c in ipairs(R[s].calls) do
+        local m = path_of(c)
+        if m and c.b.llamacpp_args then t[m] = c.b.llamacpp_args end
+    end
+    return t
+end
+local pre = sent("preload", function(c) return c.u:match("^/models/([^/]+)/options$") end)
+local rea = sent("reapply", function(c) return c.u == "/load" and c.b.model_name or nil end)
+local same, nsame, why = true, 0, ""
+for _, line in ipairs({ "Qwen3-Embedding-4B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "Qwen4-35B-A3B-GGUF" }) do
+    if not pre[line] or pre[line] ~= rea[line] then same = false; why = why .. line .. ": " .. tostring(pre[line]) .. " vs " .. tostring(rea[line]) .. "; " end
+    nsame = nsame + 1
+end
+local qa = rea["Qwen4-35B-A3B-GGUF"] or ""
+arm("10 SAME-ARGS the preload's saved options and the re-apply's /load send the same args for all three, Qwen4's with -ngl 99 --n-cpu-moe 36 -lv 4",
+    same and nsame == 3 and text.contains(qa, "-ngl 99 --n-cpu-moe 36") and qa:sub(-6) == " -lv 4", why .. qa)
+-- 11 OFFLOAD
+local function has(s, n) return text.contains(R[s].log, n) end
+arm("11 OFFLOAD 41/41 gives the note only; 30/41 under -ngl 99 gives offload-partial; without -ngl 99 the plain note; no line gives offload-unknown",
+    has("preload", "note:lane:offload:Qwen3-4B-Instruct-2507-GGUF:41/41")
+    and not has("preload", "offload-partial:Qwen3-4B-Instruct-2507-GGUF")
+    and has("preload", "note:lane:offload:Qwen4-35B-A3B-GGUF:30/41")
+    and has("preload", "note:lane:offload-partial:Qwen4-35B-A3B-GGUF:30/41")
+    and has("reapply", "note:lane:offload:Qwen3-Embedding-4B-GGUF:37/37")
+    and has("reapply", "note:lane:offload-partial:Qwen4-35B-A3B-GGUF:30/41")
+    and has("nopin", "note:lane:offload:Cls:30/41") and not has("nopin", "offload-partial")
+    and has("nopin", "note:lane:offload-unknown:Big:no-offload-line"),
+    R.preload.log:sub(1, 600) .. " || " .. R.nopin.log:sub(1, 400))
+-- 13 VERBOSITY-OFF
+local vd = R.vdefault
+local nlv, noff = 0, select(2, vd.log:gsub("note:lane:offload%-unknown:[^:]+:verbosity%-off", ""))
+for _, c in ipairs(vd.calls) do if c.b.llamacpp_args and text.contains(c.b.llamacpp_args, "-lv") then nlv = nlv + 1 end end
+arm("13 VERBOSITY-OFF by default no load sends -lv, each of the 3 loads logs offload-unknown:verbosity-off once, and no offload note is read",
+    nlv == 0 and noff == 3 and not text.contains(vd.log, "note:lane:offload:"), "lv=" .. nlv .. " off=" .. noff .. " " .. vd.log:sub(1, 400))
+-- 12 CONTROL
+local roles = json.parse(fs.read("images/default/local-models-roles.json"))
+local leak = {}
+for pname, p in pairs(roles.profiles or {}) do
+    if pname ~= "linux-cuda" then
+        for _, f in pairs(p.param_sets or {}) do
+            if f.ngl ~= nil or f.mmproj_offload ~= nil then leak[#leak + 1] = pname end
+        end
+        for m, a in pairs(p.llamacpp_args or {}) do
+            if (" " .. a .. " "):find(" %-ngl ") or a:find("mmproj%-offload") then leak[#leak + 1] = pname .. ":" .. m end
+        end
+    end
+end
+arm("12 CONTROL no profile other than linux-cuda declares ngl or mmproj_offload", #leak == 0, table.concat(leak, ","))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end
