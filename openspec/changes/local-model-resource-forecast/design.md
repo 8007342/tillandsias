@@ -30,7 +30,64 @@
   never used for eviction decisions, and the relayed free figure must apply
   the same RAM cap and the ratified reserve (max(2 GiB, 10%)).
 
-## Decisions (made by this design)
+## Research folded in (coordinator research agent, 2026-12-18)
+
+Source: `/home/tlatoani/claudia/research/gpu-monitor-and-swap-pacing-2026-12-18.md` (on macuahuitl; coordinator research agent, 2026-12-18). Not readable from memo; values below are tagged
+**[cited]** (from the report's sources), **[derived]** (reasoned from cited
+precedent) or **[measure-pending]** (needs M0-M5).
+
+### Q1 — monitor, per the operator's direction (always-on non-intrusive + real-time checks + OTel trends)
+
+Three tiers:
+
+1. **Events (primary, about zero cost).** [cited]
+   - Linux/WSL: PSI triggers on `/proc/pressure/memory` and the container
+     cgroup's `memory.pressure` (unprivileged triggers need a window of at
+     least 2 s); inotify on `memory.events`.
+   - Windows: `RegisterVideoMemoryBudgetChangeNotificationEvent`,
+     `CreateMemoryResourceNotification`.
+   - macOS: a dispatch memory-pressure source.
+   - The tray's own load/unload spans.
+2. **Admission (one read per load).** [cited] amdgpu `mem_info_*` sysfs;
+   NVML through a **held** handle (never spawn `nvidia-smi` — note
+   `HostVram::free_bytes` spawns it today and must change); DXGI
+   `QueryVideoMemoryInfo`; Metal `recommendedMaxWorkingSetSize`.
+3. **Continuous.** A 60 s sampler [cited: the OTel hostmetrics/SDK default;
+   PSI totals are cumulative so 60 s loses nothing], emitting OTel
+   `hw.gpu.memory.*` and `system.memory.linux.pressure.*`.
+
+**Pending operator approval — NOT adopted:**
+- 1 s sample bursts during loads.
+- Lemonade's own `auto_evict` (2 s `nvidia-smi` polling plus a 5 s tick); M0
+  checks whether it is active at Lemonade 2026.50.5.
+- The existing 15 s `memory_stall_watch` loop.
+
+### Q3 — swap pacing
+
+- No published minimum interval between model swaps exists (Ollama,
+  Lemonade, llama-swap, vLLM, Triton) [cited]. The 20 s floor stays
+  **unmeasured and provisional**.
+- Proposed policy (all values provisional until M3 and M5):
+  - **Dwell** = k × measured load time for that model on that device
+    [derived; k measure-pending].
+  - **Thrash rule:** an A-B-A eviction within 300 s stops evicting; the
+    request is queued or falls back [cited: Denning load control; 300 s
+    derived].
+  - **Back-off** 10 s doubling to 300 s, reset after 10 min [cited: k8s
+    CrashLoopBackOff precedent]. (Today: 2 s to 120 s in `load_admission.rs`.)
+  - **Idle unload** after 300 s [cited: Ollama keep_alive / Lemonade / HPA
+    precedent].
+- **Freeze mechanism unresolved** (2557-9tjn). Candidates: TTM swapping out
+  half of RAM; `amdgpu.lockup_timeout` 2000 ms (llama.cpp #21724, on a 780M);
+  plain RAM exhaustion. [measure-pending: M3]
+
+### Measurements M0-M5
+
+M0 and M3 are named here; M1, M2, M4 and M5 are defined in the report.
+- **M0:** is Lemonade's `auto_evict` active at 2026.50.5?
+- **M3:** eviction-gap sweep on memo's 780M, recording compositor stalls and
+  PSI, to set the floor/dwell and pin the freeze mechanism.
+
 
 1. **One layer, two callers.** The tray owns the ledger, budget and
    admission state; the babysitter judge (2081/2094) and agents both call

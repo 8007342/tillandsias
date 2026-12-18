@@ -63,6 +63,36 @@ It SHALL NOT kill work and SHALL NOT route a local request to the cloud.
 - **WHEN** the churn breaker is tripped and a lane sends another evicting load
 - **THEN** the request is held with a retry time and no running work is stopped
 
+### Requirement: Memory pressure is observed by events first
+
+On each OS the tray SHALL subscribe to the OS memory-pressure events (PSI
+triggers on Linux/WSL, memory notifications on Windows, a pressure source on
+macOS) and SHALL read device memory once per load admission without spawning
+a process. Any continuous sampler SHALL run no more often than every 60 s and
+export OTel metrics; faster sampling is pending operator approval.
+
+@trace order:2568-tj5m
+
+#### Scenario: Admission read
+- **WHEN** a model load is admitted on an NVIDIA host
+- **THEN** device memory is read through a held NVML handle and no `nvidia-smi` process is spawned
+
+#### Scenario: Calm host
+- **WHEN** no model is loading and no pressure event fires
+- **THEN** the tray performs no device reads more often than every 60 s
+
+### Requirement: A thrashing pair stops evicting
+
+When model A evicts B and B then evicts A within the thrash window (pending:
+provisional 300 s), the next evicting load SHALL NOT evict; it SHALL be
+queued or fall back, and SHALL be answered with a reason and a retry time.
+
+@trace order:2568-ghcn
+
+#### Scenario: A-B-A within the window
+- **WHEN** A, then B, then A are each loaded by eviction within the thrash window
+- **THEN** the third load is queued or falls back instead of evicting
+
 ### Requirement: An agent can ask for a forecast before a heavy model job
 
 `gpu.forecast` SHALL answer, without changing host state, whether a model

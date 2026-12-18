@@ -5,6 +5,16 @@
 - [x] Q2 iGPU display reserve — RATIFIED max(2 GiB, 10%) 2026-12-18
 - [ ] Q3 load floor and churn breaker — not ratified; 20 s provisional pending research
 
+## Research follow-ups (coordinator research, 2026-12-18)
+- [ ] M0: check whether Lemonade auto_evict is active at 2026.50.5
+- [ ] M1, M2, M4, M5 per the report (gpu-monitor-and-swap-pacing-2026-12-18.md)
+- [ ] M3: eviction-gap sweep on the 780M with compositor stalls and PSI
+- [ ] Event tier: PSI/cgroup triggers, Windows budget notifications, macOS pressure source
+- [ ] Admission tier: replace nvidia-smi spawn with a held NVML handle
+- [ ] Continuous tier: 60 s OTel sampler (hw.gpu.memory.*, system.memory.linux.pressure.*)
+- [ ] Operator: approve or reject 1 s load bursts, Lemonade auto_evict, the 15 s memory_stall_watch loop
+- [ ] Thrash rule (A-B-A in 300 s), dwell = k x load time, back-off 10 s->300 s, idle unload 300 s — values after M3/M5
+
 ## 2568-w65c — residents across engines
 - [x] gpu.status lists ollama, Lemonade and image-engine residents (gpu_queue.rs)
 - [x] gpu.unload_model unloads either through the queue; Lemonade host-only
