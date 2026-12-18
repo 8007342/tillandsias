@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: router-cold-loads-second-large-model
+    field: status
+    value: completed
+    ts: "2026-12-18T01:15:19Z"
+    host: memo
+
+events:
+  - packet_id: router-cold-loads-second-large-model
+    event:
+      type: completed
+      ts: "2026-12-18T01:15:19Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2531 merged 6a6aa7837: unknown ctx = default 32768; kv-unified seq = loaded ctx capped by per_slot; no cold load beside a large model unless free memory proves fit; overflow 400 when no resident fit; retries with jitter pre-stream; classifier_absent; forge detect-only drift (FORGE-ROUTER-8); router-resident-guard 13 arms
