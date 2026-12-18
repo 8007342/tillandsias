@@ -195,6 +195,18 @@ tillandsias_lemonade_lane() {
         tillandsias_lemonade_flm_install || true
         tillandsias_lemonade_provision &
         echo "[inference] lemonade: starting — forges reach http://inference:${LEMONADE_PORT}/api/v1" >&2
+        # Order 2944-w9ms: lemond's output (and the llama-server output it
+        # inherits) still reaches the container log, and is ALSO teed into
+        # TILLANDSIAS_LANE_LEMOND_LOG so the lane can read llama.cpp's
+        # "offloaded N/M layers to GPU" line after each load. lemond is still
+        # the exec'd process; tee is its sibling reader on a fifo.
+        _tll_lemond_log="${TILLANDSIAS_LANE_LEMOND_LOG:-/tmp/tillandsias-lemond.log}"
+        if rm -f "$_tll_lemond_log.fifo" 2>/dev/null && mkfifo "$_tll_lemond_log.fifo" 2>/dev/null; then
+            tee -a "$_tll_lemond_log" < "$_tll_lemond_log.fifo" &
+            exec > "$_tll_lemond_log.fifo" 2>&1
+        else
+            echo "[inference] lemonade: note:lane:offload-log-unavailable — no fifo at $_tll_lemond_log.fifo; lemond output stays on the container log only" >&2
+        fi
         HF_HOME="$LEMONADE_ROOT/hf" exec "$LEMONADE_BIN" \
             --host 0.0.0.0 --port "$LEMONADE_PORT" --no-broadcast --log-file disabled \
             "$LEMONADE_ROOT/cache" "$LEMONADE_ROOT/config"
@@ -349,20 +361,97 @@ tillandsias_lemonade_provision() {
 #   UNMEASURED: the 2026-12-15 note above saw 196608 evict the embedder. The
 #       macuahuitl verify list names checking that 262144 fits with the
 #       embedder resident, and the load log's llama_kv_cache type (q8_0 vs f16).
+# Order 2944-w9ms (coordinator 2026-12-18): -ngl 99 on all three (common/arg.cpp:2797
+#   at b12973; not reserved by lemond 2026.50.5). lenovinha measured that without
+#   it llama.cpp's automatic fit silently moves layers to RAM, 2.5-3x slower (a 9B
+#   at 19 tok/s instead of 61; a 4B-MTP at 128k at 71 instead of 175). On Qwen4
+#   -ngl 99 puts every layer on the card and --n-cpu-moe 36 then moves only the
+#   chosen experts to RAM. ctx unchanged (operator: never reduce context).
 # Read with a quoted heredoc: the args carry ' and " for lemond's own parser.
 TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=$(cat <<'RESIDENT'
-Qwen3-Embedding-4B-GGUF|8192|-b 2048 -ub 2048 --parallel 4 --kv-unified
-Qwen3-4B-Instruct-2507-GGUF|32768|-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 4 --kv-unified
-Qwen4-35B-A3B-GGUF|262144|-b 2048 -ub 512 --n-cpu-moe 36 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 4 --kv-unified --kv-unified-per-slot 131072 --ctx-checkpoints 32 --cache-ram 8192 --chat-template-kwargs '{"preserve_thinking":true}' --reasoning-budget 4096 --reasoning-budget-message "Budget exhausted; answer now from the reasoning so far."
+Qwen3-Embedding-4B-GGUF|8192|-b 2048 -ub 2048 -ngl 99 --parallel 4 --kv-unified
+Qwen3-4B-Instruct-2507-GGUF|32768|-b 2048 -ub 512 -ngl 99 -fa on -ctk q8_0 -ctv q8_0 --parallel 4 --kv-unified
+Qwen4-35B-A3B-GGUF|262144|-b 2048 -ub 512 -ngl 99 --n-cpu-moe 36 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 4 --kv-unified --kv-unified-per-slot 131072 --ctx-checkpoints 32 --cache-ram 8192 --chat-template-kwargs '{"preserve_thinking":true}' --reasoning-budget 4096 --reasoning-budget-message "Budget exhausted; answer now from the reasoning so far."
 RESIDENT
 )
+# ---------------------------------------------------------------------------
+# LOAD-TIME OFFLOAD NOTE (order 2944-w9ms). After every load the lane sends (the
+# preload above and the re-apply below) it reads llama.cpp's
+#   llm_load_tensors / load_tensors: offloaded N/M layers to GPU
+# line for that model and logs note:lane:offload:<model>:<N>/<M>, plus
+# note:lane:offload-partial:<model>:<N>/<M> when N < M and the line pins -ngl 99.
+# WHERE THE LINE IS: lemond runs --log-file disabled, so its output and the
+# llama-server output it inherits (log_level info) go to the container log, which
+# the lane, inside the container, cannot read (`podman logs inference` is a host
+# command). The lane therefore tees lemond's output into TILLANDSIAS_LANE_LEMOND_LOG
+# (default /tmp/tillandsias-lemond.log, emptied past TILLANDSIAS_LANE_LEMOND_LOG_MAX
+# bytes, 16 MiB). AND llama.cpp prints that line at INFO, which common/log.cpp
+# (b12973) maps to verbosity 4 while llama-server's default threshold is 3: lemond
+# itself adds -lv 4 only in debug (llamacpp_server.cpp: "At the default threshold
+# they are suppressed"). TILLANDSIAS_LANE_LOAD_VERBOSITY is EMPTY (off) by
+# default: set it to 4 to get the offload note (every load the lane sends then
+# appends -lv 4). Off by default because -lv 4's log volume is unmeasured and the
+# container log (podman logs) is NOT capped by the tee cap above; while it is
+# off each load logs note:lane:offload-unknown:<model>:verbosity-off, once, and
+# the log is not read. -lv is log verbosity, not a performance parameter, so it
+# is not part of any param_set. Loads are serial from the lane; a load another
+# client starts at the same moment could interleave its line (the first line
+# after the mark is taken).
+_tll_send_args() {  # $1 the resident line's args -> the args sent to lemond
+    if [ -n "${TILLANDSIAS_LANE_LOAD_VERBOSITY:-}" ]; then
+        printf '%s -lv %s' "$1" "${TILLANDSIAS_LANE_LOAD_VERBOSITY:-}"
+    else
+        printf '%s' "$1"
+    fi
+}
+_tll_lemond_log_path() { printf '%s' "${TILLANDSIAS_LANE_LEMOND_LOG:-/tmp/tillandsias-lemond.log}"; }
+# The log's size in bytes now (0 if absent); empties it first when over the cap.
+_tll_log_mark() {
+    _tll_lp=$(_tll_lemond_log_path)
+    _tll_sz=$(wc -c < "$_tll_lp" 2>/dev/null | tr -d ' ')
+    if [ "${_tll_sz:-0}" -gt "${TILLANDSIAS_LANE_LEMOND_LOG_MAX:-16777216}" ]; then
+        : > "$_tll_lp" 2>/dev/null; _tll_sz=0
+    fi
+    printf '%s' "${_tll_sz:-0}"
+}
+# $1 model, $2 the log mark taken before its /load, $3 its resident-line args.
+tillandsias_lemonade_offload_note() {
+    if [ -z "${TILLANDSIAS_LANE_LOAD_VERBOSITY:-}" ]; then
+        echo "[inference] lemonade: note:lane:offload-unknown:$1:verbosity-off (set TILLANDSIAS_LANE_LOAD_VERBOSITY=4 for the offload line)" >&2
+        return 0
+    fi
+    _tll_lp=$(_tll_lemond_log_path)
+    if [ ! -r "$_tll_lp" ]; then
+        echo "[inference] lemonade: note:lane:offload-unknown:$1:no-log ($_tll_lp unreadable; lemond output is on the container log only: podman logs inference)" >&2
+        return 0
+    fi
+    _tll_sz=$(wc -c < "$_tll_lp" | tr -d ' ')
+    _tll_from=$(( ${2:-0} + 1 ))
+    [ "${_tll_sz:-0}" -lt "${2:-0}" ] && _tll_from=1
+    _tll_nm=$(tail -c +"$_tll_from" "$_tll_lp" \
+        | sed -n 's/.*offloaded \([0-9][0-9]*\)\/\([0-9][0-9]*\) layers to GPU.*/\1 \2/p' | head -n 1)
+    if [ -z "$_tll_nm" ]; then
+        echo "[inference] lemonade: note:lane:offload-unknown:$1:no-offload-line (llama.cpp prints it at -lv 4; TILLANDSIAS_LANE_LOAD_VERBOSITY=${TILLANDSIAS_LANE_LOAD_VERBOSITY:-})" >&2
+        return 0
+    fi
+    _tll_n=${_tll_nm% *}; _tll_mm=${_tll_nm#* }
+    echo "[inference] lemonade: note:lane:offload:$1:$_tll_n/$_tll_mm" >&2
+    if [ "$_tll_n" -lt "$_tll_mm" ]; then
+        case " $3 " in
+            *" -ngl 99 "* | *" --gpu-layers 99 "* | *" --n-gpu-layers 99 "*)
+                echo "[inference] lemonade: note:lane:offload-partial:$1:$_tll_n/$_tll_mm — the profile pins ngl 99 but llama.cpp kept $((_tll_mm - _tll_n)) layer(s) off the GPU" >&2 ;;
+        esac
+    fi
+    return 0
+}
+
 tillandsias_lemonade_cuda_residency() {
     _tlr_base="http://${LEMONADE_HOST:-localhost}:$LEMONADE_PORT/api/v1"
     printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT}" |
         while IFS='|' read -r _tlr_model _tlr_ctx _tlr_args; do
             [ -n "$_tlr_model" ] || continue
             # JSON-escape the args: they carry " (2917-tgbj).
-            _tlr_jargs=$(printf '%s' "$_tlr_args" | sed -e 's/[\\]/&&/g' -e 's/"/\\"/g')
+            _tlr_jargs=$(_tll_send_args "$_tlr_args" | sed -e 's/[\\]/&&/g' -e 's/"/\\"/g')
             _tlr_body="{\"model_name\":\"$_tlr_model\",\"ctx_size\":$_tlr_ctx,\"llamacpp_args\":\"$_tlr_jargs\"}"
             if curl -fsS -m 30 -X POST "$_tlr_base/models/$_tlr_model/options" \
                 -H 'content-type: application/json' -d "$_tlr_body" </dev/null >/dev/null 2>&1; then
@@ -371,9 +460,11 @@ tillandsias_lemonade_cuda_residency() {
                 echo "[inference] lemonade: options for $_tlr_model not saved (not downloaded?)" >&2
                 continue
             fi
+            _tlr_mark=$(_tll_log_mark)
             if curl -fsS -m 600 -X POST "$_tlr_base/load" -H 'content-type: application/json' \
                 -d "{\"model_name\":\"$_tlr_model\"}" </dev/null >/dev/null 2>&1; then
                 echo "[inference] lemonade: $_tlr_model resident" >&2
+                tillandsias_lemonade_offload_note "$_tlr_model" "$_tlr_mark" "$_tlr_args"
             else
                 echo "[inference] lemonade: $_tlr_model preload failed" >&2
             fi
@@ -515,11 +606,13 @@ tillandsias_lemonade_reapply_tick() {
     _tll_done=""; _tll_ok=1
     while IFS='|' read -r _tll_m _tll_ctx _tll_args; do
         case " $_tll_missing $_tll_wrong " in *" $_tll_m "*) ;; *) continue ;; esac
-        _tll_jargs=$(printf '%s' "$_tll_args" | sed -e 's/[\\]/&&/g' -e 's/"/\\"/g')
+        _tll_jargs=$(_tll_send_args "$_tll_args" | sed -e 's/[\\]/&&/g' -e 's/"/\\"/g')
         _tll_body="{\"model_name\":\"$_tll_m\",\"ctx_size\":$_tll_ctx,\"llamacpp_args\":\"$_tll_jargs\"}"
         _tll_post "/models/$_tll_m/options" "$_tll_body" 30 || true
+        _tll_mark=$(_tll_log_mark)
         if _tll_post /load "$_tll_body" 600; then
             _tll_done="$_tll_done,$_tll_m"
+            tillandsias_lemonade_offload_note "$_tll_m" "$_tll_mark" "$_tll_args"
         else
             _tll_ok=0
             echo "[inference] lemonade: re-apply load of $_tll_m failed" >&2
@@ -550,6 +643,7 @@ tillandsias_lemonade_reapply_watch() {
     fi
     while :; do
         sleep "${TILLANDSIAS_LANE_REAPPLY_INTERVAL_S:-15}"
+        _tll_log_mark >/dev/null  # 2944-w9ms: keeps the teed lemond log under its cap
         tillandsias_lemonade_reapply_tick
     done
 }

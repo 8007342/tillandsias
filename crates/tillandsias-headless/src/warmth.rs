@@ -148,9 +148,12 @@ pub(crate) struct HostTuning {
 /// 2737-a5zp: param_set field -> llama.cpp flag, in the order the args are
 /// written (the lane's style); `kv_unified` is a switch. `model`, `backend`
 /// and `ctx_size` are not args (`ctx_size` is its own /load field).
-const ARG_FLAGS: [(&str, &str); 9] = [
+/// 2944-w9ms: `ngl` -> `-ngl <n>`; `mmproj_offload` 0 -> `--no-mmproj-offload`,
+/// 1 -> nothing (llama.cpp's default), anything else refused.
+const ARG_FLAGS: [(&str, &str); 11] = [
     ("b", "-b"),
     ("ub", "-ub"),
+    ("ngl", "-ngl"),
     ("fa", "-fa"),
     ("ctk", "-ctk"),
     ("ctv", "-ctv"),
@@ -158,6 +161,7 @@ const ARG_FLAGS: [(&str, &str); 9] = [
     ("kv_unified", "--kv-unified"),
     ("n_cpu_moe", "--n-cpu-moe"),
     ("spec_type", "--spec-type"),
+    ("mmproj_offload", "--no-mmproj-offload"),
 ];
 
 fn param_set_refusal(code: &str, id: &str, why: &str, remedy: &str) -> String {
@@ -223,6 +227,18 @@ pub(crate) fn treatment_load_body(
     for (field, flag) in ARG_FLAGS {
         match fields.get(field) {
             None => {}
+            Some(v) if field == "mmproj_offload" => match v.as_u64() {
+                Some(0) => args.push(flag.to_string()),
+                Some(1) => {}
+                _ => {
+                    return Err(param_set_refusal(
+                        "param-set-bad-value",
+                        id,
+                        &format!("mmproj_offload is {v}, not 0 or 1"),
+                        "declare mmproj_offload 0 (--no-mmproj-offload) or 1 (omitted)",
+                    ));
+                }
+            },
             Some(_) if field == "kv_unified" => {
                 if fields[field].as_u64() == Some(1) {
                     args.push(flag.to_string());
