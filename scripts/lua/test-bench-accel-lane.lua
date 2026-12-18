@@ -19,7 +19,8 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("bench-accel-lane")
-local SH, PLAN, ROOT = fixture.posix_shell(), fixture.plan_binary(), fixture.repo_root()
+local sh = require "common.shell"
+local PLAN, ROOT = fixture.plan_binary(), fixture.repo_root()
 if PLAN == "" then T:refuse("no-plan-binary") end
 local SUBJECT = ROOT .. "/scripts/lua/bench-accel-lane.lua"
 local d = T:scratch()
@@ -61,14 +62,27 @@ chunk("short"); chunk("also too short to count")
 for i = 1, 6 do chunk(string.rep("chunk " .. i .. " of the corpus ", i + 2)) end
 fs.write(d.rel .. "/chunks.jsonl", table.concat(rows, "\n") .. "\n")
 
+-- The subject runs with the stub curl first on PATH and none of the operator's
+-- TILLANDSIAS_BENCH_* settings (a set LOCUS would change the recorded object).
+local LAUNCH = [[
+chmod +x bin/curl
+export PATH="$PWD/bin:$PATH"
+unset TILLANDSIAS_BENCH_ENDPOINT TILLANDSIAS_BENCH_CHUNKS TILLANDSIAS_BENCH_LOCUS
+p="$1"; shift
+exec "$p" script run "$@"
+]]
+local function launch(args)
+    local a = { PLAN, SUBJECT, "--" }
+    for _, x in ipairs(args) do a[#a + 1] = x end
+    return sh.run("bench-accel-lane-subject", LAUNCH, { args = a, cwd = d.abs,
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME") }, timeout_ms = 120000 })
+end
 local function run(residency, ...)
     fs.write(d.rel .. "/residency", residency)
     fs.write(d.rel .. "/gen.log", "")
-    local argv = { SH, "-s", "--", PLAN, SUBJECT, "--", "--chunks", d.abs .. "/chunks.jsonl", "--endpoint", "http://stub" }
-    for _, a in ipairs({ ... }) do argv[#argv + 1] = a end
-    local r = proc.run{ argv = argv, cwd = d.abs, env = { PATH = env.get("PATH"), HOME = env.get("HOME") },
-        env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000,
-        stdin = 'chmod +x bin/curl\nexport PATH="$PWD/bin:$PATH"\np="$1"; shift; exec "$p" script run "$@" </dev/null\n' }
+    local args = { "--chunks", d.abs .. "/chunks.jsonl", "--endpoint", "http://stub" }
+    for _, a in ipairs({ ... }) do args[#args + 1] = a end
+    local r = launch(args)
     local outp = r.stdout or ""
     local obj
     for l in outp:gmatch("[^\n]+") do
@@ -112,9 +126,7 @@ T:arm("7 no corpus and an unknown argument both refuse with code 2", r7.code == 
 local outside = text.trim(proc.run{ argv = { "mktemp", "-d" } }.stdout or "")
 proc.run{ argv = { "cp", d.abs .. "/chunks.jsonl", outside .. "/chunks.jsonl" } }
 fs.write(d.rel .. "/residency", "gpu")
-local r9 = proc.run{ argv = { SH, "-s", "--", PLAN, SUBJECT, "--", "--chunks", outside .. "/chunks.jsonl", "--endpoint", "http://stub", "--lane", "gpu", "--n", "1", "--reps", "1" },
-    cwd = d.abs, env = { PATH = env.get("PATH"), HOME = env.get("HOME") }, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000,
-    stdin = 'chmod +x bin/curl\nexport PATH="$PWD/bin:$PATH"\np="$1"; shift; exec "$p" script run "$@" </dev/null\n' }
+local r9 = launch({ "--chunks", outside .. "/chunks.jsonl", "--endpoint", "http://stub", "--lane", "gpu", "--n", "1", "--reps", "1" })
 proc.run{ argv = { "rm", "-rf", outside } }
 T:arm("9 a corpus outside the checkout is read", r9.code == 0 and (r9.stdout or ""):find('"chunks"%s*:%s*1[,}]') ~= nil,
     "rc=" .. tostring(r9.code) .. " " .. (r9.stdout or ""):sub(1, 300) .. (r9.stderr or ""):sub(1, 300))
