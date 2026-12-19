@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-fixture-default-target-guard-hides-tools-that-share-a-folder-with-the-plan-binary
+    order: 2986-x2a5
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [testing, gate]
+    related: [1401-x76w, 2206-js5t]
+    owned_files: [scripts/preflight-fixtures-default-target.sh]
+    title: "The fixture default-target guard refuses a changed fixture that needs another tool from the folder it strips"
+    context: |
+      scripts/preflight-fixtures-default-target.sh removes every PATH folder that holds tillandsias-plan, then runs the
+      fixture again. Any other tool in that folder disappears too. A fixture that names the missing tool and exits 3 with a
+      could-not-run: line is then refused as "passes with the caller's plan-binary regime and fails without it", and the
+      remedy printed is about resolving the plan binary. In the normal run the same exit 3 is only a note.
+      Seen once: PR 2631 was evicted on 2026-12-19 for test-uv-venv-survives-forge-replacement.lua, which needs uv. That uv
+      shares a folder with the plan binary on the landing host (~/.local/bin is the likely one) is inferred from the code
+      and was not checked there.
+    next_action: "in the stripped run, hide only the plan binary: link or wrap the folder's other tools into a scratch folder that takes its place on PATH"
+    exit_criteria:
+      - "a fixture that needs a tool sharing a folder with tillandsias-plan is not refused for that tool"
+      - "a fixture that finds the plan binary only through PATH is still refused"
+    verifiable_closure: "test-preflight-fixtures-default-target.lua has an arm for each criterion, the first failing on the old guard"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+    - {type: filed, ts: "2026-12-19T23:32:55Z", host: doris, summary: "found from the eviction of PR 2631"}
