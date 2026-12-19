@@ -2137,12 +2137,13 @@ run_litmus_test_file() {
 
         step_index=$((step_index + 1))
         _LT_CUR_STEP=$step_index  # 1242-4x53: the step a failed test died on
-        local timeout_sec=$(( step_timeout_ms / 1000 ))
+        local timeout_sec=$(( step_timeout_ms / 1000 )) # 827-uh6t: keep the ms; timeout(1) reads 0 as no limit
+        (( step_timeout_ms % 1000 == 0 )) || printf -v timeout_sec '%d.%03d' "$timeout_sec" "$(( step_timeout_ms % 1000 ))"
 
         # Progress reporting: show step start and timeout value
         # Always show progress to prevent user-perceived hangs during long-running tests
         # @trace spec:spec-traceability
-        printf '  [STEP %d/%d] %s (timeout: %ds)...' "$step_index" "${#step_commands[@]}" "$step_name" "$timeout_sec" >&2
+        printf '  [STEP %d/%d] %s (timeout: %ss)...' "$step_index" "${#step_commands[@]}" "$step_name" "$timeout_sec" >&2
 
         # Capture step output to a FILE, never a command-substitution pipe:
         # a fixture grandchild that survives the step (daemonized test
