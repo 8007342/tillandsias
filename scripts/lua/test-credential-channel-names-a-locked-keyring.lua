@@ -35,13 +35,14 @@ local function guard(mode, gh_rc)
     if BUSCTL[mode] then fs.write(d.rel .. "/bin/busctl", BUSCTL[mode]); T:must{ "chmod", "+x", d.abs .. "/bin/busctl" } end
     local t0 = time.now_ms()
     local r = proc.run{ argv = { SH, "-s", "--", d.abs, ROOT .. "/" .. GUARD, mode }, cwd = d.abs, env = bus.env{ HOME = d.abs .. "/home" }, env_unset = { "TILLANDSIAS_*", "GIT_*" }, timeout_ms = 120000, stdin = [==[
-D="$1"; G="$2"; export GIT_CONFIG_NOSYSTEM=1 TILLANDSIAS_CCC_NO_LANE=1; unset GH_TOKEN GITHUB_TOKEN GIT_DIR GIT_WORK_TREE
+# `pwd`, not "$1": C:/x in a PATH list ends at its colon, and the real gh would answer (2974-q53a).
+D="$(cd "$1" && pwd)"; G="$2"; export GIT_CONFIG_NOSYSTEM=1 TILLANDSIAS_CCC_NO_LANE=1; unset GH_TOKEN GITHUB_TOKEN GIT_DIR GIT_WORK_TREE
 cd "$D/repo" && git init -q && git config core.hooksPath .git/hooks && git -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m x || exit 90
 case "$3" in
     bare*)
         for t in bash sh git grep sed awk cat cut tr wc head tail date mktemp dirname basename sort uniq stat env printf id hostname find xargs jq rm mkdir chmod expr timeout; do
             [ "$t" = timeout ] && [ "$3" = bare-notimeout ] && continue
-            p="$(command -v "$t" 2>/dev/null)" && case "$p" in /*) ln -sf "$p" "$D/bin/$t" ;; esac
+            p="$(command -v "$t" 2>/dev/null)" && case "$p" in /*) printf '#!/bin/sh\nexec "%s" "$@"\n' "$p" > "$D/bin/$t"; chmod +x "$D/bin/$t" ;; esac
         done
         PATH="$D/bin"; hash -r
         command -v busctl >/dev/null 2>&1 && { echo premise-failed; exit 91; }

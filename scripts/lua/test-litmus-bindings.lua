@@ -1,13 +1,12 @@
 -- @trace order:660-ryhn, spec:ci-release, order:2386-lrg1
--- @env TMPDIR
 --
 -- test-litmus-bindings.lua — hermetic fixture for scripts/lua/check-litmus-bindings.lua, run
 -- on `tillandsias-plan script run`. Ported from test-litmus-bindings.sh (2386-lrg1); same ten
 -- cases. The negative controls are the point: the failure mode this gate closes is SILENCE.
 --
--- The corpora live OUTSIDE the checkout (a scratch root declared under $TMPDIR), as the .sh's
--- mktemp did: under target/plan-scratch the checker's `git -C <root>` would find THIS repo and
--- its base ref, and case 10 (no base ref) would stop being the case it names. The fabricated
+-- Each corpus is an empty git repo of its own in the kit's scratch: the checker's
+-- `git -C <root>` would otherwise find THIS repo and its base ref, and case 10 (no
+-- base ref) would stop being the case it names. The fabricated
 -- test names are COMPOSED at runtime (LP) so check-litmus-pin-claims.sh reads no claim here.
 -- No child runs build.sh (the .sh names it only in a comment).
 --
@@ -38,13 +37,10 @@ local caps = T:run{ PLAN, "capabilities", timeout_ms = 30000 }
 if not ("\n" .. (caps.stdout or "") .. "\n"):find("\nscript\n", 1, true) then T:skip("no-script-runner") end
 
 local LP = "litmus"   -- composed prefix; never written literally next to a fixture name
-local tmp = (env.get("TMPDIR") or "/tmp"):gsub("/+$", "")
-local SROOT = scratch.declare(tmp .. "/litmus-bindings-fixture-" .. tostring(time.now_ms()))
--- Each case dir joins T.dirs, so the kit's cleanup (finish, refuse) removes it through this
--- declared root; the root itself is an empty dir, removed after.
 local function mkcase(name)
-    T.dirs[#T.dirs + 1] = { leaf = name }
-    return fixture.plain_path(scratch.mkdir(name))
+    local d = T:scratch(name).abs
+    T:must{ "git", "init", "-q", "-b", "main", d }
+    return d
 end
 local function put(path, content)
     T:must{ "mkdir", "-p", (path:gsub("/[^/]*$", "")) }
@@ -170,7 +166,6 @@ for _, n in ipairs{ "fix-a", "fix-z" } do
     put(d .. "/openspec/litmus-tests/litmus-" .. n .. ".yaml", "name: " .. LP .. ":" .. n .. "\nspec: elsewhere\n")
 end
 put(bpath, bindings({ "fix-z", "fix-bound", "fix-a" }, { "fix-bound" }))
-T:must{ "git", "init", "-q", "-b", "main", d }
 T:must{ "git", "-C", d, "add", "-A" }
 T:must{ "git", "-C", d, "-c", "user.name=f", "-c", "user.email=f@t", "-c", "commit.gpgsign=false", "commit", "-qm", "base" }
 T:must{ "git", "-C", d, "update-ref", "refs/remotes/origin/linux-next", "HEAD" }
@@ -186,5 +181,4 @@ T:arm("case 12 — a mismatched litmus bound under another spec is new, and refu
     and not o:find("fix-z", 1, true), "rc=" .. tostring(rc) .. " '" .. o .. "'")
 
 T:cleanup()
-T:run{ "rmdir", SROOT }
 T:finish()

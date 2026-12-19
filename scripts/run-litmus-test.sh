@@ -1414,6 +1414,13 @@ step_terminal_verdict() { # <output> -> prints skip|advisory|"" on stdout
 # Not could-not-run: any other rc, rc 3 without the line, a failure verdict
 # beside it (it outranks, as in step_terminal_verdict), or a step declaring
 # assert_exit (its own assertion judges it).
+step_calls_yq() { # 871-4c3u: the command runs yq. Quoted text, and a command that probes for yq itself, do not count.
+    local c
+    c="$(sed "s/'[^']*'/Q/g" <<<"${1//$'\n'/;}")"
+    [[ "$c" != *"command -v yq"* ]] || return 1
+    grep -qE '(^|[;|&({!`]|(^|[[:space:]])(then|do|else|if|while|xargs|exec|env)[[:space:]])[[:space:]]*yq([[:space:]]|$)' <<<"$c"
+}
+
 step_could_not_run() {
     local rc="$1" assert="$2" out="$3"
     [[ "$rc" == "3" && -z "$assert" ]] || return 0
@@ -2205,9 +2212,11 @@ run_litmus_test_file() {
            && step_pipeline_swallows_status "${step_command}"; then
             step_shell_prelude="set -o pipefail; "
         fi
-        # 1297-2htc: count every executed step whose command calls yq on a run
-        # that has none, so the summary can say how much of the green is partial.
-        if [[ "$LITMUS_YQ_DEGRADED" == 1 ]] && grep -qwE 'yq' <<<"$step_command"; then
+        # 1297-2htc: count every step whose command calls yq on a run that has
+        # none. 871-4c3u: such a step is could-not-run, never a PASS read off
+        # empty output. One that declares assert_exit is still judged by it.
+        if [[ "$LITMUS_YQ_DEGRADED" == 1 ]] && step_calls_yq "$step_command"; then
+            [[ -n "$step_assert_exit" ]] || step_command='echo could-not-run:litmus-step:no-yq; exit 3'
             printf '%s#%s\n' "$test_file" "$step_index" >>"$LITMUS_YQ_DEGRADED_LOG" 2>/dev/null || true
         fi
         # ORDER 1443-fpck: the fixture regime and scope for this step, and the
@@ -2812,7 +2821,7 @@ print_summary() {
         _yq_touched="$(grep -c . "$LITMUS_YQ_DEGRADED_LOG")" || true
     fi
     if [[ "$LITMUS_YQ_DEGRADED" == 1 ]]; then
-        printf '  %bDEGRADED%b: %d executed step(s) mention yq with no yq available; their verdicts are not trustworthy (1297-2htc)\n' \
+        printf '  %bDEGRADED%b: %d step(s) call yq with no yq available; their verdicts are not trustworthy (1297-2htc)\n' \
             "${YELLOW}" "${NC}" "$_yq_touched" >&2
     fi
     printf '  %bTotal%b: %d (executed: %d, skipped: %d)\n' "${BOLD}" "${NC}" "$TESTS_RUN" "$total_executed" "$TESTS_SKIPPED" >&2

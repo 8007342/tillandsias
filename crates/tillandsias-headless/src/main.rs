@@ -199,6 +199,7 @@ mod tray_presence;
 // The in-VM guest service serves it too: there is no Linux tray in a guest.
 #[cfg(all(unix, any(feature = "tray", feature = "listen-vsock")))]
 mod curated_socket;
+mod lane_logs;
 // RAM-only source-volume identity is needed by default CLI launchers too.
 mod launch_images;
 mod local_projects;
@@ -4343,6 +4344,16 @@ pub(crate) fn ensure_image_exists(
                 attempts = attempts.saturating_add(1);
                 let retry = (attempts <= image_ensure_marker::RETRY_BUDGET)
                     .then(|| image_ensure_marker::retry_delay_ms(attempts, base_ms));
+                // 2106-xvqu: the network was away; the inputs may be fine.
+                if retry.is_none() && image_ensure_marker::is_resolver_failure(&e) {
+                    if let Some(d) = marker_dir.as_deref() {
+                        let _ = image_ensure_marker::clear(d, image_name);
+                    }
+                    eprintln!(
+                        "[tillandsias] image-ensure {image_name}: build failed {attempts}×; a host name did not resolve, so the next launch builds again"
+                    );
+                    return Err(format_on_demand_image_build_error(image_tag, &e));
+                }
                 let failed_at = unix_now_secs();
                 // Remember these inputs failed, so a later ensure resumes the
                 // budget or refuses in seconds instead of building again.
@@ -11788,6 +11799,10 @@ async fn cleanup_shared_stack_if_no_running_forge(
         );
         return;
     }
+    // 2949-5itv: fold the lane's router.decision spans into ONE aggregate
+    // summary line (counts only; operator 2026-12-19 "summary only") and
+    // destroy the per-turn files before the shared stack goes.
+    lane_logs::capture_before_teardown(project_name);
     remove_shared_stack_containers(client).await;
 }
 
@@ -12521,6 +12536,30 @@ fn build_opencode_forge_args(
                     forge_curated_metrics_socket()
                 ),
             ]);
+        }
+        // 2949-5itv: without the metrics socket, the router's spans go to a
+        // per-forge host dir that the lane teardown folds into one aggregate
+        // summary and then removes; an orphan from a crash is swept here.
+        else {
+            let lane_dir = lane_logs::host_dir(project_name);
+            let instance = lane_logs::instance_name(raw_instance.as_deref());
+            lane_logs::sweep_orphan(&lane_dir, &instance);
+            let dir = lane_logs::forge_decisions_dir(&lane_dir, &instance);
+            if std::fs::create_dir_all(&dir).is_ok() {
+                args.extend([
+                    "--mount".into(),
+                    format!(
+                        "type=bind,source={},target={}",
+                        dir.display(),
+                        lane_logs::FORGE_LANE_LOG_DIR
+                    ),
+                    "--env".into(),
+                    format!(
+                        "OPENCODE_ROUTER_DECISION_FILE={}",
+                        lane_logs::forge_decisions_file()
+                    ),
+                ]);
+            }
         }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
         #[cfg(feature = "host-services")]
@@ -15542,35 +15581,18 @@ fn ensure_inference_current(debug: bool) -> Result<&'static str, String> {
     }
     let version = VERSION.trim();
     let want = versioned_image_tag("inference", version);
-    let (state, removed) = inference_freshness::retire_stale_inference(&want);
-    if !state.needs_recreate() {
-        return Ok(state.token());
-    }
-    eprintln!(
-        "[tillandsias] tillandsias-inference is {} ({state:?}); recreating it as {want}",
-        state.token()
-    );
-    if !removed {
-        return Err(format!(
-            "refused:inference-ensure:remove-failed:{}\n  \
-             why: tillandsias-inference is {} and podman did not remove it, so a recreate \
-             would reuse the stale container.\n  \
-             remedy: read `podman inspect tillandsias-inference` and `podman logs \
-             tillandsias-inference`, remove it with `podman rm --force tillandsias-inference`, \
-             then re-run `tillandsias --ensure-enclave`.",
-            state.token(),
-            state.token()
-        ));
-    }
-    let root = resolve_runtime_asset_root(version, debug)?;
-    ensure_versioned_images(&root, &["inference"], version, debug)?;
-    let rt = podman_runtime()?;
-    let client = PodmanClient::new();
-    let certs_dir = PathBuf::from(ca_dir());
-    rt.block_on(ensure_inference_for_launch(
-        &client, &certs_dir, version, debug,
-    ))?;
-    Ok("recreated")
+    // 2975-gvgd: absent -> create, unknown -> named refusal, never ok:.
+    inference_freshness::ensure_with(&want, || {
+        let root = resolve_runtime_asset_root(version, debug)?;
+        ensure_versioned_images(&root, &["inference"], version, debug)?;
+        let rt = podman_runtime()?;
+        let client = PodmanClient::new();
+        let certs_dir = PathBuf::from(ca_dir());
+        rt.block_on(ensure_inference_for_launch(
+            &client, &certs_dir, version, debug,
+        ))
+        .map(|_| ())
+    })
 }
 
 /// The STATE token out of the publisher's `sync-state:<state>:<epoch>` line.
