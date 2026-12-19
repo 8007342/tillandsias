@@ -56,11 +56,21 @@ Three tiers:
    PSI totals are cumulative so 60 s loses nothing], emitting OTel
    `hw.gpu.memory.*` and `system.memory.linux.pressure.*`.
 
-**Pending operator approval — NOT adopted:**
-- 1 s sample bursts during loads.
-- Lemonade's own `auto_evict` (2 s `nvidia-smi` polling plus a 5 s tick); M0
-  checks whether it is active at Lemonade 2026.50.5.
-- The existing 15 s `memory_stall_watch` loop.
+**Operator-approved 2026-12-19 (operator, coordinator session; order
+2953-a6cq ratifies, implementation in separate rows):**
+- **1 s bursts of memory readings during model loads.** Only while a load is
+  in flight; the 60 s continuous tier is unchanged outside a load.
+- **Lemonade's own `auto_evict` is disabled** (it polls `nvidia-smi` every
+  2 s plus a 5 s tick; the tray's admission decides eviction instead). The
+  key is `auto_evict` (with `auto_evict_threshold_pct`, 0.9) in lemond's
+  `resources/defaults.json`; it ships `false` at 2026.48.3 (cached on memo),
+  so the lane sets it explicitly with `config set auto_evict=false` beside its
+  other `config set` calls in `images/inference/lemonade-lane.sh`, whatever a
+  later default is. Order 2954-yszu.
+- **PSI triggers replace the existing 15 s `memory_stall_watch` loop**
+  (`crates/tillandsias-headless/src/memory_stall_watch.rs`): the same
+  notification fires from a `/proc/pressure/memory` trigger (window >= 2 s,
+  unprivileged), not a poll. Order 2955-2itx.
 
 ### Q3 — swap pacing
 
