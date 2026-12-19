@@ -82,9 +82,11 @@ end
 function M.which(tool, path)
     -- The PATH is set inside the shell: a narrow one must not stop it starting.
     local r = proc.run{ argv = { M.posix_shell(), "-s", "--", tool, path }, timeout_ms = 10000,
-        -- 2974-q53a: C:/x in a PATH list is two entries to Git's bash, so it was never searched.
+        -- 2974-q53a: to Git's bash, C:/x in a PATH list is two entries and a native C:\x;C:\y
+        -- list is none it can search, so a tool that was there read as absent.
         stdin = '[ $# -lt 2 ] || P="$2"\n'
             .. 'if [ $# -ge 2 ] && command -v cygpath >/dev/null 2>&1; then\n'
+            .. '  case "$P" in (*";"*) P="$(cygpath -u -p -- "$P")" ;; esac\n'
             .. '  P="$(printf "%s\\n" "$P" | sed -E "s#(^|:)([A-Za-z]):/#\\1/\\2/#g")"\nfi\nhit="$(PATH="${P-$PATH}"; type -P -- "$1")" || exit 1\n'
             .. 'if command -v cygpath >/dev/null 2>&1; then\n'
             .. '  case "$hit" in (*.exe) ;; (*) [ ! -f "$hit.exe" ] || hit="$hit.exe" ;; esac\n'
