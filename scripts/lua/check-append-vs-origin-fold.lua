@@ -143,11 +143,14 @@ end
 proc.run({ argv = { "mkdir", "-p", ROOT .. "/target" }, timeout_ms = 10000 })
 if not scratch.root() then scratch.declare("target/plan-scratch") end
 local LEAF = "append-vs-origin-" .. tostring(time.now_ms())
+-- 2970-zb52: on Windows scratch.mkdir answers \\?\C:\x, which git cannot write to, and
+-- Git's tar reads a C:/ path as a host. Either one made every run a skip.
 local TMP = scratch.mkdir(LEAF)
+local drv = TMP:match("^\\\\%?\\(%a:.*)$")
+if drv then TMP = drv:gsub("\\", "/") end
 local K = { cleanup = function() pcall(scratch.rm, LEAF) end }
-local tarball = TMP .. "/origin-plan.tar"
-local okA = git({ "archive", "-o", tarball, TRUNK_REF, "plan/" })
-if not okA or proc.run({ argv = { "tar", "-x", "-f", tarball, "-C", TMP }, timeout_ms = 120000 }).code ~= 0 then
+local okA = git({ "archive", "-o", TMP .. "/origin-plan.tar", TRUNK_REF, "plan/" })
+if not okA or proc.run({ argv = { "tar", "-x", "-f", "origin-plan.tar" }, cwd = TMP, timeout_ms = 120000 }).code ~= 0 then
     K.cleanup()
     verdict.emit("skip:append-vs-origin:cannot-extract-origin", 0)
 end
