@@ -852,16 +852,115 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const t = setTimeout(resolve, ms);
   signal?.addEventListener("abort", () => { clearTimeout(t); reject(signal.reason); }, { once: true });
 });
+// 2956-pgqh (doris 2026-12-19): four turns at once through the host relay; three
+// answered 503 "Lemonade is unreachable" after 5, 10 and 15 s. The relay's
+// refresh_lanes lock held every request while its host->guest connection hung,
+// so the router's /models probe (inventory, 5 s a try) timed out and selectTurn
+// called Lemonade unreachable; released together, the rest hit the relay's
+// 429 refused:lemonade-relay:lane-concurrency-cap (text/plain, no Retry-After).
+// (a) A chat send's lane-concurrency-cap is never surfaced: the turn queues
+// again for its model's slot (takeSlot, counted by queue_depth) and retries,
+// each wait its Retry-After or the busy schedule, capped at 16 s, for at most
+// BUSY_BOUND_S = 120 s in all (RETRY_DEADLINE_MS's default; doris's stalls
+// cleared in 5-15 s), then ONE final router_refused_final
+// refused:router:upstream-busy:<n>, which OpenCode does not retry.
+// (b) A /health or /models probe that times out, cannot connect or answers busy
+// uses the last good answer while it is at most PROBE_FRESH_S = 30 s old (half
+// SETTLE_MS: a load or eviction in that window still shows as unsettled), so a
+// stalled probe never makes a turn "unreachable"; only the chat send failing
+// (sendTurn's reset path) or no good probe at all does.
+// (c) At most one /health and one /models in flight: callers share the promise.
+// (d) Notes router:upstream-busy-wait:<ms> and router:probe-stale:<age_s>.
+const LANE_CAP = /lane-concurrency-cap/;
+const BUSY_BOUND_S = 120, PROBE_FRESH_S = 30;
+class UpstreamBusy extends Error {
+  constructor(after) { super("lane-concurrency-cap"); this.after = Number.isFinite(after) && after >= 0 ? after : -1; }
+}
+class FinalBusy extends Busy {}
+// Releases the turn's model slot, waits, and takes a place in the line again.
+// Throws FinalBusy once the next wait would pass BUSY_BOUND_S.
+async function requeueBusy(e, q, span, signal) {
+  q.started ??= Date.now();
+  const unit = backoffUnit();
+  const wait = Math.min(e.after >= 0 ? e.after : BACKOFF_S[Math.min(q.n, BACKOFF_S.length - 1)], BACKOFF_CAP_S) * unit;
+  q.n++;
+  if (Date.now() - q.started + wait > BUSY_BOUND_S * unit) throw new FinalBusy(String(q.n));
+  q.release();
+  addNote(span, `router:upstream-busy-wait:${wait}`);
+  console.error(`Lemonade router: note=router:upstream-busy-wait:${wait} model=${q.id}`);
+  await sleep(wait, signal);
+  q.release = await takeSlot(q.id, signal);
+}
+const spanStore = new AsyncLocalStorage();
+const probes = new Map();
+function probeShared(path, timeoutMs) {
+  let p = probes.get(path);
+  if (!p) probes.set(path, p = { inflight: null, good: null });
+  if (!p.inflight) {
+    p.inflight = (async () => {
+      try {
+        const r = await fetch(`${upstream}${path}`, { signal: AbortSignal.timeout(timeoutMs) });
+        const snap = { at: Date.now(), status: r.status, headers: r.headers, text: await r.text() };
+        if (r.ok) { p.good = snap; p.failedAt = 0; } else if (r.status === 429 || r.status === 503) p.failedAt = Date.now();
+        return snap;
+      } catch (e) { p.failedAt = Date.now(); throw e; }
+    })().finally(() => { p.inflight = null; });
+  }
+  return p.inflight;
+}
+const asResponse = s => new Response([204, 205, 304].includes(s.status) ? null : s.text, { status: s.status, headers: s.headers });
+function staleProbe(path, good, why) {
+  const note = `router:probe-stale:${Math.round((Date.now() - good.at) / 1000)}`;
+  const span = spanStore.getStore();
+  if (span) addNote(span, note);
+  console.error(`Lemonade router: note=${note} path=${path} (${why})`);
+  return asResponse(good);
+}
+// The probe as a Response; the last good one, noted, when it stalls or is busy.
+// Throws (as fetch would) when it fails with nothing fresh to fall back on.
+async function probe(path, timeoutMs, signal) {
+  const p = () => probes.get(path);
+  // Stalled within PROBE_FRESH_S with a fresh good answer: answer from it now and
+  // let the next probe run behind (one turn reads /health two or three times).
+  const known = p();
+  if (known?.failedAt && known.good && Date.now() - known.failedAt <= PROBE_FRESH_S * 1000 &&
+      Date.now() - known.good.at <= PROBE_FRESH_S * 1000) {
+    probeShared(path, timeoutMs).catch(() => {});
+    return staleProbe(path, known.good, "stalled before");
+  }
+  let snap, err = null;
+  try {
+    snap = await new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(signal.reason);
+      const leave = () => reject(signal.reason);
+      signal.addEventListener("abort", leave, { once: true });
+      probeShared(path, timeoutMs).then(resolve, reject).finally(() => signal.removeEventListener("abort", leave));
+    });
+  } catch (e) {
+    if (signal.aborted) throw e;
+    err = e;
+  }
+  if (!err && snap.status !== 429 && snap.status !== 503) return asResponse(snap);
+  const good = p()?.good;
+  const age = good ? (Date.now() - good.at) / 1000 : Infinity;
+  if (age <= PROBE_FRESH_S) return staleProbe(path, good, err ? err.cause?.code || err.message : `HTTP ${snap.status}`);
+  if (err) throw err;
+  return asResponse(snap);
+}
 // fetch with the busy back-off. Returns the first non-busy response; throws
 // Busy after the schedule. A busy reply's body is read (to see its type), so
 // the caller always gets an unread body.
-async function upstreamFetch(url, init, signal, perTryMs = 0) {
+// capAware (2956-pgqh, chat sends only): a 429 lane-concurrency-cap from the
+// host relay throws UpstreamBusy at once, so the turn gives up its model slot
+// and queues again (requeueBusy) instead of spending this back-off.
+async function upstreamFetch(url, init, signal, perTryMs = 0, capAware = false) {
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(url, { ...init, signal: perTryMs ? AbortSignal.any([signal, AbortSignal.timeout(perTryMs)]) : signal });
     if (r.ok) return r;
     const text = await r.text();
     let body = null;
     try { body = JSON.parse(text); } catch {}
+    if (capAware && r.status === 429 && LANE_CAP.test(text)) throw new UpstreamBusy(r.headers.has("retry-after") ? Number(r.headers.get("retry-after")) : -1);
     const after = busyRetryAfter(r, body);
     if (after === null) return new Response(text, { status: r.status, headers: r.headers });
     if (attempt >= backoffTries()) throw new Busy(`HTTP ${r.status} after ${attempt + 1} tries`, r.status === 429 ? 429 : 503);
@@ -930,7 +1029,7 @@ function poolOf(m) {
 }
 async function residency(signal) {
   try {
-    const r = await fetch(`${upstream}/health`, { signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
+    const r = await probe("/health", 3000, signal);
     if (!r.ok) return null;
     const b = await r.json();
     if (!Array.isArray(b.all_models_loaded)) return null;
@@ -1038,7 +1137,7 @@ async function resourcesNow(signal) {
   if (resourcesCache.v && Date.now() - resourcesCache.at < 3000) return resourcesCache.v;
   let relayed = null;
   try {
-    const r = await fetch(`${upstream}/health`, { signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]) });
+    const r = await probe("/health", 3000, signal);
     if (r.ok) relayed = (await r.json())?.tillandsias_memory ?? null;
   } catch (e) { if (signal.aborted) throw e; }
   const mib = x => Number.isFinite(x) ? x : null;
@@ -1135,7 +1234,10 @@ let lastHealthForLimits = null;
 async function inventory(signal) {
   let r;
   try {
-    r = await upstreamFetch(`${upstream}/models`, {}, signal, 5000);
+    // 2956-pgqh: the shared probe first; a busy answer with nothing fresh to
+    // fall back on keeps the busy back-off below.
+    r = await probe("/models", 5000, signal);
+    if (r.status === 429 || r.status === 503) r = await upstreamFetch(`${upstream}/models`, {}, signal, 5000);
   } catch (e) {
     if (signal.aborted || e instanceof Busy) throw e;
     throw new Unreachable(e.cause?.code || e.message);
@@ -1726,8 +1828,16 @@ async function route(req, res, payload, controller) {
     if (compactedSessions.size > 256) compactedSessions.delete(compactedSessions.keys().next().value);
   }
   try {
-    return await routeTurn(res, payload, controller, span);
+    return await spanStore.run(span, () => routeTurn(res, payload, controller, span));
   } catch (e) {
+    if (e instanceof FinalBusy) {
+      span.outcome = "busy";
+      span.refusal = `router:upstream-busy:${e.message}`;
+      return finalReply(res, `refused:router:upstream-busy:${e.message}`,
+        `Router LemonadeLocal refused this turn (refused:router:upstream-busy:${e.message}): the host relay answered lane-concurrency-cap ` +
+        `${e.message} times in ${BUSY_BOUND_S} s, so every slot on this lane stayed busy. Remedy: wait for the turns already running to finish, ` +
+        "then ask again; on the host, check the Tillandsias relay log for a stalled lane refresh.");
+    }
     if (e instanceof Busy) {
       span.outcome = "busy";
       if (onExpertLane()) return refuseExpert(res, e.message);
@@ -1804,11 +1914,12 @@ async function routeTurn(res, payload, controller, span) {
   // Null: selection already answered the turn (unreachable, no fit, over budget).
   const turn = await serial(() => selectTurn(res, payload, controller, span));
   if (!turn) return;
-  const release = await takeSlot(turn.selected.id, controller.signal);
+  // q.release is replaced each time the turn queues again (2956-pgqh).
+  const q = { id: turn.selected.id, n: 0, started: null, release: await takeSlot(turn.selected.id, controller.signal) };
   try {
-    return await sendTurn(res, payload, controller, span, turn, queued);
+    return await sendTurn(res, payload, controller, span, turn, queued, q);
   } finally {
-    release();
+    q.release();
     span.queueDepth = slotGates.get(turn.selected.id).waiting.length;
   }
 }
@@ -2001,7 +2112,7 @@ function retryDelay(attempt) {
   const top = Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** attempt) * scale;
   return Math.round(top / 2 + Math.random() * top / 2);
 }
-async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars, knobs, stripImages, room = 0, seqLim = 0 }, queued) {
+async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars, knobs, stripImages, room = 0, seqLim = 0 }, queued, q) {
   const body = { ...payload, model: selected.id };
   // 2935-w5e4: no vision model is resident and none may be cold-loaded: the
   // image parts become a short note, so a text model can still answer.
@@ -2019,7 +2130,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     span.queueWait = sent - queued;
     return upstreamFetch(`${upstream}/chat/completions`, {
       method: "POST", headers: jsonHeaders, body: JSON.stringify(body)
-    }, controller.signal);
+    }, controller.signal, 0, Boolean(q) && !onExpertLane());
   };
   const catalog = models.catalog ?? models;
   const started = Date.now();
@@ -2030,11 +2141,20 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
       // The model may have been evicted while this turn waited for its slot, so
       // residency is read again. A send that will load holds serial() until
       // Lemonade answers: no other turn selects or loads meanwhile.
-      response = await serial(async () => {
-        await awaitSlot(selected, catalog, controller.signal);
-        span.warm = lastHealth.loaded.some(l => l.id === selected.id && serving(l));
-        return span.warm ? null : await send();
-      }) ?? await send();
+      // 2956-pgqh: a lane-concurrency-cap queues again OUTSIDE serial().
+      for (;;) {
+        try {
+          response = await serial(async () => {
+            await awaitSlot(selected, catalog, controller.signal);
+            span.warm = lastHealth.loaded.some(l => l.id === selected.id && serving(l));
+            return span.warm ? null : await send();
+          }) ?? await send();
+          break;
+        } catch (e) {
+          if (!(e instanceof UpstreamBusy)) throw e;
+          await requeueBusy(e, q, span, controller.signal);
+        }
+      }
     } catch (e) {
       if (controller.signal.aborted || e instanceof Busy) throw e;
       reason = "reset"; cause = e.cause?.code || e.message;

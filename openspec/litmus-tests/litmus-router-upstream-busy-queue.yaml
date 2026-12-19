@@ -1,0 +1,35 @@
+# @trace spec:inference-policy-router
+# @trace order:2956-pgqh
+#
+# doris 2026-12-19: four simultaneous turns through the router to the Windows
+# host relay; three answered 503 "Lemonade is unreachable" after 5, 10 and
+# 15 s. The relay's refresh_lanes lock stalled the router's /models probe
+# (selectTurn called that unreachable) and then released the herd into its
+# 429 lane-concurrency-cap. Red on linux-next before 2956-pgqh (arms 1-4 failed).
+name: litmus:router-upstream-busy-queue
+spec: inference-policy-router
+phase: pre-build
+description: A host relay 429 lane-concurrency-cap on a chat send is queued per model and retried within 120 s, then one non-retryable router_refused_final refused:router:upstream-busy:<n>, never a 503; a stalled /health or /models probe uses the last good answer (at most 30 s old) instead of calling Lemonade unreachable; concurrent turns share one in-flight /health and one /models probe; a normal turn is byte-identical.
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH and the plan binary (resolve_plan_binary); a stub Lemonade on an OS-assigned localhost port, no network
+
+critical_path:
+  - step: "lane-cap queue, bounded final refusal, stale probe, probe coalescing, control"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-upstream-busy-queue.lua 2>&1"
+    timeout_ms: 240000
+    expected_behavior: "ok:router-upstream-busy-queue:5 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "five arms: CAP-TWICE, CAP-FOREVER, HEALTH-HANG, COALESCE, CONTROL"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-upstream-busy-queue"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is requeueBusy, probe, probeShared and the capAware branch of upstreamFetch in images/default/opencode-router.mjs"
+  command: "grep -nE 'function requeueBusy|function probe|function probeShared|LANE_CAP' images/default/opencode-router.mjs"
