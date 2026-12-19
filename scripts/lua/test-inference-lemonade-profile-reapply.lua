@@ -35,7 +35,19 @@
 --                offload-unknown:verbosity-off per load
 --  12 CONTROL    no profile other than linux-cuda declares ngl or mmproj_offload, so
 --                their rendered args are unchanged
--- Red on linux-next before 2941-5cc6 (no tick exists); 9-11 red before 2944-w9ms.
+-- 2950-sviz (macuahuitl 2026-12-18: the watch died under the entrypoint's set -e on
+-- the first drift; the 4B was never restored; and the profile did not fit 24 GB):
+--  14 SET-E      the WATCH under set -e, fresh state dir, the classifier missing: it
+--                is re-loaded (profile-reapplied) and a second tick still runs
+--  15 HELPER-FAIL under set -e, /models answers 500: the watch survives two ticks
+--  16 EXIT-LOG   a watch that exits logs note:lane:reapply-watch-exited:<rc>
+--  17 WONT-FIT   free VRAM too small beside residents: no load, one
+--                note:lane:reapply-wont-fit:<m>:<need>/<free> over two ticks
+--  18 FITS       enough free VRAM: the missing model is loaded
+--  19 JSON       args with " ' \ and a tab reach lemond unchanged through a JSON
+--                parser, in the preload's options and in the re-apply's /load
+-- Red on linux-next before 2941-5cc6 (no tick exists); 9-11 red before 2944-w9ms;
+-- 9 (classifier -ngl 0) and 14-18 red before 2950-sviz.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-inference-lemonade-profile-reapply.lua
 -- Verdict: ok:inference-lemonade-profile-reapply:<n> arms | violation:...
@@ -80,7 +92,8 @@ const stub = http.createServer((req, res) => { let raw = ""; req.on("data", c =>
   const u = req.url.replace(/^\/api\/v1/, ""); let b = {}; try { b = raw ? JSON.parse(raw) : {}; } catch { b = { bad: raw }; }
   S.calls.push({ m: req.method, u, b });
   if (u === "/health") return json({ status: "ok", max_models: { llm: 3, embedding: 1 }, all_models_loaded: S.loaded });
-  if (u === "/models") return json({ object: "list", data: CAT });
+  if (u === "/system-info") return json(S.sysinfo);
+  if (u === "/models") return S.failModels ? json({ error: "boom" }, 500) : json({ object: "list", data: CAT });
   if (u === "/unload") { S.loaded = S.loaded.filter(l => l.model_name !== b.model_name); return json({ status: "success" }); }
   if (/^\/models\/[^/]+\/options$/.test(u)) return json({ status: "success" });
   if (u === "/load") {
@@ -99,21 +112,27 @@ let n = 0;
 function scenario(name, loaded, o = {}) {
   n++; const d = `${dir}/s${n}`; mkdirSync(`${d}/root/config`, { recursive: true }); mkdirSync(`${d}/home`, { recursive: true });
   if (o.manualFile) writeFileSync(`${d}/root/config/manual-residency`, "");
-  S = { loaded, calls: [], failLoads: !!o.failLoads, offload: o.offload || {}, log: `${d}/lemond.log` };
+  S = { loaded, calls: [], failLoads: !!o.failLoads, failModels: !!o.failModels, offload: o.offload || {}, log: `${d}/lemond.log`,
+    sysinfo: { devices: { gpu: { free_vram_gb: o.freeGb ?? 200 }, cpu: { free_ram_gb: 200 } } } };
   writeFileSync(S.log, "lemond starting\n");
   const env = { PATH, HOME: `${d}/home`, LANG: "C", LEMONADE_HOST: "localhost", LEMONADE_PORT: String(port),
     LEMONADE_ROOT: `${d}/root`, TILLANDSIAS_LANE_REAPPLY_STATE: `${d}/state`,
     TILLANDSIAS_LANE_LEMOND_LOG: S.log, TILLANDSIAS_INFERENCE_TIER: "gpu-cuda", ...(o.env || {}) };
-  if (!o.realList) env.TILLANDSIAS_LEMONADE_CUDA_RESIDENT = WANT;
+  if (!o.realList) env.TILLANDSIAS_LEMONADE_CUDA_RESIDENT = o.want ?? WANT;
   const ticks = o.ticks || 1;
   const fn = o.preload ? "tillandsias_lemonade_cuda_residency" : "tillandsias_lemonade_reapply_tick";
-  const sh = `. "$1"; command -v ${fn} >/dev/null || { echo NO-TICK; exit 3; }
+  // 2950-sviz: o.watch runs the long-lived watch under set -e, as entrypoint.sh does.
+  const sh = o.watch ? `set -e; . "$1"; ${o.pre || ""}
+    TILLANDSIAS_LANE_REAPPLY_INTERVAL_S=0 TILLANDSIAS_LANE_REAPPLY_TICKS=${ticks}
+    export TILLANDSIAS_LANE_REAPPLY_INTERVAL_S TILLANDSIAS_LANE_REAPPLY_TICKS
+    tillandsias_lemonade_reapply_watch; echo "WATCH-RETURNED"`
+    : `. "$1"; command -v ${fn} >/dev/null || { echo NO-TICK; exit 3; }
     i=0; while [ "$i" -lt ${ticks} ]; do ${fn}; echo "TICK $i"; i=$((i + 1)); done`;
   // Async spawn: the stub answers on this same event loop.
   return new Promise(resolve => {
     const p = spawn("sh", ["-c", sh, "sh", lane], { env, stdio: ["ignore", "pipe", "pipe"] });
     let log = ""; p.stdout.on("data", c => log += c); p.stderr.on("data", c => log += c);
-    const t = setTimeout(() => p.kill("SIGKILL"), 60000);
+    const t = setTimeout(() => p.kill("SIGKILL"), o.watch ? 20000 : 60000);
     p.on("close", code => { clearTimeout(t); out[name] = { code, log, calls: S.calls }; resolve(); });
   });
 }
@@ -135,6 +154,18 @@ await scenario("reapply", [], { realList: true, offload: REAL, env: V4 });
 await scenario("vdefault", [], { realList: true, offload: REAL });
 // Cls has no -ngl 99: a short count is reported, not called partial. Big prints no line.
 await scenario("nopin", [], { offload: { Emb: "37/37", Cls: "30/41" }, env: V4 });
+// 2950-sviz
+const NOCLS = () => [ld("Emb", 8192), ld("Big", 131072)];
+await scenario("sete", NOCLS(), { watch: true, ticks: 2 });
+await scenario("helperfail", NOCLS(), { watch: true, ticks: 2, failModels: true });
+await scenario("exitlog", NOCLS(), { watch: true, ticks: 5, pre: "tillandsias_lemonade_reapply_tick() { exit 7; }" });
+await scenario("wontfit", NOCLS(), { ticks: 2, freeGb: 4 });
+await scenario("fits", NOCLS(), { freeGb: 16 });
+const JARGS = `-ub 512 --chat-template-kwargs '{"enable_thinking":false}' --x "a\\b\\\"c" --t "x\ty"`;
+const JWANT = `Cls|32768|${JARGS}`;
+await scenario("jsonpre", [], { want: JWANT, preload: true });
+await scenario("jsonre", [ld("Emb", 8192)], { want: JWANT });
+out.jargs = JARGS;
 stub.close();
 writeFileSync(`${dir}/result.json`, JSON.stringify(out));
 ]==])
@@ -205,14 +236,14 @@ arm("8 SMALL a small non-profile model beside the profile is left alone", ticked
 local LANE = fs.read("images/inference/lemonade-lane.sh")
 local body = LANE:match("RESIDENT_DEFAULT=%$%(cat <<'RESIDENT'\n(.-)\nRESIDENT\n") or ""
 local q4 = body:match("Qwen4%-35B%-A3B%-GGUF|%d+|([^\n]*)") or ""
-local nres, nngl = 0, 0
-for line in body:gmatch("[^\n]+") do
-    nres = nres + 1
-    if (" " .. line .. " "):find(" %-ngl 99 ") then nngl = nngl + 1 end
-end
-arm("9 NGL the linux-cuda Qwen4 line renders -ngl 99 and --n-cpu-moe 36; all " .. nres .. " resident lines pin -ngl 99",
+local nres = 0
+for _ in body:gmatch("[^\n]+") do nres = nres + 1 end
+local cls = body:match("Qwen3%-4B%-Instruct%-2507%-GGUF|(%d+|[^\n]*)") or ""
+local embl = body:match("Qwen3%-Embedding%-4B%-GGUF|%d+|([^\n]*)") or ""
+arm("9 NGL Qwen4 renders -ngl 99 with --n-cpu-moe 36, the embedder -ngl 99, the classifier -ngl 0 at ctx 32768 (2950-sviz)",
     (" " .. q4 .. " "):find(" %-ngl 99 ") ~= nil and (" " .. q4 .. " "):find(" %-%-n%-cpu%-moe 36 ") ~= nil
-    and nres == 3 and nngl == nres, q4)
+    and (" " .. embl .. " "):find(" %-ngl 99 ") ~= nil
+    and cls:match("^32768|") ~= nil and (" " .. cls .. " "):find(" %-ngl 0 ") ~= nil and nres == 3, cls .. " || " .. q4)
 -- 10 SAME-ARGS
 local function sent(s, path_of)
     local t = {}
@@ -264,6 +295,29 @@ for pname, p in pairs(roles.profiles or {}) do
     end
 end
 arm("12 CONTROL no profile other than linux-cuda declares ngl or mmproj_offload", #leak == 0, table.concat(leak, ","))
+
+-- 2950-sviz arms
+local function count(s, u) local k = 0; for _, c in ipairs(R[s].calls) do if c.u == u then k = k + 1 end end; return k end
+arm("14 SET-E the watch under set -e with a fresh state dir re-loads the missing classifier and runs a second tick",
+    ops("sete") == "load:Cls" and text.contains(R.sete.log, "note:lane:profile-reapplied:Cls")
+    and count("sete", "/health") >= 2 and text.contains(R.sete.log, "WATCH-RETURNED"), show("sete"))
+arm("15 HELPER-FAIL under set -e a failing /models does not kill the watch: two ticks, no load",
+    ops("helperfail") == "" and count("helperfail", "/models") == 2 and text.contains(R.helperfail.log, "WATCH-RETURNED"),
+    show("helperfail"))
+arm("16 EXIT-LOG a watch that exits logs note:lane:reapply-watch-exited:<rc>",
+    text.contains(R.exitlog.log, "note:lane:reapply-watch-exited:7")
+    and text.contains(R.sete.log, "note:lane:reapply-watch-exited:0"), R.exitlog.log:sub(1, 300))
+local nwf = select(2, R.wontfit.log:gsub("note:lane:reapply%-wont%-fit:Cls:", ""))
+arm("17 WONT-FIT free VRAM too small beside residents: no load, one reapply-wont-fit note over two ticks",
+    ops("wontfit") == "" and nwf == 1 and text.contains(R.wontfit.log, "note:lane:reapply-wont-fit:Cls:7424/4096"),
+    "notes=" .. nwf .. " " .. show("wontfit"))
+arm("18 FITS enough free VRAM: the missing classifier is loaded", ops("fits") == "load:Cls"
+    and not text.contains(R.fits.log, "wont-fit"), show("fits"))
+local jpre = sent("jsonpre", function(c) return c.u:match("^/models/([^/]+)/options$") end)
+local jre = load_of("jsonre", "Cls") or {}
+arm("19 JSON args with quotes, backslashes and a tab round-trip through a JSON parser (preload options and re-apply /load)",
+    R.jargs ~= nil and jpre.Cls == R.jargs and jre.llamacpp_args == R.jargs,
+    tostring(R.jargs) .. " | " .. tostring(jpre.Cls) .. " | " .. tostring(jre.llamacpp_args))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end
