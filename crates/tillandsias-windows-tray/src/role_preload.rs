@@ -152,13 +152,7 @@ pub fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
         chat,
         chat_ctx_size,
         model_ctx,
-        llamacpp_args: p
-            .get("llamacpp_args")
-            .and_then(|m| m.as_object())
-            .into_iter()
-            .flatten()
-            .filter_map(|(k, v)| v.as_str().map(|a| (k.clone(), a.to_string())))
-            .collect(),
+        llamacpp_args: tillandsias_lemonade_relay::chat::profile_llamacpp_args(p),
     })
 }
 
