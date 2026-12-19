@@ -46,6 +46,9 @@
 #                                                   n unpushed commits' content saved as one, unfiltered history dropped
 #   note:forge-snapshot:failed:<reason>             it could not be saved
 #
+# `forge-exit-snapshot --snapshot-only` runs the snapshot alone (the host's
+# `podman exec` before a stop, 2971-74u4); it always exits 0.
+#
 # Project dir: TILLANDSIAS_FORGE_SNAPSHOT_DIR, else /home/forge/src/$TILLANDSIAS_PROJECT.
 # TILLANDSIAS_FORGE_SNAPSHOT=0 turns it off.
 
@@ -145,6 +148,18 @@ if [ "${1:-}" = "--snapshot-body" ]; then
     else
         say "note:forge-snapshot:failed:push-refused:$ref:$sha"
     fi
+    exit 0
+fi
+
+# 2971-74u4: the HOST runs this through `podman exec` before it stops a forge,
+# so work is saved even when the wrapper itself is then killed (the stop grace
+# runs out, or the wrapper is OOM-killed). Same filter, same ref, same cap.
+if [ "${1:-}" = "--snapshot-only" ]; then
+    export TILLANDSIAS_FORGE_SNAPSHOT_DAY="${TILLANDSIAS_FORGE_SNAPSHOT_DAY:-$(date -u +%Y%m%d)}"
+    timeout -k 5 "${TILLANDSIAS_FORGE_SNAPSHOT_TIMEOUT:-20}" "$0" --snapshot-body host-stop
+    case $? in
+        124|137) printf '%s\n' "note:forge-snapshot:failed:timed-out" >&2 ;;
+    esac
     exit 0
 fi
 

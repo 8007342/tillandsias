@@ -384,10 +384,11 @@ mod tests {
             })
         };
         let fake = std::sync::Arc::new(FakeBackend::default());
-        // ps -a, stop p, rm -f p, rm -f q, volume ls, volume rm
+        // ps -a, exec p (snapshot, 2971-74u4), stop p, rm -f p, rm -f q, volume ls, volume rm
         fake.push(ok(
             "tillandsias-p-forge\trunning\ntillandsias-q-forge\texited\n",
         ));
+        fake.push(ok(""));
         fake.push(ok(""));
         fake.push(ok(""));
         fake.push(ok(""));
@@ -423,6 +424,12 @@ mod tests {
         assert!(calls.contains("ps -a --filter label=tillandsias.tray-run=dead-1"));
         assert!(calls.contains("volume ls --filter label=tillandsias.tray-run=dead-1"));
         let stop = at(&format!("stop -t {REAP_STOP_SECS} tillandsias-p-forge"));
+        // 2971-74u4: a forge's unsaved work is saved before it is stopped.
+        assert!(
+            at("exec tillandsias-p-forge /usr/local/bin/forge-exit-snapshot --snapshot-only")
+                < stop,
+            "snapshot before stop:\n{calls}"
+        );
         assert!(
             stop < at("rm -f tillandsias-p-forge"),
             "stop before remove:\n{calls}"

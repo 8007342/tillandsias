@@ -621,7 +621,8 @@ impl PodmanClient {
 
     /// Stop a container gracefully.
     ///
-    /// On Linux/macOS, runs `podman stop -t <timeout_secs> <name>`.
+    /// On Linux/macOS, runs `podman stop -t <timeout_secs> <name>`, after
+    /// saving a forge's unsaved work (`forge_snapshot_exec_args`, 2971-74u4).
     ///
     /// On Windows, the runtime backend is WSL — WSL distros persist and are
     /// not ephemeral containers. Stopping does not apply; this is a no-op.
@@ -639,6 +640,13 @@ impl PodmanClient {
 
         #[cfg(not(target_os = "windows"))]
         {
+            if let Some(snap) = forge_snapshot_exec_args(name) {
+                // Never blocks the stop: the script caps itself at 20 s (+5 kill);
+                // a container already gone just fails here.
+                if let Err(e) = self.execute(OperationKind::Container, &snap).await {
+                    debug!(name, error = %e, "forge snapshot before stop did not run");
+                }
+            }
             debug!(name, timeout_secs, "Stopping container");
             let args = vec![
                 "stop".into(),
@@ -1797,8 +1805,41 @@ pub fn container_exists_sync(name: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
+/// The `podman exec` that saves a forge's unsaved work before the host stops it
+/// (2971-74u4): `forge-exit-snapshot --snapshot-only`, the same filter, ref and
+/// 20 s cap the in-container wrapper uses at the agent's exit. The wrapper's
+/// own snapshot cannot run when the stop grace runs out or the wrapper is
+/// killed outright; this one runs first, from outside. None for a container
+/// that is not a forge.
+pub fn forge_snapshot_exec_args(name: &str) -> Option<Vec<String>> {
+    if name.starts_with("tillandsias-") && name.contains("-forge") {
+        Some(
+            [
+                "exec",
+                name,
+                "/usr/local/bin/forge-exit-snapshot",
+                "--snapshot-only",
+            ]
+            .map(String::from)
+            .to_vec(),
+        )
+    } else {
+        None
+    }
+}
+
+/// How long the host waits for a forge's snapshot before stopping it: the
+/// script's 20 s cap plus its 5 s kill margin and a little for podman itself.
+pub const FORGE_SNAPSHOT_EXEC_SECS: u64 = 30;
+
 /// Stop a container gracefully (sync).
 pub fn stop_container_sync(name: &str, timeout_secs: u32) -> Result<(), PodmanError> {
+    if let Some(snap) = forge_snapshot_exec_args(name) {
+        let mut sc = crate::podman_cmd_sync();
+        sc.args(&snap);
+        crate::log_podman_invocation("exec", sc.as_std());
+        let _ = sc.output_bounded(std::time::Duration::from_secs(FORGE_SNAPSHOT_EXEC_SECS));
+    }
     let mut cmd = crate::podman_cmd_sync();
     cmd.args(["stop", "-t", &timeout_secs.to_string(), name]);
     crate::log_podman_invocation("stop", cmd.as_std());
@@ -2932,6 +2973,23 @@ mod tests {
     }
 
     use super::*;
+
+    // 2971-74u4: the host saves a forge's unsaved work before it stops it.
+    #[test]
+    fn a_forge_is_snapshotted_before_stop_and_nothing_else_is() {
+        assert_eq!(
+            forge_snapshot_exec_args("tillandsias-demon_attack-forge").unwrap(),
+            vec![
+                "exec",
+                "tillandsias-demon_attack-forge",
+                "/usr/local/bin/forge-exit-snapshot",
+                "--snapshot-only"
+            ]
+        );
+        assert!(forge_snapshot_exec_args("tillandsias-inference").is_none());
+        assert!(forge_snapshot_exec_args("tillandsias-git-demon_attack").is_none());
+        assert!(forge_snapshot_exec_args("some-forge").is_none());
+    }
     use crate::backend::{CommandFailure, CommandOutput, OperationKind, RetryClass};
     use std::time::Duration;
 

@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:2968-dxfv
+-- @trace order:2968-dxfv, order:2971-74u4
 --
 -- test-forge-exit-snapshot.lua — a forge that ends with unsaved work saves it to the enclave
 -- mirror before teardown, without touching the tree, without credentials or oversize files, on
@@ -26,6 +26,8 @@
 --  12..16      memo's third round, each checked over EVERY object the remote holds: a committed,
 --              unchanged secret file; a token in a commit message; a binary blob in a commit; a
 --              secret only in a merge resolution; a branch that was never pushed
+--  17 SNAPSHOT-ONLY the host's `podman exec ... --snapshot-only` saves to the same session ref with
+--              the same filter, exits 0, and a missing project dir is a named no-op (2971-74u4)
 --  (Unpushed commits are never carried; their content is saved as one filtered commit.)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-exit-snapshot.lua
@@ -333,6 +335,27 @@ do
         e:match(PUSHED) ~= nil and not leaked(remote.abs, tok)
             and e:find("unpushed-commits-flattened:1:no-pushed-ancestor", 1, true),
         "stderr=" .. e)
+end
+
+-- 17 SNAPSHOT-ONLY
+do
+    local w, remote = world("only")
+    fs.write(w.rel .. "/HANDOFF.md", "next steps\n")
+    fs.write(w.rel .. "/.env", "X=1\n")
+    local env = { TILLANDSIAS_FORGE_SNAPSHOT_DIR = w.abs, TILLANDSIAS_FORGE_SNAPSHOT_HOST = "yoga",
+        TILLANDSIAS_FORGE_SNAPSHOT_LABEL = "s1", TILLANDSIAS_FORGE_SNAPSHOT_DAY = "20261219" }
+    local r = T:run{ SNAP, "--snapshot-only", env = env, timeout_ms = 60000 }
+    local e = r.stderr or ""
+    local ref = e:match(PUSHED)
+    local files = ref and git(remote.abs, "ls-tree", "-r", "--name-only", "refs/heads/" .. ref) or ""
+    local r2 = snapshot(w.abs, "true")
+    local gone = T:run{ SNAP, "--snapshot-only", env = { TILLANDSIAS_FORGE_SNAPSHOT_DIR = w.abs .. "/gone" }, timeout_ms = 60000 }
+    T:arm("17 SNAPSHOT-ONLY the host's exec saves the same ref, filtered; the wrapper then finds it done",
+        r.code == 0 and ref == "forge-snapshot/yoga/20261219-s1" and files:find("HANDOFF.md", 1, true)
+            and not files:find(".env", 1, true)
+            and (r2.stderr or ""):find("already-snapshotted:forge-snapshot/yoga/20261219-s1", 1, true)
+            and gone.code == 0 and (gone.stderr or ""):find("note:forge-snapshot:failed:no-project-dir", 1, true),
+        "rc=" .. tostring(r.code) .. " stderr=" .. e .. " second=" .. tostring(r2.stderr) .. " gone=" .. tostring(gone.stderr))
 end
 
 T:finish()
