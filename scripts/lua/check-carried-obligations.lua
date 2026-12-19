@@ -37,7 +37,10 @@
 -- due only when a changed path in the area belongs to a module of that table,
 -- as a listed script, its scripts/lua port, or the test of either, and only
 -- that module's MODULE-BOUND scripts are offered. With none of them small
--- enough to carry, nothing is owed.
+-- enough to carry, nothing is owed. EDITING a listed script owes that script's
+-- own port or a waiver, outside the area and over the ceiling too, unless it is
+-- KEEP-SHELL: the edit is the cheapest moment to port it. Porting a listed
+-- script below scripts/ pays (paid:retired-listed:<path>).
 -- PAID means the counter of EXISTING items fell — for shell-to-lua, the
 -- population check-shell-ratchet.lua counts as `sh=` (top-level scripts/
 -- check-/test-/verify-/guard- .sh outside bootstrap-shell-allowlist.txt), read
@@ -731,7 +734,7 @@ local function candidates(pop, ceiling)
 end
 
 -- ORDER 2524-mbnd. The MODULE-BOUND scripts of the modules this change touches, as
--- offers; nil when the backlog names no table, or the merge base has none (then
+-- offers, then the listed scripts it edits and the first it retires; nil when the backlog names no table, or the merge base has none (then
 -- the whole backlog is offered, as before). The table is read at the merge base,
 -- so a change cannot edit itself out of a module. Only a top-level script is
 -- offered: retiring a nested one would not pay.
@@ -742,13 +745,14 @@ local function module_offers(b, area)
         log.raw("  module-table-unreadable:" .. b.module_table .. " (the whole backlog is offered)")
         return nil
     end
-    local touched = {}
+    local touched, edits = {}, {}
     for _, path in ipairs(changed) do
+        edits[path] = true
         for _, g in ipairs(area) do
             if path:match(glob_to_pattern(g)) then touched[path] = true end
         end
     end
-    local mods, cur = {}, nil
+    local mods, cur, edited, retired = {}, nil, {}, nil
     for _, l in ipairs(lines(tbl)) do
         if l:match("^### ") then
             cur = { bound = {}, hit = false }
@@ -757,8 +761,12 @@ local function module_offers(b, area)
         local f, class = l:match("^|%s*(%S+%.sh)%s*|.*|%s*([%u%-]+)%s*|%s*$")
         if cur and f then
             if class == "MODULE-BOUND" then cur.bound[#cur.bound + 1] = f end
+            if edits[f] and class ~= "KEEP-SHELL" then
+                cur.hit = true
+                if fs.exists(f) then edited[#edited + 1] = f else retired = retired or f end
+            end
             local stem = f:match("([^/]+)%.sh$")
-            for _, p in ipairs({ f, "scripts/lua/" .. stem .. ".lua", "scripts/lua/test-" .. stem .. ".lua", "scripts/test-" .. stem .. ".sh" }) do
+            for _, p in ipairs({ "scripts/lua/" .. stem .. ".lua", "scripts/lua/test-" .. stem .. ".lua", "scripts/test-" .. stem .. ".sh" }) do
                 if touched[p] then cur.hit = true end
             end
         end
@@ -772,7 +780,10 @@ local function module_offers(b, area)
             if f:match("^scripts/[^/]+$") and not boot[f] and fs.exists(f) then offers[#offers + 1] = f end
         end
     end
-    return offers
+    -- A script renamed to another .sh is not retired.
+    local _, new = git({ "diff", "--name-only", "--no-renames", "--diff-filter=A", BASE .. "..." .. HEAD, "--", "*.sh" })
+    if #lines(new) > 0 then retired = nil end
+    return offers, edited, retired
 end
 
 -- ── judge each backlog ─────────────────────────────────────────────────────
@@ -783,7 +794,8 @@ for _, b in ipairs(backlogs) do
     local area = type(b.area) == "table" and b.area or {}
     local counter = COUNTERS[name]
     local touched = in_area(area)
-    local offers = touched and module_offers(b, area) or nil
+    local offers, edited, retired = module_offers(b, area)
+    if edited then touched = edited[1] or touched or retired end
     local ceiling = tonumber(b.item_ceiling_lines) or 150
     if not touched then
         out.line("carried:" .. name .. ":not-due")
@@ -831,10 +843,20 @@ for _, b in ipairs(backlogs) do
             out.line("carried:" .. name .. ":paid:" .. removed)
         elseif name == "shell-to-lua" and #head_pop <= #base_pop and retired_uncounted(MERGE_BASE, HEAD, b) then
             out.line("carried:" .. name .. ":paid:retired-uncounted:" .. retired_uncounted(MERGE_BASE, HEAD, b))
+        elseif retired and not paid_by then
+            out.line("carried:" .. name .. ":paid:retired-listed:" .. retired)
         elseif waivers[name] then
             out.line("carried:" .. name .. ":waived:" .. waivers[name])
         else
             local top = candidates(offers or head_pop, ceiling)
+            local own_item
+            for _, f in ipairs(edited or {}) do
+                if not own_item and not taken_items()[f] and not blocked_items()[f] then own_item = { f, line_count(f) or 0 } end
+            end
+            if own_item then
+                for i = #top, 1, -1 do if top[i][1] == own_item[1] then table.remove(top, i) end end
+                table.insert(top, 1, own_item)
+            end
             if #top == 0 and offers then
                 owed = false
                 out.line("carried:" .. name .. ":not-due")
@@ -842,7 +864,7 @@ for _, b in ipairs(backlogs) do
                 out.line("carried:" .. name .. ":due:(no item at or under " .. ceiling .. " lines)")
                 log.raw("  nothing in reach (every small item is taken or none exists): write `Carried-Waiver: " .. name .. " no-item-in-reach` in the message's last paragraph")
             else
-                local pick = top[(ref_order() % #top) + 1]
+                local pick = own_item or top[(ref_order() % #top) + 1]
                 out.line("carried:" .. name .. ":due:" .. pick[1] .. " (" .. pick[2] .. " lines)")
                 log.raw("  " .. name .. " is DUE: this change touches its area (" .. touched .. ") and neither pays an item nor waives.")
                 log.raw("  candidates (smallest existing items at or under " .. ceiling .. " lines; the offered one is picked by the work ref's order) snapshot=" .. snapshot() .. ":")

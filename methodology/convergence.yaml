@@ -734,7 +734,9 @@ carried_obligations:
         owed, and the waiver trailer counts on any commit in the push range.
         check-carried-obligations.lua reads `module_table` and enforces this
         (2524-mbnd): a change inside `area` that touches no listed module,
-        or one with nothing left under the item ceiling, owes nothing. MIGRATE-NOW
+        or one with nothing left under the item ceiling, owes nothing. Editing
+        a listed script itself owes its own port or a waiver, outside `area` and
+        over the ceiling too, unless it is KEEP-SHELL. MIGRATE-NOW
         scripts are scheduled rows, and KEEP-SHELL scripts are never owed.
         Why: 71 waivers in two weeks on one host, and unrelated ports forced
         onto fixes (velocity retro 2026-12-01).
