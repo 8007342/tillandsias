@@ -44,8 +44,19 @@ end
 local penv = { PATH = env.get("PATH") or "/usr/bin:/bin" }
 local ctd = env.get("CARGO_TARGET_DIR") or ""
 if ctd ~= "" then penv.CARGO_TARGET_DIR = ctd end
+-- A gate can export a CARGO_TARGET_DIR whose `tillandsias` is a stand-in (2305-zm8j):
+-- a binary that does not name itself is passed over for the checkout's own.
 local probe = proc.run({ argv = { "bash", "-s" }, cwd = ROOT, env = penv, timeout_ms = 60000,
-    stdin = '. scripts/plan-binary-probe.sh\nresolve_target_binary tillandsias debug "$PWD"\n' })
+    stdin = [[. scripts/plan-binary-probe.sh
+product() {
+    b="$(resolve_target_binary tillandsias debug "$PWD")" || return 1
+    v="$("$b" --version 2>/dev/null </dev/null)"
+    case "$v" in "Tillandsias v"*) printf '%s\n' "$b" ;; *) return 1 ;; esac
+}
+product && exit 0
+unset CARGO_TARGET_DIR
+product
+]] })
 local BIN = text.trim(probe.stdout or "")
 if probe.status ~= "exited" or probe.code ~= 0 or BIN == "" then
     verdict.skip(NAME, "no-headless-binary", "no built tillandsias binary (cargo build -p tillandsias-headless --bin tillandsias)")
@@ -129,7 +140,11 @@ local function setup(case_name)
 end
 
 local TAGVER = "0.0.0.1"
-local function run_bin(abs, argv)
+-- A declared failure stops refusing 16 times the base after its last attempt. At
+-- RETRIES_FAST that is one second, so a launch that must be refused uses
+-- REFUSES_LONG (32 s); otherwise the clock's next second can expire the marker.
+local RETRIES_FAST, REFUSES_LONG = "50", "2000"
+local function run_bin(abs, argv, retry_base)
     local t0 = time.now_ms()
     local full = { BIN }
     for _, a in ipairs(argv) do full[#full + 1] = a end
@@ -143,16 +158,17 @@ local function run_bin(abs, argv)
             XDG_CACHE_HOME = abs .. "/cache",
             HOME = abs .. "/home",
             XDG_RUNTIME_DIR = abs .. "/run",
-            TILLANDSIAS_IMAGE_RETRY_BASE_MS = "50",
+            TILLANDSIAS_IMAGE_RETRY_BASE_MS = retry_base or RETRIES_FAST,
         },
+        env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" },
         timeout_ms = 120000,
     })
     return r, (time.now_ms() - t0) / 1000, (r.stdout or "") .. (r.stderr or "")
 end
 
-local function ensure(abs, image)
+local function ensure(abs, image, retry_base)
     return run_bin(abs, { "--internal-ensure-image", abs .. "/root", image,
-        "localhost/tillandsias-" .. image .. ":v" .. TAGVER })
+        "localhost/tillandsias-" .. image .. ":v" .. TAGVER }, retry_base)
 end
 
 local function read_or_empty(path)
@@ -208,7 +224,7 @@ arm("run 1: each attempt announced its build (the progress reader's anchor)",
 arm("verdict: run 1 printed exactly one proxy verdict line",
     count(log1, "image-ensure proxy decided=") == 1, count(log1, "image-ensure proxy decided="))
 
-local r2, secs2, o2 = ensure(abs, "proxy")
+local r2, secs2, o2 = ensure(abs, "proxy", REFUSES_LONG)
 arm("run 2: exits non-zero", r2.status == "exited" and r2.code ~= 0, r2.status .. ":" .. tostring(r2.code))
 arm("run 2: within 5 s", secs2 <= 5, string.format("%.1f s", secs2))
 arm("run 2: says build-failed-previously", o2:find("build-failed-previously", 1, true) ~= nil, o2:sub(-400))
@@ -230,7 +246,7 @@ arm("run 3: still fails", r3.status == "exited" and r3.code ~= 0, r3.status .. "
 -- ── the operator's retry ─────────────────────────────────────────────────────
 -- The outside cause goes away; the same inputs still refuse until a retry.
 fs.write(rel .. "/state/heal", "")
-local r4, _, o4 = ensure(abs, "proxy")
+local r4, _, o4 = ensure(abs, "proxy", REFUSES_LONG)
 arm("heal: the same inputs still refuse without a retry",
     r4.code ~= 0 and builds(rel) == 6 and o4:find("build-failed-previously", 1, true) ~= nil, builds(rel))
 local rr, _, orr = run_bin(abs, { "--retry-image", "proxy" })
@@ -253,7 +269,7 @@ arm("dep: forge fails when forge-base does", d1.status == "exited" and d1.code ~
 arm("dep: forge-base has a marker", marker(rel, "forge-base") ~= nil, od1:sub(-300))
 arm("dep: forge has none", marker(rel, "forge") == nil)
 local before = builds(rel)
-local d2, _, od2 = ensure(abs, "forge")
+local d2, _, od2 = ensure(abs, "forge", REFUSES_LONG)
 arm("dep: a second forge ensure refuses naming forge-base's marker",
     d2.code ~= 0 and od2:find("image-ensure:forge-base:build-failed-previously", 1, true) ~= nil, od2:sub(-400))
 arm("dep: and builds nothing", builds(rel) == before, builds(rel) .. " vs " .. before)

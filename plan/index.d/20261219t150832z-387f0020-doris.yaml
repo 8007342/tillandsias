@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-probe-measures-the-backend-the-host-serves-with
+    field: next_action
+    value: |-
+      take the backend from what the host's Lemonade serves the model with, and record it in the probe result
+      Doris, 2026-12-19: done in 28bedfdd2. Left: one live --experts-probe on a CUDA host whose record says llama.cpp-cuda. On macuahuitl that needs 2977-45dt first, because the probe cannot reach its Lemonade.
+    ts: "2026-12-19T15:08:32Z"
+    host: doris
+
+events:
+  - packet_id: experts-probe-measures-the-backend-the-host-serves-with
+    event:
+      type: note
+      ts: "2026-12-19T15:08:32Z"
+      host: doris
+      summary: |-
+        The unit half is done; the live half needs a CUDA host.

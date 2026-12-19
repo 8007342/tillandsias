@@ -31,7 +31,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("promote-stable-evidence-gate")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
+local SH = fixture.direct_shell()
 local REAL_GIT = fixture.which("git")
 if not REAL_GIT then T:refuse("no-git", "the step-3 stubs pass reads through to git") end
 local SUBJECT = "scripts/promote-stable.sh"

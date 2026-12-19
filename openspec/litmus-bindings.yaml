@@ -760,6 +760,7 @@ specs:
   - litmus:configure-ollama-refusals-carry-affordance
   - litmus:dev-inference-ensure-refusals-carry-affordance
   - litmus:enclave-isolation
+  - litmus:ensure-enclave-missing-inference-creates
   - litmus:inference-container-implementation-shape
   - litmus:inference-deferred-model-pulls
   - litmus:inference-engine-payload-and-tuning
@@ -828,6 +829,7 @@ specs:
   - litmus:router-delegate
   - litmus:router-experts-passthrough
   - litmus:router-first-turn-guard
+  - litmus:router-gpu-job-displacement
   - litmus:router-meter-dump
   - litmus:router-prefix-stable
   - litmus:router-resident-guard

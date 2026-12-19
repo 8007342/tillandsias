@@ -93,6 +93,11 @@ critical_path:
     timeout_ms: 30000
     expected_behavior: "ok:salvage-net-fixture:all"
 
+  - step: "a host whose git cannot sign in gets ok:salvaged-local with the cause, not a hang (1184-jqqg)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-salvage-net.lua -- no-prompt"
+    timeout_ms: 30000
+    expected_behavior: "ok:salvage-net-fixture:all"
+
   - step: "symlink (1146-8j7i): a path the substrate cannot stage is skipped by name and every other path still lands"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-salvage-net.lua -- symlink | tail -1"
     timeout_ms: 30000

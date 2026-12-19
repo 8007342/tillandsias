@@ -15,6 +15,8 @@
 --   3  prints output, then times out          -> FAIL, no flaky:, 1 run
 --   4  times out silently twice               -> FAIL, flaky: once, 2 runs
 --   5  LITMUS_TIMEOUT_RETRY=0                  -> FAIL, no flaky:, 1 run
+--   6  a 300 ms budget on a 5 s step (827-uh6t) -> FAIL as a timeout; it used to floor to 0, no limit
+--   7  timeout_ms: 0 (827-uh6t)                -> refused by name at load, 0 runs
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-litmus-timeout-retry.lua
 
@@ -63,12 +65,12 @@ local SEAMS = {
 }
 
 -- probe <step command> [extra env] -> combined output, executions
-local function probe(command, extra)
+local function probe(command, extra, budget_ms)
     fs.write(REL .. "/count", "")
     fs.write(REL .. "/lt/litmus-" .. NAME .. ".yaml",
         "test: litmus-" .. NAME .. "\nsize: instant\nseverity: low\nphase: pre-build\n"
         .. "critical_path:\n  - step: \"probe\"\n    command: \"" .. command .. "\"\n"
-        .. "    timeout_ms: 2000\n    expected_behavior: \"probe-done\"\n")
+        .. "    timeout_ms: " .. (budget_ms or 2000) .. "\n    expected_behavior: \"probe-done\"\n")
     local env = {}
     for k, v in pairs(SEAMS) do env[k] = v end
     for k, v in pairs(extra or {}) do env[k] = v end
@@ -117,6 +119,14 @@ check("arm 4: a step that times out twice stays red after exactly one re-run",
 o, n = probe(TICK .. "; sleep 30", { LITMUS_TIMEOUT_RETRY = "0" }); o = plain(o)
 check("arm 5: LITMUS_TIMEOUT_RETRY=0 disables the re-run",
     text.contains(o, FAIL) and not text.contains(o, FLAKY) and n == 1, o, n)
+
+o, n = probe(TICK .. "; sleep 5; echo probe-done", { LITMUS_TIMEOUT_RETRY = "0" }, 300); o = plain(o)
+check("arm 6: a sub-second budget still kills the step, and the report names it",
+    text.contains(o, FAIL) and text.contains(o, "timeout after 0.300s"), o, n)
+
+o, n = probe(TICK .. "; echo probe-done", nil, 0); o = plain(o)
+check("arm 7: a budget of 0 is refused by name before any step runs",
+    text.contains(o, FAIL) and text.contains(o, "refused:litmus-step:timeout-zero:") and n == 0, o, n)
 
 run({ "rm", "-rf", W })
 if failed > 0 then
