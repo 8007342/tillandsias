@@ -1,7 +1,8 @@
 //! A4 (order 2699-thhe) step 3: the tray's curated metrics socket.
 //!
 //! One local unix socket, `$XDG_RUNTIME_DIR/tillandsias/curated-metrics/curated.sock`
-//! (socket 0600, its directory 0700 and holding nothing else, so a forge can
+//! (socket 0600, its directory 0700, or 0710 for the forge's group when served
+//! as root in a VM guest, and holding nothing else, so a forge can
 //! be given the directory: 2703-fjbp). A sender PUSHES newline-delimited JSON events; for every line
 //! the tray answers one verdict line from
 //! [`tillandsias_metrics::curated_digest::Digest::handle_line`]:
@@ -52,6 +53,19 @@ pub(crate) fn bind(path: &Path) -> Result<UnixListener, String> {
     let l = UnixListener::bind(path).map_err(|e| format!("bind {}: {e}", path.display()))?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
         .map_err(|e| format!("chmod {}: {e}", path.display()))?;
+    // 2953-e8fk: a VM guest serves as root, and the forge's account got EACCES.
+    // It may connect; the directory is shared by every forge, so it stays
+    // root's, and no forge can replace the socket there.
+    if let Some(forge) = crate::mcp_socket::forge_owner_for_euid(unsafe { libc::geteuid() }) {
+        std::os::unix::fs::lchown(path, Some(forge), Some(forge))
+            .map_err(|e| format!("chown {}: {e}", path.display()))?;
+        if let Some(dir) = path.parent() {
+            std::os::unix::fs::lchown(dir, None, Some(forge))
+                .map_err(|e| format!("chown {}: {e}", dir.display()))?;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o710))
+                .map_err(|e| format!("chmod {}: {e}", dir.display()))?;
+        }
+    }
     Ok(l)
 }
 
@@ -218,10 +232,22 @@ mod tests {
         );
         // 2703-fjbp: the directory a forge may be given holds only the socket.
         let dir = sock.parent().unwrap();
-        assert_eq!(
-            std::fs::metadata(dir).unwrap().permissions().mode() & 0o777,
-            0o700
-        );
+        // 2953-e8fk: served as root (a VM guest), the forge account may connect
+        // but neither list the shared directory nor replace the socket.
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let (d, s) = (
+                std::fs::metadata(dir).unwrap(),
+                std::fs::metadata(&sock).unwrap(),
+            );
+            match crate::mcp_socket::forge_owner_for_euid(unsafe { libc::geteuid() }) {
+                Some(forge) => {
+                    assert_eq!((s.uid(), s.gid()), (forge, forge));
+                    assert_eq!((d.uid(), d.gid(), d.mode() & 0o777), (0, forge, 0o710));
+                }
+                None => assert_eq!(d.mode() & 0o777, 0o700),
+            }
+        }
         let entries: Vec<_> = std::fs::read_dir(dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())

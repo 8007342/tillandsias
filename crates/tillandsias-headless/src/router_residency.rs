@@ -451,7 +451,10 @@ impl Residency {
     /// call (`outcome: ok`) on a named model counts. The span's lane says
     /// which lane ([`lane_of_span`]); a model served on both lanes is main,
     /// never downgraded to Experts. True when the span was recorded.
-    #[cfg_attr(not(all(unix, feature = "tray")), allow(dead_code))]
+    #[cfg_attr(
+        not(all(unix, any(feature = "tray", feature = "listen-vsock"))),
+        allow(dead_code)
+    )]
     pub fn observe_decision(&mut self, ev: &serde_json::Value) -> bool {
         let field = |k: &str| ev.get(k).and_then(|v| v.as_str());
         if field("kind") != Some("router.decision") || field("outcome") != Some("ok") {
@@ -574,7 +577,10 @@ impl Residency {
 
 /// The lane a `router.decision` span names (2778-zczq, FORGE-ROUTER-7): an
 /// Experts call carries `lane=expert`; anything else, or nothing, is main.
-#[cfg_attr(not(all(unix, feature = "tray")), allow(dead_code))]
+#[cfg_attr(
+    not(all(unix, any(feature = "tray", feature = "listen-vsock"))),
+    allow(dead_code)
+)]
 pub fn lane_of_span(lane: Option<&str>) -> Lane {
     match lane {
         Some("expert") => Lane::Experts,
@@ -583,7 +589,7 @@ pub fn lane_of_span(lane: Option<&str>) -> Lane {
 }
 
 /// Feed one curated-socket line the digest admitted into the host's book.
-#[cfg(all(unix, feature = "tray"))]
+#[cfg(all(unix, any(feature = "tray", feature = "listen-vsock")))]
 pub fn observe_line(line: &str) -> bool {
     let Ok(ev) = serde_json::from_str::<serde_json::Value>(line) else {
         return false;

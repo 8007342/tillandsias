@@ -920,6 +920,150 @@ impl LaneSource for FakeLanes {
 }
 
 #[tokio::test]
+async fn a_kept_connection_is_reused_and_replaced_only_when_it_fails() {
+    let kept = Kept::new();
+    let dials = AtomicUsize::new(0);
+    let dial = || async { Ok(dials.fetch_add(1, Ordering::SeqCst)) };
+    for _ in 0..3 {
+        let got = kept.ask(dial, |c| async move { Ok((c, c)) }).await;
+        assert_eq!(got.unwrap(), 0, "one dial serves every ask");
+    }
+    // The guest restarted: the kept connection fails, a new one answers.
+    let gone = |c| async move {
+        match c {
+            0 => Err(std::io::Error::other("closed")),
+            c => Ok((c, c)),
+        }
+    };
+    assert_eq!(kept.ask(dial, gone).await.unwrap(), 1);
+    assert_eq!(kept.ask(dial, gone).await.unwrap(), 1);
+    // One that does not answer is given up, not waited for.
+    let silent = |c| async move {
+        if c == 1 {
+            std::future::pending::<()>().await;
+        }
+        Ok((c, c))
+    };
+    assert_eq!(kept.ask(dial, silent).await.unwrap(), 2);
+    assert_eq!(dials.load(Ordering::SeqCst), 3);
+}
+
+/// 2956-4v9z: while the guest answers no refresh the last known lanes serve,
+/// but only for LANES_MAX_STALE, and the first answer ends the refusals.
+#[tokio::test]
+async fn lanes_the_guest_no_longer_confirms_stop_serving() {
+    let stub = stub_upstream().await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = stub.addr;
+    let source = Arc::new(HangingLanes {
+        fetches: AtomicUsize::new(1), // the next fetch hangs
+        release: tokio::sync::Notify::new(),
+    });
+    let registry = Arc::new(LaneRegistry::default());
+    let lane = "tillandsias-p-forge";
+    registry.replace_all(vec![(lane.into(), [0x42; 32])]);
+    let relay = Arc::new(
+        Relay::new(
+            config,
+            registry.clone(),
+            Arc::new(StaticCatalog(vec![APPROVED.to_string()])),
+        )
+        .with_lane_source(source.clone()),
+    );
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let ask = |token: &str| {
+        let cred = LaneCredential::for_test(lane, &token.repeat(32));
+        let raw = with_preamble(&cred, &post_json("/api/v1/chat/completions", &body, ""));
+        let relay = relay.clone();
+        async move { exchange(&relay, raw).await }
+    };
+    assert_eq!(status(&ask("42").await), 200, "one hang refuses nobody");
+    assert!(registry.unconfirmed().is_some());
+    // Hanging for longer than the bound: refused before any upstream byte.
+    let long_ago = std::time::Instant::now()
+        .checked_sub(LANES_MAX_STALE + std::time::Duration::from_secs(1))
+        .expect("the machine has been up for a minute");
+    *registry.unconfirmed() = Some(long_ago);
+    let served = stub.accepts.load(Ordering::SeqCst);
+    assert!(ask("42").await.is_empty(), "a stale credential was served");
+    assert_eq!(stub.accepts.load(Ordering::SeqCst), served);
+    // A refresh that never ends is given up, and the new one is answered.
+    relay.lane_refresh.lock().await.hanging.as_mut().unwrap().0 = long_ago;
+    tokio::time::sleep(LANE_REFRESH_MIN_INTERVAL * 2).await;
+    assert_eq!(status(&ask("02").await), 200, "the guest answered again");
+    assert!(registry.unconfirmed().is_none());
+    assert_eq!(source.fetches.load(Ordering::SeqCst), 3);
+}
+
+/// Answers at once, except the second fetch, which hangs until released.
+struct HangingLanes {
+    fetches: AtomicUsize,
+    release: tokio::sync::Notify,
+}
+
+impl LaneSource for HangingLanes {
+    fn fetch(&self) -> BoxFuture<'_, std::io::Result<LaneSnapshot>> {
+        let n = self.fetches.fetch_add(1, Ordering::SeqCst) as u8;
+        Box::pin(async move {
+            if n == 1 {
+                self.release.notified().await;
+            }
+            Ok(LaneSnapshot {
+                boot_id: "boot-a".into(),
+                lanes: vec![("tillandsias-p-forge".into(), [n; 32])],
+            })
+        })
+    }
+}
+
+/// 2956-4v9z: a guest connection that hangs (28 s on doris, 2026-12-19) must
+/// not hold the lane's other requests, nor may each of them start another one.
+#[tokio::test]
+async fn a_hanging_lane_refresh_holds_no_request_for_long() {
+    let source = Arc::new(HangingLanes {
+        fetches: AtomicUsize::new(0),
+        release: tokio::sync::Notify::new(),
+    });
+    let relay = Relay::new(
+        RelayConfig::tray_default(),
+        Arc::new(LaneRegistry::default()),
+        Arc::new(StaticCatalog(vec![])),
+    )
+    .with_lane_source(source.clone());
+    let known = |n: u8| {
+        relay
+            .lanes()
+            .verify("tillandsias-p-forge", &format!("{n:02x}").repeat(32))
+            .is_some()
+    };
+    let wait = std::time::Duration::from_millis(600);
+    relay.refresh_lanes().await;
+    assert!(known(0));
+    tokio::time::sleep(wait).await;
+    // Four requests meet the hang; the known lanes keep serving them.
+    let four = async {
+        tokio::join!(
+            relay.refresh_lanes(),
+            relay.refresh_lanes(),
+            relay.refresh_lanes(),
+            relay.refresh_lanes()
+        )
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(4), four)
+        .await
+        .expect("the requests were held behind the hanging refresh");
+    tokio::time::sleep(wait).await;
+    relay.refresh_lanes().await;
+    assert_eq!(source.fetches.load(Ordering::SeqCst), 2, "one at a time");
+    assert!(known(0));
+    // Released: its late answer is dropped, and the next request asks afresh.
+    source.release.notify_one();
+    tokio::time::sleep(wait).await;
+    relay.refresh_lanes().await;
+    assert!(known(2) && !known(0) && !known(1));
+}
+
+#[tokio::test]
 async fn a_lane_learned_from_the_guest_verifies_and_a_rotated_one_does_not() {
     let stub = stub_upstream().await;
     let mut config = RelayConfig::tray_default();

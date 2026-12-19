@@ -370,6 +370,8 @@ struct LaneEntry {
 #[derive(Default)]
 pub struct LaneRegistry {
     lanes: Mutex<HashMap<String, LaneEntry>>,
+    /// Since when refreshes have not been answered; none while they are.
+    unconfirmed_since: Mutex<Option<std::time::Instant>>,
 }
 
 impl LaneRegistry {
@@ -387,6 +389,20 @@ impl LaneRegistry {
             next.insert(lane, LaneEntry { token, gates });
         }
         *lanes = next;
+        *self.unconfirmed() = None;
+    }
+
+    fn unconfirmed(&self) -> std::sync::MutexGuard<'_, Option<std::time::Instant>> {
+        self.unconfirmed_since
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// How long the table has gone unconfirmed, once that is too long to trust.
+    fn stale(&self) -> Option<Duration> {
+        self.unconfirmed()
+            .map(|t| t.elapsed())
+            .filter(|age| *age > LANES_MAX_STALE)
     }
 
     /// Mint (or rotate) a credential locally. Production credentials come
@@ -1104,6 +1120,74 @@ pub fn busy_hint(reason: &str, secs: u64) -> String {
 
 /// How often an unknown preamble may trigger a lane refresh.
 const LANE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(500);
+/// How long a refresh may hold a request. Past it the last known lanes serve,
+/// as they do when a refresh fails (2956-4v9z).
+const LANE_REFRESH_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long the last known lanes serve while refreshes go unanswered. Past it
+/// new requests are refused, so a stopped forge's credential cannot outlive an
+/// unreachable guest. Long enough for two of the 28 s hangs seen on doris.
+/// Counted from the first unanswered refresh, not from the last good one: an
+/// idle lane asks for none, and one hang must not refuse it.
+const LANES_MAX_STALE: Duration = Duration::from_secs(60);
+/// How long a kept connection may take to answer before a new one is dialled.
+const KEPT_ASK_TIMEOUT: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+struct LaneRefresh {
+    /// When the last refresh ended, not when it began: one that hung must not
+    /// let each request waiting behind it start another.
+    ended: Option<std::time::Instant>,
+    /// A refresh that outlived its timeout, and its start. One runs at a time.
+    hanging: Option<(
+        std::time::Instant,
+        tokio::task::JoinHandle<io::Result<LaneSnapshot>>,
+    )>,
+}
+
+/// One connection kept open between asks (2956-4v9z). Each new Windows-to-guest
+/// connection needs 512 KiB of contiguous guest memory, and on a fragmented
+/// guest that allocation fails and the dial hangs.
+pub struct Kept<C> {
+    slot: tokio::sync::Mutex<Option<C>>,
+}
+
+impl<C> Default for Kept<C> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<C> Kept<C> {
+    pub const fn new() -> Self {
+        Self {
+            slot: tokio::sync::Mutex::const_new(None),
+        }
+    }
+
+    /// Ask over the kept connection; when there is none, or it fails or is
+    /// slow, dial a new one and keep that. `ask` hands the connection back
+    /// only with a good answer, so a broken one is never kept.
+    pub async fn ask<T, D, A>(
+        &self,
+        dial: impl FnOnce() -> D,
+        ask: impl Fn(C) -> A,
+    ) -> io::Result<T>
+    where
+        D: Future<Output = io::Result<C>>,
+        A: Future<Output = io::Result<(C, T)>>,
+    {
+        let mut slot = self.slot.lock().await;
+        if let Some(c) = slot.take()
+            && let Ok(Ok((c, t))) = tokio::time::timeout(KEPT_ASK_TIMEOUT, ask(c)).await
+        {
+            *slot = Some(c);
+            return Ok(t);
+        }
+        let (c, t) = ask(dial().await?).await?;
+        *slot = Some(c);
+        Ok(t)
+    }
+}
 
 pub struct Relay {
     config: RelayConfig,
@@ -1112,7 +1196,7 @@ pub struct Relay {
     /// One at a time across all lanes for the serialised routes.
     media_gate: Arc<Semaphore>,
     lane_source: Option<Arc<dyn LaneSource>>,
-    last_refresh: tokio::sync::Mutex<Option<std::time::Instant>>,
+    lane_refresh: tokio::sync::Mutex<LaneRefresh>,
     embed_guard: Option<EmbedGuard>,
     admission: Option<Arc<dyn LoadAdmission>>,
     chat_guard: Option<Arc<ChatGuard>>,
@@ -1178,7 +1262,7 @@ impl Relay {
             catalog,
             media_gate: Arc::new(Semaphore::new(1)),
             lane_source: None,
-            last_refresh: tokio::sync::Mutex::new(None),
+            lane_refresh: Default::default(),
             embed_guard: None,
             admission: None,
             chat_guard: None,
@@ -1276,20 +1360,50 @@ impl Relay {
         }
     }
 
-    /// Re-read the guest's lanes, at most once per interval.
+    /// Re-read the guest's lanes, at most once per interval, and never holding
+    /// a request longer than [`LANE_REFRESH_TIMEOUT`].
     async fn refresh_lanes(&self) {
         let Some(source) = &self.lane_source else {
             return;
         };
-        let mut last = self.last_refresh.lock().await;
-        if last.is_some_and(|t| t.elapsed() < LANE_REFRESH_MIN_INTERVAL) {
+        let mut state = self.lane_refresh.lock().await;
+        // A late answer is dropped: the lanes may have changed since.
+        if let Some((began, fetch)) = state.hanging.take()
+            && !fetch.is_finished()
+        {
+            if began.elapsed() <= LANES_MAX_STALE {
+                self.lanes.unconfirmed().get_or_insert(began);
+                state.hanging = Some((began, fetch));
+                return;
+            }
+            // One that never ends must not block every later refresh.
+            fetch.abort();
+        }
+        if state
+            .ended
+            .is_some_and(|t| t.elapsed() < LANE_REFRESH_MIN_INTERVAL)
+        {
             return;
         }
-        *last = Some(std::time::Instant::now());
-        match source.fetch().await {
-            Ok(snap) => self.lanes.replace_all(snap.lanes),
-            Err(e) => tracing::warn!(error = %e, "lemonade relay: lane refresh failed"),
+        let source = source.clone();
+        let began = std::time::Instant::now();
+        let mut fetch = tokio::spawn(async move { source.fetch().await });
+        let answer = tokio::time::timeout(LANE_REFRESH_TIMEOUT, &mut fetch).await;
+        if !matches!(answer, Ok(Ok(Ok(_)))) {
+            self.lanes.unconfirmed().get_or_insert(began);
         }
+        match answer {
+            Ok(Ok(Ok(snap))) => self.lanes.replace_all(snap.lanes),
+            Ok(Ok(Err(e))) => tracing::warn!(error = %e, "lemonade relay: lane refresh failed"),
+            Ok(Err(e)) => tracing::warn!(error = %e, "lemonade relay: lane refresh failed"),
+            Err(_) => {
+                tracing::warn!(
+                    "lemonade relay: lane refresh still waiting for the guest; serving the last known lanes"
+                );
+                state.hanging = Some((began, fetch));
+            }
+        }
+        state.ended = Some(std::time::Instant::now());
     }
 
     async fn serve_inner<S>(&self, mut guest: S, initial: Vec<u8>)
@@ -1733,6 +1847,10 @@ impl Relay {
         // stopped forge's revocation) take effect on the next request rather
         // than lingering in the tray. Rate-limited inside.
         self.refresh_lanes().await;
+        if let Some(age) = self.lanes.stale() {
+            tracing::warn!("note:relay-lanes-stale:{}", age.as_secs());
+            return None;
+        }
         let gates = self.lanes.verify(lane, token)?;
         Some((lane.to_string(), gates, buf[nl + 1..].to_vec()))
     }
