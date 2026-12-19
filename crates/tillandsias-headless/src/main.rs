@@ -25616,17 +25616,15 @@ fn maybe_spawn_vsock_listener(
                     // run the transition funnel (LoginStatePush + cloud
                     // refresh on the logged-in flip). Baseline resets so the
                     // next heavy tick re-derives presence cleanly.
-                    let handle = tokio::task::spawn_blocking(|| {
-                        remote_projects::probe_github_username(false)
+                    let observed = tokio::task::spawn_blocking(|| {
+                        remote_projects::resolve_github_login(false)
                     })
                     .await
-                    .unwrap_or(None);
+                    .unwrap_or_else(|e| {
+                        remote_projects::CredentialObservation::Unreachable(e.to_string())
+                    });
                     login_probe_state
-                        .apply_login_transition(
-                            handle.is_some(),
-                            handle,
-                            vsock_server::fetch_cloud_projects,
-                        )
+                        .apply_login_observation(observed, vsock_server::fetch_cloud_projects)
                         .await;
                     last_presence = None;
                     continue;
@@ -25732,18 +25730,16 @@ fn maybe_spawn_vsock_listener(
                 // Presence changed (or first observation): resolve the handle
                 // with the containerized probe, then push (change-gated in
                 // set_login_state).
-                let handle =
-                    tokio::task::spawn_blocking(|| remote_projects::probe_github_username(false))
+                let observed =
+                    tokio::task::spawn_blocking(|| remote_projects::resolve_github_login(false))
                         .await
-                        .unwrap_or(None);
+                        .unwrap_or_else(|e| {
+                            remote_projects::CredentialObservation::Unreachable(e.to_string())
+                        });
                 // Order 276: the transition funnel also refreshes + pushes
                 // cloud projects when this observation flips to logged-in.
                 login_probe_state
-                    .apply_login_transition(
-                        handle.is_some(),
-                        handle,
-                        vsock_server::fetch_cloud_projects,
-                    )
+                    .apply_login_observation(observed, vsock_server::fetch_cloud_projects)
                     .await;
                 last_presence = Some(presence);
             }

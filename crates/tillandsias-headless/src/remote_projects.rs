@@ -480,7 +480,15 @@ pub enum CredentialObservation {
 const CREDENTIAL_VERDICT_SCRIPT: &str = r#"
 set -u
 export GH_PROMPT_DISABLED=1
-if ! TOKEN="$(vault-cli read -field=token secret/github/token 2>/dev/null)"; then
+verr="$(mktemp)"
+TOKEN="$(vault-cli read -field=token secret/github/token 2>"$verr")"
+rc=$?
+# Exit 3 is a secret with no token field; a 404 is no secret at all.
+if [ "$rc" -eq 3 ] || { [ "$rc" -ne 0 ] && grep -q 'returned error: 404' "$verr"; }; then
+  echo "verdict=invalid reason=no-token-in-vault"
+  exit 0
+fi
+if [ "$rc" -ne 0 ]; then
   echo "verdict=unreachable reason=vault-read-failed"
   exit 0
 fi
@@ -510,6 +518,16 @@ pub fn observe_github_credential(debug: bool) -> CredentialObservation {
     match run_git_image_shell(CREDENTIAL_VERDICT_SCRIPT, &[], debug) {
         Ok(out) => parse_credential_verdict(&out),
         Err(e) => CredentialObservation::Unreachable(format!("probe did not run: {e}")),
+    }
+}
+
+/// ORDER 805-yc3r: who is signed in, for an answer the tray acts on. The plain
+/// probe comes first (it also caches the App user); only when it has no name is
+/// the second run spent on why: refused and could-not-ask are not the same.
+pub fn resolve_github_login(debug: bool) -> CredentialObservation {
+    match probe_github_username(debug) {
+        Some(login) => CredentialObservation::Valid(login),
+        None => observe_github_credential(debug),
     }
 }
 
