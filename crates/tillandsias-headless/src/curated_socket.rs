@@ -138,6 +138,7 @@ pub(crate) fn spawn_resident(stop: impl Fn() -> bool + Send + 'static) {
             return;
         }
     };
+    crate::router_residency::COLLECTS_REPORTS.store(true, std::sync::atomic::Ordering::Relaxed);
     // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
     let _ = std::thread::Builder::new()
         .name("curated-socket".to_string())
