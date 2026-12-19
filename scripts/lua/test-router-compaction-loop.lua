@@ -20,7 +20,7 @@
 -- counts are exact), and the real router:
 --   1 LIMITS-CUDA    the real linux-cuda role map: Qwen4-35B-A3B's limit.context
 --                    is its per-sequence limit 131072, limit.input 114688,
---                    limit.output 8192, from /v1/limits and in the written
+--                    limit.output 16384 (2952-5rcx; was 8192), from /v1/limits and in the written
 --                    opencode.json, which also gets compaction {auto, prune}
 --   2 LIMITS-SMALL   the real windows-small role map: the 4B says 8192 / 7168 / 2048
 --   3 OVERFLOW-SHAPE a turn past the limit whose fixed part fits: 400 that
@@ -228,8 +228,8 @@ local function limitsOk(s, id, ctx, input, output)
         and wl.context == ctx and wl.input == input and wl.output == output
         and comp.auto == true and comp.prune == true
 end
-arm("1 LIMITS-CUDA linux-cuda Qwen4-35B-A3B: limit.context 131072 (per-seq), input 114688, output 8192, live and written; compaction auto+prune",
-    limitsOk(r.cuda, "Qwen4-35B-A3B-GGUF", 131072, 114688, 8192), show(rep(r.cuda, 1).limits) .. " " .. tostring(rep(r.cuda, 1).note))
+arm("1 LIMITS-CUDA linux-cuda Qwen4-35B-A3B: limit.context 131072 (per-seq), input 114688, output 16384, live and written; compaction auto+prune",
+    limitsOk(r.cuda, "Qwen4-35B-A3B-GGUF", 131072, 114688, 16384), show(rep(r.cuda, 1).limits) .. " " .. tostring(rep(r.cuda, 1).note))
 arm("2 LIMITS-SMALL windows-small Qwen3-4B: limit.context 8192, input 7168, output 2048, live and written",
     limitsOk(r.small, "Qwen3-4B-Instruct-2507-GGUF", 8192, 7168, 2048), show(rep(r.small, 1).limits) .. " " .. tostring(rep(r.small, 1).note))
 

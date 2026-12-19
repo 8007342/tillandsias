@@ -119,7 +119,7 @@ const runLimits = async (port, file) => { copyFileSync(cfg, file);
     env: { ...process.env, OPENCODE_ROUTER_PORT: String(port), OPENCODE_ROUTER_ROLES_FILE: roles, OPENCODE_ROUTER_HOST_PROFILE: "windows", OPENCODE_ROUTER_LIMITS_WAIT_MS: "1500" } })).stdout.trim();
   let c = {}; try { c = JSON.parse(readFileSync(file, "utf8")); } catch {}
   const all = ["lemonade-router", "lemonade"].flatMap(p => Object.values(c.provider?.[p]?.models || {}));
-  return { note, auto: c.provider?.["lemonade-router"]?.models?.auto?.limit ?? {}, ok: all.length === 4 && all.every(m => m.limit?.context === (port === A && m.id ? CTX[m.id] : 65536) && m.limit?.output === 8192) };
+  return { note, auto: c.provider?.["lemonade-router"]?.models?.auto?.limit ?? {}, ok: all.length === 4 && all.every(m => m.limit?.context === (port === A && m.id ? CTX[m.id] : 65536) && m.limit?.output === Math.max(1024, Math.min(16384, Math.floor(m.limit.context / 4)))) }; // 2952-5rcx: at most 16384
 };
 try { out.limitsLive = await runLimits(A, cfg + ".live"); } catch (e) { out.limitsLive = { note: String(e.message).slice(0, 200), ok: false }; }
 try { out.limitsStatic = await runLimits(base + 4, cfg + ".static"); } catch (e) { out.limitsStatic = { note: String(e.message).slice(0, 200), ok: false }; }

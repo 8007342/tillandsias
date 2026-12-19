@@ -812,6 +812,7 @@ const RETRY_AFTER_S = 30;
 function transient(res, payload, status, message, retryAfterS = RETRY_AFTER_S, extra = {}) {
   if (onExpertLane()) return explain(res, payload, message, extra);
   if (res.headersSent) return res.destroy();
+  markRecoverable("transient");
   const after = Math.max(1, Math.round(Number(retryAfterS) || RETRY_AFTER_S));
   res.writeHead(status, { ...jsonHeaders, "cache-control": "no-store", "retry-after": String(after),
     "x-local-route-model": "none", ...extra });
@@ -1140,7 +1141,12 @@ async function inventory(signal) {
   }
   return chat;
 }
-const outputLimit = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
+// 2952-5rcx (macuahuitl 2026-12-18 23:20Z): limit.output is also OpenCode's
+// compaction reserve (usable = limit.input - min(20000, limit.output)), so it
+// is at most 16384 (was 8192): one full output fits after the trigger. Qwen4
+// per-slot 131072 now compacts at 114688 - 16384 = 98304 tokens; 32768 and
+// below are unchanged (8192, 2048 ...).
+const outputLimit = ctx => Math.max(1024, Math.min(16384, Math.floor(ctx / 4)));
 // 2943-f7su (macuahuitl 2026-12-18: one test-suite tool output took a Qwen4
 // turn from under OpenCode's trigger to 133810 > 131072 and nothing compacted).
 // OpenCode 1.19.6 compacts after a step when tokens >= usable, usable =
@@ -1352,7 +1358,10 @@ async function askTokenize(payload, model, signal) {
 }
 async function countTurn(payload, chars, models, signal) {
   const est = estimateTokens(chars);
-  const ctxs = models.map(m => Number(m.context_length) || 0).filter(c => c > 0);
+  // 2952-5rcx: "near" is measured against what ONE sequence holds: Qwen4's
+  // pool is 262144 but a slot 131072, so a ~120k turn was never /tokenize'd
+  // and went out on ceil(chars/3) (macuahuitl 23:20Z: 131783 at the server).
+  const ctxs = models.map(m => Number(m.context_length) > 0 ? agentLimit(m) : 0).filter(c => c > 0);
   const near = ctxs.length && est * 2 + OUTPUT_RESERVE >= Math.min(...ctxs);
   if (near) {
     const widest = [...models].sort((a, b) => (Number(b.context_length) || 0) - (Number(a.context_length) || 0))[0];
@@ -1406,8 +1415,17 @@ function overflowText(tokens, source, ctx, model) {
 // OpenAI shape OpenCode parses as a context overflow and answers by compacting
 // (opencode v1.19.6 provider/error.ts parseAPICallError; session/processor.ts
 // sets needsCompaction). A prose answer with a normal stop gave it nothing to act on.
+// 2952-5rcx (5): every answer OpenCode can recover from (the overflow shape, a
+// transient 503/429) is stamped in one file; `opencode run` exits 1 on any
+// session error, and harness-supervisor continues the session (bounded) only
+// when this file is newer than the run. Best-effort, never fails a turn.
+const RECOVERABLE_FILE = process.env.OPENCODE_ROUTER_RECOVERABLE_FILE || "/tmp/opencode-router-recoverable";
+function markRecoverable(kind) {
+  try { writeFileSync(RECOVERABLE_FILE, `${new Date().toISOString()} ${kind}\n`); } catch {}
+}
 function overflowReply(res, message, extra = {}) {
   if (res.headersSent) return res.destroy();
+  markRecoverable("context-overflow");
   res.writeHead(400, { ...jsonHeaders, "cache-control": "no-store", "x-local-route-model": "none", "x-router-refusal": "context-overflow", ...extra });
   res.end(JSON.stringify({ error: { message, type: "invalid_request_error", code: "context_length_exceeded", param: "messages" } }));
 }
@@ -1624,6 +1642,43 @@ function trimCompaction(payload, budgetChars) {
   const after = JSON.stringify(out).length;
   if (after > budgetChars) return null;
   return { messages: out, before, after };
+}
+// 2952-5rcx (1): how far a count can be under llama-server's own. An exact
+// /tokenize count is the server's. A session calibration (chars per token of
+// this session's last turn) is off when the new turn's tail is denser than
+// its history (a code-heavy tool result): +10%. The bare ceil(chars/3) is
+// 3.0 chars per token; JSON-escaped source and logs run nearer 2.5: +20%.
+const CONS_CALIBRATED = 1.1, CONS_ESTIMATE = 1.2;
+const MIN_OUTPUT_ROOM = 2048, ROOM_MARGIN = 256;
+function conservative(count) {
+  return count.exact ? count.tokens : Math.ceil(count.tokens * (count.calibrated ? CONS_CALIBRATED : CONS_ESTIMATE));
+}
+// 2952-5rcx (3): a NORMAL turn over the per-sequence limit, when no model
+// holds it, is trimmed to fit instead of refused: OpenCode 1.19.6 compacts on
+// an overflow only between steps, and `opencode run` ends on a session error.
+// Kept whole: every system message, the latest user message, the latest tool
+// result and every message's role and tool_call ids (the turn stays valid).
+// Cut, largest first (oldest first on a tie): the other tool results, each
+// to head+tail with the same elision line as a trimmed compaction. Null when
+// that cannot reach the budget.
+function trimTurn(payload, budgetChars) {
+  const before = JSON.stringify(payload.messages).length;
+  let over = before - budgetChars;
+  if (over <= 0) return null;
+  const msgs = payload.messages.map(m => ({ ...m }));
+  const lastTool = msgs.map((m, i) => m?.role === "tool" ? i : -1).filter(i => i >= 0).pop() ?? -1;
+  const order = msgs.map((m, i) => i)
+    .filter(i => i !== lastTool && msgs[i]?.role === "tool" && typeof msgs[i].content === "string" && msgs[i].content.length > CUT_EDGE * 3)
+    .sort((a, b) => msgs[b].content.length - msgs[a].content.length || a - b);
+  for (const i of order) {
+    if (over <= 0) break;
+    const b = JSON.stringify(msgs[i].content).length;
+    msgs[i].content = headTail(msgs[i].content);
+    over -= b - JSON.stringify(msgs[i].content).length;
+  }
+  const after = JSON.stringify(msgs).length;
+  if (after > budgetChars) return null;
+  return { messages: msgs, before, after };
 }
 async function route(req, res, payload, controller) {
   if (!Array.isArray(payload.messages)) return fail(res, 400, "messages must be an array.");
@@ -1851,15 +1906,41 @@ async function selectTurn(res, payload, controller, span) {
   // OpenCode's overflow shape before it is sent, on any count but a bare
   // estimate of a model that is not resident, when no other model's sequence
   // holds it; the pool ctx alone let 133810 through.
+  // 2952-5rcx (macuahuitl 23:20Z, 131783 > 131072): the check is on the
+  // CONSERVATIVE count (an estimate can be under the server's count) plus
+  // MIN_OUTPUT_ROOM, and a normal turn is first TRIMMED to fit (trimTurn):
+  // `opencode run` exits on an overflow it cannot compact in-run.
   const seqLim = !named && Number(selected.context_length) > 0 ? agentLimit(selected) : 0;
-  if (seqLim > 0 && seqLim < Number(selected.context_length) && count.tokens > seqLim &&
+  let cons = conservative(count);
+  const seqOver = () => seqLim > 0 && seqLim < Number(selected.context_length) && cons + MIN_OUTPUT_ROOM > seqLim &&
       (count.exact || count.calibrated || isResident(lastHealthForLimits, selected.id)) &&
       // With fit_by_seq off a wider model's sequence may still hold it: then
       // the legacy send stands (litmus:router-turn-knobs SEQFIT); only a turn
       // NO model's sequence holds is refused here.
-      !models.some(m => m.id !== selected.id && Number(m.context_length) > 0 && agentLimit(m) >= count.tokens)) {
-    return void refuseOverflow(res, span, { tokens: count.tokens, source: count.source, ctx: seqLim, model: selected.id, extra: countHeaders });
+      !models.some(m => m.id !== selected.id && Number(m.context_length) > 0 && agentLimit(m) >= cons + MIN_OUTPUT_ROOM);
+  if (seqOver() && !span.turn?.compaction) {
+    const fixed = JSON.stringify(payload.tools ?? []).length;
+    const target = seqLim - Math.max(MIN_OUTPUT_ROOM, Math.min(outputLimit(seqLim), 8192));
+    const cut = trimTurn(payload, Math.floor(target * chars / Math.max(1, cons)) - fixed);
+    if (cut) {
+      payload.messages = cut.messages;
+      addNote(span, "router:turn-trimmed");
+      span.bytesBefore = cut.before; span.bytesAfter = cut.after;
+      console.error(`Lemonade router: note=router:turn-trimmed bytes_before=${cut.before} bytes_after=${cut.after} limit=${seqLim}`);
+      chars = JSON.stringify(payload.messages).length + fixed;
+      span.chars = chars;
+      count = await countTurn(payload, chars, models, controller.signal);
+      cons = conservative(count);
+      countHeaders["x-context-count-tokens"] = String(count.tokens);
+      countHeaders["x-context-count-source"] = count.source;
+    }
   }
+  if (seqOver()) {
+    return void refuseOverflow(res, span, { tokens: cons, source: count.exact ? count.source : `${count.source}, conservative`, ctx: seqLim, model: selected.id, extra: countHeaders });
+  }
+  // 2952-5rcx (a): the room left in the sequence caps max_tokens (sendTurn), so
+  // generation never fills the slot mid-tool-call (n_tokens 131071, truncated).
+  const room = seqLim > 0 ? seqLim - cons - ROOM_MARGIN : 0;
   span.model = selected.id;
   span.modelVersion = modelVersion(selected);
   if (Number(selected.context_length) > 0) span.seqLimit = agentLimit(selected);
@@ -1874,7 +1955,7 @@ async function selectTurn(res, payload, controller, span) {
       "Start a new session, trim the conversation, or use fewer tools, then ask again.", metered.headers);
   }
   await admitted(selected.id, controller.signal);
-  return { selected, models, task, metered, countHeaders, chars, knobs, stripImages };
+  return { selected, models, task, metered, countHeaders, chars, knobs, stripImages, room, seqLim };
 }
 // 2935-w5e4 (c): a recoverable upstream failure (5xx, a reset connection, or a
 // 400 context overflow right after (b) re-applied the profile's ctx) is retried
@@ -1890,7 +1971,7 @@ function retryDelay(attempt) {
   const top = Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** attempt) * scale;
   return Math.round(top / 2 + Math.random() * top / 2);
 }
-async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars, knobs, stripImages }, queued) {
+async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars, knobs, stripImages, room = 0, seqLim = 0 }, queued) {
   const body = { ...payload, model: selected.id };
   // 2935-w5e4: no vision model is resident and none may be cold-loaded: the
   // image parts become a short note, so a text model can still answer.
@@ -1898,6 +1979,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     p?.type === "image_url" || p?.type === "input_image" || p?.type === "image"
       ? { type: "text", text: "[image omitted: no vision model is resident on this host]" } : p) });
   applyKnobs(body, knobs, span);
+  capOutput(body, room, seqLim, span);
   toolEvidence(body.messages, span);
   turnShape(body, span);
   prefixTrack(body, span);
@@ -1981,6 +2063,43 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     }
     break;
   }
+  const sse = (response.headers.get("content-type") || "").includes("event-stream");
+  // 2952-5rcx (2): Lemonade answers a streamed turn 200 and puts llama-server's
+  // exceed_context_size_error in the stream; OpenCode 1.19.6 takes an in-stream
+  // error as unknown and stops (`opencode run` exits 1). So the first event is
+  // read BEFORE the headers: an overflow there is answered like a 400 overflow.
+  let reader = null, first = "";
+  if (response.ok && response.body && sse) {
+    reader = response.body.getReader();
+    const dec = new TextDecoder();
+    while (!first.includes("\n\n") && first.length < 1 << 20) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      first += dec.decode(value, { stream: true });
+    }
+    const ev = sseError(first.slice(0, first.indexOf("\n\n") >= 0 ? first.indexOf("\n\n") : first.length));
+    const over = ev && overflowOf(400, ev);
+    if (over) {
+      reader.cancel().catch(() => {});
+      addNote(span, "router:upstream-overflow-in-stream");
+      return refuseOverflow(res, span, { tokens: over.promptTokens || Number(countHeaders["x-context-count-tokens"]) || 0,
+        source: over.promptTokens ? "counted by the server" : countHeaders["x-context-count-source"],
+        ctx: over.ctx || seqLim || Number(selected.context_length) || 0, model: selected.id, extra: { ...countHeaders, ...metered.headers } });
+    }
+  }
+  // 2952-5rcx (c): a JSON answer cut at the output limit inside a tool call
+  // (finish_reason "length", arguments that do not parse) is never passed on
+  // as a success: OpenCode would run "Invalid Tool ... JSON Parse error:
+  // Unterminated string". It gets the overflow answer instead.
+  let whole = null;
+  if (response.ok && response.body && !sse) {
+    whole = await response.text();
+    let j = null; try { j = JSON.parse(whole); } catch {}
+    const ch = j?.choices?.[0];
+    if (ch?.finish_reason === "length" && truncatedCalls((ch.message?.tool_calls ?? []).map(c => c?.function?.arguments))) {
+      return truncatedToolCall(res, span, j?.usage, countHeaders, seqLim, selected, metered.headers);
+    }
+  }
   span.outcome = response.ok ? "ok" : "upstream_err";
   // 2943-f7su: a served turn ends the "just compacted" window of its session.
   if (response.ok && span.turn?.session && !span.turn.compaction) compactedSessions.delete(span.turn.session);
@@ -1994,38 +2113,142 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     ...countHeaders,
     "cache-control": "no-store"
   });
-  if (!response.body) return res.end();
   // TTFT and output tokens for the span: the first byte's time, and the
   // completion_tokens COUNT from the usage block at the tail. No text is kept
   // past this listener beyond a 4 KiB rolling tail that is only matched for a number.
   let tail = "";
-  const sse = (response.headers.get("content-type") || "").includes("event-stream");
-  await new Promise((resolve, reject) => {
-    const source = Readable.fromWeb(response.body);
-    source.on("data", c => {
-      if (span.ttft === undefined) span.ttft = Date.now() - sent;
-      // 2917-tgbj: one streamed reasoning delta is one token; only counted.
-      const r = sse && String(c).match(/"reasoning_content"\s*:\s*"(?:[^"\\]|\\.)+"/g);
-      if (r) span.reasoningTokens = (span.reasoningTokens ?? 0) + r.length;
-      tail = (tail + c).slice(-4096);
+  const seen = c => {
+    if (span.ttft === undefined) span.ttft = Date.now() - sent;
+    // 2917-tgbj: one streamed reasoning delta is one token; only counted.
+    const r = sse && String(c).match(/"reasoning_content"\s*:\s*"(?:[^"\\]|\\.)+"/g);
+    if (r) span.reasoningTokens = (span.reasoningTokens ?? 0) + r.length;
+    tail = (tail + c).slice(-4096);
+  };
+  const ended = () => {
+    const m = tail.match(/"completion_tokens"\s*:\s*(\d+)/g);
+    if (m) span.tokOut = Number(m[m.length - 1].match(/(\d+)$/)[1]);
+    const p = tail.match(/"prompt_tokens"\s*:\s*(\d+)/g);
+    if (p) span.tokIn = Number(p[p.length - 1].match(/(\d+)$/)[1]);
+    // 2917-tgbj: llama-server timings (tools/server/server-common.cpp:149-151 at b12973).
+    const cn = tail.match(/"cache_n"\s*:\s*(\d+)/g), pn = tail.match(/"prompt_n"\s*:\s*(\d+)/g);
+    if (cn) span.cacheN = Number(cn[cn.length - 1].match(/(\d+)$/)[1]);
+    if (pn) span.promptN = Number(pn[pn.length - 1].match(/(\d+)$/)[1]);
+    if (p && response.ok) learnCalibration(selected.id, chars, Number(p[p.length - 1].match(/(\d+)$/)[1]));
+    tail = "";
+  };
+  if (whole !== null) { seen(whole); ended(); return res.end(whole); }
+  if (!response.body) return res.end();
+  if (!reader) {
+    await new Promise((resolve, reject) => {
+      const source = Readable.fromWeb(response.body);
+      source.on("data", seen);
+      source.on("end", ended);
+      source.on("error", reject);
+      res.on("error", reject);
+      res.on("finish", resolve);
+      source.pipe(res);
     });
-    source.on("end", () => {
-      const m = tail.match(/"completion_tokens"\s*:\s*(\d+)/g);
-      if (m) span.tokOut = Number(m[m.length - 1].match(/(\d+)$/)[1]);
-      const p = tail.match(/"prompt_tokens"\s*:\s*(\d+)/g);
-      if (p) span.tokIn = Number(p[p.length - 1].match(/(\d+)$/)[1]);
-      // 2917-tgbj: llama-server timings (tools/server/server-common.cpp:149-151 at b12973).
-      const cn = tail.match(/"cache_n"\s*:\s*(\d+)/g), pn = tail.match(/"prompt_n"\s*:\s*(\d+)/g);
-      if (cn) span.cacheN = Number(cn[cn.length - 1].match(/(\d+)$/)[1]);
-      if (pn) span.promptN = Number(pn[pn.length - 1].match(/(\d+)$/)[1]);
-      if (p && response.ok) learnCalibration(selected.id, chars, Number(p[p.length - 1].match(/(\d+)$/)[1]));
-      tail = "";
-    });
-    source.on("error", reject);
-    res.on("error", reject);
-    res.on("finish", resolve);
-    source.pipe(res);
+    return;
+  }
+  // SSE: forwarded event by event (unchanged bytes), watching the tool-call
+  // arguments and the finish reason, and any later in-stream error.
+  const dec = new TextDecoder();
+  const args = new Map();
+  let buf = first, stop = false;
+  const pass = async ev => {
+    const e = ev.trim();
+    if (e.startsWith("data:") && e !== "data: [DONE]") {
+      let j = null; try { j = JSON.parse(e.slice(5)); } catch {}
+      if (j?.error) {
+        const over = overflowOf(400, JSON.stringify(j));
+        if (over) {
+          addNote(span, "router:upstream-overflow-in-stream");
+          stop = true;
+          return streamRefusal(res, span, { tokens: over.promptTokens || Number(countHeaders["x-context-count-tokens"]) || 0,
+            source: over.promptTokens ? "counted by the server" : countHeaders["x-context-count-source"],
+            ctx: over.ctx || seqLim || Number(selected.context_length) || 0, model: selected.id });
+        }
+      }
+      const ch = j?.choices?.[0];
+      for (const c of ch?.delta?.tool_calls ?? []) {
+        const k = c?.index ?? c?.id ?? 0;
+        args.set(k, (args.get(k) ?? "") + (c?.function?.arguments ?? ""));
+      }
+      if (ch?.finish_reason === "length" && truncatedCalls([...args.values()])) {
+        stop = true;
+        noteTruncated(span, j?.usage, seqLim);
+        return streamRefusal(res, span, { tokens: Number(j?.usage?.prompt_tokens) + Number(j?.usage?.completion_tokens) || Number(countHeaders["x-context-count-tokens"]) || 0,
+          source: "prompt + output when the tool call was cut", ctx: seqLim || Number(selected.context_length) || 0, model: selected.id });
+      }
+    }
+    seen(ev);
+    if (!res.write(ev)) await new Promise(r => res.once("drain", r));
+  };
+  try {
+    for (;;) {
+      let at;
+      while (!stop && (at = buf.indexOf("\n\n")) >= 0) { const ev = buf.slice(0, at + 2); buf = buf.slice(at + 2); await pass(ev); }
+      if (stop) break;
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+    }
+    if (!stop && buf) await pass(buf);
+  } finally {
+    if (stop) reader.cancel().catch(() => {});
+    ended();
+    res.end();
+  }
+}
+// The data of an SSE event when it is an error object, else null.
+function sseError(ev) {
+  const d = ev.split("\n").filter(l => l.startsWith("data:")).map(l => l.slice(5).trim()).join("");
+  if (!d || d === "[DONE]") return null;
+  try { const j = JSON.parse(d); return j?.error ? JSON.stringify(j) : null; } catch { return null; }
+}
+// True when some tool call's arguments do not parse (cut mid-JSON).
+function truncatedCalls(list) {
+  return list.some(a => {
+    if (typeof a !== "string" || a === "") return false;
+    try { JSON.parse(a); return false; } catch { return true; }
   });
+}
+function noteTruncated(span, usage, seqLim) {
+  addNote(span, "router:truncated-tool-call");
+  console.error(`Lemonade router: note=router:truncated-tool-call prompt_tokens=${Number(usage?.prompt_tokens) || 0} completion_tokens=${Number(usage?.completion_tokens) || 0} limit=${seqLim}`);
+}
+function truncatedToolCall(res, span, usage, countHeaders, seqLim, selected, headers) {
+  noteTruncated(span, usage, seqLim);
+  return refuseOverflow(res, span, { tokens: Number(usage?.prompt_tokens) + Number(usage?.completion_tokens) || Number(countHeaders["x-context-count-tokens"]) || 0,
+    source: "prompt + output when the tool call was cut", ctx: seqLim || Number(selected.context_length) || 0, model: selected.id, extra: { ...countHeaders, ...headers } });
+}
+// 2952-5rcx: a refusal once the stream has begun is ONE error event, then the
+// end. OpenCode 1.19.6 (@ai-sdk/openai-compatible) passes an in-stream
+// {error} chunk's inner object to its error parser, whose default branch
+// (`Qr`, opencode-linux-x64-1.19.6 byte 123475536) is a context overflow only
+// when error.message parses as {type:"error",error:{code:"context_length_exceeded"}}.
+// The same refuseOverflow decides overflow or final; a final stays plain.
+function streamRefusal(res, span, opts) {
+  const cap = { headersSent: false, h: {}, body: "", writeHead(s, h) { this.h = h; }, end(b) { this.body = String(b ?? ""); }, destroy() {} };
+  refuseOverflow(cap, span, opts);
+  let e = {}; try { e = JSON.parse(cap.body).error ?? {}; } catch {}
+  const message = e.code === "context_length_exceeded"
+    ? JSON.stringify({ type: "error", error: { code: "context_length_exceeded", message: e.message } }) : e.message;
+  res.write(`data: ${JSON.stringify({ error: { message, type: "invalid_request_error", code: e.code ?? null } })}\n\n`);
+}
+// 2952-5rcx (a): max_tokens (and max_completion_tokens) never past the room
+// left in the sequence; when the client set none, the room is set only near
+// the edge (below one full output), so an in-budget body is byte-identical.
+function capOutput(body, room, seqLim, span) {
+  if (!(room > 0) || !(seqLim > 0)) return;
+  const cap = Math.max(room, 256);
+  let capped = false;
+  for (const k of ["max_tokens", "max_completion_tokens"]) if (Number(body[k]) > cap) { body[k] = cap; capped = true; }
+  if (body.max_tokens === undefined && body.max_completion_tokens === undefined && cap < outputLimit(seqLim)) { body.max_tokens = cap; capped = true; }
+  if (capped) {
+    addNote(span, "router:max-tokens-capped");
+    console.error(`Lemonade router: note=router:max-tokens-capped max_tokens=${cap} limit=${seqLim}`);
+  }
 }
 // Media roles (2574-lmrc): images, speech and transcription go to Lemonade's
 // own routes (the Windows relay serialises the generation ones). A JSON body

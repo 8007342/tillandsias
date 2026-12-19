@@ -15,6 +15,7 @@ Measure before code. Each packet's first task is its probe.
 ## 2918-ciqi — GPU job room by host strategy (M-L)
 - [ ] Probe A (macuahuitl, coordinator): CUDA demote/restore. --n-cpu-moe 36 -> 40 -> 44 -> N -> 36 at the param_set ctx. Time unload_ms and load_ms; record VRAM, RSS, TTFT and tok/s for each
 - [x] Probe B (doris, 2026-12-17, vulkan, ctx 65536, 3 cycles): load 40.9 / 36.0 / 38.9 s, first token 3.98 / 0.83 / 0.84 s, unload 3.98 / 4.06 / 4.02 s, about 37 GB freed. A pause round trip costs about 45 s, so it only pays for a GPU job well over 2 minutes, or when nobody is waiting on the chat
+- [x] The plan, read-only: `gpu.forecast` with `need_gb` says whether a job fits and which strategy the memory kind calls for, with the ctx to restore; it carries nothing out
 - [ ] Broker: GPU-need branch on the 2094-65yz admission queue. Strategy chosen by memory kind; restore after the job; demote/pause/restore events carry the cost and the freed room
 - [ ] Broker on unified memory: size the room by `gpu.status` free_mib (the smaller of the GPU figure and free RAM, less the display reserve), never by the GPU counter alone; it does not see an NPU model
 - [ ] Router (with memo): busy fat model waited for, never replaced by another fat model; no load larger than resources_now's free memory

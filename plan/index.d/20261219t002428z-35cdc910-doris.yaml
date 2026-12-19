@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: gpu-job-room-by-host-strategy
+    event:
+      type: progress
+      ts: "2026-12-19T00:24:28Z"
+      agent_id: windows-doris-claude-20261219t002428z
+      host: doris
+      summary: |-
+        First broker slice, read-only: gpu.forecast {need_gb} answers room {fits, need_gb, free_gb, memory_kind, strategy, why, models [{model, busy, restore_ctx}]}. Strategy: none, evict (ollama's models, which the job unloads itself), pause (unified memory), wait (that model is answering now), demote (discrete) or unknown. Free is gpu.status's figure, so an NPU model is counted; the ctx to restore is the one the model has now, never a smaller one. It unloads nothing, and no job uses it yet. Linux: 213 tests pass, 7 red with an empty plan. Not asked from a live forge. Next: the tray side that pauses and restores a Lemonade model around a job (forges may not unload one), worth it only for jobs well over 2 minutes (a round trip costs about 45 s here). Demote still waits for the CUDA probe.
