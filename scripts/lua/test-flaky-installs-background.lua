@@ -152,15 +152,18 @@ else
             "export TILLANDSIAS_FLAKY_STATUS_DIR=" .. dir .. "/status",
             "export TILLANDSIAS_FLAKY_INSTALL_TIMEOUT_S=" .. budget,
             "export TILLANDSIAS_FLAKY_SHIM_WAIT_S=1",
-            "export PATH=" .. dir .. "/real:$PATH:" .. dir .. "/shims",
+            -- The shell's own spelling: a C:/ entry would end at its colon, and the
+            -- shim knows itself in PATH only by the name it was made with.
+            "D=$(cd " .. dir .. " && pwd)",
+            "export PATH=$D/real:$PATH:$D/shims",
             "installer() { " .. installer .. "; }",
-            "flaky_install_shim faketool fake " .. dir .. "/shims",
+            "flaky_install_shim faketool fake $D/shims",
             "t0=$(date +%s%N)",
             "flaky_install_start fake installer",
             "echo start_ms=$(( ($(date +%s%N) - t0) / 1000000 ))",
             "sleep " .. settle,
             "echo status=$(cat " .. dir .. "/status/fake)",
-            "out=$(" .. dir .. "/shims/faketool --probe 2>&1); rc=$?",
+            "out=$($D/shims/faketool --probe 2>&1); rc=$?",
             "echo shim_rc=$rc",
             "echo shim_out=$out",
         }, "\n") .. "\n")

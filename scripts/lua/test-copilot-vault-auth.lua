@@ -39,6 +39,10 @@ end
 -- A fake token: the shape copilot stores, never a real one.
 local TOKEN = "gho_" .. string.rep("F1x7", 9)
 
+-- Git's tar reads C:/x as a remote host, and a forge never has such a path. No
+-- absolute path on Linux or macOS matches.
+local POSIX_ROOT = ROOT:gsub("^(%a):/", function(d) return "/" .. d:lower() .. "/" end)
+
 fs.mkdir(REL .. "/bin")
 fs.write(REL .. "/bin/vault-cli.sh", table.concat({
     "#!/usr/bin/env bash",
@@ -83,8 +87,8 @@ local function run(script, args, extra)
         "FAKE_TOKEN=" .. TOKEN,
         "TILLANDSIAS_LIB_COMMON=" .. ABS .. "/lib-common.sh",
         "TILLANDSIAS_OAUTH_PROVIDER=copilot",
-        "COPILOT_HOME=" .. ROOT .. "/" .. rel .. "/forge-home",
-        "TILLANDSIAS_COPILOT_LOGIN_HOME=" .. ROOT .. "/" .. rel .. "/shm/login-home" }
+        "COPILOT_HOME=" .. POSIX_ROOT .. "/" .. rel .. "/forge-home",
+        "TILLANDSIAS_COPILOT_LOGIN_HOME=" .. POSIX_ROOT .. "/" .. rel .. "/shm/login-home" }
     for _, e in ipairs(extra or {}) do argv[#argv + 1] = e end
     argv[#argv + 1] = "bash"
     argv[#argv + 1] = SRC .. "/" .. script
@@ -117,7 +121,7 @@ local function in_case(rel, script, args)
         "PATH=" .. ABS .. "/bin:" .. (env.get("PATH") or "/usr/bin:/bin"),
         "VAULT_STORE=" .. ROOT .. "/" .. rel .. "/vault",
         "TILLANDSIAS_OAUTH_PROVIDER=copilot",
-        "COPILOT_HOME=" .. ROOT .. "/" .. rel .. "/" .. (args.home or "forge-home"),
+        "COPILOT_HOME=" .. POSIX_ROOT .. "/" .. rel .. "/" .. (args.home or "forge-home"),
         "bash", SRC .. "/" .. script, args[1] }, timeout_ms = 60000 })
 end
 local h1 = in_case(c1, "provider-oauth-vault.sh", { "harvest" })
