@@ -112,6 +112,23 @@ while [ "$rc" -eq 1 ] && [ "$continue_max" -gt 0 ] && [ "$forwarded_shutdown" -e
     run_started="$(date -u +%s)"
     argv=("$@")
     unset 'argv[${#argv[@]}-1]'
+    # 2965-g4cx (macuahuitl 2026-12-19 06:34Z: two --continue attempts replayed
+    # the same oversize session and both overflowed): after a context overflow
+    # the session is NOT continued. OpenCode 1.19.6 has no non-interactive
+    # compaction (`run` has no compact flag, `session` only list/delete, and
+    # /compact is a TUI keybind), so the same command runs in a FRESH session
+    # (no continue flag) with HARNESS_CONTINUE_OVERFLOW_PROMPT, the original
+    # prompt (the last argument) and, when set, HARNESS_CONTINUE_OVERFLOW_TAIL:
+    # a first-turn-sized context, never the one that overflowed.
+    if [ "$reason" = context-overflow ] && [ -n "${HARNESS_CONTINUE_OVERFLOW_PROMPT:-}" ]; then
+        reseed="note:harness-continue-reseed:harness=${HARNESS_NAME}:attempt=${continues}:mode=fresh-session"
+        echo "$reseed"
+        echo "$reseed" >&2
+        reseed_prompt="${HARNESS_CONTINUE_OVERFLOW_PROMPT}"$'\n\n'"${!#}"
+        [ -n "${HARNESS_CONTINUE_OVERFLOW_TAIL:-}" ] && reseed_prompt+=$'\n\n'"${HARNESS_CONTINUE_OVERFLOW_TAIL}"
+        run_child "${argv[@]}" "$reseed_prompt"
+        continue
+    fi
     run_child "${argv[@]}" "${HARNESS_CONTINUE_FLAG:---continue}" "$HARNESS_CONTINUE_PROMPT"
 done
 

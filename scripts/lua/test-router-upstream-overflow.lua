@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2952-5rcx, spec:inference-policy-router
+-- @trace order:2952-5rcx, order:2965-g4cx, spec:inference-policy-router
 --
 -- test-router-upstream-overflow.lua — macuahuitl 2026-12-18 23:20Z: a
 -- demon_attack `opencode run` lane (OpenCode 1.19.6, Qwen4-35B-A3B per-slot
@@ -36,6 +36,10 @@
 --                      (limit.input - min(20000, limit.output)) is <= 100000,
 --                      live and written
 --   8 IDENTICAL        control: an in-budget turn's body is byte-identical
+--   9 GUESSED-NO-WAIVER (2965-g4cx, macuahuitl 2026-12-19 06:34Z) a CODE model
+--                      with no param_set, downloaded but not resident (its
+--                      262144 is chat_ctx_size taken as one slot), does not
+--                      waive Qwen4's per-slot guard: the turn is trimmed
 -- Arms 2-7 are red on linux-next before 2952-5rcx (1 and 8 hold).
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-upstream-overflow.lua
@@ -194,6 +198,13 @@ out.trim = brief(await scenario(q4Prof, q4State(), [{ payload: turn([sys, { role
 out.cap = brief(await scenario(q4Prof, q4State(), [{ payload: turn([sys, { role: "user", content: "go" }, { role: "assistant", content: "c".repeat(360000) }, { role: "user", content: "next" }], { max_tokens: 32000 }), session: "s5" }]));
 out.trunc = brief(await scenario(q4Prof, q4State(), [{ payload: small("MARK-TRUNC-JSON"), session: "s6" }, { payload: { ...small("MARK-TRUNC-SSE"), stream: true }, session: "s7" }]));
 out.limits = await scenario(null, { cat: [llm(Q4, 262144, 20)], loaded: [loaded(Q4, 262144)] }, [{ limits: [Q4] }], "linux-cuda", realRoles);
+// 2965-g4cx: a CODE model with no param_set (Qwen3.6-MTP shape: chat_ctx_size
+// 262144 taken as one slot), downloaded but not resident, must not waive the
+// per-slot guard for the resident Qwen4: the same over-slot turn is trimmed.
+const Q36 = "Qwen3.6-35B-A3B-MTP-GGUF";
+const q36Prof = { ...q4Prof, roles: { ...q4Prof.roles, CODE: [Q4, Q36], THINK: [Q4, Q36] } };
+out.guessed = brief(await scenario(q36Prof, { cat: [llm(Q4, 262144, 20), llm(Q36, 32768, 20)], loaded: [loaded(Q4, 262144)] }, [{ payload: turn([sys, { role: "user", content: "LATEST-USER-MARKER fix it" },
+  call("a"), { role: "tool", tool_call_id: "a", content: "OLD ".repeat(90000) }, call("b"), { role: "tool", tool_call_id: "b", content: "NEW ".repeat(15000) }]), session: "s9" }]));
 const plain = small("hello");
 const idr = await scenario(q4Prof, q4State(), [{ payload: plain, session: "s8" }]);
 out.identical = { status: idr.replies[0]?.status, same: idr.replies[0]?.sent?.[0] === JSON.stringify({ ...plain, model: Q4 }) };
@@ -242,6 +253,10 @@ local w = (((((l.written or {}).provider or {}).lemonade or {}).models or {})["Q
 local function usable(x) return (x.input or 0) - math.min(20000, x.output or 0) end
 arm("7 RESERVE Qwen4 limit.output 16384, OpenCode's trigger input - min(20000, output) <= 100000, live and written",
     live.output == 16384 and w.output == 16384 and usable(live) <= 100000 and usable(w) <= 100000 and usable(w) > 0, show(live) .. " " .. show(w))
+local g, gs = rep(r.guessed, 1), sent(r.guessed, 1)
+arm("9 GUESSED-NO-WAIVER a non-resident CODE model with no param_set (guessed 262144) does not waive Qwen4's per-slot guard: the over-slot turn is trimmed, sent to Qwen4",
+    g.status == 200 and gs.elided == true and gs.len < 131072 * 3 and has(r.guessed.log, "note=router:turn-trimmed bytes_before="),
+    show(g.status) .. " " .. brief(gs) .. " " .. tostring(r.guessed.log):sub(1, 400))
 arm("8 IDENTICAL control: an in-budget turn's body is byte-identical",
     r.identical.status == 200 and r.identical.same == true, show(r.identical))
 
