@@ -43,12 +43,22 @@ exit "$rc"
 end
 local function ok(x) return x.rc == 0 and not x.left and text.contains(x.out, "\nok:clear-vault-credentials:") end
 local function partial(x) return x.rc ~= nil and x.rc ~= 0 and x.left and text.contains(x.out, "\nwarn:clear-vault-credentials:partial") end
-local x = case(true, "resolve")
+local x
+-- 2974-q53a: a folder nobody may write to is how arms 1-3 get a removal refused.
+local ro = T:scratch("ro")
+T:must{ "chmod", "a-w", ro.abs }
+local refusable = T:run{ "test", "-w", ro.abs }.code ~= 0
+T:must{ "chmod", "u+w", ro.abs }
+if not refusable then
+    out.line("skip: 1 2 3 a folder cannot be made read-only here (Windows), so no removal is refused")
+else
+x = case(true, "resolve")
 T:arm("1 a locked vault-data goes through podman unshare, and says so", ok(x) and text.contains(x.out, "via podman unshare"), x.why)
 x = case(true, "refuse")
 T:arm("2 both removals refused: partial, non-zero", partial(x) and x.calls ~= "", x.why)
 x = case(true, "absent")
 T:arm("3 no podman to retry with: partial, non-zero", partial(x), x.why)
+end
 x = case(false, "refuse")
 T:arm("4 a removable one clears and never calls podman", ok(x) and x.calls == "", x.why .. x.calls)
 T:finish()

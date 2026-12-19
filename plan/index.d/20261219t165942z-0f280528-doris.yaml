@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: fleet-agents-discovers-agents-across-harnesses
+    field: status
+    value: ready
+    ts: "2026-12-19T16:59:42Z"
+    host: doris
+
+events:
+  - packet_id: fleet-agents-discovers-agents-across-harnesses
+    event:
+      type: note
+      ts: "2026-12-19T16:59:42Z"
+      host: doris
+      summary: |-
+        Released on the coordinator's word. The one-host list is PR 2595, held for the operator's wording OK. Left after it: agents on other hosts, which needs a cross-host rung (1506-7tq4 or 2539-cftr).

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-portable-digest-fixtures-path-farm-carries-no-interpreter-for-shasum
+    field: status
+    value: ready
+    ts: "2026-12-19T17:59:27Z"
+    host: doris
+
+events:
+  - packet_id: the-portable-digest-fixtures-path-farm-carries-no-interpreter-for-shasum
+    event:
+      type: note
+      ts: "2026-12-19T17:59:27Z"
+      host: doris
+      summary: |-
+        Released on the coordinator's word so doris can take 2974-q53a. The work is finished in PR 2625, which completes this row; do not pick it up. Doris closes it again once 2625 lands.

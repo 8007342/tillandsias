@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: credential-probe-fixture-stubs-are-shadowed-on-msys-because-git-bash-prepends-usr-bin
+    field: status
+    value: completed
+    ts: "2026-12-19T17:26:38Z"
+    host: doris
+
+events:
+  - packet_id: credential-probe-fixture-stubs-are-shadowed-on-msys-because-git-bash-prepends-usr-bin
+    event:
+      type: completed
+      ts: "2026-12-19T17:26:38Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: a3d01cff7 test-credential-cold-state-probe.lua ok
+  - packet_id: credential-probe-fixture-stubs-are-shadowed-on-msys-because-git-bash-prepends-usr-bin
+    event:
+      type: note
+      ts: "2026-12-19T17:26:38Z"
+      host: doris
+      summary: |-
+        Rerun on trunk on native Windows, 2026-12-19: 3 arms pass and the six stub-host arms are named as skips, which is what the row asked for.

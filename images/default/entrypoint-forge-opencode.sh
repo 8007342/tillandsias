@@ -431,8 +431,21 @@ if [ -n "${TILLANDSIAS_OPENCODE_PROMPT:-}" ]; then
     # (harness-supervisor.sh), never --continue on the session that overflowed.
     export HARNESS_CONTINUE_OVERFLOW_PROMPT="A previous attempt at this task ran out of context and its session was closed. This is a new session with the same task. Check the current state (git status, git log, the files already changed) before repeating any step, and do not redo work that is already done. The task was:"
     export HARNESS_CONTINUE_OVERFLOW_TAIL="Continue with the remaining steps. When everything is done, end with DONE. If you cannot continue, end with BLOCKED: <reason>."
+    # 2957-d7vr: a small local model may end its turn mid-task and `opencode run`
+    # then exits 0. The prompt ends with the completion suffix, and an exit 0
+    # whose final text does not end with DONE or BLOCKED: <reason> continues the
+    # session with the SAME continuation sentence as the overflow reseed (one
+    # constant), at most TILLANDSIAS_OPENCODE_IDLE_CONTINUE_MAX times (default
+    # 5; 0 turns it off), on its own counter.
+    OC_COMPLETION_SUFFIX="When the task is complete, end your final message with DONE; if you are blocked, end with BLOCKED: <reason>."
+    export HARNESS_COMPLETION_SUFFIX="$OC_COMPLETION_SUFFIX"
+    export HARNESS_IDLE_CONTINUE_MAX="${TILLANDSIAS_OPENCODE_IDLE_CONTINUE_MAX:-5}"
+    export HARNESS_IDLE_CONTINUE_PROMPT="$HARNESS_CONTINUE_OVERFLOW_TAIL"
+    export HARNESS_IDLE_READER="/usr/local/bin/opencode-session-tail"
     exec /usr/local/bin/harness-supervisor opencode \
-        "$OC_BIN" run "${oc_auto_args[@]}" "${oc_lane_args[@]}" "${oc_format_args[@]}" "$TILLANDSIAS_OPENCODE_PROMPT"
+        "$OC_BIN" run "${oc_auto_args[@]}" "${oc_lane_args[@]}" "${oc_format_args[@]}" "$TILLANDSIAS_OPENCODE_PROMPT
+
+$OC_COMPLETION_SUFFIX"
 elif [ "$IS_DIAGNOSTICS" = "true" ]; then
     trace_lifecycle "exec" "launching unattended opencode run (supervised, 767-nkkq)"
     # Execute the unattended loop run command.

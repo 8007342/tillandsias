@@ -263,6 +263,48 @@ pub fn load_all(index: &Path) -> Vec<Fragment> {
     out
 }
 
+/// ORDER 2971-4pq2. The folded ledger of `rev` as one YAML document, read out
+/// of git. Extracting it instead costs a first read of every fragment, over a
+/// minute on a Windows host. A file git cannot hand over is an error: a fold
+/// that silently misses one reads as "that line was never there".
+pub fn fold_at(root: &Path, rev: &str) -> Result<String, String> {
+    let view = crate::gitref::GitView::new(root);
+    let sha = view
+        .resolve_commit(rev)
+        .ok_or_else(|| format!("{rev} is not a commit here"))?;
+    let list = |path: &str| {
+        view.entries_at(&sha, path)
+            .ok_or_else(|| format!("git cannot list {path} at {rev}"))
+    };
+    let mut entries = list("plan/index.yaml")?;
+    if entries.is_empty() {
+        return Err(format!("no plan/index.yaml at {rev}"));
+    }
+    let mut listed = list("plan/index.d/")?;
+    listed.retain(|(_, p)| p.ends_with(".yaml"));
+    listed.sort_by(|a, b| a.1.cmp(&b.1));
+    entries.extend(listed);
+    let (ids, paths): (Vec<String>, Vec<String>) = entries.into_iter().unzip();
+    let mut base = Value::Null;
+    let mut fragments = Vec::new();
+    for (path, raw) in paths.iter().zip(view.blobs(&ids)) {
+        let raw = raw.ok_or_else(|| format!("git cannot read {path} at {rev}"))?;
+        // A malformed fragment is skipped, as load_all skips it.
+        match serde_yaml::from_str(&raw) {
+            Ok(doc) if path == "plan/index.yaml" => base = doc,
+            Err(e) if path == "plan/index.yaml" => return Err(format!("{path}: parse: {e}")),
+            Ok(doc) => fragments.push(Fragment {
+                name: path.rsplit('/').next().unwrap_or(path).to_string(),
+                path: PathBuf::from(path),
+                doc,
+                raw,
+            }),
+            Err(_) => {}
+        }
+    }
+    serde_yaml::to_string(&fold(&base, &fragments)).map_err(|e| e.to_string())
+}
+
 /// Fragment paths that exist but could not be parsed.
 ///
 /// Skipping a malformed fragment keeps the ledger readable; skipping it QUIETLY

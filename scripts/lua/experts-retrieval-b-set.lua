@@ -17,7 +17,20 @@
 --                    is refused by `verify` (set-not-frozen)
 --   overlap-control  NEGATIVE CONTROL: a planted question whose answer is also
 --                    one of its decoys is refused by the structural rules
+--   refreeze         rebuild the corpus fresh, remap moved ids, re-pin the sha
+--                    (2970-ekcw); refuses when a target vanished
+--   drift-line-control / exact-control / missing-control
+--                    the drift report's arms (synthetic corpus, no spec-index)
+--   cache-miss-control / cache-hit-control
+--                    the corpus cache key (2973-xneg): a warm cache keyed by
+--                    another chunker is rebuilt; an unchanged key is a hit
+-- Drift: on any corpus mismatch stderr carries ONE line
+--   drift:experts-frozen-set:corpus=<N>:frozen=<M>:frozen_at=<commit>:refreeze="<cmd>"
+-- then one `moved:` / `missing:` line per target. A pure count change with
+-- every id in place WARNS and stays green; moved or missing targets are red.
 -- Knobs: --set-file <path> (verify only; default the frozen set.yaml)
+--        --fresh yes (corpus only; rebuild instead of reusing the cached corpus;
+--                     the cache is keyed on commit + chunker + embedder + plan version)
 --        --plan-bin <path> (else $TILLANDSIAS_PLAN_BIN, else the probe)
 --
 -- Result: one line on stdout,
@@ -91,25 +104,170 @@ if mode == "verify" then
     done("ok", string.format("verify:%d questions, %d decoys, set %s", #set.questions, decoys, sha), 0)
 end
 
-if mode == "corpus" then
-    local set = load_or_refuse(B.SET_FILE)
-    local chunks_path, err = B.build_corpus(set.corpus_commit, plan_bin())
+-- Print the named drift report on stderr: one drift line, then one line per
+-- moved / missing target (order 2970-ekcw).
+local function report(set, r)
+    say(B.drift_line(set, r))
+    for _, m in ipairs(r.moved) do say("  moved:" .. m.tag .. "->" .. m.to) end
+    for _, m in ipairs(r.missing) do say("  missing:" .. m.tag .. ":" .. m.ref.content_hash) end
+end
+
+-- Judge a drift result: red on any moved/missing target, warn-green on a pure
+-- count change, plain ok on an exact match. `label` prefixes the ok detail.
+local function judge(set, r, label)
+    if r.any then report(set, r) end
+    if #r.missing > 0 then
+        refuse(label .. ":missing-target:" .. #r.missing .. ":" .. r.missing[1].tag,
+            #r.missing .. " set target(s) no longer exist in the corpus at " .. set.corpus_commit
+                .. " (no chunk carries the pinned path + content_hash)",
+            "pick a replacement target for each missing line deliberately, then re-freeze under a new row: " .. B.REFREEZE_CMD)
+    end
+    if #r.moved > 0 then
+        refuse(label .. ":moved-target:" .. #r.moved .. ":corpus=" .. r.corpus .. ":frozen=" .. tostring(r.frozen),
+            #r.moved .. " set id(s) now name another chunk; their pinned chunk moved (the chunker changed)",
+            "re-freeze under a new row: " .. B.REFREEZE_CMD)
+    end
+    if r.count_drift then
+        done("ok", string.format("%s:%d ids resolve at %s (%d chunks frozen; warn count-drift corpus=%d)",
+            label, r.ok, set.corpus_commit:sub(1, 8), r.frozen, r.corpus), 0)
+    end
+    done("ok", string.format("%s:%d ids resolve at %s (%d chunks)", label, r.ok, set.corpus_commit:sub(1, 8), r.corpus), 0)
+end
+
+local function corpus_chunks(set, fresh)
+    local chunks_path, err = B.build_corpus(set.corpus_commit, plan_bin(), fresh)
     if not chunks_path then
         cannot("corpus-build:" .. err, "could not rebuild the chunk corpus at " .. set.corpus_commit,
             "fetch the commit (git fetch origin) and check the plan binary runs spec-index")
     end
-    local chunks = B.read_chunks(chunks_path, false)
-    if set.corpus_chunks and #chunks ~= set.corpus_chunks then
-        refuse("corpus-size:" .. #chunks, "the corpus at " .. set.corpus_commit .. " has " .. #chunks
-            .. " chunks, the set records " .. tostring(set.corpus_chunks),
-            "the chunker changed since the freeze; ids are no longer comparable — re-freeze under a new row")
+    return B.read_chunks(chunks_path, false)
+end
+
+if mode == "corpus" then
+    local set = load_or_refuse(B.SET_FILE)
+    judge(set, B.drift(set, corpus_chunks(set, opt.fresh == "yes")), "corpus")
+end
+
+-- refreeze: rebuild the corpus FRESH with the current chunker, remap every
+-- moved id, record the new corpus_chunks, and re-pin the new sha in set.yaml's
+-- three pin sites (manifest, common.retrieval_set_b, the litmus file). Refuses
+-- when any target is missing: that needs a human choice, never a silent drop.
+if mode == "refreeze" then
+    local set = load_or_refuse(B.SET_FILE)
+    local r = B.drift(set, corpus_chunks(set, true))
+    if not r.any then done("ok", "refreeze:nothing to do (" .. r.corpus .. " chunks, every id in place)", 0) end
+    report(set, r)
+    if #r.missing > 0 then
+        refuse("refreeze:missing-target:" .. #r.missing, "a target vanished from the corpus; refreeze only remaps moved ids",
+            "replace each missing target in set.yaml by hand, then rerun refreeze")
     end
-    local n, bad = B.check_ids(set, chunks)
-    if not n then
-        refuse("corpus:" .. bad, "a set id does not resolve to its pinned chunk at " .. set.corpus_commit,
-            "the chunker or the set drifted; re-freeze under a new row")
+    local old_sha = B.sha(B.SET_FILE)
+    local text, n = B.refreeze_text(fs.read(B.SET_FILE), set, r)
+    if not text then refuse("refreeze:" .. n, "could not rewrite set.yaml", "edit the moved ids by hand") end
+    fs.write(B.SET_FILE, text)
+    local new_sha = B.sha(B.SET_FILE)
+    local litmus = "openspec/litmus-tests/litmus-experts-retrieval-b-frozen-set.yaml"
+    for _, f in ipairs({ B.MANIFEST, "lib/lua/common/retrieval_set_b.lua", litmus }) do
+        local body = fs.read(f):gsub(old_sha, new_sha)
+        if f ~= "lib/lua/common/retrieval_set_b.lua" then
+            body = body:gsub("corpus_chunks: " .. r.frozen, "corpus_chunks: " .. r.corpus)
+                :gsub("%(" .. r.frozen .. " chunks%)", "(" .. r.corpus .. " chunks)")
+                :gsub("docs=" .. r.frozen, "docs=" .. r.corpus)
+        end
+        fs.write(f, body)
     end
-    done("ok", string.format("corpus:%d ids resolve at %s (%d chunks)", n, set.corpus_commit:sub(1, 8), #chunks), 0)
+    done("ok", string.format("refreeze:%d moved id(s) remapped, corpus %s -> %d, set %s -> %s; record it under a new row",
+        n, tostring(r.frozen), r.corpus, old_sha:sub(1, 12), new_sha:sub(1, 12)), 0)
+end
+
+-- Synthetic corpus for the drift controls: every set id in place, padded to
+-- corpus_chunks (+ extra), no spec-index run.
+local function synthetic(set, extra)
+    local chunks = {}
+    for i = 1, set.corpus_chunks + (extra or 0) do chunks[i] = { id = i - 1, path = "pad", content_hash = "pad" .. i } end
+    for _, q in ipairs(set.questions) do
+        for _, ref in ipairs({ q.answer, table.unpack(q.decoys) }) do
+            chunks[ref.id + 1] = { id = ref.id, path = ref.path, content_hash = ref.content_hash }
+        end
+    end
+    return chunks
+end
+
+-- drift-line-control: a pure count change (+7 chunks) warns with the named
+-- drift line shape and stays green; exact-control: an exact corpus reports no
+-- drift; missing-control: one vanished answer is red and named.
+if mode == "drift-line-control" or mode == "exact-control" or mode == "missing-control" then
+    local set = load_or_refuse(B.SET_FILE)
+    if mode == "exact-control" then
+        local r = B.drift(set, synthetic(set, 0))
+        if r.any then refuse("exact-control:drift-reported", "an exact corpus reported drift", "check B.drift") end
+        done("ok", "exact-control:an exact corpus reports no drift (" .. r.ok .. " ids, " .. r.corpus .. " chunks)", 0)
+    end
+    if mode == "drift-line-control" then
+        local r = B.drift(set, synthetic(set, 7))
+        local line = B.drift_line(set, r)
+        local want = "^drift:experts%-frozen%-set:corpus=" .. (set.corpus_chunks + 7) .. ":frozen=" .. set.corpus_chunks
+            .. ':frozen_at=%x+:refreeze="[^"]+ refreeze %-%-plan%-bin %$P"$'
+        if r.red or not r.count_drift or not line:find(want) then
+            refuse("drift-line-control:bad-shape", "count drift gave red=" .. tostring(r.red) .. " line " .. line, "check B.drift_line")
+        end
+        done("ok", "drift-line-control:count-only drift warns green with " .. line:match("^[^:]+:[^:]+:[^:]+:[^:]+") , 0)
+    end
+    local chunks = synthetic(set, 0)
+    local q = set.questions[1]
+    chunks[q.answer.id + 1] = { id = q.answer.id, path = q.answer.path, content_hash = "0000000000000000" }
+    local r = B.drift(set, chunks)
+    if not r.red or #r.missing ~= 1 or not r.missing[1].tag:find("^" .. q.id .. ":answer:") then
+        refuse("missing-control:not-red", "a vanished answer was not reported missing", "check B.drift")
+    end
+    done("ok", "missing-control:a vanished target is red and named (" .. r.missing[1].tag .. ")", 0)
+end
+
+-- cache-miss-control / cache-hit-control (2973-xneg): a warm cache at a
+-- throwaway base, keyed with a DIFFERENT chunker hash and holding the stale
+-- pre-refreeze count, is a miss and is rebuilt (the stub builder writes an
+-- exact corpus, so the rebuilt corpus shows no drift); an unchanged key is a
+-- hit and the builder is never called. No spec-index run, no git archive.
+if mode == "cache-miss-control" or mode == "cache-hit-control" then
+    local set = load_or_refuse(B.SET_FILE)
+    local base = B.SCRATCH .. "/cache-control-" .. tostring(time.now_ms()) .. "-" .. tostring(math.random(100000, 999999))
+    local chunker, pv = "new-chunker-hash", "tillandsias-plan 0.0.0+control"
+    local function write_chunks(path, recs)
+        local lines = {}
+        for _, c in ipairs(recs) do lines[#lines + 1] = json.encode(c) end
+        fs.write(path, table.concat(lines, "\n") .. "\n")
+    end
+    fs.mkdir(base .. "/index")
+    local old_chunker = mode == "cache-miss-control" and "old-chunker-hash" or chunker
+    -- the warm cache: 32826 chunks (the pre-refreeze count), keyed by old_chunker
+    local warm = {}
+    for i = 1, 32826 do warm[i] = { id = i - 1, path = "stale", content_hash = "stale" .. i } end
+    write_chunks(base .. "/index/chunks.jsonl", warm)
+    fs.write(base .. "/" .. B.CACHE_KEY_FILE, B.cache_key(set.corpus_commit, old_chunker, B.EMBEDDER, pv))
+    local calls = 0
+    local function builder(_, _, _, b)
+        calls = calls + 1
+        write_chunks(b .. "/index/chunks.jsonl", synthetic(set, 0))
+        return nil
+    end
+    local path, err, state = B.build_corpus(set.corpus_commit, "unused", false,
+        { base = base, chunker = chunker, plan_version = pv, builder = builder })
+    if not path then cannot("cache-control:" .. tostring(err), "the controlled build failed", "check B.build_corpus") end
+    local r = B.drift(set, B.read_chunks(path))
+    proc.run({ argv = { "rm", "-rf", base }, cwd = fixture.repo_root(), timeout_ms = 60000 })
+    if mode == "cache-miss-control" then
+        if state ~= "rebuilt:key-mismatch" or calls ~= 1 or r.any then
+            refuse("cache-miss-control:stale-cache-trusted", "a cache keyed by another chunker gave state=" .. tostring(state)
+                .. " builds=" .. calls .. " corpus=" .. r.corpus, "B.build_corpus must treat a key mismatch as a miss and rebuild")
+        end
+        done("ok", "cache-miss-control:a cache keyed by another chunker is rebuilt (32826 -> " .. r.corpus
+            .. " chunks, no drift)", 0)
+    end
+    if state ~= "hit" or calls ~= 0 then
+        refuse("cache-hit-control:unchanged-key-rebuilt", "an unchanged key gave state=" .. tostring(state) .. " builds=" .. calls,
+            "B.cache_state must hit when the key file matches")
+    end
+    done("ok", "cache-hit-control:an unchanged key reuses the cache (" .. r.corpus .. " chunks, 0 builds)", 0)
 end
 
 if mode == "tamper-control" then
@@ -149,4 +307,4 @@ if mode == "overlap-control" then
 end
 
 cannot("unknown-mode:" .. tostring(mode), "the first argument names the mode",
-    "use verify | corpus | tamper-control | overlap-control")
+    "use verify | corpus | refreeze | tamper-control | overlap-control | drift-line-control | exact-control | missing-control")

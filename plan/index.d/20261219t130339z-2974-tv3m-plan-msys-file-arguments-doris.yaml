@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: plan-binary-cannot-open-an-msys-file-argument-on-windows
+    order: 2974-tv3m
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, plan]
+    related: [2453-ap8y, 2969-m5zx]
+    title: "on native Windows tillandsias-plan cannot open --index /c/x, script run /c/x.lua or json get <expr> /c/x.json"
+    context: |
+      Measured on doris, 2026-12-19. Git's bash translates the path when it starts the binary itself; a script runner or another
+      native program that passes one does not, and the read fails with os error 3.
+    next_action: "translate the path where those three open their file"
+    exit_criteria:
+      - "--index, script run and json get each open a file named by its msys path"
+    verifiable_closure: "crates/tillandsias-plan/tests/msys_paths.rs on native Windows"
+    unscoreable: "test-scored"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-19T13:03:39Z", host: doris, summary: "found by the native Windows sweep of the Lua fixtures"}

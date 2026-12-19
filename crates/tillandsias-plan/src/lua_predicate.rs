@@ -187,6 +187,56 @@ fn windows_path_list(list: &str, git_root: Option<&str>) -> String {
     out.join(";")
 }
 
+/// ORDER 2973-rqxz. The program Windows can start, from the path a script names:
+/// `/c/x/y.sh` is `C:/x/y.sh`, and `/bin/x` and `/usr/bin/x` are Git's own.
+/// Git's `bin` holds the launchers for bash and sh, `usr/bin` all the rest.
+fn windows_program(program: &str, git_root: Option<&str>) -> String {
+    let name = program
+        .strip_prefix("/usr/bin/")
+        .or_else(|| program.strip_prefix("/bin/"));
+    match (name, git_root) {
+        (Some(n), Some(g)) if Path::new(&format!("{g}/bin/{n}.exe")).is_file() => {
+            format!("{g}/bin/{n}")
+        }
+        (Some(n), Some(g)) => format!("{g}/usr/bin/{n}"),
+        _ => host_path_str(program).into_owned(),
+    }
+}
+
+/// ORDER 2979-zyid. Git's `env` searches the PATH it is given as an argument, and
+/// only in the POSIX form: `C:/x` ends at its colon there, so `env PATH=... bash`
+/// finds nothing. Rewrites each `PATH=` among env's own assignments, which end at
+/// the first argument that is neither an option nor a NAME=value.
+fn posix_path_for_env(argv: &mut [String], git_root: Option<&str>) {
+    let Some((program, args)) = argv.split_first_mut() else {
+        return;
+    };
+    let name = program.rsplit(['/', '\\']).next().unwrap_or("");
+    if name.trim_end_matches(".exe") != "env" {
+        return;
+    }
+    for a in args
+        .iter_mut()
+        .take_while(|a| a.starts_with('-') || a.contains('='))
+    {
+        let Some(list) = a.strip_prefix("PATH=") else {
+            continue;
+        };
+        let posix = windows_path_list(list, git_root)
+            .split(';')
+            .map(|e| {
+                let e = e.replace('\\', "/");
+                match e.split_once(":/") {
+                    Some((d, rest)) if d.len() == 1 => format!("/{}/{rest}", d.to_lowercase()),
+                    _ => e,
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(":");
+        *a = format!("PATH={posix}");
+    }
+}
+
 /// Git for Windows' root, asked of git once.
 fn git_root() -> Option<&'static str> {
     static ROOT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -218,6 +268,13 @@ pub(crate) fn base_env_command(
     call: &[(String, String)],
     unset: &[String],
 ) -> Result<tillandsias_exec::Command, crate::child_env::EnvRefusal> {
+    let mut argv = argv;
+    if cfg!(windows)
+        && let Some(program) = argv.first_mut()
+    {
+        *program = windows_program(program, git_root());
+        posix_path_for_env(&mut argv, git_root());
+    }
     Ok(crate::child_env::ChildEnv::for_call(call, unset)?.command(argv))
 }
 
@@ -778,7 +835,7 @@ pub(crate) fn strip_verbatim(p: PathBuf) -> PathBuf {
 /// fixtures failed on this alone). Translate a leading `/<letter>/` (or a bare
 /// `/<letter>`) to `<LETTER>:/`. Windows only; everywhere else `/c/x` is an
 /// ordinary absolute path and is returned unchanged.
-pub(crate) fn host_path_str(s: &str) -> std::borrow::Cow<'_, str> {
+pub fn host_path_str(s: &str) -> std::borrow::Cow<'_, str> {
     if cfg!(windows) {
         let b = s.as_bytes();
         if b.len() >= 2
@@ -2199,6 +2256,60 @@ mod tests {
         if cfg!(windows) {
             assert_eq!(windows_path_list("/c/w:/d/x", g), "C:/w;D:/x");
         }
+    }
+
+    #[test]
+    fn a_unix_program_path_becomes_gits_own() {
+        let g = Some("Z:/no-such-git");
+        for (program, want) in [
+            ("/usr/bin/env", "Z:/no-such-git/usr/bin/env"),
+            ("/bin/sleep", "Z:/no-such-git/usr/bin/sleep"),
+            ("git", "git"),
+            ("C:/x/y.exe", "C:/x/y.exe"),
+            ("/usr/local/bin/x", "/usr/local/bin/x"),
+        ] {
+            assert_eq!(windows_program(program, g), want, "{program}");
+        }
+        assert_eq!(windows_program("/usr/bin/env", None), "/usr/bin/env");
+        if cfg!(windows) {
+            assert_eq!(windows_program("/c/x/y.sh", g), "C:/x/y.sh");
+            for program in ["/usr/bin/env", "/bin/bash", "/bin/sh"] {
+                let p = windows_program(program, git_root());
+                assert!(Path::new(&format!("{p}.exe")).is_file(), "{program} -> {p}");
+            }
+        }
+    }
+
+    /// ORDER 2979-zyid.
+    #[test]
+    fn a_path_given_to_env_takes_the_form_gits_env_searches() {
+        let run = |args: &[&str]| {
+            let mut v: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            posix_path_for_env(&mut v, Some("C:/Git"));
+            v
+        };
+        let mixed = "PATH=C:/w/bin:D:\\tools;C:\\Windows:/usr/bin";
+        assert_eq!(
+            run(&[
+                "C:/Git/usr/bin/env",
+                "-i",
+                "A=b",
+                mixed,
+                "bash",
+                "PATH=C:/kept"
+            ]),
+            [
+                "C:/Git/usr/bin/env",
+                "-i",
+                "A=b",
+                "PATH=/c/w/bin:/d/tools:/c/Windows:/c/Git/usr/bin",
+                "bash",
+                "PATH=C:/kept",
+            ]
+        );
+        assert_eq!(run(&["env", "PATH="]), ["env", "PATH="]);
+        assert_eq!(run(&["printf", mixed]), ["printf", mixed]);
+        assert!(run(&[]).is_empty());
     }
 
     /// The door applies both: a child runs in an msys cwd and finds a program
