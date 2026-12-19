@@ -669,7 +669,7 @@ const USAGE: &str = concat!(
     "                                     capability_tags, depends_on, owned_files, related) with\n",
     "                                     the whole new list. The latest replace by (ts, host) is\n",
     "                                     the folded value; the declaration is never edited.\n",
-    "           set-field <id|order> <field> <value> [--ts ISO] [--host H] [--reason TEXT]\n",
+    "           set-field <id|order> <field> <value> [--ts ISO] [--host H] [--agent A] [--reason TEXT]\n",
     "                                     ORDER 636-9m79. Correct a packet field by writing the LWW\n",
     "                                     channel as a NEW fragment. USE THIS instead of hand-authoring:\n",
     "                                     re-declaring a packet under `packets:` is a G-Set no-op that\n",
@@ -11193,6 +11193,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 "--value-file",
                 "--story",
                 "--over-wip",
+                "--agent",
             ];
             const BOOL_FLAGS: &[&str] = &["--append", "--replace", "--backfill"];
 
@@ -11216,7 +11217,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                                  \n\
                                  set-field accepts:\n\
                                    with a value: --ts --host --reason --evidence --reopen-evidence --value-file\n\
-                                                 --story --over-wip\n\
+                                                 --story --over-wip --agent\n\
                                    on their own: --append --replace --backfill\n\
                                  \n\
                                  For long prose use --value-file <path>, so no shell ever sees the text."
@@ -11241,6 +11242,13 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             // this reason; set-field offering only a positional <value> is what
             // pushed long-form writes through shell quoting in the first place,
             // and a long-form field is where a mangled value does the most harm.
+            // ORDER 2525-prow: optional, and held to append-event's grammar.
+            let agent = args.iter().any(|a| a == "--agent").then(|| {
+                writer_agent_from(flagged("--agent"), None).unwrap_or_else(|msg| {
+                    eprintln!("{msg}");
+                    std::process::exit(2);
+                })
+            });
             let value_file = flagged("--value-file");
             if let Some(ref vf) = value_file {
                 if positional.len() > 2 {
@@ -11693,6 +11701,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 body.push_str(&format!("      ts: \"{ts}\"\n"));
                 body.push_str(&format!("      host: {host}\n"));
                 body.push_str(&format!("      summary: {}", prose_block_scalar(&note, 8)));
+                let body = fragments::with_agent(&body, agent.as_deref());
                 if let Err(e) = std::fs::write(&path, body) {
                     eprintln!("error: write {}: {e}", path.display());
                     std::process::exit(1);
@@ -11989,6 +11998,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             }
             let body =
                 fragments::set_field_fragment_body(&pid, &field, &value, &ts, &host, &event_blocks);
+            let body = fragments::with_agent(&body, agent.as_deref());
             let body = match claim_story {
                 Some(ref st) => fragments::with_claim_story(&body, st),
                 None => body,

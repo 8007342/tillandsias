@@ -1006,6 +1006,27 @@ pub fn with_claim_story(body: &str, story: &str) -> String {
     out
 }
 
+/// ORDER 2525-prow — name the writing agent after each entry's `host:` line. The
+/// fold ignores the key on a status entry; an event carries it as append-event's does.
+pub fn with_agent(body: &str, agent: Option<&str>) -> String {
+    let Some(agent) = agent else {
+        return body.to_string();
+    };
+    let mut out = String::with_capacity(body.len() + 120);
+    // A value's own lines sit deeper than its entry's keys, so the indent decides.
+    let mut key = "    host: ";
+    for line in body.split_inclusive('\n') {
+        out.push_str(line);
+        if line.starts_with("events:") {
+            key = "      host: ";
+        } else if line.starts_with(key) {
+            let indent = &key[..key.len() - "host: ".len()];
+            out.push_str(&format!("{indent}agent_id: {agent}\n"));
+        }
+    }
+    out
+}
+
 /// ORDER 1458-8y85 — insert `replaces_sha256: "<hex>"` into the FIRST status
 /// entry of a set-field body (the one row set-field writes), right after its
 /// `host:` line. The fold ignores the key; check-append-vs-origin-fold.lua reads it.
