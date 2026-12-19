@@ -5188,11 +5188,12 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     # The musl target exists only where it is installed (the Linux builder);
     # elsewhere the pass says it did not run, by name.
+    _musl_targets="$(rustup target list --installed 2>/dev/null || true)"
     # shellcheck disable=SC2086
     if _class_may_skip cargo-clippy-musl $_CARGO_CLIPPY_INPUTS; then
     # shellcheck disable=SC2086
     _class_skip_line cargo-clippy-musl $_CARGO_CLIPPY_INPUTS
-    elif ! rustup target list --installed 2>/dev/null | grep -qx x86_64-unknown-linux-musl; then
+    elif [[ $'\n'"$_musl_targets"$'\n' != *$'\n'x86_64-unknown-linux-musl$'\n'* ]]; then
     _info "not-run:cargo-clippy-musl:target-not-installed — x86_64-unknown-linux-musl is not installed here"
     else
     _step "Running clippy (strict, musl: tray, then listen-vsock)..."
