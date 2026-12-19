@@ -69,7 +69,11 @@ On each OS the tray SHALL subscribe to the OS memory-pressure events (PSI
 triggers on Linux/WSL, memory notifications on Windows, a pressure source on
 macOS) and SHALL read device memory once per load admission without spawning
 a process. Any continuous sampler SHALL run no more often than every 60 s and
-export OTel metrics; faster sampling is pending operator approval.
+export OTel metrics, except that while a model load is in flight memory SHALL
+be read in 1 s bursts. Lemonade's own `auto_evict` SHALL be disabled (the
+lane sets `auto_evict=false`), and on Linux a PSI trigger SHALL replace the
+15 s `memory_stall_watch` poll. (Approved 2026-12-19, operator, coordinator
+session; ratified in order 2953-a6cq.)
 
 @trace order:2568-tj5m
 

@@ -1064,11 +1064,24 @@ async function resourcesNow(signal) {
   return v;
 }
 // 2918-hy7e: MiB of context cache per 1k tokens at f16 (llama.cpp's default).
-// Default: the Qwen3 4B shape, 36 layers x 8 KV heads x 128 x (K + V) x 2 bytes
-// = 144 KiB a token; on doris that 4B took 12.5 GB at ctx 65536, 9.2 of them
-// cache. Qwen4 measured 20 at q8_0 (2875-3w9v), so 38 at f16. The lane's fit
-// guard (2950-sviz) holds the same figures as loaded on linux-cuda (q8_0).
-const KV_MIB_PER_1K = { "Qwen4-35B-A3B-GGUF": 38 }, KV_MIB_PER_1K_DEFAULT = 144;
+// 2953-a6cq: the table is DATA, kv_mib_per_1k_f16 in local-models-roles.json
+// (sources in its _kv_mib_per_1k_f16_why), the one table the lane's fit guard
+// (2950-sviz) also reads. Read from the role map whatever the profile; with no
+// readable map every model counts at the default 144 (the larger, fail safe).
+function loadKvTable() {
+  const candidates = [process.env.OPENCODE_ROUTER_ROLES_FILE,
+    new URL("./local-models-roles.json", import.meta.url), "/usr/local/lib/tillandsias/local-models-roles.json"].filter(Boolean);
+  for (const file of candidates) {
+    try {
+      const t = JSON.parse(readFileSync(file, "utf8")).kv_mib_per_1k_f16;
+      if (t && typeof t === "object") return t;
+    } catch {}
+  }
+  return {};
+}
+const KV_TABLE = loadKvTable();
+const KV_MIB_PER_1K_DEFAULT = Number(KV_TABLE.default) > 0 ? Number(KV_TABLE.default) : 144;
+const kvPer1k = id => (id !== "default" && Number(KV_TABLE[id]) > 0 ? Number(KV_TABLE[id]) : KV_MIB_PER_1K_DEFAULT);
 // Bytes per value against f16, block overhead included; an unknown type is f16.
 const KV_TYPE = { q8_0: 17 / 32, q4_0: 9 / 32 };
 function kvMib(id, ctx) {
@@ -1076,7 +1089,7 @@ function kvMib(id, ctx) {
   const args = String(PROFILE.llamacpp_args?.[id] ?? "");
   const half = (key, flag) => KV_TYPE[set?.[key] ?? args.match(flag)?.[1]] ?? 1;
   const type = (half("ctk", /(?:^|\s)(?:-ctk|--cache-type-k)[\s=]+(\S+)/) + half("ctv", /(?:^|\s)(?:-ctv|--cache-type-v)[\s=]+(\S+)/)) / 2;
-  return ctx / 1024 * (KV_MIB_PER_1K[id] ?? KV_MIB_PER_1K_DEFAULT) * type;
+  return ctx / 1024 * kvPer1k(id) * type;
 }
 // Whether sending to `model` would be a cold load that does not fit. Only while
 // a LARGE model is resident (with none, nothing changes: the pool bound in
