@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: stale-base-revert-guard-misses-merge-deletions
+    field: status
+    value: completed
+    ts: "2026-12-19T07:43:10Z"
+    host: windows
+
+events:
+  - packet_id: stale-base-revert-guard-misses-merge-deletions
+    event:
+      type: completed
+      ts: "2026-12-19T07:43:10Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 916bacd5d test-no-stale-base-revert.lua ok:no-stale-base-revert:11 arms on Windows and Linux
+  - packet_id: stale-base-revert-guard-misses-merge-deletions
+    event:
+      type: note
+      ts: "2026-12-19T07:43:10Z"
+      host: windows
+      summary: |-
+        Arm 10 (a merge commit deletes a file, fast-forward push) was refused before the fix. The reported stable move 1dfa88f2 to 19e52560 already passed on trunk, apparently through 2659-93p6.
