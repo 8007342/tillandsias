@@ -102,6 +102,9 @@ COPY harness-supervisor.sh /usr/local/bin/harness-supervisor
 # 1385-h6uz: announce each opencode tool call as it STARTS (opencode run prints
 # a call only on completion, so a long build was silent for hours).
 COPY opencode-tool-start-follower.sh /usr/local/bin/opencode-tool-start-follower
+# 2957-d7vr: the final assistant text and tool count of the last opencode run,
+# read from opencode.db, for the supervisor's continue-until-DONE check.
+COPY opencode-session-tail.sh /usr/local/bin/opencode-session-tail
 # Model:/Lane: commit trailers for the prepare-commit-msg hook (order 2886-qv5i).
 COPY model-provenance.sh /usr/local/bin/tillandsias-model-provenance
 # 1941-rlim: a provider usage limit is reported as itself and holds later
@@ -205,6 +208,7 @@ RUN chmod +x /usr/local/bin/tillandsias-entrypoint.sh \
              /usr/local/bin/tillandsias-brew-shim-exec \
              /usr/local/bin/harness-supervisor \
              /usr/local/bin/opencode-tool-start-follower \
+             /usr/local/bin/opencode-session-tail \
              /usr/local/bin/tillandsias-model-provenance \
              /usr/local/bin/vault-cli.sh \
              /usr/local/bin/codex-device-auth \

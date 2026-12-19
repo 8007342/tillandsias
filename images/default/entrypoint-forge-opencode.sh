@@ -426,8 +426,21 @@ if [ -n "${TILLANDSIAS_OPENCODE_PROMPT:-}" ]; then
     export HARNESS_CONTINUE_MARKER="${OPENCODE_ROUTER_RECOVERABLE_FILE:-/tmp/opencode-router-recoverable}"
     export HARNESS_CONTINUE_FLAG="--continue"
     export HARNESS_CONTINUE_PROMPT="Continue the task from where it stopped. The last step ended on a recoverable error (context size or a busy model); check the current state before repeating any action."
+    # 2957-d7vr: a small local model may end its turn mid-task and `opencode run`
+    # then exits 0. The prompt asks for a completion token, and an exit 0 whose
+    # final text does not end with DONE or BLOCKED: <reason> continues the
+    # session, at most TILLANDSIAS_OPENCODE_IDLE_CONTINUE_MAX times (default 5;
+    # 0 turns it off), on its own counter. The wording lives in the two
+    # constants below (pending operator review).
+    OC_COMPLETION_SUFFIX="When the task is complete, end your final message with DONE; if you are blocked, end with BLOCKED: <reason>."
+    OC_IDLE_CONTINUE_PROMPT="Continue with the remaining steps. When everything is done, end with DONE. If you cannot continue, end with BLOCKED: <reason>."
+    export HARNESS_IDLE_CONTINUE_MAX="${TILLANDSIAS_OPENCODE_IDLE_CONTINUE_MAX:-5}"
+    export HARNESS_IDLE_CONTINUE_PROMPT="$OC_IDLE_CONTINUE_PROMPT"
+    export HARNESS_IDLE_READER="/usr/local/bin/opencode-session-tail"
     exec /usr/local/bin/harness-supervisor opencode \
-        "$OC_BIN" run "${oc_auto_args[@]}" "${oc_lane_args[@]}" "${oc_format_args[@]}" "$TILLANDSIAS_OPENCODE_PROMPT"
+        "$OC_BIN" run "${oc_auto_args[@]}" "${oc_lane_args[@]}" "${oc_format_args[@]}" "$TILLANDSIAS_OPENCODE_PROMPT
+
+$OC_COMPLETION_SUFFIX"
 elif [ "$IS_DIAGNOSTICS" = "true" ]; then
     trace_lifecycle "exec" "launching unattended opencode run (supervised, 767-nkkq)"
     # Execute the unattended loop run command.
