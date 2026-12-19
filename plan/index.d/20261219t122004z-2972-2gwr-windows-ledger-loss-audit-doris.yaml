@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: audit-ledger-lines-lost-by-windows-pushes-the-guard-skipped
+    order: 2972-2gwr
+    status: ready
+    kind: verification
+    priority: p2
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, plan, ledger, audit]
+    related: [1261-bn7v, 2710-dr38]
+    title: "did any ledger push from native Windows drop a line while the append-vs-origin guard was skipping there?"
+    context: |
+      On native Windows check-append-vs-origin-fold answered skip on every run that reached its comparison, so long-field
+      writes from Windows hosts were never checked. The coordinator asked for an audit, a count even if it is zero, and a
+      forward commit for anything lost.
+    next_action: "compare every Windows-written long field with the value it replaced, and restore what was lost"
+    exit_criteria:
+      - "the number of lines lost from another host's value is reported, and any loss is restored by a forward commit"
+    verifiable_closure: "the closing event states the method, the counts and what the method cannot see"
+    unscoreable: "a one-time audit of history; there is no behaviour to score"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-19T12:20:04Z", host: doris, summary: "asked for by the coordinator"}

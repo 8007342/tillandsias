@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: audit-ledger-lines-lost-by-windows-pushes-the-guard-skipped
+    field: status
+    value: completed
+    ts: "2026-12-19T12:20:06Z"
+    host: doris
+
+events:
+  - packet_id: audit-ledger-lines-lost-by-windows-pushes-the-guard-skipped
+    event:
+      type: completed
+      ts: "2026-12-19T12:20:06Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 944aa61c6 replay of 14060 fragment files against field-get ok, 813 of 816 fields agree
+  - packet_id: audit-ledger-lines-lost-by-windows-pushes-the-guard-skipped
+    event:
+      type: note
+      ts: "2026-12-19T12:20:06Z"
+      host: doris
+      summary: |-
+        Zero lines of another host's value were lost. Method: every fragment version ever added to trunk's history, each Windows-labelled long-field write compared with the value just below it in the fold's (ts, host) order. 36 Windows writes since the guard landed on 2026-09-19T02:15Z; 6 dropped text without replaces_sha256, all doris replacing a packet's original next_action on 2026-11-26 and 2026-11-27, none over another host's write. Nothing to restore. Before the guard existed, one write dropped another host's text minutes after it was written: yolanda 2026-09-12T06:11:44Z over pirria 06:07:42Z, next_action of two-timing-logs-on-one-host-so-every-recurrence-count-is-a-partition-presenting-as-a-total; not restored, outside this audit. Not seen: 5 files whose YAML does not parse, none from a Windows host, and writes pushed from Windows under another host's label.
