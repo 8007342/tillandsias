@@ -37,7 +37,16 @@
 --                 resident primary, router.decision classifier_absent: true
 --  12 KVU-SEQ     with fit_by_seq, an ~80k turn fits a resident kv-unified
 --                 131072 model by its whole pool (the old share said 58982)
+--  14 RELAY-FITS  a Windows relay refuses /system-info and reports free memory in
+--                 /health: a small model whose file AND context cache fit is served
+--  15 KV-NOFIT    doris 2026-12-18: the file fits, file plus cache does not (the
+--                 GPU 4B took 12.5 GB and left 14 MiB of RAM): never loaded
+--  16 KV-Q8       a q8_0 cache is about half the size: the same room is enough
+--  17 RAM-SHORT   unified memory: less free RAM than free GPU memory decides
+--  18 RELAY-NULL  control: an unreadable relay figure does not fit
 -- Arms 1, 2, 4, 5, 6, 7, 8, 11, 12 and 13 are red (5 and 6: no drift is logged) on linux-next before 2935-w5e4.
+-- 14 and 16 are red before 2918-hy7e reads the relay's figure; 15 and 17 are red
+-- when it is read but compared with the file size only.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-resident-guard.lua
 -- Verdict: ok:router-resident-guard:<n> arms | violation:router-resident-guard:<n>-failed
@@ -86,8 +95,8 @@ const stub = http.createServer((req, res) => { let raw = ""; req.on("data", c =>
   const json = (v, s = 200, h = {}) => { res.writeHead(s, { "content-type": "application/json", ...h }); res.end(JSON.stringify(v)); };
   const u = req.url;
   if (u.endsWith("/models")) return json({ data: CAT.filter(m => !S.hide.includes(m.id)) });
-  if (u.endsWith("/health")) return json({ status: "ok", max_models: { llm: -1 }, all_models_loaded: S.loaded });
-  if (u.endsWith("/system-info")) return json({ devices: { gpu: { free_vram_gb: 2 } } });
+  if (u.endsWith("/health")) return json({ status: "ok", max_models: { llm: -1 }, all_models_loaded: S.loaded, ...(S.memory ? { tillandsias_memory: S.memory } : {}) });
+  if (u.endsWith("/system-info")) return S.memory ? json({ error: "refused" }, 403) : json({ devices: { gpu: { free_vram_gb: 2 } } });
   if (u.endsWith("/tokenize")) return json({ error: "no" }, 404);
   if (u.endsWith("/unload")) { const b = JSON.parse(raw); S.calls.push({ op: "unload", model: b.model_name }); S.loaded = S.loaded.filter(l => l.model_name !== b.model_name); return json({ ok: true }); }
   if (u.endsWith("/load")) { const b = JSON.parse(raw); S.calls.push({ op: "load", model: b.model_name, ctx: b.ctx_size ?? null });
@@ -109,7 +118,7 @@ let n = 0;
 async function scenario(prof, st, payload, extraEnv = {}) {
   n++; const d = `${dir}/s${n}`; mkdirSync(`${d}/home`, { recursive: true });
   writeFileSync(`${d}/roles.json`, JSON.stringify({ profiles: { cuda: prof } }));
-  S = { loaded: st.loaded, chat: [...(st.chat || [])], chatDefault: st.chatDefault || "ok", hide: st.hide || [], calls: [], bodies: [] };
+  S = { loaded: st.loaded, chat: [...(st.chat || [])], chatDefault: st.chatDefault || "ok", hide: st.hide || [], memory: st.memory || null, calls: [], bodies: [] };
   for (let tries = 0; tries < 5; tries++) {
     const rp = await freePort(); let err = "";
     const env = { PATH, HOME: `${d}/home`, TMPDIR: `${d}/home`, LANG: "C.UTF-8", OPENCODE_ROUTER_PORT: String(rp),
@@ -156,6 +165,14 @@ outv.stream = await scenario(profile(), { loaded: loadedOf(), chat: ["cut"] }, {
 outv.noctx = await scenario(profile({ bigCtx: 32768 }), { loaded: [loadedOf()[0]], hide: ["Big-B"] }, msgLong(big));
 outv.kvu = await scenario(profile({ fitBySeq: true }), { loaded: loadedOf() }, msg("y".repeat(240000)));
 outv.noclass = await scenario(profile(), { loaded: loadedOf().slice(1) }, { ...msg("write a sort function"), model: "auto" }, { OPENCODE_ROUTER_REAPPLY_GAP_MS: "0" });
+// 2918-hy7e: Mid-6B at ctx 65536 is 6758 MiB of file (x 1.1) and 9216 of f16 cache (4896 at q8_0).
+const relayed = (gpu, ram) => ({ ram: { total_mib: 63096, free_mib: ram }, gpus: [{ kind: "unified", total_mib: 48587, free_mib: gpu }] });
+for (const [k, mem, kv] of [["relayFits", relayed(17000, 22000)], ["kvNofit", relayed(12000, 17000)], ["kvQ8", relayed(12000, 17000), { ctk: "q8_0", ctv: "q8_0" }],
+  ["ramShort", relayed(17000, 12000)], ["relayNull", relayed(null, null)]]) {
+  const prof = profile({ roles: { FAST: ["Mid-6B"] } });
+  prof.param_sets.d = { model: "Mid-6B", ctx_size: 65536, ...(kv || {}) };
+  outv[k] = await scenario(prof, { loaded: loadedOf(), memory: mem }, { ...msg("hello"), model: "fast" });
+}
 const plain = msg("hello");
 outv.identical = await scenario(profile(), { loaded: loadedOf() }, plain);
 outv.identical.expected = JSON.stringify({ ...plain, model: "Big-A" });
@@ -232,6 +249,15 @@ arm("11 UNKNOWN-CTX a model with no context_length is never chosen for a turn pa
 local k = r.kvu
 arm("12 KVU-SEQ an ~80k turn fits the resident kv-unified 131072 model by its whole pool, never a second large model",
     k.status == 200 and ops(k, "chat", "Big-A") == 1 and ops(k, "chat", "Big-B") == 0 and ops(k, "load") == 0, show(k))
+
+local function small(name, t, served)
+    arm(name, t.status == 200 and ops(t, "chat") == 1 and ops(t, "chat", "Mid-6B") == (served and 1 or 0) and ops(t, "load") == 0, show(t))
+end
+small("14 RELAY-FITS the free memory a relay reports in /health is used: file and context cache fit, the small model serves", r.relayFits, true)
+small("15 KV-NOFIT the file fits but file plus context cache does not: never loaded, the resident model serves", r.kvNofit, false)
+small("16 KV-Q8 a q8_0 cache fits where an f16 one does not", r.kvQ8, true)
+small("17 RAM-SHORT on unified memory the smaller of free GPU memory and free RAM decides", r.ramShort, false)
+small("18 RELAY-NULL control: an unreadable figure does not fit", r.relayNull, false)
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

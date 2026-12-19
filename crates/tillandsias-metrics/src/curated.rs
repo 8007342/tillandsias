@@ -251,6 +251,8 @@ const ROUTER_DECISION: &[Field] = &[
     opt("fixed_tokens", Ty::Count),
     opt("bytes_before", Ty::Count),
     opt("bytes_after", Ty::Count),
+    // 2918-gnyp: turns still waiting for this model's slot when this one ended.
+    opt("queue_depth", Ty::Count),
 ];
 
 fn schema_for(kind: &str) -> Option<&'static [Field]> {
@@ -441,7 +443,7 @@ mod tests {
         // 2943-f7su fields.
         let refusal = serde_json::json!({
             "refusal": "router:fixed-prompt-exceeds-context", "fixed_tokens": 30756,
-            "bytes_before": 120000, "bytes_after": 24000
+            "bytes_before": 120000, "bytes_after": 24000, "queue_depth": 2
         });
         let mut ev = ev;
         for (k, v) in turn
@@ -520,8 +522,8 @@ mod tests {
         ev["model"] = "M".repeat(MAX_TOKEN_LEN).into();
         ev["model_digest"] = "d".repeat(MAX_TOKEN_LEN).into();
         ev["model_version"] = "q".repeat(MAX_TOKEN_LEN).into();
-        // The router caps class at 32 (2943-f7su), as it caps tool_names at 64.
-        ev["class"] = "c".repeat(32).into();
+        // The router caps class at 20 (2918-gnyp), as it caps tool_names at 64.
+        ev["class"] = "c".repeat(20).into();
         ev["tool_names"] = "n".repeat(64).into();
         let raw = ev.to_string();
         assert!(raw.len() < MAX_EVENT_BYTES, "{} bytes", raw.len());
