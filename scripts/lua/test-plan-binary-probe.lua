@@ -34,6 +34,8 @@
 --  17 WORKTREE   a main checkout with no release resolves nothing
 --  18 FRESH      ensure_fresh takes the main checkout's binary only when it vouches for this
 --                worktree's surface: its mtime says nothing about another tree's source
+--  19-21 BORROWED  a borrowed binary is named on stderr with its surface result, once;
+--                stdout does not change, and a worktree's own binary is not named (2971-qb88)
 --
 -- Verdict: ok:plan-binary-probe-fixture:<n> arms | violation:...
 
@@ -57,7 +59,7 @@ local function probe(cwd, ctd, snippet, probe_path, extra)
     local r = T:run{ SH, "-s", cwd = cwd,
         stdin = ". '" .. (probe_path or PROBE) .. "'\n" .. (snippet or "resolve_plan_binary") .. "\n",
         env_unset = { "CARGO_TARGET_DIR", "TILLANDSIAS_*" }, env = env, timeout_ms = 30000, refusal_ok = true }
-    return text.trim(r.stdout or "")
+    return text.trim(r.stdout or ""), text.trim(r.stderr or "")
 end
 
 -- 1, 2
@@ -153,6 +155,20 @@ T:arm("18 FRESH a main checkout's binary that vouches for this surface is used",
 fs.write(W.rel .. "/wt3/vouches", "1\n")
 got = probe(W.abs .. "/wt3", nil, ENSURE)
 T:arm("18 FRESH one built from other source is stale, whatever its mtime", got == "rc=2", got)
+
+-- 19-21 BORROWED (2971-qb88): a log shows whose binary answered, and whether it fits this surface
+local said
+for _, c in ipairs({ { "0", "current" }, { "1", "stale" } }) do
+    fs.write(W.rel .. "/wt3/vouches", c[1] .. "\n")
+    got, said = probe(W.abs .. "/wt3", nil)
+    T:arm("19 BORROWED a " .. c[2] .. " one is named on stderr, and stdout is the path alone",
+        got:find("^[^\n]*/main3/target/release/tillandsias%-plan$") ~= nil and said == "note:plan-binary-borrowed:" .. c[2] .. ":" .. got, said)
+end
+got, said = probe(W.abs .. "/wt", nil)
+T:arm("20 BORROWED its own binary is not called borrowed", got ~= "" and said == "", said)
+fs.write(W.rel .. "/wt3/vouches", "0\n")
+got, said = probe(W.abs .. "/wt3", nil, ENSURE)
+T:arm("21 BORROWED ensure_fresh says it once", select(2, said:gsub("plan%-binary%-borrowed", "")) == 1, said)
 
 -- 10-13 RUNNER (2815-heta)
 local W = T:scratch("runner")

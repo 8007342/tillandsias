@@ -191,6 +191,12 @@ resolve_plan_binary() {
             case "$candidate" in
                 ./*) candidate="$PWD/${candidate#./}" ;;
             esac
+            # 2971-qb88: say on stderr when another checkout's binary answers.
+            if [ "${candidate%.exe}" = "$main_rel" ]; then
+                "$candidate" validator-surface-hash --check >/dev/null 2>&1 \
+                    && echo "note:plan-binary-borrowed:current:$candidate" >&2 \
+                    || echo "note:plan-binary-borrowed:stale:$candidate" >&2
+            fi
             printf '%s\n' "$candidate"
             return 0
         fi
