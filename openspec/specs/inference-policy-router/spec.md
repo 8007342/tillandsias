@@ -601,6 +601,28 @@ scoring. `OPENCODE_ROUTER_MODEL_<ROLE>` MUST override a role on one host.
 - **AND** it MUST NOT call `/load` or pick a cloud model
 - Measured by `litmus:local-models-role-map`
 
+#### Scenario: Host relay lane cap and stalled probes (2956-pgqh)
+- **WHEN** a chat send answers 429 `refused:lemonade-relay:lane-concurrency-cap`
+- **THEN** the router MUST NOT surface it: the turn gives up its model slot,
+  waits (its Retry-After, else the busy schedule, each wait at most 16 s),
+  queues again for the slot and retries, noting
+  `router:upstream-busy-wait:<ms>`
+- **AND** past 120 s of waiting it MUST answer one non-retryable 400
+  `router_refused_final` with `refused:router:upstream-busy:<n>`, never a 503
+- **WHEN** a `/health` or `/models` probe times out, cannot connect or answers
+  busy, and a good answer at most 30 s old exists
+- **THEN** the router MUST route on that answer, noting
+  `router:probe-stale:<age_s>`, and MUST NOT call Lemonade unreachable unless
+  the chat send itself fails or no fresh answer exists
+- **AND** at most one `/health` and one `/models` probe MUST be in flight per
+  upstream; concurrent callers share it
+- **WHEN** the chat send's connection closes with no status line (the host
+  relay past its 60 s stale bound)
+- **THEN** the router MUST retry within the same bounds and then answer one
+  400 `router_refused_final` with `refused:router:upstream-unreachable:<n>`,
+  never a 503
+- Measured by `litmus:router-upstream-busy-queue`
+
 ## Gating for dependent packets
 
 - **Order 484 (`inference-policy-router`)** is gated on this spec in full.

@@ -115,7 +115,13 @@ pub mod hv {
                         .with_host_ram(Arc::new(crate::residency::TrayRam))
                         // 2683-g4e6: bounded host-side chat loads, fat models one at a time.
                         .with_chat_guard(Arc::new({
-                            let g = ChatGuard::new(Arc::new(chat_admin), chat_policy);
+                            let g = ChatGuard::new(Arc::new(chat_admin), chat_policy)
+                                // 2918-ciqi: a small chat model stands in during a GPU job.
+                                .with_gpu_jobs(crate::role_preload::gpu_job_stand_ins(
+                                    crate::role_preload::ROLE_MAP_JSON,
+                                    &profile,
+                                    std::env::var("TILLANDSIAS_GPU_JOB_CHAT").ok().as_deref(),
+                                ));
                             // 2848-iybw: the small profile refuses a swap-in that does not fit.
                             if profile == "windows-small" {
                                 g.with_room_check(Arc::new(crate::residency::TrayRoom))
