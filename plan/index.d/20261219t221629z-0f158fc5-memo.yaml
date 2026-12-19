@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lane-teardown-keeps-inference-logs
+    field: status
+    value: completed
+    ts: "2026-12-19T22:16:29Z"
+    host: memo
+
+events:
+  - packet_id: lane-teardown-keeps-inference-logs
+    event:
+      type: completed
+      ts: "2026-12-19T22:16:29Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2607 merged d50467f4d: lane teardown keeps only a non-PII aggregate summary (turns, ts span, token totals, counts by outcome/class/model, last 10 grammar-checked refusal codes); no lemond tail, no per-turn records; per-instance decisions file removed at teardown, orphans at next start; operator decision 2026-12-19 summary-only; litmus lane-teardown-keeps-aggregate-summary 5 arms
