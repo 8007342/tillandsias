@@ -1051,27 +1051,128 @@ fn json_elements(text: &str, open: usize) -> Option<Vec<(usize, usize)>> {
     Some(out)
 }
 
-/// Receives each emitted span: (key path, value start, value end, folded doc).
-type JsonSpanSink<'a> = dyn FnMut(&str, usize, usize, Option<&str>) + 'a;
+/// One emitted chunk: (key path, value start, value end, body override,
+/// the data key a note is about).
+type JsonSpan = (String, usize, usize, Option<String>, Option<String>);
+
+/// A member whose name starts with `_` is a note (`_doc`, `_why`,
+/// `_<key>_doc`, `_<key>_why`, `_saves`, ...), not data (2960-yzyf).
+fn json_note_key(k: &str) -> bool {
+    k.starts_with('_')
+}
+
+/// The key path a note member `k` of the object at `path` is about: its
+/// sibling `x` for `_x_doc` / `_x_why` when that sibling exists, else the
+/// object itself.
+fn json_note_parent(path: &str, k: &str, members: &[(String, usize, usize)]) -> String {
+    let join = |x: &str| {
+        if path.is_empty() {
+            x.to_string()
+        } else {
+            format!("{path}.{x}")
+        }
+    };
+    for suf in ["_doc", "_why"] {
+        if let Some(base) = k.strip_prefix('_').and_then(|r| r.strip_suffix(suf))
+            && !base.is_empty()
+            && members.iter().any(|(o, _, _)| o == base)
+        {
+            return join(base);
+        }
+    }
+    if path.is_empty() {
+        "(root)".to_string()
+    } else {
+        path.to_string()
+    }
+}
+
+/// The value starting at `text[vs]` with every note member removed, at any depth,
+/// re-rendered compactly from the original spans; the removed notes are
+/// pushed to `notes` as (key path, start, end, parent). None when nothing
+/// was removed (the raw span is then the body).
+fn json_strip_notes(
+    text: &str,
+    path: &str,
+    vs: usize,
+    notes: &mut Vec<(String, usize, usize, String)>,
+) -> Option<String> {
+    let b = text.as_bytes();
+    let join = |k: &str| {
+        if path.is_empty() {
+            k.to_string()
+        } else {
+            format!("{path}.{k}")
+        }
+    };
+    match b.get(vs) {
+        Some(b'{') => {
+            let m = json_members(text, vs)?;
+            let before = notes.len();
+            let mut parts = Vec::new();
+            for (k, s, e) in &m {
+                if json_note_key(k) {
+                    notes.push((join(k), *s, *e, json_note_parent(path, k, &m)));
+                    continue;
+                }
+                let v = json_strip_notes(text, &join(k), *s, notes)
+                    .unwrap_or_else(|| text[*s..*e].to_string());
+                parts.push(format!("{}: {v}", serde_json::json!(k)));
+            }
+            (notes.len() > before).then(|| format!("{{{}}}", parts.join(", ")))
+        }
+        Some(b'[') => {
+            let els = json_elements(text, vs)?;
+            let before = notes.len();
+            let parts: Vec<String> = els
+                .iter()
+                .enumerate()
+                .map(|(n, (s, e))| {
+                    json_strip_notes(text, &format!("{path}[{n}]"), *s, notes)
+                        .unwrap_or_else(|| text[*s..*e].to_string())
+                })
+                .collect();
+            (notes.len() > before).then(|| format!("[{}]", parts.join(", ")))
+        }
+        _ => None,
+    }
+}
 
 /// ORDER 2889-w34i. A JSON file as one chunk per key path, keyed
 /// `a.b.c` (array elements `a[2]`), so a citation reads
 /// `images/default/local-models-roles.json#first_turn_tokens`. A value at most
 /// [`JSON_CHUNK_MAX_CHARS`] long is one chunk; a bigger object or array is
-/// split into its members. A sibling string `_<key>_doc` is the key's prose
-/// in this repo's config files, so it is folded into that key's chunk (and not
-/// chunked again). Each chunk's text starts with `<file>#<key path>`, which is
-/// what a question names. Line spans are the value's own lines. A file that
-/// does not parse is one chunk keyed by its file name, never dropped.
+/// split into its members. Each chunk's text starts with `<file>#<key path>`,
+/// which is what a question names. Line spans are the value's own lines. A
+/// file that does not parse is one chunk keyed by its file name, never
+/// dropped.
+///
+/// ORDER 2960-yzyf: a member whose name starts with `_` (`_doc`, `_why`,
+/// `_<key>_doc`, `_<key>_why`, `_saves`) is a NOTE. It is never folded into
+/// a data chunk: each note is its own chunk, keyed by its own path, whose
+/// text names the data key it is about (`note on <file>#<parent>`), and a
+/// small object's data chunk is rendered without its notes. Provenance prose
+/// (the role map's 1.5k-char `_first_turn_tokens_doc`) used to dilute the
+/// data chunk's embedding until a reader of the key outranked its definition.
 pub fn chunk_json(rel_path: &str, kind: &str, text: &str) -> Vec<Chunk> {
     let line_of = |off: usize| text[..off.min(text.len())].matches('\n').count() + 1;
     let mut chunks: Vec<Chunk> = Vec::new();
-    let push = |chunks: &mut Vec<Chunk>, key: &str, vs: usize, ve: usize, doc: Option<&str>| {
-        let mut body = format!("{rel_path}#{key}\n{}", &text[vs..ve]);
-        if let Some(d) = doc {
-            body.push('\n');
-            body.push_str(d);
-        }
+    let push = |chunks: &mut Vec<Chunk>,
+                key: &str,
+                vs: usize,
+                ve: usize,
+                body: Option<&str>,
+                note_of: Option<&str>| {
+        let value = match (body, note_of) {
+            (Some(b), _) => b.to_string(),
+            (None, Some(_)) => serde_json::from_str::<String>(&text[vs..ve])
+                .unwrap_or_else(|_| text[vs..ve].to_string()),
+            (None, None) => text[vs..ve].to_string(),
+        };
+        let body = match note_of {
+            Some(p) => format!("{rel_path}#{key}\nnote on {rel_path}#{p}\n{value}"),
+            None => format!("{rel_path}#{key}\n{value}"),
+        };
         chunks.push(Chunk {
             id: 0,
             path: rel_path.to_string(),
@@ -1083,14 +1184,7 @@ pub fn chunk_json(rel_path: &str, kind: &str, text: &str) -> Vec<Chunk> {
             text: body,
         });
     };
-    fn walk(
-        text: &str,
-        path: &str,
-        vs: usize,
-        ve: usize,
-        doc: Option<&str>,
-        out: &mut JsonSpanSink<'_>,
-    ) -> bool {
+    fn walk(text: &str, path: &str, vs: usize, ve: usize, out: &mut Vec<JsonSpan>) -> bool {
         let b = text.as_bytes();
         let small = ve - vs <= JSON_CHUNK_MAX_CHARS;
         let join = |k: &str| {
@@ -1106,20 +1200,12 @@ pub fn chunk_json(rel_path: &str, kind: &str, text: &str) -> Vec<Chunk> {
                     return false;
                 };
                 for (k, s, e) in &m {
-                    if k.starts_with('_') && k.ends_with("_doc") && k.len() > 5 {
-                        let base = &k[1..k.len() - 4];
-                        if m.iter().any(|(o, _, _)| o == base) {
-                            continue;
-                        }
+                    if json_note_key(k) {
+                        let parent = json_note_parent(path, k, &m);
+                        out.push((join(k), *s, *e, None, Some(parent)));
+                        continue;
                     }
-                    let doc_key = format!("_{k}_doc");
-                    let d = m
-                        .iter()
-                        .find(|(o, _, _)| *o == doc_key)
-                        .and_then(|(_, s2, e2)| {
-                            serde_json::from_str::<String>(&text[*s2..*e2]).ok()
-                        });
-                    if !walk(text, &join(k), *s, *e, d.as_deref(), out) {
+                    if !walk(text, &join(k), *s, *e, out) {
                         return false;
                     }
                 }
@@ -1130,33 +1216,36 @@ pub fn chunk_json(rel_path: &str, kind: &str, text: &str) -> Vec<Chunk> {
                     return false;
                 };
                 for (n, (s, e)) in els.iter().enumerate() {
-                    if !walk(text, &format!("{path}[{n}]"), *s, *e, None, out) {
+                    if !walk(text, &format!("{path}[{n}]"), *s, *e, out) {
                         return false;
                     }
                 }
                 true
             }
             _ => {
-                out(if path.is_empty() { "(root)" } else { path }, vs, ve, doc);
+                let key = if path.is_empty() { "(root)" } else { path };
+                let mut notes = Vec::new();
+                let body = json_strip_notes(text, path, vs, &mut notes);
+                out.push((key.to_string(), vs, ve, body, None));
+                for (k, s, e, p) in notes {
+                    out.push((k, s, e, None, Some(p)));
+                }
                 true
             }
         }
     }
     let start = json_skip_ws(text.as_bytes(), 0);
     if start < text.len() {
-        let mut spans: Vec<(String, usize, usize, Option<String>)> = Vec::new();
-        let ok = walk(text, "", start, text.len(), None, &mut |k, s, e, d| {
-            spans.push((k.to_string(), s, e, d.map(str::to_string)));
-        });
-        if ok {
-            for (k, s, e, d) in &spans {
-                push(&mut chunks, k, *s, *e, d.as_deref());
+        let mut spans: Vec<JsonSpan> = Vec::new();
+        if walk(text, "", start, text.len(), &mut spans) {
+            for (k, s, e, body, note_of) in &spans {
+                push(&mut chunks, k, *s, *e, body.as_deref(), note_of.as_deref());
             }
             return chunks;
         }
     }
     let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
-    push(&mut chunks, name, 0, text.len(), None);
+    push(&mut chunks, name, 0, text.len(), None, None);
     chunks
 }
 
@@ -3050,10 +3139,10 @@ mod tests {
 
     // ── ORDER 2889-w34i: config data (json, tsv) under images/ ───────────
 
-    /// Key paths, the `_<key>_doc` fold, a big object split into members, and
+    /// Key paths, `_` notes as their own chunks, a big object split into members, and
     /// line spans that point at the value.
     #[test]
-    fn chunk_json_names_key_paths_and_folds_doc_siblings() {
+    fn chunk_json_names_key_paths_and_splits_note_members() {
         let big = "x".repeat(JSON_CHUNK_MAX_CHARS);
         let text = format!(
             "{{\n  \"first_turn_tokens\": 46530,\n  \"_first_turn_tokens_doc\": \"the ONE place the first turn size lives\",\n  \"profiles\": {{\n    \"linux-cuda\": {{\"chat\": [\"a\"], \"pad\": \"{big}\"}},\n    \"macos\": {{\"chat\": [\"b\"]}}\n  }}\n}}\n"
@@ -3064,6 +3153,7 @@ mod tests {
             keys,
             vec![
                 "first_turn_tokens",
+                "_first_turn_tokens_doc",
                 "profiles.linux-cuda.chat",
                 "profiles.linux-cuda.pad",
                 "profiles.macos"
@@ -3077,13 +3167,43 @@ mod tests {
             "{}",
             ftt.text
         );
+        // 2960-yzyf: the note is its own chunk, pointing at its data key
         assert!(
-            ftt.text.contains("the ONE place the first turn size lives"),
-            "doc folded: {}",
+            !ftt.text.contains("the ONE place"),
+            "doc not folded: {}",
             ftt.text
         );
+        assert_eq!(
+            c[1].text,
+            "images/default/r.json#_first_turn_tokens_doc\nnote on images/default/r.json#first_turn_tokens\nthe ONE place the first turn size lives"
+        );
         assert_eq!((ftt.line_start, ftt.line_end), (2, 2));
-        assert_eq!(c[3].line_start, 6, "{:?}", c[3]);
+        assert_eq!(c[4].line_start, 6, "{:?}", c[4]);
+    }
+
+    /// 2960-yzyf: a small object's notes, at any depth, leave its data
+    /// chunk and become chunks of their own that name their parent key.
+    #[test]
+    fn chunk_json_strips_notes_from_a_small_object() {
+        let text = "{\"p\": {\"ngl\": 0, \"_why\": \"cpu keeps vram\", \"s\": {\"a\": 1, \"_a_why\": \"because\"}}}";
+        let c = chunk_json("images/x/r.json", "code", text);
+        let keys: Vec<&str> = c.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(keys, vec!["p", "p._why", "p.s._a_why"], "{keys:?}");
+        assert_eq!(
+            c[0].text,
+            "images/x/r.json#p\n{\"ngl\": 0, \"s\": {\"a\": 1}}"
+        );
+        assert!(
+            c[1].text
+                .contains("note on images/x/r.json#p\ncpu keeps vram"),
+            "{}",
+            c[1].text
+        );
+        assert!(
+            c[2].text.contains("note on images/x/r.json#p.s.a\nbecause"),
+            "{}",
+            c[2].text
+        );
     }
 
     /// A file that does not parse is one chunk named for the file, never dropped.
@@ -3094,7 +3214,7 @@ mod tests {
         assert_eq!(c[0].key, "bad.json");
     }
 
-    /// The real roles file: first_turn_tokens is its own chunk, with its doc.
+    /// The real roles file: first_turn_tokens is its own chunk, its doc another.
     #[test]
     fn the_roles_file_has_a_first_turn_tokens_chunk() {
         let root = manifest_dir().join("../..");
@@ -3105,7 +3225,13 @@ mod tests {
             .iter()
             .find(|c| c.key == "first_turn_tokens")
             .expect("first_turn_tokens chunk");
-        assert!(ftt.text.contains("first-turn"), "{}", ftt.text);
+        assert!(!ftt.text.contains("first-turn"), "{}", ftt.text);
+        let doc = c
+            .iter()
+            .find(|c| c.key == "_first_turn_tokens_doc")
+            .expect("its doc is its own chunk");
+        assert!(doc.text.contains("first-turn"), "{}", doc.text);
+        assert!(doc.text.contains("#first_turn_tokens\n"), "{}", doc.text);
         assert!(
             c.iter()
                 .all(|c| c.text.chars().count() <= JSON_CHUNK_MAX_CHARS + 4000),
