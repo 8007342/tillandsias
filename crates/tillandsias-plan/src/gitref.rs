@@ -204,6 +204,25 @@ impl GitView {
             .ok()
     }
 
+    /// ORDER 2971-4pq2: `(object id, path)` of each entry `path` names at
+    /// `commit`; a trailing slash lists that directory. `None` when git cannot
+    /// answer.
+    pub fn entries_at(&self, commit: &str, path: &str) -> Option<Vec<(String, String)>> {
+        if !looks_like_sha(commit) {
+            return None;
+        }
+        // "<mode> <type> <id>\t<path>"
+        let out = self.run(&["ls-tree", commit, "--", path])?;
+        Some(
+            out.lines()
+                .filter_map(|l| {
+                    let (meta, path) = l.split_once('\t')?;
+                    Some((meta.rsplit(' ').next()?.to_string(), path.to_string()))
+                })
+                .collect(),
+        )
+    }
+
     /// ORDER 1947-pnst: paths under `path` that exist at `to` and not at
     /// `from` (added on that side). `None` when git cannot answer.
     pub fn added_paths(&self, from: &str, to: &str, path: &str) -> Option<Vec<String>> {
@@ -253,7 +272,6 @@ impl GitView {
     /// absent path, or a non-UTF-8 blob; a pair the protocol cannot carry (a
     /// newline in the path, a non-sha commit) is `None` without reaching git.
     pub fn files_at(&self, pairs: &[(&str, &str)]) -> Vec<Option<String>> {
-        use std::io::{BufRead, Read, Write};
         let mut answers: Vec<Option<String>> = vec![None; pairs.len()];
         let asked: Vec<usize> = (0..pairs.len())
             .filter(|&i| {
@@ -261,7 +279,23 @@ impl GitView {
                 looks_like_sha(c) && !p.is_empty() && !p.contains(['\n', '\r'])
             })
             .collect();
-        if asked.is_empty() {
+        let names: Vec<String> = asked
+            .iter()
+            .map(|&i| format!("{}:{}", pairs[i].0, pairs[i].1))
+            .collect();
+        for (i, text) in asked.into_iter().zip(self.blobs(&names)) {
+            answers[i] = text;
+        }
+        answers
+    }
+
+    /// The text of each named object, through one `git cat-file --batch`. Name
+    /// blobs by id where you can: git searches the whole tree again for every
+    /// `commit:path`, 28 s over the 9,654 files of plan/index.d (2971-4pq2).
+    pub fn blobs(&self, names: &[String]) -> Vec<Option<String>> {
+        use std::io::{BufRead, Read, Write};
+        let mut answers: Vec<Option<String>> = vec![None; names.len()];
+        if names.is_empty() {
             return answers;
         }
         let Ok(mut child) = Command::new("git")
@@ -277,16 +311,13 @@ impl GitView {
         };
         // Written on its own thread: a large blob fills stdout while stdin is
         // still being fed, and one thread doing both would deadlock.
-        let input: String = asked
-            .iter()
-            .map(|&i| format!("{}:{}\n", pairs[i].0, pairs[i].1))
-            .collect();
+        let input: String = names.iter().map(|n| format!("{n}\n")).collect();
         let mut stdin = child.stdin.take().expect("piped stdin");
         let writer = std::thread::spawn(move || {
             let _ = stdin.write_all(input.as_bytes());
         });
         let mut out = std::io::BufReader::new(child.stdout.take().expect("piped stdout"));
-        for &i in &asked {
+        for answer in answers.iter_mut() {
             let mut header = String::new();
             if out.read_line(&mut header).ok().filter(|&n| n > 0).is_none() {
                 break;
@@ -304,7 +335,7 @@ impl GitView {
             }
             body.truncate(size);
             if fields[1] == "blob" {
-                answers[i] = String::from_utf8(body).ok();
+                *answer = String::from_utf8(body).ok();
             }
         }
         // Close our end first: after an early break git may be blocked writing,
@@ -657,5 +688,44 @@ mod tests {
             Relation::Unknown,
             "two holes are not a match"
         );
+    }
+
+    /// ORDER 2971-4pq2. The fold read out of git is the fold of the files that
+    /// commit held, whatever the worktree holds now.
+    #[test]
+    fn fold_at_is_the_fold_of_the_commits_own_files() {
+        use crate::{Ledger, str_field};
+        let r = repo("fold-at");
+        r.write(
+            "plan/index.yaml",
+            "packets:\n  - packet_id: base-row\n    order: 1-aaaa\n    status: ready\n    notes: from the base\n",
+        );
+        let row = |ts: u8, value: &str| {
+            format!(
+                "status:\n  - packet_id: base-row\n    field: notes\n    value: {value}\n    ts: \"2026-01-01T00:00:0{ts}Z\"\n    host: h\n"
+            )
+        };
+        r.write("plan/index.d/a.yaml", &row(1, "first"));
+        r.write("plan/index.d/b.yaml", &row(2, "second"));
+        r.write(
+            "plan/index.d/c.yaml",
+            "packets:\n  - packet_id: new-row\n    order: 2-bbbb\n    status: ready\n    notes: born in a fragment\n",
+        );
+        r.write("plan/index.d/bad.yaml", "a: [\n");
+        r.commit("origin");
+        let index = r.path().join("plan/index.yaml");
+        let files = Ledger::load_with_fragments(&index).unwrap();
+        r.write("plan/index.d/z.yaml", &row(9, "only in the worktree"));
+
+        let doc = crate::fragments::fold_at(r.path(), "main").unwrap();
+        let out = r.path().join("out.yaml");
+        std::fs::write(&out, doc).unwrap();
+        let at = Ledger::load(&out).unwrap();
+        for (id, want) in [("base-row", "second"), ("new-row", "born in a fragment")] {
+            let notes = |l: &Ledger| str_field(l.resolve(id).unwrap(), "notes").map(str::to_string);
+            assert_eq!(notes(&at).as_deref(), Some(want));
+            assert_eq!(notes(&files), notes(&at));
+        }
+        assert!(crate::fragments::fold_at(r.path(), "no-such-ref").is_err());
     }
 }

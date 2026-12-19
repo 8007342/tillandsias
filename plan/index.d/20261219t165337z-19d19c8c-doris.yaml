@@ -1,0 +1,12 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-portable-digest-fixtures-path-farm-carries-no-interpreter-for-shasum
+    field: next_action
+    value: 'Still red on native Windows (doris, 2026-12-19), in the Lua port scripts/lua/test-gate-stamp-portable-digest.lua: 3 arms. The farm''s bash exits 0xC0000135 (a DLL is not found) because Git''s ln -s copies bash.exe away from its msys DLLs, so S2 never reaches shasum. Make the farm work there (small wrapper scripts, plus perl for shasum) or skip S2 by name on msys.'
+    ts: "2026-12-19T16:53:37Z"
+    host: doris
