@@ -90,6 +90,15 @@ x = check(d)
 T:arm("4e a tree equal to origin folds nothing", x.t == "ok:append-vs-origin:checked:0", x.why)
 x = check(repo(true), PUSHED, { TILLANDSIAS_APPEND_FOLD_DEADLINE = "0" })
 T:arm("5 a spent deadline is a named could-not-run, exit 3", x.rc == 3 and x.o:sub(1, 40) == "could-not-run:append-vs-origin:deadline:", x.why)
+-- 2970-zb52: a read that outlives the deadline was counted as "unset on origin", and a
+-- slow probe as a binary without field-get; both exited 0 with nothing compared.
+for _, c in ipairs({ { "5b a read slower than the deadline", '[ "$2" = 9999-nosuch ] && { echo "error: no packet matches"; exit 1; }\n' }, { "5c a probe slower than the deadline", "" } }) do
+    d = repo(false)
+    fs.write(d.rel .. "/slow-plan.sh", "#!/usr/bin/env bash\n" .. c[2] .. "exec sleep 8\n")
+    T:must{ "chmod", "+x", d.abs .. "/slow-plan.sh" }
+    x = check(d, PUSHED, { TILLANDSIAS_PLAN_BIN = d.abs .. "/slow-plan.sh", TILLANDSIAS_APPEND_FOLD_DEADLINE = "2" })
+    T:arm(c[1] .. " is could-not-run, exit 3", x.rc == 3 and text.contains(x.o, "could-not-run:append-vs-origin:deadline:2s"), x.why)
+end
 local function sha(s) local r = T:run{ PLAN, "hash", "sha256", "-", stdin = s }; return text.trim(r.stdout or "") end
 d = repo(true); T:must{ "rm", "-f", d.abs .. "/" .. PUSHED }
 local folded = proc.run{ argv = { PLAN, "field-get", "fixture-packet", "next_action" }, cwd = d.abs, env = E, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }

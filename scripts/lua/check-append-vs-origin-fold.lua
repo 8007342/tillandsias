@@ -67,7 +67,18 @@ if not is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN:gsub("^%./", "") end
 
 -- The subcommand is what makes this checkable at all; a binary without it is a
 -- skip and not a pass.
-local probe = proc.run({ argv = { PLAN, "field-get", "9999-nosuch", "next_action" }, timeout_ms = 60000 })
+-- 2970-zb52: a first read of every fragment takes over a minute on some hosts, so a
+-- slow one is could-not-run, never a skip and never "unset on origin".
+local t0, checked, K = time.now_ms(), 0, nil
+local function left_ms() return math.max(1, math.floor(DEADLINE * 1000 - (time.now_ms() - t0))) end
+local function out_of_time()
+    log.raw("  why: the fold comparison outlived its deadline, so this push was not judged; that is not a pass and not a drop")
+    log.raw("  fix: retry the push; if it recurs, look for stacked pre-push hooks on this host (ps) or raise TILLANDSIAS_APPEND_FOLD_DEADLINE")
+    if K then K.cleanup() end
+    verdict.emit("could-not-run:append-vs-origin:deadline:" .. DEADLINE .. "s:checked=" .. checked, 3)
+end
+local probe = proc.run({ argv = { PLAN, "field-get", "9999-nosuch", "next_action" }, timeout_ms = math.max(left_ms(), 1000) })
+if probe.status == "timed_out" then out_of_time() end
 local po = (probe.stdout or "") .. (probe.stderr or "")
 if not (po:find("unset:field-get", 1, true) or po:find("error:", 1, true)) then
     verdict.emit("skip:append-vs-origin:plan-binary-lacks-field-get", 0)
@@ -148,7 +159,7 @@ local LEAF = "append-vs-origin-" .. tostring(time.now_ms())
 local TMP = scratch.mkdir(LEAF)
 local drv = TMP:match("^\\\\%?\\(%a:.*)$")
 if drv then TMP = drv:gsub("\\", "/") end
-local K = { cleanup = function() pcall(scratch.rm, LEAF) end }
+K = { cleanup = function() pcall(scratch.rm, LEAF) end }
 local okA = git({ "archive", "-o", TMP .. "/origin-plan.tar", TRUNK_REF, "plan/" })
 if not okA or proc.run({ argv = { "tar", "-x", "-f", "origin-plan.tar" }, cwd = TMP, timeout_ms = 120000 }).code ~= 0 then
     K.cleanup()
@@ -217,21 +228,18 @@ for _, r in ipairs(src_rows) do
 end
 
 local function field_get(cwd, pid, field)
-    local r = proc.run({ argv = { PLAN, "field-get", pid, field }, cwd = cwd, timeout_ms = 120000 })
+    local r = proc.run({ argv = { PLAN, "field-get", pid, field }, cwd = cwd, timeout_ms = left_ms() })
+    if r.status == "timed_out" then out_of_time() end
     if r.code ~= 0 then return nil end
     return ((r.stdout or ""):gsub("\n+$", ""))
 end
 
-local checked, admitted, refusals = 0, 0, {}
-local t0 = time.now_ms()
+local admitted, refusals = 0, {}
 for _, k in ipairs(pairs_list) do
     local pid, field = k:match("^([^\t]+)\t(.+)$")
     if (time.now_ms() - t0) / 1000 >= DEADLINE then
         for _, r in ipairs(refusals) do out.line(r) end
-        log.raw("  why: the fold comparison outlived its deadline, so this push was not judged; that is not a pass and not a drop")
-        log.raw("  fix: retry the push; if it recurs, look for stacked pre-push hooks on this host (ps) or raise TILLANDSIAS_APPEND_FOLD_DEADLINE")
-        K.cleanup()
-        verdict.emit("could-not-run:append-vs-origin:deadline:" .. DEADLINE .. "s:checked=" .. checked, 3)
+        out_of_time()
     end
     if LONG[field] then
         -- Origin's fold; non-zero means UNSET on origin: nothing to drop (1260-2qgi).
