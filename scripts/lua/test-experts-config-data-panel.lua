@@ -1,5 +1,5 @@
--- @env PATH EXPERTS_FIXTURE_EMBED_ENDPOINT EXPERTS_FIXTURE_EMBED_MODEL EXPERTS_PANEL_STRICT TILLANDSIAS_RETRIEVE_LEXICAL
--- @trace order:2964-b9pq, order:2960-yzyf, spec:forge-environment-discoverability
+-- @env PATH EXPERTS_FIXTURE_EMBED_ENDPOINT EXPERTS_FIXTURE_EMBED_MODEL EXPERTS_PANEL_STRICT TILLANDSIAS_RETRIEVE_LEXICAL TILLANDSIAS_RETRIEVE_ORDER
+-- @trace order:2964-b9pq, order:2964-vjgc, order:2960-yzyf, spec:forge-environment-discoverability
 --
 -- test-experts-config-data-panel.lua — an UNBOUND retrieval BENCHMARK behind
 -- the one-question experts-config-data-ranks fixture, so a ranking change is
@@ -46,7 +46,8 @@
 -- summary, not in the verdict), so a red ranking never turns trunk red.
 -- EXPERTS_PANEL_STRICT=1 makes each question an arm that must pass (what a
 -- future binding would run). TILLANDSIAS_RETRIEVE_LEXICAL=0 is passed through
--- to experts-retrieve, so the lexical channel can be A/B'd from here.
+-- to experts-retrieve, so the lexical channel can be A/B'd from here, and so
+-- is TILLANDSIAS_RETRIEVE_ORDER=rrf (2964-vjgc's opt-in fused ordering).
 --
 -- Needs an OpenAI-style embeddings endpoint (default host Lemonade,
 -- http://localhost:13305/api/v1, Qwen3-Embedding-0.6B-GGUF; override with
@@ -72,6 +73,7 @@ local MODEL = env.get("EXPERTS_FIXTURE_EMBED_MODEL") or ""
 if MODEL == "" then MODEL = "Qwen3-Embedding-0.6B-GGUF" end
 local STRICT = (env.get("EXPERTS_PANEL_STRICT") or "") == "1"
 local LEXICAL = env.get("TILLANDSIAS_RETRIEVE_LEXICAL") or ""
+local ORDER = env.get("TILLANDSIAS_RETRIEVE_ORDER") or ""
 local MIN_MARGIN = 0.03
 
 local DATA, PROSE, ROLES = "data", "prose", "roles"
@@ -161,6 +163,7 @@ end
 
 local renv = { TILLANDSIAS_EMBED_ENDPOINT = EP, TILLANDSIAS_EMBED_MODEL = MODEL }
 if LEXICAL ~= "" then renv.TILLANDSIAS_RETRIEVE_LEXICAL = LEXICAL end
+if ORDER ~= "" then renv.TILLANDSIAS_RETRIEVE_ORDER = ORDER end
 local pass, failing, min_margin, total_ms = 0, {}, nil, 0
 print(string.format("panel: %-2s %-5s %-5s %7s  %s", "Q", "want", "won", "margin", "first (rank_score) | question"))
 for n, q in ipairs(QS) do
@@ -204,8 +207,8 @@ for n, q in ipairs(QS) do
         T:arm(string.format("%d ran (%s)", n, good and "pass" or "FAIL"), res[1] ~= nil, line)
     end
 end
-print(string.format("panel: summary pass=%d/%d fail=%d min_margin=%+.3f failing=%s retrieve_ms_total=%d lexical=%s",
+print(string.format("panel: summary pass=%d/%d fail=%d min_margin=%+.3f failing=%s retrieve_ms_total=%d lexical=%s order=%s",
     pass, #QS, #QS - pass, min_margin or 0, #failing > 0 and table.concat(failing, ",") or "none", total_ms,
-    LEXICAL == "0" and "off" or "default"))
+    LEXICAL == "0" and "off" or "default", ORDER == "rrf" and "rrf" or "default"))
 
 T:finish()

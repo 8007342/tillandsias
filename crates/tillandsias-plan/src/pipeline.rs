@@ -1955,8 +1955,18 @@ fn run_retrieve_inner(
     // orders near-ties; scores and floors stay raw.
     let (top, also_in) = collapse_near_duplicates(entry, &top);
     let authority = |i: usize| source_authority(&entry.chunks[i].path, &entry.chunks[i].kind);
-    let (mut top, ordering) =
-        above_floor_first_weighted(top, thresholds.min_score, |i| authority(i).1);
+    // 2964-vjgc: hits are ordered by cosine x authority (the default) or,
+    // opt-in, by normalized RRF x authority. Membership, scores and floors
+    // are the same either way.
+    let fused = spec::rrf_ordering_enabled()
+        .then(|| spec::fused_order_values(query, &qv, &entry.vectors, entry.lexical(), &selected));
+    let order_value = |i: usize, s: f32| -> f32 {
+        match &fused {
+            Some(f) => f.get(&i).copied().unwrap_or(0.0) * authority(i).1,
+            None => s * authority(i).1,
+        }
+    };
+    let (mut top, ordering) = above_floor_first_ordered(top, thresholds.min_score, order_value);
     let also_paths = |i: usize| -> Option<Vec<String>> {
         also_in
             .get(&i)
@@ -2006,7 +2016,7 @@ fn run_retrieve_inner(
                 "score": score,
                 // 2964-b9pq (from 2960-yzyf): the ordering value, score x
                 // authority; `score` stays the raw similarity the floors read.
-                "rank_score": score * authority(*idx).1,
+                "rank_score": order_value(*idx, *score),
                 "above_floor": *score >= thresholds.min_score,
                 "excerpt": ex,
             });
@@ -2180,18 +2190,31 @@ pub(crate) fn above_floor_first(
 /// authority): within each side of the floor, hits sort by score x factor.
 /// The floor test and the carried scores stay raw. With every factor 1.0
 /// this is exactly [`above_floor_first`] (the sort is stable).
+#[cfg(test)]
 pub(crate) fn above_floor_first_weighted(
-    mut top: Vec<(usize, f32)>,
+    top: Vec<(usize, f32)>,
     min_score: f32,
     factor: impl Fn(usize) -> f32,
+) -> (Vec<(usize, f32)>, &'static str) {
+    above_floor_first_ordered(top, min_score, |i, s| s * factor(i))
+}
+
+/// [`above_floor_first_weighted`] with an explicit ordering value per hit
+/// (2964-vjgc): `value(index, raw score)`. Production orders with
+/// cosine x authority, or normalized RRF x authority when
+/// `TILLANDSIAS_RETRIEVE_ORDER=rrf`.
+pub(crate) fn above_floor_first_ordered(
+    mut top: Vec<(usize, f32)>,
+    min_score: f32,
+    value: impl Fn(usize, f32) -> f32,
 ) -> (Vec<(usize, f32)>, &'static str) {
     if !top.iter().any(|(_, s)| *s >= min_score) {
         return (top, "tier");
     }
     top.sort_by(|a, b| {
         (b.1 >= min_score).cmp(&(a.1 >= min_score)).then(
-            (b.1 * factor(b.0))
-                .partial_cmp(&(a.1 * factor(a.0)))
+            value(b.0, b.1)
+                .partial_cmp(&value(a.0, a.1))
                 .unwrap_or(std::cmp::Ordering::Equal),
         )
     });

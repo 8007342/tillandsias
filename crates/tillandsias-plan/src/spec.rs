@@ -2707,6 +2707,57 @@ pub fn hybrid_top_k(
         .collect()
 }
 
+/// The opt-in ORDERING mode for experts-retrieve (2964-vjgc):
+/// `TILLANDSIAS_RETRIEVE_ORDER=rrf` orders the retrieved set by normalized
+/// RRF x authority instead of cosine x authority. Off by default: on the
+/// 2964-b9pq benchmark it scored 8/15 against the default's 10/15
+/// (cheatsheets/test/experts-retrieval-benchmark.md), so it exists to be
+/// measured, not served.
+pub fn rrf_ordering_enabled() -> bool {
+    std::env::var("TILLANDSIAS_RETRIEVE_ORDER").ok().as_deref() == Some("rrf")
+}
+
+/// Normalized RRF ordering values over `selected` (2964-vjgc): the dense
+/// cosine ranking and the BM25 ranking, each [`HYBRID_DEPTH`] deep (ties
+/// share a rank, [`tied_ranks`]), fused by [`rrf_fuse_ranked`] with
+/// [`RRF_K`] = 60 and divided by the best possible fused value
+/// `2 / (RRF_K + 1)`, so rank 1 in both lists is 1.0. A chunk in neither
+/// list has no entry. The lexical list obeys the same switches as
+/// [`hybrid_top_k`] (kill switch, alignment, legacy-index gate). Pure and
+/// deterministic: equal cosines are ordered by index before ranking.
+pub fn fused_order_values(
+    query_text: &str,
+    query_vec: &[f32],
+    vectors: &[Vec<f32>],
+    lexical: &Bm25,
+    selected: &[usize],
+) -> HashMap<usize, f32> {
+    let mut dense: Vec<(usize, f32)> = selected
+        .iter()
+        .filter(|&&i| i < vectors.len())
+        .map(|&i| (i, cosine(query_vec, &vectors[i])))
+        .collect();
+    dense.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.0.cmp(&b.0))
+    });
+    dense.truncate(HYBRID_DEPTH);
+    let lex = if lexical.len() == vectors.len()
+        && lexical_channel_enabled()
+        && (!lexical.legacy_chunks() || query_has_identifier(query_text))
+    {
+        lexical.rank(query_text, Some(selected), HYBRID_DEPTH)
+    } else {
+        Vec::new()
+    };
+    let best = 2.0 / (RRF_K + 1.0);
+    rrf_fuse_ranked(&[tied_ranks(&dense), tied_ranks(&lex)], RRF_K)
+        .into_iter()
+        .map(|(i, s)| (i, s / best))
+        .collect()
+}
+
 /// How many of a top-`k` the lexical channel may claim beyond the protected
 /// dense head: a quarter, at least one (k=8 → 2, k=5 → 1).
 pub fn lexical_slots(k: usize) -> usize {
@@ -4242,6 +4293,24 @@ mod tests {
             let span = lines[c.line_start - 1..c.line_end].join("\n");
             assert!(span.contains(&c.key));
         }
+    }
+
+    #[test]
+    fn fused_order_values_are_normalized_rrf_and_deterministic() {
+        // 2964-vjgc: rank 1 in both lists is 1.0; one list only is about half.
+        let vectors = vec![vec![1.0, 0.0], vec![0.9, 0.1], vec![0.0, 1.0]];
+        let bm = Bm25::build(&["alpha beta", "gamma", "kv_mib_per_1k_f16 alpha"]);
+        let all = [0usize, 1, 2];
+        let q = "alpha kv_mib_per_1k_f16";
+        let a = fused_order_values(q, &[1.0, 0.0], &vectors, &bm, &all);
+        let b = fused_order_values(q, &[1.0, 0.0], &vectors, &bm, &all);
+        assert_eq!(a, b);
+        // dense: 0,1,2; lexical: 2 (identifier + alpha), 0 (alpha)
+        let best = 2.0 / (RRF_K + 1.0);
+        let want0 = (1.0 / (RRF_K + 1.0) + 1.0 / (RRF_K + 2.0)) / best;
+        assert!((a[&0] - want0).abs() < 1e-6, "{a:?}");
+        assert!(a[&0] > a[&2] && a[&2] > a[&1], "{a:?}");
+        assert!(a.values().all(|v| *v > 0.0 && *v <= 1.0));
     }
 
     #[test]
