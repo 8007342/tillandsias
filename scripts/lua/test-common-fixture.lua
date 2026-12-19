@@ -171,8 +171,11 @@ do
     fs.write(w.rel .. "/only-here-too", "#!/bin/sh\nexit 0\n")
     T:must{ "chmod", "+x", w.abs .. "/only-here-too" }
     local one, two = fixture.which("only-here-too", w.abs), fixture.which("only-here-too", "/usr/bin:" .. w.abs)
-    T:arm("17 which searches a scratch directory, alone and in a list", one ~= nil and two ~= nil,
-        tostring(one) .. " " .. tostring(two))
+    -- A native Windows PATH, as a runner not started from Git's bash has it.
+    local native = fixture.posix_shell() == "bash"
+        or fixture.which("only-here-too", "C:\\Windows;" .. w.abs:gsub("/", "\\")) ~= nil
+    T:arm("17 which searches a scratch directory, alone and in a list", one ~= nil and two ~= nil and native,
+        tostring(one) .. " " .. tostring(two) .. " native=" .. tostring(native))
 end
 
 T:finish()
