@@ -49,4 +49,40 @@ T:arm("4 MUTATION the pre-fix --help probe fails arm 1 twice", j.help == 1 and j
 j = with{ [[& cmd.exe /c "set TILLANDSIAS_DESTRUCTIVE_RESET_OK=0&& `"$InstalledExe`" --reset-state"]] }
 T:arm("4 MUTATION the guarded second probe fails arm 2 twice", j.attempts == 2 and j.guarded == 1, j.attempts .. "/" .. j.guarded)
 
+-- 2982-kvdj: under Windows PowerShell 5.1 with ErrorActionPreference Stop, a program called directly
+-- with its stderr redirected is aborted by any stderr line. Through cmd.exe it is not.
+local function direct(lines)
+    local t = {}
+    for _, l in ipairs(lines) do
+        local program = l:match("&%s+([%w%.%-]+)%s[^\"]*2>")
+        if program and program ~= "cmd" and program ~= "cmd.exe" then t[#t + 1] = text.trim(l) end
+    end
+    return t
+end
+local d = direct(code)
+T:arm("5 no program is called directly with its stderr redirected", #d == 0, #d .. ": " .. table.concat(d, " // "))
+T:arm("5 CONTROL the judge sees such a call", #direct({ "  $x = (& tool --a 2>$null) | y", "& tool.exe --b 2>&1 | z", '& cmd.exe /c "tool --c 2>nul"' }) == 2, "control")
+
+if fixture.posix_shell() == "bash" then out.line("note: 6 runs under Windows PowerShell, on Windows only")
+else
+    -- Only the call form comes from the installer; the program is always the stub.
+    local w, forms, body = T:scratch(), {}, {}
+    for _, l in ipairs(code) do
+        local redirect = l:match('& cmd%.exe /c "[%w%.]+ %-%-[^"]- (2>[&%w]+)"')
+        if redirect then forms[redirect] = true end
+    end
+    fs.write(w.rel .. "/stub.cmd", "@echo off\r\necho line\r\necho benign 1>&2\r\nexit /b 7\r\n")
+    body[1] = "param($stub)\n$ErrorActionPreference = 'Stop'\ntry { & $stub 2>$null | Out-Null; 'direct=completed' } catch { 'direct=aborted' }"
+    local want = { "direct=aborted" }
+    for _, redirect in ipairs({ "2>nul", "2>&1" }) do
+        T:arm("6 PREMISE the installer uses the form " .. redirect, forms[redirect] == true, "absent")
+        body[#body + 1] = "try { $o = & cmd.exe /c \"`\"$stub`\" " .. redirect .. "\" | Out-String; \"" .. redirect:gsub("%W", "") .. "=$LASTEXITCODE benign=$($o -match 'benign')\" } catch { 'aborted' }"
+        want[#want + 1] = redirect:gsub("%W", "") .. "=7 benign=" .. (redirect == "2>&1" and "True" or "False")
+    end
+    fs.write(w.rel .. "/forms.ps1", table.concat(body, "\n") .. "\n")
+    local r = proc.run({ argv = { "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", w.abs .. "/forms.ps1", w.abs .. "/stub.cmd" }, timeout_ms = 60000 })
+    T:arm("6 LIVE 5.1: the direct form aborts; the installer's forms finish and keep the exit code",
+        text.trim(((r.stdout or ""):gsub("\r", ""))) == table.concat(want, "\n"), (r.stdout or "") .. (r.stderr or ""))
+end
+
 T:finish()
