@@ -172,6 +172,7 @@ pub const MSG_USAGE: &str = "usage: tillandsias-plan msg <verb> [--lane <lane>]
        [--ttl <s>] [--id <id>] [--body-file <path>]   (body on stdin otherwise; never argv)
   recv [--keep] [--json] [--wait <s>]      print inbox/new + inbox/cur by (from, seq)
   list [--box inbox|outbox|dead]
+  agents [--json]                          the agents running on this host, with their addresses
   status <id>                              pending | acked:<mailbox>@<ts> + via:<rung> | undelivered:<reason>
   lint [--body-file <path>]                the shape and secret checks alone
   gc                                       the TTL sweep of this lane, by hand
@@ -294,6 +295,7 @@ pub fn run(args: &[String], env: &MsgEnv, stdin: &mut dyn Read, now: DateTime<Ut
         "send" => send(env, &f, stdin, now),
         "recv" => recv(env, &f, now),
         "list" => list(env, &f),
+        "agents" => agents(env, &f, now),
         "status" => status(env, &f, now),
         "lint" => lint(&f, stdin, env),
         "gc" => gc_verb(env, &f, now),
@@ -304,7 +306,7 @@ pub fn run(args: &[String], env: &MsgEnv, stdin: &mut dyn Read, now: DateTime<Ut
         ),
         other => refuse(
             format!("refused:msg:unknown-verb:{other}"),
-            "the msg verbs are whoami, send, recv, list, status, lint and gc",
+            "the msg verbs are whoami, send, recv, list, agents, status, lint and gc",
             "run `tillandsias-plan msg` for the grammar",
         ),
     }
@@ -834,6 +836,31 @@ fn list(env: &MsgEnv, f: &Flags) -> Outcome {
     Outcome::ok(out)
 }
 
+/// 2538-fagt: the roster the mover keeps in this lane, expired entries left out.
+fn agents(env: &MsgEnv, f: &Flags, now: DateTime<Utc>) -> Outcome {
+    let lane = match resolve_lane(env, f) {
+        Ok(l) => l,
+        Err(o) => return o,
+    };
+    let live = tillandsias_msg::presence::live(&env.lane_dir(&lane), now);
+    if f.json {
+        return match serde_json::to_string(&live) {
+            Ok(s) => Outcome::ok(s + "\n"),
+            Err(e) => io_refusal("agents", io::Error::other(e)),
+        };
+    }
+    if live.is_empty() {
+        return Outcome::ok("none\n");
+    }
+    let line = |a: &tillandsias_msg::presence::Agent| {
+        format!(
+            "{} harness={} project={} since={}\n",
+            a.address, a.harness, a.project, a.since
+        )
+    };
+    Outcome::ok(live.iter().map(line).collect::<String>())
+}
+
 fn status(env: &MsgEnv, f: &Flags, now: DateTime<Utc>) -> Outcome {
     let lane = match resolve_lane(env, f) {
         Ok(l) => l,
@@ -949,6 +976,30 @@ mod tests {
         }
         v.sort();
         v
+    }
+
+    #[test]
+    fn agents_lists_the_live_roster_and_leaves_out_the_expired() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(t.path(), Some("b-default"));
+        assert_eq!(run_s(&e, &["agents"], "", now()).out, "none\n");
+        let dir = t.path().join("lanes/b-default");
+        ensure_lane(&dir).unwrap();
+        let entry = |h: &str, exp: &str| {
+            format!(
+                "- address: hosta/a-default\n  harness: {h}\n  project: a\n  since: 2026-09-29T21:00:00Z\n  expires: {exp}\n"
+            )
+        };
+        let body =
+            entry("codex", "2026-09-29T22:01:00Z") + &entry("claude", "2026-09-29T22:00:00Z");
+        fs::write(dir.join("agents.yaml"), body).unwrap();
+        assert_eq!(
+            run_s(&e, &["agents"], "", now()).out,
+            "hosta/a-default harness=codex project=a since=2026-09-29T21:00:00Z\n"
+        );
+        let j = run_s(&e, &["agents", "--json"], "", now()).out;
+        let v: serde_json::Value = serde_json::from_str(&j).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 1);
     }
 
     #[test]

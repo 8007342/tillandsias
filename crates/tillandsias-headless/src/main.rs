@@ -12557,6 +12557,8 @@ fn build_opencode_forge_args(
     // TILLANDSIAS_MSG_LANE and TILLANDSIAS_MSG_HOST so `tillandsias-plan msg`
     // inside names itself. The mover attributes by this mount.
     if let Some(lane) = msg_serve::prepare_forge_lane(project_name, raw_instance.as_deref()) {
+        let container = forge_container_name(project_name);
+        lane.announce(&container, mode.agent_identity(), project_name);
         args.extend(lane.podman_args());
     }
     // Forge gitconfig injection (order 224): pre-populate global git config
@@ -24704,6 +24706,10 @@ fn build_forge_agent_run_args_with_vault(
     // at /run/host/tillandsias-msg (only its own lane directory), with the lane
     // and host labels the in-forge `tillandsias-plan msg` names itself by.
     if let Some(lane) = msg_serve::prepare_forge_lane(project_name, raw_instance.as_deref()) {
+        // A maintenance terminal runs no agent.
+        if !matches!(mode, ForgeAgentMode::Maintenance) {
+            lane.announce(&agent_container, mode.slug(), project_name);
+        }
         spec = spec
             .bind_mount(
                 lane.source.display().to_string(),

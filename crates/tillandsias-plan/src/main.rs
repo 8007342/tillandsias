@@ -537,7 +537,7 @@ const USAGE: &str = concat!(
     "                                     force-push) plus .tillandsias/command-policies.yaml, which can\n",
     "                                     only tighten it. Token on stdout, why:/remedy: on stderr;\n",
     "                                     exit 0 allow, 1 deny, 4 consent.\n",
-    "           msg whoami|send|recv|list|status|lint|gc [--lane <lane>]\n",
+    "           msg whoami|send|recv|list|agents|status|lint|gc [--lane <lane>]\n",
     "                                     ORDER 1506-nvqt. The fleet message bus's LOCAL store: send\n",
     "                                     (body on stdin or --body-file, never argv) checks the 600-byte/\n",
     "                                     8-line shape, refuses secret-shaped bodies and out-of-bounds\n",
