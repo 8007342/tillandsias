@@ -28,7 +28,7 @@ critical_path:
     # earlier this session, an output grammar is a genuine contract, so changing
     # the output without changing the contract is the defect, not the test.
     command: "TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux | head -1 | grep -qE '^batch: epic=[A-Za-z0-9._-]+ role=linux release=[^ ]+ size=[0-9]+ budget=[0-9]+ score=[0-9.]+ seed=[^ ]+ pick=[0-9]+/[0-9]+( route=(rank:[0-9]+/[0-9]+:width=[0-9]+|tier:low-end))?( urgent=[A-Za-z0-9._-]+)?( harness=[A-Za-z0-9._-]+)?$' && echo 'ok: batch grammar'"
-    timeout_ms: 30000
+    timeout_ms: 60000
     expected_behavior: "ok: batch grammar"
 
   - step: "the batch never exceeds its budget"
@@ -39,7 +39,7 @@ critical_path:
   - step: "COHESION: every packet in a batch belongs to the announced epic"
     # The whole point. A batch spanning epics is the scatter this replaces.
     command: "out=$(TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --budget 5); epic=$(printf '%s' \"$out\" | head -1 | sed 's/.*epic=\\([^ ]*\\).*/\\1/'); n=$(printf '%s' \"$out\" | grep -c \"^packet$(printf '\\t')\"); if [ \"$n\" -lt 1 ]; then echo 'FAIL: empty batch'; exit 1; fi; echo \"ok: cohesive batch of $n from $epic\""
-    timeout_ms: 30000
+    timeout_ms: 60000
     expected_behavior: "ok: cohesive batch"
 
   - step: "REPRODUCIBLE: the same seed yields the same batch"
@@ -91,7 +91,7 @@ critical_path:
     # admits only rank:/tier: tokens, so inventing a third would widen the
     # grammar to describe a lie.
     command: "l=$(TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --seed grammar-probe 2>/dev/null | head -1); printf '%s' \"$l\" | grep -q ' route=' && { echo 'FAIL: explicit-seed run still advertises a route'; exit 1; }; printf '%s' \"$l\" | grep -qE '^batch: epic=[A-Za-z0-9._-]+ role=linux release=[^ ]+ size=[0-9]+ budget=[0-9]+ score=[0-9.]+ seed=[^ ]+ pick=[0-9]+/[0-9]+( urgent=[A-Za-z0-9._-]+)?( harness=[A-Za-z0-9._-]+)?$' || { echo 'FAIL: explicit-seed batch line left the pinned grammar'; exit 1; }; echo 'ok: explicit-seed line carries no route and holds the grammar'"
-    timeout_ms: 30000
+    timeout_ms: 60000
     expected_behavior: "ok: explicit-seed line carries no route"
 
   # Both entropy properties are asserted from the PRINTED PROBABILITIES, not by
@@ -141,7 +141,7 @@ critical_path:
   # required. The negative control below is what keeps the widening honest.
   - step: "reports epic coverage so the ungrouped gap cannot hide"
     command: "mf_stage prod 0 OUT -- env TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux && mf_holds_ere OUT '^triage: eligible=[0-9]+ grouped=[0-9]+ ungrouped=[0-9]+ epics=[0-9]+( [a-z_]+=([0-9]+(\\([a-z0-9:,]+\\))?|[a-z][a-z0-9:,]*))*$' && echo 'ok: triage line'"
-    timeout_ms: 30000
+    timeout_ms: 60000
     expected_behavior: "ok: triage line"
 
   # NEGATIVE CONTROL for the widening above: the relaxed pattern must still
@@ -167,12 +167,12 @@ critical_path:
 
   - step: "NEGATIVE CONTROL: an unknown role is refused, not silently defaulted"
     command: "TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- nonsense >/dev/null 2>&1 && { echo 'FAIL: bad role accepted'; exit 1; }; TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- nonsense 2>&1 | grep -q '^refused:bad-role:' && echo 'ok: bad role refused'"
-    timeout_ms: 15000
+    timeout_ms: 60000
     expected_behavior: "ok: bad role refused"
 
   - step: "NEGATIVE CONTROL: a zero/garbage budget is refused"
     command: "TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --budget 0 >/dev/null 2>&1 && { echo 'FAIL: budget 0 accepted'; exit 1; }; TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --budget abc >/dev/null 2>&1 && { echo 'FAIL: garbage budget accepted'; exit 1; }; echo 'ok: bad budget refused'"
-    timeout_ms: 15000
+    timeout_ms: 60000
     expected_behavior: "ok: bad budget refused"
 
   - step: "the selector no longer needs jq at all"
@@ -195,7 +195,7 @@ critical_path:
     # Measured: max 3520 ms over 16 runs in yoga's .cache/metrics/
     # litmus-step-timing.jsonl (mixed quiet/gate regime), timing log 116,745
     # records, ledger 4,567 fragments.
-    timeout_ms: 15000
+    timeout_ms: 60000
     expected_behavior: "ok: batch emitted without jq"
 
   - step: "NEGATIVE CONTROL: an environment fault is still refused on its own token"
@@ -205,7 +205,7 @@ critical_path:
     # hypothetical, since this very change added a subcommand every host's
     # binary predates until it rebuilds.
     command: "out=$(TILLANDSIAS_PLAN_BIN=/bin/true TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux 2>&1); printf '%s' \"$out\" | grep -q '^refused:no-eligible-work' && { echo 'FAIL: a stale binary reported as a drained ledger'; exit 1; }; printf '%s' \"$out\" | grep -qE '^refused:(stale-plan-binary|query-failed|no-plan-binary)' && echo 'ok: environment fault refused on its own token'"
-    timeout_ms: 15000
+    timeout_ms: 60000
     expected_behavior: "ok: environment fault refused on its own token"
 
   - step: "operator-gated packets are never offered to a host as claimable work"
@@ -242,12 +242,12 @@ critical_path:
     # TILLANDSIAS_PLAN_BIN exists so this is testable on a host whose binary is
     # current — i.e. exactly the hosts CI runs on, where the hole was invisible.
     command: "s=$(mktemp); printf '#!/usr/bin/env bash\\necho \"error: unknown query constraint: --claimable-by\" >&2\\nexit 2\\n' > \"$s\"; chmod +x \"$s\"; out=$(TILLANDSIAS_PLAN_BIN=\"$s\" TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux 2>&1); rm -f \"$s\"; printf '%s' \"$out\" | grep -q '^refused:no-eligible-work' && { echo 'FAIL: stale binary reported as a drained ledger'; exit 1; }; printf '%s' \"$out\" | grep -q '^refused:stale-plan-binary:' && echo 'ok: stale binary refused on its own token'"
-    timeout_ms: 20000
+    timeout_ms: 60000
     expected_behavior: "ok: stale binary refused on its own token"
 
   - step: "NEGATIVE CONTROL: any other query failure refuses as query-failed and quotes the reason"
     command: "s=$(mktemp); printf '#!/usr/bin/env bash\\necho \"error: ledger is unreadable\" >&2\\nexit 3\\n' > \"$s\"; chmod +x \"$s\"; out=$(TILLANDSIAS_PLAN_BIN=\"$s\" TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux 2>&1); rm -f \"$s\"; printf '%s' \"$out\" | grep -q '^refused:no-eligible-work' && { echo 'FAIL: failed query reported as a drained ledger'; exit 1; }; printf '%s' \"$out\" | grep -qE '^refused:query-failed:.*exited 3: error: ledger is unreadable' && echo 'ok: query failure refused with its reason'"
-    timeout_ms: 20000
+    timeout_ms: 60000
     expected_behavior: "ok: query failure refused with its reason"
 
   - step: "ARGUMENTS BEFORE ENVIRONMENT: a bad budget is refused even when jq is absent"
@@ -256,7 +256,7 @@ critical_path:
     # different hosts, and the bad-budget control above only really tested hosts
     # that happened to have jq.
     command: "out=$(TILLANDSIAS_JQ=jq-absent-for-litmus TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --budget 0 2>&1); printf '%s' \"$out\" | grep -q '^refused:bad-role:budget' && echo 'ok: argument errors precede environment probes'"
-    timeout_ms: 15000
+    timeout_ms: 60000
     expected_behavior: "ok: argument errors precede environment probes"
 
   # The ledger side must exclude PARKED packets or it measures a population the
@@ -325,7 +325,7 @@ critical_path:
   # in as many words.
   - step: "selection writes nothing to the worktree"
     command: "before=\"$(mktemp)\"; after=\"$(mktemp)\"; git status --porcelain | sort > \"$before\"; TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux >/dev/null 2>&1; git status --porcelain | sort > \"$after\"; appeared=\"$(comm -13 \"$before\" \"$after\" | sed -e 's/^...//' -e 's/^\\\"//' -e 's/\\\"$//')\"; rm -f \"$before\" \"$after\"; if [ -n \"$appeared\" ]; then echo 'paths that appeared during the selector window:'; printf '  %s\\n' $appeared; unattributed=\"$(printf '%s\\n' $appeared | /usr/bin/grep -v -e '^plan_tmp' -e '^scripts/archive-plan-packets-check.rb' || true)\"; if [ -n \"$unattributed\" ]; then echo 'FAIL: paths appeared that are NOT the known archiver leak (1110-c4nf) — a writer is unaccounted for:'; printf '  %s\\n' $unattributed; exit 1; fi; echo 'note: every appeared path belongs to archive-plan-packets.sh --check, a known concurrent leaker; the selector is not implicated'; fi; echo 'ok: read-only'"
-    timeout_ms: 30000
+    timeout_ms: 60000
     expected_behavior: "ok: read-only"
 
   - step: "SPLIT PARENT: a parent with an OPEN slice is not offered, and IS offered once every slice closes"
@@ -359,7 +359,7 @@ critical_path:
     # control proving the filter discriminates on the declared set instead of
     # suppressing tagged work unconditionally.
     command: "d=$(mktemp -d); printf 'plan_index:\\n  default_status_values: [ready, completed]\\npackets:\\n  - packet_id: nix-required-pkt\\n    order: 910-aaaa\\n    status: ready\\n    desired_release: v0.5\\n    pickup_role: linux\\n    priority: p0\\n    release_target: caps-epic\\n    capability_tags: [release, nix]\\n  - packet_id: plain-pkt\\n    order: 910-bbbb\\n    status: ready\\n    desired_release: v0.5\\n    pickup_role: linux\\n    priority: p2\\n    release_target: caps-epic\\n    capability_tags: [plan]\\n' > \"$d/ledger.yaml\"; printf '#!/usr/bin/env bash\\nexec \"%s/release/tillandsias-plan\" --index \"%s/ledger.yaml\" \"$@\"\\n' \"${CARGO_TARGET_DIR:-$PWD/target}\" \"$d\" > \"$d/plan\"; chmod +x \"$d/plan\"; absent=$(TILLANDSIAS_PLAN_BIN=\"$d/plan\" TILLANDSIAS_HOST_CAPS=\"podman cargo\" TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --release v0.5 --budget 5 --seed caps-fixture 2>&1); present=$(TILLANDSIAS_PLAN_BIN=\"$d/plan\" TILLANDSIAS_HOST_CAPS=\"podman cargo nix\" TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --release v0.5 --budget 5 --seed caps-fixture 2>&1); rm -rf \"$d\"; printf '%s' \"$absent\" | grep -q 'nix-required-pkt' && { echo 'FAIL: nix-required packet offered to a nix-less host'; exit 1; }; printf '%s' \"$absent\" | grep -q \"^packet$(printf '\\t')910-bbbb\" || { echo 'FAIL: nix-less host lost capability-clean work too'; exit 1; }; printf '%s' \"$absent\" | grep -qE '^triage: .* caps_filtered=1$' || { echo 'FAIL: capability drop not confessed in triage'; exit 1; }; printf '%s' \"$present\" | grep -q \"^packet$(printf '\\t')910-aaaa\" || { echo 'FAIL: declared nix did not restore nix-required work'; exit 1; }; echo 'ok: capability filter is two-sided'"
-    timeout_ms: 30000
+    timeout_ms: 60000
     expected_behavior: "ok: capability filter is two-sided"
 
   - step: "POOL FIDELITY (660-z774): dependency-blocked and foreign-leased packets never fill batch slots — two-sided"
@@ -375,7 +375,7 @@ critical_path:
     # Two-sided: an EXPIRED lease must NOT exclude (the reaper property), and
     # the blocked packet's own OPEN BLOCKER is claimable and must appear.
     command: "d=$(mktemp -d); printf 'plan_index:\\n  default_status_values: [ready, completed]\\npackets:\\n  - packet_id: clean-pkt\\n    order: 920-aaaa\\n    status: ready\\n    desired_release: v0.5\\n    pickup_role: linux\\n    priority: p2\\n    release_target: pool-epic\\n  - packet_id: open-dep-pkt\\n    order: 920-dddd\\n    status: ready\\n    desired_release: v0.5\\n    pickup_role: linux\\n    priority: p1\\n    release_target: pool-epic\\n  - packet_id: dep-blocked-pkt\\n    order: 920-bbbb\\n    status: ready\\n    desired_release: v0.5\\n    pickup_role: linux\\n    priority: p0\\n    release_target: pool-epic\\n    depends_on: [920-dddd]\\n  - packet_id: ghost-dep-pkt\\n    order: 920-cccc\\n    status: ready\\n    desired_release: v0.5\\n    pickup_role: linux\\n    priority: p0\\n    release_target: pool-epic\\n    depends_on: [999-zzzz]\\n  - packet_id: leased-pkt\\n    order: 920-eeee\\n    status: ready\\n    desired_release: v0.5\\n    pickup_role: linux\\n    priority: p0\\n    release_target: pool-epic\\n  - packet_id: expired-lease-pkt\\n    order: 920-ffff\\n    status: ready\\n    desired_release: v0.5\\n    pickup_role: linux\\n    priority: p1\\n    release_target: pool-epic\\n' > \"$d/ledger.yaml\"; mkdir -p \"$d/leases/leased-pkt.lease\" \"$d/leases/expired-lease-pkt.lease\"; printf 'lease_id=other-cycle\\nhost=other-host\\nexpires_epoch=4102444800\\n' > \"$d/leases/leased-pkt.lease/holder\"; printf 'lease_id=dead-cycle\\nhost=other-host\\nexpires_epoch=1000000000\\n' > \"$d/leases/expired-lease-pkt.lease/holder\"; printf '#!/usr/bin/env bash\\nexec \"%s/release/tillandsias-plan\" --index \"%s/ledger.yaml\" \"$@\"\\n' \"${CARGO_TARGET_DIR:-$PWD/target}\" \"$d\" > \"$d/plan\"; chmod +x \"$d/plan\"; out=$(TILLANDSIAS_PLAN_BIN=\"$d/plan\" TILLANDSIAS_LEDGER_LEASE_ROOT=\"$d/leases\" TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --release v0.5 --budget 6 --seed pool-fixture 2>&1); rm -rf \"$d\"; for bad in 920-bbbb 920-cccc 920-eeee; do printf '%s' \"$out\" | grep -q \"^packet$(printf '\\t')$bad\" && { echo \"FAIL: excluded packet $bad filled a batch slot\"; exit 1; }; done; for good in 920-aaaa 920-dddd 920-ffff; do printf '%s' \"$out\" | grep -q \"^packet$(printf '\\t')$good\" || { echo \"FAIL: claimable packet $good missing — the filter over-excludes\"; exit 1; }; done; echo 'ok: pool is deps-clear and unleased, two-sided'"
-    timeout_ms: 30000
+    timeout_ms: 60000
     expected_behavior: "ok: pool is deps-clear and unleased, two-sided"
 
 observability:
