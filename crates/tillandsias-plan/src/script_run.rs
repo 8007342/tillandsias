@@ -1459,6 +1459,7 @@ pub fn cli_run(args: &[String]) -> ! {
         std::process::exit(2);
     };
     let name = script_name(&path);
+    let path = crate::lua_predicate::host_path_str(&path).into_owned();
     let src = match std::fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) => {

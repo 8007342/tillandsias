@@ -37,6 +37,7 @@ mod mo_full_attestations;
 mod shell_ratchet;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
 // the runtime hash are one implementation.
+mod self_rebuild;
 #[path = "validator_surface.rs"]
 mod validator_surface;
 
@@ -141,6 +142,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "project-embed",
     "query",
     "ready",
+    "fold-at",
     "forgotten",
     "select-rows",
     "split-parents",
@@ -371,6 +373,7 @@ const USAGE: &str = concat!(
     "                                     packets each id blocks, counted over EVERY ready packet\n",
     "                                     rather than one role's, because a packet in another column\n",
     "                                     is frequently the thing this one waits on.\n",
+    "           fold-at <rev> <out.yaml>  write that commit's folded ledger as one file\n",
     "           forgotten [--limit N] [--min-age-days N] [--now-epoch S]\n",
     "                                     ORDER 718-jqt5. READY packets the fleet has stopped\n",
     "                                     noticing, as TSV: order, packet_id, age_days, leased,\n",
@@ -4328,7 +4331,8 @@ fn json_query_dispatch(subcommand: &str, args: &[String]) {
                 }
                 s
             } else {
-                match std::fs::read_to_string(src) {
+                match std::fs::read_to_string(&*tillandsias_plan::lua_predicate::host_path_str(src))
+                {
                     Ok(s) => s,
                     Err(e) => {
                         eprintln!("{subcommand} get: cannot read {src}: {e}");
@@ -6516,7 +6520,9 @@ fn main() {
         if args.is_empty() {
             usage();
         }
-        index = PathBuf::from(args.remove(0));
+        index = PathBuf::from(&*tillandsias_plan::lua_predicate::host_path_str(
+            &args.remove(0),
+        ));
         index_explicit = true;
     }
     if args.is_empty() {
@@ -7238,6 +7244,23 @@ fn main() {
             std::process::exit(4);
         }
         println!("{embedded}");
+        return;
+    }
+
+    // ORDER 2971-4pq2. `fold-at <rev> <out.yaml>`: a commit's folded ledger as
+    // one index file. Before the ledger load, which reads the worktree's.
+    if args[0] == "fold-at" {
+        let (Some(rev), Some(out)) = (args.get(1), args.get(2)) else {
+            usage()
+        };
+        let out = tillandsias_plan::lua_predicate::host_path_str(out);
+        let done = fragments::fold_at(&root_for(&index), rev)
+            .and_then(|doc| std::fs::write(&*out, doc).map_err(|e| format!("write {out}: {e}")));
+        if let Err(e) = done {
+            eprintln!("could-not-run:fold-at: {e}");
+            std::process::exit(3);
+        }
+        println!("ok:fold-at:{rev}");
         return;
     }
 
@@ -8617,8 +8640,13 @@ fn main() {
         "next-order" => {
             // ORDER 1287-h6qn output (2): refuse to mint from a binary the lane
             // will refuse. Checked BEFORE any parsing, so a stale binary cannot
-            // hand out a token even on the flag paths.
+            // hand out a token even on the flag paths. ORDER 2527-pbin: when
+            // asked to, rebuild and let the fresh binary mint; otherwise refuse.
             if let Some(complaint) = plan_binary_currency_complaint() {
+                if let Some(code) = surface_root().and_then(|r| self_rebuild::rebuild_and_rerun(&r))
+                {
+                    std::process::exit(code);
+                }
                 eprintln!("{complaint}");
                 std::process::exit(3);
             }

@@ -17,6 +17,19 @@
 file crates/tillandsias-plan/src/main.rs
 file crates/tillandsias-plan/Cargo.toml
 
+# 2969-ipyh: the files the binary embeds. tests/validator_surface_embedded.rs
+# fails when one is missing here.
+file crates/tillandsias-plan/capabilities.txt
+file crates/tillandsias-plan/hooks/post-checkout.lua
+file crates/tillandsias-plan/hooks/post-commit.lua
+file crates/tillandsias-plan/hooks/post-merge.lua
+file crates/tillandsias-plan/hooks/pre-commit.lua
+file crates/tillandsias-plan/hooks/pre-push.lua
+file crates/tillandsias-plan/lua/collect.lua
+file crates/tillandsias-plan/lua/decompose.lua
+file crates/tillandsias-plan/lua/init.lua
+file crates/tillandsias-plan/lua/tier.lua
+
 lock-dep serde
 lock-dep serde_yaml
 lock-dep serde_json
