@@ -977,14 +977,14 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
             "name": "gpu.forecast",
-            "description": "An educated guess, before you start, of how this host will respond to loading a Lemonade model: fits (true/false against free GPU memory, null when unknown), would_evict (the model it would push out, or null), would_wait_seconds (0, or how long gpu.load_advice would hold it), expected {load_s, tok_s, docs_s} and confidence: measured (a row measured on this GPU and backend), interpolated (this GPU, backend unknown: a load_s_range) or unknown (never measured here; no numbers are invented). basis names the GPU, backend and source. Read-only and a dry run: it changes nothing and does not count as a load. Call it before a heavy model job; then call gpu.load_advice right before the load.",
+            "description": "An educated guess, before you start, of how this host will respond to loading a Lemonade model: fits (true/false against free GPU memory, null when unknown), would_evict (the model it would push out, or null), would_wait_seconds (0, or how long gpu.load_advice would hold it), expected {load_s, tok_s, docs_s} and confidence: measured (a row measured on this GPU and backend), interpolated (this GPU, backend unknown: a load_s_range) or unknown (never measured here; no numbers are invented). basis names the GPU, backend and source. Read-only and a dry run: it changes nothing and does not count as a load. Call it before a heavy model job; then call gpu.load_advice right before the load. With need_gb (and no model needed) it plans the room for a GPU job such as a render: room {fits, need_gb, free_gb, strategy, why, models}. strategy is none, evict (the job unloads ollama's models itself), pause (unload the model between turns, on memory shared with RAM), wait (that model is answering now), demote (discrete GPU) or unknown. It is only a plan: pause and demote are not carried out yet, by this tool or by the job.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "model": { "type": "string", "description": "The Lemonade model name, e.g. gpt-oss-20b-mxfp4-GGUF" },
-                    "type": { "type": "string", "description": "Its pool type: llm (default), embedding, reranking, image, transcription, tts" }
-                },
-                "required": ["model"]
+                    "model": { "type": "string", "description": "The Lemonade model name, e.g. gpt-oss-20b-mxfp4-GGUF. Needed unless need_gb is given" },
+                    "type": { "type": "string", "description": "Its pool type: llm (default), embedding, reranking, image, transcription, tts" },
+                    "need_gb": { "type": "number", "description": "GB of GPU memory a job needs, e.g. 6" }
+                }
             }
         }),
         serde_json::json!({
@@ -1091,7 +1091,43 @@ fn lemonade_decision(
 }
 
 /// 2568-tyqn: gpu.forecast. A dry run of gpu.load_advice plus the measured table.
+/// With `need_gb` it also plans the room for a GPU job of that size (2918-ciqi).
 pub fn forecast(lane: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let Some(need) = args.get("need_gb").filter(|n| !n.is_null()) else {
+        return load_forecast(lane, args);
+    };
+    let need = need
+        .as_f64()
+        .filter(|n| *n > 0.0 && *n <= 4096.0)
+        .ok_or("bad_request: need_gb is the GB the GPU job needs, above 0 and at most 4096")?;
+    let mut out = match args.get("model") {
+        Some(_) => load_forecast(lane, args)?,
+        None => serde_json::json!({}),
+    };
+    out["room"] = room((need * GB) as u64);
+    Ok(out)
+}
+
+/// How this host would make room for a GPU job of `need` bytes, sampled now.
+fn room(need: u64) -> serde_json::Value {
+    let health = lemonade().health();
+    let residents = health.as_deref().and_then(parse_lemonade_health);
+    let memory = health
+        .as_deref()
+        .and_then(relayed_memory)
+        .or_else(crate::gpu_memory::read);
+    let arb = arbiter();
+    let ollama = arb.llm.ps().as_deref().and_then(parse_ps);
+    crate::gpu_room::plan(&crate::gpu_room::Inputs {
+        need,
+        memory: memory.as_ref(),
+        free_bytes: arb.meter.free_bytes(),
+        evictable: ollama.iter().flatten().map(|r| r.vram_bytes).sum(),
+        residents: residents.as_deref(),
+    })
+}
+
+fn load_forecast(lane: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let (advice, backend, model, relayed_free) = lemonade_decision(lane, args, false)?;
     let ids = crate::forecast::gpu_ids_at(std::path::Path::new("/sys"));
     Ok(crate::forecast::forecast(
@@ -1779,10 +1815,25 @@ mod tests {
         let (.., free) =
             lemonade_decision("relay-t", &serde_json::json!({"model": "Qwen4"}), false).unwrap();
         assert_eq!(free, Some(8_816 * 1024 * 1024));
+        // 2918-ciqi: the room for a 20 GB job, planned from the same figures.
+        let planned = |a: serde_json::Value| forecast("relay-t", &a);
+        let p = planned(serde_json::json!({"need_gb": 20})).unwrap();
+        let bad = planned(serde_json::json!({"need_gb": 0})).unwrap_err();
+        let none = planned(serde_json::json!({})).unwrap_err();
+        let both = planned(serde_json::json!({"need_gb": 20, "model": "Qwen4"})).unwrap();
         let refused = arbiter().unload_model_as("Qwen4", Caller::Host);
         install_arbiter(None);
         install_lemonade(None);
         assert!(refused.unwrap_err().contains("host_only"));
+        assert_eq!(p["room"]["strategy"], "pause", "{p}");
+        assert_eq!(p["room"]["models"][0]["model"], "Qwen4", "{p}");
+        assert_eq!(p["room"]["models"][0]["restore_ctx"], 65_536, "{p}");
+        assert!(bad.starts_with("bad_request:") && none.starts_with("bad_request:"));
+        assert_eq!(both["room"]["strategy"], "pause", "{both}");
+        assert!(
+            both.as_object().unwrap().len() > 1,
+            "the load forecast too: {both}"
+        );
     }
 
     /// 2609-kncz: a fake host lemond on a temp port, bound and reached by the

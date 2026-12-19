@@ -61,21 +61,58 @@ trap 'forward TERM' TERM
 trap 'forward INT' INT
 
 supervise_start="$(date -u +%s)"
-"$@" &
-child_pid=$!
+run_child() {
+    "$@" &
+    child_pid=$!
+    # wait is interrupted by trapped signals; loop until the child truly exits.
+    rc=127
+    while :; do
+        if wait "$child_pid"; then
+            rc=0
+            break
+        else
+            rc=$?
+            # If the child is still alive, the wait was interrupted by a trap —
+            # keep waiting. If it is gone, rc is the child's real status.
+            kill -0 "$child_pid" 2>/dev/null || break
+        fi
+    done
+}
+run_child "$@"
 
-# wait is interrupted by trapped signals; loop until the child truly exits.
-rc=127
-while :; do
-    if wait "$child_pid"; then
-        rc=0
+# 2952-5rcx: a RECOVERABLE session error is continued, never torn down
+# silently. `opencode run` (1.19.6) exits 1 on ANY session error, including a
+# context overflow or a transient 503 the local router answered (macuahuitl
+# 2026-12-18 23:20Z: the lane died 54 min in, nothing pushed). Only when the
+# caller opts in (HARNESS_CONTINUE_MAX > 0, the --prompt lane), the exit is 1,
+# no shutdown was forwarded, and the router stamped HARNESS_CONTINUE_MARKER
+# during this run, the same command runs again with its LAST argument (the
+# prompt) replaced by HARNESS_CONTINUE_FLAG (default --continue) and
+# HARNESS_CONTINUE_PROMPT, at most HARNESS_CONTINUE_MAX times. Each one says so
+# on both streams. A crash (rc >= 128) is still never restarted (767-nkkq).
+continues=0
+continue_max="${HARNESS_CONTINUE_MAX:-0}"
+case "$continue_max" in ''|*[!0-9]*) continue_max=0 ;; esac
+while [ "$rc" -eq 1 ] && [ "$continue_max" -gt 0 ] && [ "$forwarded_shutdown" -eq 0 ] \
+    && [ -n "${HARNESS_CONTINUE_MARKER:-}" ] && [ -n "${HARNESS_CONTINUE_PROMPT:-}" ] && [ "$#" -ge 2 ]; do
+    run_started="${run_started:-$supervise_start}"
+    marker_ts="$(stat -c %Y "$HARNESS_CONTINUE_MARKER" 2>/dev/null || stat -f %m "$HARNESS_CONTINUE_MARKER" 2>/dev/null || echo 0)"
+    reason="$(head -c 200 "$HARNESS_CONTINUE_MARKER" 2>/dev/null | tr -d '\n' | cut -d' ' -f2)"
+    if [ "$marker_ts" -lt "$run_started" ]; then break; fi
+    if [ "$continues" -ge "$continue_max" ]; then
+        gave_up="fail:harness-continue-exhausted:harness=${HARNESS_NAME}:attempts=${continues}:reason=${reason:-unknown}:rc=${rc}"
+        echo "$gave_up"
+        echo "$gave_up" >&2
         break
-    else
-        rc=$?
-        # If the child is still alive, the wait was interrupted by a trap —
-        # keep waiting. If it is gone, rc is the child's real status.
-        kill -0 "$child_pid" 2>/dev/null || break
     fi
+    continues=$((continues + 1))
+    note="note:harness-continue:harness=${HARNESS_NAME}:attempt=${continues}/${continue_max}:reason=${reason:-unknown}:rc=${rc}"
+    echo "$note"
+    echo "$note" >&2
+    run_started="$(date -u +%s)"
+    argv=("$@")
+    unset 'argv[${#argv[@]}-1]'
+    run_child "${argv[@]}" "${HARNESS_CONTINUE_FLAG:---continue}" "$HARNESS_CONTINUE_PROMPT"
 done
 
 # 1941-rlim: a provider usage limit recorded DURING this run (by the log

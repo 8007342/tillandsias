@@ -116,6 +116,9 @@ mod imagegen_warm;
 // 1956-x7xp: the shared GPU queue, provenance v1 and studio.run_workflow.
 #[cfg(feature = "host-services")]
 mod gpu_queue;
+// 2918-ciqi: the plan for making room for a GPU job (read-only).
+#[cfg(feature = "host-services")]
+mod gpu_room;
 // 2918-gnyp: pure, so its tests run on every build host.
 #[cfg(any(feature = "host-services", test))]
 mod gpu_memory;

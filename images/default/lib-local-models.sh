@@ -260,7 +260,8 @@ opencode_router_limits() {
         OC_PROFILE="${OPENCODE_ROUTER_HOST_PROFILE:-}" OC_WAIT_MS="${OPENCODE_ROUTER_LIMITS_WAIT_MS:-8000}" node -e '
 const fs = require("fs");
 const env = process.env;
-const out = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
+// 2952-5rcx: outputLimit of the router (at most 16384: the compaction reserve).
+const out = ctx => Math.max(1024, Math.min(16384, Math.floor(ctx / 4)));
 // 2943-f7su: inputLimit of the router: per-seq less a tool-burst headroom.
 const inp = ctx => ctx > 0 ? ctx - Math.min(16384, Math.floor(ctx / 8)) : 0;
 // 2875-3w9v: seqLimit of images/default/opencode-router.mjs, same constants.

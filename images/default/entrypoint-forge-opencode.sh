@@ -418,6 +418,14 @@ if [ -n "${TILLANDSIAS_OPENCODE_PROMPT:-}" ]; then
     if [ -x /usr/local/bin/opencode-tool-start-follower ]; then
         /usr/local/bin/opencode-tool-start-follower &
     fi
+    # 2952-5rcx: `opencode run` exits 1 on any session error; one the local
+    # router marked recoverable (overflow, transient) continues the session
+    # (`run --continue`), at most TILLANDSIAS_OPENCODE_CONTINUE_MAX times, each
+    # announced (harness-supervisor). 0 turns it off.
+    export HARNESS_CONTINUE_MAX="${TILLANDSIAS_OPENCODE_CONTINUE_MAX:-2}"
+    export HARNESS_CONTINUE_MARKER="${OPENCODE_ROUTER_RECOVERABLE_FILE:-/tmp/opencode-router-recoverable}"
+    export HARNESS_CONTINUE_FLAG="--continue"
+    export HARNESS_CONTINUE_PROMPT="Continue the task from where it stopped. The last step ended on a recoverable error (context size or a busy model); check the current state before repeating any action."
     exec /usr/local/bin/harness-supervisor opencode \
         "$OC_BIN" run "${oc_auto_args[@]}" "${oc_lane_args[@]}" "${oc_format_args[@]}" "$TILLANDSIAS_OPENCODE_PROMPT"
 elif [ "$IS_DIAGNOSTICS" = "true" ]; then

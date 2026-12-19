@@ -1,0 +1,36 @@
+# @trace spec:inference-policy-router
+# @trace order:2952-5rcx
+#
+# macuahuitl 2026-12-18 23:20Z: a demon_attack `opencode run` lane (Qwen4
+# per-slot 131072) filled the slot during generation, the tool call was cut
+# mid-JSON, the next request was 131783 > 131072, llama-server's
+# exceed_context_size_error reached OpenCode raw inside a 200 stream,
+# `opencode run` exited 1 and the lane was torn down.
+# Red on linux-next before 2952-5rcx (arms 2-7 failed).
+name: litmus:router-upstream-overflow
+spec: inference-policy-router
+phase: pre-build
+description: An upstream context overflow (HTTP 400 or inside a 200 event stream) is answered in the overflow shape OpenCode compacts on, never raw; the per-slot check uses a conservative count; a normal turn over the per-slot limit is trimmed to fit keeping system, the latest user message and the latest tool result; max_tokens never exceeds the slot room; a tool call cut at finish_reason length is the overflow shape, never a success; Qwen4's limit.output (the compaction reserve) is 16384 so OpenCode compacts at or below 100000.
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH and the plan binary (resolve_plan_binary); a stub Lemonade on an OS-assigned localhost port, no network
+
+critical_path:
+  - step: "upstream overflow mapping, conservative count, trim-to-fit, max_tokens cap, truncated tool call, reserve"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-upstream-overflow.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:router-upstream-overflow:8 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "eight arms: UPSTREAM-400, UPSTREAM-STREAM, CONSERVATIVE, TRIM-TO-FIT, MAX-TOKENS-CAP, TRUNCATED-CALL, RESERVE, IDENTICAL"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-upstream-overflow"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is sendTurn (first-event peek, SSE pass), trimTurn, conservative, capOutput, streamRefusal and outputLimit in images/default/opencode-router.mjs"
+  command: "grep -nE 'function trimTurn|function conservative|function capOutput|function streamRefusal|const outputLimit' images/default/opencode-router.mjs"
