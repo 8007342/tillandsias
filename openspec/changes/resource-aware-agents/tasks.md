@@ -19,7 +19,8 @@ Measure before code. Each packet's first task is its probe.
 - [x] Probe C (doris, 2026-12-18, three 1024x1024 Flux-2-Klein-4B images): the NPU 4B answers its first word in 3.8-4.5 s during the job, the GPU 4B in 3-93 s, so the NPU 4B stands in
 - [x] Unified memory, the tray's relay, dark behind TILLANDSIAS_GPU_JOB_CHAT: the small model is made resident, the big one finishes its turn and is unloaded, and it is reloaded 30 s after the last job; `tillandsias_gpu_job` in /health
 - [ ] Router (memo): while `tillandsias_gpu_job.displaced` names the big model, chat goes to the small one
-- [ ] Probe D: the 4B on the CPU during a GPU job, before a host without an NPU gets a `gpu_job_chat`
+- [x] Probe D (doris, 2026-12-18, the same three images, Qwen3-4B on llamacpp:cpu, ctx 8192): first word 7.4-9.8 s during the job (6.5-6.8 s alone), no stall in 42 turns; images 162-183 s. Usable where there is no NPU, with a `--cache-ram` limit (2962-xts7)
+- [ ] Macs: only `macos-large` (48 GB and up) has a big model, and no such Mac is in the fleet, so its stand-in waits for one
 - [ ] Broker: GPU-need branch on the 2094-65yz admission queue. Strategy chosen by memory kind; restore after the job; demote and restore events carry the cost and the freed room
 - [ ] Broker on unified memory: size the room by `gpu.status` free_mib (the smaller of the GPU figure and free RAM, less the display reserve), never by the GPU counter alone; it does not see an NPU model
 - [ ] Router (with memo): busy fat model waited for, never replaced by another fat model; no load larger than resources_now's free memory
