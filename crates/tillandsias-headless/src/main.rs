@@ -4343,6 +4343,16 @@ pub(crate) fn ensure_image_exists(
                 attempts = attempts.saturating_add(1);
                 let retry = (attempts <= image_ensure_marker::RETRY_BUDGET)
                     .then(|| image_ensure_marker::retry_delay_ms(attempts, base_ms));
+                // 2106-xvqu: the network was away; the inputs may be fine.
+                if retry.is_none() && image_ensure_marker::is_resolver_failure(&e) {
+                    if let Some(d) = marker_dir.as_deref() {
+                        let _ = image_ensure_marker::clear(d, image_name);
+                    }
+                    eprintln!(
+                        "[tillandsias] image-ensure {image_name}: build failed {attempts}×; a host name did not resolve, so the next launch builds again"
+                    );
+                    return Err(format_on_demand_image_build_error(image_tag, &e));
+                }
                 let failed_at = unix_now_secs();
                 // Remember these inputs failed, so a later ensure resumes the
                 // budget or refuses in seconds instead of building again.

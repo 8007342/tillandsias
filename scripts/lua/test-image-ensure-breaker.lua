@@ -23,6 +23,9 @@
 --           the marker it leaves is for the NEW digest (the old one is gone);
 --   transient a context that fails once and then builds is retried in the
 --           same ensure, which succeeds and leaves no marker;
+--   dns     a context that fails on name resolution is retried the same way,
+--           but leaves no marker: once the network is back, the next ensure
+--           builds at once (2106-xvqu);
 --   dep     a broken forge-base: ensuring forge records forge-base's marker
 --           and none for forge; a second forge ensure refuses naming
 --           forge-base without building;
@@ -91,6 +94,11 @@ case "$1" in
     if grep -qx 'RUN false' "$cf" && [ ! -f "$st/heal" ]; then
       echo "STEP 2/2: RUN false"
       echo "Error: building at STEP \"RUN false\": while running runtime: exit status 1" >&2
+      exit 1
+    fi
+    if grep -qx 'RUN dns' "$cf" && [ ! -f "$st/heal" ]; then
+      echo "curl: (6) Could not resolve host: mirrors.fedoraproject.org" >&2
+      echo "Error: building at STEP \"RUN dns\": while running runtime: exit status 6" >&2
       exit 1
     fi
     printf '%s' "$digest" > "$st/tags/$(key "$tag")"
@@ -273,6 +281,18 @@ arm("transient: no marker is left", marker(rel, "proxy") == nil, marker(rel, "pr
 arm("transient: one verdict line for the whole ensure",
     count(log_text(rel, "proxy"), "image-ensure proxy decided=") == 1, count(log_text(rel, "proxy"), "image-ensure proxy decided="))
 
+-- ── the network was away for the whole budget ────────────────────────────────
+rel, abs = setup("dns")
+fs.write(rel .. "/root/images/proxy/Containerfile", "FROM scratch\nRUN dns\n")
+local n1, _, on1 = ensure(abs, "proxy", "200")
+arm("dns: fails after the same budget", n1.status == "exited" and n1.code ~= 0 and builds(rel) == 3,
+    tostring(n1.code) .. " builds=" .. builds(rel) .. " " .. on1:sub(-200))
+fs.write(rel .. "/state/heal", "")
+local n2, _, on2 = ensure(abs, "proxy", REFUSES_LONG)
+arm("dns: with the network back, the next ensure builds at once",
+    n2.status == "exited" and n2.code == 0 and builds(rel) == 4, tostring(n2.code) .. " builds=" .. builds(rel) .. " " .. on2:sub(-300))
+arm("dns: no marker is left", marker(rel, "proxy") == nil, marker(rel, "proxy") and marker(rel, "proxy").text)
+
 -- ── NEGATIVE CONTROL: a context that builds ─────────────────────────────────
 rel, abs = setup("ok")
 fs.write(rel .. "/root/images/proxy/Containerfile", "FROM scratch\n")
@@ -289,4 +309,4 @@ arm("control: and its verdict says decided=skip",
 if #failed > 0 then
     verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1)
 end
-verdict.ok(NAME, "run1 + run2 + run3 + transient + dependent + control + verdict arms")
+verdict.ok(NAME, "run1 + run2 + run3 + transient + dns + dependent + control + verdict arms")
