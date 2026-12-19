@@ -21,9 +21,12 @@
 --   7 ONE REF  the same tree again is not pushed; a changed tree fast-forwards the same ref
 --   8 BOUNDED  a remote that hangs: failed:timed-out within the cap, rc kept
 --   9 DETACHED a detached HEAD with edits is saved
---  10 COMMIT   an unpushed commit holding a token is not carried: skipped:commit:<sha>, the snapshot
---              is parented on the last pushed commit, and the token is in no pushed object
+--  10 COMMIT   a token in an unpushed commit, since replaced, is in no object the remote holds
 --  11 BINARY   a token inside a binary file is found (grep -a) and the file left out
+--  12..16      memo's third round, each checked over EVERY object the remote holds: a committed,
+--              unchanged secret file; a token in a commit message; a binary blob in a commit; a
+--              secret only in a merge resolution; a branch that was never pushed
+--  (Unpushed commits are never carried; their content is saved as one filtered commit.)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-exit-snapshot.lua
 -- Verdict: ok:forge-exit-snapshot:<n> arms | violation:forge-exit-snapshot:<n>-failed
@@ -211,24 +214,33 @@ do
         ref ~= nil and nrefs(remote.abs) == 1, "stderr=" .. tostring(r.stderr))
 end
 
+-- Every object the remote holds, as text: a leak is a token anywhere in it.
+local function leaked(remote, tok)
+    local r = T:run{ "git", "-C", remote, "cat-file", "--batch-all-objects", "--batch" }
+    return ((r.stdout or "") .. ""):find(tok, 1, true) ~= nil
+end
+
+-- A world with one unpushed commit made by `commit(w)`; returns the snapshot run.
+local function unpushed_world(tag, commit)
+    local w, remote = world(tag)
+    commit(w)
+    fs.write(w.rel .. "/HANDOFF.md", "next steps\n")
+    return w, remote, snapshot(w.abs, "true")
+end
+
 -- 10 COMMIT
 do
-    local w, remote = world("commit")
     local tok = "ghp_" .. string.rep("B", 36)
-    fs.write(w.rel .. "/conf.yaml", "token: " .. tok .. "\n")
-    T:must{ "git", "-C", w.abs, "add", "conf.yaml" }
-    T:must{ "git", "-C", w.abs, "commit", "-q", "-m", "oops" }
-    local bad = git(w.abs, "rev-parse", "HEAD")
-    fs.write(w.rel .. "/conf.yaml", "token: from-env\n")
-    fs.write(w.rel .. "/HANDOFF.md", "next steps\n")
-    local r = snapshot(w.abs, "true")
-    local ref = (r.stderr or ""):match(PUSHED)
-    local leaked = ref and git(remote.abs, "log", "-p", "refs/heads/" .. ref) or ""
-    local _, carried = git(remote.abs, "cat-file", "-e", bad)
-    T:arm("10 COMMIT an unpushed commit holding a token is not carried, and named",
-        ref ~= nil and (r.stderr or ""):find("note:forge-snapshot:skipped:commit:" .. bad, 1, true)
-            and not leaked:find(tok, 1, true) and carried ~= 0 and leaked:find("HANDOFF.md", 1, true),
-        "carried=" .. tostring(carried) .. " leaked=" .. tostring(leaked:find(tok, 1, true)) .. " stderr=" .. tostring(r.stderr))
+    local _, remote, r = unpushed_world("commit", function(w)
+        fs.write(w.rel .. "/conf.yaml", "token: " .. tok .. "\n")
+        T:must{ "git", "-C", w.abs, "add", "conf.yaml" }
+        T:must{ "git", "-C", w.abs, "commit", "-q", "-m", "oops" }
+        fs.write(w.rel .. "/conf.yaml", "token: from-env\n")
+    end)
+    T:arm("10 COMMIT a token in an unpushed commit, since replaced, is in no pushed object",
+        (r.stderr or ""):match(PUSHED) ~= nil and not leaked(remote.abs, tok)
+            and (r.stderr or ""):find("unpushed-commits-flattened:1:", 1, true),
+        "stderr=" .. tostring(r.stderr))
 end
 
 -- 11 BINARY
@@ -242,6 +254,85 @@ do
     T:arm("11 BINARY a token inside a binary file is found and the file left out",
         ref ~= nil and not files:find("blob.bin", 1, true) and (r.stderr or ""):find("skipped:content:blob.bin", 1, true),
         "files=" .. files .. " stderr=" .. tostring(r.stderr))
+end
+
+-- 12 COMMITTED a secret file committed unpushed and left unchanged is filtered against the base
+do
+    local tok = "ghp_" .. string.rep("D", 36)
+    local _, remote, r = unpushed_world("committed", function(w)
+        fs.write(w.rel .. "/notes.txt", "key " .. tok .. "\n")
+        fs.write(w.rel .. "/.env", "X=1\n")
+        T:must{ "git", "-C", w.abs, "add", "notes.txt", ".env" }
+        T:must{ "git", "-C", w.abs, "commit", "-q", "-m", "add notes" }
+    end)
+    local e = r.stderr or ""
+    local ref = e:match(PUSHED)
+    local files = ref and git(remote.abs, "ls-tree", "-r", "--name-only", "refs/heads/" .. ref) or ""
+    T:arm("12 COMMITTED committed-but-unpushed secret files are filtered and leak nowhere",
+        ref ~= nil and not leaked(remote.abs, tok) and not files:find(".env", 1, true)
+            and e:find("skipped:content:notes.txt", 1, true) and e:find("skipped:name:.env", 1, true),
+        "files=" .. files .. " stderr=" .. e)
+end
+
+-- 13 MESSAGE a token in an unpushed commit's MESSAGE is not carried
+do
+    local tok = "ghp_" .. string.rep("E", 36)
+    local _, remote, r = unpushed_world("message", function(w)
+        fs.write(w.rel .. "/a.txt", "a\n")
+        T:must{ "git", "-C", w.abs, "add", "a.txt" }
+        T:must{ "git", "-C", w.abs, "commit", "-q", "-m", "use " .. tok }
+    end)
+    T:arm("13 MESSAGE a token in an unpushed commit message reaches no pushed object",
+        (r.stderr or ""):match(PUSHED) ~= nil and not leaked(remote.abs, tok), "stderr=" .. tostring(r.stderr))
+end
+
+-- 14 BINARY-COMMIT a token in a binary blob inside an unpushed commit
+do
+    local tok = "ghp_" .. string.rep("F", 36)
+    local _, remote, r = unpushed_world("bincommit", function(w)
+        fs.write(w.rel .. "/b.bin", "\0\1 " .. tok .. " \0")
+        T:must{ "git", "-C", w.abs, "add", "b.bin" }
+        T:must{ "git", "-C", w.abs, "commit", "-q", "-m", "bin" }
+    end)
+    T:arm("14 BINARY-COMMIT a token in a committed binary reaches no pushed object",
+        (r.stderr or ""):match(PUSHED) ~= nil and not leaked(remote.abs, tok), "stderr=" .. tostring(r.stderr))
+end
+
+-- 15 MERGE a secret introduced only by an unpushed merge's resolution
+do
+    local tok = "ghp_" .. string.rep("G", 36)
+    local _, remote, r = unpushed_world("merge", function(w)
+        T:must{ "git", "-C", w.abs, "checkout", "-q", "-b", "side" }
+        fs.write(w.rel .. "/m.txt", "side\n")
+        T:must{ "git", "-C", w.abs, "add", "m.txt" }
+        T:must{ "git", "-C", w.abs, "commit", "-q", "-m", "side" }
+        T:must{ "git", "-C", w.abs, "checkout", "-q", "main" }
+        fs.write(w.rel .. "/m.txt", "main\n")
+        T:must{ "git", "-C", w.abs, "add", "m.txt" }
+        T:must{ "git", "-C", w.abs, "commit", "-q", "-m", "main" }
+        T:run{ "git", "-C", w.abs, "merge", "-q", "side" }
+        fs.write(w.rel .. "/m.txt", "resolved " .. tok .. "\n")
+        T:must{ "git", "-C", w.abs, "add", "m.txt" }
+        T:must{ "git", "-C", w.abs, "commit", "-q", "--no-edit" }
+    end)
+    T:arm("15 MERGE a secret only in a merge resolution reaches no pushed object",
+        (r.stderr or ""):match(PUSHED) ~= nil and not leaked(remote.abs, tok), "stderr=" .. tostring(r.stderr))
+end
+
+-- 16 NEVER-PUSHED an orphan branch no remote shares any history with
+do
+    local tok = "ghp_" .. string.rep("H", 36)
+    local w, remote = world("orphan")
+    T:must{ "git", "-C", w.abs, "checkout", "-q", "--orphan", "fresh" }
+    fs.write(w.rel .. "/s.txt", "s " .. tok .. "\n")
+    T:must{ "git", "-C", w.abs, "add", "-A" }
+    T:must{ "git", "-C", w.abs, "commit", "-q", "-m", "fresh" }
+    local r = snapshot(w.abs, "true")
+    local e = r.stderr or ""
+    T:arm("16 NEVER-PUSHED a branch with no pushed ancestor is a root snapshot, filtered, nothing leaked",
+        e:match(PUSHED) ~= nil and not leaked(remote.abs, tok)
+            and e:find("unpushed-commits-flattened:1:no-pushed-ancestor", 1, true),
+        "stderr=" .. e)
 end
 
 T:finish()

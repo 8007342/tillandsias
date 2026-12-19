@@ -12,7 +12,7 @@
 # WHAT IS SAVED. A tree built from a TEMPORARY index (the working tree and the
 # real index are never touched): tracked edits plus untracked files git does
 # not ignore (.gitignore, .git/info/exclude and the global excludes all hold).
-# Of the files that differ from HEAD, these are left out and named, because
+# Of the files that differ from the base (below), these are left out and named, because
 # the work may end up in a public repository that cannot delete them:
 #   name     a new file named like a credential (.env*, *.pem, *.key, *.p12,
 #            *.pfx, id_rsa*/id_ed25519*/id_ecdsa*/id_dsa*, credentials*,
@@ -28,10 +28,10 @@
 # mirror keeps forge-snapshot/* refs LOCAL: relay-refs.sh does not publish them
 # upstream unless the operator sets TILLANDSIAS_RELAY_FORGE_SNAPSHOT=1.
 #
-# UNPUSHED COMMITS ride along as the snapshot's history, unless one of them
-# adds a credential-named file or a token: then none of them is carried; the
-# snapshot (the filtered working tree) is parented on the last pushed commit
-# and each such commit is named (skipped:commit:<sha>).
+# UNPUSHED COMMITS are never carried: their files, blobs and messages were not
+# filtered. The snapshot is then one commit on the newest commit a remote holds
+# that HEAD descends from (or a root commit when there is none), and the
+# filter runs over every path that differs from THAT base.
 #
 # BOUNDED. The whole snapshot runs under `timeout -k 5` with a 20 s cap
 # (TILLANDSIAS_FORGE_SNAPSHOT_TIMEOUT), inside podman's 30 s stop grace; the
@@ -42,7 +42,8 @@
 #   note:forge-snapshot:clean                       nothing to save
 #   note:forge-snapshot:already-snapshotted:<ref>   this exact tree is already there
 #   note:forge-snapshot:skipped:<name|content|size>:<path>   one file left out
-#   note:forge-snapshot:skipped:commit:<sha>        an unpushed commit carrying a secret, not carried
+#   note:forge-snapshot:unpushed-commits-flattened:<n>:<base|no-pushed-ancestor>
+#                                                   n unpushed commits' content saved as one, unfiltered history dropped
 #   note:forge-snapshot:failed:<reason>             it could not be saved
 #
 # Project dir: TILLANDSIAS_FORGE_SNAPSHOT_DIR, else /home/forge/src/$TILLANDSIAS_PROJECT.
@@ -64,6 +65,26 @@ if [ "${1:-}" = "--snapshot-body" ]; then
     export GIT_INDEX_FILE="$tmpidx"
     git -C "$dir" add -A >/dev/null 2>&1 || { say "note:forge-snapshot:failed:add"; exit 0; }
 
+    # THE BASE: what the snapshot is parented on and filtered against. HEAD when
+    # a remote branch holds it. Otherwise no unpushed commit is carried (its
+    # files, messages and blobs were never filtered): the base is the newest
+    # commit a remote holds that HEAD descends from, or nothing at all for a
+    # branch that was never pushed, and the snapshot is one commit on it.
+    empty="$(git -C "$dir" hash-object -t tree /dev/null)"
+    base="$head"
+    if [ -z "$(git -C "$dir" branch -r --contains "$head" 2>/dev/null)" ]; then
+        base="" best=0
+        while IFS= read -r r; do
+            mb="$(git -C "$dir" merge-base "$head" "$r" 2>/dev/null)" || continue
+            t="$(git -C "$dir" log -1 --format=%ct "$mb" 2>/dev/null)"
+            if [ -n "$t" ] && [ "$t" -gt "$best" ]; then best="$t" base="$mb"; fi
+        done < <(git -C "$dir" for-each-ref --format='%(refname)' refs/remotes/ 2>/dev/null)
+        n="$(git -C "$dir" rev-list --count "$head" ${base:+"^$base"} 2>/dev/null || echo "?")"
+        say "note:forge-snapshot:unpushed-commits-flattened:$n:${base:-no-pushed-ancestor}"
+    fi
+    against="${base:-$empty}"
+
+    # THE FILTER, over every path that differs from the base.
     cap="${TILLANDSIAS_FORGE_SNAPSHOT_MAX_BYTES:-5242880}"
     secret_re='ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY'
     while IFS= read -r -d '' st && IFS= read -r -d '' f; do
@@ -73,10 +94,12 @@ if [ "${1:-}" = "--snapshot-body" ]; then
                 .env|.env.*|*.pem|*.key|*.p12|*.pfx|id_rsa*|id_ed25519*|id_ecdsa*|id_dsa*|credentials*|.netrc|.git-credentials) why=name ;;
             esac
         fi
-        if [ -z "$why" ] && [ -f "$dir/$f" ] && [ ! -L "$dir/$f" ]; then
-            if [ "$(stat -c %s -- "$dir/$f" 2>/dev/null || echo 0)" -gt "$cap" ]; then
+        if [ -z "$why" ]; then
+            # The STAGED blob is what would be pushed; judge it, not the file.
+            sz="$(git -C "$dir" cat-file -s ":$f" 2>/dev/null || echo 0)"
+            if [ "$sz" -gt "$cap" ]; then
                 why=size
-            elif grep -aqE -- "$secret_re" "$dir/$f" 2>/dev/null; then
+            elif git -C "$dir" cat-file blob ":$f" 2>/dev/null | grep -aqE -- "$secret_re"; then
                 why=content
             fi
         fi
@@ -84,18 +107,15 @@ if [ "${1:-}" = "--snapshot-body" ]; then
         if [ "$st" = A ]; then
             git -C "$dir" rm -q --cached -- "$f" >/dev/null 2>&1
         else
-            # A tracked file: keep HEAD's copy in the snapshot.
-            git -C "$dir" reset -q HEAD -- "$f" >/dev/null 2>&1
+            # Present in the base: keep the base's copy.
+            git -C "$dir" reset -q "$base" -- "$f" >/dev/null 2>&1
         fi
         say "note:forge-snapshot:skipped:$why:$f"
-    done < <(git -C "$dir" diff --cached -z --name-status --diff-filter=AM HEAD 2>/dev/null)
+    done < <(git -C "$dir" diff --cached -z --name-status --no-renames --diff-filter=AM "$against" 2>/dev/null)
 
     tree="$(git -C "$dir" write-tree 2>/dev/null)" || { say "note:forge-snapshot:failed:write-tree"; exit 0; }
     unset GIT_INDEX_FILE
-    # Commits no remote branch holds are lost at teardown too.
-    unpushed=0
-    [ -z "$(git -C "$dir" branch -r --contains "$head" 2>/dev/null)" ] && unpushed=1
-    if [ "$tree" = "$(git -C "$dir" rev-parse "HEAD^{tree}")" ] && [ "$unpushed" = 0 ]; then
+    if [ "$base" = "$head" ] && [ "$tree" = "$(git -C "$dir" rev-parse "HEAD^{tree}")" ]; then
         say "note:forge-snapshot:clean"; exit 0
     fi
 
@@ -103,22 +123,8 @@ if [ "${1:-}" = "--snapshot-body" ]; then
     session="${TILLANDSIAS_FORGE_SNAPSHOT_LABEL:-${HOSTNAME:-session}}"
     ref="forge-snapshot/${host//[^A-Za-z0-9._-]/-}/${TILLANDSIAS_FORGE_SNAPSHOT_DAY}-${session//[^A-Za-z0-9._-]/-}"
     prev="$(git -C "$dir" ls-remote origin "refs/heads/$ref" 2>/dev/null | cut -f1)"
-    # An unpushed commit carrying a secret is not carried: parent on the last
-    # pushed commit instead (2968-dxfv, memo's re-run).
-    base="$head"
-    if [ "$unpushed" = 1 ]; then
-        bad="$( { git -C "$dir" log -E -G"$secret_re" --format=%H "$head" --not --remotes 2>/dev/null
-                  git -C "$dir" log --diff-filter=A --name-only --format='@%H' "$head" --not --remotes 2>/dev/null \
-                    | awk '/^@/{c=substr($0,2);next} {n=$0; sub(/.*\//,"",n)} n ~ /^(\.env(\..*)?|.*\.(pem|key|p12|pfx)|id_(rsa|ed25519|ecdsa|dsa).*|credentials.*|\.netrc|\.git-credentials)$/ {print c}'
-                } | sort -u)"
-        if [ -n "$bad" ]; then
-            for c in $bad; do say "note:forge-snapshot:skipped:commit:$c"; done
-            oldest="$(git -C "$dir" rev-list --reverse "$head" --not --remotes 2>/dev/null | head -n 1)"
-            base="$(git -C "$dir" rev-parse -q --verify "$oldest^" 2>/dev/null)" \
-                || { say "note:forge-snapshot:failed:secret-in-unpushed-root-commit"; exit 0; }
-        fi
-    fi
-    parents=(-p "$base")
+    parents=()
+    [ -n "$base" ] && parents=(-p "$base")
     if [ -n "$prev" ]; then
         git -C "$dir" fetch -q origin "refs/heads/$ref" 2>/dev/null \
             || { say "note:forge-snapshot:failed:fetch-previous:$ref"; exit 0; }
@@ -132,7 +138,7 @@ if [ "${1:-}" = "--snapshot-body" ]; then
         || ident=(-c user.name=tillandsias-forge -c user.email=forge@tillandsias.invalid)
     sha="$(git -C "$dir" "${ident[@]}" commit-tree "$tree" "${parents[@]}" \
         -m "forge-snapshot: unsaved work at forge exit (agent rc=$rc)" \
-        -m "Made by forge-exit-snapshot (2968-dxfv) without touching the tree. First parent: the forge's HEAD." 2>/dev/null)" \
+        -m "Made by forge-exit-snapshot (2968-dxfv) without touching the tree. First parent: the forge's HEAD, or the newest pushed commit it descends from." 2>/dev/null)" \
         || { say "note:forge-snapshot:failed:commit-tree"; exit 0; }
     if git -C "$dir" push -q origin "$sha:refs/heads/$ref" >/dev/null 2>&1; then
         say "note:forge-snapshot:pushed:$ref:$sha"
