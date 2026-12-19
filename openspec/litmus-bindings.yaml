@@ -835,6 +835,7 @@ specs:
   - litmus:router-tokenize-relay
   - litmus:router-turn-count
   - litmus:router-turn-knobs
+  - litmus:router-upstream-busy-queue
   - litmus:router-upstream-overflow
   - litmus:slim-tool-tradeoff-report
   coverage_ratio: 100
