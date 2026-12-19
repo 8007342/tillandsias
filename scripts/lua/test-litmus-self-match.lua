@@ -21,7 +21,7 @@
 --
 -- Verdict: ok:litmus-self-match:<n> arms | violation:litmus-self-match-fixture:<n> failed
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local failn, pass = 0, 0
 local function ok(m) out.line("ok:   " .. m); pass = pass + 1 end
 local function bad(m) out.line("FAIL: " .. m); failn = failn + 1 end
