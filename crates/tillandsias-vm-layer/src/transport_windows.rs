@@ -19,6 +19,7 @@
 use std::io;
 use std::os::windows::io::FromRawSocket;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use tillandsias_control_wire::guest_transport::{
@@ -26,8 +27,8 @@ use tillandsias_control_wire::guest_transport::{
 };
 use tillandsias_control_wire::transport::AsyncReadWrite;
 use windows::Win32::Networking::WinSock::{
-    SOCK_STREAM, SOCKADDR, WSADATA, WSAGetLastError, WSAStartup, closesocket, connect, setsockopt,
-    socket,
+    SOCK_STREAM, SOCKADDR, WSADATA, WSAETIMEDOUT, WSAGetLastError, WSAStartup, closesocket,
+    connect, setsockopt, socket,
 };
 
 // ─── GUID / addressing helpers ────────────────────────────────────────────────
@@ -133,6 +134,35 @@ fn vm_id_lookup_error(elevated: bool) -> io::Error {
     }
 }
 
+/// Run `cmd` and return its stdout, or kill it after `limit` (795-tb4a).
+fn stdout_within(mut cmd: std::process::Command, limit: Duration) -> io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut stdout = child.stdout.take().expect("piped above");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let read = stdout.read_to_end(&mut out).map(|_| out);
+        let _ = tx.send(read);
+    });
+    let answer = rx.recv_timeout(limit);
+    if answer.is_err() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    answer.unwrap_or_else(|_| {
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("no answer within {limit:?}"),
+        ))
+    })
+}
+
 /// Shell out to `hcsdiag list` and return the WSL utility VM's GUID.
 pub fn wsl_utility_vm_id() -> io::Result<String> {
     // no_window: this runs once per handshake attempt from the GUI tray —
@@ -140,10 +170,10 @@ pub fn wsl_utility_vm_id() -> io::Result<String> {
     let mut cmd = std::process::Command::new("hcsdiag");
     cmd.arg("list");
     crate::no_window_sync(&mut cmd);
-    let output = cmd
-        .output()
+    // Never `TimedOut`, which means the guest did not answer a connect.
+    let stdout = stdout_within(cmd, HCSDIAG_TIMEOUT)
         .map_err(|e| io::Error::other(format!("hcsdiag list failed: {e}")))?;
-    let text = String::from_utf8_lossy(&output.stdout);
+    let text = String::from_utf8_lossy(&stdout);
     parse_wsl_vm_id(&text).ok_or_else(|| vm_id_lookup_error(process_can_query_hcs()))
 }
 
@@ -196,8 +226,14 @@ pub fn wsa_startup() -> io::Result<()> {
 
 const AF_HYPERV: u16 = 34;
 const HV_PROTOCOL_RAW: i32 = 1;
-const SOL_SOCKET: i32 = 0xFFFF;
-const SO_SNDTIMEO: i32 = 0x1005;
+/// The Hyper-V socket option that bounds `connect()`, in milliseconds, at
+/// level [`HV_PROTOCOL_RAW`]. `SO_SNDTIMEO` does not: measured on doris
+/// 2026-12-19, an unanswered connect took 30 s with it and 5 s with this.
+const HVSOCKET_CONNECT_TIMEOUT: i32 = 0x01;
+/// The longest a connect to the guest may take (795-tb4a).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest `hcsdiag list` may take; it answers in well under a second.
+const HCSDIAG_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[repr(C)]
 struct SockaddrHv {
@@ -223,16 +259,20 @@ pub fn connect_control_wire(port: u32) -> io::Result<std::net::TcpStream> {
             Ok(s) => s,
             Err(e) => return Err(io::Error::other(format!("AF_HYPERV socket() failed: {e}"))),
         };
-        let timeout_ms: u32 = 5_000;
-        let _ = setsockopt(
+        let timeout_ms = CONNECT_TIMEOUT.as_millis() as u32;
+        let set = setsockopt(
             sock,
-            SOL_SOCKET,
-            SO_SNDTIMEO,
+            HV_PROTOCOL_RAW,
+            HVSOCKET_CONNECT_TIMEOUT,
             Some(std::slice::from_raw_parts(
                 &timeout_ms as *const u32 as *const u8,
                 std::mem::size_of::<u32>(),
             )),
         );
+        if set != 0 {
+            let e = WSAGetLastError();
+            tracing::warn!(error = ?e, "AF_HYPERV connect timeout not set; a hang lasts 30 s");
+        }
         let addr = SockaddrHv {
             family: AF_HYPERV,
             reserved: 0,
@@ -247,9 +287,15 @@ pub fn connect_control_wire(port: u32) -> io::Result<std::net::TcpStream> {
         if rc != 0 {
             let e = WSAGetLastError();
             let _ = closesocket(sock);
-            return Err(io::Error::other(format!(
-                "AF_HYPERV connect to WSL VM (vsock {port}) failed: {e:?}"
-            )));
+            let kind = if e == WSAETIMEDOUT {
+                io::ErrorKind::TimedOut
+            } else {
+                io::ErrorKind::Other
+            };
+            return Err(io::Error::new(
+                kind,
+                format!("AF_HYPERV connect to WSL VM (vsock {port}) failed: {e:?}"),
+            ));
         }
         Ok(std::net::TcpStream::from_raw_socket(sock.0 as _))
     }
@@ -621,6 +667,74 @@ fn wsl_port(ep: &GuestEndpoint) -> io::Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 795-tb4a: a child that does not end is killed at the limit, and one
+    /// that does is read in full.
+    #[test]
+    fn a_child_is_bounded_and_a_quick_one_is_read_whole() {
+        let mut quick = std::process::Command::new("cmd");
+        quick.args(["/c", "echo one& echo two"]);
+        let out = stdout_within(quick, Duration::from_secs(20)).unwrap();
+        assert_eq!(String::from_utf8_lossy(&out), "one\r\ntwo\r\n");
+        let mut slow = std::process::Command::new("ping");
+        slow.args(["-n", "8", "127.0.0.1"]);
+        let began = std::time::Instant::now();
+        let err = stdout_within(slow, Duration::from_millis(300)).map(|o| o.len());
+        assert_eq!(err.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(began.elapsed() < Duration::from_secs(4));
+    }
+
+    /// 795-tb4a: no guest listens on this port, so nothing ever answers. The
+    /// connect ends at its budget, and so does the runtime whose blocking
+    /// thread it parks: dropping it used to take 30 s.
+    #[test]
+    #[ignore = "needs a running WSL VM and the right to run hcsdiag"]
+    fn a_connect_nobody_answers_ends_at_its_budget() {
+        let began = std::time::Instant::now();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let early = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_millis(500), open_hvsocket_stream(49_997)).await
+        });
+        assert!(early.is_err(), "the caller gives up first");
+        drop(runtime);
+        let took = began.elapsed();
+        assert!(took >= Duration::from_secs(3), "it did not hang: {took:?}");
+        assert!(took < Duration::from_secs(9), "unbounded connect: {took:?}");
+        let unanswered = connect_control_wire(49_997).unwrap_err();
+        assert_eq!(unanswered.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// 795-tb4a: the one-shot commands release their runtime like this after
+    /// the last line, so a parked connect does not hold the process at all.
+    #[test]
+    #[ignore = "needs a running WSL VM and the right to run hcsdiag"]
+    fn a_released_runtime_does_not_wait_for_a_parked_connect() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let early = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_millis(500), open_hvsocket_stream(49_997)).await
+        });
+        assert!(early.is_err(), "the connect is parked");
+        let last_line = std::time::Instant::now();
+        runtime.shutdown_background();
+        assert!(last_line.elapsed() < Duration::from_secs(2));
+    }
+
+    /// 795-tb4a, the other side: a healthy guest is reached well inside it.
+    #[test]
+    #[ignore = "needs a running tillandsias guest and the right to run hcsdiag"]
+    fn a_healthy_guest_is_reached_well_inside_the_budget() {
+        let began = std::time::Instant::now();
+        let stream = connect_control_wire(42_420).unwrap();
+        assert!(began.elapsed() < Duration::from_secs(2));
+        stream.set_nonblocking(true).unwrap();
+        assert!(stream.take_error().unwrap().is_none());
+    }
 
     #[test]
     fn vsock_service_guid_format() {

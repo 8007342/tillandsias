@@ -1392,6 +1392,7 @@ specs:
   - litmus:pty-attach-project-threading-symmetric
   - litmus:tray-import-surface-os-only
   - litmus:tray-status-text-helpers-symmetric
+  - litmus:windows-connect-is-bounded-and-exits
   - litmus:windows-tray-architectural-invariants
   - litmus:windows-tray-diagnose-cli-surface
   - litmus:wire-unreachable-chip-text-symmetric
