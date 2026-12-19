@@ -33467,6 +33467,54 @@ mod tests {
         );
     }
 
+    /// ORDER 805-r5ik: closing the sign-in terminal (SIGHUP) removes the login
+    /// container. The guard exits the process, so a child of this test holds it.
+    #[cfg(unix)]
+    #[test]
+    fn closing_the_sign_in_terminal_removes_the_login_container() {
+        use std::os::unix::fs::PermissionsExt;
+        const CHILD: &str = "TILLANDSIAS_FIXTURE_LOGIN_GUARD_READY";
+        if let Some(ready) = std::env::var_os(CHILD) {
+            let _guard = LoginContainerCleanup::new("fixture-login-1".to_string(), false);
+            std::fs::write(ready, "").unwrap();
+            std::thread::sleep(Duration::from_secs(60));
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (shim, calls, ready) = (
+            dir.path().join("podman"),
+            dir.path().join("calls"),
+            dir.path().join("ready"),
+        );
+        std::fs::write(
+            &shim,
+            format!("#!/bin/sh\necho \"$*\" >> '{}'\n", calls.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let module = module_path!().split_once("::").unwrap().1;
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(format!(
+                "{module}::closing_the_sign_in_terminal_removes_the_login_container"
+            ))
+            .env(CHILD, &ready)
+            .env("TILLANDSIAS_PODMAN_BIN", &shim)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !ready.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ready.exists(), "the child never took the guard");
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGHUP) };
+        let status = child.wait().unwrap();
+        let calls = std::fs::read_to_string(&calls).unwrap_or_default();
+        assert!(calls.contains("rm -f fixture-login-1"), "{status}: {calls}");
+        assert_eq!(status.code(), Some(128 + libc::SIGHUP));
+    }
+
     #[test]
     fn github_login_non_tty_requires_explicit_stdin_mode() {
         assert_eq!(
