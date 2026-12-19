@@ -60,6 +60,8 @@
 --  MODULE    (2524-mbnd) with a `module_table`, a change is offered only scripts of
 --            the modules it touches, owes nothing when it touches none or when its
 --            module has nothing small left, and retiring an offered script pays.
+--  MODULE EDITED editing a listed script itself owes THAT script's port or a waiver,
+--            outside the area and over the ceiling too; a KEEP-SHELL one owes nothing.
 --  MODULE WAIVER a trailer on a commit that is not HEAD counts.
 --
 -- PRE-GUARD CODE FAILS IT: with no check-carried-obligations.lua the first arm
@@ -822,7 +824,13 @@ write("plan/modules.md", table.concat({
     "### b (1): MODULE-BOUND=1", "",
     "| scripts/check-y.sh | 4 | 1 | 1 | MODULE-BOUND |", "",
     "### c (1): MODULE-BOUND=1", "",
-    "| scripts/audit-x.sh | 160 | 1 | 1 | MODULE-BOUND |", "" }, "\n"))
+    "| scripts/audit-x.sh | 160 | 1 | 1 | MODULE-BOUND |", "",
+    "### d (2): MIGRATE-NOW=1, MODULE-BOUND=1", "",
+    "| scripts/big-queue.sh | 200 | 1 | 1 | MIGRATE-NOW |",
+    "| scripts/hooks/nested.sh | 5 | 1 | 1 | MODULE-BOUND |", "" }, "\n"))
+fs.mkdir(REL .. "/scripts/hooks")
+write("scripts/big-queue.sh", n_lines("q", 200))
+write("scripts/hooks/nested.sh", n_lines("h", 5))
 write("scripts/tool-a.sh", n_lines("t", 5))
 write("scripts/keep-a.sh", n_lines("k", 1))
 write("scripts/lua/check-ported.lua", 'verdict.ok("ported")\n')
@@ -835,7 +843,7 @@ end
 -- Every order modulo five, so no pick is missed.
 local offered, stray = {}, ""
 for i = 2000, 2004 do
-    module_change("work/" .. i .. "-moda", "scripts/check-x.sh", n_lines("x", 10) .. "echo edited\n")
+    module_change("work/" .. i .. "-moda", "scripts/lua/test-check-x.lua", 'verdict.ok("x")\n')
     rc, o, e = judge(false, "modbase")
     offered[o:match("carried:shell%-to%-lua:due:(%S+)") or "none"] = true
     for _, f in ipairs({ "check-y.sh", "check-w.sh", "test-z.sh", "keep-a.sh" }) do
@@ -853,13 +861,35 @@ rc, o = judge(true, "modbase")
 check("MODULE PORT: the Lua port of a listed script is in its module",
     rc == 1 and has_line(o, "violation:carried:shell-to-lua:silent"), "rc=" .. rc .. " out=[" .. o .. "]")
 for _, c in ipairs({ { "no module", "scripts/check-w.sh", n_lines("w", 7) },
-    { "a module with nothing small left", "scripts/audit-x.sh", n_lines("a", 161) } }) do
+    { "a module with nothing small left", "scripts/lua/test-audit-x.lua", 'verdict.ok("a")\n' },
+    { "a KEEP-SHELL script", "scripts/keep-a.sh", n_lines("k", 2) } }) do
     module_change("work/2011-none", c[2], c[3])
     rc, o, e = judge(true, "modbase")
     check("MODULE NOTHING: a change to " .. c[1] .. " owes nothing at landing",
         rc == 0 and has_line(o, "carried:shell-to-lua:not-due") and not e:find("Carried-Waiver", 1, true),
         "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
 end
+for _, c in ipairs({ { "outside the area and over the ceiling", "scripts/big-queue.sh", 201 },
+    { "in the area and over the ceiling", "scripts/audit-x.sh", 161 }, { "small", "scripts/check-x.sh", 11 },
+    { "below scripts/", "scripts/hooks/nested.sh", 6 } }) do
+    module_change("work/2014-edit", c[2], n_lines("e", c[3]))
+    rc, o, e = judge(true, "modbase")
+    local due = has_line(o, "carried:shell-to-lua:due:" .. c[2] .. " (" .. c[3] .. " lines)")
+        and has_line(o, "violation:carried:shell-to-lua:silent") and has_line(e, "Carried-Waiver: shell-to-lua <reason>")
+    G({ "commit", "-q", "--allow-empty", "-m", "waive", "-m", "Carried-Waiver: shell-to-lua too-big:" .. c[2] })
+    local wrc = judge(true, "modbase")
+    check("MODULE EDITED: a listed script " .. c[1] .. " owes its own port, and a waiver clears it",
+        rc == 1 and due and wrc == 0, "rc=" .. rc .. " waived rc=" .. wrc .. " out=[" .. o .. "] err=[" .. e .. "]")
+end
+module_change("work/2015-nest", "scripts/lua/nested.lua", 'verdict.ok("n")\n')
+G({ "rm", "-q", "scripts/hooks/nested.sh" }); G({ "commit", "-qm", "port nested" })
+rc, o = judge(true, "modbase")
+check("MODULE EDITED PAID: porting a listed script below scripts/ pays",
+    rc == 0 and has_line(o, "carried:shell-to-lua:paid:retired-listed:scripts/hooks/nested.sh"), "rc=" .. rc .. " out=[" .. o .. "]")
+module_change("work/2016-ren", "scripts/hooks/renamed.sh", n_lines("h", 5))
+G({ "rm", "-q", "scripts/hooks/nested.sh" }); G({ "commit", "-qm", "rename nested" })
+rc, o = judge(true, "modbase")
+check("MODULE EDITED RENAMED: renaming one does not pay", not o:find(":paid:", 1, true), "rc=" .. rc .. " out=[" .. o .. "]")
 module_change("work/2012-paid", "scripts/lua/tool-a.lua", 'verdict.ok("a")\n')
 G({ "rm", "-q", "scripts/tool-a.sh" }); G({ "commit", "-qm", "retire tool-a" })
 rc, o = judge(true, "modbase")
