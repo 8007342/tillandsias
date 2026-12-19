@@ -727,6 +727,20 @@ fn the_chat_policy_comes_from_the_windows_profile() {
     assert!(chat_policy(ROLE_MAP_JSON, "no-such-profile").is_err());
 }
 
+/// 2918-ciqi lands dark: no stand-in, so no model is ever moved for a GPU job,
+/// unless the host sets the flag to exactly 1.
+#[test]
+fn gpu_jobs_move_no_model_unless_the_host_flag_is_on() {
+    let of = |flag| gpu_job_stand_ins(ROLE_MAP_JSON, "windows", flag);
+    for off in [None, Some(""), Some("0"), Some("true")] {
+        assert!(of(off).is_empty(), "{off:?}");
+    }
+    let on = of(Some("1"));
+    assert_eq!(on, ["qwen3-it-4b-FLM"]);
+    let p = chat_policy(ROLE_MAP_JSON, "windows").unwrap();
+    assert!(on.iter().all(|m| p.roles.contains(m) && !p.fat.contains(m)));
+}
+
 /// 2708-uk9j: the operator added Qwen3.8-27B-ThinkingCoder to THINK as a fat
 /// swap-in (2026-12-08); ChatGuard had refused it `not-a-role`.
 #[test]

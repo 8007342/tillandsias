@@ -627,6 +627,19 @@ pub fn health_with_profile(projected: String, profile: Option<&str>) -> String {
     }
 }
 
+/// The projected `/health` plus the GPU job state (2918-ciqi) as
+/// `tillandsias_gpu_job`; unchanged when the host makes no room for jobs.
+pub fn health_with_gpu_job(projected: String, job: Option<serde_json::Value>) -> String {
+    let parsed = serde_json::from_str::<serde_json::Value>(&projected);
+    match (job, parsed) {
+        (Some(job), Ok(serde_json::Value::Object(mut m))) => {
+            m.insert("tillandsias_gpu_job".into(), job);
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => projected,
+    }
+}
+
 /// ORDER 2848-iybw: the host's residency pick as `tillandsias_home_model`
 /// (null: embedder only) and `tillandsias_budget_mib`. None, or a body that
 /// is not a JSON object: unchanged.
@@ -1125,7 +1138,8 @@ const LANE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(500);
 const LANE_REFRESH_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long the last known lanes serve while refreshes go unanswered. Past it
 /// new requests are refused, so a stopped forge's credential cannot outlive an
-/// unreachable guest. Long enough for two of the 28 s hangs seen on doris.
+/// unreachable guest. Long enough for a guest that recovers within several
+/// refreshes; a Windows connect that hangs ends after 5 s (795-tb4a).
 /// Counted from the first unanswered refresh, not from the last good one: an
 /// idle lane asks for none, and one hang must not refuse it.
 const LANES_MAX_STALE: Duration = Duration::from_secs(60);
@@ -1468,6 +1482,10 @@ impl Relay {
                         }
                         None => body,
                     };
+                    let body = health_with_gpu_job(
+                        body,
+                        self.chat_guard.as_ref().and_then(|g| g.gpu_job_state()),
+                    );
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
                          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -1579,6 +1597,25 @@ impl Relay {
             }
         } else {
             None
+        };
+        // 5a. Room for a GPU job (2918-ciqi), held until the reply ends.
+        let _gpu_job = match (&self.chat_guard, &checked.model) {
+            (Some(guard), Some(model)) if route.starts_with("/api/v1/images/") => {
+                let free = match guard.gpu_job_state() {
+                    Some(_) => self.free_gpu_mib().await,
+                    None => None,
+                };
+                match guard.begin_gpu_job(model, free).await {
+                    Ok(permit) => permit,
+                    Err(busy) => {
+                        tracing::warn!(%lane, route, %model, reason = %busy.reason, "lemonade relay: busy, try again");
+                        let _ = guest.write_all(&busy_response(&busy)).await;
+                        let _ = guest.shutdown().await;
+                        return;
+                    }
+                }
+            }
+            _ => None,
         };
         // 5b. Embed residency (2560-erpl): fail closed with the same named 403
         // as a withheld model, before any byte reaches Lemonade.
@@ -1745,6 +1782,17 @@ impl Relay {
                 None
             }
         }
+    }
+
+    /// The most free memory on one GPU now, less the display reserve.
+    async fn free_gpu_mib(&self) -> Option<u64> {
+        let ram = self.host_ram.as_ref()?.measure();
+        let stats = self.upstream_stats().await;
+        memory::host_memory(stats.as_deref(), ram)["gpus"]
+            .as_array()?
+            .iter()
+            .filter_map(|g| g["free_mib"].as_u64())
+            .max()
     }
 
     /// One JSON GET from the fixed upstream; `path` is never a guest's.
@@ -2075,8 +2123,10 @@ pub fn opted_in_from(value: Option<&str>) -> bool {
 /// covers two lanes at their bound, reads included (2753-q6mt): four let one
 /// lane's answers leave none for its own /health read.
 pub const PARKED_DIALS: usize = 2 * (MAX_LANE_SLOTS + PER_LANE_READS) as usize;
-/// Capped backoff between failed dials (the guest may be booting): 1, 2, 4,
-/// then 8 s; back to 1 s after a successful dial.
+/// Capped backoff between failed dials (the guest may be booting): 1, 2, 4, 8,
+/// 16, then 30 s; back to 1 s after a successful dial. Each Windows dial starts
+/// an `hcsdiag`, and an unanswered one now fails after 5 s (795-tb4a), so a
+/// lower cap would start them about once a second across the pool.
 #[derive(Debug)]
 pub struct DialBackoff {
     next: Duration,
@@ -2084,7 +2134,7 @@ pub struct DialBackoff {
 
 impl DialBackoff {
     pub const FIRST: Duration = Duration::from_secs(1);
-    pub const MAX: Duration = Duration::from_secs(8);
+    pub const MAX: Duration = Duration::from_secs(30);
 
     /// The delay before the next attempt, then double it up to the cap.
     pub fn next_delay(&mut self) -> Duration {
