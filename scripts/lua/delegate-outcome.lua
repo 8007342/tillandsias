@@ -166,7 +166,8 @@ local function is_alive(cmd, id)
     if cmd == "" or cmd == ":default:" or cmd == "pgrep -f " .. id then return default_alive(id) end
     -- Not strict: the command is the caller's, written for a plain shell.
     local r = shell.run("alive-cmd", cmd, { cwd = ROOT, strict = false, timeout_ms = 60000 })
-    if r.status ~= "exited" then cannot("process-probe", "the --alive-cmd could not be run or did not finish; the delegate's liveness is unknown") end
+    -- 2371-r2v9: on Windows a shell that signal N killed reads as exited N*256. No shell exits above 255.
+    if r.status ~= "exited" or r.code < 0 or r.code > 255 then cannot("process-probe", "the --alive-cmd could not be run or did not finish; the delegate's liveness is unknown") end
     return r.code == 0
 end
 

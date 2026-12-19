@@ -340,6 +340,7 @@ rm -rf "$LITMUS_STEP_STDERR_DIR" 2>/dev/null || true
 mkdir -p "$LITMUS_STEP_STDERR_DIR" 2>/dev/null || true
 LITMUS_YQ_DEGRADED_LOG="$LITMUS_RUNTIME_DIR/yq-degraded-steps"
 LITMUS_YQ_DEGRADED=0
+RUN_DEGRADED=""
 : >"$LITMUS_YQ_DEGRADED_LOG" 2>/dev/null || true
 if ! command -v yq &>/dev/null && [[ ! -x "$LITMUS_RUNTIME_DIR/bin/yq" ]]; then
     LITMUS_YQ_DEGRADED=1
@@ -827,9 +828,9 @@ log_test_result() {
     case "$status" in
         PASS)
             TESTS_PASSED=$((TESTS_PASSED+1))
-            [[ "$COMPACT" == "1" ]] && suppress_output=1
+            [[ "$COMPACT" == "1" && -z "$message" ]] && suppress_output=1
             if [[ "$suppress_output" -eq 0 ]]; then
-                printf '  %b[PASS]%b %s\n' "${GREEN}" "${NC}" "$test_name" >&2
+                printf '  %b[PASS%s]%b %s\n' "${GREEN}" "${message:+($message)}" "${NC}" "$test_name" >&2
             fi
             ;;
         FAIL)
@@ -1414,6 +1415,13 @@ step_terminal_verdict() { # <output> -> prints skip|advisory|"" on stdout
 # Not could-not-run: any other rc, rc 3 without the line, a failure verdict
 # beside it (it outranks, as in step_terminal_verdict), or a step declaring
 # assert_exit (its own assertion judges it).
+step_calls_yq() { # 871-4c3u: the command runs yq. Quoted text, and a command that probes for yq itself, do not count.
+    local c
+    c="$(sed "s/'[^']*'/Q/g" <<<"${1//$'\n'/;}")"
+    [[ "$c" != *"command -v yq"* ]] || return 1
+    grep -qE '(^|[;|&({!`]|(^|[[:space:]])(then|do|else|if|while|xargs|exec|env)[[:space:]])[[:space:]]*yq([[:space:]]|$)' <<<"$c"
+}
+
 step_could_not_run() {
     local rc="$1" assert="$2" out="$3"
     [[ "$rc" == "3" && -z "$assert" ]] || return 0
@@ -2205,9 +2213,11 @@ run_litmus_test_file() {
            && step_pipeline_swallows_status "${step_command}"; then
             step_shell_prelude="set -o pipefail; "
         fi
-        # 1297-2htc: count every executed step whose command calls yq on a run
-        # that has none, so the summary can say how much of the green is partial.
-        if [[ "$LITMUS_YQ_DEGRADED" == 1 ]] && grep -qwE 'yq' <<<"$step_command"; then
+        # 1297-2htc: count every step whose command calls yq on a run that has
+        # none. 871-4c3u: such a step is could-not-run, never a PASS read off
+        # empty output. One that declares assert_exit is still judged by it.
+        if [[ "$LITMUS_YQ_DEGRADED" == 1 ]] && step_calls_yq "$step_command"; then
+            [[ -n "$step_assert_exit" ]] || step_command='echo could-not-run:litmus-step:no-yq; exit 3'
             printf '%s#%s\n' "$test_file" "$step_index" >>"$LITMUS_YQ_DEGRADED_LOG" 2>/dev/null || true
         fi
         # ORDER 1443-fpck: the fixture regime and scope for this step, and the
@@ -2729,15 +2739,20 @@ run_tests_for_spec() {
         # pass — it still counts with passed in the summary, but a record that
         # says pass is read as "every step held" by the CentiColon grader.
         case "$_lt_verdict" in 0) _lt_status=pass ;; 3) _lt_status=advisory ;; 2) _lt_status=skip ;; *) _lt_status=fail ;; esac
+        # 871-4c3u: a test with a step that called a missing yq says so in its own verdict and in the final status.
+        _lt_degraded=""
+        if [[ "$_lt_verdict" == [03] && "$LITMUS_YQ_DEGRADED" == 1 ]] && grep -qF -- "${test_file}#" "$LITMUS_YQ_DEGRADED_LOG" 2>/dev/null; then
+            _lt_degraded="degraded:no-yq"; RUN_DEGRADED="(degraded:no-yq)"; _lt_status=advisory
+        fi
         case "$_lt_verdict" in
             0)  _pt_rc=0
-                log_test_result "$spec_id" "$test_name" "PASS" "" ;;
+                log_test_result "$spec_id" "$test_name" "PASS" "$_lt_degraded" ;;
             2)  _pt_rc=0
                 TESTS_VERDICT_SKIPPED=$((TESTS_VERDICT_SKIPPED+1))
                 log_test_result "$spec_id" "$test_name" "SKIP" "every executed step was a named skip — no question asked (1309-fhxb)" ;;
             3)  _pt_rc=0
                 TESTS_ADVISORY=$((TESTS_ADVISORY+1))
-                log_test_result "$spec_id" "$test_name" "PASS" "" ;;
+                log_test_result "$spec_id" "$test_name" "PASS" "$_lt_degraded" ;;
             *)  _pt_rc=1
                 log_test_result "$spec_id" "$test_name" "FAIL" "Check implementation"
                 spec_failed=1 ;;
@@ -2812,7 +2827,7 @@ print_summary() {
         _yq_touched="$(grep -c . "$LITMUS_YQ_DEGRADED_LOG")" || true
     fi
     if [[ "$LITMUS_YQ_DEGRADED" == 1 ]]; then
-        printf '  %bDEGRADED%b: %d executed step(s) mention yq with no yq available; their verdicts are not trustworthy (1297-2htc)\n' \
+        printf '  %bDEGRADED%b: %d step(s) call yq with no yq available; their verdicts are not trustworthy (1297-2htc)\n' \
             "${YELLOW}" "${NC}" "$_yq_touched" >&2
     fi
     printf '  %bTotal%b: %d (executed: %d, skipped: %d)\n' "${BOLD}" "${NC}" "$TESTS_RUN" "$total_executed" "$TESTS_SKIPPED" >&2
@@ -3024,7 +3039,7 @@ print_summary() {
         return 0
     fi
 
-    printf 'Status: %b[PASS]%b\n' "${GREEN}" "${NC}" >&2
+    printf 'Status: %b[PASS%s]%b\n' "${GREEN}" "$RUN_DEGRADED" "${NC}" >&2
     return 0
 }
 
@@ -3036,7 +3051,7 @@ print_json_summary() {
     fi
 
     local status="FAIL"
-    [[ $TESTS_FAILED -eq 0 ]] && status="PASS"
+    [[ $TESTS_FAILED -eq 0 ]] && status="PASS${RUN_DEGRADED}"
 
     local spec_count=$SPEC_RESULTS_COUNT
 

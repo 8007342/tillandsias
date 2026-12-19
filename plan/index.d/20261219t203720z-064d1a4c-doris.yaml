@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-smoke-runbooks-windows-block-aborts-provisioning-on-a-benign-stderr-line-and-leaves-a-half-provisioned-guest-that-still-passes-the-freshness-assertion
+    field: status
+    value: in_progress
+    ts: "2026-12-19T20:37:20Z"
+    host: doris
+
+events:
+  - packet_id: the-smoke-runbooks-windows-block-aborts-provisioning-on-a-benign-stderr-line-and-leaves-a-half-provisioned-guest-that-still-passes-the-freshness-assertion
+    event:
+      type: note
+      ts: "2026-12-19T20:37:20Z"
+      host: doris
+      summary: |-
+        claimed: a stderr line from the tray no longer aborts the Windows blocks (1043-c73v is the same fault)

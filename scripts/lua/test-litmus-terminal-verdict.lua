@@ -104,6 +104,19 @@ local function cnr(rc, assert_exit, input)
     if o == "LOAD-FAILED" then T:refuse("no-cnr-recogniser", "could not load step_could_not_run from the runner") end
     return o
 end
+-- 871-4c3u: which steps a run without yq cannot answer.
+fs.write(W.rel .. "/calls.sh", 'eval "$(awk \'/^step_calls_yq\\(\\) \\{/,/^\\}/\' "$1")"\n'
+    .. 'declare -f step_calls_yq >/dev/null || { echo LOAD-FAILED; exit 3; }\nstep_calls_yq "$(cat "$2")" && echo calls || echo no\n')
+for _, c in ipairs({
+    { "calls", "B=$(yq '.a' f 2>/dev/null || true); echo ok" }, { "calls", "yq . f" }, { "calls", "cat f | yq ." },
+    { "calls", "set -e; if yq . f; then echo ok; fi" }, { "calls", "true\nyq . f" },
+    { "no", "grep -Fq 'yq . <file>' t && echo 'ok: yq offered'" }, { "no", "printf '%s' 'r=$(yq . f)' > s.sh" },
+    { "no", "grep -q yq f" }, { "no", "command -v yq >/dev/null || exit 0; yq . f" } }) do
+    fs.write(W.rel .. "/call-in", c[2])
+    local r = T:run{ SH, W.abs .. "/calls.sh", ROOT .. "/scripts/run-litmus-test.sh", W.abs .. "/call-in", cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 30000 }
+    T:arm("yq in [" .. c[2]:gsub("\n", " ; ") .. "]: " .. c[1], text.trim(r.stdout or "") == c[1], (r.stdout or "") .. (r.stderr or ""))
+end
+
 local CNR = "could-not-run:podman-pull:registry-unreachable"
 T:arm("rc 3 with a could-not-run: line is could-not-run, naming the line (2730-zzzk)",
     cnr("3", "", "pulling...\n" .. CNR .. "\n") == CNR, cnr("3", "", CNR .. "\n"))
