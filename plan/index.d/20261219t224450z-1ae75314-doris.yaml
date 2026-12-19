@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: litmus-degraded-no-yq-warns-once-then-returns-a-verdict-anyway
+    field: status
+    value: completed
+    ts: "2026-12-19T22:44:50Z"
+    host: doris
+
+events:
+  - packet_id: litmus-degraded-no-yq-warns-once-then-returns-a-verdict-anyway
+    event:
+      type: completed
+      ts: "2026-12-19T22:44:50Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: PR 2636 and PR 2640; test-litmus-runner-reads-without-jq.lua and test-litmus-terminal-verdict.lua pass on trunk 5acba9eb5, native Windows
+  - packet_id: litmus-degraded-no-yq-warns-once-then-returns-a-verdict-anyway
+    event:
+      type: note
+      ts: "2026-12-19T22:44:50Z"
+      host: doris
+      summary: |-
+        a verdict reached without yq says PASS(degraded:no-yq) on the test line and in the final status; a run that never needed yq is a plain PASS
