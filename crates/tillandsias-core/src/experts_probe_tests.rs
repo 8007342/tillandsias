@@ -103,6 +103,8 @@ impl ProbeBackend for FakeBackend {
                 outputs: out,
                 prefill_tps: Some(300.0),
                 decode_tps: Some(10.0),
+                prompts_ms: None,
+                load_s: None,
             });
         }
         let mirror = |prefill, decode, outputs| {
@@ -110,6 +112,8 @@ impl ProbeBackend for FakeBackend {
                 outputs,
                 prefill_tps: Some(prefill),
                 decode_tps: Some(decode),
+                prompts_ms: None,
+                load_s: None,
             })
         };
         match self.behaviour.clone() {
@@ -155,6 +159,68 @@ impl ProbeBackend for FakeBackend {
 }
 
 const EMB: &str = "Qwen3-Embedding-0.6B-GGUF";
+
+/// A healthy host whose first run on each device loads the model, as the host
+/// Lemonade does: the prompts take 100 ms, the load seconds.
+struct LoadingBackend(FakeBackend);
+
+impl ProbeBackend for LoadingBackend {
+    fn versions(&self, d: &MeasuredDevice) -> Result<DeviceVersions, BackendError> {
+        self.0.versions(d)
+    }
+    fn run(
+        &self,
+        d: &MeasuredDevice,
+        model: &str,
+        task: ProbeTask,
+        prompts: &[&str],
+    ) -> Result<RunResult, BackendError> {
+        let mut r = self.0.run(d, model, task, prompts)?;
+        r.prompts_ms = Some(100.0);
+        r.load_s = (self.0.runs_on(&d.id) == 1).then_some(2.5);
+        Ok(r)
+    }
+}
+
+/// 2918-exrb: the CPU reference is one run, so a load counted in it made the
+/// embedder look 666 ms a prompt on a CPU that answers in 25, over its 100 ms
+/// limit. The load has its own field.
+#[test]
+fn the_model_load_is_recorded_apart_from_the_prompt_time() {
+    let m = host(vec![
+        device("cpu", DeviceKind::Cpu, true),
+        device("npu0", DeviceKind::Npu, true),
+    ]);
+    let b = LoadingBackend(FakeBackend::new(Behaviour::Mirror {
+        prefill: 1200.0,
+        decode: 30.0,
+    }));
+    let (dev, cpu) = ProbeRunner { backend: &b }
+        .probe(&m, "npu0", EMB, ProbeTask::Embedding, "t")
+        .unwrap();
+    for r in [&dev, &cpu] {
+        assert_eq!(r.p90_ms, Some(25.0), "{}", r.key.device);
+        // Only the first run loaded; the warm ones do not erase it.
+        assert_eq!(r.load_s, Some(2.5), "{}", r.key.device);
+    }
+}
+
+#[test]
+fn a_probe_that_never_loaded_has_no_load_time() {
+    let m = host(vec![
+        device("cpu", DeviceKind::Cpu, true),
+        device("npu0", DeviceKind::Npu, true),
+    ]);
+    let b = FakeBackend::new(Behaviour::Mirror {
+        prefill: 1200.0,
+        decode: 30.0,
+    });
+    let (dev, cpu) = ProbeRunner { backend: &b }
+        .probe(&m, "npu0", EMB, ProbeTask::Embedding, "t")
+        .unwrap();
+    assert_eq!((dev.load_s, cpu.load_s), (None, None));
+    assert!(!serde_json::to_string(&dev).unwrap().contains("load_s"));
+}
 
 #[test]
 fn an_agreeing_device_records_agreement_and_slowest_speed() {
@@ -327,6 +393,7 @@ fn record(driver: &str) -> ProbeRecord {
         prefill_tps: Some(900.0),
         decode_tps: None,
         p90_ms: None,
+        load_s: None,
         measured_at: "t".into(),
     }
 }
