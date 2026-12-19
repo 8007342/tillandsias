@@ -129,7 +129,10 @@ mod load_admission;
 mod router_residency;
 // Placement slice 3: unload/pre-warm advice from router.decision spans. Warmth
 // takes the unload advice behind TILLANDSIAS_WARMTH_USAGE; pre-warm has no caller.
-#[cfg_attr(not(all(test, target_os = "linux")), allow(dead_code))]
+#[cfg_attr(
+    not(all(test, target_os = "linux", feature = "host-services")),
+    allow(dead_code)
+)]
 mod router_usage;
 // 2568-tyqn: the measured forecast behind gpu.forecast.
 #[cfg(feature = "host-services")]
