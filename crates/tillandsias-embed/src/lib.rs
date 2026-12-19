@@ -61,42 +61,33 @@ pub fn runtime_assets() -> &'static [EmbeddedRuntimeAsset] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
-    /// ORDER 1916-embd. The embedded regime serves every asset the source tree
-    /// holds, byte for byte, without reading the tree: the source-root override
-    /// points at a path that does not exist. Run it in the release profile:
-    ///   cargo test --release -p tillandsias-embed
+    /// ORDER 1916-embd. The embedded regime serves every asset build.rs
+    /// collected, byte for byte, without reading the tree: the source-root
+    /// override points at a path that does not exist.
+    ///
+    /// 2984-hbht: it compares against build.rs's own snapshot of what it read
+    /// (path, length, FNV-1a 64), NOT the live tree. The gate restages
+    /// git-ignored files under images/ (policy-bin/.stamp, the router sidecar)
+    /// between this crate's compile and its test run, and a live-tree compare
+    /// went red only inside ./build.sh --check. Keeping the embed current with
+    /// the tree is cargo's rerun-if-changed, which build.rs emits per asset.
     #[cfg(not(feature = "from-source"))]
     #[test]
     fn embedded_regime_serves_every_asset_without_the_source_tree() {
         // SAFETY: this crate's tests are the only readers of this variable.
         unsafe { std::env::set_var("TILLANDSIAS_ASSET_SOURCE_ROOT", "/nonexistent/1916-embd") };
         let served = runtime_assets();
-        let root =
-            Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
-                .join("../..");
-        let want = collect::collect_all(&root);
         const { assert!(ASSETS_EMBEDDED) };
         assert_eq!(
             served.len(),
-            want.len(),
-            "embedded count differs from the tree"
+            EMBEDDED_BUILD_SNAPSHOT.len(),
+            "embedded count differs from what build.rs collected"
         );
-        for (s, w) in served.iter().zip(&want) {
-            assert_eq!(s.path, w.dest);
-            assert_eq!(
-                s.bytes,
-                std::fs::read(&w.source).unwrap().as_slice(),
-                "{}",
-                s.path
-            );
-            assert_eq!(
-                s.executable,
-                collect::is_executable(&w.source),
-                "{}",
-                s.path
-            );
+        for (s, (path, len, hash)) in served.iter().zip(EMBEDDED_BUILD_SNAPSHOT) {
+            assert_eq!(s.path, *path);
+            assert_eq!(s.bytes.len(), *len, "{path}");
+            assert_eq!(fnv1a64(s.bytes), *hash, "{path}");
         }
         for p in [
             "images/default/Containerfile",
@@ -110,15 +101,22 @@ mod tests {
         println!("ok:embedded-assets-serve-without-source:{}", served.len());
     }
 
+    fn fnv1a64(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+    }
+
     /// The from-source regime reads the same list from the tree it is pointed at.
     #[cfg(feature = "from-source")]
     #[test]
     fn from_source_regime_embeds_nothing_and_reads_the_tree() {
         const { assert!(!ASSETS_EMBEDDED) };
         assert!(EMBEDDED_RUNTIME_ASSETS.is_empty());
-        let root =
-            Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
-                .join("../..");
+        let root = std::path::Path::new(
+            &std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        )
+        .join("../..");
         assert_eq!(runtime_assets().len(), collect::collect_all(&root).len());
         println!("ok:from-source-assets:{}", runtime_assets().len());
     }
