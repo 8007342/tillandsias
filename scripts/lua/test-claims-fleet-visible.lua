@@ -468,6 +468,7 @@ plan("set-field", "1-aaaa", "progress_summary", "after the pending row", "--host
 local fp2 = untracked_fragment()
 local op2, ep2 = helper(fp2)
 T:arm("ARM P: an unrelated fragment is pushed while that row is pending", fp2 ~= "" and op2:match("^ok:fragments%-on%-trunk:.*:1$") ~= nil, "'" .. op2 .. "'\n" .. tail(ep2, 8))
+must{ "rm", "-f", WC .. "/" .. fp2 } -- pushed; a later arm looks for the untracked one it wrote
 
 -- ── ARM 11b: THE REAL LEDGER'S REGIME ─────────────────────────────────────
 -- The scratch ledgers have no plan/archive; the real one resolves live rows'
