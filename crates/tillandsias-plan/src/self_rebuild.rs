@@ -10,35 +10,17 @@ const REBUILT: &str = "TILLANDSIAS_PLAN_REBUILT";
 
 /// Build the checkout's release binary and run it with this process's own
 /// arguments. The exit code of that run, or None when nothing was rebuilt and
-/// the caller must refuse as before.
-pub fn rebuild_and_rerun(root: &Path, quiet: bool) -> Option<i32> {
+/// the caller must refuse as before. Cargo's progress goes to stderr, with or
+/// without `--quiet`: a first build takes minutes, and stdout stays the token.
+pub fn rebuild_and_rerun(root: &Path) -> Option<i32> {
     if std::env::var_os(REBUILT).is_some() || !root.join("Cargo.toml").is_file() {
         return None;
     }
-    let exe = root
+    let release = root
         .join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()))
-        .join("release")
-        .join(format!("tillandsias-plan{}", std::env::consts::EXE_SUFFIX));
-    let aside = set_aside(&exe);
-    let mut cargo = Command::new("cargo");
-    cargo
-        .args(["build", "--release", "-p", "tillandsias-plan"])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null());
-    if quiet {
-        cargo.arg("--quiet");
-    }
-    let built = cargo.status().is_ok_and(|s| s.success());
-    if let Some(aside) = aside {
-        if exe.is_file() {
-            // Still running here, so Windows may refuse; the probe's next build sweeps it.
-            let _ = std::fs::remove_file(&aside);
-        } else {
-            let _ = std::fs::rename(&aside, &exe);
-        }
-    }
-    if !built {
+        .join("release");
+    let exe = release.join(format!("tillandsias-plan{}", std::env::consts::EXE_SUFFIX));
+    if !build_once(root, &release, &exe)? {
         return None;
     }
     let status = Command::new(&exe)
@@ -47,6 +29,48 @@ pub fn rebuild_and_rerun(root: &Path, quiet: bool) -> Option<i32> {
         .status()
         .ok()?;
     Some(status.code().unwrap_or(1))
+}
+
+/// One caller builds at a time, and the ones that waited find it built: without
+/// the lock, one would move the binary aside while another was starting it.
+fn build_once(root: &Path, release: &Path, exe: &Path) -> Option<bool> {
+    std::fs::create_dir_all(release).ok()?;
+    let lock = std::fs::File::create(release.join(".tillandsias-plan-rebuild.lock")).ok()?;
+    lock.lock().ok()?;
+    if is_current(root, exe) {
+        return Some(true);
+    }
+    let aside = set_aside(exe);
+    let built = Command::new("cargo")
+        .args(["build", "--release", "-p", "tillandsias-plan"])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if let Some(aside) = aside {
+        if exe.is_file() {
+            // Still running here, so Windows may refuse; the probe's next build sweeps it.
+            let _ = std::fs::remove_file(&aside);
+        } else {
+            let _ = std::fs::rename(&aside, exe);
+        }
+    }
+    Some(built)
+}
+
+/// Does the binary at `exe` vouch for this checkout's validator surface?
+fn is_current(root: &Path, exe: &Path) -> bool {
+    exe.is_file()
+        && Command::new(exe)
+            .args(["validator-surface-hash", "--check"])
+            .current_dir(root)
+            .env("TILLANDSIAS_SURFACE_ROOT", root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
 }
 
 /// Windows refuses to overwrite a running image but allows renaming one. Move

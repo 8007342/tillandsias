@@ -8621,9 +8621,7 @@ fn main() {
             // hand out a token even on the flag paths. ORDER 2527-pbin: rebuild and
             // let the fresh binary mint; refuse only when that did not work.
             if let Some(complaint) = plan_binary_currency_complaint() {
-                let quiet = args.iter().any(|a| a == "--quiet");
-                if let Some(code) =
-                    surface_root().and_then(|r| self_rebuild::rebuild_and_rerun(&r, quiet))
+                if let Some(code) = surface_root().and_then(|r| self_rebuild::rebuild_and_rerun(&r))
                 {
                     std::process::exit(code);
                 }
