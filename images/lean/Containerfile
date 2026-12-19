@@ -1,0 +1,104 @@
+# @trace spec:formal-model-verification, spec:local-web-preview, order:2959-c7x8
+# Opt-in Lean 4 toolchain for forge projects. A SIBLING image, like
+# images/flutter: never in INIT_IMAGES, built only when a forge first runs
+# `lean`, `lake` or `lean-mcp`, so a user who never asks for Lean never pulls
+# ~3 GB. The forge's fronts run commands here against the forge's own project
+# volume (toolchain_exec.rs).
+#
+# Operator decision 2026-12-19 (coordinator session, recorded in
+# openspec/changes/lean-forge-toolchain): "Yes, we want to add lean
+# capabilities to the forges." It extends ruling R1 of the formal lane: Lean
+# reaches forges as this opt-in sibling only, never in images/default.
+#
+# What is NOT here, by design (research/lean-in-forges-2026-12-19.md):
+#   - Mathlib. ~0.45 GB compressed per revision lives in the shared per-user
+#     cache volume (MATHLIB_CACHE_DIR), ~7.3 GB unpacked per project lives in
+#     the project's durable cache (.lake is redirected there by
+#     tillandsias-lean-setup), never on the ~/src tmpfs.
+#   - Further toolchains a project's lean-toolchain names: elan installs them
+#     into the shared cache (ELAN_HOME), not the image.
+#   - A prover model, and lean-lsp-mcp's remote search tools (disabled below).
+FROM docker.io/library/debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
+# 1958-yfib: our recipe's licence, not the base's; credits in docs/credits.
+LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
+
+# elan 4.5.0 and Lean 4.37.1 (latest stable, 2026-12-18). The sha256 values are
+# the `digest` fields of the GitHub release assets
+# (api.github.com/repos/leanprover/{elan,lean4}/releases/latest); a bump
+# changes the version and both digests of the arch it touches.
+ARG ELAN_VERSION=4.5.0
+ARG ELAN_X64_SHA256=797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
+ARG ELAN_ARM64_SHA256=bcbd317af7c5b6a14c55cbaa601045f4bd2513ec36ae38cc0764bd894e270695
+ARG LEAN_VERSION=4.37.1
+ARG LEAN_X64_SHA256=dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1
+ARG LEAN_ARM64_SHA256=58a922df91f3ffb084639f0cacc2cf370716c520a41d26c2a4da7e22fc31078f
+# lean-lsp-mcp (MIT, github.com/oOo0oOo/lean-lsp-mcp), the agent's MCP surface.
+ARG LEAN_LSP_MCP_VERSION=0.33.0
+ARG TARGETARCH
+
+LABEL io.tillandsias.toolchain="lean"
+LABEL io.tillandsias.lean.version="${LEAN_VERSION}"
+
+# git (lake clones dependencies), curl (Mathlib's cache tool needs >= 7.84;
+# bookworm has 7.88), zstd (the toolchain archive), ripgrep (lean_local_search),
+# python3 for lean-lsp-mcp (a third-party tool, named in the operator decision;
+# no Tillandsias script is Python), Lua 5.4 for the in-image glue (operator
+# ruling 2026-11-26).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git zstd ripgrep \
+         python3 python3-venv lua5.4 lua-filesystem \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -sf lua5.4 /usr/bin/lua \
+    && lua -e 'require "lfs"' \
+    && useradd -u 1000 -m -s /bin/bash forge \
+    && mkdir -p /opt/elan /opt/lean-lsp-mcp && chown forge:forge /opt/elan /opt/lean-lsp-mcp
+
+USER forge
+# The image's elan home is read-only seed material; at run time ELAN_HOME
+# points into the shared cache and tillandsias-lean-setup links this
+# toolchain there (so a second toolchain never needs a rebuild).
+ENV ELAN_HOME=/opt/elan \
+    PATH=/opt/elan/bin:/opt/lean-lsp-mcp/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    TILLANDSIAS_LEAN_SEED=/opt/elan \
+    TILLANDSIAS_LEAN_DEFAULT_TOOLCHAIN=leanprover/lean4:v4.37.1 \
+    LEAN_MCP_DISABLED_TOOLS=lean_leansearch,lean_loogle,lean_leanfinder,lean_hammer_premise
+
+RUN set -eu; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$arch" in \
+      amd64) e=x86_64; es="${ELAN_X64_SHA256}"; l=linux; ls="${LEAN_X64_SHA256}"; mach=x86_64 ;; \
+      arm64) e=aarch64; es="${ELAN_ARM64_SHA256}"; l=linux_aarch64; ls="${LEAN_ARM64_SHA256}"; mach=aarch64 ;; \
+      *) echo "unsupported architecture" >&2; exit 1 ;; \
+    esac; \
+    test "$(uname -m)" = "$mach" \
+      || { echo "refused: building for $arch but running on $(uname -m) (emulated)" >&2; exit 1; }; \
+    cd /tmp; \
+    curl -fsSL "https://github.com/leanprover/elan/releases/download/v${ELAN_VERSION}/elan-${e}-unknown-linux-gnu.tar.gz" -o elan.tar.gz; \
+    echo "${es}  elan.tar.gz" | sha256sum -c -; \
+    tar -xzf elan.tar.gz; \
+    ./elan-init -y --no-modify-path --default-toolchain none; \
+    rm -f elan.tar.gz elan-init; \
+    curl -fsSL "https://github.com/leanprover/lean4/releases/download/v${LEAN_VERSION}/lean-${LEAN_VERSION}-${l}.tar.zst" -o lean.tar.zst; \
+    echo "${ls}  lean.tar.zst" | sha256sum -c -; \
+    mkdir -p /opt/elan/toolchains; \
+    tar --zstd -xf lean.tar.zst -C /opt/elan/toolchains; \
+    mv "/opt/elan/toolchains/lean-${LEAN_VERSION}-${l}" "/opt/elan/toolchains/leanprover--lean4---v${LEAN_VERSION}"; \
+    rm -f lean.tar.zst; \
+    elan default "leanprover/lean4:v${LEAN_VERSION}"; \
+    lean --version; lake --version; \
+    python3 -m venv /opt/lean-lsp-mcp; \
+    /opt/lean-lsp-mcp/bin/pip install --no-cache-dir "lean-lsp-mcp==${LEAN_LSP_MCP_VERSION}"; \
+    lean-lsp-mcp --help >/dev/null
+
+COPY --chown=root:root lean-setup.lua /usr/local/lib/tillandsias/lean-setup.lua
+USER root
+# The entry the host runs: Lua prepares the caches, then the shell execs the
+# program so it is the container's process and receives podman's signals.
+RUN printf '%s\n' '#!/bin/sh' \
+      'lua /usr/local/lib/tillandsias/lean-setup.lua "$@" || exit $?' \
+      'exec "$@"' > /usr/local/bin/tillandsias-lean \
+    && chmod 0755 /usr/local/bin/tillandsias-lean \
+    && lua -e 'loadfile("/usr/local/lib/tillandsias/lean-setup.lua")'
+USER forge
+WORKDIR /home/forge
+CMD ["lean", "--version"]

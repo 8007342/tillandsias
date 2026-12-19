@@ -1,0 +1,76 @@
+#!/usr/bin/env lua
+-- lean / lake / elan / lean-mcp — run the Lean 4 toolchain for this forge's
+-- project (order 2959-c7x8).
+--
+-- The forge image carries no Lean (elan + one toolchain is ~3 GB, Mathlib
+-- ~7.3 GB per project). Over the lane's MCP socket, the lane client asks the
+-- host to run the program in the shared tillandsias-lean sibling image, built
+-- on the first call, against this project's files. The command name picks the
+-- program; `lean-mcp` starts lean-lsp-mcp, the agent's Lean MCP server, with
+-- its stdin forwarded and its remote search tools off.
+--
+-- When the host cannot run it: a typed refusal on stderr,
+--     refused:lean:<reason> remedy=<what to do>
+-- with exit 69 (EX_UNAVAILABLE), the shape of the `flutter` front.
+--
+-- Stock Lua 5.4; every argument is single-quoted by q().
+--
+-- @trace spec:formal-model-verification, order:2959-c7x8
+
+local function q(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
+local function env(n, d) local v = os.getenv(n); if v == nil or v == "" then return d end return v end
+local function status(ok, how, n)
+    if how == "signal" then return 128 + (n or 0) end
+    return n or (ok and 0 or 1)
+end
+
+local LIB_DIR = env("TILLANDSIAS_FLUTTER_LIB_DIR", "/usr/local/lib/tillandsias")
+local LANE_CLIENT = env("TILLANDSIAS_FLUTTER_LANE_CLIENT", "/opt/agents/tillandsias-cli/libexec/flutter-lane")
+local PROJECT = env("TILLANDSIAS_PROJECT", "")
+local ROOT = env("TILLANDSIAS_PROJECT_ROOT", PROJECT ~= "" and ("/home/forge/src/" .. PROJECT) or "")
+local UNAVAILABLE = 69
+
+local function refuse(reason, remedy)
+    io.stderr:write("refused:lean:" .. reason .. " remedy=" .. remedy .. "\n")
+    os.exit(UNAVAILABLE)
+end
+
+local called = (arg[0] or "lean"):match("([^/]+)$")
+local PROGRAMS = { lean = "lean", lake = "lake", elan = "elan", ["lean-mcp"] = "lean-lsp-mcp" }
+local program = PROGRAMS[called] or "lean"
+
+-- The MCP server starts only in a Lean project: registering it in every forge
+-- must never build a 3 GB image for a user who has no Lean in sight.
+if called == "lean-mcp" then
+    local h = io.popen("find " .. q(ROOT) .. " -maxdepth 3 -name lean-toolchain -not -path '*/.lake/*' -print -quit 2>/dev/null")
+    local found = h and (h:read("a") or "") or ""
+    if h then h:close() end
+    if ROOT == "" or found == "" then
+        refuse("not-a-lean-project",
+            "no lean-toolchain file in this project; start one with `lake new <name> math` (see the lean4 cheatsheet), then restart the agent")
+    end
+end
+
+local args = { q(program) }
+for i = 1, #arg do args[#args + 1] = q(arg[i]) end
+
+local h = io.popen("bash -c " .. q("source " .. q(LIB_DIR .. "/lib-lane.sh")
+    .. " 2>/dev/null || lane_socket_state() { echo unknown; }; lane_socket_state"))
+local lane = (h:read("a") or ""):gsub("\n+$", "")
+h:close()
+
+if lane == "ready" then
+    local envs = "TILLANDSIAS_LANE_TOOLCHAIN=lean"
+    if called == "lean-mcp" then envs = envs .. " TILLANDSIAS_LANE_STDIN=1" end
+    local rc = status(os.execute(envs .. " " .. q(LANE_CLIENT) .. " " .. table.concat(args, " ")))
+    if rc ~= UNAVAILABLE then os.exit(rc) end
+    refuse("host-toolchain-unavailable",
+        "the host could not prepare the tillandsias-lean image (see the message above); retry, or run tillandsias-doctor")
+elseif lane == "stale" then
+    refuse("lane-stale",
+        "the lane socket exists but nothing on the host accepts; with the tray running it is re-served within a second, then retry (tillandsias-doctor shows host_lane)")
+elseif lane == "absent" or lane == "unset" then
+    refuse("lane-" .. lane, "this forge was launched without a host lane; relaunch it from the tray")
+else
+    refuse("lane-" .. lane, "lib-lane.sh is missing from " .. LIB_DIR .. ", so the lane cannot be judged; run tillandsias-doctor")
+end
