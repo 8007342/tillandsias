@@ -66,7 +66,14 @@ Three tiers:
   `resources/defaults.json`; it ships `false` at 2026.48.3 (cached on memo),
   so the lane sets it explicitly with `config set auto_evict=false` beside its
   other `config set` calls in `images/inference/lemonade-lane.sh`, whatever a
-  later default is. Order 2954-yszu.
+  later default is. Order 2954-yszu. This is belt-and-braces: the 22:41Z
+  "Evicting all models (2 total)" on macuahuitl, right after a failed load,
+  was NOT auto_evict but lemond's load-failure path (evict every model, retry
+  the load once; the binary calls it the "nuclear retry"). The real protection
+  is #2554's fit guard: the lane never issues a load that will not fit. lemond
+  2026.48.3 has no config key to disable that retry; it skips it only on a
+  configuration error, a file-not-found error or a cancelled load (strings in
+  the cached lemond binary and resources/defaults.json, memo, 2026-12-19).
 - **PSI triggers replace the existing 15 s `memory_stall_watch` loop**
   (`crates/tillandsias-headless/src/memory_stall_watch.rs`): the same
   notification fires from a `/proc/pressure/memory` trigger (window >= 2 s,
@@ -94,7 +101,10 @@ Three tiers:
 ### Measurements M0-M5
 
 M0 and M3 are named here; M1, M2, M4 and M5 are defined in the report.
-- **M0:** is Lemonade's `auto_evict` active at 2026.50.5?
+- **M0:** is Lemonade's `auto_evict` active at 2026.50.5? No: on macuahuitl
+  the running 2026.50.5 (`/home/ollama/.ollama/models/.tools/lemonade/2026.50.5`)
+  `lemonade config` prints auto_evict false, auto_evict_threshold_pct 0.9,
+  max_loaded_models 3 (coordinator, 2026-12-19).
 - **M3:** eviction-gap sweep on memo's 780M, recording compositor stalls and
   PSI, to set the floor/dwell and pin the freeze mechanism.
 

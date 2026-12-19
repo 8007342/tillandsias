@@ -392,6 +392,27 @@ pub const SOFT_GUEST_WIPE: &str = "systemctl stop tillandsias-headless-ready.ser
 /// schedule this keeps the historical ~3-minute total budget.
 const CONNECT_ATTEMPTS: u32 = 10;
 
+/// The least wait before a startup redial, should a timeout ever come at once.
+const REDIAL_FLOOR: Duration = Duration::from_millis(500);
+
+/// Open the wire for one startup attempt, dialling again while the guest does
+/// not answer (795-tb4a). The attempt's own 30 s timeout ends it, so startup is
+/// as patient as when one unanswered connect took those 30 s, and a guest that
+/// comes up meanwhile is found within 5 s.
+async fn open_until_answered<S, F>(mut open: impl FnMut() -> F) -> std::io::Result<S>
+where
+    F: Future<Output = std::io::Result<S>>,
+{
+    loop {
+        match open().await {
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                tokio::time::sleep(REDIAL_FLOOR).await;
+            }
+            answer => return answer,
+        }
+    }
+}
+
 /// Delay after connect attempt `attempt` (1-based): doubles from 1s and
 /// caps at 30s. Pure so the schedule is unit-testable.
 fn connect_backoff_delay(attempt: u32) -> Duration {
@@ -2332,9 +2353,10 @@ fi"#,
             // Open the HvSocket transport, then drive the standard host-shell Client
             // (same Hello/HelloAck + request path the macOS tray uses over its
             // VZVirtioSocketConnection stream — slice 4 `80d9196e`).
-            let stream = crate::hvsocket::open_and_wrap_hvsocket_stream(port)
-                .await
-                .map_err(|e| format!("hvsocket open: {e}"))?;
+            let stream =
+                open_until_answered(|| crate::hvsocket::open_and_wrap_hvsocket_stream(port))
+                    .await
+                    .map_err(|e| format!("hvsocket open: {e}"))?;
             let mut client = Client::from_stream(stream, Transport::Vsock { cid: 0, port });
             let (wire_version, _guest_version) = client
                 .handshake()
@@ -3157,6 +3179,33 @@ mod tests {
             sup.record_failure(),
             KeepaliveDecision::RetryAfter(Duration::from_secs(1))
         );
+    }
+
+    /// 795-tb4a: an unanswered connect now ends after 5 s, not 30. The startup
+    /// attempt dials again in the time it has; any other failure ends it.
+    #[tokio::test(start_paused = true)]
+    async fn a_startup_attempt_redials_only_an_unanswered_connect() {
+        use std::io::{Error, ErrorKind};
+        let dials = std::cell::Cell::new(0);
+        let open = |last: Result<u8, ErrorKind>| {
+            let dials = &dials;
+            move || {
+                dials.set(dials.get() + 1);
+                let answer = if dials.get() < 3 {
+                    Err(ErrorKind::TimedOut)
+                } else {
+                    last
+                };
+                async move { answer.map_err(Error::from) }
+            }
+        };
+        let began = tokio::time::Instant::now();
+        assert_eq!(open_until_answered(open(Ok(7))).await.unwrap(), 7);
+        assert_eq!(began.elapsed(), 2 * REDIAL_FLOOR, "never a hot loop");
+        assert_eq!(dials.replace(0), 3);
+        let refused = open_until_answered(open(Err(ErrorKind::Other))).await;
+        assert_eq!(refused.unwrap_err().kind(), ErrorKind::Other);
+        assert_eq!(dials.get(), 3);
     }
 
     #[test]

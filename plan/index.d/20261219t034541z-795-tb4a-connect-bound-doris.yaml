@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: windows-connect-path-unbounded-and-uncancellable
+    field: status
+    value: completed
+    ts: "2026-12-19T03:45:41Z"
+    host: doris
+
+events:
+  - packet_id: windows-connect-path-unbounded-and-uncancellable
+    event:
+      type: completed
+      ts: "2026-12-19T03:45:41Z"
+      host: doris
+      summary: |-
+        Evidence: litmus:windows-connect-is-bounded-and-exits, passed on doris 2026-12-19 (runtime phase, 4 tests).
+        1. Connect bound: HVSOCKET_CONNECT_TIMEOUT. An unanswered connect took 30.0 s with SO_SNDTIMEO at 5 s, 5.0 s now.
+        2. Exit: --provision, --reset-guest and --reset-state release their runtime after the last line; the test parks a
+           connect and measures the release. --status-once and --diagnose drop theirs before they print.
+        3. hcsdiag list is killed after 10 s.
+        4. Negative control: the running guest is reached well inside the budget, and a cold start took 44 s with the
+           first connect attempt succeeding.
+        Startup redials within its 30 s attempt, so it is as patient as before.
