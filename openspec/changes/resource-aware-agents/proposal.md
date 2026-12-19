@@ -64,8 +64,8 @@ room.
    - **A busy fat model is waited for, never replaced by another fat model.**
 3. **Delegation by resource (2918-hy7e).** The orchestrator (the big model)
    plans and reviews. Long tool loops and GPU-heavy work go to sub-agents on
-   the NPU or CPU small models. The orchestrator yields the GPU while a
-   render runs. The first exit criterion is a slim sub-agent prompt that fits
+   the NPU or CPU small models. While a GPU job has the big model
+   unloaded, chat goes to the small one that stayed loaded. The first exit criterion is a slim sub-agent prompt that fits
    the NPU 4B's 8192-token context. Today a sub-agent turn with OpenCode's
    full tool schemas is about 42k tokens, so it overflows back to the big
    model and nothing moves off the GPU.

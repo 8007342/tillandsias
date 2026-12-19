@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: gpu-job-room-by-host-strategy
+    field: next_action
+    value: 'memo: the router sends chat to the small model while /health tillandsias_gpu_job.displaced names the big one. macuahuitl: the CUDA demote/restore probe. doris: the 4B on the CPU during a GPU job.'
+    ts: "2026-12-19T04:47:17Z"
+    host: windows
+    replaces_sha256: "21e12bda34424098abbf91c3fb458b22aaf200270a1b8223068e8031cbf8ded6"
+
+events:
+  - packet_id: gpu-job-room-by-host-strategy
+    event:
+      type: note
+      ts: "2026-12-19T04:47:17Z"
+      host: windows
+      summary: |-
+        operator correction 2026-12-18: a small chat model stays loaded while the big one is out for a GPU job; the app shows nothing about it
