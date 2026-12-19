@@ -76,6 +76,7 @@ mod with_a_stub_cargo {
         stub_cargo(
             &d,
             r#"echo "$@" > cargo-args
+echo "   Compiling" >&2
 mkdir -p target/release
 cat > target/release/tillandsias-plan <<'X'
 #!/bin/sh
@@ -92,11 +93,44 @@ chmod +x target/release/tillandsias-plan
             "901-abcd next-order 901 --quiet\n",
             "the fresh binary answers the same arguments"
         );
-        assert!(err.trim().is_empty(), "--quiet stays quiet: {err}");
+        assert!(
+            err.contains("Compiling"),
+            "cargo's progress is shown: {err}"
+        );
         let args = std::fs::read_to_string(d.join("cargo-args")).expect("cargo ran");
         assert!(
             args.contains("build --release -p tillandsias-plan"),
             "{args}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn two_stale_callers_build_once_and_both_mint() {
+        let d = stale_checkout("twice", true);
+        stub_cargo(
+            &d,
+            r#"echo x >> builds
+sleep 1
+mkdir -p target/release
+printf '#!/bin/sh\necho 901-abcd\n' > target/release/tillandsias-plan
+chmod +x target/release/tillandsias-plan
+"#,
+        );
+        let outs = std::thread::scope(|s| {
+            let a = s.spawn(|| next_order(&d));
+            let b = s.spawn(|| next_order(&d));
+            [a.join().expect("first"), b.join().expect("second")]
+        });
+        for out in outs {
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "901-abcd\n", "{err}");
+        }
+        let builds = std::fs::read_to_string(d.join("builds")).expect("cargo ran");
+        assert_eq!(
+            builds.lines().count(),
+            1,
+            "the second caller finds it built"
         );
         let _ = std::fs::remove_dir_all(&d);
     }
