@@ -766,6 +766,7 @@ specs:
   - litmus:inference-engine-slot-boundary-shape
   - litmus:inference-firstrun-default-models-shape
   - litmus:inference-gpu-device-args
+  - litmus:inference-lemonade-auto-evict-off
   - litmus:inference-lemonade-backend-switch
   - litmus:inference-lemonade-flm-pinned
   - litmus:inference-lemonade-load-churn-rate-floor
