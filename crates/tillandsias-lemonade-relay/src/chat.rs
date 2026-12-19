@@ -350,6 +350,18 @@ impl ChatGuard {
     }
 }
 
+/// A role-map profile's `llamacpp_args`: the llama.cpp arguments each model is
+/// loaded with (2708-mmnv). Every host's loads read them here (2963-qydd).
+pub fn profile_llamacpp_args(profile: &serde_json::Value) -> BTreeMap<String, String> {
+    profile
+        .get("llamacpp_args")
+        .and_then(|m| m.as_object())
+        .into_iter()
+        .flatten()
+        .filter_map(|(model, args)| Some((model.clone(), args.as_str()?.to_string())))
+        .collect()
+}
+
 /// The chat guard's policy from one role-map profile (order 2683-g4e6), shared by
 /// every host relay (Linux headless, the macOS tray, order 2714-v64k): roles = its
 /// `preload` plus every model its `roles` lists; ctx = its `chat_ctx_size` (None if
@@ -386,6 +398,7 @@ pub fn chat_policy_from(role_map: &str, profile: &str) -> (ChatPolicy, String) {
         .and_then(|n| u32::try_from(n).ok());
     let fat = strings(p.get("fat"));
     let mut policy = ChatPolicy::from_profile(roles, ctx, fat);
+    policy.llamacpp_args = profile_llamacpp_args(p);
     // 2875-3w9v: per-model ctx from each default param_set.
     for f in p
         .get("param_sets")

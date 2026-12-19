@@ -741,6 +741,26 @@ fn gpu_jobs_move_no_model_unless_the_host_flag_is_on() {
     assert!(on.iter().all(|m| p.roles.contains(m) && !p.fat.contains(m)));
 }
 
+/// 2962-xts7: llama.cpp keeps old prompts in RAM, up to 8 GB for each model, unless
+/// told less. Every chat model the tray preloads on llama.cpp names its limit.
+#[test]
+fn every_preloaded_llamacpp_chat_model_limits_its_prompt_cache() {
+    let set = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    let mut total = 0;
+    for m in set.models.iter().filter(|m| set.chat.contains(m)) {
+        if m.ends_with("-FLM") {
+            continue;
+        }
+        let args = set.llamacpp_args.get(m).map_or("", String::as_str);
+        let mut words = args.split_whitespace();
+        let limit = words
+            .find(|w| *w == "--cache-ram")
+            .and_then(|_| words.next()?.parse::<u64>().ok());
+        total += limit.unwrap_or_else(|| panic!("{m} has no --cache-ram: {args:?}"));
+    }
+    assert!((1..=6144).contains(&total), "{total} MiB in all");
+}
+
 /// 2708-uk9j: the operator added Qwen3.8-27B-ThinkingCoder to THINK as a fat
 /// swap-in (2026-12-08); ChatGuard had refused it `not-a-role`.
 #[test]

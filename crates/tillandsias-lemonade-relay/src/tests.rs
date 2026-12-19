@@ -1789,6 +1789,19 @@ async fn a_guard_load_carries_the_models_profile_llamacpp_args_and_others_carry_
     assert!(v.get("llamacpp_args").is_none(), "no entry, no args: {v}");
 }
 
+/// 2963-qydd: the policy every host but Windows builds reads the same arguments.
+#[test]
+fn the_shared_policy_reads_each_models_llamacpp_args() {
+    let map = r#"{"profiles":{
+        "with":{"preload":["a","b"],"llamacpp_args":{"a":"--parallel 3 --cache-ram 1024"}},
+        "without":{"preload":["a"]}}}"#;
+    let (p, _) = crate::chat::chat_policy_from(map, "with");
+    assert_eq!(p.llamacpp_args["a"], "--parallel 3 --cache-ram 1024");
+    assert_eq!((p.slots("a"), p.llamacpp_args.len()), (3, 1));
+    let (p, _) = crate::chat::chat_policy_from(map, "without");
+    assert!(p.llamacpp_args.is_empty());
+}
+
 // ─── 2700-jake (B-W2): a delegated call is resident-only, cap 1 per fat model ─
 
 const FAT: &str = "Qwen3.6-35B-A3B-MTP-GGUF";
