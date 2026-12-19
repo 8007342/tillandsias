@@ -18,7 +18,7 @@ critical_path:
   - step: "silent timeout re-run once and named flaky; negative control: an assertion red is never re-run; output-then-timeout and a double timeout stay red"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-timeout-retry.lua 2>&1"
     timeout_ms: 180000
-    expected_behavior: "ok:litmus-timeout-retry:6/6"
+    expected_behavior: "ok:litmus-timeout-retry:7/7"
 
 observability:
   traces:
