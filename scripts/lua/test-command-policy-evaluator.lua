@@ -1,4 +1,4 @@
--- @env PATH HOME
+-- @env PATH HOME OS
 -- @trace order:1443-8pur, order:2028-j4a7, order:2367-wtse
 --
 -- test-command-policy-evaluator.lua — `tillandsias-plan policy eval` decides a command by the floor
@@ -52,15 +52,20 @@ T:arm("4c and every other request against it is refused too", is(x, LOOSE, 1), x
 
 fs.mkdir(d.rel .. "/bin"); fs.write(d.rel .. "/bin/gh", "#!/bin/sh\n: >\"" .. d.abs .. "/gh-ran\"\n")
 T:must{ "chmod", "+x", d.abs .. "/bin/gh" }
+-- Windows runs no #! stub, so 5b reached the REAL gh, signed in (1460-iarx). There the stub is a copy of
+-- touch: run as `gh api user` in the scratch folder, it leaves a file named for each argument.
+local WIN = env.get("OS") == "Windows_NT"
+if WIN then T:must{ "cp", fixture.which("touch") or "touch", d.abs .. "/bin/gh.exe" } end
 -- The child's PATH is set by a shell: proc.run here would itself resolve the stub.
 local function lua(code, with_stub)
-    local r = T:run{ SH, "-s", "--", PLAN, code, d.abs .. "/bin", cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 30000, stdin = (with_stub and 'PATH="$3:$PATH"\n' or "") .. 'exec "$1" lua -e "$2" </dev/null 2>&1\n' }
+    local r = T:run{ SH, "-s", "--", PLAN, code, d.abs .. "/bin", cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 30000, stdin = (with_stub and 'd="$3"; if command -v cygpath >/dev/null 2>&1; then d="$(cygpath -u "$d")"; fi; PATH="$d:$PATH"\n' or "") .. 'exec "$1" lua -e "$2" </dev/null 2>&1\n' }
     return text.trim(r.stdout or "")
 end
-local function ran() return fs.exists(d.rel .. "/gh-ran") end
-local got = lua('local r = proc.run{argv = {"gh", "auth", "login"}}\nlocal function set(s) return type(s) == "string" and #s > 0 end\nprint(r.status, r.rule_id, set(r.why) and "why" or "", set(r.remedy) and "remedy" or "")', true)
+local function ran() return fs.exists(d.rel .. "/gh-ran") or fs.exists(d.rel .. "/auth") or fs.exists(d.rel .. "/api") end
+local IN = ', cwd = "' .. d.abs .. '"'
+local got = lua('local r = proc.run{argv = {"gh", "auth", "login"}' .. IN .. '}\nlocal function set(s) return type(s) == "string" and #s > 0 end\nprint(r.status, r.rule_id, set(r.why) and "why" or "", set(r.remedy) and "remedy" or "")', true)
 T:arm("5a proc.run returns policy_denied with the rule, why and remedy, and spawns nothing", got == "policy_denied\tno-credential-mutation\twhy\tremedy" and not ran(), got .. " ran=" .. tostring(ran()))
-got = lua('print(proc.run{argv = {"gh", "api", "user"}}.status)', true)
+got = lua('print(proc.run{argv = {"gh", "api", "user"}' .. IN .. '}.status)', true)
 T:arm("5b CONTROL an allowed call to the same program does spawn", got == "exited" and ran(), got .. " ran=" .. tostring(ran()))
 x = ev(nil, "--", "git", "status", "--porcelain")
 got = lua('local r = proc.run{argv = {"git", "status", "--porcelain"}}; print(r.status, r.ok)')
