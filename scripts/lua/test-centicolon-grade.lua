@@ -118,7 +118,8 @@ local rel = full and full:sub(1, #H.abs) == H.abs and H.rel .. full:sub(#H.abs +
 T:arm("P its remedy names a file that holds the stderr", rel and fs.exists(rel) and text.contains(fs.read(rel), "fixture-injected static failure") or false, tostring(se) .. " " .. why)
 local RD = T:scratch("real")
 o, why = grade(nil, "", { dir = RD.rel })
-local keys = fs.exists(RD.rel .. "/static.json") and json.parse(fs.read(RD.rel .. "/static.json")).resolved_keys
+local static = fs.exists(RD.rel .. "/static.json") and fs.read(RD.rel .. "/static.json") or ""
+local keys = static ~= "" and json.parse(static).resolved_keys
 local verdict_word = o:match("\n(%a+):centicolon%-grade:R=")
 T:arm("R the real corpus: ok when keys resolved, unmeasured when none did", keys ~= nil and keys ~= false and verdict_word == (keys == 0 and "unmeasured" or "ok"), "keys=" .. tostring(keys) .. " " .. why)
 T:finish()

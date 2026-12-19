@@ -531,3 +531,31 @@ async fn arguments_without_newlines_arrive_exactly_as_std_delivers_them() {
         "no-CR/LF arguments must be delivered exactly as std does"
     );
 }
+
+/// 2860-2xge: an MSYS child re-reads the command line: it drops a bare quote,
+/// expands `~` and `{a,b}`, and reads `@file` as a list of arguments. So
+/// `grep -F '"digest":"'` matched nothing on Windows.
+#[tokio::test]
+async fn quotes_and_expansion_characters_arrive_intact() {
+    let file = std::env::temp_dir().join(format!("exec-at-{}", std::process::id()));
+    std::fs::write(&file, "one two").unwrap();
+    let at = format!("@{}", file.display());
+    let args = [
+        "\"q\":\"",
+        "it's",
+        "'s'",
+        "{a,b}",
+        "~",
+        "~/x",
+        "a\\\"b",
+        at.as_str(),
+    ];
+    for arg in args {
+        let out = Command::new(["printf", "<%s>", arg, "end"])
+            .run()
+            .await
+            .expect("spawn");
+        assert_eq!(out.stdout_lossy(), format!("<{arg}><end>"));
+    }
+    let _ = std::fs::remove_file(&file);
+}
