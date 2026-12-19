@@ -103,12 +103,13 @@ else
     stub(D, "target/release/tillandsias-plan")
     stub(D, "target/debug/tillandsias-tray")
     local dl = text.trim(proc.run{ argv = { "cygpath", "-m", D.abs .. "/target" } }.stdout or "")
-    got = probe("/", dl)
-    T:arm("7 DRIVE a drive-letter CARGO_TARGET_DIR resolves from / (1415-my8j)",
-        got:find("/drive/target/release/tillandsias%-plan$") ~= nil, got)
-    got = probe("/", dl, "resolve_target_binary tillandsias-tray debug /nonexistent-root")
+    local E = T:scratch("elsewhere") -- "/" is no absolute path to a native runner
+    got = probe(E.abs, dl)
+    T:arm("7 DRIVE a drive-letter CARGO_TARGET_DIR resolves from another directory (1415-my8j)",
+        got:find("drive/target/release/tillandsias%-plan$") ~= nil, got)
+    got = probe(E.abs, dl, "resolve_target_binary tillandsias-tray debug /nonexistent-root")
     T:arm("8 DRIVE resolve_target_binary keeps a drive-letter CARGO_TARGET_DIR absolute (1415-my8j)",
-        got:find("/drive/target/debug/tillandsias%-tray$") ~= nil, got)
+        got:find("drive/target/debug/tillandsias%-tray$") ~= nil, got)
 end
 
 -- 9 MUTANT
