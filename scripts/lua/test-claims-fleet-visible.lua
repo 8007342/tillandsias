@@ -1,5 +1,5 @@
 -- @env PATH HOME TMPDIR CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN KEEP
--- @trace order:1153-j2nm, order:1261-bn7v, order:1354-dw8x, order:2824-9nm4
+-- @trace order:1153-j2nm, order:1261-bn7v, order:1354-dw8x, order:2824-9nm4, order:2525-prow
 --
 -- test-claims-fleet-visible.lua — 1153-j2nm: a claim written on a platform
 -- branch reaches origin/linux-next through scripts/push-plan-fragments-to-trunk.sh,
@@ -45,6 +45,8 @@
 --  11b. the REAL ledger: the trunk fold the helper builds (index + index.d +
 --      archive) passes check; without the archive it fails (load-bearing).
 --  12. usage: an unknown flag is refused with exit 2 and pushes nothing.
+--  13. push-row (2525-prow): a row the lane refuses is still here afterwards, rc 1.
+--  14. push-row: a row that lands is on trunk and its untracked copy is gone.
 --
 -- Output: one `ok:` / `FAIL:` line per assertion, then
 --   PASS: claims-fleet-visible <n>/<n> (1153-j2nm) | FAIL: claims-fleet-visible <p>/<n> (1153-j2nm)
@@ -494,6 +496,30 @@ local tip12 = remote_tip()
 local out12, _, rc12 = helper("--bogus")
 T:arm("ARM 12: an unknown flag is refused with exit 2 and pushes nothing",
     rc12 == 2 and out12 == "refused:fragments-to-trunk:usage:--bogus" and remote_tip() == tip12, "rc=" .. tostring(rc12) .. " '" .. out12 .. "'")
+
+-- ── ARMS 13-14: push-row over the real lane and hook ───────────────────────
+if not has("\n" .. (run{ PLAN, "capabilities" }.stdout or ""), "\npush-row") then
+    out.line("skip: ARMS 13-14: this tillandsias-plan has no push-row (built before 2525-prow)")
+else
+    local orphan = "plan/index.d/20260101t000000z-9-zzzz-orphan-fixture.yaml"
+    write(WC .. "/" .. orphan, "events:\n  - packet_id: no-such-packet\n    event:\n      type: note\n"
+        .. "      ts: \"2026-01-01T00:00:00Z\"\n      host: fixture-osx\n      summary: an event on a row trunk never saw\n")
+    local tip13 = remote_tip()
+    local r13 = run{ PLAN, "push-row", orphan }
+    T:arm("ARM 13: a row the lane refuses is kept, rc 1, and nothing is pushed",
+        r13.code == 1 and has(last(r13.stdout), "refused:push-row:refused:fragments-to-trunk:trunk-fold")
+            and run{ "test", "-f", WC .. "/" .. orphan }.ok and remote_tip() == tip13,
+        "rc=" .. tostring(r13.code) .. " " .. (r13.stdout or ""))
+    must{ "rm", "-f", WC .. "/" .. orphan }
+    plan("set-field", "1-aaaa", "priority", "p1", "--host", "fixture-osx", "--reason", "push-row fixture")
+    local row = untracked_fragment()
+    local r14 = run{ PLAN, "push-row", row }
+    git("fetch", "-q", "origin")
+    local blob14 = o(git("rev-parse", "origin/linux-next:" .. row))
+    T:arm("ARM 14: a row that lands is on trunk and its untracked copy is gone",
+        row ~= "" and r14.code == 0 and last(r14.stdout) == "ok:push-row:" .. blob14 and not run{ "test", "-e", WC .. "/" .. row }.ok,
+        "row=" .. row .. " rc=" .. tostring(r14.code) .. " " .. (r14.stdout or "") .. "\n" .. tail(r14.stderr, 8))
+end
 
 local total = T.passed + #T.failed
 if #T.failed == 0 then
