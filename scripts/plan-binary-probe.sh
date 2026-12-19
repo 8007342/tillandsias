@@ -118,6 +118,23 @@ resolve_plan_binary() {
     # no other candidate, and the litmus runner refused blocked:litmus-no-plan-
     # binary while the decider beside it ran fine. Judged like every candidate
     # here (it must answer `capabilities`), unlike the explicit override above.
+    #
+    # ORDER 2527-pbin — A LINKED WORKTREE FALLS BACK TO THE MAIN CHECKOUT'S RELEASE.
+    # It has no target/ of its own until something builds there, so every hook run
+    # from one refused no-plan-binary beside a working binary. A linked worktree's
+    # .git is a FILE naming <main>/.git/worktrees/<name>; read here without git,
+    # which a caller's PATH may lack. After PATH, before any debug build.
+    local main_rel="" gitdir=""
+    if [ -f .git ]; then
+        read -r gitdir < .git || true
+        gitdir="${gitdir%$'\r'}"
+        case "$gitdir" in
+            "gitdir: "*/.git/worktrees/*)
+                main_rel="${gitdir#gitdir: }"
+                main_rel="${main_rel%/.git/worktrees/*}/target/release/tillandsias-plan"
+                case "$main_rel" in /*|[A-Za-z]:*) ;; *) main_rel="$PWD/$main_rel" ;; esac ;;
+        esac
+    fi
     for candidate in \
         ${TILLANDSIAS_SCRIPT_RUNNER_BIN:+"$TILLANDSIAS_SCRIPT_RUNNER_BIN"} \
         ${ctd:+"$ctd/release/tillandsias-plan"} \
@@ -125,6 +142,8 @@ resolve_plan_binary() {
         ./target/release/tillandsias-plan \
         ./target/release/tillandsias-plan.exe \
         "$(command -v tillandsias-plan 2>/dev/null)" \
+        ${main_rel:+"$main_rel"} \
+        ${main_rel:+"$main_rel.exe"} \
         ${ctd:+"$ctd/debug/tillandsias-plan"} \
         ${ctd:+"$ctd/debug/tillandsias-plan.exe"} \
         ./target/debug/tillandsias-plan \
