@@ -254,6 +254,7 @@ Curated reference for tools, languages, and runtimes shipped with the Tillandsia
 ## test
 
 - cargo-test.md                    — testing Rust code — unit tests, integration tests, doctests. [bundled, unverified]
+- experts-retrieval-benchmark.md   — changing how `experts-retrieve` chunks, scores or orders hits, and you need to … [bundled, unverified]
 - go-test.md                       — testing Go — unit tests, subtests, benchmarks, fuzz, race detection, coverage. [bundled, unverified]
 - junit.md                         — testing Java code — unit tests through Surefire, integration tests through Fail… [pull-on-demand: stub]
 - litmus-fixture-writing.md        — authoring or converting a litmus step, or writing any fixture that [bundled, unverified]
