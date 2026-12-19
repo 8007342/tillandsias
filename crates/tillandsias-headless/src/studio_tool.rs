@@ -1419,15 +1419,17 @@ pub fn call(
 
     let job = job_id();
     let t0 = Instant::now();
+    // What the job needs: the workflow's weights plus 1 GiB.
+    let need: u64 = plan.models.iter().map(|m| m.bytes).sum::<u64>() + (1 << 30);
     // D3: one GPU queue per host; the turn covers the prompts, then /free.
-    let turn = gpu_queue::wait_for_gpu(&mut |position| progress(Progress::Queued { position }));
+    let turn = gpu_queue::wait_for_gpu(Some(need), &mut |position| {
+        progress(Progress::Queued { position })
+    });
     stages.mark("gpu_wait");
     // 1971-3erz: a studio job takes the device; the resident image engine yields.
     #[cfg(feature = "host-services")]
     crate::imagegen_warm::release("a studio job takes the GPU");
-    // 1957-emar: room for the workflow's weights plus 1 GiB, evicting a
-    // resident LLM when free VRAM is short.
-    let need: u64 = plan.models.iter().map(|m| m.bytes).sum::<u64>() + (1 << 30);
+    // 1957-emar: make room, evicting a resident LLM when free VRAM is short.
     let evicted = gpu_queue::arbiter().admit(need);
     stages.mark("vram_admit");
     let mut produced: Vec<(u32, String, String)> = Vec::new();
