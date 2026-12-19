@@ -306,7 +306,7 @@ for _, m in ipairs(KV_MODELS) do
     end
 end
 fs.write(REL .. "/kvlane.sh", table.concat(lines, "\n") .. "\n")
-local lk = proc.run({ argv = { "bash", ABS .. "/kvlane.sh" }, env = { PATH = env.get("PATH") or "" }, timeout_ms = 30000 })
+local lk = proc.run({ argv = { require("common.fixture").posix_shell(), ABS .. "/kvlane.sh" }, env = { PATH = env.get("PATH") or "" }, timeout_ms = 30000 })
 local agree, seen, diff = true, 0, {}
 for key, per1k in (lk.stdout or ""):gmatch("(%S+) ([0-9.]+)") do
     seen = seen + 1
