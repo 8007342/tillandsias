@@ -128,7 +128,8 @@ fs.mkdir(REL .. "/bin")
 fs.write(REL .. "/bin/awk", table.concat({
     "#!/bin/sh",
     "[ -f '" .. REAL_PID .. ".ready' ] && sleep 5",
-    "PATH='" .. ORIG_PATH .. "' exec awk \"$@\"",
+    -- By its path: a native Windows PATH is no list this shell can search (2974-q53a).
+    'exec "' .. (F.which("awk", ORIG_PATH) or "awk-is-absent") .. '" "$@"',
     "",
 }, "\n"))
 proc.run({ argv = { "chmod", "+x", ROOT .. "/" .. REL .. "/bin/awk" }, timeout_ms = 5000 })
