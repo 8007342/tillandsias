@@ -37,7 +37,7 @@ local function afforded(err)
     return err:find("  why: %S") ~= nil and err:find("  remedy: %S") ~= nil
 end
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local REL = "target/plan-scratch/sss-afford-" .. tostring(time.now_ms())
 
 -- repo(name, setup): a fresh git repo with skills/alpha and a .rt runtime,
