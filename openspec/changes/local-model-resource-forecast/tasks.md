@@ -6,7 +6,7 @@
 - [ ] Q3 load floor and churn breaker — not ratified; 20 s provisional pending research
 
 ## Research follow-ups (coordinator research, 2026-12-18)
-- [ ] M0: check whether Lemonade auto_evict is active at 2026.50.5 — unverified 2026-12-19 on memo: only 2026.48.3 is cached (resources/defaults.json: auto_evict false, threshold 0.9); no 2026.50.5 copy on this host. Moot for the Linux lane after 2954-yszu sets it explicitly
+- [x] M0: check whether Lemonade auto_evict is active at 2026.50.5 — not active: verified 2026-12-19 by the coordinator on macuahuitl, running lemond 2026.50.5 at /home/ollama/.ollama/models/.tools/lemonade/2026.50.5; `<dir>/lemonade config` (no subcommand) prints auto_evict false, auto_evict_threshold_pct 0.9, max_loaded_models 3. 2954-yszu sets it explicitly anyway
 - [ ] M1, M2, M4, M5 per the report (gpu-monitor-and-swap-pacing-2026-12-18.md)
 - [ ] M3: eviction-gap sweep on the 780M with compositor stalls and PSI
 - [ ] Event tier: PSI/cgroup triggers, Windows budget notifications, macOS pressure source
