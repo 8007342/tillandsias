@@ -808,7 +808,7 @@ G({ "checkout", "-q", "base" })
 -- and the uncounted tool-a, module B the smaller check-y, module C one script
 -- over the ceiling. check-w and test-z are in no module.
 G({ "checkout", "-q", "-B", "modbase", "base" })
-local conv = fs.read(REL .. "/methodology/convergence.yaml")
+local conv = fs.read(REL .. "/methodology/convergence.yaml"):gsub("\r", "") -- autocrlf checkout
 write("methodology/convergence.yaml", (conv:gsub("    %- name: shell%-to%-lua\n", "%0      module_table: plan/modules.md\n", 1)))
 fs.mkdir(REL .. "/plan"); fs.mkdir(REL .. "/scripts/lua")
 write("plan/modules.md", table.concat({
