@@ -11789,10 +11789,10 @@ async fn cleanup_shared_stack_if_no_running_forge(
         );
         return;
     }
-    // 2949-5itv: keep the per-turn router.decision summary and lemond's log
-    // tail in the lane log BEFORE the inference container goes (best effort,
-    // bounded; a container already gone is a note, never a failure).
-    lane_logs::capture_before_teardown(client, project_name).await;
+    // 2949-5itv: fold the lane's router.decision spans into ONE aggregate
+    // summary line (counts only; operator 2026-12-19 "summary only") and
+    // destroy the per-turn files before the shared stack goes.
+    lane_logs::capture_before_teardown(project_name);
     remove_shared_stack_containers(client).await;
 }
 
@@ -12528,10 +12528,13 @@ fn build_opencode_forge_args(
             ]);
         }
         // 2949-5itv: without the metrics socket, the router's spans go to a
-        // host-mounted NDJSON file so the lane teardown can still name the
-        // model that served each turn after the `--rm` forge is gone.
+        // per-forge host dir that the lane teardown folds into one aggregate
+        // summary and then removes; an orphan from a crash is swept here.
         else {
-            let dir = lane_logs::host_dir(project_name);
+            let lane_dir = lane_logs::host_dir(project_name);
+            let instance = lane_logs::instance_name(raw_instance.as_deref());
+            lane_logs::sweep_orphan(&lane_dir, &instance);
+            let dir = lane_logs::forge_decisions_dir(&lane_dir, &instance);
             if std::fs::create_dir_all(&dir).is_ok() {
                 args.extend([
                     "--mount".into(),

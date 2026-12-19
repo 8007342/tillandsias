@@ -7,15 +7,15 @@
 status:
   - packet_id: lane-teardown-keeps-inference-logs
     field: verifiable_closure
-    value: 'litmus:lane-teardown-keeps-inference-logs (4 arms: captured, already-gone note, bound, redaction)'
-    ts: "2026-12-19T13:01:25Z"
+    value: 'litmus:lane-teardown-keeps-aggregate-summary (5 arms: counts, no text survives, decisions file gone, orphan handled at start, already-gone note)'
+    ts: "2026-12-19T20:42:28Z"
     host: memo
 
 events:
   - packet_id: lane-teardown-keeps-inference-logs
     event:
       type: note
-      ts: "2026-12-19T13:01:25Z"
+      ts: "2026-12-19T20:42:28Z"
       host: memo
       summary: |-
-        the guard now exists (2949-5itv)
+        operator 2026-12-19 summary only; litmus renamed
