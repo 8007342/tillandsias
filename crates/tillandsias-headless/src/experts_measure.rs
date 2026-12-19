@@ -398,10 +398,10 @@ pub(crate) fn read_measurement(tier: &str) -> Result<(Measurement, Option<String
 /// The report's `loaded` becomes `"unreachable"` and `lemonade` says why to look.
 pub(crate) fn mark_unread_lemonade(v: &mut serde_json::Value, health_read: bool) {
     v["lemonade"] = serde_json::json!(if health_read { "read" } else { "unreachable" });
-    if !health_read {
-        if let Some(m) = v.get_mut("measurement").and_then(|m| m.as_object_mut()) {
-            m.insert("loaded".into(), serde_json::json!("unreachable"));
-        }
+    if !health_read
+        && let Some(m) = v.get_mut("measurement").and_then(|m| m.as_object_mut())
+    {
+        m.insert("loaded".into(), serde_json::json!("unreachable"));
     }
 }
 
