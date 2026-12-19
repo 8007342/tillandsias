@@ -827,6 +827,7 @@ specs:
   - litmus:router-delegate
   - litmus:router-experts-passthrough
   - litmus:router-first-turn-guard
+  - litmus:router-gpu-job-displacement
   - litmus:router-meter-dump
   - litmus:router-prefix-stable
   - litmus:router-resident-guard
