@@ -592,6 +592,7 @@ async fn a_batch_file_gets_hostile_arguments_whole_or_not_at_all() {
         "{a,b}~@f",
         "*\\",
     ];
+    let mut aliases_run = 0;
     for program in programs {
         let path = dir.join(program).display().to_string();
         for arg in hostile {
@@ -605,6 +606,7 @@ async fn a_batch_file_gets_hostile_arguments_whole_or_not_at_all() {
             if alias && !out.completion.is_success() && out.stdout.is_empty() {
                 continue;
             }
+            aliases_run += usize::from(alias);
             let got: Vec<String> = out.stdout_lossy().lines().map(str::to_string).collect();
             assert_eq!(got, [hex(arg), hex("end")], "{program} {arg:?}");
         }
@@ -616,6 +618,10 @@ async fn a_batch_file_gets_hostile_arguments_whole_or_not_at_all() {
             assert!(out.is_err(), "{program} must refuse {arg:?}");
         }
     }
+    assert!(
+        aliases_run >= hostile.len(),
+        "one alias must run: {aliases_run}"
+    );
     assert!(!dir.join("pwned").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
