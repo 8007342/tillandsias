@@ -852,10 +852,113 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const t = setTimeout(resolve, ms);
   signal?.addEventListener("abort", () => { clearTimeout(t); reject(signal.reason); }, { once: true });
 });
+// 2956-pgqh (doris 2026-12-19): four turns at once through the host relay; three
+// answered 503 "Lemonade is unreachable" after 5, 10 and 15 s. The relay's
+// refresh_lanes lock held every request while its host->guest connection hung,
+// so the router's /models probe (inventory, 5 s a try) timed out and selectTurn
+// called Lemonade unreachable; released together, the rest hit the relay's
+// 429 refused:lemonade-relay:lane-concurrency-cap (text/plain, no Retry-After).
+// (a) A chat send's lane-concurrency-cap is never surfaced: the turn queues
+// again for its model's slot (takeSlot, counted by queue_depth) and retries,
+// each wait its Retry-After or the busy schedule, capped at 16 s, for at most
+// BUSY_BOUND_S = 120 s in all (RETRY_DEADLINE_MS's default; doris's stalls
+// cleared in 5-15 s), then ONE final router_refused_final
+// refused:router:upstream-busy:<n>, which OpenCode does not retry.
+// (b) A /health or /models probe that times out, cannot connect or answers busy
+// uses the last good answer while it is at most PROBE_FRESH_S = 30 s old (half
+// SETTLE_MS: a load or eviction in that window still shows as unsettled), so a
+// stalled probe never makes a turn "unreachable"; only the chat send failing
+// (sendTurn's reset path) or no good probe at all does.
+// (c) At most one /health and one /models in flight: callers share the promise.
+// (d) Notes router:upstream-busy-wait:<ms> and router:probe-stale:<age_s>.
+const LANE_CAP = /lane-concurrency-cap/;
+// A connection that was accepted and then closed before any status line.
+const CLOSED_NO_STATUS = new Set(["UND_ERR_SOCKET", "ECONNRESET", "UND_ERR_CLOSED"]);
+// PROBE_TIMEOUT_MS: one shared probe attempt. The relay (doris, #2562) waits
+// up to 2 s on a stalled lane refresh before serving its own stale answer, so
+// 6 s leaves 4 s over that for the round trip; was 3 s (/health), 5 s (/models).
+const BUSY_BOUND_S = 120, PROBE_FRESH_S = 30, PROBE_TIMEOUT_MS = 6000;
+class UpstreamBusy extends Error {
+  constructor(after) { super("lane-concurrency-cap"); this.after = Number.isFinite(after) && after >= 0 ? after : -1; }
+}
+class FinalBusy extends Busy {}
+// Releases the turn's model slot, waits, and takes a place in the line again.
+// Throws FinalBusy once the next wait would pass BUSY_BOUND_S.
+async function requeueBusy(e, q, span, signal) {
+  q.started ??= Date.now();
+  const unit = backoffUnit();
+  const wait = Math.min(e.after >= 0 ? e.after : BACKOFF_S[Math.min(q.n, BACKOFF_S.length - 1)], BACKOFF_CAP_S) * unit;
+  q.n++;
+  if (Date.now() - q.started + wait > BUSY_BOUND_S * unit) throw new FinalBusy(String(q.n));
+  q.release();
+  addNote(span, `router:upstream-busy-wait:${wait}`);
+  console.error(`Lemonade router: note=router:upstream-busy-wait:${wait} model=${q.id}`);
+  await sleep(wait, signal);
+  q.release = await takeSlot(q.id, signal);
+}
+const spanStore = new AsyncLocalStorage();
+const probes = new Map();
+function probeShared(path, timeoutMs) {
+  let p = probes.get(path);
+  if (!p) probes.set(path, p = { inflight: null, good: null });
+  if (!p.inflight) {
+    p.inflight = (async () => {
+      try {
+        const r = await fetch(`${upstream}${path}`, { signal: AbortSignal.timeout(timeoutMs) });
+        const snap = { at: Date.now(), status: r.status, headers: r.headers, text: await r.text() };
+        if (r.ok) { p.good = snap; p.failedAt = 0; } else if (r.status === 429 || r.status === 503) p.failedAt = Date.now();
+        return snap;
+      } catch (e) { p.failedAt = Date.now(); throw e; }
+    })().finally(() => { p.inflight = null; });
+  }
+  return p.inflight;
+}
+const asResponse = s => new Response([204, 205, 304].includes(s.status) ? null : s.text, { status: s.status, headers: s.headers });
+function staleProbe(path, good, why) {
+  const note = `router:probe-stale:${Math.round((Date.now() - good.at) / 1000)}`;
+  const span = spanStore.getStore();
+  if (span) addNote(span, note);
+  console.error(`Lemonade router: note=${note} path=${path} (${why})`);
+  return asResponse(good);
+}
+// The probe as a Response; the last good one, noted, when it stalls or is busy.
+// Throws (as fetch would) when it fails with nothing fresh to fall back on.
+async function probe(path, timeoutMs, signal) {
+  const p = () => probes.get(path);
+  // Stalled within PROBE_FRESH_S with a fresh good answer: answer from it now and
+  // let the next probe run behind (one turn reads /health two or three times).
+  const known = p();
+  if (known?.failedAt && known.good && Date.now() - known.failedAt <= PROBE_FRESH_S * 1000 &&
+      Date.now() - known.good.at <= PROBE_FRESH_S * 1000) {
+    probeShared(path, timeoutMs).catch(() => {});
+    return staleProbe(path, known.good, "stalled before");
+  }
+  let snap, err = null;
+  try {
+    snap = await new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(signal.reason);
+      const leave = () => reject(signal.reason);
+      signal.addEventListener("abort", leave, { once: true });
+      probeShared(path, timeoutMs).then(resolve, reject).finally(() => signal.removeEventListener("abort", leave));
+    });
+  } catch (e) {
+    if (signal.aborted) throw e;
+    err = e;
+  }
+  if (!err && snap.status !== 429 && snap.status !== 503) return asResponse(snap);
+  const good = p()?.good;
+  const age = good ? (Date.now() - good.at) / 1000 : Infinity;
+  if (age <= PROBE_FRESH_S) return staleProbe(path, good, err ? err.cause?.code || err.message : `HTTP ${snap.status}`);
+  if (err) throw err;
+  return asResponse(snap);
+}
 // fetch with the busy back-off. Returns the first non-busy response; throws
 // Busy after the schedule. A busy reply's body is read (to see its type), so
 // the caller always gets an unread body.
-async function upstreamFetch(url, init, signal, perTryMs = 0, gpuAware = false) {
+// capAware (2956-pgqh, chat sends only): a 429 lane-concurrency-cap from the
+// host relay throws UpstreamBusy at once, so the turn gives up its model slot
+// and queues again (requeueBusy) instead of spending this back-off.
+async function upstreamFetch(url, init, signal, perTryMs = 0, capAware = false, gpuAware = false) {
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(url, { ...init, signal: perTryMs ? AbortSignal.any([signal, AbortSignal.timeout(perTryMs)]) : signal });
     if (r.ok) return r;
@@ -868,6 +971,7 @@ async function upstreamFetch(url, init, signal, perTryMs = 0, gpuAware = false) 
       markDisplaced(id, false);
       throw new DisplacedRace(id);
     }
+    if (capAware && r.status === 429 && LANE_CAP.test(text)) throw new UpstreamBusy(r.headers.has("retry-after") ? Number(r.headers.get("retry-after")) : -1);
     const after = busyRetryAfter(r, body);
     if (after === null) return new Response(text, { status: r.status, headers: r.headers });
     if (attempt >= backoffTries()) throw new Busy(`HTTP ${r.status} after ${attempt + 1} tries`, r.status === 429 ? 429 : 503);
@@ -950,7 +1054,8 @@ function poolOf(m) {
 // The race between two /health reads: the relay answers a send to a displaced
 // model 503 reason pool_busy:displaced-by-gpu-job:<model>; that marks the model
 // at once and the turn is re-routed ONCE (routeTurn). A mark stands until a
-// /health read begun after it answers without the model.
+// /health read begun PROBE_FRESH_S + PROBE_TIMEOUT_MS after it answers without
+// the model (reads go through #2566's shared probe and its stale cache).
 // A turn NO resident model holds is held (holdFor), never refused, until the
 // model is back; field absent: nothing here runs (byte-identical turns).
 const GPU_DISPLACED = "pool_busy:displaced-by-gpu-job:";
@@ -963,7 +1068,10 @@ function markDisplaced(id, fromHealth, at = Date.now()) {
 function readGpuJob(b, begun) {
   const job = b?.tillandsias_gpu_job;
   const now = new Set(job && Array.isArray(job.displaced) ? job.displaced.map(String) : []);
-  for (const [id, m] of displaced) if (!now.has(id) && (m.fromHealth || m.at < begun)) {
+  // A race mark outlives any cached or shared /health answer that may predate
+  // it (#2566's probe serves one up to PROBE_FRESH_S old, plus one attempt).
+  const raceStale = (PROBE_FRESH_S * 1000 + PROBE_TIMEOUT_MS);
+  for (const [id, m] of displaced) if (!now.has(id) && (m.fromHealth || begun - m.at > raceStale)) {
     displaced.delete(id);
     console.error(`Lemonade router: note=router:displaced-cleared:${id}`);
   }
@@ -971,11 +1079,10 @@ function readGpuJob(b, begun) {
 }
 class Held extends Error { constructor(model) { super(`held:${model}`); this.model = model; } }
 class DisplacedRace extends Error { constructor(model) { super(`race:${model}`); this.model = model; } }
-class HeldTooLong extends Error { constructor(model, polls) { super(`held-too-long:${model}`); this.model = model; this.polls = polls; } }
 async function residency(signal) {
   const begun = Date.now();
   try {
-    const r = await fetch(`${upstream}/health`, { signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
+    const r = await probe("/health", PROBE_TIMEOUT_MS, signal);
     if (!r.ok) return null;
     const b = await r.json();
     if (!Array.isArray(b.all_models_loaded)) return null;
@@ -1086,7 +1193,7 @@ async function resourcesNow(signal) {
   if (resourcesCache.v && Date.now() - resourcesCache.at < 3000) return resourcesCache.v;
   let relayed = null;
   try {
-    const r = await fetch(`${upstream}/health`, { signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]) });
+    const r = await probe("/health", PROBE_TIMEOUT_MS, signal);
     if (r.ok) relayed = (await r.json())?.tillandsias_memory ?? null;
   } catch (e) { if (signal.aborted) throw e; }
   const mib = x => Number.isFinite(x) ? x : null;
@@ -1196,7 +1303,10 @@ let lastHealthForLimits = null;
 async function inventory(signal) {
   let r;
   try {
-    r = await upstreamFetch(`${upstream}/models`, {}, signal, 5000);
+    // 2956-pgqh: the shared probe first; a busy answer with nothing fresh to
+    // fall back on keeps the busy back-off below.
+    r = await probe("/models", PROBE_TIMEOUT_MS, signal);
+    if (r.status === 429 || r.status === 503) r = await upstreamFetch(`${upstream}/models`, {}, signal, 5000);
   } catch (e) {
     if (signal.aborted || e instanceof Busy) throw e;
     throw new Unreachable(e.cause?.code || e.message);
@@ -1227,7 +1337,12 @@ async function inventory(signal) {
     const now = h?.loaded.find(l => l.id === m.id)?.ctx;
     if (now > 0) m.context_length = now;
     // 2875-3w9v: a model's own param_set ctx_size, else the profile's.
-    else if (hosted.has(m.id) && (seqShape(m.id).ctx || PROFILE.chat_ctx_size)) m.context_length = seqShape(m.id).ctx || PROFILE.chat_ctx_size;
+    else if (hosted.has(m.id) && (seqShape(m.id).ctx || PROFILE.chat_ctx_size)) {
+      m.context_length = seqShape(m.id).ctx || PROFILE.chat_ctx_size;
+      // 2965-g4cx: no param_set and no llamacpp_args: the role map does not say
+      // how this model loads, so chat_ctx_size as ONE slot is a guess.
+      m.ctxGuessed = !seqShape(m.id).ctx && !Object.hasOwn(PROFILE.llamacpp_args || {}, m.id);
+    }
   }
   return chat;
 }
@@ -1301,17 +1416,25 @@ async function limits(signal) {
     // 2917-tgbj: --kv-unified-per-slot caps one sequence (common/arg.cpp:1641 at b12973).
     const seq = seqCap(ctx, shape);
     per[m.id] = { context: seq, input: inputLimit(seq), output: outputLimit(seq), ctx_size: ctx, np: shape.np, kv_unified: shape.unified,
-      source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && (shape.ctx || PROFILE.chat_ctx_size) ? "profile" : "models" };
+      source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && (shape.ctx || PROFILE.chat_ctx_size) ? "profile" : "models",
+      guessed: Boolean(m.ctxGuessed) && !(loaded.get(m.id) > 0) };
   }
-  const roleCtx = Object.entries(per).filter(([id]) => hosted.has(id)).map(([, v]) => v);
-  const pool = roleCtx.length ? roleCtx : Object.values(per);
-  let context = Math.max(0, ...pool.map(v => v.context));
-  let source = pool.find(v => v.context === context)?.source ?? "none";
-  if (!context && PROFILE.chat_ctx_size) { context = PROFILE.chat_ctx_size; source = "profile"; }
   // 2875-3w9v: below first_turn_tokens a model is not an agent model (agent: false).
   const floor = PROFILE.first_turn_tokens || 0;
   const anyFits = Object.values(per).some(v => v.context >= floor);
   for (const v of Object.values(per)) v.agent = !floor || !anyFits || v.context >= floor;
+  const roleCtx = Object.entries(per).filter(([id]) => hosted.has(id)).map(([, v]) => v);
+  const pool = roleCtx.length ? roleCtx : Object.values(per);
+  // 2965-g4cx (macuahuitl 2026-12-19 06:34Z): the top-level limit is what the
+  // routed aliases (auto and the pinned roles) get in OpenCode: the widest
+  // agent model whose limit is KNOWN. A non-resident model whose limit is a
+  // guess (inventory ctxGuessed: no param_set, no llamacpp_args, chat_ctx_size
+  // taken as one slot) never sets it: Qwen3.6-35B-A3B-MTP's guessed 262144 made
+  // OpenCode compact at ~229k while Qwen4's slot holds 131072.
+  const agents = pool.filter(v => v.agent && v.context > 0 && !v.guessed);
+  let context = Math.max(0, ...(agents.length ? agents : pool).map(v => v.context));
+  let source = (agents.length ? agents : pool).find(v => v.context === context)?.source ?? "none";
+  if (!context && PROFILE.chat_ctx_size) { context = PROFILE.chat_ctx_size; source = "profile"; }
   return { profile: PROFILE.name, context, input: inputLimit(context), output: context ? outputLimit(context) : 0, source, models: per,
     first_turn_tokens: floor, first_turn_exempt: PROFILE.first_turn_exempt || "" };
 }
@@ -1787,15 +1910,17 @@ async function route(req, res, payload, controller) {
     if (compactedSessions.size > 256) compactedSessions.delete(compactedSessions.keys().next().value);
   }
   try {
-    return await routeTurn(res, payload, controller, span);
+    return await spanStore.run(span, () => routeTurn(res, payload, controller, span));
   } catch (e) {
-    if (e instanceof HeldTooLong) {
-      // 2961-ahdu: #2566's upstream-busy cause token, with the existing busy
-      // wording (busyText); nothing about the GPU job is said (2918-ciqi).
+    if (e instanceof FinalBusy) {
       span.outcome = "busy";
-      span.refusal = `router:upstream-busy:${e.polls}`;
-      const message = `Router LemonadeLocal refused this turn (refused:router:upstream-busy:${e.polls}): ` + busyText(`${e.model} is not loaded`);
-      if (!res.headersSent) return finalReply(res, `refused:router:upstream-busy:${e.polls}`, message);
+      span.refusal = `router:upstream-busy:${e.message}`;
+      // 2961-ahdu: a held turn past GPU_HOLD_S ends here too; a held streamed
+      // turn has sent its 200, so the same refusal goes as one error event.
+      const message = `Router LemonadeLocal refused this turn (refused:router:upstream-busy:${e.message}): the host relay answered lane-concurrency-cap ` +
+        `${e.message} times in ${BUSY_BOUND_S} s, so every slot on this lane stayed busy. Remedy: wait for the turns already running to finish, ` +
+        "then ask again; on the host, check the Tillandsias relay log for a stalled lane refresh.";
+      if (!res.headersSent) return finalReply(res, `refused:router:upstream-busy:${e.message}`, message);
       res.write(`data: ${JSON.stringify({ error: { message: retrySafe(message), type: "invalid_request_error", code: "router_refused_final" } })}\n\n`);
       return void res.end();
     }
@@ -1886,11 +2011,12 @@ async function routeTurn(res, payload, controller, span) {
         // Null: selection already answered the turn (unreachable, no fit, over budget).
         const turn = await serial(() => selectTurn(res, payload, controller, span));
         if (!turn) return;
-        const release = await takeSlot(turn.selected.id, controller.signal);
+        // q.release is replaced each time the turn queues again (2956-pgqh).
+        const q = { id: turn.selected.id, n: 0, started: null, release: await takeSlot(turn.selected.id, controller.signal) };
         try {
-          return await sendTurn(res, payload, controller, span, turn, queued);
+          return await sendTurn(res, payload, controller, span, turn, queued, q);
         } finally {
-          release();
+          q.release();
           span.queueDepth = slotGates.get(turn.selected.id).waiting.length;
         }
       } catch (e) {
@@ -1911,7 +2037,7 @@ async function routeTurn(res, payload, controller, span) {
 // 2961-ahdu: a turn that fits no resident model while its model is displaced
 // waits in that model's line (takeSlot) until /health shows it back and
 // resident, read every HOLD_POLL_S, for at most GPU_HOLD_S in all, then ONE
-// final refusal (HeldTooLong: route()'s upstream-busy shape). GPU_HOLD_S = 600:
+// final refusal (FinalBusy: #2566's upstream-busy refusal, its wording unchanged). GPU_HOLD_S = 600:
 // doris measured 90-164 s per 1024x1024 image and a job is several images, plus
 // the host's 30 s linger and the reload; past ten minutes the job is not short.
 // The swap itself is cheap and exact (macuahuitl, A5000: Qwen4 unloads in about
@@ -1922,13 +2048,18 @@ async function routeTurn(res, payload, controller, span) {
 // is kept alive meanwhile by SSE comment lines (": keepalive"): OpenCode 1.19.6
 // reads the stream with @ai-sdk/provider-utils' EventSourceParserStream
 // (eventsource-parser), which drops any line starting with ":" as a comment, as
-// the SSE spec says, so no event, text or error reaches the session.
+// the SSE spec says, so no event, text or error reaches the session. Read in
+// the pinned binary (forge cache harness-release/opencode/1.19.6/opencode,
+// near byte 123057000): `if(d===58){if(m){...m(comment)}return}` -- a line
+// starting with ':' (58) goes only to onComment, which the stream wrapper
+// leaves unset. OPENCODE_ROUTER_GPU_HOLD_KEEPALIVE=0 turns the comments off.
 const GPU_HOLD_S = () => Math.max(0, Number(process.env.OPENCODE_ROUTER_GPU_HOLD_S ?? 600));
 const HOLD_POLL_S = 2, KEEPALIVE_S = 15;
 async function holdFor(id, res, payload, signal, span, hold) {
   const unit = backoffUnit();
   hold.started ??= Date.now();
-  if (payload.stream && !res.headersSent) {
+  // OPENCODE_ROUTER_GPU_HOLD_KEEPALIVE=0: no early 200 and no comments.
+  if (payload.stream && !res.headersSent && process.env.OPENCODE_ROUTER_GPU_HOLD_KEEPALIVE !== "0") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
     res.write(": keepalive\n\n");
     hold.keepalive = setInterval(() => { if (!res.writableEnded) res.write(": keepalive\n\n"); }, KEEPALIVE_S * unit);
@@ -1937,7 +2068,7 @@ async function holdFor(id, res, payload, signal, span, hold) {
   const release = await takeSlot(id, signal);
   try {
     for (;;) {
-      if (Date.now() - hold.started >= GPU_HOLD_S() * unit) throw new HeldTooLong(id, hold.polls);
+      if (Date.now() - hold.started >= GPU_HOLD_S() * unit) throw new FinalBusy(String(hold.polls));
       await sleep(HOLD_POLL_S * unit, signal);
       hold.polls++;
       const h = lastHealth = await residency(signal);
@@ -2085,7 +2216,12 @@ async function selectTurn(res, payload, controller, span) {
       // With fit_by_seq off a wider model's sequence may still hold it: then
       // the legacy send stands (litmus:router-turn-knobs SEQFIT); only a turn
       // NO model's sequence holds is refused here.
-      !models.some(m => m.id !== selected.id && Number(m.context_length) > 0 && agentLimit(m) >= cons + MIN_OUTPUT_ROOM);
+      // 2965-g4cx: a model that is not resident and whose limit is GUESSED
+      // (inventory: chat_ctx_size as one slot, the role map gives no shape)
+      // never waives the guard. Qwen3.6-35B-A3B-MTP's guessed 262144 let Qwen4 turns past
+      // 131072 go out untrimmed (macuahuitl 2026-12-19 06:34Z).
+      !models.some(m => m.id !== selected.id && Number(m.context_length) > 0 && agentLimit(m) >= cons + MIN_OUTPUT_ROOM &&
+        !(m.ctxGuessed && !isResident(lastHealthForLimits, m.id)));
   if (seqOver() && !span.turn?.compaction) {
     const fixed = JSON.stringify(payload.tools ?? []).length;
     const target = seqLim - Math.max(MIN_OUTPUT_ROOM, Math.min(outputLimit(seqLim), 8192));
@@ -2139,7 +2275,7 @@ function retryDelay(attempt) {
   const top = Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** attempt) * scale;
   return Math.round(top / 2 + Math.random() * top / 2);
 }
-async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars, knobs, stripImages, room = 0, seqLim = 0 }, queued) {
+async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars, knobs, stripImages, room = 0, seqLim = 0 }, queued, q) {
   const body = { ...payload, model: selected.id };
   // 2935-w5e4: no vision model is resident and none may be cold-loaded: the
   // image parts become a short note, so a text model can still answer.
@@ -2157,25 +2293,34 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     span.queueWait = sent - queued;
     return upstreamFetch(`${upstream}/chat/completions`, {
       method: "POST", headers: jsonHeaders, body: JSON.stringify(body)
-    }, controller.signal, 0, !onExpertLane());
+    }, controller.signal, 0, Boolean(q) && !onExpertLane(), !onExpertLane());
   };
   const catalog = models.catalog ?? models;
   const started = Date.now();
   let response;
   for (let attempt = 0; ; attempt++) {
-    let reason = null, errText = "", over = null, cause = null;
+    let reason = null, errText = "", over = null, cause = null, closedCode = null;
     try {
       // The model may have been evicted while this turn waited for its slot, so
       // residency is read again. A send that will load holds serial() until
       // Lemonade answers: no other turn selects or loads meanwhile.
-      response = await serial(async () => {
-        await awaitSlot(selected, catalog, controller.signal);
-        span.warm = lastHealth.loaded.some(l => l.id === selected.id && serving(l));
-        return span.warm ? null : await send();
-      }) ?? await send();
+      // 2956-pgqh: a lane-concurrency-cap queues again OUTSIDE serial().
+      for (;;) {
+        try {
+          response = await serial(async () => {
+            await awaitSlot(selected, catalog, controller.signal);
+            span.warm = lastHealth.loaded.some(l => l.id === selected.id && serving(l));
+            return span.warm ? null : await send();
+          }) ?? await send();
+          break;
+        } catch (e) {
+          if (!(e instanceof UpstreamBusy)) throw e;
+          await requeueBusy(e, q, span, controller.signal);
+        }
+      }
     } catch (e) {
       if (controller.signal.aborted || e instanceof Busy || e instanceof Held || e instanceof DisplacedRace) throw e;
-      reason = "reset"; cause = e.cause?.code || e.message;
+      reason = "reset"; cause = e.cause?.code || e.message; closedCode = e.cause?.code;
     }
     if (!reason && !response.ok) {
       errText = await response.text();
@@ -2201,6 +2346,18 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
       span.attempt = attempt + 1;
       span.retryReason = reason;
       if (reason === "reset") span.outcome = "upstream_err";
+      // 2956-pgqh (doris #2562): past its 60 s stale bound the host relay refuses
+      // by closing the connection with NO status line. Retried above within the
+      // same bounds (RETRY_ATTEMPTS, RETRY_DEADLINE_MS = BUSY_BOUND_S), then ONE
+      // final router_refused_final, never a 503 OpenCode retries without end.
+      if (reason === "reset" && CLOSED_NO_STATUS.has(closedCode)) {
+        const refusal = `router:upstream-unreachable:${attempt + 1}`;
+        span.refusal = refusal;
+        return finalReply(res, `refused:${refusal}`, `Router LemonadeLocal refused this turn (refused:${refusal}): the connection to ${upstream} ` +
+          `closed without an answer on ${attempt + 1} tries within ${Math.round((Date.now() - started) / 1000)} s; the host relay does this when its ` +
+          "view of this forge's lanes has been stale too long. Remedy: on the host, check the Tillandsias relay log and restart the tray if the lane refresh is stuck, then ask again.",
+          metered.headers);
+      }
       if (reason === "reset") return transient(res, payload, 503, unreachable(cause), RETRY_AFTER_S, { "x-router-refusal": "upstream-retries-exhausted" });
       if (reason === "5xx") {
         span.outcome = "upstream_err";

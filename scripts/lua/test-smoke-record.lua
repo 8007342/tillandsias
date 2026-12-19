@@ -77,13 +77,17 @@ local function attest(r, plat, v, o)
     o = o or {}
     fs.write(r.rel .. "/ev/credential-step.txt", (v == "pass" and "measured: signed in" or "unmeasured: not signed in") .. "\n")
     local a = { "--sha", r.sha, "--tag", o.tag or TAG, "--asset-sha256", ASSET, "--verdict", v, "--dir", r.abs .. "/ev", "--platform", plat, "--regime", o.regime or "fixture" }
-    if not o.nopush then a[#a + 1] = "--push" end
     -- the runner drops a planted GIT_COMMITTER_DATE, so a re-attestation waits out the second
     if o.later then T:must{ "sleep", "1.2" } end
     local argv = { PLAN, "script", "run", "scripts/lua/attest-smoke.lua", "--" }
     for _, x in ipairs(a) do argv[#argv + 1] = x end
     local c, out_ = sh(r, argv)
     if c ~= 0 then T:refuse("setup-failed", "attest " .. plat .. " " .. v .. ": " .. out_) end
+    -- pushed here, not with --push: that would also write the record these arms test (2526-smrc)
+    if not o.nopush then
+        local ref = "refs/attest/smoke/" .. plat .. "/" .. r.sha
+        git(r, "push", "-q", "origin", ref .. ":" .. ref)
+    end
 end
 local function record(r, plat, ...) return script(r, "smoke-record.lua", "--tag", TAG, "--platform", plat, ...) end
 local function gate(r)

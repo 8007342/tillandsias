@@ -280,6 +280,27 @@ tillandsias_lemonade_prune_backends() {  # $1 the lemonade CLI, $2 the pinned ba
     return 0
 }
 
+# auto_evict off, for every profile (order 2954-yszu, operator-approved
+# 2026-12-19; openspec/changes/local-model-resource-forecast). When active,
+# lemond polls nvidia-smi every 2 s plus a 5 s tick and evicts at
+# auto_evict_threshold_pct (0.9): a second eviction policy racing the lane's
+# load gate. 2026.48.3 ships it false; whether 2026.50.5 does is unverified, so
+# the lane sets it explicitly. Its own request: lemond drops every key of a
+# request on a 400, so an older lemond that lacks the key must not take the
+# other settings down with it. Idempotent (a plain set), and never fatal under
+# set -e: an unknown key logs note:lane:auto-evict-unsupported, any other
+# failure note:lane:auto-evict-set-failed.
+tillandsias_lemonade_auto_evict_off() {
+    _tlae_out="$("$1" --host localhost --port "$LEMONADE_PORT" config set auto_evict=false 2>&1)" && return 0
+    case "$(printf '%s' "$_tlae_out" | tr '[:upper:]' '[:lower:]')" in
+        *unknown*key* | *unknown*setting* | *unrecognized* | *unsupported* | *"not a valid"* | *"invalid key"*)
+            echo "[inference] lemonade: note:lane:auto-evict-unsupported — this lemond has no auto_evict key; nothing to turn off" >&2 ;;
+        *)
+            echo "[inference] lemonade: note:lane:auto-evict-set-failed — auto_evict may still be on (lemond evicts at its own threshold)" >&2 ;;
+    esac
+    return 0
+}
+
 # Configure lemond, install its backend and pull the default models. Runs in
 # the background: a slow or failed download never delays ollama or the
 # container's health, and each step logs its own outcome.
@@ -338,6 +359,7 @@ tillandsias_lemonade_provision() {
     # above must never outlive this step, and the next start retries the install.
     "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" config set no_fetch_executables=true >/dev/null 2>&1 \
         || echo "[inference] lemonade: could not lock the backend set" >&2
+    tillandsias_lemonade_auto_evict_off "$_tlp_cli"
     # Qwen3-Embedding-0.6B: best recall per second on the spec corpus
     # (order 2556-3w7t; cheatsheets/runtime/lemonade-role-model-benchmark.md).
     # gpu-cuda: the linux-cuda role map's embedder and router instead

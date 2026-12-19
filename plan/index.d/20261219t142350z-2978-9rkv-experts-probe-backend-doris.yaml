@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-probe-measures-the-backend-the-host-serves-with
+    order: 2978-9rkv
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [local-experts, lemonade, gpu]
+    related: [2918-exrb, 2977-45dt]
+    title: "--experts-probe loads every GPU model with Vulkan, also on a host that serves with CUDA"
+    context: |
+      Found while reading the probe for macuahuitl's 2026-12-19 measurements; no Vulkan number has been taken there.
+      LemonadeBackend::run (experts_probe_host.rs) maps both IntegratedGpu and DiscreteGpu to "vulkan". macuahuitl serves with
+      CUDA (driver 620.85.02, CUDA 13.5), so its probe would record the speed of a backend the host does not use.
+      macuahuitl also reports that the 0.6B embedder the probe uses is not downloaded there.
+    next_action: "take the backend from what the host's Lemonade serves the model with, and record it in the probe result"
+    exit_criteria:
+      - "on a host that serves with CUDA the probe loads with CUDA, and the record names the backend"
+      - "a model that is not downloaded gives a refusal that names the model"
+    verifiable_closure: "a unit test of the backend choice, and a live probe on a CUDA host"
+    unscoreable: "the live half needs a discrete NVIDIA GPU, and reaching it needs 2977-45dt"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-19T14:23:49Z", host: doris, summary: "from macuahuitl's measurements, at the coordinator's request"}

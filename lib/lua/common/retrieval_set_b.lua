@@ -15,8 +15,9 @@ local fixture = require("common.fixture")
 local M = {}
 
 -- sha256 of set.yaml's bytes, frozen by commit "bench(experts): freeze
--- retrieval set B before any scored run" (order 2808-zm4k).
-M.FROZEN_SHA256 = "86cbd712b679f110f897076414a5483956040984e10b5ed32da1b8f5cd2995b9"
+-- retrieval set B before any scored run" (order 2808-zm4k); re-frozen by
+-- order 2970-ekcw after the chunker moved 4 decoy ids (refreeze mode).
+M.FROZEN_SHA256 = "3ff5c1872244e52481dfd2e45f4a5d03e512a1c28a513f4a59b453921181a4c6"
 M.SET_FILE = "benchmarks/experts-retrieval-b/set.yaml"
 M.MANIFEST = "benchmarks/experts-retrieval-b/manifest.yaml"
 M.SCRATCH = "target/plan-scratch/experts-retrieval-b"
@@ -85,10 +86,13 @@ end
 
 -- Build (or reuse) chunks.jsonl for `commit` with the CPU chunker only.
 -- Returns the repo-relative path to chunks.jsonl, or nil, "<reason>".
-function M.build_corpus(commit, plan_bin)
+function M.build_corpus(commit, plan_bin, fresh)
     local root = fixture.repo_root()
     local base = M.SCRATCH .. "/corpus-" .. commit
     local chunks = base .. "/index/chunks.jsonl"
+    if fresh then
+        must_run({ argv = { "rm", "-rf", root .. "/" .. base }, cwd = root, timeout_ms = 120000 }, "fresh")
+    end
     local ok, body = pcall(fs.read, chunks)
     if ok and body and #body > 0 then return chunks, nil end
     local _, err = must_run({ argv = { "git", "cat-file", "-e", commit .. "^{commit}" }, cwd = root, timeout_ms = 30000 },
@@ -148,6 +152,74 @@ function M.check_ids(set, chunks)
         end
     end
     return n, nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Drift (order 2970-ekcw). The set's ids are POSITIONS in chunks.jsonl, so a
+-- chunker that walks more files at the same corpus_commit shifts them. drift()
+-- classifies every answer/decoy against a rebuilt corpus:
+--   ok       the id still names the pinned path + content_hash
+--   moved    the pinned (path, content_hash) exists, at another id — the
+--            `refreeze` mode can remap it mechanically
+--   missing  no chunk carries the pinned (path, content_hash) — a human must
+--            pick a replacement target; refreeze refuses
+-- Verdict: red when any target is moved or missing (the scorer labels by id,
+-- so a moved id scores the wrong chunk); a pure count change with every id in
+-- place is a WARNING that keeps the arm green (the labels are unchanged; the
+-- haystack grew, and every scored line records its own docs=).
+
+-- No inner double quotes, so it sits whole inside refreeze="...".
+M.REFREEZE_CMD = "P=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) && $P script run "
+    .. "scripts/lua/experts-retrieval-b-set.lua -- refreeze --plan-bin $P"
+
+function M.drift(set, chunks)
+    local where = {}
+    for _, c in ipairs(chunks) do
+        local k = c.path .. "\0" .. c.content_hash
+        if where[k] == nil then where[k] = c.id else where[k] = false end -- false: ambiguous
+    end
+    local r = { corpus = #chunks, frozen = set.corpus_chunks, ok = 0, moved = {}, missing = {} }
+    local function one(qid, role, ref)
+        local c = chunks[ref.id + 1]
+        if c and c.id == ref.id and c.path == ref.path and c.content_hash == ref.content_hash then
+            r.ok = r.ok + 1; return
+        end
+        local to = where[ref.path .. "\0" .. ref.content_hash]
+        local tag = qid .. ":" .. role .. ":" .. tostring(ref.id) .. ":" .. ref.path
+        if to then r.moved[#r.moved + 1] = { tag = tag, from = ref.id, to = to, ref = ref }
+        else r.missing[#r.missing + 1] = { tag = tag, ref = ref } end
+    end
+    for _, q in ipairs(set.questions) do
+        one(q.id, "answer", q.answer)
+        for _, d in ipairs(q.decoys) do one(q.id, "decoy", d) end
+    end
+    r.count_drift = (set.corpus_chunks ~= nil and #chunks ~= set.corpus_chunks)
+    r.red = #r.moved > 0 or #r.missing > 0
+    r.any = r.red or r.count_drift
+    return r
+end
+
+-- The ONE named drift line.
+function M.drift_line(set, r)
+    return string.format('drift:experts-frozen-set:corpus=%d:frozen=%s:frozen_at=%s:refreeze="%s"',
+        r.corpus, tostring(r.frozen), tostring(set.corpus_commit):sub(1, 12), M.REFREEZE_CMD)
+end
+
+-- Rewrite set text: each moved id (matched with its pinned path and hash on
+-- the same line) and corpus_chunks. Returns new text, rewrites or nil, why.
+function M.refreeze_text(text, set, r)
+    local n = 0
+    local function esc(s) return (s:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")) end
+    for _, m in ipairs(r.moved) do
+        local pat = "(id: )" .. m.from .. "(,[^\n]-path: \"" .. esc(m.ref.path) .. "\", content_hash: \""
+            .. esc(m.ref.content_hash) .. "\")"
+        local out, k = text:gsub(pat, "%1" .. m.to .. "%2")
+        if k ~= 1 then return nil, "id-not-unique-in-text:" .. m.tag end
+        text = out; n = n + 1
+    end
+    local out, k = text:gsub("\ncorpus_chunks: %d+\n", "\ncorpus_chunks: " .. r.corpus .. "\n")
+    if k ~= 1 then return nil, "no-corpus_chunks-line" end
+    return out, n
 end
 
 return M

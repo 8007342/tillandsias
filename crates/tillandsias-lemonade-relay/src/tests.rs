@@ -1118,10 +1118,10 @@ async fn a_lane_learned_from_the_guest_verifies_and_a_rotated_one_does_not() {
 // ─── Round 3: capped dial backoff ────────────────────────────────────────────
 
 #[test]
-fn dial_backoff_is_1_2_4_then_capped_at_8_and_resets() {
+fn dial_backoff_doubles_to_its_30_s_cap_and_resets() {
     let mut b = DialBackoff::default();
-    let secs: Vec<u64> = (0..6).map(|_| b.next_delay().as_secs()).collect();
-    assert_eq!(secs, vec![1, 2, 4, 8, 8, 8]);
+    let secs: Vec<u64> = (0..7).map(|_| b.next_delay().as_secs()).collect();
+    assert_eq!(secs, vec![1, 2, 4, 8, 16, 30, 30]);
     b.reset();
     assert_eq!(b.next_delay().as_secs(), 1);
 }
@@ -1787,6 +1787,19 @@ async fn a_guard_load_carries_the_models_profile_llamacpp_args_and_others_carry_
     assert!(guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.is_ok());
     let v: serde_json::Value = serde_json::from_str(&admin.loads.lock().unwrap()[0]).unwrap();
     assert!(v.get("llamacpp_args").is_none(), "no entry, no args: {v}");
+}
+
+/// 2963-qydd: the policy every host but Windows builds reads the same arguments.
+#[test]
+fn the_shared_policy_reads_each_models_llamacpp_args() {
+    let map = r#"{"profiles":{
+        "with":{"preload":["a","b"],"llamacpp_args":{"a":"--parallel 3 --cache-ram 1024"}},
+        "without":{"preload":["a"]}}}"#;
+    let (p, _) = crate::chat::chat_policy_from(map, "with");
+    assert_eq!(p.llamacpp_args["a"], "--parallel 3 --cache-ram 1024");
+    assert_eq!((p.slots("a"), p.llamacpp_args.len()), (3, 1));
+    let (p, _) = crate::chat::chat_policy_from(map, "without");
+    assert!(p.llamacpp_args.is_empty());
 }
 
 // ─── 2700-jake (B-W2): a delegated call is resident-only, cap 1 per fat model ─

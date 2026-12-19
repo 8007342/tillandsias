@@ -1060,7 +1060,7 @@ status `ready`. The packet closes only when every agent named in
     gated on a metric nothing feeds either never lifts or lifts because the
     absence reads as calm.
 
-    `scripts/check-cycle-flow-log-fresh.sh` refuses a log that no cycle has fed
+    `scripts/lua/check-cycle-flow-log-fresh.lua` refuses a log that no cycle has fed
     while commits kept landing. It is bound to `litmus:cycle-flow-telemetry-shape`
     rather than to `./build.sh --check`, because every host's log is stale today
     and a blocking gate step would refuse the whole fleet's landings at once.

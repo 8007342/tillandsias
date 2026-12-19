@@ -766,6 +766,7 @@ specs:
   - litmus:inference-engine-slot-boundary-shape
   - litmus:inference-firstrun-default-models-shape
   - litmus:inference-gpu-device-args
+  - litmus:inference-lemonade-auto-evict-off
   - litmus:inference-lemonade-backend-switch
   - litmus:inference-lemonade-flm-pinned
   - litmus:inference-lemonade-load-churn-rate-floor
@@ -836,6 +837,7 @@ specs:
   - litmus:router-tokenize-relay
   - litmus:router-turn-count
   - litmus:router-turn-knobs
+  - litmus:router-upstream-busy-queue
   - litmus:router-upstream-overflow
   - litmus:slim-tool-tradeoff-report
   coverage_ratio: 100
@@ -1393,6 +1395,7 @@ specs:
   - litmus:pty-attach-project-threading-symmetric
   - litmus:tray-import-surface-os-only
   - litmus:tray-status-text-helpers-symmetric
+  - litmus:windows-connect-is-bounded-and-exits
   - litmus:windows-tray-architectural-invariants
   - litmus:windows-tray-diagnose-cli-surface
   - litmus:wire-unreachable-chip-text-symmetric

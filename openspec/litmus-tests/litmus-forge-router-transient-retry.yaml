@@ -8,7 +8,7 @@
 name: litmus:forge-router-transient-retry
 spec: inference-policy-router
 phase: pre-build
-description: The forge router answers busy, rate-limited, reset and unreachable Lemonade with a real 503 (429 when rate-limited) carrying Retry-After and an OpenAI-shaped error, so OpenCode retries; a host 403 refusal stays a 200 assistant turn; the OpenCode overlay gives the lemonade-router provider a 30-minute request timeout.
+description: The forge router answers busy, rate-limited and unreachable Lemonade with a real 503 (429 when rate-limited) carrying Retry-After and an OpenAI-shaped error, so OpenCode retries; a chat connection closed with no status line is retried within bounds, then one final 400 router_refused_final (2956-pgqh); a host 403 refusal stays a 200 assistant turn; the OpenCode overlay gives the lemonade-router provider a 30-minute request timeout.
 severity: high
 size: instant
 

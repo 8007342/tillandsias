@@ -193,9 +193,10 @@ arm("3 HELD an oversize streamed turn is held with SSE keepalives until displace
     show({ t = t, keepalives = kas, log = r.held.log }))
 
 t = turn(r.maxwait, 1)
-arm("4 MAX-WAIT never cleared: one final router_refused_final refused:router:upstream-busy:<n>, nothing sent, nothing said",
+arm("4 MAX-WAIT never cleared: one final router_refused_final refused:router:upstream-busy:<n> in #2566's wording, nothing sent, nothing said",
     t.status == 400 and t.code == "router_refused_final" and type(t.refusal) == "string" and
-    t.refusal:find("^refused:router:upstream%-busy:%d+$") ~= nil and chats(t) == 0 and loads(t) == 0 and silent(t),
+    t.refusal:find("^refused:router:upstream%-busy:%d+$") ~= nil and chats(t) == 0 and
+    type(t.msg) == "string" and t.msg:find("Remedy: wait for the turns already running to finish", 1, true) ~= nil and loads(t) == 0 and silent(t),
     show(t))
 
 t = turn(r.control, 1)

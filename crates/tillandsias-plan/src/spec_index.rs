@@ -505,7 +505,7 @@ fn pid_alive(pid: &str) -> Option<bool> {
     }
     #[cfg(not(unix))]
     {
-        None // no way to tell here: treat as unknown
+        None // the pid is Git bash's own number, which Windows does not know
     }
 }
 
@@ -560,7 +560,9 @@ pub fn build_in_progress(root: &Path) -> Option<BuildProgress> {
     }
     let live = match std::fs::read_to_string(lock.join("pid")) {
         Err(_) => true, // lock just taken, pid not written yet
-        Ok(pid) => pid_alive(&pid).unwrap_or(true),
+        // 2969-76pb: where the kernel cannot be asked at all, let the age rule
+        // below decide; "live" kept a killed build's progress for ever.
+        Ok(pid) => pid_alive(&pid).unwrap_or(cfg!(unix)),
     };
     if live {
         return Some(found);
@@ -695,6 +697,18 @@ mod not_ready_tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(r.join("current"), "fp1\n").unwrap();
         assert_eq!(build_in_progress(r), None);
+    }
+
+    #[test]
+    fn progress_newer_than_current_is_reported_whoever_holds_the_lock() {
+        let t = root("newer");
+        let r = t.path();
+        std::fs::write(r.join("current"), "fp1\n").unwrap();
+        std::fs::create_dir(r.join(".build.lock")).unwrap();
+        std::fs::write(r.join(".build.lock/pid"), "999999999").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+        assert_eq!(build_in_progress(r).map(|p| p.done), Some(3));
     }
 
     #[test]

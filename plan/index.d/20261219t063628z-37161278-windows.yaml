@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: port-bench-accel-lane-and-bench-inference-floor-to-lua
+    field: status
+    value: completed
+    ts: "2026-12-19T06:36:28Z"
+    host: windows
+
+events:
+  - packet_id: port-bench-accel-lane-and-bench-inference-floor-to-lua
+    event:
+      type: completed
+      ts: "2026-12-19T06:36:28Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 9152774fb test-bench-accel-lane.lua ok:bench-accel-lane:12 arms; test-bench-prompt-uniqueness.lua ok:bench-prompt-uniqueness:12 arms
+  - packet_id: port-bench-accel-lane-and-bench-inference-floor-to-lua
+    event:
+      type: note
+      ts: "2026-12-19T06:36:28Z"
+      host: windows
+      summary: |-
+        Criteria 1 and 2 are met: the fixtures pass and both .sh files are shims. Criterion 3 was unmeetable as written, because the shell-to-lua counter does not cover bench-*.sh. Measured instead in 9152774fb: the jq call-site floor fell by 23 (14 and 9) and the pipe-site floor by 34 (13 and 21). Closed this way with the coordinator's agreement.

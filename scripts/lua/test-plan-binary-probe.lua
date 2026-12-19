@@ -1,4 +1,4 @@
--- @trace spec:ci-release, order:2815-heta, order:783-jdeh, order:1142-wn2k, order:1415-my8j, order:2710-nyjs
+-- @trace spec:ci-release, order:2815-heta, order:783-jdeh, order:1142-wn2k, order:1415-my8j, order:2710-nyjs, order:2527-pbin
 -- @env PATH HOME
 -- inputs: scripts/plan-binary-probe.sh lib/lua/common/ build.sh
 --
@@ -29,6 +29,11 @@
 --  12 RUNNER     a runner failing capabilities falls through to ./target
 --  13 OVERRIDE   an explicit TILLANDSIAS_PLAN_BIN still wins over the runner
 --  14 EMPTY      an empty runner (and plan bin) is unset, not a candidate: ./target answers
+--  15 WORKTREE   a linked worktree with no binary of its own: the main checkout's release resolves (2527-pbin)
+--  16 WORKTREE   the worktree's own release wins over it
+--  17 WORKTREE   a main checkout with no release resolves nothing
+--  18 FRESH      ensure_fresh takes the main checkout's binary only when it vouches for this
+--                worktree's surface: its mtime says nothing about another tree's source
 --
 -- Verdict: ok:plan-binary-probe-fixture:<n> arms | violation:...
 
@@ -100,12 +105,13 @@ else
     stub(D, "target/release/tillandsias-plan")
     stub(D, "target/debug/tillandsias-tray")
     local dl = text.trim(proc.run{ argv = { "cygpath", "-m", D.abs .. "/target" } }.stdout or "")
-    got = probe("/", dl)
-    T:arm("7 DRIVE a drive-letter CARGO_TARGET_DIR resolves from / (1415-my8j)",
-        got:find("/drive/target/release/tillandsias%-plan$") ~= nil, got)
-    got = probe("/", dl, "resolve_target_binary tillandsias-tray debug /nonexistent-root")
+    local E = T:scratch("elsewhere") -- "/" is no absolute path to a native runner
+    got = probe(E.abs, dl)
+    T:arm("7 DRIVE a drive-letter CARGO_TARGET_DIR resolves from another directory (1415-my8j)",
+        got:find("drive/target/release/tillandsias%-plan$") ~= nil, got)
+    got = probe(E.abs, dl, "resolve_target_binary tillandsias-tray debug /nonexistent-root")
     T:arm("8 DRIVE resolve_target_binary keeps a drive-letter CARGO_TARGET_DIR absolute (1415-my8j)",
-        got:find("/drive/target/debug/tillandsias%-tray$") ~= nil, got)
+        got:find("drive/target/debug/tillandsias%-tray$") ~= nil, got)
 end
 
 -- 9 MUTANT
@@ -116,6 +122,37 @@ fs.write(M.rel .. "/plan-binary-probe.sh", mut)
 got = probe(F.abs .. "/checkout", F.abs .. "/cache/target", nil, M.abs .. "/plan-binary-probe.sh")
 T:arm("9 MUTANT a probe ignoring CARGO_TARGET_DIR fails case 1",
     mut ~= src and got == "", "applied=" .. tostring(mut ~= src) .. " got=" .. got)
+
+-- 15-17 WORKTREE (2527-pbin): a linked worktree's .git is a file naming <main>/.git/worktrees/<name>
+local W = T:scratch("worktrees")
+local function link(name, main)
+    fs.mkdir(W.rel .. "/" .. name)
+    fs.write(W.rel .. "/" .. name .. "/.git", "gitdir: " .. W.abs .. "/" .. main .. "/.git/worktrees/" .. name .. "\n")
+end
+stub(W, "main/target/release/tillandsias-plan")
+link("wt", "main")
+got = probe(W.abs .. "/wt", nil)
+T:arm("15 WORKTREE with no binary of its own, the main checkout's release resolves (2527-pbin)",
+    got:find("/main/target/release/tillandsias%-plan$") ~= nil, got)
+stub(W, "wt/target/release/tillandsias-plan")
+got = probe(W.abs .. "/wt", nil)
+T:arm("16 WORKTREE its own release wins", got:find("/wt/target/release/tillandsias%-plan$") ~= nil, got)
+link("wt2", "bare")
+got = probe(W.abs .. "/wt2", nil)
+T:arm("17 WORKTREE a main checkout with no release resolves nothing", got == "", got)
+
+-- 18: `cargo` is a function that fails, so a stale verdict ends in rc 2, never a build
+stub(W, "main3/target/release/tillandsias-plan", '#!/usr/bin/env bash\n[ "${1:-}" = capabilities ] && exit 0\n'
+    .. '[ "${1:-} ${2:-}" = "validator-surface-hash --check" ] && exit "$(cat vouches)"\nexit 1\n')
+link("wt3", "main3")
+local ENSURE = 'cargo() { return 1; }\nensure_fresh_plan_binary; echo "rc=$?"'
+fs.write(W.rel .. "/wt3/vouches", "0\n")
+got = probe(W.abs .. "/wt3", nil, ENSURE)
+T:arm("18 FRESH a main checkout's binary that vouches for this surface is used",
+    got:find("/main3/target/release/tillandsias%-plan\r?\nrc=0$") ~= nil, got)
+fs.write(W.rel .. "/wt3/vouches", "1\n")
+got = probe(W.abs .. "/wt3", nil, ENSURE)
+T:arm("18 FRESH one built from other source is stale, whatever its mtime", got == "rc=2", got)
 
 -- 10-13 RUNNER (2815-heta)
 local W = T:scratch("runner")
