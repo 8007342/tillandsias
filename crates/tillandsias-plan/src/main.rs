@@ -4329,7 +4329,8 @@ fn json_query_dispatch(subcommand: &str, args: &[String]) {
                 }
                 s
             } else {
-                match std::fs::read_to_string(src) {
+                match std::fs::read_to_string(&*tillandsias_plan::lua_predicate::host_path_str(src))
+                {
                     Ok(s) => s,
                     Err(e) => {
                         eprintln!("{subcommand} get: cannot read {src}: {e}");
@@ -6517,7 +6518,9 @@ fn main() {
         if args.is_empty() {
             usage();
         }
-        index = PathBuf::from(args.remove(0));
+        index = PathBuf::from(&*tillandsias_plan::lua_predicate::host_path_str(
+            &args.remove(0),
+        ));
         index_explicit = true;
     }
     if args.is_empty() {
