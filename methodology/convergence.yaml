@@ -723,6 +723,7 @@ carried_obligations:
     - name: shell-to-lua
       stage: gentle
       since: "2026-10-10"
+      module_table: plan/issues/shell-to-lua-module-bound-2026-12-01.md
       module_bound: >
         RULED 2026-12-01 by The Tlatoāni (order 2524-mbnd). The obligation is
         diff-local and module-bound: if your change touches module X, migrate
@@ -731,7 +732,9 @@ carried_obligations:
         whole bundle is welcome, and the cleanup may matter more than the
         originally intended work. Scripts in untouched modules are never
         owed, and the waiver trailer counts on any commit in the push range.
-        The hook change that enforces this is 2524-mbnd. MIGRATE-NOW
+        check-carried-obligations.lua reads `module_table` and enforces this
+        (2524-mbnd): a change inside `area` that touches no listed module,
+        or one with nothing left under the item ceiling, owes nothing. MIGRATE-NOW
         scripts are scheduled rows, and KEEP-SHELL scripts are never owed.
         Why: 71 waivers in two weeks on one host, and unrelated ports forced
         onto fixes (velocity retro 2026-12-01).
