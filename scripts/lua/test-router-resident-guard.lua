@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2935-w5e4, spec:inference-policy-router
+-- @trace order:2935-w5e4, order:2953-a6cq, spec:inference-policy-router
 --
 -- test-router-resident-guard.lua — operator incident 2026-12-17 21:38 on
 -- macuahuitl (linux-cuda, A5000 24.5 GB): with Qwen4-35B-A3B, the 4B router
@@ -44,6 +44,8 @@
 --  16 KV-Q8       a q8_0 cache is about half the size: the same room is enough
 --  17 RAM-SHORT   unified memory: less free RAM than free GPU memory decides
 --  18 RELAY-NULL  control: an unreadable relay figure does not fit
+--  19 KV-SHARED   (2953-a6cq) the lane's rendered KV table equals the role map's
+--  20 KV-PARITY   router kvMib and lane _tll_kv_per_1k agree for 3 models x f16/q8_0
 -- Arms 1, 2, 4, 5, 6, 7, 8, 11, 12 and 13 are red (5 and 6: no drift is logged) on linux-next before 2935-w5e4.
 -- 14 and 16 are red before 2918-hy7e reads the relay's figure; 15 and 17 are red
 -- when it is read but compared with the file size only.
@@ -258,6 +260,65 @@ small("15 KV-NOFIT the file fits but file plus context cache does not: never loa
 small("16 KV-Q8 a q8_0 cache fits where an f16 one does not", r.kvQ8, true)
 small("17 RAM-SHORT on unified memory the smaller of free GPU memory and free RAM decides", r.ramShort, false)
 small("18 RELAY-NULL control: an unreadable figure does not fit", r.relayNull, false)
+
+-- Order 2953-a6cq: ONE context-cache table (kv_mib_per_1k_f16 in the role map).
+-- 19 KV-SHARED  the lane's rendered table is exactly the role map's
+-- 20 KV-PARITY  the router's kvMib and the lane's _tll_kv_per_1k give the same
+--               cache need for Qwen4, the 4B and the embedder at f16 and q8_0
+local ROLES = ROOT .. "/images/default/local-models-roles.json"
+local LANE = ROOT .. "/images/inference/lemonade-lane.sh"
+local KV_MODELS = { "Qwen4-35B-A3B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3-Embedding-4B-GGUF" }
+local KV_TYPES = { f16 = "-ngl 99", q8_0 = "-fa on -ctk q8_0 -ctv q8_0 --parallel 4" }
+local router_src = fs.read(ROOT .. "/images/default/opencode-router.mjs") or ""
+local a = router_src:find("function loadKvTable()", 1, true)
+local b = router_src:find("// Whether sending to `model`", 1, true)
+fs.write(REL .. "/kvparity.mjs", 'import { readFileSync } from "node:fs";\nlet PROFILE = {};\n'
+    .. (a and b and router_src:sub(a, b - 1) or "throw new Error('kvMib not found');\n"):gsub("import%.meta%.url", "'file:///nonexistent/'")
+    .. [==[
+const [models, types] = JSON.parse(process.argv[2]);
+const out = { table: KV_TABLE, need: {} };
+for (const id of models) for (const [t, args] of Object.entries(types)) {
+  PROFILE = { param_sets: {}, llamacpp_args: { [id]: args } };
+  out.need[`${id}|${t}`] = kvMib(id, 65536);
+}
+console.log(JSON.stringify(out));
+]==])
+local rk = proc.run({ argv = { "node", ABS .. "/kvparity.mjs", json.encode({ KV_MODELS, KV_TYPES }) },
+    env = { PATH = env.get("PATH") or "", OPENCODE_ROUTER_ROLES_FILE = ROLES }, timeout_ms = 30000 })
+local rj = (rk.code == 0 and json.parse(text.trim(rk.stdout or ""))) or { table = {}, need = {} }
+local lane_src = fs.read(LANE) or ""
+local lane_tbl = {}
+for k, v in (lane_src:match("TILLANDSIAS_LANE_KV_MIB_PER_1K_F16_DEFAULT='([^']*)'") or ""):gmatch("([^|\n]+)|([0-9.]+)") do
+    lane_tbl[k] = tonumber(v)
+end
+local same, nkeys = true, 0
+for k, v in pairs(rj.table or {}) do
+    nkeys = nkeys + 1
+    if lane_tbl[k] ~= tonumber(v) then same = false end
+end
+for k in pairs(lane_tbl) do if (rj.table or {})[k] == nil then same = false end end
+arm("19 KV-SHARED the lane's rendered KV table equals the role map's kv_mib_per_1k_f16",
+    same and nkeys >= 2 and lane_tbl.default ~= nil, json.encode({ roles = rj.table, lane = lane_tbl, err = rk.stderr }))
+local lines = { ". '" .. LANE .. "' >/dev/null 2>&1 || exit 3" }
+for _, m in ipairs(KV_MODELS) do
+    for t, args in pairs(KV_TYPES) do
+        lines[#lines + 1] = "printf '%s %s ' '" .. m .. "|" .. t .. "' \"$(_tll_kv_per_1k '" .. m .. "' '" .. args .. "')\"; echo"
+    end
+end
+fs.write(REL .. "/kvlane.sh", table.concat(lines, "\n") .. "\n")
+local lk = proc.run({ argv = { "bash", ABS .. "/kvlane.sh" }, env = { PATH = env.get("PATH") or "" }, timeout_ms = 30000 })
+local agree, seen, diff = true, 0, {}
+for key, per1k in (lk.stdout or ""):gmatch("(%S+) ([0-9.]+)") do
+    seen = seen + 1
+    local lane_need = 65536 / 1024 * tonumber(per1k)
+    local router_need = tonumber((rj.need or {})[key])
+    if not router_need or math.abs(lane_need - router_need) > 0.01 then
+        agree = false; diff[#diff + 1] = key .. " lane=" .. lane_need .. " router=" .. tostring(router_need)
+    end
+end
+arm("20 KV-PARITY router and lane compute the same context-cache need for 3 models x f16/q8_0 (4B q8_0 = 76.5 MiB/1k)",
+    agree and seen == 6 and math.abs(tonumber((rj.need or {})["Qwen3-4B-Instruct-2507-GGUF|q8_0"] or 0) - 64 * 76.5) < 0.01,
+    table.concat(diff, "; ") .. " seen=" .. seen .. " " .. (lk.stderr or ""))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

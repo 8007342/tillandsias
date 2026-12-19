@@ -1527,10 +1527,16 @@ fn domain_synthesis_body(domain: &str, retrieved_ctx: &str) -> String {
     };
     format!(
         "{instruction} Be concise and answer in plain sentences. \
+         {AGREEMENT_NOT_AMBIGUITY} \
          If the sections do not contain the answer, reply exactly: {EXPLAINER_REFUSAL}\n\n\
          {retrieved_ctx}"
     )
 }
+
+/// ORDER 2953-a6cq: the synthesis-prompt sentence #2551 drafted, approved
+/// verbatim by the operator 2026-12-19 (operator, coordinator session). The
+/// local model read three agreeing copies as ambiguity and never answered.
+pub const AGREEMENT_NOT_AMBIGUITY: &str = "When several excerpts, or one excerpt's `also_in` sources, say the same thing, that is agreement, not ambiguity: answer from them.";
 
 /// Get the human-readable domain label for display in metadata.
 pub fn domain_label(domain: Option<&str>) -> &'static str {
@@ -2573,6 +2579,21 @@ mod tests {
             domain_synthesis_body("cheatsheet", "x"),
             "a blank pack must not change the prompt"
         );
+    }
+
+    /// ORDER 2953-a6cq: every domain's synthesis prompt carries the
+    /// operator-approved agreement sentence verbatim (2026-12-19).
+    #[test]
+    fn synthesis_prompt_reads_agreement_as_agreement() {
+        const VERBATIM: &str = "When several excerpts, or one excerpt's `also_in` sources, say the same thing, that is agreement, not ambiguity: answer from them.";
+        assert_eq!(AGREEMENT_NOT_AMBIGUITY, VERBATIM);
+        for d in ["cheatsheet", "methodology", "code", "spec", ""] {
+            assert!(
+                domain_synthesis_body(d, "x").contains(VERBATIM),
+                "domain {d:?}"
+            );
+            assert!(domain_synthesis_prompt(Some("PACK\n"), d, "x").contains(VERBATIM));
+        }
     }
 
     /// ORDER 2778-rds6, R10 "the explainer is never asked to cite": no

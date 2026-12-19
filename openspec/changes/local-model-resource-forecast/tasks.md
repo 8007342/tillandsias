@@ -12,7 +12,10 @@
 - [ ] Event tier: PSI/cgroup triggers, Windows budget notifications, macOS pressure source
 - [ ] Admission tier: replace nvidia-smi spawn with a held NVML handle
 - [ ] Continuous tier: 60 s OTel sampler (hw.gpu.memory.*, system.memory.linux.pressure.*)
-- [ ] Operator: approve or reject 1 s load bursts, Lemonade auto_evict, the 15 s memory_stall_watch loop
+- [x] Operator: 1 s load bursts, Lemonade auto_evict off, PSI replacing the 15 s memory_stall_watch loop — APPROVED 2026-12-19 (operator, coordinator session; ratified in 2953-a6cq)
+- [ ] 1 s bursts of memory readings while a model load is in flight (admission tier), back to the 60 s sampler after it; litmus with a fixture load
+- [ ] 2954-yszu: lemonade-lane.sh sends `config set auto_evict=false` with its other config set calls; log a note when lemond refuses the key; litmus arm asserts the call
+- [ ] 2955-2itx: replace memory_stall_watch's 15 s poll with a PSI trigger on /proc/pressure/memory (window >= 2 s), same notify_memory_stall callback; poll stays only where PSI is absent; litmus arm with a fixture trigger
 - [ ] Thrash rule (A-B-A in 300 s), dwell = k x load time, back-off 10 s->300 s, idle unload 300 s — values after M3/M5
 
 ## 2568-w65c — residents across engines
