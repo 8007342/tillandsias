@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: small-resident-models-placed-off-gpu-by-measurement
+    field: next_action
+    value: 'Criterion 1 is done: the probe record carries load_s, and p90_ms no longer counts the model load. Left: feed the measured load_s to router_usage::unload_advice where the residency loop needs room (criterion 2), and repeat the measurement on a discrete-GPU host (criterion 3).'
+    ts: "2026-12-19T05:57:13Z"
+    host: windows
+    replaces_sha256: "75197af5be2bbc1c8e8a298dc519b205d92fc804472a36a482970d765217c007"
+
+events:
+  - packet_id: small-resident-models-placed-off-gpu-by-measurement
+    event:
+      type: note
+      ts: "2026-12-19T05:57:13Z"
+      host: windows
+      summary: |-
+        load_s was missing from the record, and the load was counted in p90_ms

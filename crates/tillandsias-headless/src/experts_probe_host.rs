@@ -244,6 +244,25 @@ struct LemonadeBackend {
     health: Option<String>,
 }
 
+/// Pure: the process that serves `model`, from the host Lemonade's health body.
+fn server_pid(health: &str, model: &str) -> Option<u64> {
+    let v: serde_json::Value = serde_json::from_str(health).ok()?;
+    v.get("all_models_loaded")?
+        .as_array()?
+        .iter()
+        .find(|m| m.get("model_name").and_then(|n| n.as_str()) == Some(model))?
+        .get("pid")?
+        .as_u64()
+}
+
+/// Pure: the load's time, when a new server process shows that the model was
+/// really loaded. A model already loaded answers `/load` in a few ms, and an
+/// unreadable health body says nothing; neither is a load time (2918-exrb).
+fn real_load_s(before: Option<&str>, after: &str, model: &str, took_s: f64) -> Option<f64> {
+    let now = server_pid(after, model)?;
+    (server_pid(before?, model) != Some(now)).then_some(took_s)
+}
+
 impl LemonadeBackend {
     fn call(&self, method: &str, path: &str, body: Option<&str>) -> Result<String, BackendError> {
         match crate::lemonade_host::http_call(
@@ -321,7 +340,15 @@ impl ProbeBackend for LemonadeBackend {
             }
         };
         let load = serde_json::json!({"model_name": model, "llamacpp_backend": backend});
+        let before = self.call("GET", "/api/v1/health", None).ok();
+        let started = std::time::Instant::now();
         self.call("POST", "/api/v1/load", Some(&load.to_string()))?;
+        let took_s = started.elapsed().as_secs_f64();
+        let load_s = self
+            .call("GET", "/api/v1/health", None)
+            .ok()
+            .and_then(|after| real_load_s(before.as_deref(), &after, model, took_s));
+        let started = std::time::Instant::now();
         let mut outputs = Vec::new();
         let (mut prefill, mut decode) = (None, None);
         match task {
@@ -377,6 +404,8 @@ impl ProbeBackend for LemonadeBackend {
             outputs,
             prefill_tps: prefill,
             decode_tps: decode,
+            prompts_ms: Some(started.elapsed().as_secs_f64() * 1000.0),
+            load_s,
         })
     }
 }
@@ -469,6 +498,26 @@ mod tests {
         assert_eq!(engine_version(None), "unknown");
     }
 
+    /// 2918-exrb: only a new server process is a load; a warm `/load` is not.
+    #[test]
+    fn a_load_time_counts_only_when_the_model_was_really_loaded() {
+        let on = |pid: u64| {
+            serde_json::json!({"all_models_loaded": [
+                {"model_name": "other", "pid": 1},
+                {"model_name": "emb", "pid": pid},
+            ]})
+            .to_string()
+        };
+        let none = r#"{"all_models_loaded":[]}"#;
+        assert_eq!(real_load_s(Some(none), &on(7), "emb", 2.5), Some(2.5));
+        // Moved from another backend: the old process is replaced.
+        assert_eq!(real_load_s(Some(&on(7)), &on(8), "emb", 2.4), Some(2.4));
+        assert_eq!(real_load_s(Some(&on(8)), &on(8), "emb", 0.002), None);
+        // Unknown before, or not listed after: not a measurement.
+        assert_eq!(real_load_s(None, &on(8), "emb", 2.5), None);
+        assert_eq!(real_load_s(Some(none), none, "emb", 2.5), None);
+    }
+
     #[test]
     fn args_name_one_device_and_a_model() {
         let a: Vec<String> = ["--experts-probe", "--device", "npu0", "--model", "m"]
@@ -501,6 +550,7 @@ mod tests {
             prefill_tps: Some(1.0),
             decode_tps: None,
             p90_ms: None,
+            load_s: None,
             measured_at: "t".into(),
         });
         let v = |d: &str| {
@@ -589,6 +639,7 @@ mod tests {
             prefill_tps: Some(900.0),
             decode_tps: None,
             p90_ms: None,
+            load_s: None,
             measured_at: "t".into(),
         });
         let embedder_device = |c: &ProbeCache| {
