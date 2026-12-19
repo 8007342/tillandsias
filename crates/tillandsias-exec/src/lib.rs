@@ -311,19 +311,54 @@ mod term_guard {
 /// argument holding a newline went out bare, and an MSYS child (Git's printf)
 /// split it at the newline: measured on yolanda 2026-10-08, "a\nb" arrived as
 /// two entries. So on Windows an argument containing CR, LF or a glob character
-/// (`*`, `?`, `[`, which an MSYS child expands: 2415-fbyd) goes out through
+/// (`*`, `?`, `[`, which an MSYS child expands: 2415-fbyd), or a quote, `{`, `~`
+/// or `@` (which it drops or expands: 2860-2xge), goes out through
 /// `raw_arg` with quotes FORCED by the CommandLineToArgvW / MSVC CRT rules (see
 /// `win_quote`), and every other argument takes std's unchanged path, so no
 /// argv that works today changes (pinned against std by
-/// `arguments_without_newlines_arrive_exactly_as_std_delivers_them`).
+/// `arguments_without_newlines_arrive_exactly_as_std_delivers_them`). A batch
+/// file's arguments all take std's path (see `is_batch_file`).
 fn apply_args(cmd: &mut tokio::process::Command, rest: &[OsString]) {
+    #[cfg(windows)]
+    let batch = is_batch_file(cmd.as_std().get_program());
     for arg in rest {
         #[cfg(windows)]
-        if win_quote::needs_forced_quotes(arg) {
+        if !batch && win_quote::needs_forced_quotes(arg) {
             cmd.raw_arg(win_quote::quote(arg));
             continue;
         }
         cmd.arg(arg);
+    }
+}
+
+/// Whether cmd.exe will run `program` (2967-unt4). It reads the arguments again
+/// by its own rules, so each must take std's batch escaping; a raw one could run
+/// a command. `absolute` drops the trailing dots and spaces that Windows ignores.
+#[cfg(windows)]
+fn is_batch_file(program: &std::ffi::OsStr) -> bool {
+    let path = std::path::absolute(program).unwrap_or_else(|_| program.into());
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn batch_files_are_known_by_any_name_windows_runs_them_under() {
+    for (program, batch) in [
+        ("a.bat", true),
+        ("A.CmD", true),
+        ("C:\\x y\\a.bat", true),
+        ("a.bat. .", true),
+        ("a.bat\\.", true),
+        ("a.bat/b/..", true),
+        ("a.bat\\b.exe", false),
+        ("a.bat.exe", false),
+        ("bat", false),
+        ("a", false),
+        // CreateProcess does not run a stream name as a batch file.
+        ("x.bat::$DATA", false),
+    ] {
+        assert_eq!(is_batch_file(program.as_ref()), batch, "{program}");
     }
 }
 
@@ -343,6 +378,9 @@ mod win_quote {
     /// leaves `*.rs` bare, so `find -name *.rs` beside a decoy.rs received
     /// `-name decoy.rs`. A quoted argument is never globbed, and a native child
     /// parses the forced quotes back to the identical bytes.
+    ///
+    /// `"`, `'`, `{`, `~` and `@` (2860-2xge): bare, an MSYS child drops a quote,
+    /// expands `{a,b}` and `~`, and reads `@file` as a list of arguments.
     pub(crate) fn needs_forced_quotes_units(units: &[u16]) -> bool {
         units.iter().any(|&u| {
             u == u16::from(b'\n')
@@ -350,6 +388,7 @@ mod win_quote {
                 || u == u16::from(b'*')
                 || u == u16::from(b'?')
                 || u == u16::from(b'[')
+                || b"\"'{~@".iter().any(|&b| u == u16::from(b))
         })
     }
 
@@ -420,15 +459,17 @@ mod win_quote {
             }
         }
 
-        /// Only CR, LF or a glob character (2415-fbyd) force the raw path;
-        /// everything else stays on std's.
+        /// Only what an MSYS child would split, expand or unquote forces the raw
+        /// path; everything else stays on std's.
         #[test]
-        fn only_cr_lf_or_glob_forces_quotes() {
+        fn only_what_an_msys_child_rewrites_forces_quotes() {
             let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-            for s in ["a\nb", "a\rb", "\r\n", "*.rs", "?x", "[ab]"] {
+            for s in [
+                "a\nb", "a\rb", "\r\n", "*.rs", "?x", "[ab]", "q\"x", "it's", "{a,b}", "~", "@f",
+            ] {
                 assert!(needs_forced_quotes_units(&units(s)), "{s:?}");
             }
-            for s in ["plain", "", "two words", "tab\there", "q\"x", "back\\"] {
+            for s in ["plain", "", "two words", "tab\there", "back\\", "$x", "a;b"] {
                 assert!(!needs_forced_quotes_units(&units(s)), "{s:?}");
             }
         }
