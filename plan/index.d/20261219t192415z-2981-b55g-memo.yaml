@@ -1,0 +1,22 @@
+packets:
+  - packet_id: router-gpu-hold-refusal-wording
+    order: 2981-b55g
+    status: ready
+    kind: feature
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, router]
+    related: [2961-ahdu, 2918-ciqi]
+    title: "router: the GPU-job max-hold refusal gets its own operator-approved sentence (held-<s>s)"
+    verifiable_closure: "litmus:router-gpu-job-displacement arm 4 asserts the exact sentence; every inference-policy-router litmus passes"
+    context: |
+      #2611 (2961-ahdu) merged with the max-hold refusal still using #2566's lane-cap wording. The operator approved
+      its own sentence on 2026-12-19 in memo's session: refused:router:upstream-busy:held-<s>s, where <s> is OPENCODE_ROUTER_GPU_HOLD_S.
+    next_action: "On work/2981-b55g: HeldFinal in opencode-router.mjs, arm 4 asserts the sentence."
+    exit_criteria:
+      - "litmus:router-gpu-job-displacement ok:6 arms with arm 4 on the exact sentence"
+    events:
+    - {type: filed, ts: "2026-12-19T19:24:15Z", host: memo, summary: "p2 feature: own sentence for the GPU-job max-hold refusal (follows 2961-ahdu)"}
