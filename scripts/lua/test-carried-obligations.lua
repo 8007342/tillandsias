@@ -57,6 +57,10 @@
 --                open work ref: pre-snapshot prints paid; the fixed guard refuses
 --                refused:carried:paid-but-taken-by:work/<ref>:<item> on every push
 --                and at landing; a conflict: waiver trailer clears it.
+--  MODULE    (2524-mbnd) with a `module_table`, a change is offered only scripts of
+--            the modules it touches, owes nothing when it touches none or when its
+--            module has nothing small left, and retiring an offered script pays.
+--  MODULE WAIVER a trailer on a commit that is not HEAD counts.
 --
 -- PRE-GUARD CODE FAILS IT: with no check-carried-obligations.lua the first arm
 -- refuses the whole fixture, never a skip.
@@ -798,6 +802,75 @@ rc, o = judge(false, "work/1010-rsvd")
 check("HELPER RESERVED: a fork after if/!/elif/while/until/then/do/else/time counts (8), an echo argument does not (2748-zf5g)",
     rc == 0 and text.contains(o, "forge-helper-shell:11"),
     "rc=" .. rc .. " out=[" .. o .. "]")
+G({ "checkout", "-q", "base" })
+
+-- 2524-mbnd. A base whose backlog names a module table: module A holds check-x
+-- and the uncounted tool-a, module B the smaller check-y, module C one script
+-- over the ceiling. check-w and test-z are in no module.
+G({ "checkout", "-q", "-B", "modbase", "base" })
+local conv = fs.read(REL .. "/methodology/convergence.yaml")
+write("methodology/convergence.yaml", (conv:gsub("    %- name: shell%-to%-lua\n", "%0      module_table: plan/modules.md\n", 1)))
+fs.mkdir(REL .. "/plan"); fs.mkdir(REL .. "/scripts/lua")
+write("plan/modules.md", table.concat({
+    "## Per-module table", "",
+    "### a (4): MODULE-BOUND=3, KEEP-SHELL=1", "",
+    "| script | lines | churn | refs | class |", "|---|---|---|---|---|",
+    "| scripts/check-x.sh | 10 | 1 | 1 | MODULE-BOUND |",
+    "| scripts/tool-a.sh | 5 | 1 | 1 | MODULE-BOUND |",
+    "| scripts/check-ported.sh | 5 | 1 | 1 | MODULE-BOUND |",
+    "| scripts/keep-a.sh | 1 | 1 | 1 | KEEP-SHELL |", "",
+    "### b (1): MODULE-BOUND=1", "",
+    "| scripts/check-y.sh | 4 | 1 | 1 | MODULE-BOUND |", "",
+    "### c (1): MODULE-BOUND=1", "",
+    "| scripts/audit-x.sh | 160 | 1 | 1 | MODULE-BOUND |", "" }, "\n"))
+write("scripts/tool-a.sh", n_lines("t", 5))
+write("scripts/keep-a.sh", n_lines("k", 1))
+write("scripts/lua/check-ported.lua", 'verdict.ok("ported")\n')
+G({ "add", "-A" }); G({ "commit", "-qm", "a module table" })
+local function module_change(ref, path, body)
+    G({ "checkout", "-q", "-B", ref, "modbase" })
+    write(path, body)
+    G({ "add", "-A" }); G({ "commit", "-qm", "touch " .. path })
+end
+-- Every order modulo five, so no pick is missed.
+local offered, stray = {}, ""
+for i = 2000, 2004 do
+    module_change("work/" .. i .. "-moda", "scripts/check-x.sh", n_lines("x", 10) .. "echo edited\n")
+    rc, o, e = judge(false, "modbase")
+    offered[o:match("carried:shell%-to%-lua:due:(%S+)") or "none"] = true
+    for _, f in ipairs({ "check-y.sh", "check-w.sh", "test-z.sh", "keep-a.sh" }) do
+        if (o .. e):find(f, 1, true) then stray = stray .. " " .. f end
+    end
+end
+check("MODULE: a change to module A is offered A's scripts and never one of another module",
+    offered["scripts/check-x.sh"] and offered["scripts/tool-a.sh"] and not offered["none"] and stray == "",
+    "strays:" .. stray .. " last out=[" .. o .. "] err=[" .. e .. "]")
+rc, o = judge(true, "modbase")
+check("MODULE SILENT: a change to module A that pays nothing is still refused at landing",
+    rc == 1 and has_line(o, "violation:carried:shell-to-lua:silent"), "rc=" .. rc .. " out=[" .. o .. "]")
+module_change("work/2010-port", "scripts/lua/check-ported.lua", 'verdict.ok("ported", 1)\n')
+rc, o = judge(true, "modbase")
+check("MODULE PORT: the Lua port of a listed script is in its module",
+    rc == 1 and has_line(o, "violation:carried:shell-to-lua:silent"), "rc=" .. rc .. " out=[" .. o .. "]")
+for _, c in ipairs({ { "no module", "scripts/check-w.sh", n_lines("w", 7) },
+    { "a module with nothing small left", "scripts/audit-x.sh", n_lines("a", 161) } }) do
+    module_change("work/2011-none", c[2], c[3])
+    rc, o, e = judge(true, "modbase")
+    check("MODULE NOTHING: a change to " .. c[1] .. " owes nothing at landing",
+        rc == 0 and has_line(o, "carried:shell-to-lua:not-due") and not e:find("Carried-Waiver", 1, true),
+        "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+end
+module_change("work/2012-paid", "scripts/lua/tool-a.lua", 'verdict.ok("a")\n')
+G({ "rm", "-q", "scripts/tool-a.sh" }); G({ "commit", "-qm", "retire tool-a" })
+rc, o = judge(true, "modbase")
+check("MODULE PAID: porting an offered script the counter does not count pays",
+    rc == 0 and has_line(o, "carried:shell-to-lua:paid:retired-uncounted:scripts/tool-a.sh"), "rc=" .. rc .. " out=[" .. o .. "]")
+module_change("work/2013-wvr", "scripts/check-x.sh", n_lines("x", 11))
+G({ "commit", "-q", "--allow-empty", "-m", "waive", "-m", "Carried-Waiver: shell-to-lua too-big:scripts/tool-a.sh:5" })
+write("crates/a.rs", "fn main() { let _ = 1; }\n"); G({ "commit", "-qam", "a later commit with no trailer" })
+rc, o = judge(true, "modbase")
+check("MODULE WAIVER: a trailer on a commit that is not HEAD counts",
+    rc == 0 and has_line(o, "carried:shell-to-lua:waived:too-big:scripts/tool-a.sh:5"), "rc=" .. rc .. " out=[" .. o .. "]")
 G({ "checkout", "-q", "base" })
 
 run({ "rm", "-rf", R })
