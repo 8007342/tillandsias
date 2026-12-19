@@ -292,7 +292,23 @@ const seq = (ctx, np, unified) => {
       const c = Number(f.kv_unified_per_slot) > 0 ? Math.min(s0, Number(f.kv_unified_per_slot)) : s0;
       if (c > 0) models[f.model] = { context: c, input: inp(c), output: out(c) };
     }
-    const top = Math.max(0, ...Object.values(models).map(v => v.context)) || ctx;
+    // 2965-g4cx: the routed aliases get the NARROWEST agent model of the chat
+    // roles (the router limits() rule): a role model with no param_set loads
+    // at chat_ctx_size with its llamacpp_args (--parallel/-np, --kv-unified).
+    const args = p.llamacpp_args || {};
+    const chat = new Set(["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "VISION"].flatMap(r => p.roles?.[r] || []));
+    for (const id of chat) {
+      if (models[id]) continue;
+      const a = String(args[id] ?? "");
+      const np = Number(a.match(/(?:^|\s)(?:--parallel|-np)[\s=]+(\d+)(?:\s|$)/)?.[1]) || 1;
+      const c = seq(ctx, np, /(?:^|\s)(?:--kv-unified|-kvu)(?:\s|$)/.test(a));
+      if (c > 0) models[id] = { context: c, input: inp(c), output: out(c) };
+    }
+    const floor0 = Number(p.first_turn_tokens) || Number(map.first_turn_tokens) || 0;
+    const roleLim = [...chat].map(id => models[id]?.context || 0).filter(c => c > 0);
+    const anyFits = roleLim.some(c => c >= floor0);
+    const agentLim = roleLim.filter(c => !floor0 || !anyFits || c >= floor0);
+    const top = (agentLim.length ? Math.min(...agentLim) : Math.max(0, ...Object.values(models).map(v => v.context))) || ctx;
     // bare: a lemonade model with no param_set keeps the old limit, chat_ctx_size.
     lim = { context: top, output: out(top), source: "static-profile", models, bare: ctx,
       first_turn_tokens: Number(p.first_turn_tokens) || Number(map.first_turn_tokens) || 0 };
@@ -350,7 +366,7 @@ const seq = (ctx, np, unified) => {
   cfg.compaction = { auto: true, prune: true, ...(cfg.compaction || {}) };
   fs.writeFileSync(env.OC_CFG + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
   fs.renameSync(env.OC_CFG + ".tmp", env.OC_CFG);
-  console.log(`note:opencode-limits:set (${n} models, context ${lim.context}, output ${lim.output || out(lim.context)}, source ${lim.source}, first-turn ${firstTurn}${floor ? " " + floor : ""}${dropped.length ? ", not-agent " + dropped.join(" ") : ""})`);
+  console.log(`note:opencode-limits:set (${n} models, context ${lim.context} per-slot, output ${lim.output || out(lim.context)}, source ${lim.source}, first-turn ${firstTurn}${floor ? " " + floor : ""}${dropped.length ? ", not-agent " + dropped.join(" ") : ""})`);
 })().catch(e => console.log(`note:opencode-limits:not-set (${e.message})`));
 ' 2>/dev/null || echo "note:opencode-limits:not-set (config unreadable)"
     return 0

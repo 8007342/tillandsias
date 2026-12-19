@@ -1286,7 +1286,12 @@ async function inventory(signal) {
     const now = h?.loaded.find(l => l.id === m.id)?.ctx;
     if (now > 0) m.context_length = now;
     // 2875-3w9v: a model's own param_set ctx_size, else the profile's.
-    else if (hosted.has(m.id) && (seqShape(m.id).ctx || PROFILE.chat_ctx_size)) m.context_length = seqShape(m.id).ctx || PROFILE.chat_ctx_size;
+    else if (hosted.has(m.id) && (seqShape(m.id).ctx || PROFILE.chat_ctx_size)) {
+      m.context_length = seqShape(m.id).ctx || PROFILE.chat_ctx_size;
+      // 2965-g4cx: no param_set and no llamacpp_args: the role map does not say
+      // how this model loads, so chat_ctx_size as ONE slot is a guess.
+      m.ctxGuessed = !seqShape(m.id).ctx && !Object.hasOwn(PROFILE.llamacpp_args || {}, m.id);
+    }
   }
   return chat;
 }
@@ -1362,15 +1367,22 @@ async function limits(signal) {
     per[m.id] = { context: seq, input: inputLimit(seq), output: outputLimit(seq), ctx_size: ctx, np: shape.np, kv_unified: shape.unified,
       source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && (shape.ctx || PROFILE.chat_ctx_size) ? "profile" : "models" };
   }
-  const roleCtx = Object.entries(per).filter(([id]) => hosted.has(id)).map(([, v]) => v);
-  const pool = roleCtx.length ? roleCtx : Object.values(per);
-  let context = Math.max(0, ...pool.map(v => v.context));
-  let source = pool.find(v => v.context === context)?.source ?? "none";
-  if (!context && PROFILE.chat_ctx_size) { context = PROFILE.chat_ctx_size; source = "profile"; }
   // 2875-3w9v: below first_turn_tokens a model is not an agent model (agent: false).
   const floor = PROFILE.first_turn_tokens || 0;
   const anyFits = Object.values(per).some(v => v.context >= floor);
   for (const v of Object.values(per)) v.agent = !floor || !anyFits || v.context >= floor;
+  const roleCtx = Object.entries(per).filter(([id]) => hosted.has(id)).map(([, v]) => v);
+  const pool = roleCtx.length ? roleCtx : Object.values(per);
+  // 2965-g4cx (macuahuitl 2026-12-19 06:34Z): the top-level limit is what the
+  // routed aliases (auto and the pinned roles) get in OpenCode, and the router
+  // may send their turn to ANY agent model, so it is the NARROWEST agent
+  // model's per-sequence limit, not the widest: the widest was a CODE model
+  // with no param_set (Qwen3.6-35B-A3B-MTP, chat_ctx_size 262144 taken as one
+  // slot), so OpenCode compacted at ~229k while Qwen4's slot holds 131072.
+  const agents = pool.filter(v => v.agent && v.context > 0);
+  let context = agents.length ? Math.min(...agents.map(v => v.context)) : Math.max(0, ...pool.map(v => v.context));
+  let source = (agents.length ? agents : pool).find(v => v.context === context)?.source ?? "none";
+  if (!context && PROFILE.chat_ctx_size) { context = PROFILE.chat_ctx_size; source = "profile"; }
   return { profile: PROFILE.name, context, input: inputLimit(context), output: context ? outputLimit(context) : 0, source, models: per,
     first_turn_tokens: floor, first_turn_exempt: PROFILE.first_turn_exempt || "" };
 }
@@ -2076,7 +2088,12 @@ async function selectTurn(res, payload, controller, span) {
       // With fit_by_seq off a wider model's sequence may still hold it: then
       // the legacy send stands (litmus:router-turn-knobs SEQFIT); only a turn
       // NO model's sequence holds is refused here.
-      !models.some(m => m.id !== selected.id && Number(m.context_length) > 0 && agentLimit(m) >= cons + MIN_OUTPUT_ROOM);
+      // 2965-g4cx: a model that is not resident and whose limit is GUESSED
+      // (inventory: chat_ctx_size as one slot, the role map gives no shape)
+      // never waives the guard. Qwen3.6-35B-A3B-MTP's guessed 262144 let Qwen4 turns past
+      // 131072 go out untrimmed (macuahuitl 2026-12-19 06:34Z).
+      !models.some(m => m.id !== selected.id && Number(m.context_length) > 0 && agentLimit(m) >= cons + MIN_OUTPUT_ROOM &&
+        !(m.ctxGuessed && !isResident(lastHealthForLimits, m.id)));
   if (seqOver() && !span.turn?.compaction) {
     const fixed = JSON.stringify(payload.tools ?? []).length;
     const target = seqLim - Math.max(MIN_OUTPUT_ROOM, Math.min(outputLimit(seqLim), 8192));

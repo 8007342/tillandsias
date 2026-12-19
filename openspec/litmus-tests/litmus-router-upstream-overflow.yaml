@@ -21,12 +21,12 @@ critical_path:
   - step: "upstream overflow mapping, conservative count, trim-to-fit, max_tokens cap, truncated tool call, reserve"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-upstream-overflow.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:router-upstream-overflow:8 arms"
+    expected_behavior: "ok:router-upstream-overflow:9 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "eight arms: UPSTREAM-400, UPSTREAM-STREAM, CONSERVATIVE, TRIM-TO-FIT, MAX-TOKENS-CAP, TRUNCATED-CALL, RESERVE, IDENTICAL"
+  expected_log: "nine arms: UPSTREAM-400, UPSTREAM-STREAM, CONSERVATIVE, TRIM-TO-FIT, MAX-TOKENS-CAP, TRUNCATED-CALL, RESERVE, IDENTICAL, GUESSED-NO-WAIVER"
   log_fields:
     spec: "inference-policy-router"
     test: "router-upstream-overflow"
