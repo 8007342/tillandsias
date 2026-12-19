@@ -15,6 +15,10 @@
 //!   2. a model flagged fat takes one request in flight; a second one is a
 //!      503 with Retry-After (`pool_busy:`), which opencode-router.mjs retries.
 
+#[path = "gpu_job.rs"]
+mod gpu_job;
+pub use gpu_job::GpuJobPermit;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -137,12 +141,16 @@ pub struct ChatGuard {
     room: Option<Arc<dyn RoomCheck>>,
     inflight: Arc<Mutex<HashMap<String, usize>>>,
     loading: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Told each time a request ends (2918-ciqi).
+    turn_ended: Arc<tokio::sync::Notify>,
+    gpu_jobs: Option<Arc<gpu_job::GpuJobs>>,
 }
 
 /// Held while a request to `model` is in flight; releases the slot on drop.
 pub struct ChatPermit {
     model: String,
     inflight: Arc<Mutex<HashMap<String, usize>>>,
+    ended: Arc<tokio::sync::Notify>,
 }
 
 impl Drop for ChatPermit {
@@ -151,6 +159,7 @@ impl Drop for ChatPermit {
         if let Some(n) = m.get_mut(&self.model) {
             *n = n.saturating_sub(1);
         }
+        self.ended.notify_waiters();
     }
 }
 
@@ -162,6 +171,8 @@ impl ChatGuard {
             room: None,
             inflight: Arc::new(Mutex::new(HashMap::new())),
             loading: Mutex::new(HashMap::new()),
+            turn_ended: Arc::default(),
+            gpu_jobs: None,
         }
     }
 
@@ -255,19 +266,29 @@ impl ChatGuard {
     }
 
     fn take_slot(&self, model: &str) -> Result<ChatPermit, AdmitError> {
-        Ok({
-            let mut m = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
-            let n = m.entry(model.to_string()).or_insert(0);
-            if self.policy.fat.contains(model) && *n >= 1 {
-                return Err(AdmitError::Busy(
-                    self.busy(format!("pool_busy:inflight:{model}")),
-                ));
-            }
-            *n += 1;
-            ChatPermit {
-                model: model.to_string(),
-                inflight: self.inflight.clone(),
-            }
+        // Read and counted under one lock: a job that displaces the model now
+        // either sees this turn or turns it away (2918-ciqi).
+        let mut m = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
+        if self
+            .gpu_jobs
+            .as_ref()
+            .is_some_and(|j| j.is_displaced(model))
+        {
+            return Err(AdmitError::Busy(
+                self.busy(format!("pool_busy:displaced-by-gpu-job:{model}")),
+            ));
+        }
+        let n = m.entry(model.to_string()).or_insert(0);
+        if self.policy.fat.contains(model) && *n >= 1 {
+            return Err(AdmitError::Busy(
+                self.busy(format!("pool_busy:inflight:{model}")),
+            ));
+        }
+        *n += 1;
+        Ok(ChatPermit {
+            model: model.to_string(),
+            inflight: self.inflight.clone(),
+            ended: self.turn_ended.clone(),
         })
     }
 

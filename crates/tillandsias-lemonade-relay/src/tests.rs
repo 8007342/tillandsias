@@ -1118,10 +1118,10 @@ async fn a_lane_learned_from_the_guest_verifies_and_a_rotated_one_does_not() {
 // ─── Round 3: capped dial backoff ────────────────────────────────────────────
 
 #[test]
-fn dial_backoff_is_1_2_4_then_capped_at_8_and_resets() {
+fn dial_backoff_doubles_to_its_30_s_cap_and_resets() {
     let mut b = DialBackoff::default();
-    let secs: Vec<u64> = (0..6).map(|_| b.next_delay().as_secs()).collect();
-    assert_eq!(secs, vec![1, 2, 4, 8, 8, 8]);
+    let secs: Vec<u64> = (0..7).map(|_| b.next_delay().as_secs()).collect();
+    assert_eq!(secs, vec![1, 2, 4, 8, 16, 30, 30]);
     b.reset();
     assert_eq!(b.next_delay().as_secs(), 1);
 }

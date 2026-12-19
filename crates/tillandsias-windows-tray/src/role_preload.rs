@@ -225,6 +225,22 @@ pub fn chat_policy(
     Ok(policy)
 }
 
+/// 2918-ciqi: the small chat models that may stand in for the big one during a
+/// GPU job, from the profile's `gpu_job_chat`. Empty (jobs run as before)
+/// unless `flag`, the host's TILLANDSIAS_GPU_JOB_CHAT, is exactly `1`.
+pub fn gpu_job_stand_ins(json: &str, profile: &str, flag: Option<&str>) -> Vec<String> {
+    if flag != Some("1") {
+        return Vec::new();
+    }
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    v["profiles"][profile]["gpu_job_chat"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.as_str().map(str::to_string))
+        .collect()
+}
+
 /// Every id Lemonade reports `downloaded: true`.
 pub fn parse_downloaded_models(body: &[u8]) -> Result<Vec<String>, String> {
     let v: serde_json::Value =
