@@ -58,7 +58,9 @@ local function exe(path, body) fs.write(path:sub(#ROOT + 2), body); T:must{ "chm
 -- unset (the default path, where 876-exg2/886-qmdz live).
 local function guard(repo, opts)
     opts = opts or {}
-    local e = bus.env{ PATH = (opts.bin or (W .. "/bin")) .. ":" .. env.get("PATH"), TILLANDSIAS_CCC_NO_LANE = "1" }
+    -- Git for Windows sets credential.helper=manager in its system config, which the guard would judge.
+    local e = bus.env{ PATH = (opts.bin or (W .. "/bin")) .. ":" .. env.get("PATH"), TILLANDSIAS_CCC_NO_LANE = "1",
+        GIT_CONFIG_NOSYSTEM = "1" }
     if opts.home then e.HOME = opts.home end
     if opts.probe ~= nil then e.TILLANDSIAS_CRED_PROBE_CMD = opts.probe end
     for k, v in pairs(opts.env or {}) do e[k] = v end

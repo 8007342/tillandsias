@@ -4,8 +4,8 @@
 -- on `tillandsias-plan script run`. Ported from test-litmus-bindings.sh (2386-lrg1); same ten
 -- cases. The negative controls are the point: the failure mode this gate closes is SILENCE.
 --
--- The corpora live in the kit's scratch, and GIT_CEILING_DIRECTORIES stops the checker's
--- `git -C <root>` there: it would otherwise find THIS repo and its base ref, and case 10 (no
+-- Each corpus is an empty git repo of its own in the kit's scratch: the checker's
+-- `git -C <root>` would otherwise find THIS repo and its base ref, and case 10 (no
 -- base ref) would stop being the case it names. The fabricated
 -- test names are COMPOSED at runtime (LP) so check-litmus-pin-claims.sh reads no claim here.
 -- No child runs build.sh (the .sh names it only in a comment).
@@ -37,7 +37,11 @@ local caps = T:run{ PLAN, "capabilities", timeout_ms = 30000 }
 if not ("\n" .. (caps.stdout or "") .. "\n"):find("\nscript\n", 1, true) then T:skip("no-script-runner") end
 
 local LP = "litmus"   -- composed prefix; never written literally next to a fixture name
-local function mkcase(name) return T:scratch(name).abs end
+local function mkcase(name)
+    local d = T:scratch(name).abs
+    T:must{ "git", "init", "-q", "-b", "main", d }
+    return d
+end
 local function put(path, content)
     T:must{ "mkdir", "-p", (path:gsub("/[^/]*$", "")) }
     T:must{ "tee", path, stdin = content }
@@ -59,7 +63,7 @@ local function scaffold(d)
 end
 -- -> rc, trimmed stdout, stderr
 local function run_gate(d)
-    local r = T:run{ PLAN, "script", "run", GATE, cwd = ROOT, env = { LITMUS_BINDINGS_ROOT = d, GIT_CEILING_DIRECTORIES = (d:gsub("/[^/]*$", "")) },
+    local r = T:run{ PLAN, "script", "run", GATE, cwd = ROOT, env = { LITMUS_BINDINGS_ROOT = d },
         env_unset = { "TILLANDSIAS_REPO_ROOT", "TILLANDSIAS_LITMUS_BIND_BASE", "TILLANDSIAS_GATE_DIFF_BASE", "GIT_*" }, timeout_ms = 120000 }
     return r.code, text.trim(r.stdout or ""), r.stderr or ""
 end
@@ -162,7 +166,6 @@ for _, n in ipairs{ "fix-a", "fix-z" } do
     put(d .. "/openspec/litmus-tests/litmus-" .. n .. ".yaml", "name: " .. LP .. ":" .. n .. "\nspec: elsewhere\n")
 end
 put(bpath, bindings({ "fix-z", "fix-bound", "fix-a" }, { "fix-bound" }))
-T:must{ "git", "init", "-q", "-b", "main", d }
 T:must{ "git", "-C", d, "add", "-A" }
 T:must{ "git", "-C", d, "-c", "user.name=f", "-c", "user.email=f@t", "-c", "commit.gpgsign=false", "commit", "-qm", "base" }
 T:must{ "git", "-C", d, "update-ref", "refs/remotes/origin/linux-next", "HEAD" }

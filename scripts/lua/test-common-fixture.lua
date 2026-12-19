@@ -1,4 +1,5 @@
--- @trace order:2080-zcur, order:2084-senw, order:2158-vrb7
+-- @trace order:2080-zcur, order:2084-senw, order:2158-vrb7, order:2974-q53a
+-- @env PATH
 --
 -- test-common-fixture.lua — the shared Lua test kit resolves through the
 -- runner's `require` and does what its users rely on.
