@@ -44,6 +44,7 @@ if top.status ~= "exited" or top.code ~= 0 or ROOT == "" then
     verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer")
 end
 
+if require("common.fixture").posix_shell() ~= "bash" then verdict.skip(NAME .. ":windows-cannot-run-a-script-as-podman") end
 local penv = { PATH = env.get("PATH") or "/usr/bin:/bin" }
 local ctd = env.get("CARGO_TARGET_DIR") or ""
 if ctd ~= "" then penv.CARGO_TARGET_DIR = ctd end

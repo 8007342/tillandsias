@@ -91,6 +91,9 @@ T:arm("3 secret: NEGATIVE refused with why and remedy, nothing written", has(got
     and before ~= "" and snap(OUTBOX) == before, got)
 
 -- 4
+if fixture.posix_shell() ~= "bash" then
+    out.line("skip: 4 Windows cannot start the script that stands in for an old plan binary")
+else
 fs.write(W.rel .. "/bin/stub-plan", "#!/usr/bin/env bash\ncase \"${1:-}\" in\n    capabilities) printf 'answer\\ncheck\\nstatus\\n' ;;\n    *) exit 1 ;;\nesac\n")
 T:must{ "chmod", "+x", W.abs .. "/bin/stub-plan" }
 local bad = {}
@@ -99,6 +102,7 @@ for tool, args in pairs{ msg_send = '{"to":["h/b"],"body":"FYI:x:y"}', msg_recv 
     if parse(t).confidence ~= "unsupported" then bad[#bad + 1] = tool .. "=[" .. t .. "]" end
 end
 T:arm("4 degraded: without the msg capability every msg tool answers confidence=unsupported", #bad == 0, table.concat(bad, " "))
+end
 
 -- 5
 local src = fs.read(FP)

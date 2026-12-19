@@ -76,6 +76,12 @@ local function plant(state)
         local t = proc.run{ argv = { "touch", "-t", "200001010000.00", A .. "/stale/.build.progress" }, env = { TZ = "UTC" }, timeout_ms = 10000 }
         if t.status ~= "exited" or t.code ~= 0 then T:refuse("setup-failed", "touch: " .. tostring(t.stderr)) end
     end
+    if SH ~= "bash" and (state == "building" or state == "rated") then
+        -- Native Windows cannot ask whether the pid lives; a build counts there
+        -- while its progress is newer than the published index.
+        local t = proc.run{ argv = { "touch", "-t", "199901010000.00", A .. "/" .. state .. "/current" }, timeout_ms = 10000 }
+        if t.status ~= "exited" or t.code ~= 0 then T:refuse("setup-failed", "touch: " .. tostring(t.stderr)) end
+    end
     return A .. "/" .. state
 end
 
@@ -101,7 +107,8 @@ local function mcp(tag, root)
         "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"0\"}}}'",
         "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"experts_retrieve\",\"arguments\":{\"question\":\"where is fixture-key\"}}}'",
         "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"spec_answer\",\"arguments\":{\"question\":\"where is fixture-key\"}}}'",
-        "} | '" .. SH .. "' '" .. MCP .. "' 2>/dev/null",
+        -- Plain bash: Git's bin/bash.exe would put its own curl before the stub.
+        "} | bash '" .. MCP .. "' 2>/dev/null",
         "",
     }
     fs.write(W.rel .. "/drive-" .. tag .. ".sh", table.concat(lines, "\n"))

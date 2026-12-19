@@ -40,6 +40,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("nix-toolbox")
+if fixture.posix_shell() ~= "bash" then T:skip("windows-has-no-nix") end
 
 local ROOT = fixture.repo_root()
 local SCRIPT_REL = "scripts/nix-toolbox.sh"
