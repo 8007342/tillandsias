@@ -1641,7 +1641,9 @@ distributed_work:
     fleet_hosts:
       - calmecacpilli
       - calmecacpilli-silverblue
+      - doris
       - doris-forge
+      - doris-windows
       - esme
       - esmeraldinha
       - lenovinha
