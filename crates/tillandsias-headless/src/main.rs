@@ -199,6 +199,7 @@ mod tray_presence;
 // The in-VM guest service serves it too: there is no Linux tray in a guest.
 #[cfg(all(unix, any(feature = "tray", feature = "listen-vsock")))]
 mod curated_socket;
+mod lane_logs;
 // RAM-only source-volume identity is needed by default CLI launchers too.
 mod launch_images;
 mod local_projects;
@@ -11788,6 +11789,10 @@ async fn cleanup_shared_stack_if_no_running_forge(
         );
         return;
     }
+    // 2949-5itv: keep the per-turn router.decision summary and lemond's log
+    // tail in the lane log BEFORE the inference container goes (best effort,
+    // bounded; a container already gone is a note, never a failure).
+    lane_logs::capture_before_teardown(client, project_name).await;
     remove_shared_stack_containers(client).await;
 }
 
@@ -12521,6 +12526,27 @@ fn build_opencode_forge_args(
                     forge_curated_metrics_socket()
                 ),
             ]);
+        }
+        // 2949-5itv: without the metrics socket, the router's spans go to a
+        // host-mounted NDJSON file so the lane teardown can still name the
+        // model that served each turn after the `--rm` forge is gone.
+        else {
+            let dir = lane_logs::host_dir(project_name);
+            if std::fs::create_dir_all(&dir).is_ok() {
+                args.extend([
+                    "--mount".into(),
+                    format!(
+                        "type=bind,source={},target={}",
+                        dir.display(),
+                        lane_logs::FORGE_LANE_LOG_DIR
+                    ),
+                    "--env".into(),
+                    format!(
+                        "OPENCODE_ROUTER_DECISION_FILE={}",
+                        lane_logs::forge_decisions_file()
+                    ),
+                ]);
+            }
         }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
         #[cfg(feature = "host-services")]
