@@ -5173,6 +5173,34 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _info "Clippy (listen-vsock) passed"
     fi
 
+    # ORDER 2958-m2ya: the tray feature set (what --install ships) and the musl
+    # target were built by no clippy pass, so `render_claims` (dead outside
+    # tests under tray) and a deprecated `libc::time_t` (musl only) sat red on
+    # trunk for anyone who ran them. Same inputs and class gate as above.
+    # shellcheck disable=SC2086
+    if _class_may_skip cargo-clippy-tray $_CARGO_CLIPPY_INPUTS; then
+    # shellcheck disable=SC2086
+    _class_skip_line cargo-clippy-tray $_CARGO_CLIPPY_INPUTS
+    else
+    _step "Running clippy (strict + tray)..."
+    _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless -p tillandsias-metrics --features tillandsias-headless/tray -- -D warnings 2>&1
+    _info "Clippy (tray) passed"
+    fi
+    # The musl target exists only where it is installed (the Linux builder);
+    # elsewhere the pass says it did not run, by name.
+    # shellcheck disable=SC2086
+    if _class_may_skip cargo-clippy-musl $_CARGO_CLIPPY_INPUTS; then
+    # shellcheck disable=SC2086
+    _class_skip_line cargo-clippy-musl $_CARGO_CLIPPY_INPUTS
+    elif ! rustup target list --installed 2>/dev/null | grep -qx x86_64-unknown-linux-musl; then
+    _info "not-run:cargo-clippy-musl:target-not-installed — x86_64-unknown-linux-musl is not installed here"
+    else
+    _step "Running clippy (strict, musl: tray, then listen-vsock)..."
+    _run cargo clippy --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --bin tillandsias --features tray --target x86_64-unknown-linux-musl -- -D warnings 2>&1
+    _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --features listen-vsock --target x86_64-unknown-linux-musl -- -D warnings 2>&1
+    _info "Clippy (musl) passed"
+    fi
+
     # ORDER 1488-m96k: the headless crate WITHOUT its default features (no
     # vault). No pass built this set, so it drifted from 35 to 64 errors
     # unseen (2026-09-15 to 2026-12-10). Same inputs and class gate as above.
