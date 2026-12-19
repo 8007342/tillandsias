@@ -21,12 +21,16 @@
 --                    (2970-ekcw); refuses when a target vanished
 --   drift-line-control / exact-control / missing-control
 --                    the drift report's arms (synthetic corpus, no spec-index)
+--   cache-miss-control / cache-hit-control
+--                    the corpus cache key (2973-xneg): a warm cache keyed by
+--                    another chunker is rebuilt; an unchanged key is a hit
 -- Drift: on any corpus mismatch stderr carries ONE line
 --   drift:experts-frozen-set:corpus=<N>:frozen=<M>:frozen_at=<commit>:refreeze="<cmd>"
 -- then one `moved:` / `missing:` line per target. A pure count change with
 -- every id in place WARNS and stays green; moved or missing targets are red.
 -- Knobs: --set-file <path> (verify only; default the frozen set.yaml)
---        --fresh yes (corpus only; rebuild instead of reusing the cached corpus)
+--        --fresh yes (corpus only; rebuild instead of reusing the cached corpus;
+--                     the cache is keyed on commit + chunker + embedder + plan version)
 --        --plan-bin <path> (else $TILLANDSIAS_PLAN_BIN, else the probe)
 --
 -- Result: one line on stdout,
@@ -217,6 +221,53 @@ if mode == "drift-line-control" or mode == "exact-control" or mode == "missing-c
         refuse("missing-control:not-red", "a vanished answer was not reported missing", "check B.drift")
     end
     done("ok", "missing-control:a vanished target is red and named (" .. r.missing[1].tag .. ")", 0)
+end
+
+-- cache-miss-control / cache-hit-control (2973-xneg): a warm cache at a
+-- throwaway base, keyed with a DIFFERENT chunker hash and holding the stale
+-- pre-refreeze count, is a miss and is rebuilt (the stub builder writes an
+-- exact corpus, so the rebuilt corpus shows no drift); an unchanged key is a
+-- hit and the builder is never called. No spec-index run, no git archive.
+if mode == "cache-miss-control" or mode == "cache-hit-control" then
+    local set = load_or_refuse(B.SET_FILE)
+    local base = B.SCRATCH .. "/cache-control-" .. tostring(time.now_ms()) .. "-" .. tostring(math.random(100000, 999999))
+    local chunker, pv = "new-chunker-hash", "tillandsias-plan 0.0.0+control"
+    local function write_chunks(path, recs)
+        local lines = {}
+        for _, c in ipairs(recs) do lines[#lines + 1] = json.encode(c) end
+        fs.write(path, table.concat(lines, "\n") .. "\n")
+    end
+    fs.mkdir(base .. "/index")
+    local old_chunker = mode == "cache-miss-control" and "old-chunker-hash" or chunker
+    -- the warm cache: 32826 chunks (the pre-refreeze count), keyed by old_chunker
+    local warm = {}
+    for i = 1, 32826 do warm[i] = { id = i - 1, path = "stale", content_hash = "stale" .. i } end
+    write_chunks(base .. "/index/chunks.jsonl", warm)
+    fs.write(base .. "/" .. B.CACHE_KEY_FILE, B.cache_key(set.corpus_commit, old_chunker, B.EMBEDDER, pv))
+    local calls = 0
+    local function builder(_, _, _, b)
+        calls = calls + 1
+        write_chunks(b .. "/index/chunks.jsonl", synthetic(set, 0))
+        return nil
+    end
+    local path, err, state = B.build_corpus(set.corpus_commit, "unused", false,
+        { base = base, chunker = chunker, plan_version = pv, builder = builder })
+    if not path then cannot("cache-control:" .. tostring(err), "the controlled build failed", "check B.build_corpus") end
+    local r = B.drift(set, B.read_chunks(path))
+    proc.run({ argv = { "rm", "-rf", base }, cwd = fixture.repo_root(), timeout_ms = 60000 })
+    if mode == "cache-miss-control" then
+        if state ~= "rebuilt:key-mismatch" or calls ~= 1 or r.any then
+            refuse("cache-miss-control:stale-cache-trusted", "a cache keyed by another chunker gave state=" .. tostring(state)
+                .. " builds=" .. calls .. " corpus=" .. r.corpus, "B.build_corpus must treat a key mismatch as a miss and rebuild")
+        end
+        done("ok", "cache-miss-control:a cache keyed by another chunker is rebuilt (32826 -> " .. r.corpus
+            .. " chunks, no drift)", 0)
+    end
+    if state ~= "hit" or calls ~= 0 then
+        refuse("cache-hit-control:unchanged-key-rebuilt", "an unchanged key gave state=" .. tostring(state) .. " builds=" .. calls,
+            "B.cache_state must hit when the key file matches")
+    end
+    done("ok", "cache-hit-control:an unchanged key reuses the cache (" .. r.corpus .. " chunks, 0 builds)", 0)
 end
 
 if mode == "tamper-control" then
