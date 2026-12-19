@@ -30,6 +30,7 @@ use crate::lemonade_role_preload::{
     PreloadAdmin, PreloadSet, WarmthPolicy, load_body_with, parse_models,
 };
 use crate::load_admission::{Admission, Advice, Slot};
+use crate::router_usage::{self, THRASH_WINDOW, Usage};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -46,6 +47,9 @@ pub(crate) const CODE_IDLE: Duration = Duration::from_secs(10 * 60);
 pub(crate) const PSI_THRESHOLD: f64 = 10.0;
 /// The admission lane warmth asks under.
 pub(crate) const LANE: &str = "warmth";
+/// Exactly `1` lets the routers' reports choose between models of one
+/// `evict_order` rank, and spares a model loaded within the thrash window.
+pub(crate) const USAGE_FLAG: &str = "TILLANDSIAS_WARMTH_USAGE";
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Trigger {
@@ -62,7 +66,15 @@ pub(crate) enum Trigger {
     Reconcile,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The numbers behind a usage-based eviction (2918-exrb).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct UsageBasis {
+    pub idle_s: f64,
+    pub load_s: f64,
+    pub k: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum WarmthEvent {
     Loaded {
         model: String,
@@ -75,6 +87,8 @@ pub(crate) enum WarmthEvent {
         model: String,
         role: String,
         reason: &'static str,
+        /// Set only when the routers' reports decided between equal ranks.
+        usage: Option<UsageBasis>,
     },
     Refused {
         model: String,
@@ -314,6 +328,11 @@ pub(crate) struct Warmth {
     last_project: Option<String>,
     /// The live durable host tuning (2727-w6xp), refreshed per trigger.
     host_tuning: Option<HostTuning>,
+    /// What the routers reported, and the time now in UTC ms; `None` while
+    /// [`USAGE_FLAG`] is off.
+    usage: Option<(Usage, u64)>,
+    /// When warmth loaded a model and how many seconds that took.
+    loads: HashMap<String, (Instant, f64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -376,7 +395,13 @@ impl Warmth {
             on_battery: false,
             last_project: None,
             host_tuning: None,
+            usage: None,
+            loads: HashMap::new(),
         }
+    }
+
+    pub(crate) fn set_usage(&mut self, u: Option<(Usage, u64)>) {
+        self.usage = u;
     }
 
     pub(crate) fn set_host_tuning(&mut self, t: Option<HostTuning>) {
@@ -449,25 +474,90 @@ impl Warmth {
     /// `keep`, busy models, non-role models and CODE models idle for 10 min or
     /// less are never chosen.
     fn victim(&self, res: &[Resident], keep: &[String], now: Instant) -> Option<String> {
+        self.evictable(res, keep, now)
+            .min_by_key(|r| self.order(r, now))
+            .map(|r| r.name.clone())
+    }
+
+    fn order(&self, r: &Resident, now: Instant) -> (usize, Instant) {
+        (
+            self.rank(&r.name),
+            self.last_active.get(&r.name).copied().unwrap_or(now),
+        )
+    }
+
+    /// [`Self::victim`] for a load that needs the slot. With the routers'
+    /// reports, the rank still decides first; between models of one rank the
+    /// one idle past its dwell longest goes, and a model loaded within the
+    /// thrash window stays. Without them it is [`Self::victim`].
+    fn room_victim(
+        &self,
+        res: &[Resident],
+        keep: &[String],
+        now: Instant,
+    ) -> Option<(String, Option<UsageBasis>)> {
+        let Some((usage, now_ms)) = &self.usage else {
+            return self.victim(res, keep, now).map(|v| (v, None));
+        };
+        let open: Vec<&Resident> = self
+            .evictable(res, keep, now)
+            .filter(|r| {
+                self.loads
+                    .get(&r.name)
+                    .is_none_or(|(at, _)| now.duration_since(*at) >= THRASH_WINDOW)
+            })
+            .collect();
+        let timed: Vec<(&str, Option<f64>)> = open
+            .iter()
+            .map(|r| (r.name.as_str(), self.loads.get(&r.name).map(|(_, s)| *s)))
+            .collect();
+        // Warmth makes room by the slot, so any need above 0 asks the question.
+        let advice = usage.unload_advice(*now_ms, 1, &timed);
+        let advised = |name: &str| {
+            advice.iter().enumerate().find_map(|(i, a)| match a {
+                router_usage::Advice::Unload {
+                    model,
+                    idle_s,
+                    load_s,
+                    k,
+                    ..
+                } if model == name => Some((
+                    i,
+                    UsageBasis {
+                        idle_s: *idle_s,
+                        load_s: *load_s,
+                        k: *k,
+                    },
+                )),
+                _ => None,
+            })
+        };
+        open.into_iter()
+            .min_by_key(|r| {
+                let (rank, active) = self.order(r, now);
+                (rank, advised(&r.name).map_or(usize::MAX, |a| a.0), active)
+            })
+            .map(|r| (r.name.clone(), advised(&r.name).map(|a| a.1)))
+    }
+
+    fn evictable<'a>(
+        &'a self,
+        res: &'a [Resident],
+        keep: &'a [String],
+        now: Instant,
+    ) -> impl Iterator<Item = &'a Resident> {
         res.iter()
             .filter(|r| !r.busy)
-            .filter(|r| self.in_role_set(&r.name))
-            .filter(|r| !self.pins().contains(&r.name))
-            .filter(|r| !keep.contains(&r.name))
-            .filter(|r| {
+            .filter(move |r| self.in_role_set(&r.name))
+            .filter(move |r| !self.pins().contains(&r.name))
+            .filter(move |r| !keep.contains(&r.name))
+            .filter(move |r| {
                 !self.roles_of(&r.name).contains(&"CODE")
                     || self
                         .last_active
                         .get(&r.name)
                         .is_some_and(|t| now.duration_since(*t) > CODE_IDLE)
             })
-            .min_by_key(|r| {
-                (
-                    self.rank(&r.name),
-                    self.last_active.get(&r.name).copied().unwrap_or(now),
-                )
-            })
-            .map(|r| r.name.clone())
     }
 
     /// The models warmth wants resident: the holding pins, then the
@@ -499,7 +589,7 @@ impl Warmth {
         admin: &dyn PreloadAdmin,
         sink: &dyn WarmthSink,
         model: &str,
-        reason: &'static str,
+        (reason, usage): (&'static str, Option<UsageBasis>),
         out: &mut Outcome,
     ) -> bool {
         // Unpin right before our own unload (pinned:false via /load).
@@ -520,6 +610,7 @@ impl Warmth {
                         model: model.to_string(),
                         role: self.role_label(model),
                         reason,
+                        usage,
                     },
                 );
                 true
@@ -590,13 +681,13 @@ impl Warmth {
             // Unload-only triggers: never a load from here.
             Trigger::Pressure(_) if self.pressured => {
                 if let Some(v) = self.victim(&res, &[], now) {
-                    self.evict(admin, sink, &v, "psi", &mut out);
+                    self.evict(admin, sink, &v, ("psi", None), &mut out);
                 }
                 return out;
             }
             Trigger::Power { on_battery: true } => {
                 while let Some(v) = self.victim(&res, &[], now) {
-                    if !self.evict(admin, sink, &v, "on_battery", &mut out) {
+                    if !self.evict(admin, sink, &v, ("on_battery", None), &mut out) {
                         break;
                     }
                     res.retain(|r| r.name != v);
@@ -682,7 +773,7 @@ impl Warmth {
         }
         for id in missing {
             let victim = if res.len() >= self.max_loaded {
-                match self.victim(&res, &desired, now) {
+                match self.room_victim(&res, &desired, now) {
                     Some(v) => Some(v),
                     None => {
                         emit(
@@ -785,8 +876,8 @@ impl Warmth {
                 );
                 break;
             }
-            if let Some(v) = victim {
-                if !self.evict(admin, sink, &v, "make_room", &mut out) {
+            if let Some((v, usage)) = victim {
+                if !self.evict(admin, sink, &v, ("make_room", usage), &mut out) {
                     break;
                 }
                 res.retain(|r| r.name != v);
@@ -805,6 +896,8 @@ impl Warmth {
                         out.param_sets.push((id.clone(), ps));
                     }
                     self.last_active.insert(id.clone(), now);
+                    self.loads
+                        .insert(id.clone(), (now, load_ms as f64 / 1000.0));
                     res.push(Resident {
                         name: id.clone(),
                         kind: kind.clone(),
@@ -911,6 +1004,21 @@ pub(crate) fn notify(t: Trigger) {
     }
 }
 
+/// What the routers reported up to now. On a Linux host the tray process
+/// collects the reports and warmth runs in the headless service, so most come
+/// from the digest the other process writes (as in 2956-3j9j).
+fn reported_usage() -> (Usage, u64) {
+    let mut usage = router_usage::book()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    for ev in crate::router_residency::collected_elsewhere() {
+        usage.observe(&ev);
+    }
+    let now_ms = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    (usage, now_ms)
+}
+
 /// The tray's warmth loop (blocking; run on its own thread). Same gates as
 /// the preload: the flag, then host mode.
 #[cfg_attr(test, allow(dead_code))]
@@ -947,6 +1055,7 @@ pub(crate) fn run_host() {
     spawn_power_watch(tx);
     let admin = rp::HostAdmin::host_default();
     let mut w = Warmth::new(set, policy);
+    let by_usage = std::env::var(USAGE_FLAG).is_ok_and(|v| v == "1");
     let defaults = role_map_param_sets(rp::ROLE_MAP_JSON, &profile);
     let store = crate::router_tunings::live_store_root()
         .and_then(|r| tillandsias_metrics::tuning_store::Store::open(&r).ok());
@@ -963,6 +1072,7 @@ pub(crate) fn run_host() {
                 .as_ref()
                 .and_then(|s| host_tuning(s, &defaults, chrono::Utc::now())),
         );
+        w.set_usage(by_usage.then(reported_usage));
         w.handle(
             t,
             &admin,

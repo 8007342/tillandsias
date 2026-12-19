@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris: the flag row of the dark landing of 2918-exrb's warmth half.
+packets:
+  - packet_id: warmth-usage-flag-on-or-removed
+    order: "2962-iyhg"
+    status: ready
+    kind: chore
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: linux
+    capability_tags: [tray, local-experts, lemonade, telemetry]
+    related: [2918-exrb, 2918-x2c9, 2689-b2tf, 2568-ghcn]
+    title: "TILLANDSIAS_WARMTH_USAGE: on by default or removed by 2027-01-15"
+    context: |
+      With TILLANDSIAS_WARMTH_USAGE=1 in the Linux tray's environment, warmth picks the model to unload for room from
+      the routers' reports when two models share an evict_order rank, and it spares a model it loaded less than 300 s
+      ago. It is off by default. The reports are opt-in (TILLANDSIAS_CURATED_METRICS), and without them only the
+      300 s rule acts. k = 20 and the 300 s window are provisional until M3 and M5 of
+      openspec/changes/local-model-resource-forecast/design.md.
+    exit_criteria:
+      - "On a Linux host with the flag and the reports on, a warmth.evicted event carries idle_s, load_s and k, on a release build."
+      - "The operator has the flag turned on by default, or the flag and its code are removed, by 2027-01-15."
+    unscoreable: "pinned-elsewhere: without_the_flag_or_the_numbers_the_choice_is_as_before in tillandsias-headless, in the same PR, proves it is off by default; turning it on is the operator's decision."
+    next_action: "Run the release check on a Linux host whose profile has two models of one evict_order rank."
+    provenance: "2918-exrb criterion 2; the design was agreed with memo on 2026-12-19."
+    events:
+      - type: filed
+        ts: "2026-12-19T06:03:28Z"
+        host: doris
+        summary: "filed with the dark landing"
