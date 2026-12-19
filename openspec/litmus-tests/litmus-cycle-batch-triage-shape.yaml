@@ -33,7 +33,7 @@ critical_path:
 
   - step: "the batch never exceeds its budget"
     command: "for b in 1 2 5; do n=$(TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --budget $b | grep -c \"^packet$(printf '\\t')\"); if [ \"$n\" -gt \"$b\" ]; then echo \"FAIL: budget $b returned $n packets\"; exit 1; fi; done; echo 'ok: budget respected'"
-    timeout_ms: 60000
+    timeout_ms: 180000
     expected_behavior: "ok: budget respected"
 
   - step: "COHESION: every packet in a batch belongs to the announced epic"
@@ -46,7 +46,7 @@ critical_path:
     # Without this, a cycle cannot be replayed or audited and the entropy is
     # indistinguishable from nondeterminism.
     command: "a=$(TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --seed fixed-seed-1); b=$(TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --seed fixed-seed-1); if [ \"$a\" != \"$b\" ]; then echo 'FAIL: same seed produced different batches'; exit 1; fi; echo 'ok: reproducible'"
-    timeout_ms: 60000
+    timeout_ms: 120000
     expected_behavior: "ok: reproducible"
 
   - step: "EXPLICIT --seed OVERRIDES ordinal routing (949-uv5k)"
@@ -82,7 +82,7 @@ critical_path:
     # A host with no capability row legitimately reports no route= field; that
     # is the seeded path by design, so it is a skip rather than a failure.
     command: "out=$(TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux 2>/dev/null | head -1); if ! printf '%s' \"$out\" | grep -q ' route=rank:'; then echo 'ok: default-routing n/a (host is not ordinal-routed)'; exit 0; fi; a=$(TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux 2>/dev/null | head -1); b=$(TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux 2>/dev/null | head -1); if [ \"$a\" != \"$b\" ]; then echo 'FAIL: default pick is not stable'; exit 1; fi; printf '%s' \"$a\" | grep -q ' route=rank:' || { echo 'FAIL: default run lost its rank routing — the seed override leaked into the default path'; exit 1; }; echo 'ok: default still routes by rank'"
-    timeout_ms: 60000
+    timeout_ms: 180000
     success_pattern: "ok: default still routes by rank|ok: default-routing n/a"
 
   - step: "An explicit-seed run reports NO route= field (949-uv5k)"
@@ -167,12 +167,12 @@ critical_path:
 
   - step: "NEGATIVE CONTROL: an unknown role is refused, not silently defaulted"
     command: "TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- nonsense >/dev/null 2>&1 && { echo 'FAIL: bad role accepted'; exit 1; }; TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- nonsense 2>&1 | grep -q '^refused:bad-role:' && echo 'ok: bad role refused'"
-    timeout_ms: 60000
+    timeout_ms: 120000
     expected_behavior: "ok: bad role refused"
 
   - step: "NEGATIVE CONTROL: a zero/garbage budget is refused"
     command: "TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --budget 0 >/dev/null 2>&1 && { echo 'FAIL: budget 0 accepted'; exit 1; }; TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --budget abc >/dev/null 2>&1 && { echo 'FAIL: garbage budget accepted'; exit 1; }; echo 'ok: bad budget refused'"
-    timeout_ms: 60000
+    timeout_ms: 120000
     expected_behavior: "ok: bad budget refused"
 
   - step: "the selector no longer needs jq at all"
@@ -286,7 +286,7 @@ critical_path:
     # a cohesive remainder is workable; three unrelated p0s is the scatter this
     # selector exists to end.
     command: "for b in 1 2 3; do n=$(TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --budget $b 2>/dev/null | grep -c \"^packet$(printf '\\t')\"); if [ \"$n\" -gt \"$b\" ]; then echo \"FAIL: override broke budget $b ($n)\"; exit 1; fi; done; echo 'ok: budget intact with override'"
-    timeout_ms: 60000
+    timeout_ms: 180000
     expected_behavior: "ok: budget intact with override"
 
   # ORDER 1110-c4nf — NAME THE WRITER, DO NOT GUESS IT.
@@ -359,7 +359,7 @@ critical_path:
     # control proving the filter discriminates on the declared set instead of
     # suppressing tagged work unconditionally.
     command: "d=$(mktemp -d); printf 'plan_index:\\n  default_status_values: [ready, completed]\\npackets:\\n  - packet_id: nix-required-pkt\\n    order: 910-aaaa\\n    status: ready\\n    desired_release: v0.5\\n    pickup_role: linux\\n    priority: p0\\n    release_target: caps-epic\\n    capability_tags: [release, nix]\\n  - packet_id: plain-pkt\\n    order: 910-bbbb\\n    status: ready\\n    desired_release: v0.5\\n    pickup_role: linux\\n    priority: p2\\n    release_target: caps-epic\\n    capability_tags: [plan]\\n' > \"$d/ledger.yaml\"; printf '#!/usr/bin/env bash\\nexec \"%s/release/tillandsias-plan\" --index \"%s/ledger.yaml\" \"$@\"\\n' \"${CARGO_TARGET_DIR:-$PWD/target}\" \"$d\" > \"$d/plan\"; chmod +x \"$d/plan\"; absent=$(TILLANDSIAS_PLAN_BIN=\"$d/plan\" TILLANDSIAS_HOST_CAPS=\"podman cargo\" TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --release v0.5 --budget 5 --seed caps-fixture 2>&1); present=$(TILLANDSIAS_PLAN_BIN=\"$d/plan\" TILLANDSIAS_HOST_CAPS=\"podman cargo nix\" TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux --release v0.5 --budget 5 --seed caps-fixture 2>&1); rm -rf \"$d\"; printf '%s' \"$absent\" | grep -q 'nix-required-pkt' && { echo 'FAIL: nix-required packet offered to a nix-less host'; exit 1; }; printf '%s' \"$absent\" | grep -q \"^packet$(printf '\\t')910-bbbb\" || { echo 'FAIL: nix-less host lost capability-clean work too'; exit 1; }; printf '%s' \"$absent\" | grep -qE '^triage: .* caps_filtered=1$' || { echo 'FAIL: capability drop not confessed in triage'; exit 1; }; printf '%s' \"$present\" | grep -q \"^packet$(printf '\\t')910-aaaa\" || { echo 'FAIL: declared nix did not restore nix-required work'; exit 1; }; echo 'ok: capability filter is two-sided'"
-    timeout_ms: 60000
+    timeout_ms: 120000
     expected_behavior: "ok: capability filter is two-sided"
 
   - step: "POOL FIDELITY (660-z774): dependency-blocked and foreign-leased packets never fill batch slots — two-sided"

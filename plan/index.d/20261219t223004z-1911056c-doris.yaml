@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: eight-ci-release-litmus-tests-fail-on-a-windows-host-for-reasons-unrelated-to-yq-and-no-row-says-which-are-regime-limits-and-which-are-bugs
+    field: next_action
+    value: 'MEASURED by doris, 2026-12-19. On native Windows covering-relay-scope-shape and harness-affinity-selection-shape pass as they are. command-policy-evaluator-shape and cycle-batch-triage-shape pass with work/1460-iarx: the first ran the real gh because Windows cannot run its stub, the second gave the batch selector 15 s where it needs 18-20 s there. All eight exit 0 on Linux, where scorable-obligation-splitter executes no test. LEFT: added-test-is-referenced-shape, decider-retirement-shape, guest-binary-embed-integrity and scorable-obligation-splitter are not measured on Windows. Their scripts name build.sh, the preflight or WSL, which doris does not run there without the operator''s OK; another Windows host may.'
+    ts: "2026-12-19T22:30:04Z"
+    host: doris
+
+events:
+  - packet_id: eight-ci-release-litmus-tests-fail-on-a-windows-host-for-reasons-unrelated-to-yq-and-no-row-says-which-are-regime-limits-and-which-are-bugs
+    event:
+      type: note
+      ts: "2026-12-19T22:30:04Z"
+      host: doris
+      summary: |-
+        four of eight settled
