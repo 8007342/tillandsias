@@ -145,11 +145,28 @@ fi
 # expand an attacker-influenced string: shell word splitting allowed an extra
 # field such as `:refs/heads/victim` to become a second destructive refspec.
 set --
+_kept_local=0
 while read -r OLDSHA NEWSHA REFNAME EXTRA; do
     if [ "$NEWSHA" != "$ZERO_SHA" ]; then
+        # 2968-dxfv: a forge's exit snapshot (salvage/*) can hold work its
+        # author never chose to publish, and the upstream is often a public
+        # repository that cannot delete it. It stays on this mirror unless the
+        # operator opts in.
+        case "$REFNAME" in
+            refs/heads/salvage/*)
+                if [ "${TILLANDSIAS_RELAY_SALVAGE:-0}" != 1 ]; then
+                    log_msg "note:relay:salvage-kept-local:${REFNAME#refs/heads/} (TILLANDSIAS_RELAY_SALVAGE=1 publishes it)"
+                    _kept_local=$((_kept_local + 1))
+                    continue
+                fi ;;
+        esac
         set -- "$@" "$NEWSHA:$REFNAME"
     fi
 done < "$UPDATES_FILE"
+if [ "$#" -eq 0 ]; then
+    log_msg "Only salvage refs ($_kept_local); kept on this mirror, nothing relayed"
+    exit 0
+fi
 
 REMOTE_URL="$(git remote get-url origin 2>/dev/null || true)"
 

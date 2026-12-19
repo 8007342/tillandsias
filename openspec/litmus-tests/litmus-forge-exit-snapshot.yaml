@@ -9,11 +9,11 @@ name: litmus:forge-exit-snapshot
 spec: default-image
 phase: pre-build
 description: >
-  Unsaved work (tracked edits, untracked files, unpushed commits) is pushed to a
-  fresh work/forge-snapshot-<stamp>-<sha> ref at forge exit
-  (note:forge-snapshot:pushed:<ref>:<sha>), a clean tree says
-  note:forge-snapshot:clean, a refused push says note:forge-snapshot:failed:<reason>,
-  the agent's exit status is kept, and every agent launch is wrapped.
+  Unsaved work (tracked edits, untracked non-ignored files, unpushed commits) is
+  saved at forge exit to one salvage/<host>/<day>-<session> ref per session,
+  fast-forwarded, never re-pushed for an unchanged tree; credential-named,
+  token-holding and >5 MiB files are left out and named; the whole snapshot is
+  capped at 20 s; the agent's exit status is kept; every agent launch is wrapped.
 severity: high
 size: instant
 
@@ -24,7 +24,7 @@ critical_path:
   - step: "unsaved work is pushed at exit; clean, unpushed, refused and wiring arms"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-exit-snapshot.lua 2>&1"
     timeout_ms: 120000
-    expected_behavior: "ok:forge-exit-snapshot:7 arms"
+    expected_behavior: "ok:forge-exit-snapshot:9 arms"
 
 observability:
   traces:
