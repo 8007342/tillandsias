@@ -882,6 +882,8 @@ class UpstreamBusy extends Error {
   constructor(after) { super("lane-concurrency-cap"); this.after = Number.isFinite(after) && after >= 0 ? after : -1; }
 }
 class FinalBusy extends Busy {}
+// 2961-ahdu: a turn held past GPU_HOLD_S; message is the hold in seconds.
+class HeldFinal extends FinalBusy {}
 // Releases the turn's model slot, waits, and takes a place in the line again.
 // Throws FinalBusy once the next wait would pass BUSY_BOUND_S.
 async function requeueBusy(e, q, span, signal) {
@@ -1914,13 +1916,19 @@ async function route(req, res, payload, controller) {
   } catch (e) {
     if (e instanceof FinalBusy) {
       span.outcome = "busy";
-      span.refusal = `router:upstream-busy:${e.message}`;
-      // 2961-ahdu: a held turn past GPU_HOLD_S ends here too; a held streamed
-      // turn has sent its 200, so the same refusal goes as one error event.
-      const message = `Router LemonadeLocal refused this turn (refused:router:upstream-busy:${e.message}): the host relay answered lane-concurrency-cap ` +
+      // 2961-ahdu: a held turn past GPU_HOLD_S has its own sentence (wording
+      // approved by the operator 2026-12-19); a held streamed turn has sent its
+      // 200, so the refusal goes as one error event.
+      const held = e instanceof HeldFinal;
+      const token = held ? `held-${e.message}s` : e.message;
+      span.refusal = `router:upstream-busy:${token}`;
+      const message = held
+        ? `Router LemonadeLocal refused this turn (refused:router:upstream-busy:${token}): no loaded model could take a turn this large ` +
+          `within ${e.message} s. Remedy: wait for the turns already running to finish, then ask again.`
+        : `Router LemonadeLocal refused this turn (refused:router:upstream-busy:${e.message}): the host relay answered lane-concurrency-cap ` +
         `${e.message} times in ${BUSY_BOUND_S} s, so every slot on this lane stayed busy. Remedy: wait for the turns already running to finish, ` +
         "then ask again; on the host, check the Tillandsias relay log for a stalled lane refresh.";
-      if (!res.headersSent) return finalReply(res, `refused:router:upstream-busy:${e.message}`, message);
+      if (!res.headersSent) return finalReply(res, `refused:router:upstream-busy:${token}`, message);
       res.write(`data: ${JSON.stringify({ error: { message: retrySafe(message), type: "invalid_request_error", code: "router_refused_final" } })}\n\n`);
       return void res.end();
     }
@@ -2037,7 +2045,7 @@ async function routeTurn(res, payload, controller, span) {
 // 2961-ahdu: a turn that fits no resident model while its model is displaced
 // waits in that model's line (takeSlot) until /health shows it back and
 // resident, read every HOLD_POLL_S, for at most GPU_HOLD_S in all, then ONE
-// final refusal (FinalBusy: #2566's upstream-busy refusal, its wording unchanged). GPU_HOLD_S = 600:
+// final refusal (HeldFinal: refused:router:upstream-busy:held-<s>s, its own sentence). GPU_HOLD_S = 600:
 // doris measured 90-164 s per 1024x1024 image and a job is several images, plus
 // the host's 30 s linger and the reload; past ten minutes the job is not short.
 // The swap itself is cheap and exact (macuahuitl, A5000: Qwen4 unloads in about
@@ -2068,7 +2076,7 @@ async function holdFor(id, res, payload, signal, span, hold) {
   const release = await takeSlot(id, signal);
   try {
     for (;;) {
-      if (Date.now() - hold.started >= GPU_HOLD_S() * unit) throw new FinalBusy(String(hold.polls));
+      if (Date.now() - hold.started >= GPU_HOLD_S() * unit) throw new HeldFinal(String(GPU_HOLD_S()));
       await sleep(HOLD_POLL_S * unit, signal);
       hold.polls++;
       const h = lastHealth = await residency(signal);
