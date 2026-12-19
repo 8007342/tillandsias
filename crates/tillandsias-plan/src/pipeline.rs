@@ -1955,8 +1955,12 @@ fn run_retrieve_inner(
     // orders near-ties; scores and floors stay raw.
     let (top, also_in) = collapse_near_duplicates(entry, &top);
     let authority = |i: usize| source_authority(&entry.chunks[i].path, &entry.chunks[i].kind);
+    // 2960-yzyf: config data whose key the question names outranks a
+    // comment or code that merely mentions that key.
+    let named =
+        |i: usize| config_key_named_factor(&entry.chunks[i].path, &entry.chunks[i].key, query);
     let (mut top, ordering) =
-        above_floor_first_weighted(top, thresholds.min_score, |i| authority(i).1);
+        above_floor_first_weighted(top, thresholds.min_score, |i| authority(i).1 * named(i));
     let also_paths = |i: usize| -> Option<Vec<String>> {
         also_in
             .get(&i)
@@ -2270,6 +2274,46 @@ pub fn source_authority(path: &str, kind: &str) -> (&'static str, f32) {
         return ("curated", AUTHORITY_CURATED);
     }
     ("code", AUTHORITY_CODE)
+}
+
+// ── ORDER 2960-yzyf: config data the question names by key ─────────────────
+//
+// The 2889-w34i trial question "which file sets opencode limit.context per
+// local model and the first_turn_tokens floor" names the role map's key
+// `first_turn_tokens`. images/default/local-models-roles.json defines it;
+// images/default/lib-local-models.sh carries a node snippet that READS it
+// (order 2882-23cm). The reader mentions both identifiers the question
+// names, so it embeds closer (0.774) than the definition (0.687) whose
+// chunk carries a long provenance note; both are tier "code", so 2948-3spn
+// authority cannot separate them. Signal: a chunk from a structured-data
+// file (.json/.yaml/.yml/.toml/.tsv) whose key path ends with an identifier
+// the question spells verbatim (a token holding `_` or `.`, so plain words
+// such as "model" never match) gets CONFIG_KEY_NAMED as an ORDERING factor,
+// multiplied with the authority factor; scores and floors stay raw.
+// Why 1.15: the measured reader/definition gap is 0.774/0.687 = 1.127, and
+// a question that spells the key is naming the definition, so it must win
+// that gap; 1.15 stays under the ~0.15-0.25 on/off-topic spread (1.23 at
+// 0.65) of the qwen3/nomic calibrations, so a config chunk that only
+// shares a key name never overtakes a clearly better hit.
+
+/// Ordering factor for config data whose key the question names (2960-yzyf).
+pub const CONFIG_KEY_NAMED: f32 = 1.15;
+
+const CONFIG_DATA_EXTS: &[&str] = &[".json", ".yaml", ".yml", ".toml", ".tsv"];
+
+/// [`CONFIG_KEY_NAMED`] when `path` is structured data and its chunk `key`
+/// ends with an identifier the query spells verbatim; 1.0 otherwise.
+pub fn config_key_named_factor(path: &str, key: &str, query: &str) -> f32 {
+    let lower = path.to_ascii_lowercase();
+    if !CONFIG_DATA_EXTS.iter().any(|e| lower.ends_with(e)) || key.is_empty() {
+        return 1.0;
+    }
+    let named = query
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+        .map(|t| t.trim_matches('.'))
+        .filter(|t| t.contains('_') || t.contains('.'))
+        .any(|t| key == t || key.ends_with(&format!(".{t}")));
+    if named { CONFIG_KEY_NAMED } else { 1.0 }
 }
 
 fn word_set(text: &str) -> std::collections::BTreeSet<String> {
@@ -3910,6 +3954,40 @@ mod tests {
         assert_eq!(a, b);
         assert!(a.contains("\"also_in\""), "{a}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn config_key_named_factor_needs_structured_data_and_a_spelled_key() {
+        let q = "which file sets opencode limit.context per local model and the first_turn_tokens floor";
+        let roles = "images/default/local-models-roles.json";
+        assert_eq!(
+            config_key_named_factor(roles, "first_turn_tokens", q),
+            CONFIG_KEY_NAMED
+        );
+        assert_eq!(
+            config_key_named_factor(
+                "a/opencode.json",
+                "provider.lemonade.models.x.limit.context",
+                q
+            ),
+            CONFIG_KEY_NAMED
+        );
+        // a reader of the key is not its definition
+        assert_eq!(
+            config_key_named_factor("images/default/lib-local-models.sh", "first_turn_tokens", q),
+            1.0
+        );
+        // a key the question does not spell, a plain word, a partial segment
+        assert_eq!(
+            config_key_named_factor(roles, "first_turn_prompts._doc", q),
+            1.0
+        );
+        assert_eq!(config_key_named_factor(roles, "model", q), 1.0);
+        assert_eq!(
+            config_key_named_factor(roles, "x.first_turn_tokens_max", q),
+            1.0
+        );
+        assert_eq!(config_key_named_factor(roles, "", q), 1.0);
     }
 
     #[test]
