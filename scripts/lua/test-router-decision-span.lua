@@ -187,6 +187,8 @@ for _, k in ipairs({ "v", "kind", "session", "trace", "span", "parent", "harness
     "agent", "tools_sig", "tools_offered", "conv", "tool_calls", "task_calls", "experts_calls", "tool_names",
     -- 2938-qxq6: prompt-prefix stability (test-router-prefix-stable.lua holds their values)
     "prefix_stable", "prefix_common_bytes",
+    -- 2918-gnyp: turns still waiting for the model (test-router-model-slots.lua holds its values)
+    "queue_depth",
     "refusal", "fixed_tokens", "bytes_before", "bytes_after" }) do ALLOW[k] = true end
 local REQUIRED = { "v", "kind", "session", "trace", "harness", "profile", "lane", "role", "model", "candidates",
     "param_set", "params_source", "total", "outcome" }

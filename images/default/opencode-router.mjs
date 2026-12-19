@@ -525,7 +525,7 @@ const DECISION_FIELDS = new Set(["v", "kind", "session", "trace", "span", "paren
   "agent", "tools_sig", "tools_offered", "conv", "tool_calls", "task_calls", "experts_calls", "tool_names",
   "attempt", "backoff_ms", "retry_reason", "note", "reapplied", "cold_refused", "classifier_absent",
   "prefix_stable", "prefix_common_bytes",
-  "refusal", "fixed_tokens", "bytes_before", "bytes_after"]);
+  "refusal", "fixed_tokens", "bytes_before", "bytes_after", "queue_depth"]);
 const TEXT_FIELDS = /^(prompt|answer|body|content|contents|messages|message|text|query|question|excerpt|completion|system|input)$/i;
 function newSpan() {
   return { t0: Date.now(), trace: `t-${randomBytes(6).toString("hex")}`, role: "-", model: "-", candidates: 0,
@@ -550,7 +550,8 @@ export const OTEL_MAP = {
   cache_ratio_x100: "tillandsias.usage.cache_ratio_x100",
   agent: "gen_ai.agent.name", tools_sig: "tillandsias.agent.tools_sig", tools_offered: "tillandsias.agent.tools_offered",
   conv: "tillandsias.task.id", tool_calls: "tillandsias.request.tool_calls", task_calls: "tillandsias.request.task_calls",
-  experts_calls: "tillandsias.request.experts_calls", tool_names: "tillandsias.request.tool_call_names"
+  experts_calls: "tillandsias.request.experts_calls", tool_names: "tillandsias.request.tool_call_names",
+  queue_depth: "tillandsias.router.queue_depth"
 };
 function decisionEvent(span) {
   const ps = PARAM_SETS.get(span.model);
@@ -573,9 +574,9 @@ function decisionEvent(span) {
     // 2891-v9mr: the per-turn decision, named for OpenTelemetry (see OTEL_MAP).
     ts_ms: count(span.t0), provider: span.model !== "-" && span.lane !== "expert" ? "lemonade" : undefined,
     model_version: span.model !== "-" ? curatedToken(span.modelVersion || "unknown") : undefined,
-    // 2943-f7su: class is a short enum (CODE, pinned:THINK, expert); capped at
-    // 32 so a full span with the 2943 fields stays under the 2048-byte event cap.
-    class: span.class ? curatedToken(span.class).slice(0, 32) : undefined,
+    // 2943-f7su: class is a short enum (CODE, delegate:TRANSCRIBE, expert); capped at
+    // 20 (2918-gnyp: queue_depth took the room) so a full span with the 2943 fields stays under the 2048-byte event cap.
+    class: span.class ? curatedToken(span.class).slice(0, 20) : undefined,
     thinking: typeof span.thinking === "boolean" ? span.thinking : undefined,
     reasoning_budget: count(span.reasoningBudget), max_tokens: count(span.maxTokens),
     est_ctx: count(span.estCtx), seq_limit: count(span.seqLimit),
@@ -603,7 +604,9 @@ function decisionEvent(span) {
     // 2943-f7su: the refusal token, the fixed
     // part's tokens, and a trimmed compaction's size before and after.
     refusal: span.refusal ? curatedToken(span.refusal) : undefined,
-    fixed_tokens: count(span.fixedTokens), bytes_before: count(span.bytesBefore), bytes_after: count(span.bytesAfter) };
+    fixed_tokens: count(span.fixedTokens), bytes_before: count(span.bytesBefore), bytes_after: count(span.bytesAfter),
+    // 2918-gnyp: turns still waiting for this model's slot (gpu.status router_queue).
+    queue_depth: count(span.queueDepth) };
   for (const k of Object.keys(ev)) if (ev[k] === undefined) delete ev[k];
   return ev;
 }
@@ -1719,6 +1722,7 @@ async function routeTurn(res, payload, controller, span) {
     return await sendTurn(res, payload, controller, span, turn, queued);
   } finally {
     release();
+    span.queueDepth = slotGates.get(turn.selected.id).waiting.length;
   }
 }
 async function selectTurn(res, payload, controller, span) {

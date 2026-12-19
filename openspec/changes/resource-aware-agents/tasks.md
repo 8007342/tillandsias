@@ -7,7 +7,7 @@ Measure before code. Each packet's first task is its probe.
 - [x] Linux slice: the same `memory` block from nvidia-smi and amdgpu sysfs; fixture recorded on macuahuitl (`0, 24564, 23097, 1030`)
 - [x] GPU job queue: how many jobs run and wait
 - [x] The GB each running and waiting GPU job needs (null with a reason when a job does not say)
-- [ ] The router's own queue depth
+- [x] The router's own queue depth, as last told with a finished turn
 - [x] Probe: list the readable sources on doris (Lemonade /health, Windows GPU shared-memory counters, WSL meminfo) and on macuahuitl (nvidia-smi, /proc/meminfo); note which fields are null on which host
 - [x] Pure function: sources -> the per-device answer, with a size test (at most 1024 tokens)
 - [x] Expose it through `gpu.status`; red-first fixture with a recorded /health and a recorded nvidia-smi line
