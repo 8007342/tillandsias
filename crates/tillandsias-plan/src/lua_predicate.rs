@@ -778,7 +778,7 @@ pub(crate) fn strip_verbatim(p: PathBuf) -> PathBuf {
 /// fixtures failed on this alone). Translate a leading `/<letter>/` (or a bare
 /// `/<letter>`) to `<LETTER>:/`. Windows only; everywhere else `/c/x` is an
 /// ordinary absolute path and is returned unchanged.
-pub(crate) fn host_path_str(s: &str) -> std::borrow::Cow<'_, str> {
+pub fn host_path_str(s: &str) -> std::borrow::Cow<'_, str> {
     if cfg!(windows) {
         let b = s.as_bytes();
         if b.len() >= 2
