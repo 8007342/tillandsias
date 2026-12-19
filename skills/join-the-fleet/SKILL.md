@@ -138,6 +138,7 @@ Bare metal (all three OSes):
    resolution you already made instead of asking for it again, and the checker
    prints `todo:join-the-fleet:rerere:git config rerere.enabled true` until it
    is set. All regimes, including forges.
+9. **Scratch inside the checkout** (2980-8nsj): keep worktrees and temp files under `target/scratch/<order>/`; the checker notes any worktree outside it and never deletes it.
 
 In a forge:
 
