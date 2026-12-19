@@ -67,7 +67,18 @@ if not is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN:gsub("^%./", "") end
 
 -- The subcommand is what makes this checkable at all; a binary without it is a
 -- skip and not a pass.
-local probe = proc.run({ argv = { PLAN, "field-get", "9999-nosuch", "next_action" }, timeout_ms = 60000 })
+-- 2970-zb52: a first read of every fragment takes over a minute on some hosts, so a
+-- slow one is could-not-run, never a skip and never "unset on origin".
+local t0, checked, K = time.now_ms(), 0, nil
+local function left_ms() return math.max(1, math.floor(DEADLINE * 1000 - (time.now_ms() - t0))) end
+local function out_of_time()
+    log.raw("  why: the fold comparison outlived its deadline, so this push was not judged; that is not a pass and not a drop")
+    log.raw("  fix: retry the push; if it recurs, look for stacked pre-push hooks on this host (ps) or raise TILLANDSIAS_APPEND_FOLD_DEADLINE")
+    if K then K.cleanup() end
+    verdict.emit("could-not-run:append-vs-origin:deadline:" .. DEADLINE .. "s:checked=" .. checked, 3)
+end
+local probe = proc.run({ argv = { PLAN, "field-get", "9999-nosuch", "next_action" }, timeout_ms = math.max(left_ms(), 1000) })
+if probe.status == "timed_out" then out_of_time() end
 local po = (probe.stdout or "") .. (probe.stderr or "")
 if not (po:find("unset:field-get", 1, true) or po:find("error:", 1, true)) then
     verdict.emit("skip:append-vs-origin:plan-binary-lacks-field-get", 0)
@@ -87,7 +98,9 @@ end
 local LONG = { next_action = 1, context = 1, notes = 1, title = 1, deliverable = 1,
     verifiable_closure = 1, unscoreable = 1, provenance = 1, progress_summary = 1 }
 
+local given = {} -- origin's copies, read from git: path -> text
 local function read(p)
+    if given[p] then return given[p] end
     if is_abs(p) then
         local r = proc.run({ argv = { "cat", p }, timeout_ms = 30000 })
         if r.code == 0 then return r.stdout or "" end
@@ -98,6 +111,7 @@ local function read(p)
     return nil
 end
 local function exists(p)
+    if given[p] then return true end
     if is_abs(p) then return proc.run({ argv = { "test", "-f", p }, timeout_ms = 10000 }).code == 0 end
     return fs.exists(p)
 end
@@ -137,17 +151,43 @@ else
     end
 end
 
--- Extract origin's plan/ into the kit's scratch (git archive, then tar: no pipe).
+-- Origin's fold, as one index.yaml in the kit's scratch (fold-at, 2971-4pq2: the
+-- first read of a freshly written fragment takes about 7 ms on some Windows hosts,
+-- and there are thousands). A binary without fold-at gets origin's plan/ extracted
+-- (git archive, then tar: no pipe).
 -- Scratch under <root>/target/plan-scratch (target may not exist yet in a
 -- fresh checkout); the runner's scratch API removes it without consent.
 proc.run({ argv = { "mkdir", "-p", ROOT .. "/target" }, timeout_ms = 10000 })
 if not scratch.root() then scratch.declare("target/plan-scratch") end
 local LEAF = "append-vs-origin-" .. tostring(time.now_ms())
+-- 2970-zb52: on Windows scratch.mkdir answers \\?\C:\x, which git cannot write to, and
+-- Git's tar reads a C:/ path as a host. Either one made every run a skip.
 local TMP = scratch.mkdir(LEAF)
-local K = { cleanup = function() pcall(scratch.rm, LEAF) end }
-local tarball = TMP .. "/origin-plan.tar"
-local okA = git({ "archive", "-o", tarball, TRUNK_REF, "plan/" })
-if not okA or proc.run({ argv = { "tar", "-x", "-f", tarball, "-C", TMP }, timeout_ms = 120000 }).code ~= 0 then
+local drv = TMP:match("^\\\\%?\\(%a:.*)$")
+if drv then TMP = drv:gsub("\\", "/") end
+K = { cleanup = function() pcall(scratch.rm, LEAF) end }
+proc.run({ argv = { "mkdir", "-p", TMP .. "/plan" }, timeout_ms = 10000 })
+local folded = proc.run({ argv = { PLAN, "fold-at", TRUNK_REF, TMP .. "/plan/index.yaml" }, cwd = ROOT, timeout_ms = left_ms() })
+if folded.status == "timed_out" then out_of_time() end
+if folded.code == 0 then
+    -- the changed fragments' own text at origin, for the pairs they name
+    local ask = {}
+    for _, f in ipairs(changed) do ask[#ask + 1] = TRUNK_REF .. ":" .. f .. "\n" end
+    local r = #ask > 0 and proc.run({ argv = { "git", "cat-file", "--batch" }, cwd = ROOT, stdin = table.concat(ask), capture_bytes = 67108864, timeout_ms = left_ms() })
+    if r and not r.ok then
+        K.cleanup()
+        verdict.emit("could-not-run:append-vs-origin:cannot-read-origin", 3)
+    end
+    local s, at = r and r.stdout or "", 1
+    for _, f in ipairs(r and changed or {}) do
+        local stop = s:find("\n", at, true)
+        local size = stop and tonumber(s:sub(at, stop - 1):match("^%x+ blob (%d+)$"))
+        if size then given[TMP .. "/" .. f] = s:sub(stop + 1, stop + size) end
+        at = (stop or #s) + 1 + (size and size + 1 or 0)
+    end
+end
+local okA = folded.code == 0 or git({ "archive", "-o", TMP .. "/origin-plan.tar", TRUNK_REF, "plan/" })
+if not okA or folded.code ~= 0 and proc.run({ argv = { "tar", "-x", "-f", "origin-plan.tar" }, cwd = TMP, timeout_ms = 120000 }).code ~= 0 then
     K.cleanup()
     verdict.emit("skip:append-vs-origin:cannot-extract-origin", 0)
 end
@@ -214,21 +254,18 @@ for _, r in ipairs(src_rows) do
 end
 
 local function field_get(cwd, pid, field)
-    local r = proc.run({ argv = { PLAN, "field-get", pid, field }, cwd = cwd, timeout_ms = 120000 })
+    local r = proc.run({ argv = { PLAN, "field-get", pid, field }, cwd = cwd, timeout_ms = left_ms() })
+    if r.status == "timed_out" then out_of_time() end
     if r.code ~= 0 then return nil end
     return ((r.stdout or ""):gsub("\n+$", ""))
 end
 
-local checked, admitted, refusals = 0, 0, {}
-local t0 = time.now_ms()
+local admitted, refusals = 0, {}
 for _, k in ipairs(pairs_list) do
     local pid, field = k:match("^([^\t]+)\t(.+)$")
     if (time.now_ms() - t0) / 1000 >= DEADLINE then
         for _, r in ipairs(refusals) do out.line(r) end
-        log.raw("  why: the fold comparison outlived its deadline, so this push was not judged; that is not a pass and not a drop")
-        log.raw("  fix: retry the push; if it recurs, look for stacked pre-push hooks on this host (ps) or raise TILLANDSIAS_APPEND_FOLD_DEADLINE")
-        K.cleanup()
-        verdict.emit("could-not-run:append-vs-origin:deadline:" .. DEADLINE .. "s:checked=" .. checked, 3)
+        out_of_time()
     end
     if LONG[field] then
         -- Origin's fold; non-zero means UNSET on origin: nothing to drop (1260-2qgi).
@@ -262,12 +299,9 @@ for _, k in ipairs(pairs_list) do
                     log.raw("  This push's fold of " .. pid .. "." .. field .. " DROPS " .. #dropped .. " line(s) that origin carries.")
                     for j = 1, math.min(10, #dropped) do log.raw("    would drop: " .. dropped[j]) end
                     -- NAME THE FRAGMENT ON ORIGIN, so the remedy is mechanical.
-                    for _, f in ipairs(yamls_in(TMP .. "/" .. FRAG_DIR)) do
-                        if (read(f) or ""):find(dropped[1], 1, true) then
-                            log.raw("  origin carries it in: " .. f:sub(#TMP + 2))
-                            break
-                        end
-                    end
+                    local _, hit = git({ "grep", "-lF", "-e", dropped[1], TRUNK_REF, "--", FRAG_DIR })
+                    hit = hit:match("^[^\n]+")
+                    if hit then log.raw("  origin carries it in: " .. hit:sub(#TRUNK_REF + 2)) end
                     log.raw("  REMEDY: git fetch origin, re-read the field, and rebuild your value on top of it.")
                     log.raw("  Your --append was written against a fold that never had those lines, so the")
                     log.raw("  1151-td46 drop guard had nothing to compare them with (1261-bn7v).")
