@@ -18,6 +18,7 @@
 --  12 which finds a spawnable tool on PATH, nil when absent (2257-qnt7)
 --  13 is_abs accepts /x, C:/x and C:\x, and nothing relative
 --  14 a failing arm is named even when its diagnostic was cut inside a character (2322-a756)
+--  15 under direct_shell a stub first on PATH beats the real tool (2974-q53a)
 --   9 posix_shell is Git's bash.exe on native Windows, else the caller's default ("bash" when none)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-common-fixture.lua
@@ -143,6 +144,18 @@ do
     local o = (r.stdout or "") .. (r.stderr or "")
     T:arm("14 a failing arm is named even when its diagnostic ends inside a UTF-8 character",
         r.code == 1 and text.contains(o, "FAIL: named") and text.contains(o, "caf?") and text.contains(o, "violation:cut:1-failed"), tostring(r.code) .. " " .. o:gsub("[\128-\255]", "?"))
+end
+
+-- 15 ORDER 2974-q53a: under direct_shell a stub of a real tool, first on PATH, is the one that runs.
+do
+    local w = T:scratch("stub")
+    fs.mkdir(w.rel .. "/bin")
+    fs.write(w.rel .. "/bin/uname", "#!/bin/sh\necho stub-uname\n")
+    T:must{ "chmod", "+x", w.abs .. "/bin/uname" }
+    local r = T:run{ fixture.direct_shell(), "-s", stdin = "uname\n", timeout_ms = 20000,
+        env = { PATH = w.abs .. "/bin:" .. (env.get("PATH") or "/usr/bin:/bin") } }
+    T:arm("15 under direct_shell a stub first on PATH beats the real tool", text.trim(r.stdout or "") == "stub-uname",
+        fixture.direct_shell() .. " ran " .. tostring(r.stdout) .. tostring(r.stderr))
 end
 
 T:finish()

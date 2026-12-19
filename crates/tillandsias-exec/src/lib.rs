@@ -1218,7 +1218,12 @@ pub(crate) mod win_script {
         let sh = shell()?;
         let mut v = Vec::with_capacity(rest.len() + 2);
         v.push(sh.clone());
-        v.push(script.into_os_string());
+        // Forward slashes, as a kernel would hand them: `${0%/*}` in a stub found on PATH
+        // is its own directory only if no `\` joins the name on (2974-q53a).
+        v.push(match script.into_os_string().into_string() {
+            Ok(s) => s.replace('\\', "/").into(),
+            Err(raw) => raw,
+        });
         v.extend(rest.iter().cloned());
         Some(v)
     }

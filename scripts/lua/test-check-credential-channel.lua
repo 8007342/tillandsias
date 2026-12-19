@@ -28,7 +28,7 @@ local fixture = require "common.fixture"
 local bus = require "common.privatebus"
 local shell = require "common.shell"
 local T = fixture.new("check-credential-channel")
-local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
+local ROOT, SH = fixture.repo_root(), fixture.direct_shell()
 local GUARD = ROOT .. "/scripts/check-credential-channel.sh"
 local GSRC = (fs.read("scripts/check-credential-channel.sh") or ""):gsub("\r", "")
 if GSRC == "" then T:refuse("guard-absent:scripts/check-credential-channel.sh") end
