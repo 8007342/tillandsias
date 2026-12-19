@@ -872,6 +872,8 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 // (c) At most one /health and one /models in flight: callers share the promise.
 // (d) Notes router:upstream-busy-wait:<ms> and router:probe-stale:<age_s>.
 const LANE_CAP = /lane-concurrency-cap/;
+// A connection that was accepted and then closed before any status line.
+const CLOSED_NO_STATUS = new Set(["UND_ERR_SOCKET", "ECONNRESET", "UND_ERR_CLOSED"]);
 // PROBE_TIMEOUT_MS: one shared probe attempt. The relay (doris, #2562) waits
 // up to 2 s on a stalled lane refresh before serving its own stale answer, so
 // 6 s leaves 4 s over that for the round trip; was 3 s (/health), 5 s (/models).
@@ -2139,7 +2141,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
   const started = Date.now();
   let response;
   for (let attempt = 0; ; attempt++) {
-    let reason = null, errText = "", over = null, cause = null;
+    let reason = null, errText = "", over = null, cause = null, closedCode = null;
     try {
       // The model may have been evicted while this turn waited for its slot, so
       // residency is read again. A send that will load holds serial() until
@@ -2160,7 +2162,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
       }
     } catch (e) {
       if (controller.signal.aborted || e instanceof Busy) throw e;
-      reason = "reset"; cause = e.cause?.code || e.message;
+      reason = "reset"; cause = e.cause?.code || e.message; closedCode = e.cause?.code;
     }
     if (!reason && !response.ok) {
       errText = await response.text();
@@ -2186,6 +2188,18 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
       span.attempt = attempt + 1;
       span.retryReason = reason;
       if (reason === "reset") span.outcome = "upstream_err";
+      // 2956-pgqh (doris #2562): past its 60 s stale bound the host relay refuses
+      // by closing the connection with NO status line. Retried above within the
+      // same bounds (RETRY_ATTEMPTS, RETRY_DEADLINE_MS = BUSY_BOUND_S), then ONE
+      // final router_refused_final, never a 503 OpenCode retries without end.
+      if (reason === "reset" && CLOSED_NO_STATUS.has(closedCode)) {
+        const refusal = `router:upstream-unreachable:${attempt + 1}`;
+        span.refusal = refusal;
+        return finalReply(res, `refused:${refusal}`, `Router LemonadeLocal refused this turn (refused:${refusal}): the connection to ${upstream} ` +
+          `closed without an answer on ${attempt + 1} tries within ${Math.round((Date.now() - started) / 1000)} s; the host relay does this when its ` +
+          "view of this forge's lanes has been stale too long. Remedy: on the host, check the Tillandsias relay log and restart the tray if the lane refresh is stuck, then ask again.",
+          metered.headers);
+      }
       if (reason === "reset") return transient(res, payload, 503, unreachable(cause), RETRY_AFTER_S, { "x-router-refusal": "upstream-retries-exhausted" });
       if (reason === "5xx") {
         span.outcome = "upstream_err";

@@ -9,7 +9,7 @@
 name: litmus:router-upstream-busy-queue
 spec: inference-policy-router
 phase: pre-build
-description: A host relay 429 lane-concurrency-cap on a chat send is queued per model and retried within 120 s, then one non-retryable router_refused_final refused:router:upstream-busy:<n>, never a 503; a stalled /health or /models probe uses the last good answer (at most 30 s old; one probe attempt is 6 s, above the relay's 2 s lane-refresh wait) instead of calling Lemonade unreachable; concurrent turns share one in-flight /health and one /models probe; a normal turn is byte-identical.
+description: A host relay 429 lane-concurrency-cap on a chat send is queued per model and retried within 120 s, then one non-retryable router_refused_final refused:router:upstream-busy:<n>, never a 503; a stalled /health or /models probe uses the last good answer (at most 30 s old; one probe attempt is 6 s, above the relay's 2 s lane-refresh wait) instead of calling Lemonade unreachable; concurrent turns share one in-flight /health and one /models probe; a normal turn is byte-identical; a chat connection the relay closes with no status line is retried within the same bounds, then one router_refused_final refused:router:upstream-unreachable:<n>, never a 503.
 severity: high
 size: instant
 
@@ -20,12 +20,12 @@ critical_path:
   - step: "lane-cap queue, bounded final refusal, stale probe, probe coalescing, control"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-upstream-busy-queue.lua 2>&1"
     timeout_ms: 240000
-    expected_behavior: "ok:router-upstream-busy-queue:5 arms"
+    expected_behavior: "ok:router-upstream-busy-queue:6 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "five arms: CAP-TWICE, CAP-FOREVER, HEALTH-HANG, COALESCE, CONTROL"
+  expected_log: "six arms: CAP-TWICE, CAP-FOREVER, HEALTH-HANG, COALESCE, CONTROL, CLOSED"
   log_fields:
     spec: "inference-policy-router"
     test: "router-upstream-busy-queue"

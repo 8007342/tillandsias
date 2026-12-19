@@ -18,6 +18,10 @@
 --                  serial()): at most one /health and one /models in flight
 --   5 CONTROL      a normal turn's upstream body is byte-identical and its
 --                  decision carries neither new note
+--   6 CLOSED       every chat send's connection closes with no status line
+--                  (the relay past its 60 s stale bound, doris #2562): bounded
+--                  retries, then ONE 400 router_refused_final
+--                  refused:router:upstream-unreachable:<n>, never a 503
 -- A stub Lemonade on an OS-assigned localhost port, and the real router.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-upstream-busy-queue.lua
@@ -47,7 +51,7 @@ import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
 const [router, dir, PATH] = process.argv.slice(2);
 const M = "Warm-9B";
 const CAP = "refused:lemonade-relay:lane-concurrency-cap\nhint: wait for this lane's other requests to finish\n";
-const S = { capLeft: 0, hang: false, delay: 0, inflight: { "/health": 0, "/models": 0 }, max: { "/health": 0, "/models": 0 }, bodies: [] };
+const S = { capLeft: 0, close: false, hang: false, delay: 0, inflight: { "/health": 0, "/models": 0 }, max: { "/health": 0, "/models": 0 }, bodies: [] };
 const stub = http.createServer((req, res) => { let raw = ""; req.on("data", c => raw += c); req.on("end", async () => {
   const json = (v, s = 200) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(v)); };
   const probe = async (key, v) => {
@@ -61,6 +65,7 @@ const stub = http.createServer((req, res) => { let raw = ""; req.on("data", c =>
   if (u.endsWith("/health")) return probe("/health", { status: "ok", max_models: { llm: -1 }, all_models_loaded: [{ model_name: M, type: "llm", status: "ready", recipe_options: { ctx_size: 65536 } }] });
   if (u.endsWith("/chat/completions")) {
     S.bodies.push(raw);
+    if (S.close) return req.socket.destroy();
     if (S.capLeft !== 0) { if (S.capLeft > 0) S.capLeft--; res.writeHead(429, { "content-type": "text/plain" }); return res.end(CAP); }
     return json({ model: M, choices: [{ message: { role: "assistant", content: "SERVED:" + M }, finish_reason: "stop" }] });
   }
@@ -107,6 +112,7 @@ out.control.sent = out.control.sent.length;
 S.capLeft = 2; out.capTwice = await turn(); out.capTwice.sent = out.capTwice.sent.length;
 S.capLeft = -1; out.capForever = await turn(); out.capForever.sent = out.capForever.sent.length; S.capLeft = 0;
 S.hang = true; out.hang = await turn(); out.hang.sent = out.hang.sent.length; S.hang = false;
+S.close = true; out.closed = await turn(); out.closed.sent = out.closed.sent.length; S.close = false;
 S.delay = 300;
 const many = await Promise.all([0, 1, 2, 3].flatMap(() => [turn(), turn(payload({ lane: "expert" }))]));
 S.delay = 0;
@@ -148,6 +154,11 @@ arm("4 COALESCE eight concurrent turns (four Experts-lane): all served, at most 
 local ct = r.control or {}
 arm("5 CONTROL a normal turn: byte-identical upstream body, no busy-wait or probe-stale note",
     ct.status == 200 and ct.same == true and ct.sent == 1 and not has(ct.note, "upstream-busy") and not has(ct.note, "probe-stale"), show(ct))
+
+local cl = r.closed or {}
+arm("6 CLOSED a chat connection closed with no status line: bounded retries, one 400 router_refused_final refused:router:upstream-unreachable:<n>, never 503",
+    cl.status == 400 and cl.code == "router_refused_final" and tostring(cl.refusal or ""):match("^refused:router:upstream%-unreachable:%d+$") ~= nil
+        and type(cl.retry) ~= "string" and (cl.sent or 0) >= 2 and (cl.sent or 0) <= 5, show(cl))
 
 if #failed > 0 then out.line("router log tail: " .. tostring(r.log or ""):sub(-800)) end
 proc.run({ argv = { "rm", "-rf", ABS } })

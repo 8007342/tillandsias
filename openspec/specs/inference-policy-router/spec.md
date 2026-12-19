@@ -616,6 +616,11 @@ scoring. `OPENCODE_ROUTER_MODEL_<ROLE>` MUST override a role on one host.
   the chat send itself fails or no fresh answer exists
 - **AND** at most one `/health` and one `/models` probe MUST be in flight per
   upstream; concurrent callers share it
+- **WHEN** the chat send's connection closes with no status line (the host
+  relay past its 60 s stale bound)
+- **THEN** the router MUST retry within the same bounds and then answer one
+  400 `router_refused_final` with `refused:router:upstream-unreachable:<n>`,
+  never a 503
 - Measured by `litmus:router-upstream-busy-queue`
 
 ## Gating for dependent packets
