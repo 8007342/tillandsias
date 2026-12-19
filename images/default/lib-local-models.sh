@@ -292,9 +292,10 @@ const seq = (ctx, np, unified) => {
       const c = Number(f.kv_unified_per_slot) > 0 ? Math.min(s0, Number(f.kv_unified_per_slot)) : s0;
       if (c > 0) models[f.model] = { context: c, input: inp(c), output: out(c) };
     }
-    // 2965-g4cx: the routed aliases get the NARROWEST agent model of the chat
-    // roles (the router limits() rule): a role model with no param_set loads
-    // at chat_ctx_size with its llamacpp_args (--parallel/-np, --kv-unified).
+    // 2965-g4cx: the routed aliases get the widest agent model of the chat
+    // roles whose limit is KNOWN (the router limits() rule): a role model with
+    // no param_set loads at chat_ctx_size with its llamacpp_args; with neither
+    // its limit is a guess and never sets the alias.
     const args = p.llamacpp_args || {};
     const chat = new Set(["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "VISION"].flatMap(r => p.roles?.[r] || []));
     for (const id of chat) {
@@ -302,13 +303,14 @@ const seq = (ctx, np, unified) => {
       const a = String(args[id] ?? "");
       const np = Number(a.match(/(?:^|\s)(?:--parallel|-np)[\s=]+(\d+)(?:\s|$)/)?.[1]) || 1;
       const c = seq(ctx, np, /(?:^|\s)(?:--kv-unified|-kvu)(?:\s|$)/.test(a));
-      if (c > 0) models[id] = { context: c, input: inp(c), output: out(c) };
+      if (c > 0) models[id] = { context: c, input: inp(c), output: out(c), guessed: !Object.hasOwn(args, id) };
     }
     const floor0 = Number(p.first_turn_tokens) || Number(map.first_turn_tokens) || 0;
-    const roleLim = [...chat].map(id => models[id]?.context || 0).filter(c => c > 0);
-    const anyFits = roleLim.some(c => c >= floor0);
-    const agentLim = roleLim.filter(c => !floor0 || !anyFits || c >= floor0);
-    const top = (agentLim.length ? Math.min(...agentLim) : Math.max(0, ...Object.values(models).map(v => v.context))) || ctx;
+    const roleM = [...chat].map(id => models[id]).filter(v => v?.context > 0);
+    const anyFits = roleM.some(v => v.context >= floor0);
+    const agentLim = roleM.filter(v => (!floor0 || !anyFits || v.context >= floor0) && !v.guessed).map(v => v.context);
+    const top = (agentLim.length ? Math.max(...agentLim) : Math.max(0, ...Object.values(models).map(v => v.context))) || ctx;
+    for (const v of Object.values(models)) delete v.guessed;
     // bare: a lemonade model with no param_set keeps the old limit, chat_ctx_size.
     lim = { context: top, output: out(top), source: "static-profile", models, bare: ctx,
       first_turn_tokens: Number(p.first_turn_tokens) || Number(map.first_turn_tokens) || 0 };

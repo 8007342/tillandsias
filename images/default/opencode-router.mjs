@@ -1365,7 +1365,8 @@ async function limits(signal) {
     // 2917-tgbj: --kv-unified-per-slot caps one sequence (common/arg.cpp:1641 at b12973).
     const seq = seqCap(ctx, shape);
     per[m.id] = { context: seq, input: inputLimit(seq), output: outputLimit(seq), ctx_size: ctx, np: shape.np, kv_unified: shape.unified,
-      source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && (shape.ctx || PROFILE.chat_ctx_size) ? "profile" : "models" };
+      source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && (shape.ctx || PROFILE.chat_ctx_size) ? "profile" : "models",
+      guessed: Boolean(m.ctxGuessed) && !(loaded.get(m.id) > 0) };
   }
   // 2875-3w9v: below first_turn_tokens a model is not an agent model (agent: false).
   const floor = PROFILE.first_turn_tokens || 0;
@@ -1374,13 +1375,13 @@ async function limits(signal) {
   const roleCtx = Object.entries(per).filter(([id]) => hosted.has(id)).map(([, v]) => v);
   const pool = roleCtx.length ? roleCtx : Object.values(per);
   // 2965-g4cx (macuahuitl 2026-12-19 06:34Z): the top-level limit is what the
-  // routed aliases (auto and the pinned roles) get in OpenCode, and the router
-  // may send their turn to ANY agent model, so it is the NARROWEST agent
-  // model's per-sequence limit, not the widest: the widest was a CODE model
-  // with no param_set (Qwen3.6-35B-A3B-MTP, chat_ctx_size 262144 taken as one
-  // slot), so OpenCode compacted at ~229k while Qwen4's slot holds 131072.
-  const agents = pool.filter(v => v.agent && v.context > 0);
-  let context = agents.length ? Math.min(...agents.map(v => v.context)) : Math.max(0, ...pool.map(v => v.context));
+  // routed aliases (auto and the pinned roles) get in OpenCode: the widest
+  // agent model whose limit is KNOWN. A non-resident model whose limit is a
+  // guess (inventory ctxGuessed: no param_set, no llamacpp_args, chat_ctx_size
+  // taken as one slot) never sets it: Qwen3.6-35B-A3B-MTP's guessed 262144 made
+  // OpenCode compact at ~229k while Qwen4's slot holds 131072.
+  const agents = pool.filter(v => v.agent && v.context > 0 && !v.guessed);
+  let context = Math.max(0, ...(agents.length ? agents : pool).map(v => v.context));
   let source = (agents.length ? agents : pool).find(v => v.context === context)?.source ?? "none";
   if (!context && PROFILE.chat_ctx_size) { context = PROFILE.chat_ctx_size; source = "profile"; }
   return { profile: PROFILE.name, context, input: inputLimit(context), output: context ? outputLimit(context) : 0, source, models: per,
