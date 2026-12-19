@@ -58,6 +58,12 @@ local function lines(s)
     for l in (s or ""):gmatch("[^\n]+") do t[l] = true end
     return t
 end
+-- A watcher that was still watching when killed. Windows has no signals: a killed process reads
+-- exited, code 1, so there its run time says that it lasted until the kill.
+local WINDOWS = fixture.posix_shell() ~= "bash"
+local function was_watching(w, ms)
+    return w.status ~= "exited" or (WINDOWS and w.code == 1 and (w.wall_ms or 0) >= ms)
+end
 local function read(rel) return fs.exists(rel) and fs.read(rel) or "" end
 
 -- 1
@@ -95,7 +101,7 @@ local verdict4 = read(W.rel .. "/out4/04-agent-watch.txt")
 local w4 = watcher:kill()
 writer:kill()
 T:arm("4 a lane whose agent keeps working after an old terminal error is NOT killed (still watching after 6s, grace 2s)",
-    verdict4 == "" and not (w4.status == "exited"), "watcher " .. tostring(w4.status) .. " code=" .. tostring(w4.code) .. " [" .. verdict4 .. "]")
+    verdict4 == "" and was_watching(w4, 6000), "watcher " .. tostring(w4.status) .. " code=" .. tostring(w4.code) .. " [" .. verdict4 .. "]")
 
 -- 4b — a SECOND terminal error starts the quiet window over.
 fs.write(W.rel .. "/second.log", PIRRIA)
@@ -107,7 +113,7 @@ T:run{ "sleep", "4", timeout_ms = 10000 }
 local verdict4b = read(W.rel .. "/out4b/04-agent-watch.txt")
 local w4b = again:kill()
 T:arm("4 a new terminal error restarts the grace: 7s after the first and 4s after the second, grace 5s, still watching",
-    verdict4b == "" and w4b.status ~= "exited", "watcher " .. tostring(w4b.status) .. " [" .. verdict4b .. "]")
+    verdict4b == "" and was_watching(w4b, 7000), "watcher " .. tostring(w4b.status) .. " [" .. verdict4b .. "]")
 
 -- 5 — the container path, through a fake podman that records its argv.
 fs.mkdir(W.rel .. "/bin")
@@ -144,7 +150,7 @@ T:run{ "sleep", "4", timeout_ms = 10000 }
 local w6 = two:kill()
 local calls6 = read(W.rel .. "/podman-calls")
 T:arm("6 two *-forge containers: neither is read or stopped",
-    w6.status ~= "exited" and text.contains(calls6, "ps --format") and not text.contains(calls6, "exec") and not text.contains(calls6, "stop"),
+    was_watching(w6, 4000) and text.contains(calls6, "ps --format") and not text.contains(calls6, "exec") and not text.contains(calls6, "stop"),
     tostring(w6.status) .. " calls=[" .. calls6 .. "]")
 
 -- 7

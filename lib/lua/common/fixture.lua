@@ -61,6 +61,17 @@ function M.posix_shell(default)
     return GIT_BASH or default or "bash"
 end
 
+-- ORDER 2974-q53a. The shell for a fixture that puts a stub of a real tool first on PATH, or
+-- reads how a child was killed. Git's bin/bash.exe, which posix_shell() answers, is a launcher:
+-- it puts /usr/bin back in front of the PATH it is given, so a stub `uname` or `curl` never
+-- runs, and it reports a child killed by SIGSEGV as 0. usr/bin/bash.exe is the shell itself.
+-- The same as posix_shell() everywhere but native Windows.
+function M.direct_shell(default)
+    local sh = M.posix_shell(default)
+    if not GIT_BASH then return sh end
+    return (GIT_BASH:gsub("/bin/bash%.exe$", "/usr/bin/bash.exe"))
+end
+
 -- ORDER 2257-qnt7. Where PATH finds a tool, or nil. Never spawn `which`: it is a
 -- package of its own, absent in the WSL builder, where a spawn failure read as
 -- "the tool is missing". `type -P` is bash's own PATH search: no function,

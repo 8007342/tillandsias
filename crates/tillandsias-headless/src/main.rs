@@ -15542,35 +15542,18 @@ fn ensure_inference_current(debug: bool) -> Result<&'static str, String> {
     }
     let version = VERSION.trim();
     let want = versioned_image_tag("inference", version);
-    let (state, removed) = inference_freshness::retire_stale_inference(&want);
-    if !state.needs_recreate() {
-        return Ok(state.token());
-    }
-    eprintln!(
-        "[tillandsias] tillandsias-inference is {} ({state:?}); recreating it as {want}",
-        state.token()
-    );
-    if !removed {
-        return Err(format!(
-            "refused:inference-ensure:remove-failed:{}\n  \
-             why: tillandsias-inference is {} and podman did not remove it, so a recreate \
-             would reuse the stale container.\n  \
-             remedy: read `podman inspect tillandsias-inference` and `podman logs \
-             tillandsias-inference`, remove it with `podman rm --force tillandsias-inference`, \
-             then re-run `tillandsias --ensure-enclave`.",
-            state.token(),
-            state.token()
-        ));
-    }
-    let root = resolve_runtime_asset_root(version, debug)?;
-    ensure_versioned_images(&root, &["inference"], version, debug)?;
-    let rt = podman_runtime()?;
-    let client = PodmanClient::new();
-    let certs_dir = PathBuf::from(ca_dir());
-    rt.block_on(ensure_inference_for_launch(
-        &client, &certs_dir, version, debug,
-    ))?;
-    Ok("recreated")
+    // 2975-gvgd: absent -> create, unknown -> named refusal, never ok:.
+    inference_freshness::ensure_with(&want, || {
+        let root = resolve_runtime_asset_root(version, debug)?;
+        ensure_versioned_images(&root, &["inference"], version, debug)?;
+        let rt = podman_runtime()?;
+        let client = PodmanClient::new();
+        let certs_dir = PathBuf::from(ca_dir());
+        rt.block_on(ensure_inference_for_launch(
+            &client, &certs_dir, version, debug,
+        ))
+        .map(|_| ())
+    })
 }
 
 /// The STATE token out of the publisher's `sync-state:<state>:<epoch>` line.
