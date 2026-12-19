@@ -108,6 +108,15 @@ T:arm("6 a --replace acknowledging origin's value is admitted", x.rc == 0 and te
 d = repo(true); d.push("BASE LINE, REVIEWED AND REWRITTEN.", '    replaces_sha256: "' .. sha("BASE LINE.") .. '"\n')
 x = check(d, PUSHED)
 T:arm("7 one written against a stale fold is refused", x.rc ~= 0 and text.contains(x.o, REFUSED .. ":replace-against-stale-fold"), x.why)
+-- 2971-4pq2: a binary that has no fold-at gets origin extracted, and refuses the same.
+d = repo(false); unrelated(d)
+fs.write(d.rel .. "/old-plan.sh", "#!/usr/bin/env bash\n[ \"$1\" = fold-at ] && { echo \"unknown subcommand\" >&2; exit 2; }\nexec '" .. PLAN .. "' \"$@\"\n")
+T:must{ "chmod", "+x", d.abs .. "/old-plan.sh" }
+x = check(d, nil, { TILLANDSIAS_PLAN_BIN = d.abs .. "/old-plan.sh" })
+T:arm("7b without fold-at the extraction still refuses a stale append", dropped(x), x.why)
+x = check(d)
+T:arm("7c a bare run refuses it too, and names the fragment origin carries it in", dropped(x) and text.contains(x.o, "origin carries it in: " .. ORIGIN), x.why)
+
 -- 8 MUTANT: the comparison disabled, in a copy under the kit scratch.
 local src = fs.read("scripts/lua/check-append-vs-origin-fold.lua")
 local site = "and not have[l] then"
