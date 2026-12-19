@@ -1,4 +1,4 @@
--- @trace spec:git-mirror-service, order:318, order:369, order:2342-9f4k
+-- @trace spec:git-mirror-service, order:318, order:369, order:2342-9f4k, order:2968-dxfv
 --
 -- test-git-mirror-relay-verified-ack.lua — offline: a configured upstream failure
 -- rejects the forge push, and successful and multi-ref transactions converge
@@ -11,6 +11,7 @@
 --   3 one rejected member leaves both repositories without any of the refs
 --   4 (369) a stale push is rejected, the mirror fast-forwards from upstream, a
 --     locally stranded head survives, and fetch, rebase, retry converges
+--   5 (2968-dxfv) a forge-snapshot/* ref is kept on the mirror; a salvage/* ref still relays
 --
 -- Hermetic git config: a forge exports GIT_CONFIG_GLOBAL with core.hooksPath, which
 -- silently disables every fixture repository's hooks, so both outer scopes are
@@ -105,4 +106,14 @@ c, o = try(CLIENT, "rebase", "-q", git(CLIENT, "rev-parse", "FETCH_HEAD"))
 T:arm("4 the client rebases onto the reconciled head", c == 0, o)
 c, o = try(CLIENT, "push", "mirror", "HEAD:refs/heads/main")
 T:arm("4 the retry lands and both repositories converge", c == 0 and ref(MIRROR, "main") ~= new and ref(MIRROR, "main") == ref(UP, "main"), "rc=" .. tostring(c) .. " " .. o)
+-- 5 (2968-dxfv) a forge's exit snapshot stays on the mirror; a human's salvage ref still relays
+local SN = "forge-snapshot/yoga/20261219-s1"
+c, o = try(CLIENT, "push", "mirror", "HEAD:refs/heads/" .. SN)
+T:arm("5 a forge-snapshot ref is accepted by the mirror and not relayed upstream",
+    c == 0 and ref(MIRROR, SN) ~= nil and ref(UP, SN) == nil,
+    "rc=" .. tostring(c) .. " mirror=" .. tostring(ref(MIRROR, SN)) .. " upstream=" .. tostring(ref(UP, SN)) .. " " .. o)
+local SV = "salvage/yoga/20261219-human"
+c, o = try(CLIENT, "push", "mirror", "HEAD:refs/heads/" .. SV)
+T:arm("5 a salvage ref (the protected-branch advice) is still relayed upstream",
+    c == 0 and ref(UP, SV) ~= nil, "rc=" .. tostring(c) .. " upstream=" .. tostring(ref(UP, SV)) .. " " .. o)
 T:finish()

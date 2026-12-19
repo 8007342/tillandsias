@@ -1,0 +1,36 @@
+# @trace spec:default-image
+# @trace order:2968-dxfv
+#
+# Order 2968-dxfv: a forge's project tree lives only in its container, so a forge
+# that ended with uncommitted work lost it at teardown (demon_attack, 2026-12-19).
+# Every agent launch now runs under forge-exit-snapshot, which pushes unsaved work
+# to a fresh work/forge-snapshot-* ref without touching the tree.
+name: litmus:forge-exit-snapshot
+spec: default-image
+phase: pre-build
+description: >
+  Unsaved work (tracked edits, untracked non-ignored files, unpushed commits) is
+  saved at forge exit to one forge-snapshot/<host>/<day>-<session> ref per session,
+  fast-forwarded, never re-pushed for an unchanged tree; credential-named,
+  token-holding and >5 MiB files are left out and named; the whole snapshot is
+  capped at 20 s; the agent's exit status is kept; every agent launch is wrapped.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains images/default/forge-exit-snapshot.sh
+
+critical_path:
+  - step: "unsaved work is pushed at exit; clean, unpushed, refused and wiring arms"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-exit-snapshot.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:forge-exit-snapshot:16 arms"
+
+observability:
+  traces:
+    - "@trace spec:default-image"
+  expected_log: "a forge's unsaved work survives teardown on a work ref"
+  log_fields:
+    spec: "default-image"
+    test: "litmus-forge-exit-snapshot"
+    artifact: "images/default/forge-exit-snapshot.sh"
