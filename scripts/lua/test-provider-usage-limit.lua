@@ -58,8 +58,10 @@ local refuse_at, first_launch = nil, nil
 for i, line in ipairs(text.lines(ep)) do
     if not line:match("^%s*#") then
         if not refuse_at and line:find("provider_limit_refuse opencode", 1, true) then refuse_at = i end
-        if not first_launch and (line:find("exec /usr/local/bin/harness-supervisor opencode", 1, true)
-            or line:find('exec "$OC_BIN"', 1, true)) then
+        -- 2968-dxfv: a launch may run under forge-exit-snapshot.
+        local l = line:gsub("exec /usr/local/bin/forge%-exit%-snapshot %-%- ", "exec ", 1)
+        if not first_launch and (l:find("exec /usr/local/bin/harness-supervisor opencode", 1, true)
+            or l:find('exec "$OC_BIN"', 1, true)) then
             first_launch = i
         end
     end

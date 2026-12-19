@@ -392,6 +392,7 @@ specs:
   - litmus:forge-subagent-worktree-base-shape
   - litmus:forge-tool-affordances
   - litmus:forge-validation-profile
+  - litmus:forge-exit-snapshot
   - litmus:harness-byte-cheap
   - litmus:harness-crash-supervision-shape
   - litmus:harness-curl-install-shape

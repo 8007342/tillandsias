@@ -245,7 +245,7 @@ if [ -n "${TILLANDSIAS_CODEX_PROMPT:-}" ]; then
     # 767-nkkq: non-interactive prompted lane is crash-supervised (see the
     # opencode entrypoint for the full rationale; same class, every harness).
     export TILLANDSIAS_CRASH_LAST_OUTPUT="/tmp/forge-lifecycle.log"
-    exec /usr/local/bin/harness-supervisor codex \
+    exec /usr/local/bin/forge-exit-snapshot -- /usr/local/bin/harness-supervisor codex \
         /usr/local/bin/codex-oauth-session -- \
         codex exec "${codex_forge_args[@]}" "${codex_result_args[@]}" "$TILLANDSIAS_CODEX_PROMPT"
 fi
@@ -253,4 +253,4 @@ fi
 trace_lifecycle "entrypoint" "codex launching"
 forge_step_line total "$((($(_forge_now_us) - ${FORGE_ENTRY_T0_US:-$(_forge_now_us)}) / 1000))"
 trace_lifecycle "exec" "launching codex"
-exec /usr/local/bin/codex-oauth-session -- codex "${codex_forge_args[@]}" "$@"
+exec /usr/local/bin/forge-exit-snapshot -- /usr/local/bin/codex-oauth-session -- codex "${codex_forge_args[@]}" "$@"

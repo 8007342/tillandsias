@@ -232,4 +232,4 @@ append_claude_remote_control_args
 if [ -n "${TILLANDSIAS_CLAUDE_PROMPT:-}" ]; then
     claude_forge_args+=("$TILLANDSIAS_CLAUDE_PROMPT")
 fi
-exec /usr/local/bin/codex-oauth-session -- "$CC_BIN" "${claude_forge_args[@]}" "$@"
+exec /usr/local/bin/forge-exit-snapshot -- /usr/local/bin/codex-oauth-session -- "$CC_BIN" "${claude_forge_args[@]}" "$@"

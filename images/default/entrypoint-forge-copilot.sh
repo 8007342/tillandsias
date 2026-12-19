@@ -162,4 +162,4 @@ trace_lifecycle "exec" "launching copilot"
 # runs, and once more when it exits (the antigravity lane's pattern).
 export TILLANDSIAS_OAUTH_PROVIDER=copilot
 export TILLANDSIAS_CODEX_VAULT_HELPER=/usr/local/bin/provider-oauth-vault
-exec /usr/local/bin/codex-oauth-session -- "$COPILOT_BIN" "${copilot_args[@]}" "$@"
+exec /usr/local/bin/forge-exit-snapshot -- /usr/local/bin/codex-oauth-session -- "$COPILOT_BIN" "${copilot_args[@]}" "$@"

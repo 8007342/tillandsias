@@ -315,6 +315,9 @@ discipline_ref_in_grammar() {   # <refname>
     if [ -n "$DISC_WORK_RE" ] && printf '%s\n' "$b" | grep -Eqx -e "$DISC_WORK_RE"; then return 0; fi
     # shellcheck disable=SC2254  # the glob comes from config on purpose
     if [ -n "${TILLANDSIAS_RESCUE_REF_GLOB:-}" ]; then case "$b" in $TILLANDSIAS_RESCUE_REF_GLOB) return 0 ;; esac; fi
+    # 2968-dxfv: a forge's exit snapshot, kept on the mirror (relay-refs.sh).
+    # shellcheck disable=SC2254  # the glob comes from config on purpose
+    case "$b" in ${TILLANDSIAS_SNAPSHOT_REF_GLOB-forge-snapshot/*/*}) return 0 ;; esac
     if [ -n "${TILLANDSIAS_BRANCH_CREATION_REGEX:-}" ] && printf '%s\n' "$1" | grep -Eq -e "$TILLANDSIAS_BRANCH_CREATION_REGEX"; then return 0; fi
     return 1
 }
