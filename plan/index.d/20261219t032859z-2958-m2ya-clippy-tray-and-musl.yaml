@@ -1,0 +1,22 @@
+packets:
+  - packet_id: clippy-covers-tray-and-musl
+    order: 2958-m2ya
+    title: "clippy -D warnings was red on trunk for the tray feature set (render_claims dead outside tests) and musl listen-vsock (deprecated libc::time_t); no gate pass built either"
+    status: in_progress
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - crates/tillandsias-headless/src/capability.rs
+      - crates/tillandsias-headless/src/clock_sync.rs
+      - build.sh
+      - scripts/lua/test-cargo-clippy-class-gated.lua
+    verifiable_closure: "litmus:cargo-clippy-class-gated (arm 1 pins the tray and musl passes) and the three clippy commands below green"
+    context: |
+      Reported by doris-windows via the coordinator. Reproduced red on yoga 2026-12-19:
+      cargo clippy -p tillandsias-headless -p tillandsias-metrics --all-targets --features tillandsias-headless/tray -- -D warnings (render_claims);
+      cargo clippy -p tillandsias-headless --all-targets --features listen-vsock --target x86_64-unknown-linux-musl -- -D warnings (time_t).
+    exit_criteria:
+      - "both commands, and musl with --features tray, pass with -D warnings"
+      - "build.sh --check runs a tray pass and a musl pass behind the clippy class gate; the musl pass names itself not-run where the target is absent"
