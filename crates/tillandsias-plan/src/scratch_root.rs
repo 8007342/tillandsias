@@ -49,6 +49,11 @@ fn canon(p: &Path) -> std::io::Result<PathBuf> {
     p.canonicalize()
 }
 
+/// Where the directory `p` is, or would be once created.
+fn base_at(p: &Path) -> Option<PathBuf> {
+    resolve_through_existing(p).ok()
+}
+
 /// The canonical directories a root may sit at or under.
 fn allowed_bases() -> Vec<PathBuf> {
     let mut v = Vec::new();
@@ -56,15 +61,10 @@ fn allowed_bases() -> Vec<PathBuf> {
         v.push(t);
     }
     if let Ok(repo) = crate::lua_predicate::find_repo_root() {
-        let t = repo.join("target");
-        if let Ok(t) = canon(&t) {
-            v.push(t);
-        }
+        v.extend(base_at(&repo.join("target")));
     }
-    if let Some(c) = std::env::var_os("CARGO_TARGET_DIR")
-        && let Ok(t) = canon(Path::new(&c))
-    {
-        v.push(t);
+    if let Some(c) = std::env::var_os("CARGO_TARGET_DIR") {
+        v.extend(base_at(Path::new(&c)));
     }
     v
 }
@@ -625,6 +625,29 @@ mod tests {
     }
 
     use super::*;
+
+    /// 2856-8kkz: a fresh checkout has no `target` yet, and its scratch root
+    /// was refused as "not under <repo>/target".
+    #[test]
+    fn a_base_that_does_not_exist_yet_still_allows_what_is_under_it() {
+        let repo = tempfile::tempdir().unwrap();
+        let real = repo.path().canonicalize().unwrap();
+        let base = base_at(&repo.path().join("target")).expect("a base to be created");
+        assert_eq!(base, real.join("target"));
+        let under = |p: &str| {
+            resolve_through_existing(&repo.path().join(p))
+                .unwrap()
+                .starts_with(&base)
+        };
+        assert!(under("target/plan-scratch"));
+        assert!(!under("other/plan-scratch") && !under("target2"));
+        #[cfg(unix)]
+        {
+            let link = repo.path().join("dangling");
+            std::os::unix::fs::symlink(repo.path().join("gone"), &link).unwrap();
+            assert_eq!(base_at(&link), None, "a dangling link is no base");
+        }
+    }
 
     #[test]
     fn top_leaf_names_the_first_component_and_skips_the_tag_dir() {

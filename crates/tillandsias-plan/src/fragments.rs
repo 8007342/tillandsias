@@ -1306,13 +1306,22 @@ fn fragment_coverage_gaps_in(
                 );
             } else if !present.contains(&(host_id.to_string(), locus.to_string())) {
                 gaps.push(format!(
-                    "a `capabilities:` row for {host_id}/{locus} — the compacted base carries no row for that host and locus, so consuming this fragment would lose it"
+                    "a `capabilities:` row for {host_id}/{locus} — {PENDING_CAPABILITY}, so consuming this fragment would lose it"
                 ));
             }
         }
     }
 
     gaps
+}
+
+const PENDING_CAPABILITY: &str = "the compacted base carries no row for that host and locus";
+
+/// ORDER 2509-qibr. A gap that is not a loss: a well-formed capability row whose
+/// host the compacted base does not carry yet. The fragment stays in the overlay
+/// until a compaction takes it, so a ledger holding one is whole (1128-4ffr).
+pub fn gap_is_pending(gap: &str) -> bool {
+    gap.starts_with("a `capabilities:` row for ") && gap.contains(PENDING_CAPABILITY)
 }
 
 /// ORDER 866-pvsx. The same coverage question [`compact`] asks, asked at READ

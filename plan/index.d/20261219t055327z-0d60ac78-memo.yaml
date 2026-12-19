@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lane-lemonade-auto-evict-off
+    field: status
+    value: completed
+    ts: "2026-12-19T05:53:27Z"
+    host: memo
+
+events:
+  - packet_id: lane-lemonade-auto-evict-off
+    event:
+      type: completed
+      ts: "2026-12-19T05:53:27Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2569 merged 6a4c1301b: lane sets auto_evict=false per profile in its own request, set -e safe, notes on unsupported/failed; M0 verified on macuahuitl (2026.50.5 defaults false); 22:41Z evict-all was lemond's failed-load nuclear retry (no switch), guarded by #2554 fit check; litmus inference-lemonade-auto-evict-off 5 arms

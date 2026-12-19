@@ -37,6 +37,7 @@ mod mo_full_attestations;
 mod shell_ratchet;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
 // the runtime hash are one implementation.
+mod self_rebuild;
 #[path = "validator_surface.rs"]
 mod validator_surface;
 
@@ -4328,7 +4329,8 @@ fn json_query_dispatch(subcommand: &str, args: &[String]) {
                 }
                 s
             } else {
-                match std::fs::read_to_string(src) {
+                match std::fs::read_to_string(&*tillandsias_plan::lua_predicate::host_path_str(src))
+                {
                     Ok(s) => s,
                     Err(e) => {
                         eprintln!("{subcommand} get: cannot read {src}: {e}");
@@ -6516,7 +6518,9 @@ fn main() {
         if args.is_empty() {
             usage();
         }
-        index = PathBuf::from(args.remove(0));
+        index = PathBuf::from(&*tillandsias_plan::lua_predicate::host_path_str(
+            &args.remove(0),
+        ));
         index_explicit = true;
     }
     if args.is_empty() {
@@ -8617,8 +8621,13 @@ fn main() {
         "next-order" => {
             // ORDER 1287-h6qn output (2): refuse to mint from a binary the lane
             // will refuse. Checked BEFORE any parsing, so a stale binary cannot
-            // hand out a token even on the flag paths.
+            // hand out a token even on the flag paths. ORDER 2527-pbin: when
+            // asked to, rebuild and let the fresh binary mint; otherwise refuse.
             if let Some(complaint) = plan_binary_currency_complaint() {
+                if let Some(code) = surface_root().and_then(|r| self_rebuild::rebuild_and_rerun(&r))
+                {
+                    std::process::exit(code);
+                }
                 eprintln!("{complaint}");
                 std::process::exit(3);
             }
@@ -8947,9 +8956,15 @@ fn main() {
             // build on a file they did not write. `--strict-fragments` arms the
             // refusal for callers that cannot tolerate a partial write.
             let dropped = tillandsias_plan::fragments::overlay_coverage_gaps(&index);
+            // ORDER 2509-qibr: a pending capability row is named apart and is not a
+            // loss, so one joining host does not refuse every host's plan push.
+            let mut dropped_entries = 0usize;
             for (path, gaps) in &dropped {
                 for gap in gaps {
-                    emit(&format!("dropped-entry: {}: {gap}", path.display()));
+                    let pending = tillandsias_plan::fragments::gap_is_pending(gap);
+                    dropped_entries += usize::from(!pending);
+                    let kind = if pending { "pending" } else { "dropped" };
+                    emit(&format!("{kind}-entry: {}: {gap}", path.display()));
                 }
             }
             // ORDER 920-eqjr. A fragment the fold can read NOTHING from is the
@@ -8992,7 +9007,6 @@ fn main() {
             // one is repaired by fixing a parse error, the other by rewriting an
             // entry the fold cannot use, and a reader who confuses them repairs
             // the wrong thing.
-            let dropped_entries: usize = dropped.iter().map(|(_, g)| g.len()).sum();
             if skipped.is_empty() && dropped_entries == 0 {
                 // `emit`, not `println!`: this line is routinely piped
                 // (litmus:parked-blocks-visibility-shape does `check | grep -q`),

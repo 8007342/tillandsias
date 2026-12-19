@@ -1,0 +1,10 @@
+# Gate step 2531-skmg — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. A port deletes the .sh it replaces, and a skill that still
+# names it sends an agent to a file that is gone. Two did before this step.
+STEP_DESC="Checking every script a skill names exists (2531-skmg)"
+STEP_LUA="scripts/lua/test-skills-script-paths.lua"
+STEP_ERROR="a skill names a script that is not in the tree (2531-skmg); see the file and line above"
+STEP_OK="every script a skill names exists"
+STEP_READS="scripts/lua/check-skills-script-paths.lua scripts/lua/test-skills-script-paths.lua skills/**"
+STEP_SECOND_REGIME="doris 2026-12-19 msys ok:skills-script-paths-fixture:6 arms"

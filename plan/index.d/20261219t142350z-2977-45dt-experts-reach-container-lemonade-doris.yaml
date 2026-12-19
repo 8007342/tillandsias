@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-plan-and-probe-reach-the-containerized-lemonade
+    order: 2977-45dt
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-experts, lemonade, linux]
+    related: [2918-exrb, 2867-9nkg]
+    title: "On Linux --experts-plan and --experts-probe ask localhost:13305, but Lemonade runs only in the inference container"
+    context: |
+      Measured by macuahuitl-fedora on macuahuitl, 2026-12-19 (Lemonade 2026.50.5 in the inference container, no published port):
+      - --experts-plan printed `loaded: []` while that Lemonade had 3 models resident. Its free memory figure matched nvidia-smi.
+      - --experts-probe --device gpu0 ended in refused:experts-probe:reference-failed.
+      From the code: LemonadeBackend::call (experts_probe_host.rs) uses lemonade_host::PROBE_HOST and PROBE_PORT, and the host
+      health URL is http://localhost:13305. lemonade_web.rs records that on a Linux native host Lemonade runs only in the
+      container, at inference:13305 on the internal enclave network. So neither command can reach it there, and an unreachable
+      Lemonade reads as one with nothing loaded.
+      This keeps 2918-exrb criterion 3 (a discrete-GPU measurement) open on macuahuitl.
+    next_action: "write the red test for the unreachable case first, then give both commands one way to reach the enclave's Lemonade without publishing a port"
+    exit_criteria:
+      - "--experts-plan on a Linux host lists the models resident in the inference container"
+      - "when no Lemonade answers, the report says it could not be read, instead of an empty loaded list"
+      - "--experts-probe reaches the containerized Lemonade, and no port is published to do it"
+    verifiable_closure: "a unit test for the unreachable case, and a live --experts-plan on macuahuitl compared with the container's own health answer"
+    unscoreable: "needs a Linux host running the inference container"
+    notes: |
+      size: M
+    events:
+    - {type: filed, ts: "2026-12-19T14:23:49Z", host: doris, summary: "from macuahuitl's measurements, at the coordinator's request"}

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-tray-repreloads-the-embed-model-when-lemonade-has-evicted-it
+    field: status
+    value: completed
+    ts: "2026-12-19T07:09:00Z"
+    host: windows
+
+events:
+  - packet_id: the-tray-repreloads-the-embed-model-when-lemonade-has-evicted-it
+    event:
+      type: completed
+      ts: "2026-12-19T07:09:00Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: dd7092506 embed_model_is_repreloaded_after_eviction and a_failed_repreload_is_the_named_403_and_nothing_is_forwarded ok
+  - packet_id: the-tray-repreloads-the-embed-model-when-lemonade-has-evicted-it
+    event:
+      type: note
+      ts: "2026-12-19T07:09:00Z"
+      host: windows
+      summary: |-
+        Live on doris 2026-12-19, tray 56.12.18.1 (a test build): with every Lemonade model unloaded, a 7150-character embedding request from a forge returned 200 with 1024 dimensions after 2.7 s, and the model ran in a new process.

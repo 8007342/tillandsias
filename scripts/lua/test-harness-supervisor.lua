@@ -1,4 +1,4 @@
--- @trace order:767-nkkq, order:2312-d2gf, order:2952-5rcx, order:2957-d7vr, spec:default-image
+-- @trace order:767-nkkq, order:2312-d2gf, order:2952-5rcx, order:2965-g4cx, order:2957-d7vr, spec:default-image
 --
 -- test-harness-supervisor.lua — hermetic arms for images/default/
 -- harness-supervisor.sh. Each one runs the real script on this host with a
@@ -12,6 +12,8 @@
 --   5 an EXTERNAL kill of the child alone (the OOM-killer shape) is still loud
 --   6 a missing command is refused with rc 2
 --   8 (2952-5rcx) a recoverable exit 1 is continued (--continue), announced, bounded
+--   8c/8d (2965-g4cx) a context overflow reseeds a fresh session; a transient still continues
+--   8e (2957-d7vr) the reseed drops the prompt's completion suffix when a tail asks the same
 --   9 (2957-d7vr) an exit 0 without DONE/BLOCKED continues (--continue <idle
 --     prompt), then DONE stops it; BLOCKED: <reason> stops with the reason; the
 --     cap ends in a named give-up; two idle continuations trip the stall guard;
@@ -22,7 +24,7 @@
 --   7 the entrypoints and the image are wired, and the matcher reds on a copy
 --     with the supervisor stripped (634-39ik)
 --
--- Verdict: ok:harness-supervisor:18 arms | violation:harness-supervisor:<n>-failed
+-- Verdict: ok:harness-supervisor:21 arms | violation:harness-supervisor:<n>-failed
 
 local fixture = require "common.fixture"
 local T = fixture.new("harness-supervisor")
@@ -204,6 +206,42 @@ else
         c1 == 0 and t1 == "table\nBLOCKED: x\n" and c2 == 0 and text.trim(n2) == "2" and c3 == 0 and t3 == "",
         ("%s[%s] %s[%s] %s[%s]"):format(c1, t1, c2, n2, c3, t3))
 end
+-- 8c (2965-g4cx) after a context overflow the session is NOT continued: the
+--   same command runs in a FRESH session (no --continue) with the handoff, the
+--   ORIGINAL prompt and the tail, announced as a reseed; the overflowed context
+--   is never resent. 8d control: a transient exit with the same env still
+--   continues (--continue <prompt>).
+fs.write(W.rel .. "/recover2.sh", 'printf "%s" "$*" | tr "\\n" "~" >> "$1"; echo >> "$1"\necho "$(date -u +%FT%TZ) $3" > "$2"\nexit 1\n')
+local OVF = { HARNESS_CONTINUE_MAX = "2", HARNESS_CONTINUE_MARKER = W.abs .. "/marker2", HARNESS_CONTINUE_PROMPT = "go on",
+    HARNESS_CONTINUE_OVERFLOW_PROMPT = "HANDOFF", HARNESS_CONTINUE_OVERFLOW_TAIL = "TAIL" }
+fs.write(W.rel .. "/runs2", "")
+local r8c = sup("ev8c", { "testh", SH, W.abs .. "/recover2.sh", W.abs .. "/runs2", W.abs .. "/marker2", "context-overflow", "first prompt" }, OVF)
+local runs2 = text.lines(fs.read(W.rel .. "/runs2"))
+local reseed = "note:harness-continue-reseed:harness=testh:attempt=1:mode=fresh-session"
+local want = W.abs .. "/runs2 " .. W.abs .. "/marker2 context-overflow HANDOFF~~first prompt~~TAIL"
+local fresh = #runs2 == 3 and runs2[2] == want and runs2[3] == want and runs2[1] ~= runs2[2]
+for _, l in ipairs(runs2) do if l:find("--continue", 1, true) or l:find("go on", 1, true) then fresh = false end end
+T:arm("8c a context-overflow continue reseeds a fresh session (handoff + original prompt + tail), never --continue, announced",
+    r8c.code == 1 and fresh and line(r8c.stdout, reseed) and line(r8c.stderr, reseed),
+    "rc=" .. tostring(r8c.code) .. " runs=" .. table.concat(runs2, " | ") .. " " .. said(r8c))
+fs.write(W.rel .. "/runs3", "")
+local r8d = sup("ev8d", { "testh", SH, W.abs .. "/recover2.sh", W.abs .. "/runs3", W.abs .. "/marker3", "transient", "first prompt" },
+    { HARNESS_CONTINUE_MAX = "1", HARNESS_CONTINUE_MARKER = W.abs .. "/marker3", HARNESS_CONTINUE_PROMPT = "go on",
+      HARNESS_CONTINUE_OVERFLOW_PROMPT = "HANDOFF", HARNESS_CONTINUE_OVERFLOW_TAIL = "TAIL" })
+local runs3 = text.lines(fs.read(W.rel .. "/runs3"))
+T:arm("8d control: a transient exit still continues the session (--continue go on), no reseed",
+    r8d.code == 1 and #runs3 == 2 and runs3[2]:find("transient --continue go on", 1, true) ~= nil and not said(r8d):find("reseed", 1, true),
+    "rc=" .. tostring(r8d.code) .. " runs=" .. table.concat(runs3, " | ") .. " " .. said(r8d))
+-- 8e (2957-d7vr) the reseed asks for DONE/BLOCKED once: the prompt's completion
+--   suffix is dropped when the tail is appended.
+fs.write(W.rel .. "/runs4", "")
+local OVF4 = { HARNESS_CONTINUE_MAX = "1", HARNESS_CONTINUE_MARKER = W.abs .. "/marker4", HARNESS_CONTINUE_PROMPT = "go on",
+    HARNESS_CONTINUE_OVERFLOW_PROMPT = "HANDOFF", HARNESS_CONTINUE_OVERFLOW_TAIL = "TAIL", HARNESS_COMPLETION_SUFFIX = "SUF" }
+local r8e = sup("ev8e", { "testh", SH, W.abs .. "/recover2.sh", W.abs .. "/runs4", W.abs .. "/marker4", "context-overflow", "first prompt\n\nSUF" }, OVF4)
+local runs4 = text.lines(fs.read(W.rel .. "/runs4"))
+T:arm("8e a reseed drops the completion suffix when the tail is appended (one DONE/BLOCKED request)",
+    #runs4 == 2 and runs4[2] == W.abs .. "/runs4 " .. W.abs .. "/marker4 context-overflow HANDOFF~~first prompt~~TAIL",
+    "runs=" .. table.concat(runs4, " | ") .. " " .. said(r8e))
 
 r = sup("ev5", { "only-one-arg" })
 T:arm("6 a missing command is refused with rc 2", r.code == 2, "rc=" .. tostring(r.code))

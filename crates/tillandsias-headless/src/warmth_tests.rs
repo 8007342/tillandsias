@@ -1359,3 +1359,142 @@ mod treatment_load_body {
         );
     }
 }
+
+// 2918-exrb: the routers' reports decide between models of one rank --------
+
+mod usage_arms {
+    use super::*;
+
+    const NOW_MS: u64 = 10_000_000;
+
+    /// Three slots, `emb` pinned, `vis` and `vis2` of one rank; `rtr` needs a
+    /// slot. Warmth loaded both VISION models `loaded_ago` s ago in 5 s each.
+    fn arm(loaded_ago: u64) -> (Warmth, Fake, Instant) {
+        let json = map(&[EMB, RTR], 3, PINNED).replace(r#"["vis"]"#, r#"["vis","vis2"]"#);
+        let mut w = warmth(&json);
+        let t0 = Instant::now();
+        for m in ["vis", "vis2"] {
+            w.loads.insert(m.into(), (t0, 5.0));
+        }
+        let fake = Fake::new(&[EMB, "vis", "vis2"], &ALL, 8);
+        (w, fake, t0 + Duration::from_secs(loaded_ago))
+    }
+
+    fn used(idle_s: &[(&str, u64)]) -> Option<(Usage, u64)> {
+        let mut u = Usage::default();
+        for (m, idle) in idle_s {
+            assert!(u.observe(&serde_json::json!({"kind": "router.decision",
+                "outcome": "ok", "model": m, "ts_ms": NOW_MS - idle * 1000})));
+        }
+        Some((u, NOW_MS))
+    }
+
+    fn run(w: &mut Warmth, fake: &Fake, t: Trigger, now: Instant) -> (Outcome, VecSink) {
+        let sink = VecSink::default();
+        let out = w.handle(t, fake, &adm(), &CALM, &sink, now);
+        (out, sink)
+    }
+
+    fn basis(sink: &VecSink) -> Option<UsageBasis> {
+        sink.0.borrow().iter().find_map(|e| match e {
+            WarmthEvent::Evicted { usage, .. } => *usage,
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn the_reports_choose_between_models_of_one_rank_and_the_event_says_why() {
+        let (mut w, fake, now) = arm(1000);
+        w.set_usage(used(&[("vis", 50), ("vis2", 400)]));
+        let (out, sink) = run(&mut w, &fake, Trigger::ForgeOpen("p".into()), now);
+        assert_eq!(out.evicted, ["vis2"]);
+        assert_eq!(out.loaded, [RTR]);
+        let want = UsageBasis {
+            idle_s: 400.0,
+            load_s: 5.0,
+            k: router_usage::DWELL_K_START,
+        };
+        assert_eq!(basis(&sink), Some(want));
+    }
+
+    /// Off, or on with no report or no measured load: today's choice.
+    #[test]
+    fn without_the_flag_or_the_numbers_the_choice_is_as_before() {
+        for case in ["off", "no report", "no load time"] {
+            let (mut w, fake, now) = arm(1000);
+            match case {
+                "no report" => w.set_usage(used(&[])),
+                "no load time" => {
+                    w.set_usage(used(&[("vis", 50), ("vis2", 400)]));
+                    w.loads.clear();
+                }
+                _ => {}
+            }
+            let (out, sink) = run(&mut w, &fake, Trigger::ForgeOpen("p".into()), now);
+            assert_eq!(out.evicted, ["vis"], "{case}");
+            assert_eq!(basis(&sink), None, "{case}");
+        }
+    }
+
+    /// The reports reach warmth from the process that collects them.
+    #[test]
+    fn the_reports_another_process_collected_choose_too() {
+        use crate::router_residency::tests::{REPORTS, finished};
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _g = crate::imagegen_tool::SEAM_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let digest = tillandsias_metrics::curated_digest::Digest::open(dir.path()).unwrap();
+        for line in [
+            finished("chat", "vis", 0, 50),
+            finished("chat", "vis2", 0, 400),
+        ] {
+            assert_eq!(
+                digest.handle_line(&line),
+                "ok:curated-event:router.decision"
+            );
+        }
+        *REPORTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.path().to_path_buf());
+        let usage = reported_usage();
+        *REPORTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let (mut w, fake, now) = arm(1000);
+        w.set_usage(Some(usage));
+        let (out, sink) = run(&mut w, &fake, Trigger::ForgeOpen("p".into()), now);
+        assert_eq!(out.evicted, ["vis2"]);
+        let idle_s = basis(&sink).unwrap().idle_s;
+        assert!((399.0..430.0).contains(&idle_s), "{idle_s}");
+    }
+
+    #[test]
+    fn the_rank_still_decides_before_the_reports() {
+        let (mut w, _, now) = arm(1000);
+        w.set_usage(used(&[("vis2", 400)]));
+        let fake = Fake::new(&[EMB, "mus", "vis2"], &ALL, 8);
+        let (out, _) = run(&mut w, &fake, Trigger::ForgeOpen("p".into()), now);
+        assert_eq!(out.evicted, ["mus"]);
+    }
+
+    /// Only with the flag on, and only for room: pressure still unloads.
+    #[test]
+    fn a_model_loaded_within_the_thrash_window_is_not_evicted_for_room() {
+        let (mut w, fake, now) = arm(299);
+        w.set_usage(used(&[]));
+        let (out, sink) = run(&mut w, &fake, Trigger::ForgeOpen("p".into()), now);
+        assert!(out.evicted.is_empty() && out.loaded.is_empty());
+        assert_eq!(sink.names(), ["warmth.none_loadable"]);
+        let (out, _) = run(&mut w, &fake, Trigger::Pressure(90.0), now);
+        assert_eq!(out.evicted, ["vis"]);
+
+        let (mut w, fake, now) = arm(300);
+        w.set_usage(used(&[]));
+        let (out, _) = run(&mut w, &fake, Trigger::ForgeOpen("p".into()), now);
+        assert_eq!(out.evicted, ["vis"]);
+
+        let (mut w, fake, now) = arm(299);
+        let (out, _) = run(&mut w, &fake, Trigger::ForgeOpen("p".into()), now);
+        assert_eq!(out.evicted, ["vis"], "flag off");
+    }
+}

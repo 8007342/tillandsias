@@ -135,6 +135,31 @@ while [ "$forwarded_shutdown" -eq 0 ] && [ "$#" -ge 2 ]; do
         fi
         continues=$((continues + 1))
         say "note:harness-continue:harness=${HARNESS_NAME}:attempt=${continues}/${continue_max}:reason=${reason:-unknown}:rc=${rc}"
+        # 2965-g4cx (macuahuitl 2026-12-19 06:34Z: two --continue attempts replayed
+        # the same oversize session and both overflowed): after a context overflow
+        # the session is NOT continued. OpenCode 1.19.6 has no non-interactive
+        # compaction (`run` has no compact flag, `session` only list/delete, and
+        # /compact is a TUI keybind), so the same command runs in a FRESH session
+        # (no continue flag) with HARNESS_CONTINUE_OVERFLOW_PROMPT, the original
+        # prompt (the last argument) and, when set, HARNESS_CONTINUE_OVERFLOW_TAIL:
+        # a first-turn-sized context, never the one that overflowed.
+        # 2957-d7vr: the original prompt already ends with the completion
+        # suffix (HARNESS_COMPLETION_SUFFIX); with a tail it is dropped, so the
+        # reseeded prompt asks for DONE/BLOCKED once.
+        if [ "$reason" = context-overflow ] && [ -n "${HARNESS_CONTINUE_OVERFLOW_PROMPT:-}" ]; then
+            say "note:harness-continue-reseed:harness=${HARNESS_NAME}:attempt=${continues}:mode=fresh-session"
+            task="${orig_argv[${#orig_argv[@]}-1]}"
+            if [ -n "${HARNESS_CONTINUE_OVERFLOW_TAIL:-}" ] && [ -n "${HARNESS_COMPLETION_SUFFIX:-}" ]; then
+                task="${task%$'\n\n'"$HARNESS_COMPLETION_SUFFIX"}"
+            fi
+            reseed_prompt="${HARNESS_CONTINUE_OVERFLOW_PROMPT}"$'\n\n'"${task}"
+            [ -n "${HARNESS_CONTINUE_OVERFLOW_TAIL:-}" ] && reseed_prompt+=$'\n\n'"${HARNESS_CONTINUE_OVERFLOW_TAIL}"
+            argv=("${orig_argv[@]}")
+            unset 'argv[${#argv[@]}-1]'
+            run_started="$(date -u +%s)"
+            run_child "${argv[@]}" "$reseed_prompt"
+            continue
+        fi
         continue_with "$HARNESS_CONTINUE_PROMPT"
     elif [ "$rc" -eq 0 ] && [ "$idle_max" -gt 0 ] \
         && [ -n "${HARNESS_IDLE_READER:-}" ] && [ -n "${HARNESS_IDLE_CONTINUE_PROMPT:-}" ]; then

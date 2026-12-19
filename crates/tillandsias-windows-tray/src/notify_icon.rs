@@ -1379,7 +1379,7 @@ pub fn provision_once() -> i32 {
             "starting recipe provisioning (live dress rehearsal)\u{2026}"
         )
     );
-    runtime.block_on(async {
+    let code = runtime.block_on(async {
         let lifecycle = WslLifecycle::new();
         let console = std::sync::Arc::new(PhaseConsole::for_process("provision"));
         match lifecycle.provision_via_recipe(console.clone()).await {
@@ -1443,7 +1443,10 @@ pub fn provision_once() -> i32 {
                 1
             }
         }
-    })
+    });
+    // 795-tb4a: a connect still parked must not hold the process past its result.
+    runtime.shutdown_background();
+    code
 }
 
 /// Order 1965-zrjq: wait for the guest to report Ready, event-driven. Subscribe
@@ -1674,7 +1677,7 @@ pub fn reset_state_once() -> i32 {
         eprintln!("{}", tillandsias_core::reset_state::RESET_SKIPPED_LINE);
     }
 
-    runtime.block_on(async {
+    let code = runtime.block_on(async {
         let lifecycle = WslLifecycle::new();
         if wipe {
             if let Err(err) = lifecycle.soft_wipe_guest().await {
@@ -1716,7 +1719,10 @@ pub fn reset_state_once() -> i32 {
                 1
             }
         }
-    })
+    });
+    // 795-tb4a: a connect still parked must not hold the process past its result.
+    runtime.shutdown_background();
+    code
 }
 
 /// `--reset-guest` CLI verb (windows-260717-4): intentional EPHEMERAL RESET —
@@ -1847,7 +1853,7 @@ pub fn reset_guest_once(approve_arg: bool) -> i32 {
         eprintln!("{}", tillandsias_core::reset_state::RESET_SKIPPED_LINE);
     }
 
-    runtime.block_on(async {
+    let code = runtime.block_on(async {
         let lifecycle = WslLifecycle::new();
         if wipe {
             if let Err(err) = lifecycle.wipe_guest().await {
@@ -1924,7 +1930,10 @@ pub fn reset_guest_once(approve_arg: bool) -> i32 {
                 1
             }
         }
-    })
+    });
+    // 795-tb4a: a connect still parked must not hold the process past its result.
+    runtime.shutdown_background();
+    code
 }
 
 /// Structured `--status-once` report. Mirrors the JSON shape of the `wire`
@@ -3847,14 +3856,23 @@ fn distro_running() -> bool {
         .any(|name| name == crate::wsl_lifecycle::DISTRO_NAME)
 }
 
+/// `cmd.exe` in the Windows system directory, or `None` where it is not there.
+fn system32_cmd() -> Option<std::path::PathBuf> {
+    let cmd = std::path::Path::new(&std::env::var_os("SystemRoot")?).join("System32\\cmd.exe");
+    (cmd.is_absolute() && cmd.is_file()).then_some(cmd)
+}
+
 /// Shell out to `cmd.exe /c ver` and return the first non-empty line of
 /// its stdout (e.g. `"Microsoft Windows [version 10.0.26200.8524]"`).
 /// Same shape as [`sniff_wsl_version`]: `None` on missing cmd / non-zero
 /// exit / empty output. Pure formatting via [`first_line`]; the bracketed
 /// version payload (`"10.0.26200.8524"`) is locale-neutral so the whole
 /// line is safe to surface as-is.
+///
+/// By its full path (2967-hqdp): a bare `cmd` is searched for, starting in the
+/// tray's own directory.
 fn sniff_windows_version() -> Option<String> {
-    let mut cmd = std::process::Command::new("cmd");
+    let mut cmd = std::process::Command::new(system32_cmd()?);
     cmd.args(["/c", "ver"]);
     // CREATE_NO_WINDOW: a console child spawned from the GUI tray otherwise
     // flashes a blank terminal (keepalive-terminal-visibility class).
@@ -6975,6 +6993,14 @@ mod tests {
     /// edge cases (empty / leading-blank / leading-whitespace / multi-line /
     /// no-newline) so a future refactor can't silently flip semantics that
     /// the cheatsheet's "first non-empty line, trimmed" promise relies on.
+    #[test]
+    fn the_windows_version_is_read_from_the_system_cmd() {
+        let cmd = system32_cmd().expect("a Windows host has cmd.exe");
+        assert!(cmd.is_absolute(), "{cmd:?}");
+        let version = sniff_windows_version().expect("a version");
+        assert!(version.contains("Windows"), "{version}");
+    }
+
     #[test]
     fn first_line_handles_all_cases() {
         // Empty input.

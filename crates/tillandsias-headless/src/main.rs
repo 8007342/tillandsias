@@ -127,9 +127,12 @@ mod gpu_memory;
 mod load_admission;
 // 2778-zczq: the router's lane-tagged residency (Experts never evict main).
 mod router_residency;
-// Placement slice 3: unload/pre-warm advice from router.decision spans. Advisory;
-// the residency loop consumes it in the next slice.
-#[cfg_attr(not(test), allow(dead_code))]
+// Placement slice 3: unload/pre-warm advice from router.decision spans. Warmth
+// takes the unload advice behind TILLANDSIAS_WARMTH_USAGE; pre-warm has no caller.
+#[cfg_attr(
+    not(all(test, target_os = "linux", feature = "host-services")),
+    allow(dead_code)
+)]
 mod router_usage;
 // 2568-tyqn: the measured forecast behind gpu.forecast.
 #[cfg(feature = "host-services")]
@@ -193,7 +196,8 @@ mod memory_stall_watch;
 // 1944-trsp: one tray per enclave (a lifetime flock), and a CLI that can tell.
 mod tray_presence;
 // 2699-thhe A4: the curated metrics socket and its one digest writer.
-#[cfg(all(unix, feature = "tray"))]
+// The in-VM guest service serves it too: there is no Linux tray in a guest.
+#[cfg(all(unix, any(feature = "tray", feature = "listen-vsock")))]
 mod curated_socket;
 // RAM-only source-volume identity is needed by default CLI launchers too.
 mod launch_images;
@@ -25366,6 +25370,14 @@ fn maybe_spawn_vsock_listener(
     // bundle alive too.
     #[cfg(feature = "vault")]
     crate::vault_bootstrap::spawn_cloudflare_token_rotation_scheduler(false);
+    // Order 2699-thhe: the guest's resident service serves the curated metrics
+    // socket, as the Linux tray does on its host. Its accept blocks, so an
+    // idle guest pays no wakeups; a forge sees it only when opted in.
+    #[cfg(unix)]
+    {
+        let curated_shutdown = Arc::clone(&shutdown);
+        curated_socket::spawn_resident(move || curated_shutdown.load(Ordering::SeqCst));
+    }
     Some(tokio::spawn(async move {
         // One VmStateHandle drives three concurrent tasks below — the
         // accept loop (reads it on every VmStatusRequest), the phase

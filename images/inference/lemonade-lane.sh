@@ -280,6 +280,27 @@ tillandsias_lemonade_prune_backends() {  # $1 the lemonade CLI, $2 the pinned ba
     return 0
 }
 
+# auto_evict off, for every profile (order 2954-yszu, operator-approved
+# 2026-12-19; openspec/changes/local-model-resource-forecast). When active,
+# lemond polls nvidia-smi every 2 s plus a 5 s tick and evicts at
+# auto_evict_threshold_pct (0.9): a second eviction policy racing the lane's
+# load gate. 2026.48.3 ships it false; whether 2026.50.5 does is unverified, so
+# the lane sets it explicitly. Its own request: lemond drops every key of a
+# request on a 400, so an older lemond that lacks the key must not take the
+# other settings down with it. Idempotent (a plain set), and never fatal under
+# set -e: an unknown key logs note:lane:auto-evict-unsupported, any other
+# failure note:lane:auto-evict-set-failed.
+tillandsias_lemonade_auto_evict_off() {
+    _tlae_out="$("$1" --host localhost --port "$LEMONADE_PORT" config set auto_evict=false 2>&1)" && return 0
+    case "$(printf '%s' "$_tlae_out" | tr '[:upper:]' '[:lower:]')" in
+        *unknown*key* | *unknown*setting* | *unrecognized* | *unsupported* | *"not a valid"* | *"invalid key"*)
+            echo "[inference] lemonade: note:lane:auto-evict-unsupported — this lemond has no auto_evict key; nothing to turn off" >&2 ;;
+        *)
+            echo "[inference] lemonade: note:lane:auto-evict-set-failed — auto_evict may still be on (lemond evicts at its own threshold)" >&2 ;;
+    esac
+    return 0
+}
+
 # Configure lemond, install its backend and pull the default models. Runs in
 # the background: a slow or failed download never delays ollama or the
 # container's health, and each step logs its own outcome.
@@ -338,6 +359,7 @@ tillandsias_lemonade_provision() {
     # above must never outlive this step, and the next start retries the install.
     "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" config set no_fetch_executables=true >/dev/null 2>&1 \
         || echo "[inference] lemonade: could not lock the backend set" >&2
+    tillandsias_lemonade_auto_evict_off "$_tlp_cli"
     # Qwen3-Embedding-0.6B: best recall per second on the spec corpus
     # (order 2556-3w7t; cheatsheets/runtime/lemonade-role-model-benchmark.md).
     # gpu-cuda: the linux-cuda role map's embedder and router instead
@@ -690,11 +712,14 @@ _tll_loaded() {
 # coldLoadRefused in images/default/opencode-router.mjs: catalogue size in GB *
 # 1024 * 1.1 against the free memory of the device the model is placed on; unknown
 # size or unknown free memory beside a resident model does not fit). Added here:
-# the KV cache at the line's ctx, per 1k tokens of ctx, as loaded with its args:
-#   Qwen4-35B-A3B-GGUF           20 MiB  measured: +1.25 GB per +64k (2875-3w9v)
-#   Qwen3-4B-Instruct-2507-GGUF  77 MiB  36 layers x 8 KV heads x 128 x 2 x 1.0625 B (q8_0)
-#   Qwen3-Embedding-4B-GGUF     144 MiB  the same shape at f16
-#   any other model             144 MiB
+# the KV cache at the line's ctx: MiB per 1k tokens of ctx at f16, from THE one
+# table, kv_mib_per_1k_f16 in images/default/local-models-roles.json (order
+# 2953-a6cq; sources in its _kv_mib_per_1k_f16_why), times the cache type of the
+# line's args, the mean of its -ctk and -ctv halves: q8_0 17/32, q4_0 9/32, else
+# f16 (1); the router's kvMib applies the same rule. That file is not in this
+# container, so the table is rendered below as model|MiB lines (`default` for
+# every other model); scripts/lua/test-kv-table-shared.lua holds it equal to the
+# role map. As loaded on linux-cuda (q8_0): Qwen4 20.19, Qwen3-4B 76.5 MiB.
 # Placement: a line with -ngl 0 is a CPU model (free RAM), else GPU (free VRAM).
 # Free memory: lemond GET /system-info (the router's keys), else nvidia-smi for
 # the GPU, /proc/meminfo MemAvailable for the CPU. With nothing resident a load
@@ -702,9 +727,26 @@ _tll_loaded() {
 # once per change as note:lane:reapply-wont-fit:<model>:<need>/<free> (MiB);
 # a resident is never unloaded to make room. Also skipped when the loaded count
 # would pass TILLANDSIAS_LEMONADE_MAX_LOADED (lemond would evict to make a slot).
-TILLANDSIAS_LANE_KV_MIB_PER_1K_DEFAULT='Qwen4-35B-A3B-GGUF|20
-Qwen3-4B-Instruct-2507-GGUF|77
-Qwen3-Embedding-4B-GGUF|144'
+TILLANDSIAS_LANE_KV_MIB_PER_1K_F16_DEFAULT='Qwen4-35B-A3B-GGUF|38
+default|144'
+# $1 model id, $2 its load args -> MiB of KV cache per 1k tokens of ctx.
+_tll_kv_per_1k() {
+    printf '%s\n' "${TILLANDSIAS_LANE_KV_MIB_PER_1K_F16-$TILLANDSIAS_LANE_KV_MIB_PER_1K_F16_DEFAULT}" \
+        | awk -F'|' -v m="$1" -v a=" $2 " '
+            function half(re,   t) {
+                t = ""
+                if (match(a, re)) { t = substr(a, RSTART, RLENGTH); sub(/^ +-[-a-z]+[ =]+/, "", t); sub(/ +$/, "", t) }
+                return t == "q8_0" ? 17 / 32 : t == "q4_0" ? 9 / 32 : 1
+            }
+            $1 == m && b == "" { b = $2 }
+            $1 == "default" { d = $2 }
+            END {
+                if (b == "") b = (d == "" ? 144 : d)
+                k = half(" (-ctk|--cache-type-k)[ =]+[^ ]+ ")
+                v = half(" (-ctv|--cache-type-v)[ =]+[^ ]+ ")
+                printf "%.6g", b * (k + v) / 2
+            }'
+}
 _tll_free_mib() {  # $1 gpu|cpu -> whole MiB free, or nothing when unknown
     _tlf_re='free_vram|vram_free|available_vram'
     [ "$1" = cpu ] && _tlf_re='free_ram|ram_free|available_ram|free_memory|available_memory'
@@ -741,8 +783,7 @@ _tll_fit_filter() {
         _tlff_dev=gpu
         case " $_tlff_args " in *" -ngl 0 "* | *" --gpu-layers 0 "* | *" --n-gpu-layers 0 "*) _tlff_dev=cpu ;; esac
         _tlff_gb=$(awk -v m="$_tlff_m" '$1 == m { print $2; exit }' "$_tll_dir/catalog")
-        _tlff_kv=$(printf '%s\n' "${TILLANDSIAS_LANE_KV_MIB_PER_1K-$TILLANDSIAS_LANE_KV_MIB_PER_1K_DEFAULT}" \
-            | awk -F'|' -v m="$_tlff_m" '$1 == m { print $2; exit }')
+        _tlff_kv=$(_tll_kv_per_1k "$_tlff_m" "$_tlff_args")
         _tlff_need=$(awk -v g="$_tlff_gb" -v c="${_tlff_ctx:-0}" -v k="${_tlff_kv:-144}" \
             'BEGIN { if (g == "" || g + 0 <= 0) { print "unknown"; exit } printf "%d", g * 1024 * 1.1 + c / 1024 * k }')
         _tlff_why=""

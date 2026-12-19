@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: gpu-job-room-by-host-strategy
+    field: title
+    value: 'A GPU job gets room by host strategy: demote placement (more --n-cpu-moe) on discrete VRAM; on unified memory the big model is unloaded between turns while a small chat model stays loaded; restored after; context never reduced; a busy fat model is waited for, never replaced'
+    ts: "2026-12-19T04:47:15Z"
+    host: windows
+    replaces_sha256: "f1473747e80b6969d7da35c2a79eac30c2ed995abaef9eb10893a8e71e44b767"
+
+events:
+  - packet_id: gpu-job-room-by-host-strategy
+    event:
+      type: note
+      ts: "2026-12-19T04:47:15Z"
+      host: windows
+      summary: |-
+        operator correction 2026-12-18: a small chat model stays loaded while the big one is out for a GPU job; the app shows nothing about it
