@@ -19,3 +19,11 @@
 ## 5. Proof
 - [x] 5.1 Unit tests that fail on the pre-change code
 - [x] 5.2 Live: project + Mathlib cache get + build using a Mathlib lemma + lean-lsp-mcp goal query (evidence in the PR)
+
+## 6. Review of #2570 (doris; coordinator ruling on toolchains)
+- [x] 6.1 One prepare slot per toolchain (test fails on the shared slot)
+- [x] 6.2 Lake command lines parsed like lake; link before new/init; disk check only when Mathlib is not unpacked; refuse a tmpfs .lake
+- [x] 6.3 Prune dangling toolchain links and a stale default on start
+- [x] 6.4 Proxy: release.lean-lang.org, mathlib4.lean-cache.cloud, lakecache.blob.core.windows.net
+- [x] 6.5 Toolchains per project; only the Mathlib download cache shared
+- [x] 6.6 Disk remedy names what frees the space; memory sized to the host; idle MCP server; pinned Python deps; licence register

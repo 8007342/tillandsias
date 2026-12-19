@@ -35,6 +35,39 @@ local function refuse(reason, remedy)
     os.exit(UNAVAILABLE)
 end
 
+-- In a project with no Lean, `lean-mcp` is a quiet MCP server with no tools
+-- instead of a failed one (doris review of #2570): every harness lists it as
+-- connected, nothing is built, and its instructions say how to start Lean.
+local IDLE_NOTE = "No Lean project here (no lean-toolchain file), so this server has no tools. "
+    .. "Start one with `lake new <name> math` in the project (see the lean4 cheatsheet), then restart the agent session."
+
+local function idle_server()
+    local function reply(id, result)
+        io.stdout:write('{"jsonrpc":"2.0","id":' .. id .. ',"result":' .. result .. '}\n')
+        io.stdout:flush()
+    end
+    for line in io.stdin:lines() do
+        local id = line:match('"id"%s*:%s*(%-?%d+)') or line:match('"id"%s*:%s*("[^"]*")')
+        local method = line:match('"method"%s*:%s*"([^"]+)"') or ""
+        if id then
+            if method == "initialize" then
+                local version = line:match('"protocolVersion"%s*:%s*"([^"]+)"') or "2025-06-18"
+                reply(id, '{"protocolVersion":"' .. version .. '","capabilities":{"tools":{}},'
+                    .. '"serverInfo":{"name":"lean","version":"idle"},"instructions":"' .. IDLE_NOTE .. '"}')
+            elseif method == "tools/list" then
+                reply(id, '{"tools":[]}')
+            elseif method == "ping" then
+                reply(id, '{}')
+            else
+                io.stdout:write('{"jsonrpc":"2.0","id":' .. id .. ',"error":{"code":-32601,"message":"'
+                    .. IDLE_NOTE .. '"}}\n')
+                io.stdout:flush()
+            end
+        end
+    end
+    os.exit(0)
+end
+
 local called = (arg[0] or "lean"):match("([^/]+)$")
 local PROGRAMS = { lean = "lean", lake = "lake", elan = "elan", ["lean-mcp"] = "lean-lsp-mcp" }
 local program = PROGRAMS[called] or "lean"
@@ -46,8 +79,7 @@ if called == "lean-mcp" then
     local found = h and (h:read("a") or "") or ""
     if h then h:close() end
     if ROOT == "" or found == "" then
-        refuse("not-a-lean-project",
-            "no lean-toolchain file in this project; start one with `lake new <name> math` (see the lean4 cheatsheet), then restart the agent")
+        idle_server()
     end
 end
 

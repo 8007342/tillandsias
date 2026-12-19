@@ -38,11 +38,13 @@ check is a claim, not a result.
 - Host (`toolchain_exec.rs`): `lean` joins `flutter` as a known toolchain.
   A lean session runs one of `lean`, `lake`, `elan`, `lean-lsp-mcp` (closed
   list) through the image's entry `tillandsias-lean`, with the shared per-user
-  volume `tillandsias-lean-cache` (elan's extra toolchains, Mathlib's
-  compressed cache) and a 16 GB memory ceiling. lean-lsp-mcp's four remote
+  volume `tillandsias-lean-cache` (Mathlib's compressed downloads
+  only) and a memory ceiling of 16 GiB or three quarters of a
+  smaller host. Toolchains stay per project (elan home on the project cache):
+  a shared one would let one project replace another's `lean`. lean-lsp-mcp's four remote
   search tools are disabled by environment.
-- In the image, `lean-setup.lua` links the pinned toolchain into the shared
-  elan home, redirects a project's `.lake` to the durable project cache
+- In the image, `lean-setup.lua` links the pinned toolchain into the project's
+  own elan home (pruning links an image bump left dangling), redirects a project's `.lake` to the durable project cache
   (never the `~/src` tmpfs), trims the shared Mathlib cache to its cap before
   a fetch and refuses a fetch with too little room
   (`refused:lean:disk:<free>MiB/<need>MiB`).
@@ -54,9 +56,11 @@ check is a claim, not a result.
   `lean-toolchain` file, so registering it never builds the image for a user
   with no Lean project.
 - Proxy (`registries` tier): the exact hosts `elan.lean-lang.org`,
-  `releases.lean-lang.org`, `reservoir.lean-lang.org` (Lake's package index,
-  measured: `lake new <name> math` resolves Mathlib there), `cache.mathlib.org`
-  (no leading dot, so
+  `release.lean-lang.org` (elan channels), `releases.lean-lang.org`,
+  `reservoir.lean-lang.org` (Lake's package index,
+  measured: `lake new <name> math` resolves Mathlib there), `cache.mathlib.org`,
+  `mathlib4.lean-cache.cloud` and `lakecache.blob.core.windows.net` (Mathlib
+  v4.15.0 to v4.31.0) (no leading dot, so
   `loogle.lean-lang.org` stays refused). GitHub hosts lake clones from are
   already in `vcs`.
 - Cheatsheet `build/lean4.md`: starting a project, `lake build`,

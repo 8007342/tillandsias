@@ -16,7 +16,9 @@
 #     the project's durable cache (.lake is redirected there by
 #     tillandsias-lean-setup), never on the ~/src tmpfs.
 #   - Further toolchains a project's lean-toolchain names: elan installs them
-#     into the shared cache (ELAN_HOME), not the image.
+#     into THAT project's cache (ELAN_HOME), not the image and never a shared
+#     place: one project must not replace the `lean` that checks another's
+#     proofs. Only the content-addressed Mathlib downloads are shared.
 #   - A prover model, and lean-lsp-mcp's remote search tools (disabled below).
 FROM docker.io/library/debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
 # 1958-yfib: our recipe's licence, not the base's; credits in docs/credits.
@@ -55,13 +57,16 @@ RUN apt-get update \
 
 USER forge
 # The image's elan home is read-only seed material; at run time ELAN_HOME
-# points into the shared cache and tillandsias-lean-setup links this
-# toolchain there (so a second toolchain never needs a rebuild).
+# points into the project cache and lean-setup.lua links this toolchain
+# there (so another toolchain never needs a rebuild).
 ENV ELAN_HOME=/opt/elan \
     PATH=/opt/elan/bin:/opt/lean-lsp-mcp/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     TILLANDSIAS_LEAN_SEED=/opt/elan \
     TILLANDSIAS_LEAN_DEFAULT_TOOLCHAIN=leanprover/lean4:v4.37.1 \
     LEAN_MCP_DISABLED_TOOLS=lean_leansearch,lean_loogle,lean_leanfinder,lean_hammer_premise
+
+# 2959-c7x8: lean-lsp-mcp and every dependency pinned by version.
+COPY lean-lsp-mcp.requirements.txt /opt/lean-lsp-mcp.requirements.txt
 
 RUN set -eu; \
     arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
@@ -87,7 +92,9 @@ RUN set -eu; \
     elan default "leanprover/lean4:v${LEAN_VERSION}"; \
     lean --version; lake --version; \
     python3 -m venv /opt/lean-lsp-mcp; \
-    /opt/lean-lsp-mcp/bin/pip install --no-cache-dir "lean-lsp-mcp==${LEAN_LSP_MCP_VERSION}"; \
+    grep -qx "lean-lsp-mcp==${LEAN_LSP_MCP_VERSION}" /opt/lean-lsp-mcp.requirements.txt; \
+    /opt/lean-lsp-mcp/bin/pip install --no-cache-dir --no-deps -r /opt/lean-lsp-mcp.requirements.txt; \
+    /opt/lean-lsp-mcp/bin/pip check; \
     lean-lsp-mcp --help >/dev/null
 
 COPY --chown=root:root lean-setup.lua /usr/local/lib/tillandsias/lean-setup.lua

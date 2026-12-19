@@ -34,7 +34,7 @@ pull_recipe: see-section-pull-on-demand
 | `lake env lean File.lean` | Checks one file |
 | `lake update` | Moves the dependencies after you edit `lean-toolchain` or `lakefile` |
 | `elan show` | The toolchain this project uses |
-| `lean-mcp` | The agent's Lean MCP server (registered as `lean`). Starts only in a project that has a `lean-toolchain` file. |
+| `lean-mcp` | The agent's Lean MCP server (registered as `lean`). In a project without a `lean-toolchain` file it lists no tools; restart the agent after `lake new`. |
 
 `lean`, `lake`, `elan` and `lean-mcp` run in the sibling image against this
 project's files. Run them inside the project directory.
@@ -92,13 +92,13 @@ services.
 ## Common pitfalls
 
 - **`sorry` compiles.** `lake build` succeeds with a warning. Always check with `#print axioms`.
-- **Do not build Mathlib from source.** It takes about an hour and ~20 GB. If `lake build` starts compiling Mathlib files, stop it and run `lake exe cache get`. If no cache exists for your Mathlib revision, pin a released revision instead.
+- **Do not build Mathlib from source.** It takes about an hour and ~20 GB. If `lake build` starts compiling Mathlib files, stop it and run `lake exe cache get`. The proxy lists the cache hosts of Mathlib tags from v4.15.0 on (read from their sources); older tags are not checked. If no cache exists for your revision, move to a tagged release.
 - **Disk.** Plan about 12 GB for the first Mathlib project and about 8 GB for each further one: the image 3.8 GB once, ~0.48 GB of compressed Mathlib cache per revision (shared by all projects), 7.7 GB unpacked per project (measured).
-- **`.lake` is moved off the RAM disk.** `~/src` is a tmpfs that is lost with the forge. The first `lake` in a project makes `.lake` a link to `~/.cache/tillandsias-project/lean/lake/<project>`. If an older `.lake` directory is already there, the tool prints the command to move it.
-- **A cache fetch needs room.** `lake exe cache get` and `lake update` are refused with `refused:lean:disk:<free>MiB/<need>MiB` when the project cache has less than 8 GiB free.
+- **`.lake` is moved off the RAM disk.** `~/src` is a tmpfs that is lost with the forge. The first `lake` in a project makes `.lake` a link to `~/.cache/tillandsias-project/lean/lake/<project>`. This also holds for `lake +<toolchain> new …` and `lake -d <dir> …`. If an older `.lake` directory is already there, the tool prints the command to move it and refuses to unpack Mathlib into it (`refused:lean:lake-on-tmpfs:`).
+- **A cache fetch needs room.** Unpacking Mathlib into a project that has none yet (`lake new … math`, `lake exe cache get`, `lake update`, `lake build`) is refused with `refused:lean:disk:<free>MiB/<need>MiB` when the project cache has less than 8 GiB free. To free space, delete builds of projects you no longer use under `~/.cache/tillandsias-project/lean/lake/` (about 7.7 GB each), or free space on the host.
 - **The shared Mathlib cache has a cap.** Before each fetch, the oldest files are deleted until the cache is under its cap (20 GB by default; set `lean_cache_cap_gb` under `[forge]` in the Tillandsias `config.toml`).
-- **Memory.** A parallel Mathlib build peaked near 14 GB (page cache included). Each Lean session has a 16 GB limit.
-- **Two projects, two toolchains.** Each project's `lean-toolchain` decides its version. A version other than the built-in one is downloaded once into the shared cache.
+- **Memory.** A parallel Mathlib build peaked near 14 GB (page cache included). Each Lean session is limited to 16 GiB, or three quarters of a smaller computer's memory.
+- **Two projects, two toolchains.** Each project's `lean-toolchain` decides its version. A version other than the built-in one is downloaded into this project's own cache (`~/.cache/tillandsias-project/lean/elan`, ~3 GB). Toolchains are never shared between projects, so no project can change the `lean` that checks another's proofs. Only Mathlib's downloads are shared.
 
 ## Provenance
 

@@ -22,19 +22,40 @@ program named by the request SHALL be refused before podman runs.
 
 ### Requirement: Mathlib lives in caches, not the image or the RAM disk
 
-The image SHALL NOT contain Mathlib. The compressed Mathlib cache and extra
-toolchains SHALL live in the shared per-user volume `tillandsias-lean-cache`;
-a project's `.lake` SHALL be placed on the durable project cache, never on
-the `~/src` tmpfs. Before a Mathlib cache fetch the shared Mathlib cache SHALL
-be trimmed, oldest files first, to a configurable cap (`[forge]
-lean_cache_cap_gb`, default 20 GB), and the fetch SHALL be refused with
+The image SHALL NOT contain Mathlib. ONLY the compressed, content-addressed
+Mathlib download cache SHALL be shared, in the per-user volume
+`tillandsias-lean-cache`. Toolchains SHALL NOT be shared: each project's elan
+home (the toolchains that run) SHALL live on that project's own durable
+cache, so that no project can replace the `lean` that checks another
+project's proofs (coordinator ruling on integrity grounds, review of #2570).
+On start, a toolchain link whose target is gone (an image bump) SHALL be
+removed and a default naming a missing toolchain reset. A project's `.lake`
+SHALL be placed on the durable project cache, never on the `~/src` tmpfs,
+before any `lake` command runs, whatever the command line's shape (a leading
+`+<toolchain>`, options before or after the subcommand, `-d/--dir`, the
+`math` and `math-lax` templates). Before a command that unpacks Mathlib into a
+project that has none, the shared Mathlib cache SHALL be trimmed, oldest
+files first, to a configurable cap (`[forge] lean_cache_cap_gb`, default
+20 GB), and the command SHALL be refused with
 `refused:lean:disk:<free>MiB/<need>MiB` when the project cache has less room
-than one Mathlib project needs.
+than one Mathlib project needs, or with `refused:lean:lake-on-tmpfs:` when
+`.lake` is a directory on the tmpfs. The remedy SHALL name what frees the
+space.
 
 #### Scenario: the first lake in a project
 
 - **WHEN** `lake` runs in a project directory under `~/src` that has a `lean-toolchain` file and no `.lake`
 - **THEN** `.lake` is created as a link into the project cache and the build writes there
+
+#### Scenario: Mathlib's documented form
+
+- **WHEN** `lake +leanprover/lean4:v4.36.0 new proofs math` runs under `~/src`
+- **THEN** `proofs/.lake` is a link into the project cache before lake starts, and the disk check runs
+
+#### Scenario: an image bump
+
+- **WHEN** the project's elan home links a toolchain the current image no longer carries
+- **THEN** the link is removed at the next start, and a project pinned to that version downloads it into its own elan home
 
 #### Scenario: a fetch without room
 
@@ -45,14 +66,14 @@ than one Mathlib project needs.
 
 The forge SHALL register `lean-lsp-mcp` as the `lean` MCP server, run in the
 sibling image, with `lean_leansearch`, `lean_loogle`, `lean_leanfinder` and
-`lean_hammer_premise` disabled. The server SHALL start only in a project that
-has a `lean-toolchain` file, so that registering it never builds the image for
-a project without Lean.
+`lean_hammer_premise` disabled. In a project with no `lean-toolchain` file the
+server SHALL answer as an MCP server with no tools whose instructions say how
+to start a Lean project, and SHALL NOT build the image.
 
 #### Scenario: a project without Lean
 
 - **WHEN** an agent harness starts `lean-mcp` in a project with no `lean-toolchain` file
-- **THEN** it exits 69 with `refused:lean:not-a-lean-project` and no image is built
+- **THEN** it lists no tools, its instructions name `lake new <name> math`, and no image is built
 
 #### Scenario: the tool list
 
