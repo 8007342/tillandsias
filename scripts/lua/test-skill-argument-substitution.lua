@@ -14,8 +14,9 @@
 -- Verdict: ok:skill-argument-substitution-fixture:<n> arms | violation:...:<n>-failed
 
 local fixture = require "common.fixture"
+local shell = require "common.shell"
 local T = fixture.new("skill-argument-substitution-fixture")
-local SH, PLAN, ROOT = fixture.posix_shell(), fixture.plan_binary(), fixture.repo_root()
+local PLAN, ROOT = fixture.plan_binary(), fixture.repo_root()
 if PLAN == "" then T:refuse("no-plan-binary") end
 local W = T:scratch()
 local function has(s, x) return s:find(x, 1, true) ~= nil end
@@ -65,7 +66,7 @@ if not tag then T:refuse("no-tag-in-readme") end
 local body = fs.read("skills/smoke-curl-install-and-test-e2e/SKILL.md"):gsub("\r", ""):gsub("%$%d", (tag:gsub("%%", "%%%%")))
 local function sh(script, e)
     e = e or {}; e.PATH, e.HOME, e.TILLANDSIAS_PLAN_BIN = env.get("PATH"), env.get("HOME"), PLAN
-    local r = T:run{ SH, "-s", cwd = ROOT, env = e, stdin = script, timeout_ms = 60000 }
+    local r = shell.run("skill-argument-substitution", script, { cwd = ROOT, env = e, timeout_ms = 60000 })
     return r.code, (r.stdout or ""), (r.stdout or "") .. (r.stderr or "")
 end
 local blocks = 0
