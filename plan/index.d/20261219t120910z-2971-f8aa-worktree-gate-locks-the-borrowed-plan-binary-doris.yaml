@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: worktree-gate-locks-the-borrowed-plan-binary
+    order: 2971-f8aa
+    status: ready
+    kind: enhancement
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [plan, gate, concurrency]
+    related: [2527-pbin]
+    title: "a gate in a worktree takes a shared lock on the plan binary it borrows from the main clone"
+    context: |
+      From the review of 2527-pbin. A worktree may borrow the main clone's plan binary. A rebuild there can replace it while the
+      worktree's gate runs. Low likelihood, and a swap fails the surface check at the next resolve.
+    next_action: "take a shared lock on the borrowed binary for the length of the gate"
+    exit_criteria:
+      - "a rebuild in the main clone cannot replace the binary while a worktree gate is using it"
+    verifiable_closure: "a fixture that starts a replacement during a worktree gate, red before and green after"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-19T12:09:10Z", host: doris, summary: "asked for by the coordinator after memo's review"}
