@@ -464,7 +464,7 @@ write(WC .. "/" .. cap, "capabilities:\n  - ts: \"2026-01-01T00:00:00Z\"\n    ho
 local op1, ep1 = helper(cap)
 T:arm("ARM P: a new host's capability row reaches trunk", op1:match("^ok:fragments%-on%-trunk:.*:1$") ~= nil, "'" .. op1 .. "'\n" .. tail(ep1, 8))
 G("add", cap); G("commit", "-q", "-m", "capabilities: newhost")
-plan("set-field", "1-aaaa", "title", "after the pending row", "--host", "fixture-osx", "--reason", "pending fixture")
+plan("set-field", "1-aaaa", "progress_summary", "after the pending row", "--host", "fixture-osx", "--reason", "pending fixture")
 local fp2 = untracked_fragment()
 local op2, ep2 = helper(fp2)
 T:arm("ARM P: an unrelated fragment is pushed while that row is pending", fp2 ~= "" and op2:match("^ok:fragments%-on%-trunk:.*:1$") ~= nil, "'" .. op2 .. "'\n" .. tail(ep2, 8))
