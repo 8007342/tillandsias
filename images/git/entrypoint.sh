@@ -252,7 +252,7 @@ if [ "${TILLANDSIAS_BRANCH_GRAMMAR_HINT+set}" != "set" ]; then
     TILLANDSIAS_BRANCH_GRAMMAR_HINT='main | linux-next | windows-next | osx-next | gh-pages | release/* | claude/* | revert-* | agent/<host>/<base>/<yyyymmdd>-<slug> | work/<order> | salvage/<host>/<yyyymmdd>-<slug>'
 fi
 if [ "${TILLANDSIAS_YAML_GATE_EXEMPT_REFS+set}" != "set" ]; then
-    TILLANDSIAS_YAML_GATE_EXEMPT_REFS='refs/heads/salvage/*'
+    TILLANDSIAS_YAML_GATE_EXEMPT_REFS='refs/heads/salvage/* refs/heads/forge-snapshot/*'
 fi
 # The rescue-ref namespace the discipline check (1443-uit6) always admits, and
 # how its messages name it. Config, not hook code, like every other branch

@@ -3,14 +3,14 @@
 --
 -- test-forge-exit-snapshot.lua — a forge that ends with unsaved work saves it to the enclave
 -- mirror before teardown, without touching the tree, without credentials or oversize files, on
--- one salvage ref per session, bounded in time, and never changes the agent's exit status.
+-- one forge-snapshot ref per session, bounded in time, and never changes the agent's exit status.
 -- demon_attack 2026-12-19: a forge wrote a handoff and ~117 lines of fixes, never committed,
 -- and teardown took them. memo's review (2026-12-19) found secrets and a 60 MB file pushed, an
 -- unbounded ref per exit, and a 60 s push longer than the 30 s stop grace.
 --
 -- Real bare remote and clone; the agent is `true` or `false`. No forge, no podman.
 --
---   1 DIRTY    tracked edits and an untracked file reach salvage/<host>/<day>-<session>; tree and
+--   1 DIRTY    tracked edits and an untracked file reach forge-snapshot/<host>/<day>-<session>; tree and
 --              index untouched; the agent's rc 1 is kept
 --   2 CLEAN    nothing unsaved: note:forge-snapshot:clean and no ref
 --   3 UNPUSHED a commit no remote branch holds, clean tree: pushed
@@ -21,6 +21,9 @@
 --   7 ONE REF  the same tree again is not pushed; a changed tree fast-forwards the same ref
 --   8 BOUNDED  a remote that hangs: failed:timed-out within the cap, rc kept
 --   9 DETACHED a detached HEAD with edits is saved
+--  10 COMMIT   an unpushed commit holding a token is not carried: skipped:commit:<sha>, the snapshot
+--              is parented on the last pushed commit, and the token is in no pushed object
+--  11 BINARY   a token inside a binary file is found (grep -a) and the file left out
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-exit-snapshot.lua
 -- Verdict: ok:forge-exit-snapshot:<n> arms | violation:forge-exit-snapshot:<n>-failed
@@ -29,7 +32,7 @@ local fixture = require "common.fixture"
 local T = fixture.new("forge-exit-snapshot")
 local ROOT = fixture.repo_root()
 local SNAP = ROOT .. "/images/default/forge-exit-snapshot.sh"
-local PUSHED = "note:forge%-snapshot:pushed:(salvage/[%w%._/%-]+):(%x+)"
+local PUSHED = "note:forge%-snapshot:pushed:(forge%-snapshot/[%w%._/%-]+):(%x+)"
 
 local function git(dir, ...)
     local r = T:run{ "git", "-C", dir, ... }
@@ -57,7 +60,7 @@ local function snapshot(dir, agent, extra)
 end
 
 local function refs(remote)
-    return (git(remote, "for-each-ref", "--format=%(refname)", "refs/heads/salvage/"))
+    return (git(remote, "for-each-ref", "--format=%(refname)", "refs/heads/forge-snapshot/"))
 end
 
 local function nrefs(remote)
@@ -77,8 +80,8 @@ do
     local ref = (r.stderr or ""):match(PUSHED)
     local files = ref and git(remote.abs, "ls-tree", "--name-only", "refs/heads/" .. ref) or ""
     local readme = ref and git(remote.abs, "show", "refs/heads/" .. ref .. ":README") or ""
-    T:arm("1 DIRTY unsaved work reaches the session's salvage ref, tree and index untouched, rc kept",
-        r.code == 1 and ref == "salvage/yoga/20261219-s1" and files:find("HANDOFF.md", 1, true)
+    T:arm("1 DIRTY unsaved work reaches the session's snapshot ref, tree and index untouched, rc kept",
+        r.code == 1 and ref == "forge-snapshot/yoga/20261219-s1" and files:find("HANDOFF.md", 1, true)
             and readme:find("handoff edit", 1, true) and st_before == git(w.abs, "status", "--porcelain")
             and idx_before == git(w.abs, "ls-files", "-s"),
         "rc=" .. tostring(r.code) .. " ref=" .. tostring(ref) .. " files=" .. files .. " stderr=" .. tostring(r.stderr))
@@ -174,14 +177,14 @@ do
     fs.write(w.rel .. "/HANDOFF.md", "next steps\n")
     local r1 = snapshot(w.abs, "true")
     local r2 = snapshot(w.abs, "true")
-    local first = git(remote.abs, "rev-parse", "refs/heads/salvage/yoga/20261219-s1")
+    local first = git(remote.abs, "rev-parse", "refs/heads/forge-snapshot/yoga/20261219-s1")
     fs.write(w.rel .. "/HANDOFF.md", "next steps, more\n")
     local r3 = snapshot(w.abs, "true")
-    local second = git(remote.abs, "rev-parse", "refs/heads/salvage/yoga/20261219-s1")
+    local second = git(remote.abs, "rev-parse", "refs/heads/forge-snapshot/yoga/20261219-s1")
     local _, ff = git(remote.abs, "merge-base", "--is-ancestor", first, second)
     T:arm("7 ONE REF the same tree is not pushed again; a change fast-forwards the one ref",
         (r1.stderr or ""):find("pushed:", 1, true)
-            and (r2.stderr or ""):find("note:forge-snapshot:already-snapshotted:salvage/yoga/20261219-s1", 1, true)
+            and (r2.stderr or ""):find("note:forge-snapshot:already-snapshotted:forge-snapshot/yoga/20261219-s1", 1, true)
             and (r3.stderr or ""):find("pushed:", 1, true) and first ~= second and ff == 0 and nrefs(remote.abs) == 1,
         "refs=" .. nrefs(remote.abs) .. " ff=" .. tostring(ff) .. " second=" .. tostring(r2.stderr) .. " third=" .. tostring(r3.stderr))
 end
@@ -206,6 +209,39 @@ do
     local ref = (r.stderr or ""):match(PUSHED)
     T:arm("9 DETACHED a detached HEAD's edits are saved",
         ref ~= nil and nrefs(remote.abs) == 1, "stderr=" .. tostring(r.stderr))
+end
+
+-- 10 COMMIT
+do
+    local w, remote = world("commit")
+    local tok = "ghp_" .. string.rep("B", 36)
+    fs.write(w.rel .. "/conf.yaml", "token: " .. tok .. "\n")
+    T:must{ "git", "-C", w.abs, "add", "conf.yaml" }
+    T:must{ "git", "-C", w.abs, "commit", "-q", "-m", "oops" }
+    local bad = git(w.abs, "rev-parse", "HEAD")
+    fs.write(w.rel .. "/conf.yaml", "token: from-env\n")
+    fs.write(w.rel .. "/HANDOFF.md", "next steps\n")
+    local r = snapshot(w.abs, "true")
+    local ref = (r.stderr or ""):match(PUSHED)
+    local leaked = ref and git(remote.abs, "log", "-p", "refs/heads/" .. ref) or ""
+    local _, carried = git(remote.abs, "cat-file", "-e", bad)
+    T:arm("10 COMMIT an unpushed commit holding a token is not carried, and named",
+        ref ~= nil and (r.stderr or ""):find("note:forge-snapshot:skipped:commit:" .. bad, 1, true)
+            and not leaked:find(tok, 1, true) and carried ~= 0 and leaked:find("HANDOFF.md", 1, true),
+        "carried=" .. tostring(carried) .. " leaked=" .. tostring(leaked:find(tok, 1, true)) .. " stderr=" .. tostring(r.stderr))
+end
+
+-- 11 BINARY
+do
+    local w, remote = world("binary")
+    fs.write(w.rel .. "/blob.bin", "\0\1\2 ghp_" .. string.rep("C", 36) .. " \0\3")
+    fs.write(w.rel .. "/notes.md", "work\n")
+    local r = snapshot(w.abs, "true")
+    local ref = (r.stderr or ""):match(PUSHED)
+    local files = ref and git(remote.abs, "ls-tree", "-r", "--name-only", "refs/heads/" .. ref) or ""
+    T:arm("11 BINARY a token inside a binary file is found and the file left out",
+        ref ~= nil and not files:find("blob.bin", 1, true) and (r.stderr or ""):find("skipped:content:blob.bin", 1, true),
+        "files=" .. files .. " stderr=" .. tostring(r.stderr))
 end
 
 T:finish()
