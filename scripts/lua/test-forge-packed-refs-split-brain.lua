@@ -23,7 +23,7 @@
 -- ok:forge-packed-refs-split-brain:3 | FAIL: <why> then
 -- violation:forge-packed-refs-split-brain:<case>
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local rel = "target/plan-scratch/packed-refs-" .. tostring(time.now_ms())
 local WORK = root .. "/" .. rel
 local function cleanup() proc.run{ argv = { "find", WORK, "-delete" }, timeout_ms = 60000 } end
