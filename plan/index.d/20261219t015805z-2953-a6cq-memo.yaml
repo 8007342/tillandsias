@@ -1,0 +1,73 @@
+packets:
+  - packet_id: forecast-ratify-synthesis-agreement-shared-kv-table
+    order: 2953-a6cq
+    status: ready
+    kind: chore
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, inference, lemonade, experts]
+    related: [2568-tj5m, 2948-3spn, 2950-sviz]
+    title: "operator 2026-12-19: ratify forecast items, synthesis agreement sentence, one KV-cache table"
+    verifiable_closure: "litmus:router-resident-guard (arms 19 KV-SHARED, 20 KV-PARITY), litmus:inference-lemonade-profile-reapply, and cargo test -p tillandsias-plan synthesis_prompt_reads_agreement_as_agreement"
+    context: |
+      Operator-approved 2026-12-19 (operator, coordinator session), relayed by the coordinator. Three follow-ups to #2546, #2551 and #2554/#2559:
+      (a) local-model-resource-forecast: 1 s memory bursts during loads, Lemonade auto_evict off, PSI replacing the 15 s memory_stall_watch loop are approved; ratify in design/spec/tasks and file the implementation rows.
+      (b) the #2551 synthesis-prompt sentence, verbatim: "When several excerpts, or one excerpt's `also_in` sources, say the same thing, that is agreement, not ambiguity: answer from them."
+      (c) the router's coldLoadRefused KV table (#2559) and the lane fit guard's table (#2554) become ONE kv_mib_per_1k_f16 table in images/default/local-models-roles.json, scaled by ctk/ctv.
+    next_action: "On work/2953-a6cq: openspec edits, AGREEMENT_NOT_AMBIGUITY in domain_synthesis_body with a unit test, kv_mib_per_1k_f16 in the role map read by the router and rendered into the lane, router-resident-guard arms 19 KV-SHARED and 20 KV-PARITY."
+    exit_criteria:
+      - "design.md, spec.md and tasks.md mark the three items approved 2026-12-19 (operator, coordinator session) with concrete tasks"
+      - "every domain's synthesis prompt carries the sentence verbatim (unit test)"
+      - "router and lane read one table; KV-SHARED and KV-PARITY green; router-resident-guard and inference-lemonade-profile-reapply still pass"
+    events:
+    - {type: filed, ts: "2026-12-19T01:58:05Z", host: memo, summary: "p2 chore: operator-approved follow-up to #2546/#2551/#2559"}
+  - packet_id: lane-lemonade-auto-evict-off
+    order: 2954-yszu
+    status: pending
+    kind: feature
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, inference, lemonade]
+    related: [2568-tj5m]
+    title: "disable Lemonade's own auto_evict in the lane (operator-approved 2026-12-19)"
+    unscoreable: "unpinnable-until-the-guard-exists: the auto_evict=false arm lands in scripts/lua/test-inference-lemonade-profile-reapply.lua (litmus:inference-lemonade-profile-reapply) in the same commit"
+    context: |
+      Operator-approved 2026-12-19 (operator, coordinator session), ratified in local-model-resource-forecast by 2953-a6cq.
+      lemond's key is auto_evict (with auto_evict_threshold_pct 0.9) in resources/defaults.json; 2026.48.3 (cached on memo
+      at ~/.cache/tillandsias/models/.tools/lemonade/2026.48.3) ships it false. Lemonade's auto_evict polls nvidia-smi every 2 s
+      plus a 5 s tick; the tray's admission decides eviction instead.
+    next_action: "images/inference/lemonade-lane.sh: config set auto_evict=false beside the other config set calls; note when lemond refuses the key; check the key at 2026.50.5; litmus arm."
+    exit_criteria:
+      - "the lane sends config set auto_evict=false on every start; a refusal is logged, not fatal"
+      - "litmus arm asserts the call against a stub lemond"
+    events:
+    - {type: filed, ts: "2026-12-19T01:58:05Z", host: memo, summary: "p2: auto_evict off, operator-approved 2026-12-19"}
+  - packet_id: memory-stall-watch-psi-trigger
+    order: 2955-2itx
+    status: pending
+    kind: feature
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, tray, memory-pressure]
+    related: [2568-tj5m]
+    title: "PSI trigger replaces the 15 s memory_stall_watch poll (operator-approved 2026-12-19)"
+    unscoreable: "unpinnable-until-the-guard-exists: memory_stall_watch PSI unit tests with a fixture trigger land in the same commit"
+    context: |
+      Operator-approved 2026-12-19 (operator, coordinator session), ratified in local-model-resource-forecast by 2953-a6cq.
+      crates/tillandsias-headless/src/memory_stall_watch.rs polls every 15 s; a /proc/pressure/memory trigger (unprivileged
+      window >= 2 s) fires the same notify_memory_stall callback at about zero cost.
+    next_action: "memory_stall_watch: register a PSI trigger and block on it; keep the poll only where PSI is absent; arm with a fixture trigger."
+    exit_criteria:
+      - "on a host with PSI no 15 s poll runs; a stall fires notify_memory_stall from the trigger"
+      - "without PSI the old poll still runs (fallback logged)"
+    events:
+    - {type: filed, ts: "2026-12-19T01:58:05Z", host: memo, summary: "p2: PSI replaces memory_stall_watch loop, operator-approved 2026-12-19"}
