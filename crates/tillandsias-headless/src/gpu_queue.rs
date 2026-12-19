@@ -8,10 +8,20 @@
 //! @trace order:1955-rjv3, order:1956-x7xp (spec: openspec/changes/studio-asset-pipeline, not yet archived)
 #![cfg_attr(not(test), allow(dead_code))]
 
+use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, OnceLock};
 
+#[derive(Default)]
+struct Tickets {
+    next: u64,
+    serving: u64,
+    /// 2918-gnyp: the bytes each ticket needs, in order, the one on the
+    /// device first. None when the job does not know.
+    needs: VecDeque<Option<u64>>,
+}
+
 struct GpuQueue {
-    state: Mutex<(u64, u64)>, // (next ticket, now serving)
+    state: Mutex<Tickets>,
     turn: Condvar,
 }
 
@@ -23,7 +33,7 @@ fn gpu_queue() -> &'static GpuQueue {
 impl GpuQueue {
     fn new() -> Self {
         GpuQueue {
-            state: Mutex::new((0, 0)),
+            state: Mutex::new(Tickets::default()),
             turn: Condvar::new(),
         }
     }
@@ -36,26 +46,29 @@ impl Drop for GpuTurn {
     fn drop(&mut self) {
         let q = self.0;
         let mut st = q.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.1 += 1;
+        st.serving += 1;
+        st.needs.pop_front();
         q.turn.notify_all();
     }
 }
 
 /// Take a ticket and wait for the device. `queued` is told the number of
 /// jobs ahead each time it changes (only while waiting; a free device says
-/// nothing).
-pub fn wait_for_gpu(queued: &mut dyn FnMut(usize)) -> GpuTurn {
-    wait_on(gpu_queue(), queued)
+/// nothing). `need` is the GPU memory the job will use, in bytes, shown in
+/// gpu.status while it waits and runs; None when the job does not know.
+pub fn wait_for_gpu(need: Option<u64>, queued: &mut dyn FnMut(usize)) -> GpuTurn {
+    wait_on(gpu_queue(), need, queued)
 }
 
 /// [`wait_for_gpu`] on an explicit queue, so a test can own one (1969-scp2).
-fn wait_on(q: &'static GpuQueue, queued: &mut dyn FnMut(usize)) -> GpuTurn {
+fn wait_on(q: &'static GpuQueue, need: Option<u64>, queued: &mut dyn FnMut(usize)) -> GpuTurn {
     let mut st = q.state.lock().unwrap_or_else(|e| e.into_inner());
-    let ticket = st.0;
-    st.0 += 1;
+    let ticket = st.next;
+    st.next += 1;
+    st.needs.push_back(need);
     let mut last = None;
-    while st.1 != ticket {
-        let ahead = (ticket - st.1) as usize;
+    while st.serving != ticket {
+        let ahead = (ticket - st.serving) as usize;
         if last != Some(ahead) {
             last = Some(ahead);
             queued(ahead);
@@ -65,11 +78,26 @@ fn wait_on(q: &'static GpuQueue, queued: &mut dyn FnMut(usize)) -> GpuTurn {
     GpuTurn(q)
 }
 
-/// Image and studio jobs on this queue now: (running, waiting).
-fn depth(q: &GpuQueue) -> (u64, u64) {
+/// How many waiting jobs gpu.status lists by size; `waiting` counts them all.
+const JOBS_LISTED: usize = 8;
+
+/// Image and studio jobs on this queue now, with the GB each needs in the
+/// order they run. A job that declared no size is null, with the reason.
+fn jobs(q: &GpuQueue) -> serde_json::Value {
     let st = q.state.lock().unwrap_or_else(|e| e.into_inner());
-    let held = st.0 - st.1;
-    (held.min(1), held.saturating_sub(1))
+    let mut it = st.needs.iter().map(|n| n.map(gb));
+    let running: Vec<_> = it.by_ref().take(1).collect();
+    let waiting: Vec<_> = it.take(JOBS_LISTED).collect();
+    let unknown = running.iter().chain(&waiting).any(Option::is_none);
+    let mut out = serde_json::json!({
+        "running": running.len(),
+        "waiting": st.needs.len() - running.len(),
+        "need_gb": { "running": running, "waiting": waiting },
+    });
+    if unknown {
+        out["need_gb"]["reason"] = "a null job did not declare its need".into();
+    }
+    out
 }
 
 /// Who holds GPU memory now (nvidia-smi compute apps), when it can say.
@@ -388,7 +416,6 @@ impl Arbiter {
             book.status()
         };
         holders.extend(crate::imagegen_warm::holder());
-        let (running, waiting) = depth(gpu_queue());
         serde_json::json!({
             "released_image_engine": released,
             "holders": holders,
@@ -403,7 +430,7 @@ impl Arbiter {
             // whose tray relayed none.
             "memory": memory,
             // 2918-gnyp: image and studio jobs taking turns on the device.
-            "gpu_jobs": { "running": running, "waiting": waiting },
+            "gpu_jobs": jobs(gpu_queue()),
             // 2778-zczq: per-lane residents and the router's last refusal.
             "residency": residency,
         })
@@ -426,7 +453,7 @@ impl Arbiter {
     ) -> Result<serde_json::Value, String> {
         let residents = self.llm.ps().as_deref().and_then(parse_ps);
         if let Some(r) = residents.iter().flatten().find(|r| r.name == model) {
-            let _turn = wait_for_gpu(&mut |_| {});
+            let _turn = wait_for_gpu(Some(0), &mut |_| {});
             self.llm.unload(model)?;
             if !self.gone(model, false) {
                 return Err(format!(
@@ -451,7 +478,7 @@ impl Arbiter {
                  Waiting does not change this. The tray frees the slot itself when a request needs it."
             ));
         }
-        let _turn = wait_for_gpu(&mut |_| {});
+        let _turn = wait_for_gpu(Some(0), &mut |_| {});
         lem.unload(model)?;
         let deadline = Instant::now() + self.settle;
         loop {
@@ -972,7 +999,7 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "gpu.status",
-            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device, busy and ctx, the context it was loaded with; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). memory, when not null, is what the host itself measured: ram {total_mib, free_mib} and gpus [{kind, total_mib, used_mib, free_mib}]; kind unified means the GPU shares system RAM, and free_mib is then never more than the free RAM, less display_reserve_mib. A figure that could not be read is null, with a reason: do not treat it as zero. gpu_jobs {running, waiting} counts the image and studio jobs taking turns on the GPU. image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB. residency (2778-zczq) lists the router's resident models per lane (main, experts; an unknown-lane model is listed as main), room_mib, and last_refusal {model, lane, reason: would-evict-main|does-not-fit|not-experts-lane|not-in-plan|engine-refused, why, remedy}: Experts loads never evict the main model.",
+            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device, busy and ctx, the context it was loaded with; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). memory, when not null, is what the host itself measured: ram {total_mib, free_mib} and gpus [{kind, total_mib, used_mib, free_mib}]; kind unified means the GPU shares system RAM, and free_mib is then never more than the free RAM, less display_reserve_mib. A figure that could not be read is null, with a reason: do not treat it as zero. gpu_jobs {running, waiting, need_gb} counts the image and studio jobs taking turns on the GPU; need_gb {running, waiting} lists the GB each needs in the order they run (at most 8 waiting; null when a job did not say). image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB. residency (2778-zczq) lists the router's resident models per lane (main, experts; an unknown-lane model is listed as main), room_mib, and last_refusal {model, lane, reason: would-evict-main|does-not-fit|not-experts-lane|not-in-plan|engine-refused, why, remedy}: Experts loads never evict the main model.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         serde_json::json!({
@@ -1662,18 +1689,30 @@ mod tests {
     #[test]
     fn depth_counts_the_running_job_apart_from_the_waiting_ones() {
         let q: &'static GpuQueue = Box::leak(Box::new(GpuQueue::new()));
-        assert_eq!(depth(q), (0, 0));
-        let turn = wait_on(q, &mut |_| {});
-        assert_eq!(depth(q), (1, 0));
+        assert_eq!(
+            (jobs(q)["running"].as_u64(), jobs(q)["waiting"].as_u64()),
+            (Some(0), Some(0))
+        );
+        let turn = wait_on(q, None, &mut |_| {});
+        assert_eq!(
+            (jobs(q)["running"].as_u64(), jobs(q)["waiting"].as_u64()),
+            (Some(1), Some(0))
+        );
         let (tx, rx) = std::sync::mpsc::channel();
         let second = std::thread::spawn(move || {
-            drop(wait_on(q, &mut |ahead| tx.send(ahead).unwrap()));
+            drop(wait_on(q, None, &mut |ahead| tx.send(ahead).unwrap()));
         });
         assert_eq!(rx.recv().unwrap(), 1, "the second job is now queued");
-        assert_eq!(depth(q), (1, 1));
+        assert_eq!(
+            (jobs(q)["running"].as_u64(), jobs(q)["waiting"].as_u64()),
+            (Some(1), Some(1))
+        );
         drop(turn);
         second.join().unwrap();
-        assert_eq!(depth(q), (0, 0));
+        assert_eq!(
+            (jobs(q)["running"].as_u64(), jobs(q)["waiting"].as_u64()),
+            (Some(0), Some(0))
+        );
     }
 
     /// 2918-gnyp: in a VM guest gpu.status and gpu.forecast get the host's
@@ -2153,15 +2192,78 @@ mod tests {
         // studio test running in parallel holds a ticket, so the waiter is
         // told 2 (or more), not 1, and the assert fails.
         let q: &'static GpuQueue = Box::leak(Box::new(GpuQueue::new()));
-        let first = wait_on(q, &mut |_| {});
+        let first = wait_on(q, None, &mut |_| {});
         let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
         let s2 = seen.clone();
         let h = std::thread::spawn(move || {
-            let _t = wait_on(q, &mut |p| s2.lock().unwrap().push(p));
+            let _t = wait_on(q, None, &mut |p| s2.lock().unwrap().push(p));
         });
         std::thread::sleep(std::time::Duration::from_millis(30));
         assert_eq!(seen.lock().unwrap().as_slice(), &[1]);
         drop(first);
         h.join().unwrap();
+    }
+
+    /// 2918-gnyp: each job's declared need shows while it waits, in order, and
+    /// leaves with the job; an undeclared one is null with a reason.
+    #[test]
+    fn gpu_jobs_list_the_gb_each_job_needs_in_order() {
+        let q: &'static GpuQueue = Box::leak(Box::new(GpuQueue::new()));
+        assert_eq!(
+            jobs(q)["need_gb"],
+            serde_json::json!({ "running": [], "waiting": [] })
+        );
+        let mut turn = Some(wait_on(q, Some(12_000_000_000), &mut |_| {}));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut waiters = Vec::new();
+        for need in [Some(7_500_000_000), None] {
+            let tx = tx.clone();
+            let (go, held) = std::sync::mpsc::channel::<()>();
+            let t = std::thread::spawn(move || {
+                let turn = wait_on(q, need, &mut |ahead| tx.send(Some(ahead)).unwrap());
+                tx.send(None).unwrap();
+                held.recv().unwrap();
+                drop(turn);
+            });
+            assert!(rx.recv().unwrap().is_some(), "it queues");
+            waiters.push((t, go));
+        }
+        let j = jobs(q);
+        assert_eq!(
+            (j["running"].as_u64(), j["waiting"].as_u64()),
+            (Some(1), Some(2))
+        );
+        assert_eq!(j["need_gb"]["running"], serde_json::json!([12.0]));
+        assert_eq!(j["need_gb"]["waiting"], serde_json::json!([7.5, null]));
+        assert!(j["need_gb"]["reason"].is_string(), "{j}");
+        drop(turn.take());
+        // The second job has the device; the third moved up.
+        while rx.recv().unwrap().is_some() {}
+        let j = jobs(q);
+        assert_eq!(j["need_gb"]["running"], serde_json::json!([7.5]));
+        assert_eq!(j["need_gb"]["waiting"], serde_json::json!([null]));
+        for (t, go) in waiters {
+            go.send(()).unwrap();
+            t.join().unwrap();
+        }
+        assert_eq!(jobs(q)["running"], 0);
+        assert!(jobs(q)["need_gb"]["reason"].is_null());
+    }
+
+    /// A long queue stays small in gpu.status: eight sizes, the full count.
+    #[test]
+    fn a_long_gpu_queue_lists_eight_needs_and_counts_them_all() {
+        let q = GpuQueue::new();
+        q.state.lock().unwrap().needs = vec![Some(GIB); 30].into();
+        let j = jobs(&q);
+        assert_eq!(
+            (j["running"].as_u64(), j["waiting"].as_u64()),
+            (Some(1), Some(29))
+        );
+        assert_eq!(
+            j["need_gb"]["waiting"].as_array().unwrap().len(),
+            JOBS_LISTED
+        );
+        assert!(j.to_string().len() <= 200, "{j}");
     }
 }
