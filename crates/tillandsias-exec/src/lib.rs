@@ -316,21 +316,29 @@ mod term_guard {
 /// `raw_arg` with quotes FORCED by the CommandLineToArgvW / MSVC CRT rules (see
 /// `win_quote`), and every other argument takes std's unchanged path, so no
 /// argv that works today changes (pinned against std by
-/// `arguments_without_newlines_arrive_exactly_as_std_delivers_them`).
+/// `arguments_without_newlines_arrive_exactly_as_std_delivers_them`). A batch
+/// file's arguments all take std's path (see `is_batch_file`).
 fn apply_args(cmd: &mut tokio::process::Command, rest: &[OsString]) {
-    // std escapes a batch file's arguments for cmd.exe, which a raw one skips.
     #[cfg(windows)]
-    let batch = std::path::Path::new(cmd.as_std().get_program())
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"));
+    let batch = is_batch_file(cmd.as_std().get_program());
     for arg in rest {
         #[cfg(windows)]
-        if win_quote::needs_forced_quotes(arg, batch) {
+        if !batch && win_quote::needs_forced_quotes(arg) {
             cmd.raw_arg(win_quote::quote(arg));
             continue;
         }
         cmd.arg(arg);
     }
+}
+
+/// Whether cmd.exe will run `program` (2967-unt4). It reads the arguments again
+/// by its own rules, so each must take std's batch escaping; a raw one could run
+/// a command. `absolute` drops the trailing dots and spaces that Windows ignores.
+#[cfg(windows)]
+fn is_batch_file(program: &std::ffi::OsStr) -> bool {
+    let path = std::path::absolute(program).unwrap_or_else(|_| program.into());
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
 }
 
 /// MSVC CRT / CommandLineToArgvW quoting, forced (order 1553-q3wi). Over UTF-16
@@ -351,16 +359,15 @@ mod win_quote {
     /// parses the forced quotes back to the identical bytes.
     ///
     /// `"`, `'`, `{`, `~` and `@` (2860-2xge): bare, an MSYS child drops a quote,
-    /// expands `{a,b}` and `~`, and reads `@file` as a list of arguments. Not for
-    /// a `batch` file, whose quotes std must escape.
-    pub(crate) fn needs_forced_quotes_units(units: &[u16], batch: bool) -> bool {
+    /// expands `{a,b}` and `~`, and reads `@file` as a list of arguments.
+    pub(crate) fn needs_forced_quotes_units(units: &[u16]) -> bool {
         units.iter().any(|&u| {
             u == u16::from(b'\n')
                 || u == u16::from(b'\r')
                 || u == u16::from(b'*')
                 || u == u16::from(b'?')
                 || u == u16::from(b'[')
-                || (!batch && b"\"'{~@".iter().any(|&b| u == u16::from(b)))
+                || b"\"'{~@".iter().any(|&b| u == u16::from(b))
         })
     }
 
@@ -389,9 +396,9 @@ mod win_quote {
     }
 
     #[cfg(windows)]
-    pub(crate) fn needs_forced_quotes(arg: &std::ffi::OsStr, batch: bool) -> bool {
+    pub(crate) fn needs_forced_quotes(arg: &std::ffi::OsStr) -> bool {
         use std::os::windows::ffi::OsStrExt;
-        needs_forced_quotes_units(&arg.encode_wide().collect::<Vec<u16>>(), batch)
+        needs_forced_quotes_units(&arg.encode_wide().collect::<Vec<u16>>())
     }
 
     #[cfg(windows)]
@@ -439,14 +446,10 @@ mod win_quote {
             for s in [
                 "a\nb", "a\rb", "\r\n", "*.rs", "?x", "[ab]", "q\"x", "it's", "{a,b}", "~", "@f",
             ] {
-                assert!(needs_forced_quotes_units(&units(s), false), "{s:?}");
+                assert!(needs_forced_quotes_units(&units(s)), "{s:?}");
             }
             for s in ["plain", "", "two words", "tab\there", "back\\", "$x", "a;b"] {
-                assert!(!needs_forced_quotes_units(&units(s), false), "{s:?}");
-            }
-            // std escapes these for cmd.exe; a raw argument would skip that.
-            for s in ["q\"x", "it's", "~"] {
-                assert!(!needs_forced_quotes_units(&units(s), true), "{s:?}");
+                assert!(!needs_forced_quotes_units(&units(s)), "{s:?}");
             }
         }
     }

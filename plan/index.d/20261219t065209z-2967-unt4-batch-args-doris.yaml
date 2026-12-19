@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris at macuahuitl-fedora's direction (2026-12-19).
+packets:
+  - packet_id: batch-file-arguments-always-take-the-batch-escaping
+    order: "2967-unt4"
+    status: ready
+    kind: bug
+    priority: p1
+    size: S
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [exec, windows, security]
+    related: [2860-2xge, 2415-fbyd, 1553-q3wi]
+    title: "A .bat or .cmd program gets every argument through the standard library's batch escaping, or is refused"
+    context: |
+      tillandsias-exec sends an argument holding a newline or a glob character raw, in quotes that the MSVC rules read.
+      cmd.exe reads a batch file's arguments by other rules, so a raw argument with a quote and an & could run a command
+      (the BatBadBut class). Found by memo in the review of PR 2577.
+    exit_criteria:
+      - "Hostile arguments reach a .bat and a .cmd program byte-identical and run nothing; CR and LF are refused."
+    unscoreable: "pinned-elsewhere: a_batch_file_gets_hostile_arguments_whole_or_not_at_all in tillandsias-exec, in the same PR."
+    next_action: "Land work/2967-unt4."
+    provenance: "memo's review of PR 2577, relayed by macuahuitl-fedora, 2026-12-19."
+    events:
+      - type: filed
+        ts: "2026-12-19T06:52:09Z"
+        host: doris
+        summary: "filed and taken by doris at the coordinator's direction"
