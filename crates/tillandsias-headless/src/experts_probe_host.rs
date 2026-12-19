@@ -76,17 +76,10 @@ fn gpu_backend(system_info: Option<&str>, vendor: &str) -> String {
 
 /// The host Lemonade's system-info body, when it answers.
 fn read_system_info() -> Option<String> {
-    crate::lemonade_host::http_call(
-        crate::lemonade_host::PROBE_HOST,
-        crate::lemonade_host::PROBE_PORT,
-        "GET",
-        "/api/v1/system-info",
-        None,
-        Duration::from_secs(5),
-    )
-    .ok()
-    .filter(|(c, _)| *c == 200)
-    .map(|(_, b)| b)
+    crate::lemonade_host::lemonade_call("GET", "/api/v1/system-info", None, Duration::from_secs(5))
+        .ok()
+        .filter(|(c, _)| *c == 200)
+        .map(|(_, b)| b)
 }
 
 /// The engine that serves a device class (design 4.4).
@@ -319,9 +312,8 @@ fn real_load_s(before: Option<&str>, after: &str, model: &str, took_s: f64) -> O
 
 impl LemonadeBackend {
     fn call(&self, method: &str, path: &str, body: Option<&str>) -> Result<String, BackendError> {
-        match crate::lemonade_host::http_call(
-            crate::lemonade_host::PROBE_HOST,
-            crate::lemonade_host::PROBE_PORT,
+        // 2977-45dt: the host port, else inside the inference container.
+        match crate::lemonade_host::lemonade_call(
             method,
             path,
             body,

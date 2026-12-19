@@ -358,17 +358,23 @@ pub(crate) fn read_measurement(tier: &str) -> Result<(Measurement, Option<String
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-    let health = crate::lemonade_host::http_call(
-        crate::lemonade_host::PROBE_HOST,
-        crate::lemonade_host::PROBE_PORT,
+    // 2977-45dt: the host port, else inside the inference container.
+    let health = match crate::lemonade_host::lemonade_call(
         "GET",
         "/api/v1/health",
         None,
         std::time::Duration::from_secs(5),
-    )
-    .ok()
-    .filter(|(c, _)| *c == 200)
-    .map(|(_, b)| b);
+    ) {
+        Ok((200, b)) => Some(b),
+        Ok((c, _)) => {
+            eprintln!("unreachable:experts-plan:lemonade:http-{c}");
+            None
+        }
+        Err(e) => {
+            eprintln!("unreachable:experts-plan:lemonade:{e}");
+            None
+        }
+    };
     let readings = Readings {
         doc: &doc,
         meminfo: &meminfo,
@@ -384,6 +390,17 @@ pub(crate) fn read_measurement(tier: &str) -> Result<(Measurement, Option<String
                 "blocked:experts-plan:no-memory-reading (neither /proc/meminfo nor sysctl+vm_stat answered on this side)"
             );
             Err(2)
+        }
+    }
+}
+
+/// 2977-45dt: a Lemonade that did not answer is NOT one with nothing loaded.
+/// The report's `loaded` becomes `"unreachable"` and `lemonade` says why to look.
+pub(crate) fn mark_unread_lemonade(v: &mut serde_json::Value, health_read: bool) {
+    v["lemonade"] = serde_json::json!(if health_read { "read" } else { "unreachable" });
+    if !health_read {
+        if let Some(m) = v.get_mut("measurement").and_then(|m| m.as_object_mut()) {
+            m.insert("loaded".into(), serde_json::json!("unreachable"));
         }
     }
 }
@@ -406,6 +423,7 @@ pub(crate) fn run_cli(tier: &str) -> i32 {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let (mut v, ok) = report_steady(&m, &cache, &versions, &inventory, &prev, now);
+    mark_unread_lemonade(&mut v, health.is_some());
     // 2656-qc8s: whether the N (Intel NPU, OpenVINO) placement row applies.
     v["npu_placement"] = crate::npu_placement::host_report();
     println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
@@ -422,6 +440,19 @@ pub(crate) fn run_cli(tier: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 2977-45dt: an unreachable Lemonade never reads as nothing loaded.
+    #[test]
+    fn an_unreachable_lemonade_is_reported_unreachable_not_empty() {
+        let mut v = serde_json::json!({"measurement": {"loaded": []}});
+        mark_unread_lemonade(&mut v, false);
+        assert_eq!(v["measurement"]["loaded"], serde_json::json!("unreachable"));
+        assert_eq!(v["lemonade"], serde_json::json!("unreachable"));
+        let mut r = serde_json::json!({"measurement": {"loaded": []}});
+        mark_unread_lemonade(&mut r, true);
+        assert_eq!(r["measurement"]["loaded"], serde_json::json!([]));
+        assert_eq!(r["lemonade"], serde_json::json!("read"));
+    }
     use crate::accel_probe::{DeviceRecord, HostInfo};
 
     fn device(
