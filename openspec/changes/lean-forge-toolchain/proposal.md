@@ -37,18 +37,18 @@ check is a claim, not a result.
   NOT baked in.
 - Host (`toolchain_exec.rs`): `lean` joins `flutter` as a known toolchain.
   A lean session runs one of `lean`, `lake`, `elan`, `lean-lsp-mcp` (closed
-  list) through the image's entry `tillandsias-lean`, with the shared per-user
-  volume `tillandsias-lean-cache` (Mathlib's compressed downloads
-  only) and a memory ceiling of 16 GiB or three quarters of a
-  smaller host. Toolchains stay per project (elan home on the project cache):
-  a shared one would let one project replace another's `lean`. lean-lsp-mcp's four remote
+  list) through the image's entry `tillandsias-lean`, with a memory ceiling
+  of 16 GiB or three quarters of a smaller host, and no volume but the
+  project's own. Toolchains and Mathlib's downloads stay per project (on the
+  project cache): a shared one would let one project replace another's `lean`
+  or plant a compiled Mathlib module another unpacks unchecked. lean-lsp-mcp's four remote
   search tools are disabled by environment.
 - In the image, `lean-setup.lua` links the pinned toolchain into the project's
   own elan home (pruning links an image bump left dangling), redirects a project's `.lake` to the durable project cache
-  (never the `~/src` tmpfs), trims the shared Mathlib cache to its cap before
+  (never the `~/src` tmpfs), trims the project's Mathlib download cache to its cap before
   a fetch and refuses a fetch with too little room
   (`refused:lean:disk:<free>MiB/<need>MiB`).
-- Config: `[forge] lean_cache_cap_gb` (default 20).
+- Config: `[forge] lean_cache_cap_gb` (default 5, per project).
 - Forge: one Lua front `cli/lean`, installed as `lean`, `lake`, `elan` and
   `lean-mcp`; the lane client (`flutter-lane`) now serves either toolchain.
   `lean-mcp` is registered as the `lean` MCP server for Claude, OpenCode,

@@ -64,19 +64,21 @@ const TOOLCHAINS: &[&str] = &["flutter", "lean"];
 /// execs it. This list keeps requests to the image's own front doors; it is
 /// NOT the confinement: `lake env <anything>` and a lakefile both run
 /// arbitrary programs. The container is the boundary (no capabilities, the
-/// enclave network, only this project's volumes plus the shared Mathlib cache).
+/// enclave network, only this project's own volumes).
 const LEAN_PROGRAMS: &[&str] = &["lean", "lake", "elan", "lean-lsp-mcp"];
 
-/// 2959-c7x8: the shared per-user Mathlib download cache (compressed .ltar
-/// files, content-addressed), a named volume podman creates on first use.
-/// ONLY that is shared. Toolchains are per project (ELAN_HOME on the project
-/// cache): a shared, writable elan home would let one project replace the
-/// `lean` that checks another project's proofs (coordinator ruling on
-/// doris's review of #2570).
-const LEAN_SHARED_VOLUME: &str = "tillandsias-lean-cache";
-const LEAN_SHARED_DIR: &str = "/home/forge/.cache/tillandsias-lean";
-/// Default cap on the shared Mathlib cache; `[forge] lean_cache_cap_gb`.
-pub(crate) const LEAN_CACHE_CAP_GB_DEFAULT: u32 = 20;
+/// 2959-c7x8: NOTHING Lean is shared between projects (coordinator rulings on
+/// doris's reviews of #2570, integrity). A shared, writable elan home would
+/// let one project replace the `lean` that checks another's proofs. Mathlib's
+/// downloaded .ltar files are named by a hash of their INPUTS and trusted by
+/// name (Cache/IO.lean filterExists), so a shared download cache would let
+/// one project plant a compiled module another unpacks unchecked. Both live
+/// on the project's own cache volume; the cost is ~0.48 GB of downloads per
+/// project.
+const LEAN_PROJECT_DIR: &str = "/home/forge/.cache/tillandsias-project/lean";
+/// Default cap on a project's Mathlib download cache; `[forge] lean_cache_cap_gb`.
+/// One revision is ~0.48 GB (measured), so 5 GB keeps about ten.
+pub(crate) const LEAN_CACHE_CAP_GB_DEFAULT: u32 = 5;
 /// lean-lsp-mcp's tools that call web services. Off: proof goals never leave
 /// the enclave (operator decision 2026-12-19).
 const LEAN_MCP_REMOTE_TOOLS: &str =
@@ -639,20 +641,17 @@ pub(crate) fn build_exec_args(
     args
 }
 
-/// 2959-c7x8: the lean session's caches. The shared volume holds only the
-/// Mathlib downloads; the project's toolchains (ELAN_HOME) and .lake live on
-/// its own durable cache (lean-setup.lua links .lake there), never the ~/src
-/// tmpfs. The remote premise search tools stay off whatever the image says.
+/// 2959-c7x8: the lean session's caches, all on the project's own durable
+/// cache (already mounted by build_exec_args): toolchains (ELAN_HOME),
+/// Mathlib's downloads (MATHLIB_CACHE_DIR) and .lake (lean-setup.lua links it
+/// there), never the ~/src tmpfs and never another project's. The remote
+/// premise search tools stay off whatever the image says.
 pub(crate) fn lean_args(cap_gb: u32, memory: &str) -> Vec<String> {
-    let mut a = vec![
-        "--mount".to_string(),
-        format!("type=volume,source={LEAN_SHARED_VOLUME},target={LEAN_SHARED_DIR}"),
-        format!("--memory={memory}"),
-    ];
+    let mut a = vec![format!("--memory={memory}")];
     for kv in [
-        format!("ELAN_HOME={FORGE_CACHE_DIR}/lean/elan"),
-        format!("MATHLIB_CACHE_DIR={LEAN_SHARED_DIR}/mathlib"),
-        format!("TILLANDSIAS_LEAN_LAKE_DIR={FORGE_CACHE_DIR}/lean/lake"),
+        format!("ELAN_HOME={LEAN_PROJECT_DIR}/elan"),
+        format!("MATHLIB_CACHE_DIR={LEAN_PROJECT_DIR}/mathlib"),
+        format!("TILLANDSIAS_LEAN_LAKE_DIR={LEAN_PROJECT_DIR}/lake"),
         format!("TILLANDSIAS_LEAN_CACHE_CAP_GB={cap_gb}"),
         format!("LEAN_MCP_DISABLED_TOOLS={LEAN_MCP_REMOTE_TOOLS}"),
     ] {
@@ -1348,8 +1347,8 @@ mod tests {
         assert_eq!(err, "invalid_toolchain: expected \"flutter\" or \"lean\"");
     }
 
-    /// 2959-c7x8: a lean session gets the shared cache volume, Mathlib's and
-    /// elan's homes in it, .lake on the durable project cache, a memory
+    /// 2959-c7x8: a lean session keeps elan's and Mathlib's homes and .lake on
+    /// its own durable project cache and mounts no shared volume, a memory
     /// ceiling and the remote premise search tools off; its program is the
     /// image's entry followed by the requested program.
     #[test]
@@ -1367,15 +1366,26 @@ mod tests {
             &[],
         );
         let joined = args.join(" ");
+        // Integrity (coordinator ruling): nothing shared between projects.
+        // The only volumes are the project's own source and cache.
+        let mounts: Vec<&String> = args
+            .iter()
+            .zip(args.iter().skip(1))
+            .filter(|(k, _)| *k == "--mount")
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(mounts.len(), 2, "{mounts:?}");
         assert!(
-            joined.contains(
-                "type=volume,source=tillandsias-lean-cache,target=/home/forge/.cache/tillandsias-lean"
-            ),
-            "{joined}"
+            mounts
+                .iter()
+                .all(|m| m.contains("source=tillandsias-source-abc")
+                    || m.contains("source=tillandsias-forge-cache-demo")),
+            "{mounts:?}"
         );
+        assert!(!joined.contains("tillandsias-lean-cache"), "{joined}");
         for env in [
             "ELAN_HOME=/home/forge/.cache/tillandsias-project/lean/elan",
-            "MATHLIB_CACHE_DIR=/home/forge/.cache/tillandsias-lean/mathlib",
+            "MATHLIB_CACHE_DIR=/home/forge/.cache/tillandsias-project/lean/mathlib",
             "TILLANDSIAS_LEAN_LAKE_DIR=/home/forge/.cache/tillandsias-project/lean/lake",
             "LEAN_MCP_DISABLED_TOOLS=lean_leansearch,lean_loogle,lean_leanfinder,lean_hammer_premise",
         ] {
@@ -1410,6 +1420,12 @@ mod tests {
             lean_args(7, "16384m")
                 .iter()
                 .any(|a| a == "TILLANDSIAS_LEAN_CACHE_CAP_GB=7")
+        );
+        // The cap is now per project (one revision ~0.48 GB): it keeps a few
+        // revisions, and is not the old 20 GB sized for every project at once.
+        assert!(
+            (1..=5).contains(&LEAN_CACHE_CAP_GB_DEFAULT),
+            "{LEAN_CACHE_CAP_GB_DEFAULT}"
         );
         // A flutter session carries none of it.
         let f = parse_exec(&req(&["analyze"], "", false)).unwrap();

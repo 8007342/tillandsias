@@ -132,11 +132,11 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub pull_cache_ram_mb: Option<u32>,
 
-    /// Cap (GB) on the shared Mathlib cache of the opt-in Lean sibling
-    /// (`tillandsias-lean-cache` volume, `mathlib/`). Before a Mathlib cache
+    /// Cap (GB) on each project's Mathlib download cache in the opt-in Lean
+    /// sibling (project cache `lean/mathlib/`, never shared). Before a cache
     /// fetch the oldest files are removed until the cache is under it. One
     /// Mathlib revision is ~0.45 GB compressed (measured 2026-12-18).
-    /// Default: `None` (20 GB).
+    /// Default: `None` (5 GB, about ten revisions).
     /// @trace order:2959-c7x8
     #[serde(default)]
     pub lean_cache_cap_gb: Option<u32>,

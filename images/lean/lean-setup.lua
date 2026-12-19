@@ -14,7 +14,8 @@
 --   lost with the forge. Made BEFORE `lake new`/`lake init` run, since those
 --   fetch Mathlib in the same run.
 -- 4 Before a command that unpacks Mathlib into a project that has none yet:
---   the shared Mathlib download cache is trimmed to its cap, oldest first,
+--   the project's own Mathlib download cache (never shared: .ltar files
+--   are trusted by name) is trimmed to its cap, oldest first,
 --   and the command is refused when the project cache lacks the room, or when
 --   .lake is a real directory on the tmpfs.
 --
@@ -61,7 +62,7 @@ local ELAN_HOME = env("ELAN_HOME", SEED)
 local SRC = env("TILLANDSIAS_LEAN_SRC_ROOT", "/home/forge/src")
 local LAKE_DIR = env("TILLANDSIAS_LEAN_LAKE_DIR", "")
 local MATHLIB = env("MATHLIB_CACHE_DIR", "")
-local CAP_GB = tonumber(env("TILLANDSIAS_LEAN_CACHE_CAP_GB", "20")) or 20
+local CAP_GB = tonumber(env("TILLANDSIAS_LEAN_CACHE_CAP_GB", "5")) or 5
 -- What one Mathlib project unpacks: 7.7 GB measured, rounded up.
 local NEED_MIB = tonumber(env("TILLANDSIAS_LEAN_PROJECT_NEED_MIB", "8192")) or 8192
 
@@ -229,7 +230,7 @@ local function trim_cache(d, cap_bytes)
         if total - freed <= cap_bytes then break end
         if os.remove(f.p) then freed = freed + f.s end
     end
-    say(string.format("trimmed the shared Mathlib cache by %d MiB to its %d GB cap (oldest files first)",
+    say(string.format("trimmed this project's Mathlib download cache by %d MiB to its %d GB cap (oldest files first)",
         freed // (1024 * 1024), CAP_GB))
 end
 

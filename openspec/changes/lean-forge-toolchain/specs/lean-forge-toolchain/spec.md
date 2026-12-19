@@ -22,21 +22,24 @@ program named by the request SHALL be refused before podman runs.
 
 ### Requirement: Mathlib lives in caches, not the image or the RAM disk
 
-The image SHALL NOT contain Mathlib. ONLY the compressed, content-addressed
-Mathlib download cache SHALL be shared, in the per-user volume
-`tillandsias-lean-cache`. Toolchains SHALL NOT be shared: each project's elan
-home (the toolchains that run) SHALL live on that project's own durable
-cache, so that no project can replace the `lean` that checks another
-project's proofs (coordinator ruling on integrity grounds, review of #2570).
+The image SHALL NOT contain Mathlib. NOTHING executable or trusted SHALL be
+shared between projects (coordinator rulings on integrity grounds, reviews of
+#2570): each project's elan home (the toolchains that run) AND its Mathlib
+download cache SHALL live on that project's own durable cache, and a lean
+session SHALL mount no volume but the project's own. Mathlib's `.ltar`
+downloads are named by a hash of their inputs and trusted by name, so a
+shared cache would let one project plant a compiled module that another
+unpacks unchecked; a shared toolchain would let it replace the `lean` that
+checks another project's proofs.
 On start, a toolchain link whose target is gone (an image bump) SHALL be
 removed and a default naming a missing toolchain reset. A project's `.lake`
 SHALL be placed on the durable project cache, never on the `~/src` tmpfs,
 before any `lake` command runs, whatever the command line's shape (a leading
 `+<toolchain>`, options before or after the subcommand, `-d/--dir`, the
 `math` and `math-lax` templates). Before a command that unpacks Mathlib into a
-project that has none, the shared Mathlib cache SHALL be trimmed, oldest
-files first, to a configurable cap (`[forge] lean_cache_cap_gb`, default
-20 GB), and the command SHALL be refused with
+project that has none, that project's Mathlib download cache SHALL be
+trimmed, oldest files first, to a configurable cap (`[forge]
+lean_cache_cap_gb`, default 5 GB), and the command SHALL be refused with
 `refused:lean:disk:<free>MiB/<need>MiB` when the project cache has less room
 than one Mathlib project needs, or with `refused:lean:lake-on-tmpfs:` when
 `.lake` is a directory on the tmpfs. The remedy SHALL name what frees the
@@ -56,6 +59,11 @@ space.
 
 - **WHEN** the project's elan home links a toolchain the current image no longer carries
 - **THEN** the link is removed at the next start, and a project pinned to that version downloads it into its own elan home
+
+#### Scenario: two projects share nothing
+
+- **WHEN** a lean session starts for any project
+- **THEN** its only volumes are that project's source and cache, and `ELAN_HOME` and `MATHLIB_CACHE_DIR` are under the project cache
 
 #### Scenario: a fetch without room
 

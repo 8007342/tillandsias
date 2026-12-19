@@ -18,7 +18,8 @@
 #   - Further toolchains a project's lean-toolchain names: elan installs them
 #     into THAT project's cache (ELAN_HOME), not the image and never a shared
 #     place: one project must not replace the `lean` that checks another's
-#     proofs. Only the content-addressed Mathlib downloads are shared.
+#     proofs. Mathlib's downloads are per project too: its .ltar files are
+#     named by an input hash and trusted by name. Nothing is shared.
 #   - A prover model, and lean-lsp-mcp's remote search tools (disabled below).
 FROM docker.io/library/debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
 # 1958-yfib: our recipe's licence, not the base's; credits in docs/credits.

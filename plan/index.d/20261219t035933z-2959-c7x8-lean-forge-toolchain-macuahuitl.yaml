@@ -25,7 +25,7 @@ packets:
       OpenSpec change: openspec/changes/lean-forge-toolchain.
     exit_criteria:
       - "A forge's `lake` runs in the tillandsias-lean sibling; a request naming any program other than lean, lake, elan or lean-lsp-mcp is refused with invalid_argv."
-      - "A lean session mounts tillandsias-lean-cache, puts .lake on the project cache and lists LEAN_MCP_DISABLED_TOOLS with the four remote search tools."
+      - "A lean session mounts no volume but the project's own, keeps elan and Mathlib downloads on the project cache, puts .lake on the project cache and lists LEAN_MCP_DISABLED_TOOLS with the four remote search tools."
       - "Live: in the sibling, through a proxy built from the tier files, a Mathlib project is created, its cache fetched, a file using a Mathlib lemma builds, and lean-lsp-mcp answers lean_goal."
     verifiable_closure: "cargo test -p tillandsias-headless --bin tillandsias lean_"
     next_action: "Operator reviews the PR (land:hold: new agent-facing commands, MCP server and cheatsheet text); then land."

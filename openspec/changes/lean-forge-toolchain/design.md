@@ -14,7 +14,7 @@ volume and the environment.
 | Where | What | Size |
 |---|---|---|
 | image `tillandsias-lean` | elan, Lean 4.37.1, lean-lsp-mcp, git, curl, ripgrep, Lua | 3.83 GB |
-| volume `tillandsias-lean-cache` (per user) | `mathlib/` compressed downloads only (~0.48 GB per revision), capped | grows |
+| project cache `lean/mathlib` | that project's Mathlib compressed downloads (~0.48 GB per revision), capped | per project |
 | project cache `lean/elan` | that project's toolchains (the image's linked, others ~3 GB each) | per project |
 | project cache `lean/lake/<project-path>` | the project's `.lake` (Mathlib unpacked ~7.3 GB) | ~8 GB per project |
 
@@ -49,9 +49,9 @@ services are not reachable either.
 
 Before `lake exe cache get` or `lake update`, files in `MATHLIB_CACHE_DIR`
 are removed oldest-first until the total is under the cap
-(`[forge] lean_cache_cap_gb`, default 20 GB, about 40 Mathlib revisions).
-Mathlib's cache is content-addressed per file, so a removed file is fetched
-again if a project needs it.
+(`[forge] lean_cache_cap_gb`, default 5 GB, about ten Mathlib revisions).
+The cache is the project's own, so the cap bounds one project; a removed file
+is fetched again if the project needs it.
 
 ## Review of #2570 (doris), and the coordinator's ruling
 
@@ -59,11 +59,17 @@ again if a project needs it.
   runs code in its session, so a shared, writable elan home would let one
   project replace the `lean` that checks another project's proofs, and a
   proof check would mean nothing. Each project's elan home is
-  `~/.cache/tillandsias-project/lean/elan` on its own cache. Only Mathlib's
-  compressed downloads (`tillandsias-lean-cache`, `mathlib/`) are shared:
-  they are content-addressed by Mathlib's cache tool. How far that tool
-  verifies a file it finds on disk was not checked; this is the residual
-  shared surface, and it holds data, not programs that run.
+  `~/.cache/tillandsias-project/lean/elan` on its own cache.
+- **Mathlib downloads are not shared either (second ruling, integrity).**
+  doris read Mathlib's cache tool: an `.ltar` is named by a hash of its
+  inputs (`Cache/Hashing.lean`), and a file already on disk is taken as good
+  by its name (`filterExists` in `Cache/IO.lean` checks only that it exists).
+  A shared writable cache would let one project plant a compiled module that
+  another unpacks, and Lean does not re-check proofs in an imported compiled
+  module. So `MATHLIB_CACHE_DIR` is `~/.cache/tillandsias-project/lean/mathlib`
+  and the `tillandsias-lean-cache` volume is gone: a lean session mounts only
+  the project's own source and cache. The cost is one ~0.48 GB download per
+  project, beside the ~7.7 GB each project unpacks anyway.
 - **Image bumps.** The project's elan home links the image's toolchain; a
   new image drops the old version, the link dangles, and elan counts a
   dangling link as installed. `lean-setup.lua` removes such links at start and

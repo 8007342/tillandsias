@@ -27,3 +27,8 @@
 - [x] 6.4 Proxy: release.lean-lang.org, mathlib4.lean-cache.cloud, lakecache.blob.core.windows.net
 - [x] 6.5 Toolchains per project; only the Mathlib download cache shared
 - [x] 6.6 Disk remedy names what frees the space; memory sized to the host; idle MCP server; pinned Python deps; licence register
+
+## 7. Second review of #2570 (doris; coordinator ruling on Mathlib downloads)
+- [x] 7.1 Mathlib download cache per project; the shared volume removed (test fails on the shared mount)
+- [x] 7.2 Cap is per project (default 5 GB); trim message names this project's cache
+- [x] 7.3 Live: lake new math + cache get + lake build with per-project elan and Mathlib homes
