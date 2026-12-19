@@ -39,6 +39,8 @@
 --      rides the default selection and stays staged.
 --   8. a good loop-status fragment rides and is validated; a bad one is refused
 --      explicitly and skipped by default.
+--   P. (2509-qibr) a new host's capability row, pending until the base carries it, reaches
+--      trunk, and the next unrelated fragment still does.
 --   9. NEGATIVE CONTROL: the platform branch carrying ungated code is refused.
 --  10. a completion EVENT without its status fragment is status-loss; paired, it lands.
 --  11. RACE: trunk moves after the helper's fetch; attempt 1 refused, rebuilt, lands.
@@ -454,6 +456,18 @@ must{ "git", "remote", "set-url", "origin", BARE }
 if not run{ "git", "remote", "set-url", "--delete", "--push", "origin", BARE }.ok then run{ "git", "remote", "set-url", "--push", "origin", BARE } end
 write(WC .. "/.git/hooks/pre-push", HOOK)
 G("add", "plan/index.d"); G("commit", "-q", "-m", "record(2-bbbb): implemented")
+
+-- ── ARM P: a pending capability row (2509-qibr) ───────────────────────────
+local cap = "plan/index.d/20260101t000000z-capabilities-newhost.yaml"
+write(WC .. "/" .. cap, "capabilities:\n  - ts: \"2026-01-01T00:00:00Z\"\n    host: newhost\n    locus: bare-metal\n"
+    .. "    document:\n      host: {host_id: newhost, host_kind: linux}\n")
+local op1, ep1 = helper(cap)
+T:arm("ARM P: a new host's capability row reaches trunk", op1:match("^ok:fragments%-on%-trunk:.*:1$") ~= nil, "'" .. op1 .. "'\n" .. tail(ep1, 8))
+G("add", cap); G("commit", "-q", "-m", "capabilities: newhost")
+plan("set-field", "1-aaaa", "title", "after the pending row", "--host", "fixture-osx", "--reason", "pending fixture")
+local fp2 = untracked_fragment()
+local op2, ep2 = helper(fp2)
+T:arm("ARM P: an unrelated fragment is pushed while that row is pending", fp2 ~= "" and op2:match("^ok:fragments%-on%-trunk:.*:1$") ~= nil, "'" .. op2 .. "'\n" .. tail(ep2, 8))
 
 -- ── ARM 11b: THE REAL LEDGER'S REGIME ─────────────────────────────────────
 -- The scratch ledgers have no plan/archive; the real one resolves live rows'
