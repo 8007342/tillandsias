@@ -124,8 +124,10 @@ local function direct_execs(s)
     end
     return n
 end
-local oc = fs.read("images/default/entrypoint-forge-opencode.sh")
-local cx = fs.read("images/default/entrypoint-forge-codex.sh")
+-- 2968-dxfv: every launch runs under forge-exit-snapshot; read the line it wraps.
+local function unwrap(s) return (s:gsub("exec /usr/local/bin/forge%-exit%-snapshot %-%- ", "exec ")) end
+local oc = unwrap(fs.read("images/default/entrypoint-forge-opencode.sh"))
+local cx = unwrap(fs.read("images/default/entrypoint-forge-codex.sh"))
 local stripped = {}
 for _, l in ipairs(text.lines(oc)) do
     if not l:find("harness-supervisor", 1, true) then stripped[#stripped + 1] = l end
