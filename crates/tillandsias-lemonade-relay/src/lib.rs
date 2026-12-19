@@ -627,6 +627,19 @@ pub fn health_with_profile(projected: String, profile: Option<&str>) -> String {
     }
 }
 
+/// The projected `/health` plus the GPU job state (2918-ciqi) as
+/// `tillandsias_gpu_job`; unchanged when the host makes no room for jobs.
+pub fn health_with_gpu_job(projected: String, job: Option<serde_json::Value>) -> String {
+    let parsed = serde_json::from_str::<serde_json::Value>(&projected);
+    match (job, parsed) {
+        (Some(job), Ok(serde_json::Value::Object(mut m))) => {
+            m.insert("tillandsias_gpu_job".into(), job);
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => projected,
+    }
+}
+
 /// ORDER 2848-iybw: the host's residency pick as `tillandsias_home_model`
 /// (null: embedder only) and `tillandsias_budget_mib`. None, or a body that
 /// is not a JSON object: unchanged.
@@ -1468,6 +1481,10 @@ impl Relay {
                         }
                         None => body,
                     };
+                    let body = health_with_gpu_job(
+                        body,
+                        self.chat_guard.as_ref().and_then(|g| g.gpu_job_state()),
+                    );
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
                          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -1579,6 +1596,25 @@ impl Relay {
             }
         } else {
             None
+        };
+        // 5a. Room for a GPU job (2918-ciqi), held until the reply ends.
+        let _gpu_job = match (&self.chat_guard, &checked.model) {
+            (Some(guard), Some(model)) if route.starts_with("/api/v1/images/") => {
+                let free = match guard.gpu_job_state() {
+                    Some(_) => self.free_gpu_mib().await,
+                    None => None,
+                };
+                match guard.begin_gpu_job(model, free).await {
+                    Ok(permit) => permit,
+                    Err(busy) => {
+                        tracing::warn!(%lane, route, %model, reason = %busy.reason, "lemonade relay: busy, try again");
+                        let _ = guest.write_all(&busy_response(&busy)).await;
+                        let _ = guest.shutdown().await;
+                        return;
+                    }
+                }
+            }
+            _ => None,
         };
         // 5b. Embed residency (2560-erpl): fail closed with the same named 403
         // as a withheld model, before any byte reaches Lemonade.
@@ -1745,6 +1781,17 @@ impl Relay {
                 None
             }
         }
+    }
+
+    /// The most free memory on one GPU now, less the display reserve.
+    async fn free_gpu_mib(&self) -> Option<u64> {
+        let ram = self.host_ram.as_ref()?.measure();
+        let stats = self.upstream_stats().await;
+        memory::host_memory(stats.as_deref(), ram)["gpus"]
+            .as_array()?
+            .iter()
+            .filter_map(|g| g["free_mib"].as_u64())
+            .max()
     }
 
     /// One JSON GET from the fixed upstream; `path` is never a guest's.

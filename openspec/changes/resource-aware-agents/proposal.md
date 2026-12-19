@@ -52,9 +52,13 @@ room.
    that room with the strategy that works on the host's memory kind:
    - **Discrete VRAM: demote placement.** Reload the big model with more MoE
      expert layers on the CPU (`--n-cpu-moe`), and restore it after the job.
-   - **Unified memory: pause.** Moving layers to "RAM" frees nothing there,
-     so the big model is unloaded between turns and reloaded after the job.
-     This uses the unload/reload advice of 2918-x2c9.
+   - **Unified memory: a small chat model stands in.** Moving layers to
+     "RAM" frees nothing there, so the big model is unloaded between turns
+     and reloaded after the job. A small chat model is loaded first and stays
+     loaded, and the router sends it the chat meanwhile (operator,
+     2026-12-18). On doris that is the NPU 4B: during image jobs it kept its
+     first word at about 4 s, while the GPU 4B took up to 93 s. The app shows
+     nothing about it.
    - **Never shrink the context.** Under either strategy the context size is
      never reduced (operator rule).
    - **A busy fat model is waited for, never replaced by another fat model.**
@@ -81,6 +85,6 @@ room.
 - **Measurement first.** No packet ships code before its probe has run:
   - **CUDA demote and restore cost** on macuahuitl. The probe is sent; the
     coordinator runs it.
-  - **Unified-memory pause and reload cost** on doris. Qwen4 measured 44 s
-    cold; the warm reload is unmeasured.
+  - **Unified-memory unload and reload cost** on doris: measured, about
+    45 s for a round trip (tasks.md, Probe B).
   - **Slim sub-agent prompt size** against the NPU 4B's 8192 tokens.
