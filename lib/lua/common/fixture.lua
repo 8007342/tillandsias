@@ -82,7 +82,10 @@ end
 function M.which(tool, path)
     -- The PATH is set inside the shell: a narrow one must not stop it starting.
     local r = proc.run{ argv = { M.posix_shell(), "-s", "--", tool, path }, timeout_ms = 10000,
-        stdin = '[ $# -lt 2 ] || P="$2"\nhit="$(PATH="${P-$PATH}"; type -P -- "$1")" || exit 1\n'
+        -- 2974-q53a: C:/x in a PATH list is two entries to Git's bash, so it was never searched.
+        stdin = '[ $# -lt 2 ] || P="$2"\n'
+            .. 'if [ $# -ge 2 ] && command -v cygpath >/dev/null 2>&1; then\n'
+            .. '  P="$(printf "%s\\n" "$P" | sed -E "s#(^|:)([A-Za-z]):/#\\1/\\2/#g")"\nfi\nhit="$(PATH="${P-$PATH}"; type -P -- "$1")" || exit 1\n'
             .. 'if command -v cygpath >/dev/null 2>&1; then\n'
             .. '  case "$hit" in (*.exe) ;; (*) [ ! -f "$hit.exe" ] || hit="$hit.exe" ;; esac\n'
             .. '  hit="$(cygpath -m -- "$hit")" || exit 1\nfi\nprintf "%s\\n" "$hit"\n' }
@@ -270,6 +273,33 @@ end
 -- Declare the kit's scratch root once (a no-op when already declared).
 local function scratch_root()
     if not scratch.root() then scratch.declare(SCRATCH) end
+end
+
+-- ORDER 2974-q53a. What this host's files can do, for an arm that needs it to name its skip.
+-- makes_links(): `ln -s` makes a link, dangling or not. Git for Windows copies the target.
+-- keeps_modes(): a file reads back the mode chmod gave it. Git for Windows ignores chmod.
+local function in_probe_dir(what, body)
+    scratch_root()
+    local leaf = "fixture-" .. what .. "-" .. tostring(time.now_ms())
+    local ok = body(M.plain_path(scratch.mkdir(leaf)))
+    scratch.rm(leaf)
+    return ok
+end
+function M.makes_links()
+    return in_probe_dir("links", function(d)
+        proc.run{ argv = { "ln", "-s", "absent", d .. "/l" }, timeout_ms = 10000 }
+        return proc.run{ argv = { "test", "-L", d .. "/l" }, timeout_ms = 10000 }.code == 0
+    end)
+end
+function M.keeps_modes()
+    return in_probe_dir("modes", function(d)
+        proc.run{ argv = { "touch", d .. "/f" }, timeout_ms = 10000 }
+        proc.run{ argv = { "chmod", "755", d .. "/f" }, timeout_ms = 10000 }
+        local x = proc.run{ argv = { "test", "-x", d .. "/f" }, timeout_ms = 10000 }.code
+        proc.run{ argv = { "chmod", "600", d .. "/f" }, timeout_ms = 10000 }
+        local ls = proc.run{ argv = { "ls", "-l", d .. "/f" }, timeout_ms = 10000 }.stdout or ""
+        return x == 0 and ls:sub(1, 10) == "-rw-------"
+    end)
 end
 
 local T = {}

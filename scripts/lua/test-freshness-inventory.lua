@@ -132,7 +132,11 @@ put("images/default/cheatsheets/c.md", "x\n")
 put("plan/p.md", "x\n")
 fs.write(repo.rel .. "/methodology.yaml", "component_freshness:\n    coverage_target:\n      scope: a-ruled-scope\n"
     .. "    canonical_threshold:\n      age_days: 7\n      clock_semantics: x\n    other:\n      scope: wrong\n")
-T:must{ "ln", "-s", "a.sh", repo.abs .. "/scripts/link.sh" }
+if fixture.makes_links() then
+    T:must{ "ln", "-s", "a.sh", repo.abs .. "/scripts/link.sh" }
+else
+    out.line("skip: the tree has no symlink: this host makes none (Windows)")
+end
 T:must{ "git", "-C", repo.abs, "add", "-A" }
 put("scripts/stray.sh", "x\n")
 local ABS = fixture.repo_root() .. "/" .. SUBJECT

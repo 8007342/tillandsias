@@ -39,18 +39,23 @@ T:must{ "ln", "-s", "a.txt", REPO .. "/link" }
 git("add", "-A")
 git("commit", "-qm", "seed")
 
--- The farm: what gate-stamp needs, minus sha256sum.
+-- The farm: what gate-stamp needs, minus sha256sum. Wrappers, not links: `ln -s` copies on
+-- Windows, and a copied tool does not find its libraries (2974-q53a).
 local FARM = W.abs .. "/farm"
 fs.mkdir(W.rel .. "/farm")
--- native-argv: names to link into the farm, not a spawn; the farm bash is spawned by its absolute path
+local function farm(name, tool)
+    fs.write(W.rel .. "/farm/" .. name, '#!/bin/sh\nexec "' .. tool .. '" "$@"\n')
+    T:must{ "chmod", "+x", FARM .. "/" .. name }
+end
+-- native-argv: names to put in the farm, not a spawn
 for _, t in ipairs({ "bash", "sh", "git", "sort", "cut", "xargs", "readlink", "grep", "sed", "awk", "mktemp", "rm", "cat", "mv",
     "dirname", "basename", "date", "head", "tail", "wc", "tr", "find", "ls", "env" }) do
     local p = fixture.which(t)
-    if p then T:must{ "ln", "-s", p, FARM .. "/" .. t } end
+    if p then farm(t, p) end
 end
 local shasum, real = fixture.which("shasum"), fixture.which("sha256sum")
 if shasum then
-    T:must{ "ln", "-s", shasum, FARM .. "/shasum" }
+    farm("shasum", shasum)
 elseif real then
     fs.write(W.rel .. "/farm/shasum", '#!/bin/sh\nif [ "${1:-}" = "-a" ] && [ "${2:-}" = "256" ]; then shift 2; fi\nexec "' .. real .. '" "$@"\n')
     T:must{ "chmod", "+x", FARM .. "/shasum" }
@@ -58,10 +63,12 @@ else
     T:refuse("no-sha256-tool", "host has neither shasum nor sha256sum")
 end
 
-local function compute(stamp, farm)
+local DIRECT = fixture.direct_shell()
+if not fixture.is_abs(DIRECT) then DIRECT = fixture.which(DIRECT) end
+local function compute(stamp, in_farm)
     local r
-    if farm then
-        r = T:run{ FARM .. "/bash", stamp, "compute", cwd = REPO, env = { PATH = FARM }, env_unset = DROP, timeout_ms = 60000 }
+    if in_farm then
+        r = T:run{ DIRECT, stamp, "compute", cwd = REPO, env = { PATH = FARM }, env_unset = DROP, timeout_ms = 60000 }
     else
         r = T:run{ SH, stamp, "compute", cwd = REPO, env_unset = DROP, timeout_ms = 60000 }
     end
