@@ -1203,6 +1203,15 @@ pub(crate) fn tls_port() -> Result<u16, String> {
         .ok_or_else(|| "router_not_ready: TLS listener unavailable".into())
 }
 
+/// ORDER 2106-gj2w: the preview TLS port, with the listener brought up when
+/// nothing has published through it yet, or the reason it cannot be.
+pub(crate) fn ensure_tls_port(project: &str) -> Result<u16, String> {
+    tls_port().or_else(|_| {
+        ensure_router(project, false)?;
+        tls_port()
+    })
+}
+
 fn url(project: &str) -> Result<String, String> {
     Ok(format!(
         "https://www.{}.localhost:{}",

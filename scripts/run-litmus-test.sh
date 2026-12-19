@@ -2094,6 +2094,17 @@ run_litmus_test_file() {
         return 1
     fi
 
+    # 827-uh6t: timeout(1) reads 0 as no limit, so a zero budget is refused, not run unbounded.
+    local zt
+    for zt in "${!step_timeouts[@]}"; do
+        [[ "${step_timeouts[$zt]}" == 0* ]] || continue
+        printf '  %b[PARSE ERROR]%b refused:litmus-step:timeout-zero:%s: step %s: timeout_ms must be 1 or more, with no leading zero\n' \
+            "${RED}" "${NC}" "$test_file" "$((zt + 1))" >&2
+        printf '         why: timeout(1) reads 0 as no limit, so the step could hang the gate\n' >&2
+        printf '         remedy: give the step a real budget in milliseconds, e.g. timeout_ms: 30000\n' >&2
+        return 1
+    done
+
     # ORDER 958-b36m. PARSE-ONLY returns HERE — after the same parse the real
     # run does, and before a single step is executed. Both refusals above
     # (PARSE FAIL for an unextractable named step, PARSE ERROR for a file with
@@ -2137,12 +2148,13 @@ run_litmus_test_file() {
 
         step_index=$((step_index + 1))
         _LT_CUR_STEP=$step_index  # 1242-4x53: the step a failed test died on
-        local timeout_sec=$(( step_timeout_ms / 1000 ))
+        local timeout_sec=$(( step_timeout_ms / 1000 )) # 827-uh6t: keep the ms; timeout(1) reads 0 as no limit
+        (( step_timeout_ms % 1000 == 0 )) || printf -v timeout_sec '%d.%03d' "$timeout_sec" "$(( step_timeout_ms % 1000 ))"
 
         # Progress reporting: show step start and timeout value
         # Always show progress to prevent user-perceived hangs during long-running tests
         # @trace spec:spec-traceability
-        printf '  [STEP %d/%d] %s (timeout: %ds)...' "$step_index" "${#step_commands[@]}" "$step_name" "$timeout_sec" >&2
+        printf '  [STEP %d/%d] %s (timeout: %ss)...' "$step_index" "${#step_commands[@]}" "$step_name" "$timeout_sec" >&2
 
         # Capture step output to a FILE, never a command-substitution pipe:
         # a fixture grandchild that survives the step (daemonized test
