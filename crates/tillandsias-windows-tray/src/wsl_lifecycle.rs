@@ -392,6 +392,9 @@ pub const SOFT_GUEST_WIPE: &str = "systemctl stop tillandsias-headless-ready.ser
 /// schedule this keeps the historical ~3-minute total budget.
 const CONNECT_ATTEMPTS: u32 = 10;
 
+/// The least wait before a startup redial, should a timeout ever come at once.
+const REDIAL_FLOOR: Duration = Duration::from_millis(500);
+
 /// Open the wire for one startup attempt, dialling again while the guest does
 /// not answer (795-tb4a). The attempt's own 30 s timeout ends it, so startup is
 /// as patient as when one unanswered connect took those 30 s, and a guest that
@@ -402,7 +405,9 @@ where
 {
     loop {
         match open().await {
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                tokio::time::sleep(REDIAL_FLOOR).await;
+            }
             answer => return answer,
         }
     }
@@ -3178,7 +3183,7 @@ mod tests {
 
     /// 795-tb4a: an unanswered connect now ends after 5 s, not 30. The startup
     /// attempt dials again in the time it has; any other failure ends it.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_startup_attempt_redials_only_an_unanswered_connect() {
         use std::io::{Error, ErrorKind};
         let dials = std::cell::Cell::new(0);
@@ -3194,7 +3199,9 @@ mod tests {
                 async move { answer.map_err(Error::from) }
             }
         };
+        let began = tokio::time::Instant::now();
         assert_eq!(open_until_answered(open(Ok(7))).await.unwrap(), 7);
+        assert_eq!(began.elapsed(), 2 * REDIAL_FLOOR, "never a hot loop");
         assert_eq!(dials.replace(0), 3);
         let refused = open_until_answered(open(Err(ErrorKind::Other))).await;
         assert_eq!(refused.unwrap_err().kind(), ErrorKind::Other);

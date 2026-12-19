@@ -151,9 +151,8 @@ fn stdout_within(mut cmd: std::process::Command, limit: Duration) -> io::Result<
         let _ = tx.send(read);
     });
     let answer = rx.recv_timeout(limit);
-    if answer.is_err() {
-        let _ = child.kill();
-    }
+    // Its output is read or given up: either way it must not hold the wait.
+    let _ = child.kill();
     let _ = child.wait();
     answer.unwrap_or_else(|_| {
         Err(io::Error::new(

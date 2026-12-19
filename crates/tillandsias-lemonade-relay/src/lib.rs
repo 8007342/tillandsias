@@ -1125,7 +1125,8 @@ const LANE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(500);
 const LANE_REFRESH_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long the last known lanes serve while refreshes go unanswered. Past it
 /// new requests are refused, so a stopped forge's credential cannot outlive an
-/// unreachable guest. Long enough for two of the 28 s hangs seen on doris.
+/// unreachable guest. Long enough for a guest that recovers within several
+/// refreshes; a Windows connect that hangs ends after 5 s (795-tb4a).
 /// Counted from the first unanswered refresh, not from the last good one: an
 /// idle lane asks for none, and one hang must not refuse it.
 const LANES_MAX_STALE: Duration = Duration::from_secs(60);
@@ -2075,8 +2076,10 @@ pub fn opted_in_from(value: Option<&str>) -> bool {
 /// covers two lanes at their bound, reads included (2753-q6mt): four let one
 /// lane's answers leave none for its own /health read.
 pub const PARKED_DIALS: usize = 2 * (MAX_LANE_SLOTS + PER_LANE_READS) as usize;
-/// Capped backoff between failed dials (the guest may be booting): 1, 2, 4,
-/// then 8 s; back to 1 s after a successful dial.
+/// Capped backoff between failed dials (the guest may be booting): 1, 2, 4, 8,
+/// 16, then 30 s; back to 1 s after a successful dial. Each Windows dial starts
+/// an `hcsdiag`, and an unanswered one now fails after 5 s (795-tb4a), so a
+/// lower cap would start them about once a second across the pool.
 #[derive(Debug)]
 pub struct DialBackoff {
     next: Duration,
@@ -2084,7 +2087,7 @@ pub struct DialBackoff {
 
 impl DialBackoff {
     pub const FIRST: Duration = Duration::from_secs(1);
-    pub const MAX: Duration = Duration::from_secs(8);
+    pub const MAX: Duration = Duration::from_secs(30);
 
     /// The delay before the next attempt, then double it up to the cap.
     pub fn next_delay(&mut self) -> Duration {
