@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-windows-lane-never-starts-the-ollama-inference-container
+    field: status
+    value: completed
+    ts: "2026-12-19T06:58:48Z"
+    host: windows
+
+events:
+  - packet_id: the-windows-lane-never-starts-the-ollama-inference-container
+    event:
+      type: completed
+      ts: "2026-12-19T06:58:48Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: b5d4c96bc windows_guest_unit_always_disables_local_inference_2580, init_images_drop_inference_only_when_disabled_2580 and vm_guest_skips_local_inference_2580 ok
+  - packet_id: the-windows-lane-never-starts-the-ollama-inference-container
+    event:
+      type: note
+      ts: "2026-12-19T06:58:48Z"
+      host: windows
+      summary: |-
+        Landed 2026-12-04. The three named tests pass at current trunk, on Windows and in a Linux VM.
