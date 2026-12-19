@@ -20,6 +20,7 @@
 --   9 late-binary ONE server started before the binary exists answers degraded, then queues
 --                 once it is installed (1746-4q34). One process, two requests, two fifos:
 --                 a fresh server per request could never see a stale path
+--  10 agents      fleet_agents lists a live roster entry and leaves out an expired one
 --
 -- Verdict: ok:fleet-msg-mcp:<n>/<n> | violation:fleet-msg-mcp:<n>-failed
 
@@ -94,7 +95,7 @@ T:arm("3 secret: NEGATIVE refused with why and remedy, nothing written", has(got
 fs.write(W.rel .. "/bin/stub-plan", "#!/usr/bin/env bash\ncase \"${1:-}\" in\n    capabilities) printf 'answer\\ncheck\\nstatus\\n' ;;\n    *) exit 1 ;;\nesac\n")
 T:must{ "chmod", "+x", W.abs .. "/bin/stub-plan" }
 local bad = {}
-for tool, args in pairs{ msg_send = '{"to":["h/b"],"body":"FYI:x:y"}', msg_recv = "{}", msg_list = "{}", msg_status = '{"id":"m-x"}' } do
+for tool, args in pairs{ fleet_agents = "{}", msg_send = '{"to":["h/b"],"body":"FYI:x:y"}', msg_recv = "{}", msg_list = "{}", msg_status = '{"id":"m-x"}' } do
     local t = call(tool, args, lane(W.abs, "a-default", { TILLANDSIAS_PLAN_BIN = W.abs .. "/bin/stub-plan", TILLANDSIAS_PLAN_INDEX = ROOT .. "/plan/index.yaml" }))
     if parse(t).confidence ~= "unsupported" then bad[#bad + 1] = tool .. "=[" .. t .. "]" end
 end
@@ -122,6 +123,12 @@ for i, who in ipairs{ "codex", "opencode" } do
     T:arm((5 + i) .. " " .. who .. ": the entrypoint prints the pending count and the inbox is untouched", r.code == 0 and has(o, "1 pending message(s)") and fs.exists(box .. "/new/m-fixture-1"),
         "rc=" .. tostring(r.code) .. " " .. o)
 end
+
+-- 10
+local function agent(h, exp) return "- address: " .. H .. "/b-default\n  harness: " .. h .. "\n  project: b\n  since: " .. NOW .. "\n  expires: " .. exp .. "\n" end
+fs.write(W.rel .. "/state/tillandsias/msg/lanes/a-default/agents.yaml", agent("codex", "2999-01-01T00:00:00Z") .. agent("claude", "2026-01-01T00:00:00Z"))
+got = call("fleet_agents", "{}")
+T:arm("10 agents: fleet_agents names the live agent's address and harness, and not the expired one", got == H .. "/b-default harness=codex project=b since=" .. NOW, got)
 
 -- 8
 local _, v8, raw8 = call("msg_send", '{"body":"FYI:x:y"}')
