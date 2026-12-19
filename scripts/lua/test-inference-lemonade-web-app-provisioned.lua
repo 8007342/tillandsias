@@ -42,7 +42,7 @@ E.TILLANDSIAS_SCRIPT_RUNNER_BIN = ""
 -- One run: $1 scratch dir, $2 "right"|"wrong" digest. Prints markers the arms read.
 local SCRIPT = [==[
 set -u
-d="$1"; mode="$2"
+d="$(cd "$1" && pwd)"; mode="$2"
 mkdir -p "$d/stub" "$d/src/opt/share/lemonade-server/resources/web-app" "$d/tools"
 printf '<html><head></head><body>lemonade</body></html>\n' > "$d/src/opt/share/lemonade-server/resources/web-app/index.html"
 (cd "$d/src" && tar -czf "$d/asset.rpm" ./opt) || { echo "fixture:no-tar"; exit 0; }
