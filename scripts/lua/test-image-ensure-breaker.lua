@@ -44,8 +44,19 @@ end
 local penv = { PATH = env.get("PATH") or "/usr/bin:/bin" }
 local ctd = env.get("CARGO_TARGET_DIR") or ""
 if ctd ~= "" then penv.CARGO_TARGET_DIR = ctd end
+-- A gate can export a CARGO_TARGET_DIR whose `tillandsias` is a stand-in (2305-zm8j):
+-- a binary that does not name itself is passed over for the checkout's own.
 local probe = proc.run({ argv = { "bash", "-s" }, cwd = ROOT, env = penv, timeout_ms = 60000,
-    stdin = '. scripts/plan-binary-probe.sh\nresolve_target_binary tillandsias debug "$PWD"\n' })
+    stdin = [[. scripts/plan-binary-probe.sh
+product() {
+    b="$(resolve_target_binary tillandsias debug "$PWD")" || return 1
+    v="$("$b" --version 2>/dev/null </dev/null)"
+    case "$v" in "Tillandsias v"*) printf '%s\n' "$b" ;; *) return 1 ;; esac
+}
+product && exit 0
+unset CARGO_TARGET_DIR
+product
+]] })
 local BIN = text.trim(probe.stdout or "")
 if probe.status ~= "exited" or probe.code ~= 0 or BIN == "" then
     verdict.skip(NAME, "no-headless-binary", "no built tillandsias binary (cargo build -p tillandsias-headless --bin tillandsias)")
@@ -149,6 +160,7 @@ local function run_bin(abs, argv, retry_base)
             XDG_RUNTIME_DIR = abs .. "/run",
             TILLANDSIAS_IMAGE_RETRY_BASE_MS = retry_base or RETRIES_FAST,
         },
+        env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" },
         timeout_ms = 120000,
     })
     return r, (time.now_ms() - t0) / 1000, (r.stdout or "") .. (r.stderr or "")
