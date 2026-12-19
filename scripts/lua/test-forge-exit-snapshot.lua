@@ -28,6 +28,8 @@
 --              secret only in a merge resolution; a branch that was never pushed
 --  17 SNAPSHOT-ONLY the host's `podman exec ... --snapshot-only` saves to the same session ref with
 --              the same filter, exits 0, and a missing project dir is a named no-op (2971-74u4)
+--  18 DAY      the session's day comes from the day file written at its start, so a session crossing
+--              midnight keeps one ref; the host's --snapshot-only reads the same file
 --  (Unpushed commits are never carried; their content is saved as one filtered commit.)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-exit-snapshot.lua
@@ -356,6 +358,21 @@ do
             and (r2.stderr or ""):find("already-snapshotted:forge-snapshot/yoga/20261219-s1", 1, true)
             and gone.code == 0 and (gone.stderr or ""):find("note:forge-snapshot:failed:no-project-dir", 1, true),
         "rc=" .. tostring(r.code) .. " stderr=" .. e .. " second=" .. tostring(r2.stderr) .. " gone=" .. tostring(gone.stderr))
+end
+
+-- 18 DAY
+do
+    local w, remote = world("day")
+    local dd = T:scratch("dayfile")
+    fs.write(dd.rel .. "/day", "20261218\n")
+    local dayfile = dd.abs .. "/day"
+    fs.write(w.rel .. "/HANDOFF.md", "next steps\n")
+    local env = { TILLANDSIAS_FORGE_SNAPSHOT_DIR = w.abs, TILLANDSIAS_FORGE_SNAPSHOT_HOST = "yoga",
+        TILLANDSIAS_FORGE_SNAPSHOT_LABEL = "s1", TILLANDSIAS_FORGE_SNAPSHOT_DAY_FILE = dayfile }
+    local r = T:run{ SNAP, "--snapshot-only", env = env, timeout_ms = 60000 }
+    local ref = (r.stderr or ""):match(PUSHED)
+    T:arm("18 DAY the ref carries the session's starting day from the day file",
+        ref == "forge-snapshot/yoga/20261218-s1" and nrefs(remote.abs) == 1, "stderr=" .. tostring(r.stderr))
 end
 
 T:finish()

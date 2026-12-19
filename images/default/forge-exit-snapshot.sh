@@ -62,6 +62,12 @@ if [ "${1:-}" = "--snapshot-body" ]; then
     head="$(git -C "$dir" rev-parse --verify -q HEAD 2>/dev/null)" \
         || { say "note:forge-snapshot:failed:not-a-git-checkout-with-a-commit"; exit 0; }
     gitdir="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || { say "note:forge-snapshot:failed:no-git-dir"; exit 0; }
+    # One snapshot at a time: the host's exec and the wrapper's own exit can
+    # overlap during a stop (2971-74u4).
+    if command -v flock >/dev/null 2>&1; then
+        exec 9>"$gitdir/forge-snapshot.lock"
+        flock -w 20 9 || { say "note:forge-snapshot:failed:locked"; exit 0; }
+    fi
     tmpidx="$(mktemp "$gitdir/forge-snapshot-index.XXXXXX")" || { say "note:forge-snapshot:failed:temp-index"; exit 0; }
     trap 'rm -f "$tmpidx"' EXIT
     cp "$gitdir/index" "$tmpidx" 2>/dev/null || : > "$tmpidx"
@@ -154,8 +160,18 @@ fi
 # 2971-74u4: the HOST runs this through `podman exec` before it stops a forge,
 # so work is saved even when the wrapper itself is then killed (the stop grace
 # runs out, or the wrapper is OOM-killed). Same filter, same ref, same cap.
+# The session's day is the day it STARTED, kept in a file the host's exec can
+# read too, so a session crossing midnight keeps one ref.
+DAY_FILE="${TILLANDSIAS_FORGE_SNAPSHOT_DAY_FILE:-/tmp/tillandsias-forge-snapshot-day}"
+session_day() {
+    local d
+    d="$(cat "$DAY_FILE" 2>/dev/null)"
+    [ -n "$d" ] || { d="$(date -u +%Y%m%d)"; printf '%s\n' "$d" > "$DAY_FILE" 2>/dev/null; }
+    printf '%s' "$d"
+}
+
 if [ "${1:-}" = "--snapshot-only" ]; then
-    export TILLANDSIAS_FORGE_SNAPSHOT_DAY="${TILLANDSIAS_FORGE_SNAPSHOT_DAY:-$(date -u +%Y%m%d)}"
+    export TILLANDSIAS_FORGE_SNAPSHOT_DAY="${TILLANDSIAS_FORGE_SNAPSHOT_DAY:-$(session_day)}"
     timeout -k 5 "${TILLANDSIAS_FORGE_SNAPSHOT_TIMEOUT:-20}" "$0" --snapshot-body host-stop
     case $? in
         124|137) printf '%s\n' "note:forge-snapshot:failed:timed-out" >&2 ;;
@@ -168,7 +184,7 @@ fi
 [ "${TILLANDSIAS_FORGE_SNAPSHOT:-1}" = 0 ] && exec "$@"
 
 # The session's day is when it started, so a session crossing midnight keeps one ref.
-export TILLANDSIAS_FORGE_SNAPSHOT_DAY="${TILLANDSIAS_FORGE_SNAPSHOT_DAY:-$(date -u +%Y%m%d)}"
+export TILLANDSIAS_FORGE_SNAPSHOT_DAY="${TILLANDSIAS_FORGE_SNAPSHOT_DAY:-$(session_day)}"
 
 # The agent runs as a child so this shell outlives it; a stop signal is passed
 # on. (Not under setsid: a new session would take the agent's terminal away.)

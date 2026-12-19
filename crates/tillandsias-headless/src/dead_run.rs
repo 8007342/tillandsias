@@ -426,8 +426,9 @@ mod tests {
         let stop = at(&format!("stop -t {REAP_STOP_SECS} tillandsias-p-forge"));
         // 2971-74u4: a forge's unsaved work is saved before it is stopped.
         assert!(
-            at("exec tillandsias-p-forge /usr/local/bin/forge-exit-snapshot --snapshot-only")
-                < stop,
+            at(
+                "exec --user 1000:1000 tillandsias-p-forge /usr/local/bin/forge-exit-snapshot --snapshot-only"
+            ) < stop,
             "snapshot before stop:\n{calls}"
         );
         assert!(

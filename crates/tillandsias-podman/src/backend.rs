@@ -278,6 +278,7 @@ pub fn timeout_message(
 pub struct FakeBackend {
     queued: Mutex<VecDeque<Result<CommandOutput, CommandFailure>>>,
     seen: Mutex<Vec<(OperationKind, Vec<String>)>>,
+    budgets: Mutex<Vec<Duration>>,
 }
 
 impl FakeBackend {
@@ -288,6 +289,11 @@ impl FakeBackend {
     pub fn seen(&self) -> Vec<(OperationKind, Vec<String>)> {
         self.seen.lock().clone()
     }
+
+    /// The budget each call was given, in call order (2971-74u4).
+    pub fn budgets(&self) -> Vec<Duration> {
+        self.budgets.lock().clone()
+    }
 }
 
 #[async_trait]
@@ -296,9 +302,10 @@ impl PodmanBackend for FakeBackend {
         &self,
         operation: OperationKind,
         argv: &[String],
-        _budget: Duration,
+        budget: Duration,
     ) -> Result<CommandOutput, CommandFailure> {
         self.seen.lock().push((operation, argv.to_vec()));
+        self.budgets.lock().push(budget);
         self.queued.lock().pop_front().unwrap_or_else(|| {
             Ok(CommandOutput {
                 operation,

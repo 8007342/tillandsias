@@ -641,9 +641,14 @@ impl PodmanClient {
         #[cfg(not(target_os = "windows"))]
         {
             if let Some(snap) = forge_snapshot_exec_args(name) {
-                // Never blocks the stop: the script caps itself at 20 s (+5 kill);
-                // a container already gone just fails here.
-                if let Err(e) = self.execute(OperationKind::Container, &snap).await {
+                // Bounded at the script's own cap (20 s + 5 s kill), not the
+                // Container class's 300 s, so a hung podman cannot hold a stop.
+                // A container already gone just fails here.
+                let budget = std::time::Duration::from_secs(FORGE_SNAPSHOT_EXEC_SECS);
+                if let Err(e) = self
+                    .execute_with_budget(OperationKind::Container, &snap, budget)
+                    .await
+                {
                     debug!(name, error = %e, "forge snapshot before stop did not run");
                 }
             }
@@ -1816,6 +1821,8 @@ pub fn forge_snapshot_exec_args(name: &str) -> Option<Vec<String>> {
         Some(
             [
                 "exec",
+                "--user",
+                "1000:1000",
                 name,
                 "/usr/local/bin/forge-exit-snapshot",
                 "--snapshot-only",
@@ -1829,8 +1836,9 @@ pub fn forge_snapshot_exec_args(name: &str) -> Option<Vec<String>> {
 }
 
 /// How long the host waits for a forge's snapshot before stopping it: the
-/// script's 20 s cap plus its 5 s kill margin and a little for podman itself.
-pub const FORGE_SNAPSHOT_EXEC_SECS: u64 = 30;
+/// script's 20 s cap plus its 5 s kill margin. A wedged forge's stop now costs
+/// up to this plus the stop's own grace (the reaper: 25 + 10 s).
+pub const FORGE_SNAPSHOT_EXEC_SECS: u64 = 25;
 
 /// Stop a container gracefully (sync).
 pub fn stop_container_sync(name: &str, timeout_secs: u32) -> Result<(), PodmanError> {
@@ -2981,6 +2989,8 @@ mod tests {
             forge_snapshot_exec_args("tillandsias-demon_attack-forge").unwrap(),
             vec![
                 "exec",
+                "--user",
+                "1000:1000",
                 "tillandsias-demon_attack-forge",
                 "/usr/local/bin/forge-exit-snapshot",
                 "--snapshot-only"
@@ -2989,6 +2999,23 @@ mod tests {
         assert!(forge_snapshot_exec_args("tillandsias-inference").is_none());
         assert!(forge_snapshot_exec_args("tillandsias-git-demon_attack").is_none());
         assert!(forge_snapshot_exec_args("some-forge").is_none());
+    }
+
+    // 2971-74u4: the async stop bounds the snapshot at 25 s, never the 300 s class budget.
+    #[test]
+    fn the_snapshot_before_stop_is_bounded_at_25_seconds() {
+        let fake = std::sync::Arc::new(crate::backend::FakeBackend::default());
+        let client = PodmanClient::with_backend(fake.clone());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(client.stop_container("tillandsias-p-forge", 10))
+            .unwrap();
+        let seen = fake.seen();
+        assert_eq!(seen[0].1[0], "exec", "snapshot first: {seen:?}");
+        assert_eq!(seen[1].1[0], "stop", "then the stop: {seen:?}");
+        assert_eq!(fake.budgets()[0], std::time::Duration::from_secs(25));
     }
     use crate::backend::{CommandFailure, CommandOutput, OperationKind, RetryClass};
     use std::time::Duration;
