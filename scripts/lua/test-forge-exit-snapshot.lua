@@ -15,6 +15,9 @@
 --   4 FAILED  the push is refused: note:forge-snapshot:failed:..., rc kept
 --   5 WIRED   every agent launch in the forge entrypoints runs through forge-exit-snapshot
 --             (red on trunk before 2968-dxfv: the agents were exec'd directly)
+--   6 SECRETS an ignored file, a .env and a 6 MB binary stay out (the remote may be public):
+--             skipped-sensitive:2, the ordinary new file is pushed
+--   7 ONCE    the same tree at a second exit is not pushed again (the mirror never deletes refs)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-exit-snapshot.lua
 -- Verdict: ok:forge-exit-snapshot:<n> arms | violation:forge-exit-snapshot:<n>-failed
@@ -119,6 +122,43 @@ do
         bad[#bad + 1] = "Containerfile: forge-exit-snapshot not installed"
     end
     T:arm("5 WIRED every agent launch runs through forge-exit-snapshot", #bad == 0, table.concat(bad, "; "))
+end
+
+-- 6 SECRETS
+do
+    local w, remote = world("secrets")
+    fs.write(w.rel .. "/.gitignore", "build/\n")
+    T:must{ "git", "-C", w.abs, "add", ".gitignore" }
+    T:must{ "git", "-C", w.abs, "commit", "-q", "-m", "ignore" }
+    T:must{ "git", "-C", w.abs, "push", "-q", "origin", "main" }
+    T:must{ "git", "-C", w.abs, "fetch", "-q", "origin" }
+    T:must{ "mkdir", "-p", w.abs .. "/build" }
+    fs.write(w.rel .. "/build/out.bin", "ignored\n")
+    fs.write(w.rel .. "/.env", "API_TOKEN=x\n")
+    fs.write(w.rel .. "/render.bin", string.rep("x", 6 * 1024 * 1024))
+    fs.write(w.rel .. "/notes.md", "work\n")
+    local r = snapshot(w.abs, "true")
+    local ref = (r.stderr or ""):match("note:forge%-snapshot:pushed:(work/forge%-snapshot%-[%w%-]+):%x+")
+    local files = ref and git(remote.abs, "ls-tree", "-r", "--name-only", "refs/heads/" .. ref) or ""
+    T:arm("6 SECRETS ignored, .env and oversize files stay out; the rest is pushed",
+        ref ~= nil and files:find("notes.md", 1, true) and not files:find(".env", 1, true)
+            and not files:find("render.bin", 1, true) and not files:find("out.bin", 1, true)
+            and (r.stderr or ""):find("note:forge-snapshot:skipped-sensitive:2", 1, true),
+        "files=" .. files .. " stderr=" .. tostring(r.stderr))
+end
+
+-- 7 ONCE
+do
+    local w, remote = world("once")
+    fs.write(w.rel .. "/HANDOFF.md", "next steps\n")
+    local r1 = snapshot(w.abs, "true")
+    local r2 = snapshot(w.abs, "true")
+    local n = 0
+    for _ in refs(remote.abs):gmatch("[^\n]+") do n = n + 1 end
+    T:arm("7 ONCE the same tree is pushed once",
+        (r1.stderr or ""):find("note:forge-snapshot:pushed:", 1, true)
+            and (r2.stderr or ""):find("note:forge-snapshot:already-snapshotted:work/forge-snapshot-", 1, true) and n == 1,
+        "refs=" .. n .. " second=" .. tostring(r2.stderr))
 end
 
 T:finish()
