@@ -19,6 +19,8 @@
 #     on BOTH stdout and stderr (launchers capture different streams),
 #     persists a crash-evidence file, and exits with the same rc so the
 #     container status still tells the truth;
+#   * idle-continue verdicts (2980-spf4, --prompt lane only, see below) end
+#     a clean run with their own code, so a give-up never reads as success;
 #   * NEVER restarts the agent. A crashed drain cycle must not re-run its
 #     prompt unattended (packet constraint; the order-417 bounded-keepalive
 #     precedent is about liveness probes, not agent re-runs — this is a
@@ -34,6 +36,18 @@
 # surface the lifecycle log and any later harvest can read). The report
 # names the signal, rc, harness, timestamp, and a last-output pointer
 # (TILLANDSIAS_CRASH_LAST_OUTPUT, when the caller has one to offer).
+#
+# Exit codes (2980-spf4; before it, rows 4 and 5 exited 0):
+#   0        DONE on the last line (note:harness-done), or idle-continue off
+#   4        idle-continue gave up: cap (fail:harness-idle-continue-exhausted)
+#            or stall (fail:harness-idle-continue-stalled); the log line names which
+#   5        BLOCKED: <reason> on the last line (note:harness-blocked:<reason>)
+#   rc       the harness's own exit otherwise, untouched: a non-zero other
+#            than recoverable 1, the exit-1 give-up (rc 1), an unreadable
+#            store (note:harness-idle-unreadable, rc 0 as before)
+#   2        usage (missing command)
+#   75       a provider usage limit recorded during the run (wins over all above)
+#   128+n    fatal signal n (fail:harness-crashed), rc kept
 # =============================================================================
 set -uo pipefail
 
@@ -109,6 +123,7 @@ idle_max="${HARNESS_IDLE_CONTINUE_MAX:-0}"
 case "$idle_max" in ''|*[!0-9]*) idle_max=0 ;; esac
 idle_streak=0
 last_text=""
+verdict_rc=""
 say() { echo "$1"; echo "$1" >&2; }
 # The completion token on the last non-empty line, or nothing.
 completion_token() { # <text>
@@ -175,6 +190,7 @@ while [ "$forwarded_shutdown" -eq 0 ] && [ "$#" -ge 2 ]; do
             BLOCKED:*)
                 why="$(printf '%s' "${token#BLOCKED:}" | sed 's/^[[:space:]]*//' | tr -c '[:alnum:][:space:]._,;:/()=_-' ' ' | cut -c1-200)"
                 say "note:harness-blocked:${why:-unspecified}"
+                verdict_rc=5
                 break ;;
         esac
         # The stall guard counts only continuations: the first run is the task.
@@ -187,12 +203,14 @@ while [ "$forwarded_shutdown" -eq 0 ] && [ "$#" -ge 2 ]; do
             fi
             if [ "$idle_streak" -ge 2 ]; then
                 say "fail:harness-idle-continue-stalled:harness=${HARNESS_NAME}:attempts=${idle_continues}"
+                verdict_rc=4
                 break
             fi
         fi
         last_text="$final_text"
         if [ "$idle_continues" -ge "$idle_max" ]; then
             say "fail:harness-idle-continue-exhausted:harness=${HARNESS_NAME}:attempts=${idle_continues}"
+            verdict_rc=4
             break
         fi
         idle_continues=$((idle_continues + 1))
@@ -222,7 +240,8 @@ fi
 
 if [ "$rc" -lt 128 ]; then
     # Clean (or ordinary-failure) exit: pass through untouched, say nothing.
-    exit "$rc"
+    # An idle-continue verdict (set only after an exit 0) replaces the 0.
+    exit "${verdict_rc:-$rc}"
 fi
 
 sig=$((rc - 128))
