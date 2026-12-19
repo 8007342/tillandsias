@@ -142,6 +142,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "project-embed",
     "query",
     "ready",
+    "fold-at",
     "forgotten",
     "select-rows",
     "split-parents",
@@ -372,6 +373,7 @@ const USAGE: &str = concat!(
     "                                     packets each id blocks, counted over EVERY ready packet\n",
     "                                     rather than one role's, because a packet in another column\n",
     "                                     is frequently the thing this one waits on.\n",
+    "           fold-at <rev> <out.yaml>  write that commit's folded ledger as one file\n",
     "           forgotten [--limit N] [--min-age-days N] [--now-epoch S]\n",
     "                                     ORDER 718-jqt5. READY packets the fleet has stopped\n",
     "                                     noticing, as TSV: order, packet_id, age_days, leased,\n",
@@ -7242,6 +7244,23 @@ fn main() {
             std::process::exit(4);
         }
         println!("{embedded}");
+        return;
+    }
+
+    // ORDER 2971-4pq2. `fold-at <rev> <out.yaml>`: a commit's folded ledger as
+    // one index file. Before the ledger load, which reads the worktree's.
+    if args[0] == "fold-at" {
+        let (Some(rev), Some(out)) = (args.get(1), args.get(2)) else {
+            usage()
+        };
+        let out = tillandsias_plan::lua_predicate::host_path_str(out);
+        let done = fragments::fold_at(&root_for(&index), rev)
+            .and_then(|doc| std::fs::write(&*out, doc).map_err(|e| format!("write {out}: {e}")));
+        if let Err(e) = done {
+            eprintln!("could-not-run:fold-at: {e}");
+            std::process::exit(3);
+        }
+        println!("ok:fold-at:{rev}");
         return;
     }
 
