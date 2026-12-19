@@ -90,12 +90,12 @@ T:must{ "git", "init", "-q", P }
 T:must{ "cp", "-R", ROOT .. "/scripts", P .. "/scripts" }
 fs.write(Prel .. "/bindings.yaml", "version: '1.0'\ndescription: fixture for 1443-fpck\nspecs:\n- spec_id: spec-traceability\n  status: active\n  "
     .. LIT .. "_tests:\n  - " .. LIT .. ":fpck-probe\n  coverage_ratio: 100\n  last_verified: '2026-09-28'\n")
-local function probe(command)
+local function probe(command, shell, pwd)
     fs.write(Prel .. "/lt/" .. LIT .. "-fpck-probe.yaml", "name: " .. LIT .. ":fpck-probe\nspec: spec-traceability\nphase: pre-build\nseverity: high\n"
         .. "size: instant\ndescription: >\n  probe for 1443-fpck\ncritical_path:\n  - step: \"probe\"\n    command: " .. json.encode(command)
         .. "\n    timeout_ms: 20000\n    expected_behavior: \"probe-done\"\n")
-    local r = run({ SH, P .. "/scripts/run-litmus-test.sh", "spec-traceability", "--phase", "pre-build", "--size", "instant", "--compact" }, P,
-        { PWD = P, TILLANDSIAS_PLAN_BIN = PLAN, TILLANDSIAS_LITMUS_BINDINGS = P .. "/bindings.yaml", TILLANDSIAS_LITMUS_TESTS_DIR = P .. "/lt" })
+    local r = run({ shell or SH, "scripts/run-litmus-test.sh", "spec-traceability", "--phase", "pre-build", "--size", "instant", "--compact" }, P,
+        { PWD = pwd, TILLANDSIAS_PLAN_BIN = PLAN, TILLANDSIAS_LITMUS_BINDINGS = P .. "/bindings.yaml", TILLANDSIAS_LITMUS_TESTS_DIR = P .. "/lt" })
     return (r:gsub("\27%[[0-9;]*m", ""))
 end
 local REAL = Prel .. "/.git/tillandsias-gate-stamp"
@@ -110,10 +110,13 @@ T:arm("3 a pre-existing stamp the step overwrote is restored", has(o, "refused:p
 o = probe('t=$(mktemp -d); git init -q "$t"; printf x > "$t/.git/tillandsias-gate-stamp"; rm -rf "$t"; [ "$TILLANDSIAS_POLICY_REGIME" = fixture ] && echo probe-done')
 T:arm("4 a step writing only its own scratch passes, and sees regime=fixture", has(o, "Status: [PASS]") and earned(), o:sub(-1200))
 
--- 830-t4qp: the scope must reach the plan binary as a list it can split. Git's bin/bash.exe hands bash a
--- C:/ PWD (probe passes one too), and C:/x:/tmp arrived as one path, so every scratch write was refused.
+-- 830-t4qp: the scope must reach the plan binary as a list it can split. Git's bin/bash.exe starts bash
+-- with a C:/ PWD, and C:/x:/tmp arrived as one path, so every scratch write was refused. Elsewhere SH is used.
+local LAUNCHER = SH:gsub("\\", "/"):gsub("/usr/bin/bash", "/bin/bash")
+if LAUNCHER == SH:gsub("\\", "/") or T:run{ LAUNCHER, "--version" }.code ~= 0 then LAUNCHER = SH end
+out.line("note: the runner is started through " .. LAUNCHER)
 fs.write(Prel .. "/w.lua", "fs.write('" .. P .. "/lua-scratch.txt', 'x')\n")
-o = probe('"$TILLANDSIAS_PLAN_BIN" lua -e "$(cat ' .. P .. '/w.lua)" && echo probe-done; echo "scope=$TILLANDSIAS_FIXTURE_SCOPE" >&2')
+o = probe('"$TILLANDSIAS_PLAN_BIN" lua -e "$(cat ' .. P .. '/w.lua)" && echo probe-done; echo "scope=$TILLANDSIAS_FIXTURE_SCOPE" >&2', LAUNCHER, P)
 T:arm("4 a litmus step's Lua script may write inside the checkout, which is in the declared scope",
     fs.exists(Prel .. "/lua-scratch.txt") and has(o, "Status: [PASS]"), o:sub(-1500))
 
