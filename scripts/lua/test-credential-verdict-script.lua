@@ -21,7 +21,7 @@ local function verdict_(vrc, token, grc, login, err)
     fs.write(d.rel .. "/bin/vault-cli", "#!/bin/sh\nprintf '%s' '" .. token .. "'\nexit " .. vrc .. "\n")
     fs.write(d.rel .. "/bin/gh", "#!/bin/sh\nprintf '%s\\n' '" .. login .. "'\nprintf '%s\\n' '" .. err .. "' >&2\nexit " .. grc .. "\n")
     T:must{ "chmod", "+x", d.abs .. "/bin/vault-cli", d.abs .. "/bin/gh" }
-    local r = proc.run{ argv = { SH, "-s", "--", d.abs }, cwd = d.abs, stdin = 'export PATH="$1/bin:$PATH"\nexec sh "$1/verdict.sh" </dev/null\n', env = bus.env{ HOME = d.abs }, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 30000 }
+    local r = proc.run{ argv = { SH, "-s", "--", d.abs }, cwd = d.abs, stdin = 'export PATH="$(cd "$1" && pwd)/bin:$PATH"\nexec sh "$1/verdict.sh" </dev/null\n', env = bus.env{ HOME = d.abs }, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 30000 }
     return (r.stdout or ""):match("verdict=([a-z]+)"), (r.stdout or "") .. (r.stderr or "")
 end
 for _, c in ipairs{ { "a token the API accepts", "valid", 0, "ghp_live", 0, "octocat", "" }, { "a 401", "invalid", 0, "ghp_expired", 1, "", "gh: HTTP 401: Bad credentials (https://api.github.com/user)" },
