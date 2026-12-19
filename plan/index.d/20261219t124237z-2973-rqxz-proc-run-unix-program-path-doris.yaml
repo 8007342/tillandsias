@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: lua-doors-cannot-start-a-unix-program-path-on-windows
+    order: 2973-rqxz
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, plan, lua]
+    related: [2969-m5zx, 2453-ap8y]
+    title: "on native Windows proc.run and proc.spawn cannot start /usr/bin/env or /c/x/y.sh"
+    context: |
+      Measured on doris, 2026-12-19: both fail with "The system cannot find the path specified. (os error 3)". 2969-m5zx
+      translated cwd and PATH; the program name itself still went through untranslated.
+    next_action: "translate the program where every Lua door builds its command, on Windows only"
+    exit_criteria:
+      - "a script can start /usr/bin/env and an msys path to a shebang script on native Windows"
+    verifiable_closure: "lua_predicate unit tests and test-cycle-claims-report.lua on native Windows"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-19T12:42:37Z", host: doris, summary: "found by the native Windows sweep of the Lua fixtures"}
