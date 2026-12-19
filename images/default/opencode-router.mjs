@@ -872,7 +872,10 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 // (c) At most one /health and one /models in flight: callers share the promise.
 // (d) Notes router:upstream-busy-wait:<ms> and router:probe-stale:<age_s>.
 const LANE_CAP = /lane-concurrency-cap/;
-const BUSY_BOUND_S = 120, PROBE_FRESH_S = 30;
+// PROBE_TIMEOUT_MS: one shared probe attempt. The relay (doris, #2562) waits
+// up to 2 s on a stalled lane refresh before serving its own stale answer, so
+// 6 s leaves 4 s over that for the round trip; was 3 s (/health), 5 s (/models).
+const BUSY_BOUND_S = 120, PROBE_FRESH_S = 30, PROBE_TIMEOUT_MS = 6000;
 class UpstreamBusy extends Error {
   constructor(after) { super("lane-concurrency-cap"); this.after = Number.isFinite(after) && after >= 0 ? after : -1; }
 }
@@ -1029,7 +1032,7 @@ function poolOf(m) {
 }
 async function residency(signal) {
   try {
-    const r = await probe("/health", 3000, signal);
+    const r = await probe("/health", PROBE_TIMEOUT_MS, signal);
     if (!r.ok) return null;
     const b = await r.json();
     if (!Array.isArray(b.all_models_loaded)) return null;
@@ -1137,7 +1140,7 @@ async function resourcesNow(signal) {
   if (resourcesCache.v && Date.now() - resourcesCache.at < 3000) return resourcesCache.v;
   let relayed = null;
   try {
-    const r = await probe("/health", 3000, signal);
+    const r = await probe("/health", PROBE_TIMEOUT_MS, signal);
     if (r.ok) relayed = (await r.json())?.tillandsias_memory ?? null;
   } catch (e) { if (signal.aborted) throw e; }
   const mib = x => Number.isFinite(x) ? x : null;
@@ -1236,7 +1239,7 @@ async function inventory(signal) {
   try {
     // 2956-pgqh: the shared probe first; a busy answer with nothing fresh to
     // fall back on keeps the busy back-off below.
-    r = await probe("/models", 5000, signal);
+    r = await probe("/models", PROBE_TIMEOUT_MS, signal);
     if (r.status === 429 || r.status === 503) r = await upstreamFetch(`${upstream}/models`, {}, signal, 5000);
   } catch (e) {
     if (signal.aborted || e instanceof Busy) throw e;
