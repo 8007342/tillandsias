@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # @trace spec:meta-orchestration
-# @trace order:1000-rqmx, order:2659-93p6
+# @trace order:1000-rqmx, order:2659-93p6, order:2533-sbrv
 #
 # Refuse a push whose diff DELETES files the outgoing commits never touched.
 #
@@ -69,7 +69,12 @@ while read -r _lref lsha rref rsha; do
     # the old path plus an add of the new one, in the commit and in the diff alike,
     # so the two sets agree; a stale base still never contains the commit that made
     # the deletion, and is still refused.
-    touched="$(git log --no-renames --format= --name-only "$rsha..$lsha" 2>/dev/null | sort -u)"
+    #
+    # --diff-merges=first-parent (2533-sbrv). By default git log lists no paths for
+    # a merge, so a file the merge commit itself deleted looked like a revert and a
+    # plain fast-forward was refused. FIRST parent only: against every parent, a merge
+    # that drops what trunk added (-s ours) would explain its own revert.
+    touched="$(git log --no-renames --diff-merges=first-parent --format= --name-only "$rsha..$lsha" 2>/dev/null | sort -u)"
     # Paths this push would delete relative to the CURRENT remote tip.
     deleted="$(git diff --no-renames --name-status "$rsha..$lsha" 2>/dev/null | awk '$1 == "D" { print $2 }' | sort -u)"
 
