@@ -29,9 +29,6 @@ local ROOT = text.trim(top.stdout or "")
 if top.status ~= "exited" or top.code ~= 0 or ROOT == "" then
     verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer")
 end
-if require("common.fixture").posix_shell() ~= "bash" then
-    verdict.skip(NAME .. ":windows-venvs-have-no-bin-python-link")
-end
 local uvv = sh({ "uv", "--version" })
 if uvv.status ~= "exited" or uvv.code ~= 0 then
     verdict.could_not_run(NAME, "uv is not on PATH")
