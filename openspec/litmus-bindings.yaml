@@ -788,6 +788,7 @@ specs:
   - litmus:inference-engine-slot-boundary-shape
   - litmus:inference-llama-server-lane-shape
   - litmus:inference-policy-router-implementation
+  - litmus:inference-slot-no-silent-cpu-fallback
   - litmus:inference-tier-table-migration
   coverage_ratio: 100
   last_verified: '2026-07-30'
