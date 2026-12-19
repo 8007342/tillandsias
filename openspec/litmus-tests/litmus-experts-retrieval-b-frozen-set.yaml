@@ -1,4 +1,4 @@
-# @trace spec:expert-serve-grounded-pipeline, order:2808-zm4k, order:2970-ekcw
+# @trace spec:expert-serve-grounded-pipeline, order:2808-zm4k, order:2970-ekcw, order:2973-xneg
 name: litmus:experts-retrieval-b-frozen-set
 spec: expert-serve-grounded-pipeline
 phase: pre-build
@@ -18,7 +18,12 @@ description: >
   line plus a moved:/missing: line per target; moved or missing targets are
   red, a pure count change with every id in place warns and stays green; three
   synthetic arms pin the drift line shape, an exact-match control and a
-  missing target going red.
+  missing target going red. Order 2973-xneg: the corpus cache is keyed on
+  corpus commit + chunker source hash + embedder config (none) + plan binary
+  version/build id, so a cache filled by an older chunker is a miss and is
+  rebuilt, never trusted (run 388 read a stale 32826-chunk cache); two arms
+  pin it: a warm cache keyed by another chunker is rebuilt with no drift, and
+  an unchanged key is a hit (control). Fourteen steps in all.
 severity: high
 size: instant
 
@@ -60,6 +65,16 @@ critical_path:
     command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- missing-control --plan-bin \"$P\""
     timeout_ms: 60000
     expected_behavior: "ok:experts-retrieval-b-set:missing-control:a vanished target is red and named (b01:answer:9931:methodology/multi-host-development.yaml)"
+
+  - step: "cache key: a warm cache keyed by a different chunker hash is a miss and is rebuilt; the rebuilt corpus shows no drift"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- cache-miss-control --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-retrieval-b-set:cache-miss-control:a cache keyed by another chunker is rebuilt (32826 -> 33401 chunks, no drift)"
+
+  - step: "control: an unchanged cache key is a hit and nothing is rebuilt"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- cache-hit-control --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-retrieval-b-set:cache-hit-control:an unchanged key reuses the cache (32826 chunks, 0 builds)"
 
   - step: "negative control: a question that lists its own answer as a decoy is refused"
     command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- overlap-control --plan-bin \"$P\""
@@ -112,6 +127,8 @@ rollback:
     hashes every byte. overlap-control red: check_structure lost the
     answer-is-a-decoy rule. dry red: the scorer's --set B path broke. config arms red: configs.yaml
     moved or query_text/doc_text put a prefix on the wrong side; restore the
-    file (a changed prefix is a new named config, never an edit). lock-control
+    file (a changed prefix is a new named config, never an edit). cache arms red: B.build_corpus
+    trusted a cache whose key (commit + chunker + embedder + plan version)
+    differs, or rebuilt one whose key matched. lock-control
     red: the wrapper waited or ran the scorer under a held lock.
   command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- verify --plan-bin \"$P\""
