@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: opencode-run-upstream-overflow-teardown
+    field: status
+    value: completed
+    ts: "2026-12-19T01:53:27Z"
+    host: memo
+
+events:
+  - packet_id: opencode-run-upstream-overflow-teardown
+    event:
+      type: completed
+      ts: "2026-12-19T01:53:27Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2557 merged 78ae85a05: in-stream upstream overflow mapped to compaction shape; per-slot conservative count; trim-to-fit normal turns; max_tokens capped to slot room; length-truncated tool call -> compaction shape; limit.output<=16384; harness-supervisor bounded --continue; litmus router-upstream-overflow 8 arms
