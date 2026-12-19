@@ -66,7 +66,7 @@ local function scenario(tag, calls, extra)
     local lines = {
         "#!/bin/sh",
         "unset TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_EMBED_MODEL TILLANDSIAS_HOST_KIND OLLAMA_HOST TILLANDSIAS_LEMONADE_TRANSPORT TILLANDSIAS_LEMONADE_URL",
-        "export PATH='" .. A .. "/bin':\"$PATH\"",
+        "export PATH=\"$(cd '" .. A .. "/bin' && pwd):$PATH\"",
         "export TILLANDSIAS_PLAN_BIN='" .. A .. "/bin/plan'",
         "export FORGE_SPEC_INDEX_ROOT='" .. A .. "/idx' TILLANDSIAS_SPEC_INDEX_NO_PODMAN=1",
         "export TILLANDSIAS_INFERENCE_ENDPOINT='http://alive.invalid'",

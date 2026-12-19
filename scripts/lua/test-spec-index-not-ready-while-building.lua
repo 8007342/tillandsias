@@ -92,7 +92,7 @@ local function mcp(tag, root)
     local lines = {
         "#!/bin/sh",
         "unset TILLANDSIAS_HOST_KIND OLLAMA_HOST FORGE_SPEC_INDEX_DIR",
-        "export PATH='" .. A .. "/bin':\"$PATH\"",
+        "export PATH=\"$(cd '" .. A .. "/bin' && pwd):$PATH\"",
         "export TILLANDSIAS_PLAN_BIN='" .. A .. "/bin/plan'",
         "export FORGE_SPEC_INDEX_ROOT='" .. root .. "' TILLANDSIAS_SPEC_INDEX_NO_PODMAN=1",
         "export TILLANDSIAS_EMBED_ENDPOINT=http://embed.invalid/v1 TILLANDSIAS_EMBED_MODEL=stub",

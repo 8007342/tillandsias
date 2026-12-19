@@ -86,7 +86,12 @@ for _, f in ipairs(fs.list("openspec/litmus-tests")) do
     if f:match("%.yaml$") and not declared_files[p] then files[#files + 1] = p end
 end
 table.sort(files)
-local rc3, out3 = selfmatch(files)
+-- In groups: all the names at once are too long for a Windows command line.
+local rc3, out3 = 0, ""
+for i = 1, #files, 100 do
+    local rc, o = selfmatch({ table.unpack(files, i, math.min(i + 99, #files)) })
+    if rc ~= 0 then rc3 = rc; out3 = out3 .. o .. "\n" elseif out3 == "" then out3 = o .. "\n" end
+end
 if rc3 == 0 then
     ok("ARM3 the litmus tree is clean outside DECLARED: " .. (text.lines(out3)[1] or ""))
 else
