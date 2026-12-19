@@ -1379,7 +1379,7 @@ pub fn provision_once() -> i32 {
             "starting recipe provisioning (live dress rehearsal)\u{2026}"
         )
     );
-    runtime.block_on(async {
+    let code = runtime.block_on(async {
         let lifecycle = WslLifecycle::new();
         let console = std::sync::Arc::new(PhaseConsole::for_process("provision"));
         match lifecycle.provision_via_recipe(console.clone()).await {
@@ -1443,7 +1443,10 @@ pub fn provision_once() -> i32 {
                 1
             }
         }
-    })
+    });
+    // 795-tb4a: a connect still parked must not hold the process past its result.
+    runtime.shutdown_background();
+    code
 }
 
 /// Order 1965-zrjq: wait for the guest to report Ready, event-driven. Subscribe
@@ -1674,7 +1677,7 @@ pub fn reset_state_once() -> i32 {
         eprintln!("{}", tillandsias_core::reset_state::RESET_SKIPPED_LINE);
     }
 
-    runtime.block_on(async {
+    let code = runtime.block_on(async {
         let lifecycle = WslLifecycle::new();
         if wipe {
             if let Err(err) = lifecycle.soft_wipe_guest().await {
@@ -1716,7 +1719,10 @@ pub fn reset_state_once() -> i32 {
                 1
             }
         }
-    })
+    });
+    // 795-tb4a: a connect still parked must not hold the process past its result.
+    runtime.shutdown_background();
+    code
 }
 
 /// `--reset-guest` CLI verb (windows-260717-4): intentional EPHEMERAL RESET —
@@ -1847,7 +1853,7 @@ pub fn reset_guest_once(approve_arg: bool) -> i32 {
         eprintln!("{}", tillandsias_core::reset_state::RESET_SKIPPED_LINE);
     }
 
-    runtime.block_on(async {
+    let code = runtime.block_on(async {
         let lifecycle = WslLifecycle::new();
         if wipe {
             if let Err(err) = lifecycle.wipe_guest().await {
@@ -1924,7 +1930,10 @@ pub fn reset_guest_once(approve_arg: bool) -> i32 {
                 1
             }
         }
-    })
+    });
+    // 795-tb4a: a connect still parked must not hold the process past its result.
+    runtime.shutdown_background();
+    code
 }
 
 /// Structured `--status-once` report. Mirrors the JSON shape of the `wire`
