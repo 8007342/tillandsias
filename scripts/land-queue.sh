@@ -1131,6 +1131,7 @@ _lq_self_blob="$(git hash-object "$_SELF_DIR/land-queue.sh" 2>/dev/null)"
 _lq_trunk_blob="$(git rev-parse -q --verify "$REMOTE/$TRUNK:scripts/land-queue.sh" 2>/dev/null)"
 if [ -n "$_lq_trunk_blob" ] && [ "$_lq_self_blob" != "$_lq_trunk_blob" ]; then
     say "refused:land-queue:stale-script:${_lq_self_blob:0:9}..${_lq_trunk_blob:0:9} — this land-queue.sh is not $REMOTE/$TRUNK's; nothing was gated or pushed"
+    say "  why: the queue gates at the remote tip but runs this checkout's copy of itself; an older copy lacks the newer rules (run 375 landed over a hold, 2959-nuek)"
     say "  remedy: git pull --ff-only $REMOTE $TRUNK in $ROOT, then run the queue again"
     exit 2
 fi
