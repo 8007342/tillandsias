@@ -5,7 +5,7 @@
 //! @trace spec:inference-policy-router
 //!
 //! Rules:
-//! - per model, from spans: the last `ts_ms` (idle), the `queue_wait` of the
+//! - per model, from spans: the end of the last turn, `ts_ms + total` (idle), the `queue_wait` of the
 //!   last [`WINDOW`] spans (queue p90), and how many arrived cold
 //!   (`warm=false`);
 //! - **unload** advice only when a load needs room ([`Usage::unload_advice`]
@@ -21,8 +21,17 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-/// Start value of k: a model that reloads in 5 s is unload-eligible after 100 s idle.
-pub const K_START: f64 = 20.0;
+/// Start value of k in "dwell = k x measured load time"
+/// (openspec/changes/local-model-resource-forecast/design.md, Q3): a model that
+/// reloads in 5 s is unload-eligible after 100 s idle.
+/// unmeasured: provisional until that design's measurement M3 sets it.
+pub const DWELL_K_START: f64 = 20.0;
+/// The same design's thrash window: a model loaded less than this ago is not
+/// evicted to make room. unmeasured: provisional until M3 and M5.
+pub const THRASH_WINDOW: std::time::Duration = std::time::Duration::from_secs(300);
+/// Models kept. A forge names the model in its report, so the book is bounded;
+/// the one reported longest ago goes first.
+pub const MODELS_KEPT: usize = 64;
 /// k never doubles past this.
 pub const K_MAX: f64 = 160.0;
 /// Spans kept per model for the queue p90.
@@ -81,6 +90,12 @@ impl Usage {
         let Some(ts) = ev.get("ts_ms").and_then(|v| v.as_u64()) else {
             return false;
         };
+        if self.models.len() >= MODELS_KEPT && !self.models.contains_key(model) {
+            let oldest = self.models.iter().min_by_key(|(_, u)| u.last_ts_ms);
+            if let Some(m) = oldest.map(|(m, _)| m.clone()) {
+                self.models.remove(&m);
+            }
+        }
         let u = self
             .models
             .entry(model.to_string())
@@ -88,9 +103,11 @@ impl Usage {
                 last_ts_ms: 0,
                 queue_ms: VecDeque::new(),
                 cold: 0,
-                k: K_START,
+                k: DWELL_K_START,
             });
-        u.last_ts_ms = u.last_ts_ms.max(ts);
+        // `ts_ms` is the turn's start: a long turn is no idle time.
+        let took = ev.get("total").and_then(|v| v.as_u64()).unwrap_or(0);
+        u.last_ts_ms = u.last_ts_ms.max(ts.saturating_add(took));
         if let Some(q) = ev.get("queue_wait").and_then(|v| v.as_u64()) {
             if u.queue_ms.len() == WINDOW {
                 u.queue_ms.pop_front();
@@ -103,9 +120,9 @@ impl Usage {
         true
     }
 
-    /// The k now in force for a model ([`K_START`] when unseen).
+    /// The k now in force for a model ([`DWELL_K_START`] when unseen).
     pub fn k(&self, model: &str) -> f64 {
-        self.models.get(model).map_or(K_START, |u| u.k)
+        self.models.get(model).map_or(DWELL_K_START, |u| u.k)
     }
 
     /// Unload advice for a load that needs `need_mib` more than the room left.
@@ -163,6 +180,12 @@ impl Usage {
             k: u.k,
         })
     }
+}
+
+/// This process's book, fed by the curated socket's admitted reports.
+pub fn book() -> &'static std::sync::Mutex<Usage> {
+    static B: std::sync::OnceLock<std::sync::Mutex<Usage>> = std::sync::OnceLock::new();
+    B.get_or_init(Default::default)
 }
 
 #[cfg(test)]
