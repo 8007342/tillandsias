@@ -72,6 +72,10 @@ if DARWIN then
     T:arm("2b darwin: npu=none:engine-absent", line:find("npu=none:engine-absent", 1, true) ~= nil, line)
     T:finish{}
 end
+if not fixture.makes_links() then
+    out.line("skip: 3-7 NPU vendor arms: sysfs names its driver by a link, and this host makes none (Windows)")
+    T:finish{}
+end
 T:arm("3 Intel-shaped sysfs: npu=intel-npu:engine-absent", line:find("npu=intel-npu:engine-absent", 1, true) ~= nil, line)
 _, line = probe(intel, "ovms")
 T:arm("4 and with ovms on PATH: npu=intel-npu:engine-ready", line:find("npu=intel-npu:engine-ready", 1, true) ~= nil, line)

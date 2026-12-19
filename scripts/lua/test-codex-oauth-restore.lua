@@ -63,7 +63,8 @@ T:arm("2 auth.json is byte-identical to the vault value", fs.exists(AUTH) and fs
 -- GNU stat -c %a, else BSD stat -f %Lp (as the .sh did)
 local st = T:run{ "stat", "-c", "%a", ROOT .. "/" .. AUTH }
 if st.code ~= 0 then st = T:run{ "stat", "-f", "%Lp", ROOT .. "/" .. AUTH } end
-T:arm("3 auth.json is mode 0600", text.trim(st.stdout or "") == "600", st.stdout)
+if fixture.keeps_modes() then T:arm("3 auth.json is mode 0600", text.trim(st.stdout or "") == "600", st.stdout)
+else out.line("skip: 3 this host keeps no unix file modes (Windows)") end
 r = T:run{ W.abs .. "/bin/codex", "--fixture", env = E }
 T:arm("4 codex finds the restored auth.json", r.code == 0, "rc=" .. tostring(r.code) .. " " .. tostring(r.stderr))
 
