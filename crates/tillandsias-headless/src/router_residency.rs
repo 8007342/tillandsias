@@ -542,7 +542,7 @@ impl Residency {
         if models.is_empty() {
             return serde_json::json!({
                 "waiting": null,
-                "reason": "no router turn finished in the last 15 minutes",
+                "reason": "no router report in the last 15 minutes: turns may still have run, as a router reports only where the tray serves curated metrics and the forge was launched with TILLANDSIAS_CURATED_METRICS=1",
             });
         }
         let listed: Vec<_> = models
@@ -1098,6 +1098,13 @@ pub(crate) mod tests {
         assert!(
             none["waiting"].is_null() && none["reason"].is_string(),
             "{none}"
+        );
+        // Silence is not "no turns": the report is opt-in (2703-fjbp), and the
+        // answer must not claim otherwise.
+        let why = none["reason"].as_str().unwrap();
+        assert!(
+            why.contains("no router report") && why.contains("TILLANDSIAS_CURATED_METRICS=1"),
+            "{why}"
         );
         // A turn that never took a slot says nothing about the line.
         r.observe_queue(&decision("chat", "coder", "fit_fail"), at(0));
