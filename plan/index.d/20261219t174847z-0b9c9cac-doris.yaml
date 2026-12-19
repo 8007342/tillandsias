@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-delegate-ladder-aggregate-without-repo-raises-on-an-undeclared-env-var
+    field: status
+    value: completed
+    ts: "2026-12-19T17:48:47Z"
+    host: doris
+
+events:
+  - packet_id: local-delegate-ladder-aggregate-without-repo-raises-on-an-undeclared-env-var
+    event:
+      type: completed
+      ts: "2026-12-19T17:48:47Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: f6c646551 test-local-delegate-ladder.lua ok
+  - packet_id: local-delegate-ladder-aggregate-without-repo-raises-on-an-undeclared-env-var
+    event:
+      type: note
+      ts: "2026-12-19T17:48:47Z"
+      host: doris
+      summary: |-
+        Landed. Rerun on trunk on Linux by doris, 2026-12-19: all 1 of its fixtures still in the tree pass, and their shell versions are gone. The darwin runs are the ones the row records.
