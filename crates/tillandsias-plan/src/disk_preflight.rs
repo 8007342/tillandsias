@@ -863,6 +863,11 @@ mod tests {
         // `w.path == parent` never matched and the test failed 3/3 on darwin.
         // A no-op on Linux, where the temp root is not a symlink.
         let base = d.path().canonicalize().unwrap();
+        // 2969-76pb: on Windows that is \\?\C:\..., which git refuses and never lists.
+        let base = match base.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+            Some(plain) => PathBuf::from(plain),
+            None => base,
+        };
         let remote = base.join("remote.git");
         let repo = base.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
