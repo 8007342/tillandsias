@@ -76,6 +76,11 @@ if ctd ~= "" then
 else
     base = ((env.get("TMPDIR") or "") ~= "" and env.get("TMPDIR") or "/tmp") .. "/plan-scratch"
 end
+-- 2969-76pb: native Windows cannot resolve an MSYS mount such as /tmp as a cwd.
+if fixture.posix_shell() ~= "bash" then
+    local m = T:run{ "cygpath", "-m", base }
+    if m.ok then base = text.trim(m.stdout) end
+end
 if not T:run{ "mkdir", "-p", base }.ok then base = (env.get("TMPDIR") or "") ~= "" and env.get("TMPDIR") or "/tmp" end
 local mk = T:run{ "mktemp", "-d", base .. "/claims-fleet-visible.XXXXXX" }
 local W = text.trim(mk.stdout or "")
@@ -468,7 +473,7 @@ write(RF .. "/plan/index.yaml", run{ "git", "show", base_ref .. ":plan/index.yam
 for _, d in ipairs{ "plan/index.d", "plan/archive" } do
     if o(run{ "git", "ls-tree", "-d", base_ref, d, cwd = ROOT }) ~= "" then
         run{ "git", "archive", "-o", W .. "/fold.tar", base_ref, d, cwd = ROOT }
-        run{ "tar", "-x", "-f", W .. "/fold.tar", "-C", RF }
+        must{ "tar", "-x", "-f", "fold.tar", "-C", "realfold", cwd = W } -- relative: GNU tar reads C:/x as a host
     end
 end
 if run{ "git", "cat-file", "-e", base_ref .. ":plan/schema.yaml", cwd = ROOT }.ok then

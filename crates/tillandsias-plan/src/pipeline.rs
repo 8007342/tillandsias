@@ -2004,6 +2004,9 @@ fn run_retrieve_inner(
                 "tier": crate::project_corpus::tier_of(&c.kind),
                 "authority": authority(*idx).0,
                 "score": score,
+                // 2964-b9pq (from 2960-yzyf): the ordering value, score x
+                // authority; `score` stays the raw similarity the floors read.
+                "rank_score": score * authority(*idx).1,
                 "above_floor": *score >= thresholds.min_score,
                 "excerpt": ex,
             });
