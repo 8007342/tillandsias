@@ -1,0 +1,25 @@
+packets:
+  - packet_id: opencode-run-idle-continue-until-done
+    order: 2957-d7vr
+    status: ready
+    kind: feature
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, opencode, harness-supervisor]
+    related: [2952-5rcx]
+    title: "coordinator 2026-12-19: unattended lane exits 0 mid-task when a local model ends its turn early; continue until DONE/BLOCKED"
+    context: |
+      macuahuitl (v56.12.19.1, demon_attack --prompt lane): with 2952-5rcx the lane ran 45 turns in 30 min, then exited 0
+      after 38 min with handoff steps 1-5 open: the local model printed a results table and ended its turn without a tool
+      call, so opencode run (1.19.6) finished and the forge tore down.
+    next_action: "On work/2957-d7vr: harness-supervisor idle-continue on exit 0 without DONE/BLOCKED (bounded, stall guard), initial prompt suffix, arms in test-harness-supervisor.lua"
+    exit_criteria:
+      - "a --prompt lane whose run exits 0 without DONE or BLOCKED: <reason> as the last line is continued, bounded, announced"
+      - "DONE, BLOCKED, the cap, a non-recoverable failure, or two idle continuations stop it"
+      - "the interactive TUI path is unchanged"
+    verifiable_closure: "litmus:harness-crash-supervision-shape (ok:harness-supervisor arms incl. the idle-continue arms)"
+    events:
+    - {type: filed, ts: "2026-12-19T02:26:52Z", host: memo, summary: "coordinator-requested p2 feature: continue an unattended lane until DONE/BLOCKED"}
