@@ -12,7 +12,7 @@
 --   3 run-litmus-test.sh exports the regime and scope: a step that writes its checkout's
 --     gate stamp goes RED naming the rule, and the bytes are restored
 --   4 NEGATIVE: the same writes inside the scope succeed, regime=gate is unaffected, and a
---     step writing only its own scratch passes
+--     step writing only its own scratch passes, also when its Lua script does the writing
 --   0 the real checkout's tillandsias-gate-* files are byte-identical at exit
 --
 -- Verdict: ok:fixture-git-dir-scope:<n> arms | violation:fixture-git-dir-scope:<n>-failed
@@ -95,7 +95,7 @@ local function probe(command)
         .. "size: instant\ndescription: >\n  probe for 1443-fpck\ncritical_path:\n  - step: \"probe\"\n    command: " .. json.encode(command)
         .. "\n    timeout_ms: 20000\n    expected_behavior: \"probe-done\"\n")
     local r = run({ SH, P .. "/scripts/run-litmus-test.sh", "spec-traceability", "--phase", "pre-build", "--size", "instant", "--compact" }, P,
-        { TILLANDSIAS_PLAN_BIN = PLAN, TILLANDSIAS_LITMUS_BINDINGS = P .. "/bindings.yaml", TILLANDSIAS_LITMUS_TESTS_DIR = P .. "/lt" })
+        { PWD = P, TILLANDSIAS_PLAN_BIN = PLAN, TILLANDSIAS_LITMUS_BINDINGS = P .. "/bindings.yaml", TILLANDSIAS_LITMUS_TESTS_DIR = P .. "/lt" })
     return (r:gsub("\27%[[0-9;]*m", ""))
 end
 local REAL = Prel .. "/.git/tillandsias-gate-stamp"
@@ -109,6 +109,13 @@ o = probe(MINT)
 T:arm("3 a pre-existing stamp the step overwrote is restored", has(o, "refused:policy:fixture-gate-stamp-write") and earned(), o:sub(-1200))
 o = probe('t=$(mktemp -d); git init -q "$t"; printf x > "$t/.git/tillandsias-gate-stamp"; rm -rf "$t"; [ "$TILLANDSIAS_POLICY_REGIME" = fixture ] && echo probe-done')
 T:arm("4 a step writing only its own scratch passes, and sees regime=fixture", has(o, "Status: [PASS]") and earned(), o:sub(-1200))
+
+-- 830-t4qp: the scope must reach the plan binary as a list it can split. Git's bin/bash.exe hands bash a
+-- C:/ PWD (probe passes one too), and C:/x:/tmp arrived as one path, so every scratch write was refused.
+fs.write(Prel .. "/w.lua", "fs.write('" .. P .. "/lua-scratch.txt', 'x')\n")
+o = probe('"$TILLANDSIAS_PLAN_BIN" lua -e "$(cat ' .. P .. '/w.lua)" && echo probe-done; echo "scope=$TILLANDSIAS_FIXTURE_SCOPE" >&2')
+T:arm("4 a litmus step's Lua script may write inside the checkout, which is in the declared scope",
+    fs.exists(Prel .. "/lua-scratch.txt") and has(o, "Status: [PASS]"), o:sub(-1500))
 
 local after = real_digest()
 T:arm("0 the real checkout's gate files are byte-identical at exit", before == after, before .. " -> " .. after)
