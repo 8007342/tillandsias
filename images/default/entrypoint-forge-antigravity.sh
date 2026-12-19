@@ -176,4 +176,4 @@ forge_step_line total "$((($(_forge_now_us) - ${FORGE_ENTRY_T0_US:-$(_forge_now_
 trace_lifecycle "exec" "launching agy"
 export TILLANDSIAS_OAUTH_PROVIDER=antigravity
 export TILLANDSIAS_CODEX_VAULT_HELPER=/usr/local/bin/provider-oauth-vault
-exec /usr/local/bin/codex-oauth-session -- agy "${agy_forge_args[@]}" "$@"
+exec /usr/local/bin/forge-exit-snapshot -- /usr/local/bin/codex-oauth-session -- agy "${agy_forge_args[@]}" "$@"

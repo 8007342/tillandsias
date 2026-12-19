@@ -426,16 +426,16 @@ if [ -n "${TILLANDSIAS_OPENCODE_PROMPT:-}" ]; then
     export HARNESS_CONTINUE_MARKER="${OPENCODE_ROUTER_RECOVERABLE_FILE:-/tmp/opencode-router-recoverable}"
     export HARNESS_CONTINUE_FLAG="--continue"
     export HARNESS_CONTINUE_PROMPT="Continue the task from where it stopped. The last step ended on a recoverable error (context size or a busy model); check the current state before repeating any action."
-    exec /usr/local/bin/harness-supervisor opencode \
+    exec /usr/local/bin/forge-exit-snapshot -- /usr/local/bin/harness-supervisor opencode \
         "$OC_BIN" run "${oc_auto_args[@]}" "${oc_lane_args[@]}" "${oc_format_args[@]}" "$TILLANDSIAS_OPENCODE_PROMPT"
 elif [ "$IS_DIAGNOSTICS" = "true" ]; then
     trace_lifecycle "exec" "launching unattended opencode run (supervised, 767-nkkq)"
     # Execute the unattended loop run command.
     # We ignore the other passed arguments (--print, --output-format, json) as they are intended for the orchestrator,
     # and instead run opencode unattended using the synthetic prompt or command.
-    exec /usr/local/bin/harness-supervisor opencode \
+    exec /usr/local/bin/forge-exit-snapshot -- /usr/local/bin/harness-supervisor opencode \
         "$OC_BIN" run "${oc_auto_args[@]}" "${oc_format_args[@]}" "run /startup"
 else
     trace_lifecycle "exec" "launching opencode ($OC_BIN)"
-    exec "$OC_BIN" "${oc_tui_args[@]}" "$@"
+    exec /usr/local/bin/forge-exit-snapshot -- "$OC_BIN" "${oc_tui_args[@]}" "$@"
 fi
