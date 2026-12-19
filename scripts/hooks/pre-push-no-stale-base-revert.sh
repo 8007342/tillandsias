@@ -70,11 +70,12 @@ while read -r _lref lsha rref rsha; do
     # so the two sets agree; a stale base still never contains the commit that made
     # the deletion, and is still refused.
     #
-    # --diff-merges=first-parent (2533-sbrv). By default git log lists no paths for
-    # a merge, so a file the merge commit itself deleted looked like a revert and a
-    # plain fast-forward was refused. FIRST parent only: against every parent, a merge
-    # that drops what trunk added (-s ours) would explain its own revert.
-    touched="$(git log --no-renames --diff-merges=first-parent --format= --name-only "$rsha..$lsha" 2>/dev/null | sort -u)"
+    # -c (2533-sbrv). By default git log lists no paths for a merge, so a file the
+    # merge commit itself deleted looked like a revert and a plain fast-forward was
+    # refused. -c lists only what differs from EVERY parent, so a merge explains a
+    # deletion no parent had made. Against one parent it would explain a revert that
+    # came in with the other: the land queue's own merge has trunk as first parent.
+    touched="$(git log --no-renames -c --format= --name-only "$rsha..$lsha" 2>/dev/null | sort -u)"
     # Paths this push would delete relative to the CURRENT remote tip.
     deleted="$(git diff --no-renames --name-status "$rsha..$lsha" 2>/dev/null | awk '$1 == "D" { print $2 }' | sort -u)"
 

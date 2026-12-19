@@ -20,6 +20,8 @@
 --  10 a fast-forward whose MERGE commit deleted a file is accepted: 2533-sbrv, measured at the
 --     v56.11.30.1 promotion
 --  11 CONTROL a merge of trunk that drops trunk's new file (-s ours) is still refused
+--  12 CONTROL landing that merge on trunk (first parent trunk, as the land queue does) is
+--     refused too: the landing merge must not explain the revert it carries in
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-no-stale-base-revert.lua
 -- Verdict: ok:no-stale-base-revert:<n> arms | violation:...
@@ -99,6 +101,9 @@ git checkout -q main && echo f >trunk_f && git add -A && git commit -qm "trunk_f
 git -c core.hooksPath=/dev/null push -q origin main main:refs/heads/work/4-dddd 2>/dev/null || exit 100
 git checkout -q work/4-dddd && git merge -q -s ours --no-edit main >/dev/null 2>&1 || exit 101
 try oursmerge git push origin work/4-dddd
+git checkout -q main && git -c core.hooksPath=/dev/null push -q origin main 2>/dev/null || exit 102
+git merge -q --no-ff --no-edit work/4-dddd >/dev/null 2>&1 || exit 103
+try landmerge git push origin main
 exit 0
 ]==]
 local r = T:run{ SH, "-s", "--", ROOT .. "/scripts/hooks/pre-push-no-stale-base-revert.sh", cwd = d.abs, stdin = SCRIPT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000 }
@@ -132,4 +137,7 @@ T:arm("10 a fast-forward whose merge commit deleted a file is accepted (2533-sbr
 local _, oout, owhy = got("oursmerge")
 T:arm("11 CONTROL a merge that drops trunk's new file is still refused, naming it",
     refused("oursmerge") and text.contains(oout, "trunk_f"), owhy)
+local _, lout, lwhy = got("landmerge")
+T:arm("12 CONTROL landing that merge on trunk is refused too, naming it",
+    refused("landmerge") and text.contains(lout, "trunk_f"), lwhy)
 T:finish()
