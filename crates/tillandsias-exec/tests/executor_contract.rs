@@ -576,8 +576,8 @@ async fn a_batch_file_gets_hostile_arguments_whole_or_not_at_all() {
         std::fs::write(dir.join(name), &body).expect("batch file");
     }
     // Windows drops trailing dots and spaces, so the last two are a.bat too;
-    // cmd.exe may not find them, and then nothing must run.
-    let programs = ["a.bat", "b.CMD", "a.bat. .", "a.bat\\."];
+    // cmd.exe does not find them today, and then nothing must run.
+    let programs = ["a.bat", "b.CMD", "x\\..\\a.bat", "a.bat. .", "a.bat\\."];
     let hostile = [
         "*\"&echo x>pwned&\"",
         "?\" & echo x>pwned & rem \"",
@@ -601,8 +601,8 @@ async fn a_batch_file_gets_hostile_arguments_whole_or_not_at_all() {
                 .await;
             assert!(!dir.join("pwned").exists(), "{program} ran part of {arg:?}");
             let out = out.expect("spawn the batch file");
-            let alias = program.ends_with('.');
-            if alias && !out.completion.is_success() && out.stdout.is_empty() {
+            let dotted = program.ends_with('.');
+            if dotted && !out.completion.is_success() && out.stdout.is_empty() {
                 continue;
             }
             let got: Vec<String> = out.stdout_lossy().lines().map(str::to_string).collect();

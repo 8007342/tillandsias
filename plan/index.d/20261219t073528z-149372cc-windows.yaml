@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: shared-stack-litmus-names-a-missing-session-bus
+    field: status
+    value: completed
+    ts: "2026-12-19T07:35:28Z"
+    host: windows
+
+events:
+  - packet_id: shared-stack-litmus-names-a-missing-session-bus
+    event:
+      type: completed
+      ts: "2026-12-19T07:35:28Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 21a570d6c litmus:concurrent-forge-shared-stack-safety SKIP no-session-bus in WSL
+  - packet_id: shared-stack-litmus-names-a-missing-session-bus
+    event:
+      type: note
+      ts: "2026-12-19T07:35:28Z"
+      host: windows
+      summary: |-
+        The skip needs both an unset DBUS_SESSION_BUS_ADDRESS and the passphrase read failure in the lane's log. Not run on a host that has a session bus.

@@ -341,6 +341,27 @@ fn is_batch_file(program: &std::ffi::OsStr) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn batch_files_are_known_by_any_name_windows_runs_them_under() {
+    for (program, batch) in [
+        ("a.bat", true),
+        ("A.CmD", true),
+        ("C:\\x y\\a.bat", true),
+        ("a.bat. .", true),
+        ("a.bat\\.", true),
+        ("a.bat/b/..", true),
+        ("a.bat\\b.exe", false),
+        ("a.bat.exe", false),
+        ("bat", false),
+        ("a", false),
+        // CreateProcess does not run a stream name as a batch file.
+        ("x.bat::$DATA", false),
+    ] {
+        assert_eq!(is_batch_file(program.as_ref()), batch, "{program}");
+    }
+}
+
 /// MSVC CRT / CommandLineToArgvW quoting, forced (order 1553-q3wi). Over UTF-16
 /// code units so it is exact for any `OsStr`. The rules:
 /// - the argument is wrapped in `"`;
