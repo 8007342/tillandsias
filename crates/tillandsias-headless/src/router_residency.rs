@@ -451,7 +451,10 @@ impl Residency {
     /// call (`outcome: ok`) on a named model counts. The span's lane says
     /// which lane ([`lane_of_span`]); a model served on both lanes is main,
     /// never downgraded to Experts. True when the span was recorded.
-    #[cfg_attr(not(all(unix, feature = "tray")), allow(dead_code))]
+    #[cfg_attr(
+        not(all(unix, any(feature = "tray", feature = "listen-vsock"))),
+        allow(dead_code)
+    )]
     pub fn observe_decision(&mut self, ev: &serde_json::Value) -> bool {
         let field = |k: &str| ev.get(k).and_then(|v| v.as_str());
         if field("kind") != Some("router.decision") || field("outcome") != Some("ok") {
@@ -494,6 +497,30 @@ impl Residency {
             let oldest = self.queues.iter().min_by_key(|(_, (_, at))| *at);
             if let Some(key) = oldest.map(|(k, _)| k.clone()) {
                 self.queues.remove(&key);
+            }
+        }
+    }
+
+    /// 2956-3j9j: record the reports another process collected, from the tail
+    /// of its daily digest. Reading them again changes nothing. Lanes count
+    /// only when an engine answered (`lanes`): [`Self::reconcile_live`] then
+    /// drops the models no longer loaded.
+    #[cfg(feature = "host-services")]
+    pub fn observe_digest(&mut self, reports: &[serde_json::Value], lanes: bool) {
+        let (now, now_ms) = (Instant::now(), chrono::Utc::now().timestamp_millis());
+        for ev in reports {
+            let ms = |k: &str| ev.get(k).and_then(|v| v.as_i64());
+            if let (Some(began), Some(took)) = (ms("ts_ms"), ms("latency_ms")) {
+                let age = now_ms.saturating_sub(began.saturating_add(took)).max(0);
+                let age = Duration::from_millis(age as u64);
+                if age <= QUEUE_REPORT_MAX_AGE
+                    && let Some(at) = now.checked_sub(age)
+                {
+                    self.observe_queue(ev, at);
+                }
+            }
+            if lanes {
+                self.observe_decision(ev);
             }
         }
     }
@@ -574,7 +601,10 @@ impl Residency {
 
 /// The lane a `router.decision` span names (2778-zczq, FORGE-ROUTER-7): an
 /// Experts call carries `lane=expert`; anything else, or nothing, is main.
-#[cfg_attr(not(all(unix, feature = "tray")), allow(dead_code))]
+#[cfg_attr(
+    not(all(unix, any(feature = "tray", feature = "listen-vsock"))),
+    allow(dead_code)
+)]
 pub fn lane_of_span(lane: Option<&str>) -> Lane {
     match lane {
         Some("expert") => Lane::Experts,
@@ -583,7 +613,7 @@ pub fn lane_of_span(lane: Option<&str>) -> Lane {
 }
 
 /// Feed one curated-socket line the digest admitted into the host's book.
-#[cfg(all(unix, feature = "tray"))]
+#[cfg(all(unix, any(feature = "tray", feature = "listen-vsock")))]
 pub fn observe_line(line: &str) -> bool {
     let Ok(ev) = serde_json::from_str::<serde_json::Value>(line) else {
         return false;
@@ -643,6 +673,64 @@ fn seam() -> &'static Mutex<Option<std::sync::Arc<Mutex<Residency>>>> {
     S.get_or_init(|| Mutex::new(None))
 }
 
+/// Whether THIS process serves the curated socket, so its book is already fed.
+#[cfg(feature = "host-services")]
+pub static COLLECTS_REPORTS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// How much of each daily digest is read: several hundred reports.
+#[cfg(feature = "host-services")]
+const DIGEST_TAIL_BYTES: u64 = 256 * 1024;
+
+/// 2956-3j9j: the router reports the collecting process wrote yesterday and
+/// today, oldest first. Empty in that process itself, and when there are none.
+#[cfg(feature = "host-services")]
+pub fn collected_elsewhere() -> Vec<serde_json::Value> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    if COLLECTS_REPORTS.load(std::sync::atomic::Ordering::Relaxed) {
+        return Vec::new();
+    }
+    let Some(dir) = reports_dir() else {
+        return Vec::new();
+    };
+    let today = chrono::Utc::now().date_naive();
+    let mut out = Vec::new();
+    for day in [today.pred_opt(), Some(today)].into_iter().flatten() {
+        let Ok(mut f) = std::fs::File::open(dir.join(format!("curated-{day}.jsonl"))) else {
+            continue;
+        };
+        let skip = f
+            .metadata()
+            .map_or(0, |m| m.len().saturating_sub(DIGEST_TAIL_BYTES));
+        let mut tail = Vec::new();
+        if f.seek(SeekFrom::Start(skip)).is_err()
+            || f.take(DIGEST_TAIL_BYTES).read_to_end(&mut tail).is_err()
+        {
+            continue;
+        }
+        // A line cut off at either end does not parse and is skipped.
+        out.extend(
+            tail.split(|b| *b == b'\n')
+                .filter_map(|l| serde_json::from_slice::<serde_json::Value>(l).ok())
+                .filter(|ev| ev["kind"] == "router.decision"),
+        );
+    }
+    out
+}
+
+/// Where the collecting process writes the reports it admitted. Tests read
+/// none unless they name a directory.
+#[cfg(feature = "host-services")]
+fn reports_dir() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    return tests::REPORTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    #[cfg(not(test))]
+    Some(tillandsias_core::config::state_dir().join("metrics-digest"))
+}
+
 /// The host's residency book, empty until a plan is applied.
 #[cfg(feature = "host-services")]
 pub fn residency() -> std::sync::Arc<Mutex<Residency>> {
@@ -654,7 +742,7 @@ pub fn residency() -> std::sync::Arc<Mutex<Residency>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tillandsias_core::experts_rungs::{Budget, PLAN_SCHEMA_VERSION, Placement};
 
@@ -1028,6 +1116,23 @@ mod tests {
             old["waiting"].is_null() && old["reason"].is_string(),
             "{old}"
         );
+    }
+
+    #[cfg(feature = "host-services")]
+    pub(crate) static REPORTS: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+    /// A turn that took a second and finished `ago_s` seconds ago.
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    pub(crate) fn finished(lane: &str, model: &str, depth: u64, ago_s: u64) -> String {
+        let mut ev = decision(lane, model, "ok");
+        ev["total"] = 1000.into();
+        ev["latency_ms"] = 1000.into();
+        ev["param_set"] = "-".into();
+        ev["params_source"] = "unknown".into();
+        ev["queue_depth"] = depth.into();
+        let ended = chrono::Utc::now().timestamp_millis() as u64 - ago_s * 1000;
+        ev["ts_ms"] = (ended - 1000).into();
+        ev.to_string()
     }
 
     /// Forges come and go, so the book keeps a bounded number of reports and

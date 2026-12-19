@@ -410,8 +410,10 @@ impl Arbiter {
                     .collect()
             });
         let (residency, router_queue) = {
+            let reports = crate::router_residency::collected_elsewhere();
             let book = crate::router_residency::residency();
             let mut book = book.lock().unwrap_or_else(|e| e.into_inner());
+            book.observe_digest(&reports, live.is_some());
             book.reconcile_live(live.as_deref());
             (book.status(), book.queue_status(Instant::now()))
         };
@@ -1945,6 +1947,58 @@ mod tests {
                 .unwrap_err()
                 .starts_with("inference_unreachable:")
         );
+    }
+
+    /// 2956-3j9j: the resident service collects the routers' reports, but a
+    /// command-line lane's gpu.status is answered by its launcher. It reads the
+    /// digest the other process writes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gpu_status_shows_the_reports_another_process_collected() {
+        use crate::router_residency::tests::{REPORTS, finished};
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _g = crate::imagegen_tool::SEAM_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let fake = FakeLemond::start(&["3j9j-explainer"]);
+        let ollama = StubOllama::start("qwen2.5:14b", 22 * GIB);
+        install_lemonade(Some(fake.engine()));
+        install_arbiter(Some(Arbiter {
+            llm: Arc::new(HttpOllama(ollama.addr.clone())),
+            meter: Arc::new(Device(ollama.resident.clone())),
+            policy: Policy::Evict,
+            settle: Duration::from_secs(2),
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let digest = tillandsias_metrics::curated_digest::Digest::open(dir.path()).unwrap();
+        for line in [
+            finished("expert", "3j9j-explainer", 2, 100),
+            finished("chat", "3j9j-long-ago", 5, 3600),
+        ] {
+            assert_eq!(
+                digest.handle_line(&line),
+                "ok:curated-event:router.decision"
+            );
+        }
+        *REPORTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.path().to_path_buf());
+        let st = call_tool("gpu.status", &serde_json::json!({}))
+            .unwrap()
+            .unwrap();
+        *REPORTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        install_lemonade(None);
+        install_arbiter(None);
+        let queue = st["router_queue"]["models"].as_array().cloned();
+        let queue = queue.unwrap_or_default();
+        let told = |m: &str| queue.iter().find(|q| q["model"] == m);
+        let q = told("3j9j-explainer").unwrap_or_else(|| panic!("no report: {st}"));
+        assert_eq!(q["waiting"], 2, "{st}");
+        let age = q["age_s"].as_u64().unwrap();
+        assert!((99..130).contains(&age), "{st}");
+        assert!(told("3j9j-long-ago").is_none(), "{st}");
+        let experts = st["residency"]["experts"].to_string();
+        assert!(experts.contains("3j9j-explainer"), "{st}");
     }
 
     #[cfg(target_os = "linux")]

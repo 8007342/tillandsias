@@ -15,49 +15,66 @@ pub mod hv {
     };
     use tillandsias_control_wire::{ControlEnvelope, ControlMessage, WIRE_VERSION};
 
-    /// The guest's lanes, asked over a fresh authenticated control-wire
-    /// connection (the same open/handshake as every tray request).
+    use tillandsias_host_shell::vsock_client::Client;
+
+    /// The guest's lanes, asked over one authenticated control-wire connection
+    /// that is kept open between requests (2956-4v9z).
     pub struct ControlWireLanes;
+
+    static LANES_WIRE: Kept<Client> = Kept::new();
+
+    async fn dial_control_wire() -> io::Result<Client> {
+        let stream =
+            crate::hvsocket::open_and_wrap_hvsocket_stream(CONTROL_WIRE_VSOCK_PORT).await?;
+        let mut client = Client::from_stream(
+            stream,
+            Transport::Vsock {
+                cid: 0,
+                port: CONTROL_WIRE_VSOCK_PORT,
+            },
+        );
+        client
+            .handshake()
+            .await
+            .map_err(|e| io::Error::other(format!("handshake: {e}")))?;
+        Ok(client)
+    }
+
+    async fn ask_lanes(mut client: Client) -> io::Result<(Client, LaneSnapshot)> {
+        let seq = client.allocate_seq();
+        let reply = client
+            .request(&ControlEnvelope {
+                wire_version: WIRE_VERSION,
+                seq,
+                body: ControlMessage::LemonadeLanesRequest { seq },
+            })
+            .await
+            .map_err(|e| io::Error::other(format!("LemonadeLanesRequest: {e}")))?;
+        match reply.body {
+            ControlMessage::LemonadeLanesReply {
+                seq: answered,
+                boot_id,
+                lanes,
+            } if answered == seq => Ok((
+                client,
+                LaneSnapshot {
+                    boot_id,
+                    lanes: lanes
+                        .into_iter()
+                        .filter_map(|l| lane_token(&l.token_hex).map(|t| (l.lane, t)))
+                        .collect(),
+                },
+            )),
+            other => Err(io::Error::other(format!(
+                "expected LemonadeLanesReply, got {}",
+                other.kind()
+            ))),
+        }
+    }
 
     impl LaneSource for ControlWireLanes {
         fn fetch(&self) -> BoxFuture<'_, io::Result<LaneSnapshot>> {
-            Box::pin(async {
-                let stream =
-                    crate::hvsocket::open_and_wrap_hvsocket_stream(CONTROL_WIRE_VSOCK_PORT).await?;
-                let mut client = tillandsias_host_shell::vsock_client::Client::from_stream(
-                    stream,
-                    Transport::Vsock {
-                        cid: 0,
-                        port: CONTROL_WIRE_VSOCK_PORT,
-                    },
-                );
-                client
-                    .handshake()
-                    .await
-                    .map_err(|e| io::Error::other(format!("handshake: {e}")))?;
-                let seq = client.allocate_seq();
-                let reply = client
-                    .request(&ControlEnvelope {
-                        wire_version: WIRE_VERSION,
-                        seq,
-                        body: ControlMessage::LemonadeLanesRequest { seq },
-                    })
-                    .await
-                    .map_err(|e| io::Error::other(format!("LemonadeLanesRequest: {e}")))?;
-                match reply.body {
-                    ControlMessage::LemonadeLanesReply { boot_id, lanes, .. } => Ok(LaneSnapshot {
-                        boot_id,
-                        lanes: lanes
-                            .into_iter()
-                            .filter_map(|l| lane_token(&l.token_hex).map(|t| (l.lane, t)))
-                            .collect(),
-                    }),
-                    other => Err(io::Error::other(format!(
-                        "expected LemonadeLanesReply, got {}",
-                        other.kind()
-                    ))),
-                }
-            })
+            Box::pin(LANES_WIRE.ask(dial_control_wire, ask_lanes))
         }
     }
 

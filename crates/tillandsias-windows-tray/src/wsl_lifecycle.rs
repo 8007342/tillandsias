@@ -2451,6 +2451,10 @@ Description=Tillandsias headless (in-VM vsock control wire)
 After=network-online.target podman.socket tillandsias-headless-fetch.service
 Wants=network-online.target podman.socket
 Requires=tillandsias-headless-fetch.service
+# /run/user/0 is logind's own tmpfs: mounted after this service starts, it hides
+# every socket the service already bound there (2953-e8fk).
+After=user-runtime-dir@0.service
+Wants=user-runtime-dir@0.service
 # Bound the restart loop (order 735-ewzp). A daemon that can never start
 # should end in `failed`, loudly and once, not restart every two seconds
 # forever. This used to say "the restart loop the ExecStartPost readiness
@@ -2519,6 +2523,23 @@ mod tests {
                 .unwrap();
             assert!(line < exec, "{unit}");
             assert_eq!(unit.matches("TILLANDSIAS_NO_LOCAL_INFERENCE").count(), 1);
+        }
+    }
+
+    /// 2953-e8fk, measured on doris 2026-12-19: logind mounted /run/user/0 a
+    /// quarter second after the service bound its curated socket there, and hid
+    /// it. The unit waits for that mount, and keeps it.
+    #[test]
+    fn the_guest_service_starts_after_the_runtime_dir_is_mounted() {
+        let unit = super::headless_unit_text("");
+        let (head, _) = unit.split_once("[Service]").expect("a [Service] section");
+        for key in ["After=", "Wants="] {
+            assert!(
+                head.lines().any(|l| l
+                    .strip_prefix(key)
+                    .is_some_and(|v| v.split(' ').any(|u| u == "user-runtime-dir@0.service"))),
+                "{key} in [Unit]: {head}"
+            );
         }
     }
 
