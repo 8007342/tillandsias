@@ -39,6 +39,8 @@ pub(crate) fn image_disk_need(image: &str) -> u64 {
     let gib = match image {
         "forge-base" => 8,
         "chromium-core" | "flutter" => 6,
+        // 2959-c7x8: elan + one Lean toolchain + lean-lsp-mcp, 3.83 GB measured.
+        "lean" => 5,
         "inference" => 4,
         "forge" | "chromium-framework" | "webkit" => 2,
         _ => 1,

@@ -3120,6 +3120,9 @@ fn image_specs(root: &Path, image_name: &str) -> Result<(PathBuf, PathBuf), Stri
         // 1637-5765: the opt-in Flutter toolchain. Not an INIT image: built on
         // the forge's first `flutter` (toolchain_exec::prepare).
         "flutter" => "images/flutter",
+        // 2959-c7x8: the opt-in Lean 4 toolchain. Not an INIT image: built on
+        // the forge's first `lean`, `lake` or `lean-mcp` (toolchain_exec::prepare).
+        "lean" => "images/lean",
         // 1874-b9tg: local image generation. Not an INIT image: built on
         // first use through ensure_image_exists.
         "imagegen" => "images/imagegen",

@@ -291,6 +291,13 @@
       "title": "tillandsias-inference image"
     },
     {
+      "description": "built from images/lean/Containerfile",
+      "id": "image:lean",
+      "kind": "container-image",
+      "optional_source": "unknown",
+      "title": "tillandsias-lean image"
+    },
+    {
       "description": "built from images/proxy/Containerfile",
       "id": "image:proxy",
       "kind": "container-image",
@@ -7878,6 +7885,12 @@
       "from": "crate:tillandsias-headless",
       "kind": "direct",
       "optional": false,
+      "to": "cargo:notify@8.2.0"
+    },
+    {
+      "from": "crate:tillandsias-headless",
+      "kind": "direct",
+      "optional": false,
       "to": "cargo:qrcode@0.14.1"
     },
     {
@@ -8430,6 +8443,12 @@
       "from": "crate:tillandsias-macos-tray",
       "kind": "direct",
       "optional": false,
+      "to": "crate:tillandsias-browser-mcp"
+    },
+    {
+      "from": "crate:tillandsias-macos-tray",
+      "kind": "direct",
+      "optional": false,
       "to": "crate:tillandsias-control-wire"
     },
     {
@@ -8443,6 +8462,12 @@
       "kind": "direct",
       "optional": false,
       "to": "crate:tillandsias-host-shell"
+    },
+    {
+      "from": "crate:tillandsias-macos-tray",
+      "kind": "direct",
+      "optional": false,
+      "to": "crate:tillandsias-lemonade-relay"
     },
     {
       "from": "crate:tillandsias-macos-tray",
@@ -8491,6 +8516,12 @@
       "kind": "direct",
       "optional": false,
       "to": "cargo:serde_json@1.0.149"
+    },
+    {
+      "from": "crate:tillandsias-metrics",
+      "kind": "direct",
+      "optional": false,
+      "to": "cargo:sha2@0.10.9"
     },
     {
       "from": "crate:tillandsias-metrics",
@@ -11023,6 +11054,66 @@
       "kind": "package",
       "optional": false,
       "to": "pkg:fedora:zstd"
+    },
+    {
+      "from": "image:lean",
+      "kind": "base-image",
+      "optional": false,
+      "to": "oci:docker.io/library/debian:bookworm-slim"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:ca-certificates"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:curl"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:git"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:lua-filesystem"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:lua5.4"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:python3"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:python3-venv"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:ripgrep"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:zstd"
     },
     {
       "from": "image:proxy",
@@ -57955,6 +58046,7 @@
       "optional": false,
       "pulled_by": [
         "image:flutter",
+        "image:lean",
         "image:warp"
       ],
       "source": "images/flutter/Containerfile",
@@ -58458,6 +58550,7 @@
         "image:imagegen-corridorkey",
         "image:imagegen-cuda",
         "image:imagegen-studio",
+        "image:lean",
         "image:webkit"
       ],
       "source": "images/audio-studio/Containerfile",
@@ -58493,6 +58586,7 @@
       "optional": true,
       "pulled_by": [
         "image:flutter",
+        "image:lean",
         "image:webkit"
       ],
       "source": "images/flutter/Containerfile",
@@ -58599,7 +58693,8 @@
         "image:flutter",
         "image:imagegen-corridorkey",
         "image:imagegen-cuda",
-        "image:imagegen-studio"
+        "image:imagegen-studio",
+        "image:lean"
       ],
       "source": "images/flutter/Containerfile",
       "version": "1:2.39.5-0+deb12u3"
@@ -58691,6 +58786,7 @@
         "image:imagegen-corridorkey",
         "image:imagegen-cuda",
         "image:imagegen-studio",
+        "image:lean",
         "image:web-wrangler",
         "image:webkit"
       ],
@@ -58737,6 +58833,7 @@
         "image:imagegen-corridorkey",
         "image:imagegen-cuda",
         "image:imagegen-studio",
+        "image:lean",
         "image:web-wrangler",
         "image:webkit"
       ],
@@ -58793,6 +58890,57 @@
       ],
       "source": "images/webkit/Containerfile",
       "version": "1:16.1+dfsg1-2ubuntu10.1"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=python3",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:python3",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; no built image was asked, so no licence is recorded",
+      "name": "python3",
+      "optional": true,
+      "pulled_by": [
+        "image:lean"
+      ],
+      "source": "images/lean/Containerfile",
+      "version": "unknown"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=python3-venv",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:python3-venv",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; no built image was asked, so no licence is recorded",
+      "name": "python3-venv",
+      "optional": true,
+      "pulled_by": [
+        "image:lean"
+      ],
+      "source": "images/lean/Containerfile",
+      "version": "unknown"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=ripgrep",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:ripgrep",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; no built image was asked, so no licence is recorded",
+      "name": "ripgrep",
+      "optional": true,
+      "pulled_by": [
+        "image:lean"
+      ],
+      "source": "images/lean/Containerfile",
+      "version": "unknown"
     },
     {
       "homepage": "https://packages.debian.org/search?keywords=rubberband-cli",
@@ -58863,6 +59011,23 @@
       ],
       "source": "images/flutter/Containerfile",
       "version": "5.4.1-1+deb12u2"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=zstd",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:zstd",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; no built image was asked, so no licence is recorded",
+      "name": "zstd",
+      "optional": true,
+      "pulled_by": [
+        "image:lean"
+      ],
+      "source": "images/lean/Containerfile",
+      "version": "unknown"
     },
     {
       "homepage": "https://packages.fedoraproject.org/pkgs/bash/",
@@ -61651,16 +61816,16 @@
   },
   "schema": "tillandsias-stack/v1",
   "summary": {
-    "components": 58,
-    "edges": 3176,
+    "components": 59,
+    "edges": 3190,
     "license_families": {
       "model": 7,
       "permissive": 1721,
       "service": 15,
       "strong-copyleft": 27,
-      "unknown": 160,
+      "unknown": 164,
       "weak-copyleft": 20
     },
-    "nodes": 1950
+    "nodes": 1954
   }
 }

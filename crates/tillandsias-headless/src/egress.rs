@@ -33,6 +33,8 @@ const DECLARATIONS: &[(&str, &str)] = &[
         "flutter",
         include_str!("../../../images/flutter/egress.yaml"),
     ),
+    // 2959-c7x8: the opt-in Lean 4 toolchain sibling.
+    ("lean", include_str!("../../../images/lean/egress.yaml")),
     (
         "enclave-fetch",
         include_str!("../../../images/enclave-fetch/egress.yaml"),
