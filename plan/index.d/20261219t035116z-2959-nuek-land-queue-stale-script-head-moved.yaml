@@ -1,0 +1,23 @@
+packets:
+  - packet_id: land-queue-refuses-stale-script-and-moved-heads
+    order: 2959-nuek
+    title: "land-queue refuses to run a land-queue.sh that differs from the trunk's, and never pushes a PR whose branch moved during its gate"
+    status: in_progress
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: [land-queue-rereads-hold-before-push]
+    owned_files:
+      - scripts/land-queue.sh
+      - scripts/lua/test-land-queue-hold-set-mid-run.lua
+      - openspec/litmus-tests/litmus-land-queue-hold-set-mid-run.yaml
+    verifiable_closure: "litmus:land-queue-hold-set-mid-run"
+    context: |
+      Coordinator request after run 375 (2026-12-19): macuahuitl's checkout, unpulled since the evening, ran a
+      land-queue.sh older than #2553 (0 still_landable), so a train landed #2560 over a hold set at 01:24:12Z, at
+      its OLD head a2e5eb079 while doris had pushed e961cbb30. A train arm on trunk's code shows the re-check works
+      when the current script runs.
+    exit_criteria:
+      - "a queue whose land-queue.sh blob differs from REMOTE/TRUNK's refuses before any gate (refused:land-queue:stale-script:<self>..<trunk>, exit 2)"
+      - "a single or train member whose remote branch moved since its gate is not pushed (skipped:head-moved-mid-run:#N)"
+      - "a train with a member held during its gate pushes nothing (arm 4)"
