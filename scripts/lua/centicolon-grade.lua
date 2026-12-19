@@ -109,7 +109,9 @@ local dirs = names(SPECS, "^(.+)/$")
 stage("extractor", "centicolon-extract", "cacheable", #dirs > 0 and table.concat(dirs, ",") .. "," or "", "obligations.json")
 local files = names(TESTS, "^(.+%.yaml)$")
 for i, n in ipairs(files) do files[i] = TESTS .. "/" .. n .. "," end
-for _, v in ipairs(stage("static", "centicolon-grade-static", "cacheable", OUT .. "/obligations.json|" .. table.concat(files), "static.json")) do
+-- The list goes in a file: as an argument it is longer than a Windows command line may be (2860-2xge).
+fs.write(OUT .. "/litmus-files.txt", table.concat(files))
+for _, v in ipairs(stage("static", "centicolon-grade-static", "cacheable", OUT .. "/obligations.json|@" .. OUT .. "/litmus-files.txt", "static.json")) do
     local refusal = v:match("^refused:centicolon%-grade%-static:(.*)$")
     if refusal then out.line("warn:centicolon-grade:" .. refusal) end
 end
