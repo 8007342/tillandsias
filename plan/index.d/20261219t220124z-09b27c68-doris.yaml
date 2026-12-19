@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: git-mirror-litmus-suite-is-red-by-default-on-windows
+    field: next_action
+    value: |-
+      Start with cause (a): export GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL/ GIT_COMMITTER_NAME/GIT_COMMITTER_EMAIL in the three fixtures, copying the pattern from scripts/test-git-mirror-relay-verified-ack.sh which already passes on this host for exactly that reason. That is three tests for one idea. Then decide whether (c) is fixed by gating the call site or by declaring the crate guest-only and marking the litmus step not-executable-on-windows — that decision also unblocks how 827-h4tz verifies natively.
+
+      MEASURED by doris, 2026-12-19, native Windows: forge-gitdir-staging-chown and forge-upstream-auth-gate already passed. The other four failed because the litmus runner, started through Git's bin/bash.exe, gave the plan binary its write scope as one malformed path (C:/checkout:/tmp), so every scratch write by a step's Lua script was refused. The first PR on work/830-t4qp fixes that; forge-packed-refs skips by name because Git Bash cannot make a symlink. LEFT, after that fix, in the same suite: host-push-cert, ssh-lane-refuses-when-unwired, git-mirror-warm-start-keeps-tracking-refs, mirror-agent-relogin-cap, git-mirror-vault-agent-auto-auth. Not run: forge-config-trust-cross-platform-parity.
+    ts: "2026-12-19T22:01:24Z"
+    host: doris
