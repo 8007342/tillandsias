@@ -84,6 +84,8 @@ pub(crate) struct PreloadSet {
     /// (linux-cuda: Qwen4-35B-A3B at 131072, Qwen3-4B at 32768). Without it a
     /// reload after an eviction re-sized the 4B to the profile default.
     pub chat_ctx: std::collections::BTreeMap<String, u64>,
+    /// 2963-qydd: each model's llama.cpp arguments, from `llamacpp_args`.
+    pub llamacpp_args: std::collections::BTreeMap<String, String>,
     /// The profile's pinned models (`pin`, else its EMBED models): loaded
     /// with `"pinned": true` when the host Lemonade supports it and
     /// `max_resident >= 2` (order 2689-b2tf).
@@ -138,6 +140,7 @@ pub(crate) fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, Strin
         chat,
         chat_ctx_size,
         chat_ctx,
+        llamacpp_args: tillandsias_lemonade_relay::chat::profile_llamacpp_args(p),
         pin,
     })
 }
@@ -409,7 +412,11 @@ pub(crate) fn load_body_with(id: &str, set: &PreloadSet, pinned: Option<bool>) -
     let mut v = if EMBED_MODELS.contains(&id) {
         serde_json::json!({ "model_name": id, "llamacpp_args": EMBED_LLAMACPP_ARGS })
     } else if set.chat.iter().any(|c| c == id) {
-        serde_json::json!({ "model_name": id, "ctx_size": set.ctx_for(id) })
+        let mut v = serde_json::json!({ "model_name": id, "ctx_size": set.ctx_for(id) });
+        if let Some(args) = set.llamacpp_args.get(id) {
+            v["llamacpp_args"] = args.as_str().into();
+        }
+        v
     } else {
         serde_json::json!({ "model_name": id })
     };
