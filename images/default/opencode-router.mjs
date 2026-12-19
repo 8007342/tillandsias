@@ -1018,12 +1018,9 @@ function residentLarge(h, catalog) {
 // in: { devices: [{ device: "gpu"|"cpu", free_mib, free_reason }] }. Until it
 // lands it reads Lemonade's GET /system-info for a free-VRAM / free-RAM figure,
 // cached a few seconds; nothing found is null with a reason, never a guess.
-// On Windows the relay refuses /system-info, so the answer there is null and
-// coldLoadRefused keeps turns on the resident model. The relay's /health does
-// carry tillandsias_memory; do not read it here until coldLoadRefused counts the
-// context cache and treats unified GPU memory and RAM as one pool. It compares
-// the file size only: wired up on doris (2026-12-18), it passed the GPU 4B,
-// which took 12.5 GB at ctx 65536 beside Qwen4 and left 14 MiB of RAM (2918-hy7e).
+// On Windows the relay refuses /system-info and reports the host's figures in
+// /health as tillandsias_memory (2918-gnyp): those are used first. Its GPU
+// free_mib already has the display reserve taken off.
 let resourcesCache = { at: 0, v: null };
 const FREE_KEYS = { gpu: /^(free_vram|vram_free|available_vram)(_gb|_mb|_mib|_bytes)?$/i, cpu: /^(free_ram|ram_free|available_ram|free_memory|available_memory)(_gb|_mb|_mib|_bytes)?$/i };
 function findFreeMib(o, re, depth = 0) {
@@ -1039,33 +1036,62 @@ function findFreeMib(o, re, depth = 0) {
 }
 async function resourcesNow(signal) {
   if (resourcesCache.v && Date.now() - resourcesCache.at < 3000) return resourcesCache.v;
-  let info = null, why = "lemonade system-info did not answer";
+  let relayed = null;
   try {
+    const r = await fetch(`${upstream}/health`, { signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]) });
+    if (r.ok) relayed = (await r.json())?.tillandsias_memory ?? null;
+  } catch (e) { if (signal.aborted) throw e; }
+  const mib = x => Number.isFinite(x) ? x : null;
+  const ram = mib(relayed?.ram?.free_mib);
+  const gpus = (Array.isArray(relayed?.gpus) ? relayed.gpus : []).map(g => {
+    // Unified GPU memory is RAM: the smaller figure is the room, and without
+    // a RAM figure there is none to trust.
+    const free = mib(g?.free_mib);
+    return g?.kind !== "unified" || free === null ? free : ram === null ? null : Math.min(free, ram);
+  }).filter(x => x !== null);
+  const told = { gpu: gpus.length ? Math.max(...gpus) : null, cpu: ram };
+  let info = null, why = "lemonade system-info did not answer";
+  if (told.gpu === null || told.cpu === null) try {
     const r = await fetch(`${upstream}/system-info`, { signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]) });
     if (r.ok) info = await r.json(); else why = `lemonade system-info HTTP ${r.status}`;
   } catch (e) { if (signal.aborted) throw e; }
   const dev = device => {
-    const free = info ? findFreeMib(info, FREE_KEYS[device]) : null;
+    const free = told[device] ?? (info ? findFreeMib(info, FREE_KEYS[device]) : null);
     return { device, free_mib: free, free_reason: free === null ? (info ? "no free-memory figure in lemonade system-info" : why) : null };
   };
   const v = { devices: [dev("gpu"), dev("cpu")] };
   resourcesCache = { at: Date.now(), v };
   return v;
 }
+// 2918-hy7e: MiB of context cache per 1k tokens at f16 (llama.cpp's default).
+// Default: the Qwen3 4B shape, 36 layers x 8 KV heads x 128 x (K + V) x 2 bytes
+// = 144 KiB a token; on doris that 4B took 12.5 GB at ctx 65536, 9.2 of them
+// cache. Qwen4 measured 20 at q8_0 (2875-3w9v), so 38 at f16. The lane's fit
+// guard (2950-sviz) holds the same figures as loaded on linux-cuda (q8_0).
+const KV_MIB_PER_1K = { "Qwen4-35B-A3B-GGUF": 38 }, KV_MIB_PER_1K_DEFAULT = 144;
+// Bytes per value against f16, block overhead included; an unknown type is f16.
+const KV_TYPE = { q8_0: 17 / 32, q4_0: 9 / 32 };
+function kvMib(id, ctx) {
+  const set = Object.values(PROFILE.param_sets || {}).find(f => f && f.model === id && f._treatment !== true);
+  const args = String(PROFILE.llamacpp_args?.[id] ?? "");
+  const half = (key, flag) => KV_TYPE[set?.[key] ?? args.match(flag)?.[1]] ?? 1;
+  const type = (half("ctk", /(?:^|\s)(?:-ctk|--cache-type-k)[\s=]+(\S+)/) + half("ctv", /(?:^|\s)(?:-ctv|--cache-type-v)[\s=]+(\S+)/)) / 2;
+  return ctx / 1024 * (KV_MIB_PER_1K[id] ?? KV_MIB_PER_1K_DEFAULT) * type;
+}
 // Whether sending to `model` would be a cold load that does not fit. Only while
 // a LARGE model is resident (with none, nothing changes: the pool bound in
-// admits() decides as before). A model of unknown size, or unknown free memory,
-// does not fit (fail safe). A GPU-placed model is measured against free VRAM,
+// admits() decides as before). A model of unknown size or context, or unknown free memory,
+// does not fit (fail safe). It needs its file (x 1.1) and its context cache. A GPU-placed model is measured against free VRAM,
 // a CPU one (recipe/labels say cpu) against free RAM.
 async function coldLoadRefused(model, h, catalog, signal) {
   if (!model || !h || isResident(h, model.id)) return false;
   if (!residentLarge(h, catalog).some(l => l.id !== model.id)) return false;
-  const size = Number(model.size);
-  if (!(size > 0)) return true;
+  const size = Number(model.size), ctx = profileCtx(model.id) || Number(model.context_length);
+  if (!(size > 0) || !(ctx > 0)) return true;
   const rn = await resourcesNow(signal);
   const cpu = /cpu/i.test(`${model.recipe ?? ""} ${(model.labels || []).join(" ")}`);
   const room = rn.devices.find(d => d.device === (cpu ? "cpu" : "gpu"))?.free_mib;
-  return !(Number(room) > 0 && size * 1024 * 1.1 <= room);
+  return !(Number(room) > 0 && size * 1024 * 1.1 + kvMib(model.id, ctx) <= room);
 }
 // 2935-w5e4 (b): after an evict-all, a wrong-ctx reload or a large model the
 // profile does not preload, the residency has DRIFTED from the role map. The
