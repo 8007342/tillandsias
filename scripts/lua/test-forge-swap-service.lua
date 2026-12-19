@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:1376-8zdz, order:1448-kmyn
+-- @trace order:1376-8zdz, order:1448-kmyn, order:2981-3ueb
 --
 -- test-forge-swap-service.lua — the non-root arms of 1376-8zdz's closure, and of
 -- 1448-kmyn's (arms 8-12: the binary's own --swap on|off|status). PORTED from
@@ -18,7 +18,10 @@
 --   6b gc swapoffs and removes an ACTIVE tillandsias-* swapfile whose unit is
 --     gone and whose lease is not held (2866-reqn), and keeps one with a unit,
 --     one with a held lease, and any non-tillandsias swap;
---   7 the §9.6 size policy;
+--   6c-6f (2981-3ueb) /proc/swaps names a swapfile MOUNT-RELATIVE (/swap/tillandsias-x for
+--     /srv/fastbuild/swap/tillandsias-x): stop swapoffs and removes it, reap keeps it while
+--     active, a failed rm is refused: never ok:, and gc collects a mount-relative orphan;
+--   7 the §9.6 size policy; 7b the total across instances is capped (default 2x RAM);
 --   8-12 --swap on writes the staged files with their modes, a second on changes
 --     nothing and keeps an edited swap.conf, a hostile --user is refused, off removes every installed path and the per-launch swapfile, the removal
 --     list is complete, and off on an empty root removes nothing.
@@ -236,6 +239,67 @@ if has_tool("flock") then
     end
     holder5:kill()
 else skp("flock absent: gc unverified here") end
+
+-- ── 6c-6f (2981-3ueb): mount-relative /proc/swaps ────────────────────────────
+-- macuahuitl 2026-12-19: 23 active swapfiles (352 GB) under /srv/fastbuild/swap, listed
+-- in /proc/swaps as /swap/tillandsias-<id>; every stop and reap skipped swapoff and
+-- reported ok while rm failed with EPERM.
+do
+    local SD, SB = W.abs .. "/swapmr", W.abs .. "/stubmr"
+    T:must{ "mkdir", "-p", SD, SB }
+    fs.write(W.rel .. "/stubmr/swapoff", "#!/bin/sh\necho \"$*\" >> \"" .. W.abs .. "/swapoffmr.log\"\n")
+    fs.write(W.rel .. "/stubmr/systemctl", "#!/bin/sh\n[ \"$1\" = list-units ] && exit 0\nexit 0\n")
+    T:must{ "chmod", "+x", SB .. "/swapoff", SB .. "/systemctl" }
+    local function swaps(...)
+        local t = { "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority" }
+        for _, n in ipairs({ ... }) do t[#t + 1] = "/swap/" .. n .. " file 8388604 1024 10" end
+        fs.write(W.rel .. "/swapsmr", table.concat(t, "\n") .. "\n")
+    end
+    local E = { PATH = SB .. ":" .. PATH, TILLANDSIAS_SWAP_PROC_SWAPS = W.abs .. "/swapsmr", SWAP_DIR = SD,
+        TILLANDSIAS_SWAP_SYSTEMCTL = SB .. "/systemctl", TILLANDSIAS_SWAP_LEASE_GLOB = W.abs .. "/nolease" }
+    local function offs() return fs.exists(W.rel .. "/swapoffmr.log") and text.trim(fs.read(W.rel .. "/swapoffmr.log")) or "" end
+
+    fs.write(W.rel .. "/swapmr/tillandsias-mr-1", "x"); swaps("tillandsias-mr-1")
+    local o, rc = helper({ "stop", "mr-1" }, E)
+    T:arm("6c stop swapoffs a swapfile /proc/swaps lists mount-relative, and removes it",
+        rc == 0 and o == "ok:swap-stop:mr-1" and offs():find(SD .. "/tillandsias-mr-1", 1, true) ~= nil
+            and not exists(SD .. "/tillandsias-mr-1"), "rc=" .. tostring(rc) .. " out=" .. o .. " swapoff=[" .. offs() .. "]")
+
+    fs.write(W.rel .. "/swapmr/tillandsias-mr-2", "x"); fs.write(W.rel .. "/swapmr/tillandsias-mr-3", "x"); swaps("tillandsias-mr-2")
+    o, rc = helper({ "reap" }, E)
+    T:arm("6d reap keeps a file active under its mount-relative name and removes the inactive one",
+        rc == 0 and o == "ok:swap-reap:removed=1" and exists(SD .. "/tillandsias-mr-2") and not exists(SD .. "/tillandsias-mr-3"),
+        "rc=" .. tostring(rc) .. " out=" .. o)
+
+    fs.write(W.rel .. "/swapmr/tillandsias-mr-4", "x"); swaps("tillandsias-mr-2")
+    T:must{ "chmod", "555", SD }
+    o, rc = helper({ "reap" }, E)
+    T:must{ "chmod", "755", SD }
+    T:arm("6e a reap whose rm fails says refused, never ok",
+        rc ~= 0 and o:find("refused:swap-reap:rm-failed=1", 1, true) ~= nil, "rc=" .. tostring(rc) .. " out=" .. o)
+
+    fs.write(W.rel .. "/swapoffmr.log", ""); swaps("tillandsias-mr-2", "tillandsias-mr-4")
+    o, rc = helper({ "gc" }, E)
+    T:arm("6f gc collects mount-relative orphans (no unit, no lease)",
+        rc == 0 and o == "ok:swap-gc:stopped=0:orphans=2" and not exists(SD .. "/tillandsias-mr-2")
+            and not exists(SD .. "/tillandsias-mr-4"), "rc=" .. tostring(rc) .. " out=" .. o .. " swapoff=[" .. offs() .. "]")
+end
+
+-- ── 7b (2981-3ueb): the total across instances is capped ─────────────────────
+do
+    local SD = W.abs .. "/swapcap"
+    T:must{ "mkdir", "-p", SD }
+    fs.write(W.rel .. "/meminfo", "MemTotal:       16000000 kB\n")   -- 16.4 GB -> cap 32 GB
+    local E = { TILLANDSIAS_SWAP_MEMINFO = W.abs .. "/meminfo", SWAP_DIR = SD }
+    local function capped(free) local g, rc = helper({ "size-capped", free }, E); return rc == 0 and g or "refused" end
+    local a1 = capped("250")
+    T:must{ "truncate", "-s", "16GB", SD .. "/tillandsias-c-1" }
+    local a2 = capped("250")
+    T:must{ "truncate", "-s", "16GB", SD .. "/tillandsias-c-2" }
+    local a3 = capped("250")
+    T:arm("7b the total is capped at 2x RAM: none -> 24, 16 used -> 16, 32 used -> refused",
+        a1 == "24" and a2 == "16" and a3 == "refused", a1 .. " " .. a2 .. " " .. a3)
+end
 
 -- ── 7: size policy (§9.6) ─────────────────────────────────────────────────
 for _, pair in ipairs({ "250:24", "210:24", "150:16", "105:16", "60:8", "30:8", "28:8", "27:refused", "5:refused" }) do
