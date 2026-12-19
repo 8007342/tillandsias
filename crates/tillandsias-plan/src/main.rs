@@ -507,6 +507,9 @@ const USAGE: &str = concat!(
     "                                     then answer it. Unrouted questions are unsupported.\n",
     "           methodology-index [--root D]\n",
     "                                     every indexed path with its file:line (the query surface)\n",
+    "           push-row <plan/index.d/FRAGMENT.yaml>...\n",
+    "                                     ORDER 2525-prow. Push fragments to trunk through the lane, and\n",
+    "                                     remove each untracked copy once trunk holds the same bytes.\n",
     "           lock run [--name N] [--timeout SECS|none] [--root DIR] [--log FILE] -- CMD...\n",
     "                                     ORDER 2115-jkdv. Run CMD under a host-wide named flock\n",
     "                                     (replaces scripts/with-smoke-lock.sh). CMD inherits the TTY and\n",
@@ -6571,6 +6574,10 @@ fn main() {
     // ORDER 2115-jkdv — `lock run`: early, it never reads the ledger.
     if args[0] == "lock" {
         std::process::exit(tillandsias_plan::lock_run::main(&args[1..]));
+    }
+    // ORDER 2525-prow — `push-row`: the lane reads the ledger, this does not.
+    if args[0] == "push-row" {
+        std::process::exit(tillandsias_plan::push_row::main(&args[1..]));
     }
     if args[0] == "session-tokens" {
         let mut since = std::env::var("TILLANDSIAS_CYCLE_START_TS")
