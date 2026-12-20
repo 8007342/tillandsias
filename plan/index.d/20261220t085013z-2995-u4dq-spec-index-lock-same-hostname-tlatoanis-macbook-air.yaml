@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: spec-index-dead-lock-read-as-live-when-forges-share-a-hostname
+    order: 2995-u4dq
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [local-experts, spec-index, forge]
+    related: [2828-f77a, 2812-hm9s, 2552-lexl, 2764-kezp]
+    title: "A dead forge's spec-index lock still reads as live: every forge of a project has the same hostname"
+    context: |
+      Measured on tlatoanis-macbook-air 2026-12-20, v56.12.18.1, Local Models forges. 2828-f77a tells a dead forge's
+      lock from a live one by host (uname -n) + pid, but uname -n is "forge-tillandsias" in every forge of the project,
+      so the same-host branch of _si_owner_stale runs and kill -0 asks about an unrelated, reused container pid. The
+      900 s heartbeat rule is never reached on that branch. Seen twice: a lock from a forge that died at 06:18Z (pid
+      482) gave skip:spec-index:already-building at 08:34Z; a lock from a forge killed at 08:41Z (pid 559) gave it at
+      08:42Z. It is intermittent: one other launch found pid 482 free and reclaimed the same lock.
+      Second defect, the reader: build_in_progress() in crates/tillandsias-plan/src/spec_index.rs reports a build with a
+      DEAD pid as live whenever no "current" index exists, so all four domains asked (spec, code, methodology,
+      cheatsheet) answered not-ready:spec-index:building:2880/29694 with no builder process and retry_after_s 5717.
+      Together: after one forge dies in its first build, Local Experts can stay not-ready across later forges.
+    next_action: "Make the owner identity unique per container (for example a boot/container id instead of uname -n), or apply the heartbeat age rule on the same-host branch too; give the reader the same age rule when no current index exists."
+    exit_criteria:
+      - "a lock with this hostname, a live unrelated pid and a heartbeat older than the limit is reclaimed; a live builder's fresh lock is still respected"
+      - "a reader with no current index, a dead pid and an old progress file does not answer not-ready:building"
+    verifiable_closure: "litmus:spec-index-build-window"
+    events:
+      - {type: filed, ts: "2026-12-20T08:50:13Z", host: tlatoanis-macbook-air, summary: "filed from the 2552-lexl check on macOS"}
