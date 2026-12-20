@@ -1052,15 +1052,24 @@ FP_EXPERT_LANE_HEADER="X-Tillandsias-Lane: expert"
 # scripts/spec-index-ensure.sh is building (it writes <root>/.build.progress as
 # "<done> <todo> <chunks> <started-epoch>" under <root>/.build.lock), print the typed not-ready
 # JSON and return 0; otherwise print nothing and return 1. A stale progress file
-# never blocks: no lock dir, or a dead lock pid with progress no newer than the
-# published `current`, is a killed builder's leftover. Same rule as
+# never blocks: no lock dir, a lock and progress both untouched for longer than
+# TILLANDSIAS_SPEC_INDEX_STALE_S (2995-u4dq), or a dead lock pid with progress no
+# newer than the published `current`, is a killed builder's leftover. Same rule as
 # tillandsias_plan::spec_index::build_in_progress.
 spec_index_not_ready() {
-    local root="$1" question="${2:-}" done todo _chunks started _rest pid live=0 token written retry=""
+    local root="$1" question="${2:-}" done todo _chunks started _rest pid live=0 token written retry="" beat
     [ -n "$root" ] && [ -r "$root/.build.progress" ] || return 1
     read -r done todo _chunks started _rest < "$root/.build.progress" 2>/dev/null || return 1
     case "$done:$todo" in *[!0-9:]* | :* | *:) return 1 ;; esac
     [ -d "$root/.build.lock" ] || return 1
+    beat="$root/.build.lock/pid"
+    [ -e "$beat" ] || beat="$root/.build.lock"
+    [ "$root/.build.progress" -nt "$beat" ] && beat="$root/.build.progress"
+    beat="$(date -r "$beat" +%s 2>/dev/null)" || beat=""
+    case "$beat" in
+        '' | *[!0-9]*) ;;
+        *) [ $(( $(date +%s) - beat )) -gt "${TILLANDSIAS_SPEC_INDEX_STALE_S:-900}" ] && return 1 ;;
+    esac
     if [ ! -f "$root/.build.lock/pid" ]; then
         live=1
     else
