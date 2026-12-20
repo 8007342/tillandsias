@@ -122,10 +122,11 @@ end
 -- caller-owned spawns above. Its callers are counted all the same:
 --   1. readiness.rs watch_exit: `podman wait` beside the notify socket, dropped
 --      when the launch has its one outcome, at the latest at its deadline.
--- A second caller needs its own line here, in the same commit.
-local DROPPED_ALLOWED = 1
+--   2. that test itself.
+-- A third caller needs its own line here, in the same commit.
+local DROPPED_ALLOWED = 2
 local dropped = lines_matching([=[[.]run_until_dropped[(]]=], function(_, line)
-    return not text.is_match(line, [=[^[[:space:]]*//]=]) and not line:find("drop-guard-test", 1, true)
+    return not text.is_match(line, [=[^[[:space:]]*//]=])
 end)
 if #dropped > DROPPED_ALLOWED then
     log.raw("expected at most " .. DROPPED_ALLOWED .. " run_until_dropped caller(s); found " .. #dropped .. ":")

@@ -1465,7 +1465,7 @@ while [ $i -lt 2000 ]; do echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; i=$((
         let (tx, rx) = std::sync::mpsc::channel();
         let running = podman_cmd_sync()
             .args(["container", "wait", "x"])
-            .run_until_dropped(move |out| tx.send(out).unwrap()) // drop-guard-test
+            .run_until_dropped(move |out| tx.send(out).unwrap())
             .expect("spawn");
         let pid = running.0.id();
         assert_eq!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0, "it runs");
