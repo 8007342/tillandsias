@@ -1,6 +1,6 @@
 # @trace Enforcement Rules
 
-**Use when:** You need to add @trace annotations to public functions, understand CI enforcement rules, or comply with Monotonic Reduction trace requirements.
+**Use when:** You need to add @trace annotations to public functions, understand what the trace validator reports, or comply with Monotonic Reduction trace requirements.
 
 ## Provenance
 
@@ -10,21 +10,19 @@
 
 ## Enforcement Rules
 
-Every **public function, trait, struct, and enum in `src-tauri/src/`** must have an `@trace` annotation in one of three permitted formats. This is enforced by Phase 2 of the Monotonic Reduction CI validator:
+Every **public function in `crates/`** should have an `@trace` annotation. Phase 2 of the trace validator lists the ones that do not. No gate runs Phase 2, so run it yourself:
 
 ```bash
 tillandsias-plan script run scripts/lua/validate-traces.lua -- --enforce-presence
 ```
 
-### When does CI require @trace?
+### What does Phase 2 report?
 
-| Item | Required? | Scope | Notes |
+| Item | Reported? | Scope | Notes |
 |------|-----------|-------|-------|
-| `pub fn foo()` | YES | all src-tauri functions | Regular public functions |
-| `pub async fn bar()` | YES | all src-tauri functions | Async functions also required |
-| `pub trait MyTrait` | YES | all src-tauri types | Trait declarations |
-| `pub struct MyStruct` | YES | all src-tauri types | Struct declarations |
-| `pub enum MyEnum` | YES | all src-tauri types | Enum declarations |
+| `pub fn foo()` | YES | every `.rs` file under `crates/` | The `@trace` must be in the three lines above it |
+| `pub async fn bar()` | YES | every `.rs` file under `crates/` | Same |
+| `pub trait`, `pub struct`, `pub enum` | NO | N/A | Not checked |
 | `fn foo()` (private) | NO | N/A | Private functions exempt |
 | `impl` blocks | NO | N/A | Implementation blocks inherit parent decoration |
 | Test modules | YES | `#[cfg(test)]` | Tests are public to rustc, must have @trace |
@@ -77,11 +75,12 @@ pub struct Baz { ... }
 ```
 
 - Module-level doc comments (`//!` or `/*! ... */`) can declare `@trace spec:`
+- Phase 2 does not read `//!` comments, so it still lists the functions in such a module
 - Applies to ALL public items in that module
 - Useful when all items in a file/module share the same spec
 - Still permits item-level overrides with different specs
 
-### Format Violations (CI will reject these)
+### Format Violations
 
 | Violation | Example | Fix |
 |-----------|---------|-----|
@@ -138,7 +137,8 @@ tillandsias-plan script run scripts/lua/validate-traces.lua -- --enforce-presenc
 
 If your function is listed, you're done. If not, check:
 - Is the function truly public (`pub`)?
-- Is it in `src-tauri/src/` (nested files like `src-tauri/src/browser_mcp/mod.rs` are scanned)?
+- Is it in a `.rs` file under `crates/`?
+- Is the `@trace` line within three lines above the function?
 - Does the @trace line match the regex? (See Format section above)
 
 **Step 5: Commit with a trace URL:**
@@ -150,19 +150,10 @@ fix: add @trace to ensure_podman_available
 https://github.com/8007342/tillandsias/search?q=%40trace+spec%3Ainit-system-checks&type=code
 ```
 
-### CI Integration
+### Exit codes
 
-The trace enforcer runs as part of the build pipeline:
-
-```bash
-# Locally before pushing:
-scripts/release-preflight-local.sh --fast
-```
-
-**Exit codes:**
-- `0` = all checks passed
-- `1` = errors found (traces missing or format violations)
-- `2` = warnings only (when `--warn-only` flag used)
+- `0`: nothing found, or `--warn-only` was given
+- `1`: errors found (traces missing or format violations)
 
 ### Troubleshooting
 
@@ -171,7 +162,7 @@ scripts/release-preflight-local.sh --fast
 | "pub fn X missing @trace" | Add `// @trace spec:NAME` on line before `pub fn X` |
 | "Can't find spec for function" | Check `openspec/specs/` for related spec; use inferred name if new feature |
 | "Validator says I'm missing a trace but I added one" | Verify `@trace` is on its own line (not after code); check regex `^[[:space:]]*(//\|#)\s*@trace\s+spec:` |
-| "Function is in a module with module-level @trace but still fails" | Module-level traces don't work if function is in a submodule; add item-level annotation instead |
+| "Function is in a module with module-level @trace but still fails" | Phase 2 does not read `//!` comments; add an annotation on the function |
 
 ### Related Documentation
 
@@ -181,5 +172,4 @@ scripts/release-preflight-local.sh --fast
 
 ## Sources of Truth
 
-- `cheatsheets/build/regex-patterns.md` — @trace regex validation patterns
 - `cheatsheets/languages/rust.md` — Rust documentation comment conventions
