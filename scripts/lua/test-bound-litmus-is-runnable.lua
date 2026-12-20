@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace spec:ci-release, spec:methodology-accountability, order:958-b36m, order:660-ryhn, order:944-vim8, order:1096-p3tn, order:2362-2cfp
+-- @trace spec:ci-release, spec:methodology-accountability, order:958-b36m, order:660-ryhn, order:944-vim8, order:1096-p3tn, order:2362-2cfp, order:3002-25sw
 --
 -- test-bound-litmus-is-runnable.lua — a litmus file the runner extracts no step from is refused,
 -- by `run-litmus-test.sh --parse-only` and by the bindings gate when it is newly bound. Ported

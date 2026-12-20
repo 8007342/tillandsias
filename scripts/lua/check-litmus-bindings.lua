@@ -1,4 +1,4 @@
--- @trace order:1570-qutp, order:660-ryhn, order:1304-wbb2, order:958-b36m, order:1356-vv5m, order:2793-69kq, spec:ci-release
+-- @trace order:1570-qutp, order:660-ryhn, order:1304-wbb2, order:958-b36m, order:1356-vv5m, order:2793-69kq, order:3002-25sw, spec:ci-release
 -- @env LITMUS_BINDINGS_ROOT TILLANDSIAS_LITMUS_BIND_BASE TILLANDSIAS_GATE_DIFF_BASE
 -- @read-env LITMUS_BINDINGS_ROOT
 --
@@ -277,7 +277,7 @@ if base_ok and runner_ok then
             "  scripts/run-litmus-test.sh --parse-only <file>")
     end
     -- ADVISORY over the whole bound corpus, never a refusal (699-dycj), and
-    -- only when the corpus could have moved (~36 s otherwise paid every gate).
+    -- only when the corpus could have moved (about 10 s on a 4 GB VM, 3002-25sw).
     local touched = git({ "diff", "--name-only", BASE, "--", BINDINGS, TESTS_DIR })
     if text.trim(touched.stdout or "") ~= "" then
         local asked = {}
