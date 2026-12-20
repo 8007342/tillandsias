@@ -72,6 +72,7 @@ pub mod json_query;
 /// justification and the fail-closed guards.
 /// ORDER 964-tzmp — derived, disposable redb cache of the folded ledger.
 pub mod ledger_cache;
+pub mod ledger_core;
 pub mod loop_status;
 /// Lua runtime for the adversarial decomposition pipeline. Sandboxed,
 /// hot-reloadable, type-checked middle layer between Rust and Shell.

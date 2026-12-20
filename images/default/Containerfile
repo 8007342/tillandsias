@@ -326,6 +326,8 @@ COPY cli/flutter /opt/agents/tillandsias-cli/bin/flutter
 # 2959-c7x8: `lean`, `lake`, `elan` and `lean-mcp` run in the opt-in tillandsias-lean
 # sibling image, prepared on first use; one Lua front, the name picks the program.
 COPY cli/lean /opt/agents/tillandsias-cli/bin/lean
+# 2998-pend: answers MCP while that image is prepared, from the pinned server's own replies.
+COPY cli/lean-mcp-front.lua cli/lean-mcp-snapshot.jsonl /usr/local/lib/tillandsias/
 # 2005-ccli: content-addressed per-project stage cache (python3, no privilege).
 COPY cli/tillandsias-cache /opt/agents/tillandsias-cli/bin/tillandsias-cache
 # 2005-ccli slice 2: dry-run blast radius and cost of a change (python3).

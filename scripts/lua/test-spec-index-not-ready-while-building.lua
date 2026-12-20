@@ -36,7 +36,11 @@ local TOKEN = "not-ready:spec-index:building:5/20"
 local W = T:scratch("w")
 local A = W.abs
 fs.mkdir(W.rel .. "/bin")
-fs.write(W.rel .. "/bin/curl", "#!/bin/sh\nexit 7\n")
+-- 2998-gz4j: both tools use an endpoint only when it lists the index's model.
+fs.write(W.rel .. "/bin/curl", table.concat({
+    "#!/bin/sh",
+    "case \"$*\" in *http://embed.invalid/v1/models*) printf '%s\\n' '{\"object\":\"list\",\"data\":[{\"id\":\"stub\"}]}'; exit 0 ;; esac",
+    "exit 7", "" }, "\n"))
 fs.write(W.rel .. "/bin/plan", table.concat({
     "#!/bin/sh",
     "case \"$1\" in",
@@ -57,6 +61,7 @@ local function plant(state)
     fs.write(r .. "/h1/chunks.jsonl",
         '{"id":0,"path":"README.md","line_start":1,"line_end":2,"kind":"spec","key":"fixture-key","content_hash":"0","text":"fixture-key body"}\n')
     fs.write(r .. "/h1/vectors.jsonl", "[1.0,0.0]\n")
+    fs.write(r .. "/h1/.model", "stub\n")
     fs.write(r .. "/h1/.commit", "abcdef1234567890abcdef1234567890abcdef12\n")
     fs.write(r .. "/current", "h1\n")
     if state == "building" then

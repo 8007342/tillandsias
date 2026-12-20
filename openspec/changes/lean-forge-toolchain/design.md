@@ -32,10 +32,17 @@ written by the Containerfile: Lua prepares, then `exec "$@"`.
 ## The MCP server and the image build
 
 Registering an MCP server that triggers a 3 GB build in every forge would
-make every user pay. `lean-mcp` therefore refuses
-(`refused:lean:not-a-lean-project`) unless the project has a `lean-toolchain`
-file within three levels. In a Lean project, the first start may wait for the
-image build; the cheatsheet tells the agent to run `lean --version` first.
+make every user pay. `lean-mcp` therefore starts nothing unless the project has
+a `lean-toolchain` file within three levels.
+
+In a Lean project the first start builds the image, which takes minutes, and a
+harness drops an MCP server that does not answer within about 30 s. So
+`lean-mcp-front.lua` answers first (2998-pend): `initialize` and the tool list
+come from `lean-mcp-snapshot.jsonl`, the pinned server's own replies, and a tool
+call gets the lane client's progress line. The lane client runs behind it. When
+the real server has answered its own `initialize`, every line goes through
+unread. A bump of lean-lsp-mcp needs a new snapshot; the fixture compares the
+two versions.
 
 ## Remote search
 
