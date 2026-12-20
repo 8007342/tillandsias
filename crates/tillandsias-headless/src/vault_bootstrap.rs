@@ -2480,6 +2480,22 @@ pub struct VaultCloudflareTokenStore {
 
 #[cfg_attr(not(any(feature = "tray", feature = "listen-vsock")), allow(dead_code))]
 impl VaultCloudflareTokenStore {
+    /// One record under `secret/cloudflare/`, or `None` when absent (3009-tau8,
+    /// `--mesh-login`'s node token). Starts Vault like `read_bundle` does.
+    pub fn read_record(&self, path: &str) -> Result<Option<serde_json::Value>, String> {
+        vault_up_or_start_unless(
+            crate::read_only_process() || !self.may_start_vault,
+            || container_running(VAULT_CONTAINER_NAME),
+            || ensure_vault_running(self.debug),
+        )?;
+        let (_stability, rt, client) = self.client()?;
+        match rt.block_on(client.read_secret(path)) {
+            Ok(v) => Ok(Some(v)),
+            Err(VaultError::NotFound(_)) => Ok(None),
+            Err(e) => Err(cloudflare_vault_reason(&e).into()),
+        }
+    }
+
     fn client(
         &self,
     ) -> Result<

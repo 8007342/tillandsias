@@ -308,6 +308,7 @@ pub mod cloudflare_oauth;
 // storing through the 1505-iysn Vault functions. Needs Vault, so `vault`-gated.
 #[cfg(feature = "vault")]
 mod cloudflare_login;
+mod mesh_login;
 // @trace order:2080-dhzf — `--huggingface-login [--via device|paste]` and
 // `--huggingface-logout`: the device grant over cloudflare_oauth's core, or a
 // pasted token; stored only in Vault. Needs Vault, so `vault`-gated.
@@ -512,6 +513,15 @@ fn main() {
     // argument, which might be a pasted code), runs on the HOST binary (no
     // container, no singleton) and stores only through the 1505-iysn Vault
     // store. Also listed in known_flags below, per the five-sites rule.
+    // Order 3009-tau8: dispatched early like --cloudflare-login; the node
+    // token is read with echo off and stored only in Vault.
+    #[cfg(feature = "vault")]
+    if user_args
+        .iter()
+        .any(|a| a == "--mesh-login" || a == "--mesh-logout" || a == "--mesh-status")
+    {
+        std::process::exit(mesh_login::run_cli(&user_args));
+    }
     if user_args
         .iter()
         .any(|a| a == "--cloudflare-login" || a == "--cloudflare-logout")
@@ -1301,6 +1311,11 @@ fn main() {
         // here too so no reorder can make them `Unsupported option`.
         "--cloudflare-login",
         "--cloudflare-logout",
+        // Order 3009-tau8: dispatched early (mesh_login::run_cli).
+        "--mesh-login",
+        "--mesh-logout",
+        "--mesh-status",
+        "--accept-image-terms",
         // Order 2080-dhzf: dispatched early (huggingface_login::run_cli).
         "--huggingface-login",
         "--huggingface-logout",
