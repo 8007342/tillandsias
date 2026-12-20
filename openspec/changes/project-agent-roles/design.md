@@ -124,6 +124,18 @@ Found while writing the renderer (3001-bef6):
 - **OpenCode's public pages describe a newer format.** The entries use the `permission` map of the forge's own config.
   Task 1 has to show that 1.19.6 honours it, `steps` included.
 
+Found while wiring the entrypoints (3001-mpym):
+
+- **The flag is `TILLANDSIAS_AGENT_ROLES`**, read on the host. Only when it is `1`, `on` or `true` does the forge get it,
+  and only then does `agent_roles_install` (images/default/lib-common.sh) run. It writes nothing without a
+  `.tillandsias/agent-roles.yaml`. On Windows the variable has to reach the headless service in the VM; that is not done.
+- **The facts are read, never chosen.** The tools are the harness's own plus the MCP servers its config runs; `experts`
+  and `messages` come with forge-plan. The local tiers are the models of the image's `lemon-delegate` and
+  `lemon-coder`.
+- **No cloud tier has a model yet.** Section 4 says "the harness's small and large cloud model" and names none, so every
+  cloud role is left out with `no-cloud-model`. On Claude Code that is every role. Naming those models is the
+  operator's decision.
+
 Roles cost context. Each adds its name and purpose to the caller's first turn. On the slim local tiers they are the
 first thing dropped when the measured first turn is over budget, before any existing tool.
 

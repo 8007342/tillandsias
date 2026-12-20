@@ -1,0 +1,12 @@
+# Gate step 3001-mpym — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. A forge writes a project's agent roles into the harness's own
+# config only behind the host-only flag TILLANDSIAS_AGENT_ROLES, never into the
+# checkout, and keeps an agent of the same name. Red before 3001-mpym: the
+# fixture refuses, because agent_roles_install does not exist (doris 2026-12-20).
+STEP_DESC="Checking that a forge writes agent roles only behind its flag, outside the checkout (3001-mpym)"
+STEP_LUA="scripts/lua/test-forge-agent-roles-install.lua"
+STEP_ERROR="a forge wrote agent roles with the flag off, into the checkout, or over an existing agent (3001-mpym); see which arm failed above"
+STEP_OK="a forge writes agent roles only behind its flag, outside the checkout"
+STEP_READS="images/default/lib-common.sh images/default/entrypoint-forge-claude.sh images/default/entrypoint-forge-opencode.sh images/default/lua/forge-agent-roles-facts.lua scripts/lua/test-forge-agent-roles-install.lua crates/tillandsias-plan/src/agent_roles_render.rs crates/tillandsias-plan/src/main.rs"
+STEP_SECOND_REGIME="doris 2026-12-20 msys ok:forge-agent-roles-install:6 arms"

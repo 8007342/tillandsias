@@ -243,3 +243,75 @@ fn every_tool_name_is_translated_for_both_harnesses() {
          mcp__forge-plan__msg_list, mcp__forge-plan__msg_status\n"
     ));
 }
+
+// ── install (3001-mpym): the entrypoint's write, outside the checkout ──────
+
+fn rendered(harness: &str) -> Value {
+    let facts = if harness == "opencode" {
+        OPENCODE
+    } else {
+        CLAUDE
+    };
+    run(FILE, harness, facts).value
+}
+
+#[test]
+fn claude_code_files_are_written_and_an_existing_one_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = dir.path().join("agents");
+    let notes = install(&rendered("claude-code"), "claude-code", &agents).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(agents.join("prover.md")).unwrap(),
+        PROVER_MD
+    );
+    assert!(notes.is_empty(), "{notes:?}");
+
+    std::fs::write(agents.join("prover.md"), "the user's own\n").unwrap();
+    let notes = install(&rendered("claude-code"), "claude-code", &agents).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(agents.join("prover.md")).unwrap(),
+        "the user's own\n"
+    );
+    assert_eq!(notes, ["note:agent-role:prover:kept-existing-file"]);
+}
+
+#[test]
+fn opencode_entries_join_the_config_and_an_existing_agent_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("config.json");
+    let ours = r#"{"model": "x", "agent": {"lemon-coder": {"model": "lemonade-router/code"},
+        "lemon-lemma-finder": {"prompt": "theirs"}}}"#;
+    std::fs::write(&cfg, ours).unwrap();
+    let notes = install(&rendered("opencode"), "opencode", &cfg).unwrap();
+    let got: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    assert_eq!(got["model"], "x");
+    assert_eq!(got["agent"]["lemon-coder"]["model"], "lemonade-router/code");
+    assert_eq!(got["agent"]["lemon-lemma-finder"]["prompt"], "theirs");
+    assert_eq!(got["agent"]["cloud-prover"]["steps"], 8);
+    assert_eq!(
+        notes,
+        ["note:agent-role:lemon-lemma-finder:kept-existing-agent"]
+    );
+}
+
+#[test]
+fn a_config_that_is_missing_or_not_an_object_is_refused_and_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("config.json");
+    let why = install(&rendered("opencode"), "opencode", &cfg).unwrap_err();
+    assert!(why.starts_with("refused:agent-roles:config:"), "{why}");
+    assert!(!cfg.exists());
+    std::fs::write(&cfg, "[1]").unwrap();
+    let why = install(&rendered("opencode"), "opencode", &cfg).unwrap_err();
+    assert!(why.starts_with("refused:agent-roles:config:"), "{why}");
+    assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "[1]");
+}
+
+#[test]
+fn a_file_name_that_leaves_the_folder_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let evil = json!({ "files": { "../x.md": "x" } });
+    let why = install(&evil, "claude-code", &dir.path().join("agents")).unwrap_err();
+    assert_eq!(why, "refused:agent-roles:file-name:../x.md");
+    assert!(!dir.path().join("x.md").exists());
+}

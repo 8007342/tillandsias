@@ -175,6 +175,8 @@ forge_step_done flaky-installs
 forge_step_mark
 openspec_init_if_absent "$PROJECT_DIR" claude
 forge_step_done openspec-init
+# 3001-mpym: dark unless the host passed TILLANDSIAS_AGENT_ROLES=1.
+agent_roles_install claude-code "${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}" "$HOME/.claude/agents"
 
 # ── Startup context injection ───────────────────────────────
 # @trace spec:project-bootstrap-readme

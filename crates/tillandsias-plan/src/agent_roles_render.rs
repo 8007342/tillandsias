@@ -12,6 +12,7 @@ use crate::agent_roles::{HARNESSES, Role};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// The provider whose models run on this host. Every other one is a cloud.
 const LOCAL_PROVIDER: &str = "lemonade-router/";
@@ -206,6 +207,67 @@ fn opencode_agent(r: &Role, model: &str, offered: &[(&Role, &str)], facts: &Fact
         "prompt": prompt(r),
         "steps": r.turns,
     })
+}
+
+/// Write what [`render`] made, outside the checkout (3001-mpym). Claude Code:
+/// `target` is the agents folder, one file per role. OpenCode: `target` is the
+/// generated config, which gains the entries. Nothing already there is
+/// replaced: a file or agent of the same name stays, with a note.
+pub fn install(value: &Value, harness: &str, target: &Path) -> Result<Vec<String>, String> {
+    let mut notes = Vec::new();
+    if harness == "opencode" {
+        let refuse = |why: String| format!("refused:agent-roles:config:{}:{why}", target.display());
+        let text = std::fs::read_to_string(target).map_err(|e| refuse(e.to_string()))?;
+        let mut config: Value = serde_json::from_str(&text).map_err(|e| refuse(e.to_string()))?;
+        let Some(top) = config.as_object_mut() else {
+            return Err(refuse("not a JSON object".into()));
+        };
+        let agents = top.entry("agent").or_insert_with(|| json!({}));
+        let Some(agents) = agents.as_object_mut() else {
+            return Err(refuse("agent is not a JSON object".into()));
+        };
+        for (name, entry) in value["agent"].as_object().into_iter().flatten() {
+            if agents.contains_key(name) {
+                notes.push(format!("note:agent-role:{name}:kept-existing-agent"));
+            } else {
+                agents.insert(name.clone(), entry.clone());
+            }
+        }
+        replace(target, &format!("{config}\n"))?;
+        return Ok(notes);
+    }
+    let files = value["files"].as_object().cloned().unwrap_or_default();
+    for name in files.keys() {
+        let plain = Path::new(name)
+            .file_name()
+            .is_some_and(|f| f == name.as_str());
+        if !plain || !name.ends_with(".md") {
+            return Err(format!("refused:agent-roles:file-name:{name}"));
+        }
+    }
+    std::fs::create_dir_all(target)
+        .map_err(|e| format!("refused:agent-roles:folder:{}:{e}", target.display()))?;
+    for (name, text) in &files {
+        let path = target.join(name);
+        if path.exists() {
+            let role = name.trim_end_matches(".md");
+            notes.push(format!("note:agent-role:{role}:kept-existing-file"));
+            continue;
+        }
+        replace(&path, text.as_str().unwrap_or_default())?;
+    }
+    Ok(notes)
+}
+
+/// Whole or not at all: a reader never sees half a file.
+fn replace(path: &Path, text: &str) -> Result<(), String> {
+    let tmp = path.with_extension("tmp-agent-roles");
+    std::fs::write(&tmp, text)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("refused:agent-roles:write:{}:{e}", path.display())
+        })
 }
 
 fn server(tool: &str) -> &str {

@@ -240,6 +240,8 @@ forge_step_done flaky-installs
 forge_step_mark
 openspec_init_if_absent "$PROJECT_DIR" opencode
 forge_step_done openspec-init
+# 3001-mpym: dark unless the host passed TILLANDSIAS_AGENT_ROLES=1.
+agent_roles_install opencode /home/forge/.config/opencode/config.json /home/forge/.config/opencode/config.json
 
 # ── Startup context injection ───────────────────────────────
 # @trace spec:project-bootstrap-readme

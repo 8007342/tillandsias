@@ -5630,7 +5630,15 @@ fn run_roles(args: &[String]) -> ! {
             print!("{out}");
             std::process::exit(code);
         }
-        ["render", "--harness", harness, "--facts", file] => {
+        [
+            "render",
+            "--harness",
+            harness,
+            "--facts",
+            file,
+            ref write @ ..,
+        ] if matches!(write, [] | ["--write-to", _]) => {
+            let write_to = write.get(1).copied();
             let facts = std::fs::read_to_string(file)
                 .map_err(|e| format!("facts: {file}: {e}"))
                 .and_then(|t| agent_roles_render::Facts::parse(&t, harness))
@@ -5648,12 +5656,26 @@ fn run_roles(args: &[String]) -> ! {
             for note in &r.notes {
                 eprintln!("{note}");
             }
+            // 3001-mpym: the entrypoint writes outside the checkout, so the
+            // checkout stays clean.
+            if let Some(target) = write_to {
+                match agent_roles_render::install(&r.value, harness, Path::new(target)) {
+                    Ok(kept) => {
+                        for note in kept {
+                            eprintln!("{note}");
+                        }
+                        println!("ok:agent-roles:written:{target}");
+                        std::process::exit(0);
+                    }
+                    Err(why) => fail(&why),
+                }
+            }
             println!("{}", r.value);
             std::process::exit(0);
         }
         _ => fail(
             "usage: tillandsias-plan roles check [--root D]\n       \
-             tillandsias-plan roles render --harness H --facts FILE [--root D]",
+             tillandsias-plan roles render --harness H --facts FILE [--write-to PATH] [--root D]",
         ),
     }
 }
