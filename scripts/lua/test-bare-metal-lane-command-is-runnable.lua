@@ -20,8 +20,7 @@ local CHECKER = "scripts/lua/check-bare-metal-host-initialized.lua"
 local function bad(why) verdict.emit("violation:bare-metal-lane-command:" .. why, 1) end
 
 if not fs.read(CHECKER) then bad("checker-absent:" .. CHECKER) end
-local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
+local PLAN = require("common.fixture").named_plan_binary()
 -- ORDER 2238-zbze: never fall back to `tillandsias-plan` on PATH. That is the
 -- INSTALLED binary, older than this tree, and under it the newer checker ended
 -- refused:script-error, so the step was red on an untouched trunk and blocked
