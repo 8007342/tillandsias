@@ -153,6 +153,81 @@ async function embeddings(res, payload, controller) {
   res.end(Buffer.from(await r.arrayBuffer()));
   emitDecision(span);
 }
+// POST /v1/completions (3011-bx8e): a bare prompt, sent on as it came, with no
+// chat template. A prover takes a proof state and returns one tactic. The
+// caller names a lane from the host profile's raw_lanes ({ lane: model id }).
+// The router picks nothing, and the model id stays out of every reply: agents
+// do not see backends. Which model answered is in router.decision.
+const rawLanes = () => PROFILE.raw_lanes && typeof PROFILE.raw_lanes === "object" ? PROFILE.raw_lanes : {};
+const rawLane = payload => {
+  const name = String(payload?.model || "").replace(/^lemonade-router\//, "");
+  return Object.hasOwn(rawLanes(), name) ? name : null;
+};
+async function rawCompletion(res, payload, controller) {
+  const { signal } = controller;
+  const lane = rawLane(payload);
+  if (!lane) return fail(res, 404, `No such raw lane. /v1/completions takes: ${Object.keys(rawLanes()).join(", ") || "none on this host"}.`);
+  const model = String(rawLanes()[lane]);
+  const span = newSpan();
+  Object.assign(span, { role: "RAW", class: `raw:${lane}`, pinned: true, model, provider: "lemonade" });
+  if (onExpertLane()) span.lane = "expert";
+  const hide = text => text.replaceAll(model, lane);
+  const body = JSON.stringify({ ...payload, model });
+  const send = () => upstreamFetch(`${upstream}/completions`, { method: "POST", headers: jsonHeaders, body }, signal);
+  const usage = text => {
+    const u = [...text.matchAll(/"(prompt|completion)_tokens"\s*:\s*(\d+)/g)];
+    for (const [, kind, n] of u) span[kind === "prompt" ? "tokIn" : "tokOut"] = Number(n);
+  };
+  let release = null;
+  try {
+    release = await takeSlot(model, signal);
+    // As for a chat turn: a send that loads holds serial() until it answers.
+    const r = await serial(async () => {
+      const models = await inventory(signal), catalog = models.catalog ?? models;
+      const entry = catalog.find(m => m.id === model && m.downloaded);
+      if (!entry) return null;
+      await awaitSlot(entry, catalog, signal);
+      if (isResident(lastHealth, model)) return send;
+      if (await coldLoadRefused(entry, lastHealth, catalog, signal)) throw new Busy(`${lane} is not loaded and does not fit beside the loaded models`);
+      const loaded = await send();
+      return () => loaded;
+    }).then(go => go && go());
+    if (!r) { span.outcome = "fit_fail"; return fail(res, 404, `model-not-served:${lane}`); }
+    span.outcome = r.ok ? "ok" : "upstream_err";
+    const type = r.headers.get("content-type") || "application/json";
+    res.writeHead(r.status, { "content-type": type, "cache-control": "no-store" });
+    if (!/event-stream/.test(type) || !r.body) {
+      const text = await r.text();
+      usage(text);
+      return res.end(hide(text));
+    }
+    // Whole lines only, so an id split across two chunks is still replaced.
+    const decoder = new TextDecoder();
+    let rest = "";
+    for await (const chunk of r.body) {
+      const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+      rest = lines.pop();
+      if (lines.length) { const text = lines.join("\n") + "\n"; usage(text); res.write(hide(text)); }
+    }
+    rest += decoder.decode();
+    res.end(hide(rest));
+  } catch (e) {
+    if (signal.aborted) { span.outcome = "cancelled"; return; }
+    if (e instanceof Busy || e instanceof Held) {
+      span.outcome = "busy";
+      if (onExpertLane()) return refuseExpert(res, hide(e.message));
+      if (!res.headersSent) res.setHeader("retry-after", String(RETRY_AFTER_S));
+      return fail(res, 503, busyText(hide(e.message)));
+    }
+    span.outcome = "upstream_err";
+    // fail() cuts the connection once part of an answer is out, so a broken
+    // answer never reads as a finished one.
+    return fail(res, 502, unreachable(e.cause?.code || hide(e.message)));
+  } finally {
+    release?.();
+    emitDecision(span);
+  }
+}
 // The back-off schedule's length for the calling lane: Experts get none.
 const backoffTries = () => onExpertLane() ? 0 : BACKOFF_S.length;
 // Per-lane residency as this router served it (model -> lane), for GET
@@ -201,6 +276,7 @@ function loadProfile() {
         subagent_floor: p.subagent_prompt ? Number(p.subagent_first_turn_tokens) || 0 : 0,
         context_budget: Number(p.context_budget) || 0, chat_ctx_size: Number(p.chat_ctx_size) || 0,
         param_sets: p.param_sets || {}, llamacpp_args: p.llamacpp_args || {}, fat: p.fat || [],
+        raw_lanes: p.raw_lanes || {}, // 3011-bx8e
         turn_knobs: p.turn_knobs ?? map.turn_knobs ?? {} };
     } catch {}
   }
@@ -2827,7 +2903,7 @@ async function handle(req, res) {
   if (req.method === "GET" && req.url === "/v1/models") {
     res.writeHead(200, jsonHeaders);
     return res.end(JSON.stringify({ object: "list",
-      data: [...["auto", ...Object.keys(PINNED)].map(id => ({ id, object: "model", owned_by: "lemonade-router" })),
+      data: [...["auto", ...Object.keys(PINNED), ...Object.keys(rawLanes())].map(id => ({ id, object: "model", owned_by: "lemonade-router" })),
         ...EXPERT_DOMAINS.map(d => ({ id: EXPERTS_PREFIX + d, object: "model", owned_by: "tillandsias-experts" }))] }));
   }
   // 2765-6kud: the context and output limits OpenCode needs to auto-compact,
@@ -2925,6 +3001,22 @@ async function handle(req, res) {
       return;
     }
   }
+  if (req.method === "POST" && req.url === "/v1/completions") {
+    const controller = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+    try {
+      let raw = "";
+      for await (const part of req) {
+        raw += part;
+        if (raw.length > 4 * 1024 * 1024) return fail(res, 413, "Request is too large.");
+      }
+      const payload = JSON.parse(raw);
+      return await laneStore.run(callLane(req, payload), () => rawCompletion(res, payload, controller));
+    } catch (e) {
+      if (!controller.signal.aborted) fail(res, 400, `Local router error: ${e.message}`);
+      return;
+    }
+  }
   const isRoute = req.url === "/v1/route" && (req.method === "GET" || req.method === "POST");
   if (!isRoute && (req.method !== "POST" || req.url !== "/v1/chat/completions")) return fail(res, 404, "Not found.");
   const controller = new AbortController();
@@ -2949,6 +3041,8 @@ async function handle(req, res) {
           return fail(res, 508, `Loop refused: expert-serve's own model call named ${payload.model}, which this router hands back to expert-serve.`);
         return await experts(res, payload, controller);
       }
+      // 3011-bx8e: a raw lane has no chat template; another model must not answer for it.
+      if (!isRoute && rawLane(payload)) return fail(res, 400, `${rawLane(payload)} takes a bare prompt: POST /v1/completions.`);
       // A chat turn takes serial() itself, for selection and loading only.
       if (!isRoute) deferProjectFile(payload);
       await (isRoute ? serial(() => routeOnly(res, payload, controller)) : route(req, res, payload, controller));
