@@ -1,8 +1,8 @@
 # Tasks: project agent roles (2995-rs36)
 
-Nothing is built. Rows are filed from this list after the operator has reviewed design.md, sections 8 and 9.
+Nothing is built. Rows are filed from this list.
 
-- [ ] 0. Operator review of the wording and the three questions. Amend this change with the rulings.
+- [x] 0. Operator review of the wording and the three questions. The answers are in design.md, section 9.
 - [ ] 1. Test, on the pinned Claude Code and OpenCode versions in a forge, that a generated agent cannot use a tool
       outside its list and stops at its turn limit. Record the result here. A limit that fails is `prompt-only`. Size S.
 - [ ] 2. `tillandsias-plan roles check`: the schema, the refusals, the path rule, the call graph. Fixture with one arm for

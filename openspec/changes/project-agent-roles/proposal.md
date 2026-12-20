@@ -2,8 +2,8 @@
 
 @trace order:2995-rs36
 
-Status: **design only. Nothing is built.** The operator reviews the wording an agent or user would read
-(design.md, section 8) and the open questions (section 9) before any row is filed from tasks.md.
+Status: **design only. Nothing is built.** The wording an agent or user would read is in design.md, section 8, and the
+operator's answers are in section 9.
 
 ## Why
 

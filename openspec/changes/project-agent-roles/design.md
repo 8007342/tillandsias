@@ -129,7 +129,7 @@ first thing dropped when the measured first turn is over budget, before any exis
 Minutes and tokens are not fields in version 1, because no harness can enforce them. A field that looks like a limit and
 is not one would be worse than none.
 
-## 8. Wording for the operator
+## 8. Wording
 
 All text here that an agent or user would read:
 
@@ -141,13 +141,15 @@ All text here that an agent or user would read:
 
 The `purpose` and the prompt are the project's own words.
 
-## 9. Open questions for the operator
+## 9. The operator's answers
 
-1. **May a project's role use a cloud tier without asking?** Cloud turns cost money. I suggest yes: the lane could
-   already start a cloud sub-agent, and the turn limit makes a role cheaper than that.
-2. **Is leaving a role out right when one of its tools is missing?** The other choice is to start it with fewer tools. I
-   suggest leaving it out, because a prover without its checker would guess.
-3. **Is 12 roles enough?** The Lean project lists nine, of which seven use a model.
+The coordinator (macuahuitl-fedora) reported on 2026-12-20 that the operator approved section 8 as written and answered
+the three questions of this section:
+
+1. A role may use a cloud tier without asking. The lane could already start a cloud sub-agent, and the turn limit makes
+   a role cheaper than that.
+2. A role is left out when one of its tools is missing. A prover without its checker would guess.
+3. 12 roles is enough. The Lean project lists nine, of which seven use a model.
 
 ## 10. Alternatives not chosen
 
