@@ -942,13 +942,13 @@ git grep -nE '^(<<<<<<<|=======|>>>>>>>)( |$)' && { echo "CONFLICT MARKER PRESEN
 #    shared probe, because the binary is usually not on PATH.
 _yc_plan="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _yc_plan=""
 if command -v tillandsias-policy >/dev/null 2>&1; then
-  yamlcheck() { tillandsias-policy validate-yaml "$1"; }
+  yamlcheck() { tillandsias-policy validate-yaml "${1}"; }
 elif [ -n "$_yc_plan" ]; then
-  yamlcheck() { "$_yc_plan" validate-yaml "$1" >/dev/null; }
+  yamlcheck() { "$_yc_plan" validate-yaml "${1}" >/dev/null; }
 elif command -v yq >/dev/null 2>&1; then
-  yamlcheck() { yq . "$1" >/dev/null; }
+  yamlcheck() { yq . "${1}" >/dev/null; }
 elif command -v ruby >/dev/null 2>&1; then
-  yamlcheck() { ruby -ryaml -e "YAML.load_file('$1')"; }
+  yamlcheck() { ruby -ryaml -e "YAML.load_file('${1}')"; }
 else
   echo "no sanctioned YAML validator available — do NOT substitute python3"; exit 1
 fi

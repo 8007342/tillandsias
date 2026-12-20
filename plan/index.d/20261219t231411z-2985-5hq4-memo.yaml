@@ -1,0 +1,22 @@
+packets:
+  - packet_id: headless-prompt-passes-container-exit-code
+    order: 2985-5hq4
+    status: ready
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [headless, forge, opencode, harness]
+    unscoreable: "unpinnable-until-the-guard-exists: future litmus headless-prompt-exit-code-passthrough is written with the fix"
+    related: [2980-spf4, 2957-d7vr]
+    title: "headless --prompt passes the forge container's exit code (4/5/75/128+n) through instead of collapsing it to 1"
+    context: |
+      Found while doing 2980-spf4 (#2646): run_opencode_mode in tillandsias-headless turns any non-zero container exit
+      into process exit 1, with the real code only in error text, so a cap/stall (4), BLOCKED (5), provider limit (75)
+      and crash signal (128+n) are indistinguishable to callers. Coordinator 2026-12-19: pass the code through.
+      Take after #2646 lands.
+    next_action: "After #2646 lands: return the container's exit code from run_opencode_mode; check callers (e2e launch, drain-queue) treat 4/5 sanely."
+    events:
+    - {type: filed, ts: "2026-12-19T23:14:11Z", host: memo, summary: "p2 bug: headless --prompt collapses container exit codes to 1"}

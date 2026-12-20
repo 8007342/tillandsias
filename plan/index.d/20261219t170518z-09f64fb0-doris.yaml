@@ -1,0 +1,12 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: litmus-degraded-no-yq-warns-once-then-returns-a-verdict-anyway
+    field: next_action
+    value: 'Measured on trunk by doris, 2026-12-19, by reading the corpus: 5 litmus commands contain the word yq and only 1 runs it (litmus-no-unprotected-plan-ledger-readers.yaml:71, the base-only-reader step). That step prints ok when yq is absent, because empty output counts as success. The other 4 only search for or write the word, yet the runner''s DEGRADED line counts them as untrustworthy. Left: make that one step answer could-not-run (rc 3 with a could-not-run: line, 2730-zzzk) without yq, or read the file another way, and stop counting a mere mention. Coordinator: a step that could not run must never print PASS.'
+    ts: "2026-12-19T17:05:18Z"
+    host: doris
