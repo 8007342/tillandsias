@@ -24,8 +24,8 @@ Measured on macuahuitl, 2026-12-20 (read-only):
 
 ## What changes
 
-1. **A backend table.** One list of OpenAI-compatible backends, each with the
-   model ids it serves. A request goes to the backend that lists its model.
+1. **A second backend.** A request goes to the backend that has its model, in
+   the router and in the Local Experts endpoint resolution.
 2. **An OpenVINO backend.** OpenVINO Model Server in its own enclave container,
    with the NPU device and nothing else it does not need.
 3. **The Local Experts embedder moves to it** on a host with an Intel NPU, if it

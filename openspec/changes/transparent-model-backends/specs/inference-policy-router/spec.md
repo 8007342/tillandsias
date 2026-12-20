@@ -2,23 +2,21 @@
 
 ## ADDED Requirements
 
-### Requirement: BACKEND-1 — A model request goes to the backend that lists the model
+### Requirement: BACKEND-1 — A model request goes to the backend that has the model
 
-The forge SHALL hold a list of OpenAI-compatible model backends. The router and
-the Local Experts endpoint resolution SHALL both send a request to the backend
-that lists the requested model id. The router's model list SHALL be the union of
-the backends' lists. With one backend configured, behaviour SHALL be the same as
-before this requirement.
+A forge MAY have a second OpenAI-compatible model backend. The router's
+embeddings endpoint and the Local Experts endpoint resolution SHALL both send a
+request to the backend that has the requested model id. With one backend
+configured, requests and answers SHALL be the same as before this requirement.
 
 #### Scenario: two backends
 
-- **WHEN** backend A lists model `a`, backend B lists model `b`, and a client asks the router for `b`
+- **WHEN** backend A has model `a`, backend B has model `b`, and a client asks the router to embed with `b`
 - **THEN** B receives the request and A receives none
-- **AND** the router's model list holds both `a` and `b`
 
 #### Scenario: a lane without a router
 
-- **WHEN** a cloud-agent lane resolves the embedder for an index whose model only B lists
+- **WHEN** a cloud-agent lane resolves the embedder for an index whose model only B has
 - **THEN** the query is sent to B
 
 ### Requirement: BACKEND-2 — Agents and users do not see backends
@@ -34,9 +32,8 @@ or say that there is more than one.
 ### Requirement: BACKEND-3 — One backend's failure leaves the other alone
 
 A backend that is down, or that fails to load a model, SHALL NOT cause a load,
-an unload or a refusal on another backend. Its models SHALL leave the list until
-it answers again. A request SHALL NOT be sent to another engine under the same
-model id.
+an unload or a refusal on another backend. A request for its model SHALL be
+refused by name and SHALL NOT be sent to another engine under the same model id.
 
 #### Scenario: a failed load
 
@@ -55,7 +52,7 @@ same index. Changing the embedder's engine SHALL build a new index.
 
 #### Scenario: the engine of an index is down
 
-- **WHEN** no backend lists the model that an index names
+- **WHEN** no backend has the model that an index names
 - **THEN** retrieval is lexical and no other embedder is asked
 
 ### Requirement: BACKEND-5 — Spans name the backend

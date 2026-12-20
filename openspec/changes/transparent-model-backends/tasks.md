@@ -10,11 +10,11 @@
 - [ ] 2.4 Golden retrieval set: the NPU embedder against today's embedder
 - [ ] 2.5 Time for a full rebuild and for one query, and the GPU memory it frees
 
-## 3. The table (no new engine needed; tested with two stub backends)
-- [ ] 3.1 Router: table, merged list, dispatch, `provider` from the table
-- [ ] 3.2 Residency guard, busy queue and displacement apply to Lemonade's models only
-- [ ] 3.3 `resolve_embed_pair`, `_embed_backend_kind` and `EmbedBackend` know `openvino`
-- [ ] 3.4 With one backend, requests and answers are byte-identical to before
+## 3. Routing (no new engine needed; tested with two stub servers)
+- [x] 3.1 Router: an embedding goes to the backend that has the model, and the span's `provider` names it
+- [x] 3.2 Lemonade's residency guard and busy queue are not asked about the other backend's model
+- [x] 3.3 `resolve_embed_pair` and `_embed_backend_kind` know `openvino`
+- [x] 3.4 With one backend, the request Lemonade gets is the same as before
 
 ## 4. The backend (after 1 and 2)
 - [ ] 4.1 `tillandsias-openvino` behind `TILLANDSIAS_OPENVINO`, with a ledger row and a decision date

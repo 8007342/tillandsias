@@ -15,31 +15,35 @@ embedding to the NPU.
 ## One rule, two readers
 
 The rule is the one `resolve_embed_pair` already follows: **a model goes to the
-backend that lists it.** Both readers take the same list of backends.
+backend that has it.** Both readers take the same two variables.
 
 ```
 TILLANDSIAS_LEMONADE_URL   http://inference:13305/api/v1   (as today)
 TILLANDSIAS_OPENVINO_URL   http://openvino:8000/v1         (set only when that container is up)
 ```
 
-- **Router.** `upstream` becomes a table of `{name, url}`. At start, and on the
-  probes it already makes per turn, it reads each backend's model list and maps
-  id to backend. `/v1/models` returns the union. `chat/completions`,
-  `embeddings` and `rerank` go to the model's backend. No new timer: the refresh
-  uses the existing shared probe.
-- **Shell and Rust.** `TILLANDSIAS_OPENVINO_URL` becomes one more candidate in
-  `resolve_embed_pair`, and `openvino` one more backend kind beside `lemonade`
-  and `ollama` in `_embed_backend_kind` and `EmbedBackend`.
+- **Router.** `/v1/embeddings` asks the OpenVINO backend whether it has the
+  model. If so, the request goes there and Lemonade is asked nothing. If not, it
+  goes to Lemonade as today.
+- **Shell.** `TILLANDSIAS_OPENVINO_URL` is one more candidate in
+  `resolve_embed_pair`, and `openvino` one more kind in `_embed_backend_kind`.
+  `expert-serve` takes the pair the shell resolved, so it needs no change.
 
 With the second variable unset, both behave exactly as today.
 
-**Two backends list the same id.** The first in the table wins, and Lemonade is
-first. An OpenVINO model id ends in `-ov`, so this should not happen.
+**Asking for a model.** OpenVINO Model Server documents `GET /v1/models/<id>`
+for one model, not a list, so that is the question both readers ask. No list of
+ids is configured anywhere.
 
-**Model list.** OpenVINO Model Server documents `GET /v1/models/<id>` for one
-model. A list endpoint is not documented, so the launcher, which writes the
-server's configuration, also gives the ids to the table. The router asks for
-each by name and lists only those that answer.
+**Nothing to merge for agents.** The router's `/v1/models` lists only its own
+names (`auto`, the pinned lanes, the experts), never an upstream id. It stays
+the same.
+
+**Model ids.** An OpenVINO id ends in `-ov`. One named in
+`TILLANDSIAS_EMBED_MODEL` is used only with that backend.
+
+**Chat** stays with Lemonade. No chat model is proposed for this backend, and
+adding one means extending the turn router's model selection.
 
 ## Residency and failure
 
@@ -48,11 +52,10 @@ GPU-job displacement read Lemonade's `/health`; they apply to Lemonade's models
 only. A request for an OpenVINO model skips them and never asks Lemonade to load
 or unload anything.
 
-- A backend that does not answer removes its own models from the list. The other
-  backend's models stay.
+- A backend that does not answer loses only its own models.
 - A failed load on one backend sends nothing to the other.
-- A request for a model whose backend is down fails as an unreachable upstream
-  does today. It is not sent to another engine under the same id.
+- A request for a model whose backend is down gets `model-not-served:<id>`. It is
+  not sent to Lemonade, whose own list does not have it.
 
 ## The container
 
@@ -105,16 +108,17 @@ the golden set. If the NPU cannot run it, the CPU of the same backend can.
 ## Spans
 
 `router.decision` already has `provider`, which is always `lemonade` for a local
-turn. It takes the backend's name from the table. It is already in the curated
-schema and maps to `gen_ai.provider.name`, so the split shows with no new field.
+turn. For an embedding it now names the backend that served it, on the Experts
+lane too. It is already in the curated schema and maps to
+`gen_ai.provider.name`, so the split shows with no new field.
 Embedding requests from the shell path carry no router span. Their backend is
 recorded in the verdict `ok:embed-pair:<backend>:…` that exists today.
 
 ## Rollout
 
 Dark, as every host change is: `TILLANDSIAS_OPENVINO=1` on the host starts the
-container. Unset, no container starts, no variable is passed to a forge, and the
-table has one row. A ledger row with a decision date records the flag.
+container. Unset, no container starts and no variable is passed to a forge, so
+there is one backend. A ledger row with a decision date records the flag.
 
 ## Alternatives
 

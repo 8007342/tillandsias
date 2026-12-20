@@ -822,6 +822,7 @@ specs:
   - litmus:local-models-experts-context
   - litmus:local-models-role-map
   - litmus:macos-local-chat-profile
+  - litmus:model-backend-table
   - litmus:opencode-local-lanes-parallel-experts
   - litmus:render-surfaces-from-cap
   - litmus:router-ab-verdict
