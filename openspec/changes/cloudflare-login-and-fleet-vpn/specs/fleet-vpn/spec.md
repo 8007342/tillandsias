@@ -155,6 +155,83 @@ NOT be measured: the Mesh documentation excludes it.
 - **WHEN** the measurement script finishes
 - **THEN** its last stdout line is `outcome:<one of the five tokens>` and the preceding lines carry the regime
 
+### Requirement: --mesh-login joins this host as a Cloudflare Mesh node, prompting only for the token
+
+ADDED 2026-12-20 (3009-tau8, operator direction via the coordinator). This
+is the operator-facing join on today's Cloudflare product, where WARP
+Connector is renamed Mesh node and a node joins with one `MESH_NODE_TOKEN`.
+It amends the sidecar requirement above in one place: the node runs in its
+OWN network namespace, not the router's (see design Decision 5, amendment of
+2026-12-20).
+
+`tillandsias --mesh-login` SHALL:
+- print, and open with the desktop opener when one exists, the Cloudflare
+  One dashboard page where a Mesh node is added, and ask for exactly one
+  input, the node token, read from the terminal with echo off;
+- store the token only in Vault at `secret/cloudflare/mesh-node`
+  (`token`, `stored_at`), and write it to no file, environment variable,
+  argument vector or log;
+- start the `tillandsias-warp` container from the digest-pinned
+  `cloudflare/mesh` image in its own network namespace, whose only way out
+  is the enclave egress, attached to no enclave network, with exactly
+  `--cap-drop=ALL --cap-add=NET_ADMIN`, `--device /dev/net/tun`,
+  `--security-opt no-new-privileges`, a named volume at
+  `/var/lib/cloudflare-warp`, `SRCNAT_ENABLED=false`, and no IP forwarding;
+  `NET_RAW` is added only if the measurement below names it as needed;
+- hand the token to the container through a podman secret created from
+  Vault for that start and removed as soon as the container has started;
+- install, before the node connects, a firewall in the node's namespace
+  whose input chain for the Mesh interface and for `100.96.0.0/12` (IPv4
+  and the Mesh IPv6 range) accepts `ct state established,related`, then
+  new TCP to 48650, then drops everything else, and whose forward chain
+  drops everything; and verify after enrolment that it is still in place;
+- send `up`, `down` and `address-changed` events on the host message
+  socket, and the current state once to each reader when it connects;
+- open no listener of its own;
+- read the node's Mesh address and record it as `mesh_ip` in
+  `plan/fleet/peers/<host>.yaml`, keeping every other field;
+- NOT install any certificate into any trust store;
+- run without sudo and without changing the host operating system.
+
+A second `--mesh-login` on a joined host SHALL print
+`skip:mesh-login:joined:<mesh_ip>` and prompt for nothing.
+`tillandsias --mesh-logout` SHALL remove the container, its volume and
+`secret/cloudflare/mesh-node`, and clear `mesh_ip`.
+`tillandsias --mesh-status` SHALL print `ok:mesh:up:<mesh_ip>`,
+`down:mesh:<why>` or `unknown:mesh:<why>`.
+
+#### Scenario: the token never leaves Vault except into the starting container
+
+- **WHEN** `--mesh-login` runs against a fake Vault, a fake `podman` that records its arguments and environment, and a token typed on a pseudo-terminal
+- **THEN** the token appears in the fake Vault write and in the podman secret's stdin, and in no recorded argument, environment value, file under the user's home, or line of output
+- **AND** the recorded `secret rm` follows the recorded `run`
+
+#### Scenario: the node runs in its own namespace with the fixed profile
+
+- **WHEN** `--mesh-login` runs with the fake `podman`
+- **THEN** the recorded `run` carries no `--network container:` argument, no enclave network, `--cap-drop=ALL`, `--cap-add=NET_ADMIN`, `--device /dev/net/tun` and `SRCNAT_ENABLED=false`, and no `--privileged`, no `--sysctl net.ipv4.ip_forward=1`
+
+#### Scenario: a second run prompts for nothing
+
+- **WHEN** `--mesh-login` runs on a host whose fake sidecar reports a Mesh address
+- **THEN** it prints `skip:mesh-login:joined:<mesh_ip>` and reads nothing from the terminal
+
+#### Scenario: logout leaves nothing behind
+
+- **WHEN** `--mesh-logout` runs after a fake join
+- **THEN** the container, the volume and `secret/cloudflare/mesh-node` are gone and `mesh_ip` is absent from the peer file
+
+#### Scenario: rootless enrolment is measured on a real host
+
+- **WHEN** `--mesh-login` runs on yoga with a real token typed by the operator
+- **THEN** the run records exactly one of `mesh-ip-acquired`, `tun-denied-rootless`, `firewall-refused`, `package-refuses-container`, `registers-no-mesh-ip` with the regime, closing 1506-euvq, and the firewall check after enrolment reads intact
+- **AND** from another node TCP 48650 answers and any other port does not, and from this node a connection to a peer's 48650 gets its reply
+
+#### Scenario: the image's terms are accepted before it is pulled
+
+- **WHEN** `--mesh-login` runs on a host where the operator has not accepted the `cloudflare/mesh` image's terms
+- **THEN** it pulls nothing and refuses `refused:mesh-login:image-terms-not-accepted:<link>`
+
 ### Requirement: the tray shows the network and the login
 
 The tray body SHALL carry a `Cloudflare Login` item (`MenuId::CLOUDFLARE_LOGIN`)
