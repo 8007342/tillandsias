@@ -57,7 +57,32 @@ use std::time::{Duration, Instant};
 
 /// The toolchains this module can run. Closed: a name is an image this crate
 /// builds, never a request-chosen image.
-const TOOLCHAINS: &[&str] = &["flutter"];
+const TOOLCHAINS: &[&str] = &["flutter", "lean"];
+
+/// 2959-c7x8: the programs the lean image serves. The request names one as
+/// argv[0]; the image's entry (tillandsias-lean) prepares the caches, then
+/// execs it. This list keeps requests to the image's own front doors; it is
+/// NOT the confinement: `lake env <anything>` and a lakefile both run
+/// arbitrary programs. The container is the boundary (no capabilities, the
+/// enclave network, only this project's own volumes).
+const LEAN_PROGRAMS: &[&str] = &["lean", "lake", "elan", "lean-lsp-mcp"];
+
+/// 2959-c7x8: NOTHING Lean is shared between projects (coordinator rulings on
+/// doris's reviews of #2570, integrity). A shared, writable elan home would
+/// let one project replace the `lean` that checks another's proofs. Mathlib's
+/// downloaded .ltar files are named by a hash of their INPUTS and trusted by
+/// name (Cache/IO.lean filterExists), so a shared download cache would let
+/// one project plant a compiled module another unpacks unchecked. Both live
+/// on the project's own cache volume; the cost is ~0.48 GB of downloads per
+/// project.
+const LEAN_PROJECT_DIR: &str = "/home/forge/.cache/tillandsias-project/lean";
+/// Default cap on a project's Mathlib download cache; `[forge] lean_cache_cap_gb`.
+/// One revision is ~0.48 GB (measured), so 5 GB keeps about ten.
+pub(crate) const LEAN_CACHE_CAP_GB_DEFAULT: u32 = 5;
+/// lean-lsp-mcp's tools that call web services. Off: proof goals never leave
+/// the enclave (operator decision 2026-12-19).
+const LEAN_MCP_REMOTE_TOOLS: &str =
+    "lean_leansearch,lean_loogle,lean_leanfinder,lean_hammer_premise";
 
 /// Where the forge mounts its tool cache; PUB_CACHE lives under it
 /// (lib-common.sh: PROJECT_CACHE=/home/forge/.cache/tillandsias-project).
@@ -79,7 +104,7 @@ fn known_toolchain(params: &Value) -> Result<&'static str, String> {
         .iter()
         .copied()
         .find(|t| *t == name)
-        .ok_or_else(|| "invalid_toolchain: expected \"flutter\"".to_string())
+        .ok_or_else(|| "invalid_toolchain: expected \"flutter\" or \"lean\"".to_string())
 }
 
 // ── toolchain_prepare ─────────────────────────────────────────────────────
@@ -91,7 +116,30 @@ struct Preparing {
     outcome: Option<Result<(), String>>,
 }
 
-static PREPARING: Mutex<Option<Preparing>> = Mutex::new(None);
+/// 2959-c7x8 (doris review of #2570): one slot PER TOOLCHAIN. With one shared
+/// slot, lean answered "preparing" while only flutter was building, and took
+/// flutter's failure reason as its own.
+pub(crate) struct PrepareSlots {
+    flutter: Mutex<Option<Preparing>>,
+    lean: Mutex<Option<Preparing>>,
+}
+
+impl PrepareSlots {
+    pub(crate) const fn new() -> Self {
+        Self {
+            flutter: Mutex::new(None),
+            lean: Mutex::new(None),
+        }
+    }
+    fn get(&self, toolchain: &str) -> &Mutex<Option<Preparing>> {
+        match toolchain {
+            "lean" => &self.lean,
+            _ => &self.flutter,
+        }
+    }
+}
+
+static PREPARING: PrepareSlots = PrepareSlots::new();
 
 fn image_present(tag: &str) -> Result<bool, String> {
     let out = crate::podman_command()
@@ -217,13 +265,14 @@ pub(crate) fn prepare(params: &Value, debug: bool) -> Value {
 fn prepare_with(
     params: &Value,
     host: &dyn PrepareHost,
-    preparing: &'static Mutex<Option<Preparing>>,
+    slots: &'static PrepareSlots,
     now: u64,
 ) -> Value {
     let toolchain = match known_toolchain(params) {
         Ok(t) => t,
         Err(reason) => return json!({"state": "failed", "reason": reason}),
     };
+    let preparing = slots.get(toolchain);
     let force = params["force"].as_bool() == Some(true);
     let tag = image_tag(toolchain);
     let mut slot = preparing.lock().unwrap_or_else(|p| p.into_inner());
@@ -380,6 +429,14 @@ pub(crate) fn parse_exec(params: &Value) -> Result<ExecRequest, String> {
                 })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if toolchain == "lean"
+        && !LEAN_PROGRAMS.contains(&argv.first().map(String::as_str).unwrap_or(""))
+    {
+        return Err(
+            "invalid_argv: the lean toolchain runs lean, lake, elan or lean-lsp-mcp as argv[0]"
+                .into(),
+        );
+    }
     let cwd = safe_cwd(params["cwd"].as_str().unwrap_or(""))?;
     // 2017-flwt: a git worktree on the disk-backed project cache, so a forge
     // need not put every worktree on the small source tmpfs. Only under
@@ -561,6 +618,12 @@ pub(crate) fn build_exec_args(
         "--workdir".into(),
         workdir,
     ];
+    if req.toolchain == "lean" {
+        args.extend(lean_args(
+            lean_cache_cap_gb(),
+            &lean_memory_limit(host_mem_total_bytes()),
+        ));
+    }
     if req.tty {
         args.push("--tty".into());
         args.push("--env".into());
@@ -568,9 +631,67 @@ pub(crate) fn build_exec_args(
     }
     args.extend(proxy_env.iter().cloned());
     args.push(image_tag(req.toolchain));
-    args.push(req.toolchain.into());
+    // lean: the image's entry, then the program the request named (argv[0],
+    // checked against LEAN_PROGRAMS by parse_exec).
+    args.push(match req.toolchain {
+        "lean" => "tillandsias-lean".into(),
+        other => other.into(),
+    });
     args.extend(req.argv.iter().cloned());
     args
+}
+
+/// 2959-c7x8: the lean session's caches, all on the project's own durable
+/// cache (already mounted by build_exec_args): toolchains (ELAN_HOME),
+/// Mathlib's downloads (MATHLIB_CACHE_DIR) and .lake (lean-setup.lua links it
+/// there), never the ~/src tmpfs and never another project's. The remote
+/// premise search tools stay off whatever the image says.
+pub(crate) fn lean_args(cap_gb: u32, memory: &str) -> Vec<String> {
+    let mut a = vec![format!("--memory={memory}")];
+    for kv in [
+        format!("ELAN_HOME={LEAN_PROJECT_DIR}/elan"),
+        format!("MATHLIB_CACHE_DIR={LEAN_PROJECT_DIR}/mathlib"),
+        format!("TILLANDSIAS_LEAN_LAKE_DIR={LEAN_PROJECT_DIR}/lake"),
+        format!("TILLANDSIAS_LEAN_CACHE_CAP_GB={cap_gb}"),
+        format!("LEAN_MCP_DISABLED_TOOLS={LEAN_MCP_REMOTE_TOOLS}"),
+    ] {
+        a.push("--env".to_string());
+        a.push(kv);
+    }
+    a
+}
+
+/// The memory ceiling of a lean session: the research's 16 GiB (measured
+/// peak 13.9 GB cgroup, page cache included, for a parallel Mathlib-backed
+/// build), but never more than three quarters of the host, so a small host
+/// keeps room for itself. Unknown memory: 16 GiB.
+pub(crate) fn lean_memory_limit(mem_total_bytes: Option<u64>) -> String {
+    const MIB: u64 = 1024 * 1024;
+    let cap = 16 * 1024 * MIB;
+    let limit = mem_total_bytes.map_or(cap, |t| (t / 4 * 3).min(cap));
+    format!("{}m", (limit / MIB).max(1024))
+}
+
+/// MemTotal from /proc/meminfo, in bytes.
+fn host_mem_total_bytes() -> Option<u64> {
+    let s = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kib: u64 = s
+        .lines()
+        .find(|l| l.starts_with("MemTotal:"))?
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()?;
+    Some(kib * 1024)
+}
+
+/// The configured cap on the shared Mathlib cache, in GB.
+fn lean_cache_cap_gb() -> u32 {
+    tillandsias_core::config::load_global_config()
+        .forge
+        .lean_cache_cap_gb
+        .filter(|g| *g > 0)
+        .unwrap_or(LEAN_CACHE_CAP_GB_DEFAULT)
 }
 
 /// Serialises frames from the output threads onto the one socket.
@@ -641,10 +762,12 @@ pub(crate) fn serve_exec(
         Ok(r) => r,
         Err(reason) => return fail(reason),
     };
-    let dev_server = dev_server_argv(&req.argv);
+    // The dev-server and web-build rewrites are Flutter's own argv.
+    let flutter = req.toolchain == "flutter";
+    let dev_server = flutter.then(|| dev_server_argv(&req.argv)).flatten();
     if let Some(argv) = &dev_server {
         req.argv = argv.clone();
-    } else if let Some(argv) = web_build_argv(&req.argv) {
+    } else if flutter && let Some(argv) = web_build_argv(&req.argv) {
         req.argv = argv;
     }
     match image_present(&image_tag(req.toolchain)) {
@@ -1049,7 +1172,7 @@ mod tests {
     #[test]
     fn toolchain_prepare_does_not_respawn_after_failure() {
         // A retry pending in 9 minutes: busy, no thread, no word of a failure.
-        static SLOT_BUSY: Mutex<Option<Preparing>> = Mutex::new(None);
+        static SLOT_BUSY: PrepareSlots = PrepareSlots::new();
         let host = FakeHost::new(Some(marker(Some(NOW + 540))), Ok(()));
         for _ in 0..3 {
             let reply = prepare_with(&flutter(false), &host, &SLOT_BUSY, NOW);
@@ -1075,20 +1198,20 @@ mod tests {
         assert_eq!((host.spawns.get(), host.cleared.get()), (1, 1));
 
         // Retry due: one build.
-        static SLOT_DUE: Mutex<Option<Preparing>> = Mutex::new(None);
+        static SLOT_DUE: PrepareSlots = PrepareSlots::new();
         let host = FakeHost::new(Some(marker(Some(NOW - 1))), Ok(()));
         prepare_with(&flutter(false), &host, &SLOT_DUE, NOW);
         assert_eq!(host.spawns.get(), 1);
 
         // Inputs changed since the failure: one build.
-        static SLOT_NEW: Mutex<Option<Preparing>> = Mutex::new(None);
+        static SLOT_NEW: PrepareSlots = PrepareSlots::new();
         let mut host = FakeHost::new(Some(marker(Some(NOW + 540))), Ok(()));
         host.digest = "sha256:edited".into();
         prepare_with(&flutter(false), &host, &SLOT_NEW, NOW);
         assert_eq!(host.spawns.get(), 1);
 
         // Declared failed (no retry left): failed with the named refusal.
-        static SLOT_DEAD: Mutex<Option<Preparing>> = Mutex::new(None);
+        static SLOT_DEAD: PrepareSlots = PrepareSlots::new();
         let host = FakeHost::new(Some(marker(None)), Ok(()));
         let reply = prepare_with(&flutter(false), &host, &SLOT_DEAD, NOW);
         assert_eq!(reply["state"], "failed");
@@ -1103,7 +1226,7 @@ mod tests {
 
         // NEGATIVE CONTROL: no marker builds, and a build that failed WITHOUT
         // leaving one (the disk refusal) is reported once, then built again.
-        static SLOT_NONE: Mutex<Option<Preparing>> = Mutex::new(None);
+        static SLOT_NONE: PrepareSlots = PrepareSlots::new();
         let host = FakeHost::new(
             None,
             Err("refused:image-ensure:flutter:disk:1MiB/7168MiB".into()),
@@ -1119,6 +1242,25 @@ mod tests {
         );
         prepare_with(&flutter(false), &host, &SLOT_NONE, NOW);
         assert_eq!(host.spawns.get(), 2);
+    }
+
+    /// 2959-c7x8 (doris review): flutter's build state is not lean's. A
+    /// flutter build that failed without a marker must not answer for lean,
+    /// and lean must start its own build.
+    #[test]
+    fn each_toolchain_prepares_in_its_own_slot() {
+        static SLOTS: PrepareSlots = PrepareSlots::new();
+        let host = FakeHost::new(None, Err("refused:disk:flutter-needs-6GiB".into()));
+        prepare_with(&flutter(false), &host, &SLOTS, NOW);
+        assert_eq!(host.spawns.get(), 1);
+        let lean = prepare_with(&json!({"toolchain": "lean"}), &host, &SLOTS, NOW);
+        assert_eq!(lean["state"], "preparing", "{lean}");
+        assert_eq!(lean["toolchain"], "lean", "{lean}");
+        assert!(!lean.to_string().contains("flutter-needs"), "{lean}");
+        assert_eq!(host.spawns.get(), 2, "lean starts its own build");
+        // Flutter's own failure is still reported to flutter.
+        let f = prepare_with(&flutter(false), &host, &SLOTS, NOW);
+        assert_eq!(f["state"], "failed", "{f}");
     }
 
     fn req(argv: &[&str], cwd: &str, tty: bool) -> Value {
@@ -1185,6 +1327,110 @@ mod tests {
                 .unwrap()
                 .cwd_in_cache
         );
+    }
+
+    /// 2959-c7x8: lean is a known toolchain, and it runs only the programs
+    /// its image serves (its front doors; the container is the confinement).
+    #[test]
+    fn lean_runs_only_its_own_programs() {
+        let lean = |argv: &[&str]| json!({"toolchain": "lean", "argv": argv, "cwd": "proofs"});
+        for program in ["lean", "lake", "elan", "lean-lsp-mcp"] {
+            let ok = parse_exec(&lean(&[program, "--version"])).unwrap();
+            assert_eq!(ok.toolchain, "lean");
+            assert_eq!(ok.argv[0], program);
+        }
+        for bad in [&["bash", "-c", "id"][..], &["--version"][..], &[][..]] {
+            let err = parse_exec(&lean(bad)).unwrap_err();
+            assert!(err.starts_with("invalid_argv:"), "{bad:?}: {err}");
+        }
+        let err = parse_exec(&json!({"toolchain": "coq", "argv": []})).unwrap_err();
+        assert_eq!(err, "invalid_toolchain: expected \"flutter\" or \"lean\"");
+    }
+
+    /// 2959-c7x8: a lean session keeps elan's and Mathlib's homes and .lake on
+    /// its own durable project cache and mounts no shared volume, a memory
+    /// ceiling and the remote premise search tools off; its program is the
+    /// image's entry followed by the requested program.
+    #[test]
+    fn lean_exec_args_carry_the_caches_and_keep_remote_search_off() {
+        let r =
+            parse_exec(&json!({"toolchain": "lean", "argv": ["lake", "build"], "cwd": "proofs"}))
+                .unwrap();
+        let args = build_exec_args(
+            &r,
+            "demo",
+            "tillandsias-demo-lean-1-0",
+            "tillandsias-source-abc",
+            "tillandsias-forge-cache-demo",
+            "f0rge",
+            &[],
+        );
+        let joined = args.join(" ");
+        // Integrity (coordinator ruling): nothing shared between projects.
+        // The only volumes are the project's own source and cache.
+        let mounts: Vec<&String> = args
+            .iter()
+            .zip(args.iter().skip(1))
+            .filter(|(k, _)| *k == "--mount")
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(mounts.len(), 2, "{mounts:?}");
+        assert!(
+            mounts
+                .iter()
+                .all(|m| m.contains("source=tillandsias-source-abc")
+                    || m.contains("source=tillandsias-forge-cache-demo")),
+            "{mounts:?}"
+        );
+        assert!(!joined.contains("tillandsias-lean-cache"), "{joined}");
+        for env in [
+            "ELAN_HOME=/home/forge/.cache/tillandsias-project/lean/elan",
+            "MATHLIB_CACHE_DIR=/home/forge/.cache/tillandsias-project/lean/mathlib",
+            "TILLANDSIAS_LEAN_LAKE_DIR=/home/forge/.cache/tillandsias-project/lean/lake",
+            "LEAN_MCP_DISABLED_TOOLS=lean_leansearch,lean_loogle,lean_leanfinder,lean_hammer_premise",
+        ] {
+            assert!(args.iter().any(|a| a == env), "missing {env}: {joined}");
+        }
+        assert!(
+            args.iter()
+                .any(|a| a.starts_with("TILLANDSIAS_LEAN_CACHE_CAP_GB="))
+        );
+        assert!(args.iter().any(|a| a.starts_with("--memory=")));
+        // Toolchains are per project: nothing on the shared volume is run.
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with("ELAN_HOME=/home/forge/.cache/tillandsias-lean"))
+        );
+        // Memory: 16 GiB, or three quarters of a smaller host.
+        const GIB: u64 = 1024 * 1024 * 1024;
+        assert_eq!(lean_memory_limit(None), "16384m");
+        assert_eq!(lean_memory_limit(Some(62 * GIB)), "16384m");
+        assert_eq!(lean_memory_limit(Some(4 * GIB)), "3072m");
+        assert!(joined.contains("--network tillandsias-enclave"));
+        let tail = &args[args.len() - 4..];
+        assert!(
+            tail[0].starts_with("localhost/tillandsias-lean:v"),
+            "{tail:?}"
+        );
+        assert_eq!(&tail[1..], &["tillandsias-lean", "lake", "build"]);
+        assert!(!args.iter().any(|a| a == "-v" || a == "--volume"));
+        // The cap is passed as configured.
+        assert!(
+            lean_args(7, "16384m")
+                .iter()
+                .any(|a| a == "TILLANDSIAS_LEAN_CACHE_CAP_GB=7")
+        );
+        // The cap is now per project (one revision ~0.48 GB): it keeps a few
+        // revisions, and is not the old 20 GB sized for every project at once.
+        assert!(
+            (1..=5).contains(&LEAN_CACHE_CAP_GB_DEFAULT),
+            "{LEAN_CACHE_CAP_GB_DEFAULT}"
+        );
+        // A flutter session carries none of it.
+        let f = parse_exec(&req(&["analyze"], "", false)).unwrap();
+        let fa = build_exec_args(&f, "demo", "n", "s", "c", "f", &[]).join(" ");
+        assert!(!fa.contains("tillandsias-lean"), "{fa}");
     }
 
     #[test]

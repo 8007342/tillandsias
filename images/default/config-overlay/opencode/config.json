@@ -212,6 +212,11 @@
       "type": "local",
       "command": ["/home/forge/.config-overlay/mcp/forge-plan.sh"],
       "enabled": true
+    },
+    "lean": {
+      "type": "local",
+      "command": ["/usr/local/bin/lean-mcp"],
+      "enabled": true
     }
   },
   "lsp": true

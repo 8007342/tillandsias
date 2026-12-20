@@ -131,6 +131,15 @@ pub struct ForgeConfig {
     /// @trace spec:cheatsheets-license-tiered
     #[serde(default)]
     pub pull_cache_ram_mb: Option<u32>,
+
+    /// Cap (GB) on each project's Mathlib download cache in the opt-in Lean
+    /// sibling (project cache `lean/mathlib/`, never shared). Before a cache
+    /// fetch the oldest files are removed until the cache is under it. One
+    /// Mathlib revision is ~0.45 GB compressed (measured 2026-12-18).
+    /// Default: `None` (5 GB, about ten revisions).
+    /// @trace order:2959-c7x8
+    #[serde(default)]
+    pub lean_cache_cap_gb: Option<u32>,
 }
 
 impl Default for ForgeConfig {
@@ -139,6 +148,7 @@ impl Default for ForgeConfig {
             hot_path_max_mb: default_hot_path_max_mb(),
             hot_path_inflation: default_hot_path_inflation(),
             pull_cache_ram_mb: None,
+            lean_cache_cap_gb: None,
         }
     }
 }
