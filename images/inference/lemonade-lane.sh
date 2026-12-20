@@ -446,10 +446,13 @@ tillandsias_lemonade_provision() {
 #   ~2.4 GiB) = ~5 GiB, against macuahuitl's 62 GB beside Qwen4's RAM experts and
 #   --cache-ram 8192. No --threads: llama.cpp's default is used, as no thread count
 #   is measured on macuahuitl. Qwen4 and the embedder keep -ngl 99.
+#   2976-aghe: the CPU classifier gets --cache-ram 2048 (MiB): on macuahuitl
+#   2026-12-19 the default cache grew ~134 MiB a prompt without a plateau, 1024
+#   missed the return, 2048 held ~15 recent prompts (216 ms hit vs 1340 ms cold).
 # Read with a quoted heredoc: the args carry ' and " for lemond's own parser.
 TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=$(cat <<'RESIDENT'
 Qwen3-Embedding-4B-GGUF|8192|-b 2048 -ub 2048 -ngl 99 --parallel 4 --kv-unified
-Qwen3-4B-Instruct-2507-GGUF|32768|-b 2048 -ub 512 -ngl 0 -fa on -ctk q8_0 -ctv q8_0 --parallel 4 --kv-unified
+Qwen3-4B-Instruct-2507-GGUF|32768|-b 2048 -ub 512 -ngl 0 -fa on -ctk q8_0 -ctv q8_0 --parallel 4 --kv-unified --cache-ram 2048
 Qwen4-35B-A3B-GGUF|262144|-b 2048 -ub 512 -ngl 99 --n-cpu-moe 36 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 4 --kv-unified --kv-unified-per-slot 131072 --ctx-checkpoints 32 --cache-ram 8192 --chat-template-kwargs '{"preserve_thinking":true}' --reasoning-budget 4096 --reasoning-budget-message "Budget exhausted; answer now from the reasoning so far."
 RESIDENT
 )

@@ -118,6 +118,7 @@ pub mod project_corpus;
 /// order, atomically published segments, coverage while partial, yields to
 /// chat turns.
 pub mod project_embed;
+pub mod push_row;
 /// ORDER 706-f7mq — modular semantic explanation and fallback for documentation & plan corpora.
 pub mod semantic_expert;
 pub mod session_tokens;

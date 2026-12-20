@@ -8,7 +8,7 @@
 --   1 a file with a step is accepted        2 one with none is refused, saying so
 --   3 --parse-only executes nothing         4 a missing file is named
 --   5 naming no file is refused             6 the gate refuses a newly bound unrunnable file
---   7 CONTROL and accepts a runnable one
+--   7 CONTROL and accepts a runnable one   8 a relative and an absolute path get one answer (1334-vcf5)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-bound-litmus-is-runnable.lua
 -- Verdict: ok:bound-litmus-is-runnable:<n> arms | violation:...
@@ -29,13 +29,19 @@ fs.write(D.rel .. "/good.yaml", GOOD); fs.write(D.rel .. "/bad.yaml", BAD)
 fs.write(D.rel .. "/side.yaml", litmus("fixture-side", "touch " .. D.abs .. "/executed; echo 'ok: fixture'"))
 local function parse(...)
     local argv = { SH, ROOT .. "/scripts/run-litmus-test.sh", "--parse-only" }
-    for _, f in ipairs{ ... } do argv[#argv + 1] = D.abs .. "/" .. f end
+    for _, f in ipairs{ ... } do argv[#argv + 1] = f:find("/", 1, true) and f or D.abs .. "/" .. f end
     local r = proc.run{ argv = argv, cwd = ROOT, env = E, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
     local o = (r.stdout or "") .. (r.stderr or "")
     return r.code, o, "rc=" .. tostring(r.code) .. " " .. o:sub(1, 400)
 end
 local rc, o, why = parse("good.yaml")
 T:arm("1 a file with a step is accepted, with its count", rc == 0 and o:find("ok:litmus%-parseable:[^\n]*1 step") ~= nil, why)
+for name, body in pairs{ good = "ok:litmus%-parseable:[^\n]*1 step", bad = "no parseable critical_path steps" } do
+    local arc, ao, awhy = parse(D.abs .. "/" .. name .. ".yaml")
+    local rrc, ro, rwhy = parse(D.rel .. "/" .. name .. ".yaml")
+    T:arm("8 " .. name .. ".yaml gets the same answer by relative and absolute path", arc == rrc and (arc == 0) == (name == "good")
+        and ao:find(body) ~= nil and ro:find(body) ~= nil, "absolute " .. awhy .. " relative " .. rwhy)
+end
 rc, o, why = parse("bad.yaml")
 T:arm("2 a file with no extractable step is refused, saying so", rc ~= 0 and text.contains(o, "no parseable critical_path steps"), why)
 rc, o, why = parse("side.yaml")

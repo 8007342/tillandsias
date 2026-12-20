@@ -1,5 +1,5 @@
 -- @env PATH HOME TMPDIR CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN KEEP
--- @trace order:1153-j2nm, order:1261-bn7v, order:1354-dw8x, order:2824-9nm4
+-- @trace order:1153-j2nm, order:1261-bn7v, order:1354-dw8x, order:2824-9nm4, order:2525-prow
 --
 -- test-claims-fleet-visible.lua — 1153-j2nm: a claim written on a platform
 -- branch reaches origin/linux-next through scripts/push-plan-fragments-to-trunk.sh,
@@ -39,12 +39,20 @@
 --      rides the default selection and stays staged.
 --   8. a good loop-status fragment rides and is validated; a bad one is refused
 --      explicitly and skipped by default.
+--   P. (2509-qibr) a new host's capability row, pending until the base carries it, reaches
+--      trunk, and the next unrelated fragment still does.
 --   9. NEGATIVE CONTROL: the platform branch carrying ungated code is refused.
+--  I1-I4 (2536-fgis) ISSUE FILES. I1 a fragment carries the new plan/issues file it names,
+--      through the real hook, in one commit. I2 CONTROL: a file no carried fragment names is
+--      refused. I3 CONTROL: an edit to a file trunk has is refused by name, and a fragment
+--      naming it goes alone. I4 CONTROL: README and a directory outside the classes are refused.
 --  10. a completion EVENT without its status fragment is status-loss; paired, it lands.
 --  11. RACE: trunk moves after the helper's fetch; attempt 1 refused, rebuilt, lands.
 --  11b. the REAL ledger: the trunk fold the helper builds (index + index.d +
 --      archive) passes check; without the archive it fails (load-bearing).
 --  12. usage: an unknown flag is refused with exit 2 and pushes nothing.
+--  13. push-row (2525-prow): a row the lane refuses is still here afterwards, rc 1.
+--  14. push-row: a row that lands is on trunk and its untracked copy is gone.
 --
 -- Output: one `ok:` / `FAIL:` line per assertion, then
 --   PASS: claims-fleet-visible <n>/<n> (1153-j2nm) | FAIL: claims-fleet-visible <p>/<n> (1153-j2nm)
@@ -75,6 +83,11 @@ if ctd ~= "" then
     base = (ctd:match("^/") or ctd:match("^%a:[/\\]")) and (ctd .. "/plan-scratch") or (ROOT .. "/" .. ctd .. "/plan-scratch")
 else
     base = ((env.get("TMPDIR") or "") ~= "" and env.get("TMPDIR") or "/tmp") .. "/plan-scratch"
+end
+-- 2969-76pb: native Windows cannot resolve an MSYS mount such as /tmp as a cwd.
+if fixture.posix_shell() ~= "bash" then
+    local m = T:run{ "cygpath", "-m", base }
+    if m.ok then base = text.trim(m.stdout) end
 end
 if not T:run{ "mkdir", "-p", base }.ok then base = (env.get("TMPDIR") or "") ~= "" and env.get("TMPDIR") or "/tmp" end
 local mk = T:run{ "mktemp", "-d", base .. "/claims-fleet-visible.XXXXXX" }
@@ -455,6 +468,19 @@ if not run{ "git", "remote", "set-url", "--delete", "--push", "origin", BARE }.o
 write(WC .. "/.git/hooks/pre-push", HOOK)
 G("add", "plan/index.d"); G("commit", "-q", "-m", "record(2-bbbb): implemented")
 
+-- ── ARM P: a pending capability row (2509-qibr) ───────────────────────────
+local cap = "plan/index.d/20260101t000000z-capabilities-newhost.yaml"
+write(WC .. "/" .. cap, "capabilities:\n  - ts: \"2026-01-01T00:00:00Z\"\n    host: newhost\n    locus: bare-metal\n"
+    .. "    document:\n      host: {host_id: newhost, host_kind: linux}\n")
+local op1, ep1 = helper(cap)
+T:arm("ARM P: a new host's capability row reaches trunk", op1:match("^ok:fragments%-on%-trunk:.*:1$") ~= nil, "'" .. op1 .. "'\n" .. tail(ep1, 8))
+G("add", cap); G("commit", "-q", "-m", "capabilities: newhost")
+plan("set-field", "1-aaaa", "progress_summary", "after the pending row", "--host", "fixture-osx", "--reason", "pending fixture")
+local fp2 = untracked_fragment()
+local op2, ep2 = helper(fp2)
+T:arm("ARM P: an unrelated fragment is pushed while that row is pending", fp2 ~= "" and op2:match("^ok:fragments%-on%-trunk:.*:1$") ~= nil, "'" .. op2 .. "'\n" .. tail(ep2, 8))
+must{ "rm", "-f", WC .. "/" .. fp2 } -- pushed; a later arm looks for the untracked one it wrote
+
 -- ── ARM 11b: THE REAL LEDGER'S REGIME ─────────────────────────────────────
 -- The scratch ledgers have no plan/archive; the real one resolves live rows'
 -- depends_on edges INTO archived packets, and a fold built without the archive
@@ -468,7 +494,7 @@ write(RF .. "/plan/index.yaml", run{ "git", "show", base_ref .. ":plan/index.yam
 for _, d in ipairs{ "plan/index.d", "plan/archive" } do
     if o(run{ "git", "ls-tree", "-d", base_ref, d, cwd = ROOT }) ~= "" then
         run{ "git", "archive", "-o", W .. "/fold.tar", base_ref, d, cwd = ROOT }
-        run{ "tar", "-x", "-f", W .. "/fold.tar", "-C", RF }
+        must{ "tar", "-x", "-f", "fold.tar", "-C", "realfold", cwd = W } -- relative: GNU tar reads C:/x as a host
     end
 end
 if run{ "git", "cat-file", "-e", base_ref .. ":plan/schema.yaml", cwd = ROOT }.ok then
@@ -489,11 +515,78 @@ if run{ "test", "-d", RF .. "/plan/archive" }.ok then
     end
 end
 
+-- ── ARMS I1-I4: issue files (2536-fgis) ────────────────────────────────────
+must{ "mkdir", "-p", "plan/issues/research", "plan/issues/other" }
+local function naming(field, value)
+    plan("set-field", "1-aaaa", field, value, "--host", "fixture-osx", "--reason", "issue fixture")
+    return untracked_fragment()
+end
+local function files_of(sha) return o(git("diff", "--name-status", sha .. "^", sha)):gsub("\t", " "):gsub("\r?\n", "; ") end
+local NEW, SUB = "plan/issues/finding-2026-01-01.md", "plan/issues/research/why-2026-01-01.md"
+write(WC .. "/" .. NEW, "# A finding\n\nWhat was seen.\n")
+write(WC .. "/" .. SUB, "# Why\n\nThe cause.\n")
+write(WC .. "/plan/issues/unnamed-2026-01-01.md", "# Unnamed\n")
+local fi1 = naming("next_action", "Read " .. NEW .. ", then " .. SUB .. ".")
+local oi1, ei1 = helper(fi1)
+local si1 = oi1:match("^ok:fragments%-on%-trunk:(.*):3$") or ""
+T:arm("ARM I1: a fragment and the new issue files it names reach trunk in one commit",
+    si1 ~= "" and remote_tip() == si1 and files_of(si1) == "A " .. fi1 .. "; A " .. NEW .. "; A " .. SUB,
+    "'" .. oi1 .. "' files=[" .. (si1 ~= "" and files_of(si1) or "") .. "]\n" .. tail(ei1, 8))
+must{ "rm", "-f", WC .. "/" .. fi1 }
+
+local tipi = remote_tip()
+local oi2 = helper("plan/issues/unnamed-2026-01-01.md")
+T:arm("ARM I2: an issue file no carried fragment names is refused and nothing is pushed",
+    oi2 == "refused:fragments-to-trunk:unnamed-issue:plan/issues/unnamed-2026-01-01.md" and remote_tip() == tipi, "'" .. oi2 .. "'")
+
+write(WC .. "/" .. NEW, "# A finding\n\nRewritten.\n")
+local fi3 = naming("context", "See " .. NEW .. " again.")
+local oi3 = helper(fi3, NEW)
+T:arm("ARM I3: an edit to an issue file trunk has is refused", oi3 == "refused:fragments-to-trunk:exists:" .. NEW and remote_tip() == tipi, "'" .. oi3 .. "'")
+local oi3b, ei3b = helper(fi3)
+local si3 = oi3b:match("^ok:fragments%-on%-trunk:(.*):1$") or ""
+T:arm("ARM I3: a fragment naming it goes alone, and the run says the edit stayed behind",
+    si3 ~= "" and files_of(si3) == "A " .. fi3 and has(ei3b, "'" .. NEW .. "' differs from"), "'" .. oi3b .. "'\n" .. tail(ei3b, 8))
+must{ "rm", "-f", WC .. "/" .. fi3 }
+
+tipi = remote_tip()
+local bad4 = ""
+for _, f in ipairs{ "plan/issues/README.md", "plan/issues/other/x.md", "plan/issues/research/a/b.md" } do
+    local oi4 = helper(f)
+    if oi4 ~= "refused:fragments-to-trunk:scope:" .. f then bad4 = bad4 .. " " .. oi4 end
+end
+T:arm("ARM I4: README, an unknown directory and a nested path are refused", bad4 == "" and remote_tip() == tipi, bad4)
+must{ "find", WC .. "/plan/issues", "-delete" }
+
 -- ── ARM 12: usage ──────────────────────────────────────────────────────────
 local tip12 = remote_tip()
 local out12, _, rc12 = helper("--bogus")
 T:arm("ARM 12: an unknown flag is refused with exit 2 and pushes nothing",
     rc12 == 2 and out12 == "refused:fragments-to-trunk:usage:--bogus" and remote_tip() == tip12, "rc=" .. tostring(rc12) .. " '" .. out12 .. "'")
+
+-- ── ARMS 13-14: push-row over the real lane and hook ───────────────────────
+if not has("\n" .. (run{ PLAN, "capabilities" }.stdout or ""), "\npush-row") then
+    out.line("skip: ARMS 13-14: this tillandsias-plan has no push-row (built before 2525-prow)")
+else
+    local orphan = "plan/index.d/20260101t000000z-9-zzzz-orphan-fixture.yaml"
+    write(WC .. "/" .. orphan, "events:\n  - packet_id: no-such-packet\n    event:\n      type: note\n"
+        .. "      ts: \"2026-01-01T00:00:00Z\"\n      host: fixture-osx\n      summary: an event on a row trunk never saw\n")
+    local tip13 = remote_tip()
+    local r13 = run{ PLAN, "push-row", orphan }
+    T:arm("ARM 13: a row the lane refuses is kept, rc 1, and nothing is pushed",
+        r13.code == 1 and has(last(r13.stdout), "refused:push-row:refused:fragments-to-trunk:trunk-fold")
+            and run{ "test", "-f", WC .. "/" .. orphan }.ok and remote_tip() == tip13,
+        "rc=" .. tostring(r13.code) .. " " .. (r13.stdout or ""))
+    must{ "rm", "-f", WC .. "/" .. orphan }
+    plan("set-field", "1-aaaa", "priority", "p1", "--host", "fixture-osx", "--reason", "push-row fixture")
+    local row = untracked_fragment()
+    local r14 = run{ PLAN, "push-row", row }
+    git("fetch", "-q", "origin")
+    local blob14 = o(git("rev-parse", "origin/linux-next:" .. row))
+    T:arm("ARM 14: a row that lands is on trunk and its untracked copy is gone",
+        row ~= "" and r14.code == 0 and last(r14.stdout) == "ok:push-row:" .. blob14 and not run{ "test", "-e", WC .. "/" .. row }.ok,
+        "row=" .. row .. " rc=" .. tostring(r14.code) .. " " .. (r14.stdout or "") .. "\n" .. tail(r14.stderr, 8))
+end
 
 local total = T.passed + #T.failed
 if #T.failed == 0 then

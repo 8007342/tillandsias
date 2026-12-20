@@ -3655,8 +3655,8 @@ mod host_tool_discovery_fixtures {
                 l.push(key);
                 Ok(true)
             }
-            fn tls_port(&self) -> Option<u16> {
-                Some(18443)
+            fn tls_port(&self, _: &str) -> Result<u16, String> {
+                Ok(18443)
             }
             fn open_window(&self, project: &str, instance: &str, studio: &str, url: &str) {
                 self.windows.lock().unwrap().push((
@@ -3751,6 +3751,51 @@ mod host_tool_discovery_fixtures {
             !guidance.contains("`webstudio.open` starts nothing from the lane"),
             "forge-agent-guidance.md still says webstudio.open starts nothing"
         );
+    }
+
+    /// ORDER 2106-gj2w: with no TLS listener the answer was started:true and
+    /// window_url:null, for a studio nothing could show.
+    #[test]
+    fn webstudio_open_without_a_tls_listener_refuses_and_launches_nothing() {
+        use crate::studio::{LaneLauncher, with_test_launcher};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Default)]
+        struct NoListener(AtomicUsize);
+        impl LaneLauncher for NoListener {
+            fn project_remote(&self, project: &str) -> Result<String, String> {
+                Ok(format!("https://github.com/someone/{project}.git"))
+            }
+            fn launch(&self, _: &str, _: &str, _: &str) -> Result<bool, String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(true)
+            }
+            fn tls_port(&self, _: &str) -> Result<u16, String> {
+                Err("router_not_ready: TLS listener unavailable".to_string())
+            }
+            fn open_window(&self, _: &str, _: &str, _: &str, _: &str) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let browser = lane_browser_server("gj2w-site", "default", None, true);
+        let stub = std::sync::Arc::new(NoListener::default());
+        let answer = with_test_launcher(stub.clone(), || {
+            handle_mcp_jsonrpc(
+                "gj2w-site",
+                "default",
+                &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                    "params":{"name":"webstudio.open","arguments":{"studio":"grapesjs"}}}),
+                &browser,
+                &rt,
+            )
+            .unwrap()
+        });
+        assert!(answer.get("error").is_some(), "{answer}");
+        assert!(answer.to_string().contains("router_not_ready"), "{answer}");
+        assert!(!answer.to_string().contains("window_url"), "{answer}");
+        assert_eq!(stub.0.load(Ordering::SeqCst), 0, "nothing launched");
     }
 
     #[test]

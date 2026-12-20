@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: windows-red-forge-env-discoverability-litmus
+    field: next_action
+    value: 'Run litmus:expert-refresh-cargo-target-shape whole on a Windows host that may run fixtures naming build.sh and the preflight, then close. Measured by doris on 2026-12-20, native Windows. (1) expert-refresh-cargo-target-shape: the reported step 2, step 3 and the cadence fixture (16 arms) pass; step 4 (test-spec-index-yields-to-gates.lua) was NOT run, it waits for the operator (2529-lgat). Cause of the old red: the hook read a C:/ CARGO_TARGET_DIR as a relative path, not CRLF. Taking that rule out of a copy of the hook brings back the exact reported line, FAIL: content= log_success=0. Fixed by e19340030. (2) project-answer-synthesis-refusal-typed passes 10 of 10. Its cause is not known: the server from the reported commit 9a677a116 also passes step 3 on this host.'
+    ts: "2026-12-20T01:26:01Z"
+    host: doris
+
+events:
+  - packet_id: windows-red-forge-env-discoverability-litmus
+    event:
+      type: note
+      ts: "2026-12-20T01:26:01Z"
+      host: doris
+      summary: |-
+        both reported steps pass on Windows; one cause proven, the other could not be reproduced

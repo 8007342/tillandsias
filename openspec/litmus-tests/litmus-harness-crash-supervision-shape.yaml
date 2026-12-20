@@ -15,13 +15,20 @@
 # the wiring matcher is proven red against a supervisor-stripped copy), per
 # the 634-39ik expression-pinning rule: the litmus asserts PROPERTIES through
 # the fixture, never bare source shapes.
+#
+# Exit codes (order 2980-spf4; the table lives in harness-supervisor.sh's
+# header): 0 DONE or idle-continue off; 4 idle-continue cap or stall (the log
+# line names which); 5 BLOCKED: <reason>; the harness rc untouched otherwise
+# (an unreadable store keeps its 0); 2 usage; 75 provider usage limit; 128+n
+# fatal signal. Before 2980-spf4, cap, stall and BLOCKED all exited 0.
 name: litmus:harness-crash-supervision-shape
 spec: default-image
 phase: pre-build
 description: >
   Pin harness-supervisor.sh's contract (loud crash verdict on both streams,
   evidence persistence, exactly-once execution, silent happy path, ordered
-  shutdowns not misread as crashes, external-kill loudness) and the image +
+  shutdowns not misread as crashes, external-kill loudness, the idle-continue
+  exit codes: cap and stall 4, BLOCKED 5, DONE 0) and the image +
   entrypoint wiring, all via the hermetic fixture suite with its built-in
   negative controls.
 severity: high
@@ -38,7 +45,7 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "ok: supervisor-parses"
 
-  - step: "hermetic fixture suite passes (crash verdict + evidence + exactly-once, ordered-shutdown silence, external-kill loudness, usage refusal, and the wiring scenario with its stripped-copy negative control)"
+  - step: "hermetic fixture suite passes (crash verdict + evidence + exactly-once, ordered-shutdown silence, external-kill loudness, usage refusal, the bounded exit-1 continue and the 2957-d7vr continue-until-DONE/BLOCKED arms with its stall guard and reader, the 2980-spf4 exit codes (cap and stall 4, BLOCKED 5, DONE 0) and reader arms (child session, multi-text-part, no sqlite3 and no db exit 3), and the wiring scenario with its stripped-copy negative control)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-harness-supervisor.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "ok:harness-supervisor:9 arms"
+    expected_behavior: "ok:harness-supervisor:25 arms"

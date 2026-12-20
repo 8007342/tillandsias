@@ -32,6 +32,10 @@
 
 set -euo pipefail
 
+# 2974-q53a: jq.exe ends every line with CRLF, so `read` took detail="true\r" and plan_status
+# ignored detail=true on Windows. --binary writes plain newlines.
+case "${OSTYPE:-}" in cygwin*|msys*) jq() { command jq --binary "$@"; } ;; esac
+
 # Launch-state directory written by lib-common.sh::ensure_forge_experts.
 # tmpfs — dies with the container. MUST agree with FORGE_EXPERTS_STATE_DIR.
 FORGE_EXPERTS_STATE_DIR="${FORGE_EXPERTS_STATE_DIR:-/dev/shm/tillandsias-experts}"

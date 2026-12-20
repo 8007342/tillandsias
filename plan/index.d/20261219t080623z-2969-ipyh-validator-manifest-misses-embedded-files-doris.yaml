@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris at macuahuitl-fedora's direction (2026-12-19).
+packets:
+  - packet_id: validator-surface-manifest-covers-the-files-the-binary-embeds
+    order: "2969-ipyh"
+    status: ready
+    kind: defect
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: any
+    capability_tags: [plan-binary, gate, freshness]
+    related: [1287-h6qn, 2527-pbin]
+    title: "The validator surface names the files the plan binary embeds, so a binary with stale embedded Lua no longer reads as fresh"
+    context: |
+      Found by memo in the review of PR 2583; it predates that PR. The manifest lists two files, src/main.rs and
+      Cargo.toml, plus seven lock-dep entries. The binary also embeds ten files that no line names: capabilities.txt,
+      hooks/{pre-commit,post-commit,post-merge,post-checkout,pre-push}.lua and lua/{collect,decompose,init,tier}.lua
+      (counted on doris, 2026-12-19, from the include_str! lines in main.rs, discipline_hooks.rs and lua_runtime.rs).
+      So validator-surface-hash --check answers fresh for a binary whose embedded Lua is old. The other Rust sources of
+      the crate are not listed either, src/self_rebuild.rs among them.
+    exit_criteria:
+      - "Editing any file the binary embeds outside its tests makes validator-surface-hash --check answer stale."
+      - "A test fails when the binary gains an embedded file that the manifest does not name."
+      - "The row records whether the crate's other Rust sources belong to the surface, and why."
+    unscoreable: "unpinnable-until-the-guard-exists: the test of the second exit criterion is written with the change"
+    next_action: "Add the ten files to crates/tillandsias-plan/validator-surface.manifest, then write the test. Expect every host to rebuild once."
+    provenance: "memo's review of PR 2583, relayed by macuahuitl-fedora, 2026-12-19."
+    events:
+      - type: filed
+        ts: "2026-12-19T08:06:23Z"
+        host: doris
+        summary: "filed by doris at the coordinator's direction; memo found it"

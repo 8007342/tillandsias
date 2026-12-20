@@ -42,7 +42,7 @@ local function stub_df(used)
     T:must{ "chmod", "+x", W.abs .. "/bin/df" }
 end
 local function report()
-    local r = T:run{ fixture.posix_shell(), W.abs .. "/drive.sh", W.abs .. "/fn.sh", W.abs .. "/src", env = { PATH = PATH } }
+    local r = T:run{ fixture.direct_shell(), W.abs .. "/drive.sh", W.abs .. "/fn.sh", W.abs .. "/src", env = { PATH = PATH } }
     return r.code, text.trim(r.stdout or "")
 end
 

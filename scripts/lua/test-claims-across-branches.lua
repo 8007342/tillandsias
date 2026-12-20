@@ -196,6 +196,22 @@ T:arm("17a selector contract: held is exit 1 with a claimed-elsewhere:<id>:<bran
 T:arm("17b selector contract: clean is exit 0", says(clean, 0, "ok:cross-branch-claims:"), clean.why)
 T:arm("17c selector contract: a blind fold is exit 2, never 0", says(blind, 2, "blocked:"), blind.why)
 
+-- 19 (2982-uq5h): the ledger comes from fold-at, as one file, and no fragment is unpacked.
+sibling(osx)
+fs.mkdir(w.rel .. "/foldat")
+local function fold_at_stub(status)
+    exe(w.rel .. "/foldat/tillandsias-plan", "#!/bin/sh\nif [ \"$1\" = fold-at ]; then echo \"$2\" >\"$3\"; exit 0; fi\n"
+        .. "[ \"$1\" = --index ] || exit 0\nls \"${2%/*}\" >>\"" .. w.abs .. "/foldat/seen\"\n"
+        .. "[ \"$(cat \"$2\")\" = origin/osx-next ] || exit 1\necho \"PKT\t" .. status .. "\tsome-packet-name\"\n")
+end
+fold_at_stub("ready")
+x = check(w.abs .. "/foldat/tillandsias-plan")
+local seen = fs.exists(w.rel .. "/foldat/seen") and fs.read(w.rel .. "/foldat/seen") or "nothing"
+T:arm("19a a sibling is folded by fold-at and its fragments are not unpacked", says(x, 0, "ok:cross-branch-claims:1 ") and not text.contains(seen, "index.d"), seen .. " " .. x.why)
+fold_at_stub("in_progress")
+x = check(w.abs .. "/foldat/tillandsias-plan")
+T:arm("19b a claim read that way is still reported", says(x, 1, "claimed-elsewhere:SOME-PKT:osx-next"), x.why)
+
 -- 18 (2392-tv47): the sweep. Stale is a dead owner pid, or a pid-less name over 60 minutes old. A live
 -- owner's extract and a fresh pid-less one are kept (the controls: the sweep must not eat a running fold).
 fs.mkdir(w.rel .. "/sweep")

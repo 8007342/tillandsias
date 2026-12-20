@@ -618,6 +618,10 @@ pub fn observe_line(line: &str) -> bool {
     let Ok(ev) = serde_json::from_str::<serde_json::Value>(line) else {
         return false;
     };
+    crate::router_usage::book()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .observe(&ev);
     let book = residency();
     let mut book = book.lock().unwrap_or_else(|e| e.into_inner());
     book.observe_queue(&ev, Instant::now());

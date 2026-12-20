@@ -110,6 +110,10 @@ local function covered_change()
     local t = run({ "mktemp", "-d" })
     local tmp = text.trim(t.stdout or "")
     if t.code ~= 0 or tmp == "" then return nil, "no-tmpdir" end
+    -- 2973-mdzj: on Windows this is an msys /tmp/x, which the native git and plan
+    -- binary cannot open. No cygpath elsewhere, so the path stays as it is.
+    local w = run({ "cygpath", "-m", tmp })
+    if w.code == 0 and text.trim(w.stdout or "") ~= "" then tmp = text.trim(w.stdout) end
     local hit, why = false, nil
     for _, side in ipairs({ { "HEAD", new_side }, { "HEAD^", old_side } }) do
         local rev, paths = side[1], side[2]
@@ -118,7 +122,7 @@ local function covered_change()
             run({ "mkdir", "-p", tree, out })
             local argv = { "git", "archive", "-o", tar, rev, "--" }
             for _, p in ipairs(paths) do argv[#argv + 1] = p end
-            if run(argv, root).code ~= 0 or run({ "tar", "-xf", tar, "-C", tree }).code ~= 0 then
+            if run(argv, root).code ~= 0 or run({ "tar", "-xf", "../t.tar" }, tree).code ~= 0 then
                 why = "archive-failed"; break
             end
             if run({ plan, "spec-index", "--root", tree, "--out", out }).code ~= 0 then why = "chunker-failed"; break end

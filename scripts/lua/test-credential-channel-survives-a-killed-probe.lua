@@ -29,7 +29,8 @@ local function run(busctl, gh)
     -- The guard ABANDONS a hung client instead of killing it, so its output goes to files (a pipe
     -- would wait for the child) and the stubs leave their pids to be reaped here.
     local r = proc.run{ argv = { SH, "-s", "--", d.abs, ROOT .. "/" .. GUARD, BOUND }, cwd = d.abs, env = bus.env{ HOME = d.abs .. "/home" }, env_unset = { "TILLANDSIAS_*", "GIT_*" }, timeout_ms = 120000, stdin = [==[
-D="$1"; export GIT_CONFIG_NOSYSTEM=1 TILLANDSIAS_CCC_NO_LANE=1 PATH="$1/bin:$PATH" FIXTURE_PIDS="$1/pids"; unset GH_TOKEN GITHUB_TOKEN GIT_DIR GIT_WORK_TREE
+# `pwd`, not "$1": C:/x in a PATH list ends at its colon, and the real gh would answer (2974-q53a).
+D="$(cd "$1" && pwd)"; export GIT_CONFIG_NOSYSTEM=1 TILLANDSIAS_CCC_NO_LANE=1 PATH="$D/bin:$PATH" FIXTURE_PIDS="$D/pids"; unset GH_TOKEN GITHUB_TOKEN GIT_DIR GIT_WORK_TREE
 cd "$D/repo" && git init -q && git config core.hooksPath .git/hooks && git -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m x || exit 90
 rc=0; if [ -n "$3" ]; then "$3" 90 bash "$2" >"$D/out" 2>"$D/err" </dev/null || rc=$?; else bash "$2" >"$D/out" 2>"$D/err" </dev/null || rc=$?; fi
 [ ! -f "$D/pids" ] || while read -r p; do kill -KILL "$p" 2>/dev/null; done <"$D/pids"

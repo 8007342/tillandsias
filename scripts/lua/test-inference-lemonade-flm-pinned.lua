@@ -41,7 +41,7 @@ E.TILLANDSIAS_SCRIPT_RUNNER_BIN = ""
 -- One run: $1 scratch dir, $2 "right"|"wrong" digest, $3 "npu"|"none".
 local SCRIPT = [==[
 set -u
-d="$1"; mode="$2"; npu="$3"
+d="$(cd "$1" && pwd)"; mode="$2"; npu="$3"
 mkdir -p "$d/stub" "$d/src/lib" "$d/root" "$d/accel"
 printf '#!/bin/sh\necho flm\n' > "$d/src/flm"; chmod +x "$d/src/flm"; printf 'x' > "$d/src/lib/libxrt_core.so.2"
 (cd "$d/src" && tar -czf "$d/asset.tgz" flm lib) || { echo "fixture:no-tar"; exit 0; }

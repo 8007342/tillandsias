@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: plan-binary-probe-says-when-it-borrows
+    order: 2971-qb88
+    status: ready
+    kind: enhancement
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [plan, gate, observability]
+    related: [2527-pbin]
+    title: "plan-binary-probe says on stderr when it borrows a binary and whether that binary passed the surface check"
+    context: |
+      From the review of 2527-pbin. The probe can answer with another checkout's binary, and nothing in a log shows that it did.
+    next_action: "print one stderr line naming the borrowed path and the surface check's result; keep stdout as it is"
+    exit_criteria:
+      - "a borrowed binary is named on stderr with its surface result, and stdout is unchanged"
+    verifiable_closure: "test-plan-binary-probe.lua arms for a borrowed and an own binary"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-19T12:09:10Z", host: doris, summary: "asked for by the coordinator after memo's review"}

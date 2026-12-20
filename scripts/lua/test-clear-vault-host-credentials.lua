@@ -36,7 +36,7 @@ local function left(d)
 end
 local function clear(d, consent, ...)
     -- The consent and the caches are set by the shell: the door gives a child none of them.
-    local pre = 'export PATH="$1/bin:$PATH" XDG_CACHE_HOME="$1/cache"\n' .. (consent and "export TILLANDSIAS_DESTRUCTIVE_RESET_OK=" .. consent .. "\n" or "") .. 's="$2"; shift 2; exec bash "$s" "$@" </dev/null\n'
+    local pre = 'export PATH="$(cd "$1" && pwd)/bin:$PATH" XDG_CACHE_HOME="$1/cache"\n' .. (consent and "export TILLANDSIAS_DESTRUCTIVE_RESET_OK=" .. consent .. "\n" or "") .. 's="$2"; shift 2; exec bash "$s" "$@" </dev/null\n'
     local r = proc.run{ argv = { SH, "-s", "--", d.abs, ROOT .. "/scripts/clear-vault-host-credentials.sh", ... }, cwd = d.abs, stdin = pre, env = bus.env{ HOME = d.abs }, env_unset = { "TILLANDSIAS_*", "XDG_*" }, timeout_ms = 60000 }
     return { rc = r.code, log = fs.read(d.rel .. "/log"), left = left(d), why = "rc=" .. tostring(r.code) .. " left=" .. table.concat(left(d), ",") .. " " .. (r.stdout or ""):sub(1, 300) .. (r.stderr or ""):sub(1, 300) }
 end

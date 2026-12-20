@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: opencode-run-idle-continue-until-done
+    field: status
+    value: completed
+    ts: "2026-12-19T19:24:07Z"
+    host: memo
+
+events:
+  - packet_id: opencode-run-idle-continue-until-done
+    event:
+      type: completed
+      ts: "2026-12-19T19:24:07Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2623 merged: --prompt lanes continue on exit 0 without DONE/BLOCKED (operator-approved suffix and tail, shared with #2584's reseed), stop on DONE/BLOCKED/cap 5/stall/other exit/unreadable store; opencode-session-tail.sh verified against a real 1.19.6 store by the coordinator; harness-supervisor 21 arms; cap/stall exit code follow-up 2980-spf4

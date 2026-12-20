@@ -25,6 +25,11 @@
 # git sees the same path added with the same bytes on both sides and merges
 # it clean.
 #
+# ISSUE FILES (2536-fgis). A fragment also carries each NEW plan/issues/*.md it
+# names, so a report no longer needs a work ref, a PR and a land run. Only new
+# files: an issue file trunk already has is never changed from here. The hook
+# judges them as it does any issue capture.
+#
 # WHAT GATES IT. The push runs this checkout's pre-push hook like any other
 # push. With the outgoing diff being new fragments only and the parent being
 # trunk's tip, the hook takes the plan-only lane (668-2xeh, 1152-y3bv), so no
@@ -50,7 +55,9 @@
 #   skip:fragments-to-trunk:nothing-new        nothing here is absent from trunk (exit 0: the
 #                                              verdict line, not the exit status, is the signal)
 #   refused:fragments-to-trunk:scope:<path>    an EXPLICIT path that is not plan/index.d/*.yaml
-#                                              or plan/loop_status.d/*.md directly under the dir
+#                                              or plan/loop_status.d/*.md directly under the dir,
+#                                              or an issue capture the hook's lane admits
+#   refused:fragments-to-trunk:unnamed-issue:<path>  an EXPLICIT issue file no carried fragment names
 #   refused:fragments-to-trunk:exists:<path>   on trunk already with different bytes — fragments are
 #                                              immutable; a changed copy is not a new fragment
 #   refused:fragments-to-trunk:missing:<path>  not a file in this worktree
@@ -82,8 +89,8 @@ set -euo pipefail
 _usage() {
     cat >&2 <<'USAGE'
 usage: scripts/push-plan-fragments-to-trunk.sh [--dry-run] [<path> ...]
-  Pushes NEW plan fragments (plan/index.d/*.yaml, plan/loop_status.d/*.md)
-  to origin/linux-next from any checkout in one trunk-parented commit built
+  Pushes NEW plan fragments (plan/index.d/*.yaml, plan/loop_status.d/*.md),
+  and each new plan/issues/*.md file they name, to origin/linux-next from any checkout in one trunk-parented commit built
   with plumbing; the working tree, the index and the current branch are
   untouched. Default paths: every lane file present here (committed here,
   staged, or untracked) and absent on origin/linux-next. Paths are relative
@@ -228,6 +235,20 @@ _in_lane() {
     return 0
 }
 
+# An issue capture the hook's lane admits: plan/issues/*.md, or one level down in
+# a Reduction Engine class directory, and not its README or TEMPLATE.
+_is_issue() {
+    local rest="${1#plan/issues/}"
+    [ "$rest" != "$1" ] || return 1
+    case "$rest" in
+        README.md|TEMPLATE.md|*/README.md|*/TEMPLATE.md|.*|*/.*|*/*/*) return 1 ;;
+        research/?*.md|exploration/?*.md|enhancement/?*.md|optimization/?*.md) return 0 ;;
+        */*) return 1 ;;
+        ?*.md) return 0 ;;
+    esac
+    return 1
+}
+
 # The lane's grammar for a loop-status fragment: a '## Cycle' heading and no
 # other '## ' section (pre-push-local-gate.sh, the plan/loop_status.d arm).
 _loop_status_ok() {
@@ -262,11 +283,11 @@ _select_paths() {
     fi
     while IFS= read -r p; do
         [ -n "$p" ] || continue
-        if ! _in_lane "$p"; then
+        if ! _in_lane "$p" && ! _is_issue "$p"; then
             if [ "$EXPLICIT" -eq 1 ]; then
-                echo "fragments-to-trunk: '$p' is not a plan/index.d/*.yaml or plan/loop_status.d/*.md directly under its directory; this lane carries fragments only" >&2
+                echo "fragments-to-trunk: '$p' is not a plan/index.d/*.yaml or plan/loop_status.d/*.md directly under its directory, or an issue capture; this lane carries nothing else" >&2
                 echo "refused:fragments-to-trunk:scope:$p"
-                _afford "this lane carries only plan fragments, which is why a push through it may skip the full gate; anything else must pass that gate" \
+                _afford "this lane carries only plan fragments and the new issue files they name, which is why a push through it may skip the full gate; anything else must pass that gate" \
                     "commit '$p' on a work branch and push it the gated way, or name only plan/index.d/*.yaml and plan/loop_status.d/*.md here"
                 exit 1
             fi
@@ -302,6 +323,12 @@ _select_paths() {
                 echo "fragments-to-trunk: '$p' is already on $REMOTE/$TRUNK byte-for-byte; dropped" >&2
                 continue
             fi
+            if _is_issue "$p"; then
+                echo "refused:fragments-to-trunk:exists:$p"
+                _afford "$REMOTE/$TRUNK already has '$p' with other text, and this lane adds new issue files only" \
+                    "commit the edit on a branch and push it the ordinary way, or write a new issue file"
+                exit 1
+            fi
             echo "fragments-to-trunk: '$p' exists on $REMOTE/$TRUNK with different bytes — fragments are immutable, a changed copy is not a new fragment (write a new fragment instead)" >&2
             echo "refused:fragments-to-trunk:exists:$p"
             _afford "fragments are immutable once on the trunk; a changed copy under the same name would silently rewrite history" \
@@ -310,6 +337,37 @@ _select_paths() {
         fi
         printf '%s\n' "$p" >> "$tmp/paths"
     done < "$tmp/cand"
+    _add_named_issues "$base"
+}
+
+# 2536-fgis: add the new issue files the selected fragments name to $tmp/paths,
+# and refuse an explicit one that none of them names.
+_add_named_issues() {
+    local base="$1" p
+    : > "$tmp/named"
+    while IFS= read -r p; do
+        case "$p" in plan/index.d/*) grep -oE 'plan/issues/[A-Za-z0-9._/-]+\.md' "$p" >> "$tmp/named" || true ;; esac
+    done < "$tmp/paths"
+    sort -u -o "$tmp/named" "$tmp/named"
+    while IFS= read -r p; do
+        case "$p" in plan/issues/*) ;; *) continue ;; esac
+        grep -qxF -- "$p" "$tmp/named" && continue
+        echo "refused:fragments-to-trunk:unnamed-issue:$p"
+        _afford "an issue file goes to the trunk with the fragment that names it, so a reader can find it from its row" \
+            "name '$p' in a plan fragment (tillandsias-plan append-event or set-field) and push that fragment; the file goes with it"
+        exit 1
+    done < "$tmp/paths"
+    while IFS= read -r p; do
+        _is_issue "$p" && [ -f "$p" ] || continue
+        if git cat-file -e "$base:$p" 2>/dev/null; then
+            [ "$(git rev-parse "$base:$p")" = "$(git hash-object -- "$p")" ] \
+                || echo "fragments-to-trunk: note: '$p' differs from $REMOTE/$TRUNK; the edit is not carried" >&2
+            continue
+        fi
+        grep -qxF -- "$p" "$tmp/paths" && continue
+        echo "fragments-to-trunk: note: '$p' is new and named by a fragment; it goes too" >&2
+        printf '%s\n' "$p" >> "$tmp/paths"
+    done < "$tmp/named"
 }
 
 # Trunk's fold plus the new index.d fragments must (a) pass `check
