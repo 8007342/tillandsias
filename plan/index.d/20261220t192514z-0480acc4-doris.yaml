@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-litmus-bindings-check-takes-two-minutes-in-every-gate-that-touches-a-litmus
+    field: status
+    value: completed
+    ts: "2026-12-20T19:25:14Z"
+    host: doris
+
+events:
+  - packet_id: the-litmus-bindings-check-takes-two-minutes-in-every-gate-that-touches-a-litmus
+    event:
+      type: completed
+      ts: "2026-12-20T19:25:14Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 2c78147d9a079623cb8c606350546af6e7915b6d
+  - packet_id: the-litmus-bindings-check-takes-two-minutes-in-every-gate-that-touches-a-litmus
+    event:
+      type: note
+      ts: "2026-12-20T19:25:14Z"
+      host: doris
+      summary: |-
+        Merged in PR 2688. On Linux the bindings check takes 11 seconds on trunk with the same verdict, and its fixture passes 11 arms, including one call to the runner for all bound files.

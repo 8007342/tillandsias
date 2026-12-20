@@ -5,9 +5,9 @@ Nothing is built. Rows are filed from this list.
 - [x] 0. Operator review of the wording and the three questions. The answers are in design.md, section 9.
 - [ ] 1. Test, on the pinned Claude Code and OpenCode versions in a forge, that a generated agent cannot use a tool
       outside its list and stops at its turn limit. Record the result here. A limit that fails is `prompt-only`. Size S.
-- [ ] 2. `tillandsias-plan roles check`: the schema, the refusals, the path rule, the call graph. Fixture with one arm for
+- [x] 2. `tillandsias-plan roles check`: the schema, the refusals, the path rule, the call graph. Fixture with one arm for
       each refusal. Size M.
-- [ ] 3. `tillandsias-plan roles render` for Claude Code and OpenCode, as a pure function with recorded outputs. Size M.
+- [x] 3. `tillandsias-plan roles render` for Claude Code and OpenCode, as a pure function with recorded outputs. Size M.
 - [ ] 4. The two entrypoints write the rendered roles at start, behind a host-only flag that is off, with an off-proof
       test and a row that carries the flag's deadline. Size M.
 - [x] 5. First-turn cost: count roles in the OpenCode first-turn measurement and put them first in each slim tier's drop

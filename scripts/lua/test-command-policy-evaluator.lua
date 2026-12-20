@@ -31,6 +31,7 @@ T:arm("1 a credential mutation is refused, with why and the operator's sign-in",
 x = ev(nil, "--", "bash", "-c", "a | b")
 T:arm("2 a shell string is refused, naming the argv form", is(x, "refused:policy:no-shell-strings", 1) and text.contains(x.err, "argv"), x.why)
 local SMOKE = { TILLANDSIAS_DESTRUCTIVE_RESET_OK = "1", TILLANDSIAS_SKILL = "smoke-curl-install-and-test-e2e" }
+-- store-wide-podman: questions put to the policy; nothing runs them
 for _, c in ipairs{ { "soft, bare metal", nil, "bare-metal", { "podman", "system", "reset", "--force" }, "consent:policy:soft-reset", 4 },
     { "soft, forge", nil, "forge", { "podman", "system", "reset", "--force" }, "ok:policy:soft-reset:forge-preauthorised", 0 },
     { "reset-state, forge", nil, "forge", { "tillandsias", "--reset-state" }, "ok:policy:soft-reset:forge-preauthorised", 0 },

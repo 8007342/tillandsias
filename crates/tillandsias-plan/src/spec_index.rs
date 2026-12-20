@@ -462,10 +462,10 @@ impl SpecIndexEntry {
 // typed `not-ready:spec-index:building:<done>/<todo>` instead of the
 // ready-looking empty result doris measured (unsupported, 0 citations).
 //
-// A STALE progress file never blocks: with no lock dir, or a lock whose pid is
-// dead and whose progress is older than the published `current`, the file is a
-// leftover from a killed builder and is ignored (the same liveness rule the
-// builder itself applies to a stale lock).
+// A STALE progress file never blocks: with no lock dir, with a lock and progress
+// both untouched for longer than the builder's own limit (2995-u4dq), or with a
+// lock whose pid is dead and whose progress is older than the published
+// `current`, the file is a leftover from a killed builder and is ignored.
 
 /// The machine-readable not-ready token.
 pub fn not_ready_token(done: u64, todo: u64) -> String {
@@ -535,6 +535,22 @@ pub fn retry_after_s(
     Some((left * elapsed).div_ceil(done))
 }
 
+/// 2995-u4dq: true when neither the lock nor the progress was touched within
+/// TILLANDSIAS_SPEC_INDEX_STALE_S, the age at which the builder reclaims a
+/// lock. A pid proves nothing here: every forge of a project has one hostname.
+fn heartbeat_is_old(lock: &Path, progress: &Path) -> bool {
+    let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let limit = std::env::var("TILLANDSIAS_SPEC_INDEX_STALE_S")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(900);
+    mtime(&lock.join("pid"))
+        .or_else(|| mtime(lock))
+        .max(mtime(progress))
+        .and_then(|beat| beat.elapsed().ok())
+        .is_some_and(|age| age.as_secs() > limit)
+}
+
 /// `Some((done, todo))` when `root` holds a LIVE build's progress.
 pub fn build_in_progress(root: &Path) -> Option<BuildProgress> {
     let progress = root.join(".build.progress");
@@ -557,6 +573,9 @@ pub fn build_in_progress(root: &Path) -> Option<BuildProgress> {
     let lock = root.join(".build.lock");
     if !lock.is_dir() {
         return None; // no builder holds the lock: a leftover
+    }
+    if heartbeat_is_old(&lock, &progress) {
+        return None; // its builder is gone; the next one reclaims the lock
     }
     let live = match std::fs::read_to_string(lock.join("pid")) {
         Err(_) => true, // lock just taken, pid not written yet
@@ -709,6 +728,30 @@ mod not_ready_tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
         assert_eq!(build_in_progress(r).map(|p| p.done), Some(3));
+    }
+
+    /// 2995-u4dq: no published index, and a lock nobody has touched for longer
+    /// than the limit. Whether its pid is dead or looks alive, no build runs.
+    #[test]
+    fn a_lock_with_an_old_heartbeat_is_not_a_build_even_with_no_index() {
+        let hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        let backdate = |p: &Path| {
+            let f = std::fs::OpenOptions::new().write(true).open(p).unwrap();
+            f.set_modified(hours_ago).unwrap();
+        };
+        for pid in ["999999999".to_string(), std::process::id().to_string()] {
+            let t = root("oldbeat");
+            let r = t.path();
+            std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+            std::fs::create_dir(r.join(".build.lock")).unwrap();
+            std::fs::write(r.join(".build.lock/pid"), &pid).unwrap();
+            assert_eq!(build_in_progress(r).map(|p| p.done), Some(3), "{pid}");
+            backdate(&r.join(".build.progress"));
+            // A builder waiting between batches still touches its lock.
+            assert_eq!(build_in_progress(r).map(|p| p.done), Some(3), "{pid}");
+            backdate(&r.join(".build.lock/pid"));
+            assert_eq!(build_in_progress(r), None, "{pid}");
+        }
     }
 
     #[test]
