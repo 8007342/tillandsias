@@ -2608,7 +2608,11 @@ impl crate::msg_identity::MsgStaticKeyStore for VaultMsgStaticKeyStore {
         if !container_running(VAULT_CONTAINER_NAME) {
             return Err("vault-unavailable".into());
         }
-        let (_stability, rt, client) = VaultCloudflareTokenStore { debug: self.debug }.client()?;
+        let (_stability, rt, client) = VaultCloudflareTokenStore {
+            debug: self.debug,
+            may_start_vault: false,
+        }
+        .client()?;
         match rt.block_on(client.read_secret(crate::msg_identity::MSG_STATIC_PATH)) {
             Ok(v) => crate::msg_identity::parse_static_record(&v).map(Some),
             Err(VaultError::NotFound(_)) => Ok(None),
@@ -2619,7 +2623,11 @@ impl crate::msg_identity::MsgStaticKeyStore for VaultMsgStaticKeyStore {
     fn write(&self, s: &crate::msg_identity::StoredStatic) -> Result<(), String> {
         // Same store, same confirm-by-read-back, same refusal when Vault
         // cannot be brought up: there is no other place this key may live.
-        VaultCloudflareTokenStore { debug: self.debug }.write_record(
+        VaultCloudflareTokenStore {
+            debug: self.debug,
+            may_start_vault: true,
+        }
+        .write_record(
             crate::msg_identity::MSG_STATIC_PATH,
             crate::msg_identity::static_record(s),
         )
