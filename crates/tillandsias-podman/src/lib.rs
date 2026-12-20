@@ -868,6 +868,27 @@ impl SyncPodmanCommand {
         self.inner.spawn()
     }
 
+    /// Run until the process ends or the returned guard is dropped, whichever
+    /// is first, and hand its stdout to `on_end` on a thread of its own.
+    ///
+    /// For `podman wait` beside another wait that has a deadline (2717-hcm6).
+    /// The child is never handed out, so nobody can wait on it without a bound;
+    /// dropping the guard kills and reaps it. `on_end` also runs then, with
+    /// whatever the killed process had written.
+    pub fn run_until_dropped(
+        &mut self,
+        on_end: impl FnOnce(Vec<u8>) + Send + 'static,
+    ) -> std::io::Result<KilledOnDrop> {
+        self.inner.stdin(std::process::Stdio::null());
+        self.inner.stdout(std::process::Stdio::piped());
+        self.inner.stderr(std::process::Stdio::null());
+        let mut child = self.inner.spawn()?;
+        let stdout = child.stdout.take();
+        let guard = KilledOnDrop(child);
+        std::thread::spawn(move || on_end(read_capped(stdout).0));
+        Ok(guard)
+    }
+
     /// Run to completion, or kill it when the budget expires.
     ///
     /// stdout and stderr are drained on separate threads. That is not
@@ -1041,6 +1062,17 @@ impl SyncPodmanCommand {
         let status = wait_for_exit(&mut child, budget, None)?;
         let _ = reader.join();
         Ok(status)
+    }
+}
+
+/// A podman process that lives no longer than this guard
+/// ([`SyncPodmanCommand::run_until_dropped`]).
+pub struct KilledOnDrop(std::process::Child);
+
+impl Drop for KilledOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
