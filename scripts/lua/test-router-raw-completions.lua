@@ -22,7 +22,8 @@
 --  10 ERROR   an error from Lemonade keeps its status and hides the id
 --  11 SPAN    router.decision records the lane and the model that answered
 --  12 SHIPPED the linux-cuda profile has the bfs-prover lane
---  13 TURN    (3013-qq2x) every reply, raw, chat, streamed or refused, carries
+--  13 REMEDY  every refusal names the request to send instead
+--  14 TURN    (3013-qq2x) every reply, raw, chat, streamed or refused, carries
 --             the id of its own router.decision record, and no two share one
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-raw-completions.lua
@@ -40,7 +41,7 @@ end
 local ID = "user.Prover-7B-Q4"
 local dir = T:scratch()
 fs.write(dir.rel .. "/roles.json", json.encode({ profiles = { test = { max_resident = 3, fat = { "Big" },
-    raw_lanes = { prover = ID }, roles = { CODE = { "Big" }, FAST = { "Big" } } } } }))
+    raw_lanes = { prover = ID, missing = "user.Not-Downloaded" }, roles = { CODE = { "Big" }, FAST = { "Big" } } } } }))
 
 -- One node driver holds the stub, starts the router and runs every case.
 -- Prints one JSON line of results.
@@ -102,11 +103,14 @@ out.list = await (await fetch(at + "/v1/models")).text();
 posts = []; out.names = [];
 for (const model of [ID, "code", "nobody", ""]) out.names.push((await ask({ model, prompt: "x" })).status);
 out.namesSent = posts.length;
+out.nameText = await (await ask({ model: "nobody", prompt: "x" })).text();
 out.chat = { ...await read(await ask({ model: "prover", messages: [{ role: "user", content: "x" }] }, { path: "/v1/chat/completions" })), sent: posts.length };
 most = 0; out.slot = { ok: (await Promise.all(["a", "b"].map(p => ask({ model: "prover", prompt: p })))).map(x => x.status) }; out.slot.most = most;
 { posts = []; const c = new AbortController(); const gone = ask({ model: "prover", prompt: "silent" }, { signal: c.signal }).catch(() => null);
   await until(() => posts.length); const t = Date.now(); c.abort(); await gone; await until(() => left, 2000); out.leaves = { left, ms: Date.now() - t }; }
-loaded = ["Big"]; posts = []; out.cold = { ...await read(await ask({ model: "prover", prompt: "x" })), sent: posts.length }; loaded = ["Big", ID];
+loaded = ["Big"]; posts = []; out.cold = { ...await read(await ask({ model: "prover", prompt: "x" })), sent: posts.length };
+out.gone = await read(await ask({ model: "missing", prompt: "x" }));
+loaded = ["Big", ID];
 try { const x = await ask({ model: "prover", prompt: "cut", stream: true }); out.broken = { ended: true, text: await x.text() }; } catch (e) { out.broken = { ended: false }; }
 out.error = await read(await ask({ model: "prover", prompt: "bad" }));
 { const turn = async (body, path) => { const x = await ask(body, { path }); await x.text(); return { id: x.headers.get("x-local-route-turn"), status: x.status }; };
@@ -149,6 +153,11 @@ T:arm("11 SPAN the record names the lane, the model and the tokens",
     span.class == "raw:prover" and span.model == ID and span.outcome == "ok" and span.tokens_in == 7 and span.tokens_out == 3, got(span))
 local shipped = json.parse(fs.read("images/default/local-models-roles.json")).profiles["linux-cuda"].raw_lanes or {}
 T:arm("12 SHIPPED linux-cuda has the bfs-prover lane", type(shipped["bfs-prover"]) == "string", got(shipped))
+T:arm("13 REMEDY every refusal names the request to send instead",
+    has(r.nameText, "prover") and has(r.nameText, "POST /v1/chat/completions")
+        and has(r.chat.text, "POST /v1/completions") and has(r.chat.text, 'prompt')
+        and has(r.cold.text, "try again") and r.gone.status == 404 and has(r.gone.text, "GET /v1/models"),
+    got({ r.gone, r.cold.text:sub(1, 120) }))
 local by, ids = {}, {}
 for _, s in ipairs(r.spans) do by[s.trace] = s.model end
 local want, all = { ID, ID, "Big", "Big", ID }, #r.turns == 5
@@ -156,5 +165,5 @@ for i, t in ipairs(r.turns) do
     all = all and t.id ~= nil and not ids[t.id or ""] and by[t.id or ""] == want[i]
     ids[t.id or ""] = true
 end
-T:arm("13 TURN every reply carries the id of its own record", all and r.turns[5].status == 503, got(r.turns) .. got(by))
+T:arm("14 TURN every reply carries the id of its own record", all and r.turns[5].status == 503, got(r.turns) .. got(by))
 T:finish()

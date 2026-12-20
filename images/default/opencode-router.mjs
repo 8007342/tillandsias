@@ -166,7 +166,12 @@ const rawLane = payload => {
 async function rawCompletion(res, payload, controller) {
   const { signal } = controller;
   const lane = rawLane(payload);
-  if (!lane) return fail(res, 404, `No such raw lane. /v1/completions takes: ${Object.keys(rawLanes()).join(", ") || "none on this host"}.`);
+  if (!lane) {
+    const lanes = Object.keys(rawLanes());
+    return fail(res, 404, lanes.length
+      ? `/v1/completions takes a raw lane as "model": ${lanes.join(", ")}. For any other model, send POST /v1/chat/completions with "messages".`
+      : `This host has no raw lanes. Send POST /v1/chat/completions with "messages" instead.`);
+  }
   const model = String(rawLanes()[lane]);
   const span = newSpan(res);
   Object.assign(span, { role: "RAW", class: `raw:${lane}`, pinned: true, model, provider: "lemonade" });
@@ -192,7 +197,10 @@ async function rawCompletion(res, payload, controller) {
       const loaded = await send();
       return () => loaded;
     }).then(go => go && go());
-    if (!r) { span.outcome = "fit_fail"; return fail(res, 404, `model-not-served:${lane}`); }
+    if (!r) {
+      span.outcome = "fit_fail";
+      return fail(res, 404, `model-not-served:${lane}: its model is not downloaded on this host. Use another lane from GET /v1/models, or ask the operator to download it.`);
+    }
     span.outcome = r.ok ? "ok" : "upstream_err";
     const type = r.headers.get("content-type") || "application/json";
     res.writeHead(r.status, { "content-type": type, "cache-control": "no-store" });
@@ -3047,7 +3055,7 @@ async function handle(req, res) {
         return await experts(res, payload, controller);
       }
       // 3011-bx8e: a raw lane has no chat template; another model must not answer for it.
-      if (!isRoute && rawLane(payload)) return fail(res, 400, `${rawLane(payload)} takes a bare prompt: POST /v1/completions.`);
+      if (!isRoute && rawLane(payload)) return fail(res, 400, `${rawLane(payload)} takes a bare prompt, not chat messages. Send POST /v1/completions with {"model": "${rawLane(payload)}", "prompt": "<text>"}.`);
       // A chat turn takes serial() itself, for selection and loading only.
       if (!isRoute) deferProjectFile(payload);
       await (isRoute ? serial(() => routeOnly(res, payload, controller)) : route(req, res, payload, controller));
