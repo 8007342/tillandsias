@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: cpu-classifier-cache-ram-2048
+    field: unscoreable
+    value: ''
+    ts: "2026-12-20T00:01:16Z"
+    host: memo
+    replaces_sha256: "db4f020ef5c6dd6b5e83a7f24bb11a780b8868b9ec273e5c2b9b60cf2e10234d"
