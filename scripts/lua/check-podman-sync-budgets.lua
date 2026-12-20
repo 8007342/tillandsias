@@ -117,6 +117,22 @@ if #hatches > allowed then
     for _, line in ipairs(hatches) do log.raw(line) end
     verdict.emit("violation:escape-hatch-grew:" .. #hatches, 1)
 end
+-- 2717-hcm6: run_until_dropped is bounded by its guard (a drop kills and reaps,
+-- pinned by dropping_the_guard_kills_and_reaps_podman), so it is not one of the
+-- caller-owned spawns above. Its callers are counted all the same:
+--   1. readiness.rs watch_exit: `podman wait` beside the notify socket, dropped
+--      when the launch has its one outcome, at the latest at its deadline.
+--   2. that test itself.
+-- A third caller needs its own line here, in the same commit.
+local DROPPED_ALLOWED = 2
+local dropped = lines_matching([=[[.]run_until_dropped[(]]=], function(_, line)
+    return not text.is_match(line, [=[^[[:space:]]*//]=])
+end)
+if #dropped > DROPPED_ALLOWED then
+    log.raw("expected at most " .. DROPPED_ALLOWED .. " run_until_dropped caller(s); found " .. #dropped .. ":")
+    for _, line in ipairs(dropped) do log.raw(line) end
+    verdict.emit("violation:drop-bounded-spawn-grew:" .. #dropped, 1)
+end
 local capture = lines_matching("read_to_end", function(file, line)
     return file:find("tillandsias-podman/src/", 1, true) and not text.is_match(line, [=[^[[:space:]]*//]=])
 end)
