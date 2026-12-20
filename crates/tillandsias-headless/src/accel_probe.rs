@@ -1402,6 +1402,9 @@ struct VulkanPhysicalDevice {
     name: String,
 }
 
+/// `VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU`.
+#[cfg(any(target_os = "linux", test))]
+const VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: u32 = 1;
 /// `VK_PHYSICAL_DEVICE_TYPE_CPU`.
 #[cfg(any(target_os = "linux", test))]
 const VK_PHYSICAL_DEVICE_TYPE_CPU: u32 = 4;
@@ -1583,6 +1586,11 @@ fn promote_dxg_from_container_enumeration(
     }
     device.usable = true;
     device.unusable_reason = None;
+    // 1645-pu4d: the guest has no DRM evidence for the memory model; the
+    // driver's own device type settles the integrated case.
+    if device.memory_model.is_none() && real.device_type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU {
+        device.memory_model = Some("unified".to_string());
+    }
     if device.name_source.as_deref() != Some("enumerated") {
         device.name = real.name.clone();
         device.name_source = Some("enumerated".to_string());
@@ -4925,7 +4933,7 @@ fn physical_core_count() -> Option<u32> {
 /// did not exist at runtime. The envelope is the surface that makes it real.
 ///
 /// PINNED GRAMMAR (a closed vocabulary; agents branch on this, never on prose):
-///   accel_class=<workstation-gpu|mobile-npu|hybrid-gpu-npu|cpu-only>
+///   accel_class=<workstation-gpu|integrated-gpu|mobile-npu|hybrid-gpu-npu|cpu-only>
 ///   accel_gpu=<usable|present-unusable|none> accel_gpu_name=<slug|->
 ///   accel_npu=<usable|present-unusable|none> accel_npu_name=<slug|->
 ///   accel_reason=<reason|-> accel_cpu_cores=<n|-> accel_ram_gb=<n|->
@@ -4935,6 +4943,12 @@ fn physical_core_count() -> Option<u32> {
 /// a host whose accelerator cannot be delivered to a container reports
 /// `cpu-only` with `accel_reason` naming why. An agent picks model size from the
 /// class without probing hardware it cannot see.
+///
+/// ORDER 1645-pu4d. `integrated-gpu` is a usable GPU whose memory is the host's
+/// own (`accel_mem_model=unified`). `workstation-gpu` tells an agent that larger
+/// models are cheap; on a Radeon 860M through Dozen a 0.5B model decoded 1.23x
+/// slower on the GPU than on the CPU. A GPU whose memory model is not known
+/// keeps `workstation-gpu`.
 ///
 /// USABILITY IS DECIDED BY THE CONTAINER LANE, not by `usable`. A device record
 /// can carry `usable: true` together with `unusable_reason: cdi-spec-missing`
@@ -5010,6 +5024,7 @@ pub fn accel_envelope(doc: &CapabilityDocument) -> String {
 
     let class = match (gpu_state, npu_state) {
         ("usable", "usable") => "hybrid-gpu-npu",
+        ("usable", _) if mem_model(side, gpu) == "unified" => "integrated-gpu",
         ("usable", _) => "workstation-gpu",
         (_, "usable") => "mobile-npu",
         _ => "cpu-only",
@@ -7898,6 +7913,79 @@ GPU1:
         let after = accel_envelope(&doc);
         assert!(!after.contains("accel_class=cpu-only"), "{after}");
         assert!(after.contains("accel_gpu=usable"), "{after}");
+    }
+
+    /// ORDER 1645-pu4d. yolanda's Radeon 860M through Dozen read
+    /// `workstation-gpu`; the same listing with a discrete device still does.
+    #[test]
+    fn an_integrated_gpu_in_the_container_lane_is_not_a_workstation() {
+        let class_of = |device_type: u32| {
+            let mut doc = guest_view_dxg_doc();
+            assert!(super::promote_dxg_from_container_enumeration(
+                &mut doc,
+                &[vk_device(
+                    device_type,
+                    23,
+                    "Microsoft Direct3D12 (AMD Radeon(TM) 860M Graphics)",
+                )]
+            ));
+            accel_envelope(&doc)
+        };
+        let integrated = class_of(1);
+        assert!(
+            integrated.contains("accel_class=integrated-gpu accel_gpu=usable"),
+            "{integrated}"
+        );
+        assert!(
+            integrated.contains("accel_mem_model=unified"),
+            "{integrated}"
+        );
+        let discrete = class_of(2);
+        assert!(
+            discrete.contains("accel_class=workstation-gpu accel_gpu=usable"),
+            "{discrete}"
+        );
+    }
+
+    /// ORDER 1645-pu4d, on any side: the recorded memory model decides, an
+    /// unknown one changes nothing, and the other classes keep their names.
+    #[test]
+    fn the_memory_model_separates_an_integrated_gpu_from_a_workstation() {
+        let gpu = |lane: &str, reason: Option<&str>, mm: Option<&str>| {
+            let mut d = device("gpu", "some GPU", &[lane], reason);
+            d.memory_model = mm.map(str::to_string);
+            d
+        };
+        let npu = || device("npu", "AMD XDNA", &["container"], None);
+        for (devices, want) in [
+            (
+                vec![gpu("container", None, Some("unified"))],
+                "integrated-gpu",
+            ),
+            (
+                vec![gpu("container", None, Some("discrete"))],
+                "workstation-gpu",
+            ),
+            (vec![gpu("container", None, None)], "workstation-gpu"),
+            (
+                vec![gpu("container", None, Some("unified")), npu()],
+                "hybrid-gpu-npu",
+            ),
+            (
+                vec![
+                    gpu("host-native", Some("engine-missing"), Some("unified")),
+                    npu(),
+                ],
+                "mobile-npu",
+            ),
+            (
+                vec![gpu("host-native", Some("engine-missing"), Some("unified"))],
+                "cpu-only",
+            ),
+        ] {
+            let env = accel_envelope(&doc_with(devices));
+            assert!(env.starts_with(&format!("accel_class={want} ")), "{env}");
+        }
     }
 
     /// A software rasterizer is not the GPU (793-zumy criterion 3), and an

@@ -75,7 +75,7 @@ critical_path:
     expected_behavior: "ok: absent envelope is a named state"
 
   - step: "accel_class carries the full closed tier vocabulary"
-    command: "grep -Fq 'workstation-gpu' crates/tillandsias-headless/src/accel_probe.rs && grep -Fq 'mobile-npu' crates/tillandsias-headless/src/accel_probe.rs && grep -Fq 'hybrid-gpu-npu' crates/tillandsias-headless/src/accel_probe.rs && grep -Fq 'cpu-only' crates/tillandsias-headless/src/accel_probe.rs && echo 'ok: tier vocabulary complete'"
+    command: "grep -Fq 'workstation-gpu' crates/tillandsias-headless/src/accel_probe.rs && grep -Fq 'integrated-gpu' crates/tillandsias-headless/src/accel_probe.rs && grep -Fq 'mobile-npu' crates/tillandsias-headless/src/accel_probe.rs && grep -Fq 'hybrid-gpu-npu' crates/tillandsias-headless/src/accel_probe.rs && grep -Fq 'cpu-only' crates/tillandsias-headless/src/accel_probe.rs && echo 'ok: tier vocabulary complete'"
     timeout_ms: 3000
     expected_behavior: "ok: tier vocabulary complete"
 

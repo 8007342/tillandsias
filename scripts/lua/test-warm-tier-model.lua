@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:965-hz3f, spec:inference-container, order:2332-ae6r
+-- @trace order:965-hz3f, spec:inference-container, order:2332-ae6r, order:1645-pu4d
 --
 -- test-warm-tier-model.lua — images/default/lib-common.sh picks which tier model a forge warms, and
 -- the warmed model is the one expert-serve answers with. Ported from the .sh of the same name.
@@ -47,6 +47,7 @@ arm("1 gpu without 14b takes 7b", "qwen2.5:7b 0", pick("workstation-gpu", "qwen2
 arm("1 gpu with only 3b takes 3b", "qwen2.5:3b 0", pick("workstation-gpu", "qwen2.5:3b"))
 arm("2 the cpu floor prefers 0.5b, with 14b present", "qwen2.5:0.5b 0", pick("cpu-only", ALL))
 arm("2 mobile-npu uses the cpu floor", "qwen2.5:0.5b 0", pick("mobile-npu", ALL))
+arm("2 integrated-gpu uses the cpu floor (1645-pu4d)", "qwen2.5:0.5b 0", pick("integrated-gpu", ALL))
 arm("2 an unknown class uses the cpu floor", "qwen2.5:0.5b 0", pick("", ALL))
 arm("2 the cpu floor without 0.5b takes 3b", "qwen2.5:3b 0", pick("cpu-only", "qwen2.5:7b,qwen2.5:3b"))
 arm("2 the cpu floor never takes 7b", " 1", pick("cpu-only", "qwen2.5:7b,nomic-embed-text:latest"))
