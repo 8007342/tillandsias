@@ -7,7 +7,7 @@ Nothing is built. Rows are filed from this list.
       outside its list and stops at its turn limit. Record the result here. A limit that fails is `prompt-only`. Size S.
 - [x] 2. `tillandsias-plan roles check`: the schema, the refusals, the path rule, the call graph. Fixture with one arm for
       each refusal. Size M.
-- [ ] 3. `tillandsias-plan roles render` for Claude Code and OpenCode, as a pure function with recorded outputs. Size M.
+- [x] 3. `tillandsias-plan roles render` for Claude Code and OpenCode, as a pure function with recorded outputs. Size M.
 - [ ] 4. The two entrypoints write the rendered roles at start, behind a host-only flag that is off, with an off-proof
       test and a row that carries the flag's deadline. Size M.
 - [ ] 5. First-turn cost: count roles in the OpenCode first-turn measurement and put them first in each slim tier's drop
