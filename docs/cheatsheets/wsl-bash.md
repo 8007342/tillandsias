@@ -2,9 +2,10 @@
 tags: [wsl, windows, linux, bash, podman, filesystems]
 languages: [bash]
 since: 2024-01-01
-last_verified: 2026-04-27
+last_verified: 2026-12-19
 sources:
   - https://learn.microsoft.com/en-us/windows/wsl/filesystems
+  - https://learn.microsoft.com/en-us/windows/wsl/basic-commands
 authority: high
 status: current
 ---
@@ -194,65 +195,26 @@ To apply changes: `wsl --shutdown` then relaunch.
 
 ## Podman on WSL2
 
-Tillandsias uses Podman for container orchestration. On Windows, Podman runs inside WSL2.
+@trace spec:wsl-runtime, spec:windows-native-tray
 
-@trace spec:podman-orchestration
+Tillandsias runs its own WSL2 distro, named `tillandsias`, and podman runs inside it. The tray imports the distro with `wsl --import` and keeps it under `%LOCALAPPDATA%\tillandsias\wsl`. Every container (proxy, git mirror, inference, vault, forges) runs in that one distro.
 
-### Two Approaches
+There is nothing for a user to install or start: no Podman for Windows, no `podman.exe` on PATH, no distro of their own. `podman machine` is not the Tillandsias path; do not run it or suggest it.
 
-| | Podman Machine (default) | Direct WSL2 Podman |
-|---|---|---|
-| Install | `winget install RedHat.Podman` | `apt install podman` inside WSL distro |
-| How it works | Creates a dedicated WSL2 distro (`podman-machine-default`) | Podman runs in your existing WSL2 distro |
-| Management | `podman machine init/start/stop` | Start WSL, podman is always available |
-| Memory | Separate VM, additional overhead | Shared with your WSL2 distro |
-| Windows integration | `podman.exe` on Windows PATH | Must invoke via `wsl.exe podman ...` |
-| Port forwarding | Automatic | Automatic (WSL2 handles it) |
-| Rootless | Yes | Yes |
-
-### Podman Machine (What Tillandsias Uses)
-
-Podman Machine creates and manages a dedicated WSL2 distribution:
+To look at the containers from Windows:
 
 ```powershell
-podman machine init          # Downloads ~1GB fedora-based WSL2 distro
-podman machine start         # Starts the WSL2 distro
-podman machine list          # Shows status
-podman machine stop          # Stops the distro (frees memory)
+wsl -d tillandsias --exec podman ps --all
+wsl -d tillandsias --exec podman logs <container>
 ```
 
-The Windows `podman.exe` binary communicates with the Podman service running inside this WSL2 distro via a Unix socket forwarded over named pipes.
-
-**Config paths on Windows:**
-
-| Item | Path |
+| If you see | Then |
 |---|---|
-| Machine config | `%USERPROFILE%\.config\containers\podman\machine\wsl\` |
-| Machine images | `%USERPROFILE%\.local\share\containers\podman\machine\wsl\` |
-| Podman events | `%USERPROFILE%\.local\share\containers\podman\podman\` |
+| `podman` is not recognized in PowerShell | Expected. Go through `wsl -d tillandsias --exec podman ...` |
+| No `tillandsias` in `wsl -l -v` | The tray has not set the distro up yet. Start the tray |
+| Other distros in `wsl -l -v` | They belong to the user. Leave them alone |
 
-### Direct WSL2 Podman
-
-If you install Podman directly inside a WSL2 Ubuntu/Fedora distro, it runs without an additional VM layer:
-
-```bash
-# Inside WSL2 (Ubuntu)
-sudo apt update && sudo apt install podman
-podman run --rm hello-world
-```
-
-**Advantages:** Lower memory, no separate machine to manage, tighter integration with WSL2 workflow.
-
-**Disadvantages:** No `podman.exe` on the Windows side. Must invoke via `wsl.exe -d Ubuntu -- podman ...` or work entirely within WSL.
-
-### Tillandsias Strategy
-
-Tillandsias uses `podman machine` because:
-1. The Windows installer (`install.ps1`) can set it up automatically.
-2. `podman.exe` is available on the Windows PATH, so `Command::new("podman")` works from the Rust binary.
-3. No assumption about which WSL2 distro the user has installed.
-
-The `Os::needs_podman_machine()` check in `state.rs` auto-starts the machine if it is stopped.
+How the distro is made and started: `cheatsheets/runtime/wsl2-provisioning.md`.
 
 ## Common WSL + Windows Interop Issues
 
@@ -260,7 +222,7 @@ The `Os::needs_podman_machine()` check in `state.rs` auto-starts the machine if 
 |---|---|---|
 | `wsl --install` needs reboot | WSL2 requires Hyper-V, first install enables it | Reboot, then run again |
 | "Catastrophic failure" on `wsl` | Corrupt WSL installation | `wsl --update` or reinstall |
-| Podman machine won't start after sleep | WSL2 VM state stale after hibernate | `podman machine stop && podman machine start` |
+| The `tillandsias` distro stops answering after sleep | WSL2 VM state stale after hibernate | Quit the tray, run `wsl --terminate tillandsias`, start the tray |
 | Slow file access in `/mnt/c/` | 9P protocol overhead in WSL2 | Store working files in WSL filesystem |
 | DNS resolution fails in WSL2 | WSL2 auto-generates `/etc/resolv.conf` incorrectly | `[network] generateResolvConf = false` in `/etc/wsl.conf` |
 | Clock drift in WSL2 | VM clock drifts after sleep/hibernate | `sudo hwclock -s` or `wsl --shutdown` and relaunch |
@@ -300,7 +262,7 @@ Changes require `wsl --shutdown` to take effect.
 wsl -l -v
 #   NAME              STATE    VERSION
 #   Ubuntu            Running  2
-#   podman-machine    Running  2
+#   tillandsias       Running  2
 
 # Check if inside WSL
 uname -r    # Contains "microsoft" for WSL2, "Microsoft" for WSL1
@@ -312,15 +274,20 @@ wslpath -w /home/alice           # \\wsl.localhost\Ubuntu\home\alice
 # Check interop
 echo $PATH | tr ':' '\n' | grep mnt    # Shows Windows PATH entries
 
-# Restart WSL entirely
+# Stop one distro (it starts again on next use)
+wsl --terminate Ubuntu
+
+# Stop every distro at once, Tillandsias included
 wsl --shutdown
 
-# Check Podman machine status
-podman machine list
-podman machine inspect
+# Check the Tillandsias containers
+wsl -d tillandsias --exec podman ps --all
 ```
 
 ## Provenance
 
-- https://learn.microsoft.com/en-us/windows/wsl/filesystems — Microsoft WSL filesystem guide; `/mnt/` mount points for Windows drives (`C:\` → `/mnt/c/`), 9P protocol performance cost, `\\wsl$\` UNC access, `wslpath` utility, recommendation to store files on the native side for best performance
-- **Last updated:** 2026-04-27
+Both pages were fetched on 2026-12-19 (page metadata: updated 2026-06-02).
+
+- https://learn.microsoft.com/en-us/windows/wsl/filesystems: `/mnt/` mounts for Windows drives, `\\wsl$` access, the `.exe` suffix, and storing files on the side that uses them. It does not mention `wslpath`, `\\wsl.localhost` or `appendWindowsPath`; those parts of this sheet were not re-checked.
+- https://learn.microsoft.com/en-us/windows/wsl/basic-commands: `wsl --import`, `--terminate`, `--shutdown` and `-l -v`.
+- The podman section: `crates/tillandsias-vm-layer/src/wsl.rs` (`DEFAULT_WSL_DISTRO`, `install_root`), and `wsl -d tillandsias --exec podman ps --all` run on a Windows host on 2026-12-19.
