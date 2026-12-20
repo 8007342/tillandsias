@@ -561,7 +561,7 @@ mod tests {
         assert_eq!(engine_version(None), "unknown");
     }
 
-    /// 2978-9rkv. The llamacpp recipe as macuahuitl's Lemonade 2026.50.5 answers it.
+    /// 2978-9rkv. The llamacpp recipe as Lemonade 2026.50.5 answers it on an NVIDIA host.
     #[test]
     fn the_gpu_backend_is_the_one_lemonade_serves_that_gpu_with() {
         let nv = r#"{"recipes":{"llamacpp":{"default_backend":"cuda","backends":{
@@ -574,7 +574,7 @@ mod tests {
         assert_eq!(gpu_backend(Some(&no_default), "nvidia"), "cuda");
         // Unsupported, so not used; and nothing else lists that GPU.
         assert_eq!(gpu_backend(Some(nv), "amd"), "vulkan");
-        // doris: both list the AMD GPU, and Lemonade's default is vulkan.
+        // An AMD host: both list the AMD GPU, and Lemonade's default is vulkan.
         let amd = r#"{"recipes":{"llamacpp":{"default_backend":"vulkan","backends":{
             "rocm":{"state":"installed","devices":["amd_gpu"]},
             "vulkan":{"state":"installed","devices":["amd_gpu","cpu"]}}}}}"#;

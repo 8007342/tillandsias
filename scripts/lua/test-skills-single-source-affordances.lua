@@ -67,6 +67,9 @@ end))
 arm("1 second-source refuses with why and remedy",
     rc == 1 and so == "violation:second-source:.rt/skills/alpha" and afforded(se), "rc=" .. tostring(rc) .. " " .. so .. " | " .. se)
 
+if not require("common.fixture").makes_links() then
+    out.line("skip: 2 3 this host makes no symlinks (Windows)")
+else
 rc, so, se = check(repo("absolute", function(dir)
     proc.run{ argv = { "ln", "-s", dir .. "/skills/alpha", dir .. "/.rt/skills/alpha" } }
 end))
@@ -78,6 +81,7 @@ rc, so, se = check(repo("dangling", function(dir)
 end))
 arm("3 dangling-link refuses with why and remedy",
     rc == 1 and so:find("violation:dangling-link:.rt/skills/alpha", 1, true) == 1 and afforded(se), "rc=" .. tostring(rc) .. " " .. so .. " | " .. se)
+end
 
 -- 4 static
 local src = fs.read(SUBJECT) or ""

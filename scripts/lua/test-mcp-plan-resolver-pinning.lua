@@ -56,7 +56,7 @@ for _, name in ipairs{ "project-info", "forge-plan" } do
         fns = fns .. body
     end
     local function res(cwd, home, index)
-        local r = sh(fns .. 'p="$(resolve_plan_index </dev/null)"; printf "%s" "${p#"$W"/}"\n', cwd, home, index)
+        local r = sh(fns .. 'p="$(resolve_plan_index </dev/null)"; p="${p#"$W"/}"; ! command -v cygpath >/dev/null 2>&1 || p="${p#"$(cygpath -m "$W")"/}"; printf "%s" "$p"\n', cwd, home, index)
         return r.stdout or "", "[" .. (r.stdout or "") .. "] rc=" .. tostring(r.code) .. " " .. (r.stderr or "")
     end
     local OWN, HOME_ = "runtime/plan/index.yaml", "home/src/tillandsias/plan/index.yaml"
