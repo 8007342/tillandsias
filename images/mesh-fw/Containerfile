@@ -1,0 +1,9 @@
+# @trace spec:fleet-vpn, order:3009-tau8
+# Tillandsias Mesh firewall: nftables only. `tillandsias --mesh-login` runs it
+# once in the Mesh node's own pod, BEFORE the node starts, to write
+# `table inet tillandsias_mesh` (replies, then new TCP 48650, then drop; the
+# forward chain drops everything), and again after enrolment to read the
+# table back. Never long-running, never on a network of its own.
+FROM docker.io/library/alpine:3.20
+RUN apk add --no-cache nftables
+ENTRYPOINT []

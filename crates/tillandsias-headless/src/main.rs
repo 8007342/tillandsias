@@ -3149,6 +3149,9 @@ fn image_specs(root: &Path, image_name: &str) -> Result<(PathBuf, PathBuf), Stri
         // 2959-c7x8: the opt-in Lean 4 toolchain. Not an INIT image: built on
         // the forge's first `lean`, `lake` or `lean-mcp` (toolchain_exec::prepare).
         "lean" => "images/lean",
+        // 3009-tau8: the Mesh firewall (nftables only). Not an INIT image:
+        // built on the first `--mesh-login`.
+        "mesh-fw" => "images/mesh-fw",
         // 1874-b9tg: local image generation. Not an INIT image: built on
         // first use through ensure_image_exists.
         "imagegen" => "images/imagegen",
@@ -4808,6 +4811,15 @@ fn lane_images_to_ensure<'a>(images: &[&'a str], no_local_inference: bool) -> Ve
         .copied()
         .filter(|i| !(no_local_inference && *i == "inference"))
         .collect()
+}
+
+/// 3009-tau8: the Mesh firewall image's tag, built on first use.
+#[cfg(feature = "vault")]
+pub(crate) fn mesh_fw_image(debug: bool) -> Result<String, String> {
+    let version = VERSION.trim();
+    let root = resolve_runtime_asset_root(version, debug)?;
+    ensure_versioned_images(&root, &["mesh-fw"], version, debug)?;
+    Ok(versioned_image_tag("mesh-fw", version))
 }
 
 fn ensure_versioned_images(

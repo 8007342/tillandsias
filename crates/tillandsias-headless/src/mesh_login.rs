@@ -25,7 +25,6 @@ pub(crate) const MESH_POD: &str = "tillandsias-mesh";
 pub(crate) const MESH_CONTAINER: &str = "tillandsias-warp";
 pub(crate) const MESH_VOLUME: &str = "tillandsias-mesh-state";
 pub(crate) const MESH_SECRET: &str = "tillandsias-mesh-node-token";
-pub(crate) const MESH_FW_IMAGE: &str = "localhost/tillandsias-mesh-fw:latest";
 pub(crate) const MESH_EGRESS_NET: &str = "tillandsias-egress";
 pub(crate) const MESH_LINK_PORT: u16 = 48650;
 /// Where a Mesh node is added in the Cloudflare One dashboard.
@@ -55,6 +54,8 @@ pub(crate) trait MeshHost {
     fn read_token(&self) -> Result<String, String>;
     fn now_unix(&self) -> u64;
     fn sleep_secs(&self, s: u64);
+    /// The firewall image's tag, built on first use.
+    fn fw_image(&self) -> Result<String, String>;
 }
 
 fn args(a: &[&str]) -> Vec<String> {
@@ -250,7 +251,18 @@ fn start_node(h: &dyn MeshHost, image: &str, token: &str, out: &mut dyn Write) -
             "run `tillandsias --ensure-enclave`, then `tillandsias --mesh-login` again",
         );
     }
-    let fw = firewall_ruleset();
+    let fw = match h.fw_image() {
+        Ok(t) => t,
+        Err(e) => {
+            return refuse(
+                out,
+                &format!("mesh-login:firewall-image:{e}"),
+                "the nftables image that writes the firewall could not be built, so the node was not started",
+                "run `tillandsias --mesh-login --debug` to see the build error",
+            );
+        }
+    };
+    let rules = firewall_ruleset();
     let fw_run = args(&[
         "run",
         "--rm",
@@ -259,17 +271,17 @@ fn start_node(h: &dyn MeshHost, image: &str, token: &str, out: &mut dyn Write) -
         MESH_POD,
         "--cap-drop=ALL",
         "--cap-add=NET_ADMIN",
-        MESH_FW_IMAGE,
+        fw.as_str(),
         "nft",
         "-f",
         "-",
     ]);
-    if let Err(e) = step(fw_run, Some(fw.as_bytes())) {
+    if let Err(e) = step(fw_run, Some(rules.as_bytes())) {
         return refuse(
             out,
             &format!("mesh-login:firewall:{e}"),
             "the firewall could not be written before the node starts, so the node was not started",
-            "build the mesh firewall image (`tillandsias --init`), then run `tillandsias --mesh-login` again",
+            "run `tillandsias --mesh-login --debug`; the nft error is named above",
         );
     }
     let _ = writeln!(out, "ok:mesh-login:firewall-before-connect");
@@ -319,7 +331,7 @@ fn start_node(h: &dyn MeshHost, image: &str, token: &str, out: &mut dyn Write) -
             MESH_POD,
             "--cap-drop=ALL",
             "--cap-add=NET_ADMIN",
-            MESH_FW_IMAGE,
+            fw.as_str(),
             "nft",
             "list",
             "table",
@@ -426,6 +438,9 @@ impl MeshHost for LiveHost {
     fn sleep_secs(&self, s: u64) {
         std::thread::sleep(std::time::Duration::from_secs(s));
     }
+    fn fw_image(&self) -> Result<String, String> {
+        crate::mesh_fw_image(self.store.debug)
+    }
 }
 
 /// The binary's entry for the three flags. Returns the exit code.
@@ -526,6 +541,9 @@ mod tests {
             1_800_000_000
         }
         fn sleep_secs(&self, _: u64) {}
+        fn fw_image(&self) -> Result<String, String> {
+            Ok("localhost/tillandsias-mesh-fw:test".into())
+        }
     }
 
     fn fake() -> Fake {

@@ -1,0 +1,4 @@
+# @trace spec:fleet-vpn, order:3009-tau8
+# Egress tiers for this image (openspec change curated-egress-tiers).
+tiers: [none]
+reason: writes and reads one nftables table in the Mesh node's namespace; never reaches out
