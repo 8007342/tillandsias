@@ -17,6 +17,7 @@
 --   17 the selector's exit contract: --batch exits 1 held, 0 clean, 2 blind (select-work-batch.lua)
 --   11 on msys: a caller deadline cuts a fold (no trap can run there), and the next run sweeps it
 --   18 the sweep: a dead owner and an old pid-less extract go; a live owner and a fresh one stay
+--   19 a sibling is read through fold-at, and its one file lies inside the checkout, not in TMPDIR
 --
 -- 2392-9zcp: the subject is the Lua decider, run by the real plan binary (the runner); the
 -- stubs only answer its folds, through TILLANDSIAS_PLAN_BIN.
@@ -107,11 +108,13 @@ T:arm("9 a run prints a machine-readable verdict line", text.contains(free.out, 
 x = check(NONE, nil, "NO-SUCH-PACKET-1091", "--no-fetch")
 T:arm("10 a packet nothing knows is unknown, not ok", says(x, 2, "unknown-packet:"), x.why)
 
-fs.mkdir(w.rel .. "/xtmp"); fs.mkdir(w.rel .. "/block")
+-- 2982-uq5h: extracts live in the checkout. XTMP stands in for the system temp folder and stays empty.
+local XDIR = "/target/scratch/claims-across-branches"
+fs.mkdir(w.rel .. "/xtmp"); fs.mkdir(g.rel .. XDIR); fs.mkdir(w.rel .. "/block")
 exe(w.rel .. "/block/tillandsias-plan", "#!/bin/sh\necho $$ >\"" .. w.abs .. "/block/started\"\nread _ <\"" .. w.abs .. "/block/fifo\"\n")
 local function xleft()
     local k = 0
-    for _, f in ipairs(fs.list(w.rel .. "/xtmp")) do if f:match("^xbranch%.") then k = k + 1 end end
+    for _, f in ipairs(fs.list(g.rel .. XDIR)) do if f:match("^xbranch%.") then k = k + 1 end end
     return k
 end
 -- 2392-tv47: a TERM from Git Bash to a native runner is not how anything on Windows ends a decider, and
@@ -135,7 +138,8 @@ else
 local r = T:run{ SH, "-s", "--", g.abs, w.abs, CHECK, RUNNER, cwd = g.abs, env_unset = { "TILLANDSIAS_*", "GIT_*", "CARGO_TARGET_DIR" }, timeout_ms = 120000, stdin = [==[
 cd "$1" || exit 90
 W="$2"; mkfifo "$W/block/fifo" || exit 91
-left() { n=0; for f in "$W"/xtmp/xbranch.*; do [ -e "$f" ] && n=$((n + 1)); done; echo "$n"; }
+X="$1/target/scratch/claims-across-branches"
+left() { n=0; for f in "$X"/xbranch.*; do [ -e "$f" ] && n=$((n + 1)); done; echo "$n"; }
 TMPDIR="$W/xtmp" TILLANDSIAS_PLAN_BIN="$W/block/tillandsias-plan" "$4" script run "$3" -- SOME-PKT --no-fetch </dev/null >/dev/null 2>&1 & c=$!
 i=0; while [ ! -s "$W/block/started" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 live="$(left)"
@@ -145,7 +149,7 @@ wait "$c" 2>/dev/null; rc=$?
 # 2392-9zcp: the fold shell leads its OWN process group (tillandsias-exec process_group(0)), so a TERM
 # to the runner never reaches it and its trap is no guarantee. The bound is the next run's sweep, as on
 # msys: end the orphaned fold group abruptly (no trap), wait for its owner pid to die.
-for d in "$W"/xtmp/xbranch.*; do
+for d in "$X"/xbranch.*; do
     [ -e "$d" ] || continue
     p="${d##*/xbranch.}"; p="${p%%.*}"
     kill -KILL -- "-$p" 2>/dev/null || kill -KILL "$p" 2>/dev/null
@@ -159,11 +163,7 @@ local after = check(FREE, "export TMPDIR='" .. w.abs .. "/xtmp'\n")
 T:arm("11b the next run sweeps the extract a killed run left", xleft() == 0 and says(after, 0, "ok:cross-branch-claims:"), xleft() .. " left (" .. got .. "); " .. after.why)
 end
 x = check(FREE, "export TMPDIR='" .. w.abs .. "/xtmp'\n")
-local n = 0
-for _, f in ipairs(fs.list(w.rel .. "/xtmp")) do
-    if f:match("^xbranch%.") then n = n + 1 end
-end
-T:arm("12 nor does a normal run, which still reads ok", says(x, 0, "ok:cross-branch-claims:") and n == 0, n .. " " .. x.why)
+T:arm("12 nor does a normal run, which still reads ok", says(x, 0, "ok:cross-branch-claims:") and xleft() == 0, xleft() .. " " .. x.why)
 
 sibling(anc)
 x = check(HOLD)
@@ -201,13 +201,14 @@ sibling(osx)
 fs.mkdir(w.rel .. "/foldat")
 local function fold_at_stub(status)
     exe(w.rel .. "/foldat/tillandsias-plan", "#!/bin/sh\nif [ \"$1\" = fold-at ]; then echo \"$2\" >\"$3\"; exit 0; fi\n"
-        .. "[ \"$1\" = --index ] || exit 0\nls \"${2%/*}\" >>\"" .. w.abs .. "/foldat/seen\"\n"
+        .. "[ \"$1\" = --index ] || exit 0\necho \"index=$2\" >>\"" .. w.abs .. "/foldat/seen\"\nls \"${2%/*}\" >>\"" .. w.abs .. "/foldat/seen\"\n"
         .. "[ \"$(cat \"$2\")\" = origin/osx-next ] || exit 1\necho \"PKT\t" .. status .. "\tsome-packet-name\"\n")
 end
 fold_at_stub("ready")
-x = check(w.abs .. "/foldat/tillandsias-plan")
+x = check(w.abs .. "/foldat/tillandsias-plan", "export TMPDIR='" .. w.abs .. "/xtmp'\n")
 local seen = fs.exists(w.rel .. "/foldat/seen") and fs.read(w.rel .. "/foldat/seen") or "nothing"
 T:arm("19a a sibling is folded by fold-at and its fragments are not unpacked", says(x, 0, "ok:cross-branch-claims:1 ") and not text.contains(seen, "index.d"), seen .. " " .. x.why)
+T:arm("19c the folded file lies inside the checkout, not in the system temp folder", text.contains(seen, XDIR .. "/xbranch.") and not text.contains(seen, "/xtmp/"), seen)
 fold_at_stub("in_progress")
 x = check(w.abs .. "/foldat/tillandsias-plan")
 T:arm("19b a claim read that way is still reported", says(x, 1, "claimed-elsewhere:SOME-PKT:osx-next"), x.why)
@@ -217,13 +218,13 @@ T:arm("19b a claim read that way is still reported", says(x, 1, "claimed-elsewhe
 fs.mkdir(w.rel .. "/sweep")
 local sw = T:run{ SH, "-s", "--", g.abs, w.abs .. "/sweep", CHECK, RUNNER, FREE, cwd = g.abs, env_unset = { "TILLANDSIAS_*", "GIT_*", "CARGO_TARGET_DIR" }, timeout_ms = 300000, stdin = [==[
 cd "$1" || exit 90
-S="$2"; sleep 120 & live=$!
+O="$2"; S="$1/target/scratch/claims-across-branches"; sleep 120 & live=$!
 mkdir -p "$S/xbranch.999999.dead/plan" "$S/xbranch.OLDLEGACY/plan" "$S/xbranch.NEWLEGACY/plan" "$S/xbranch.$live.live/plan"
 # 2614-tchd: GNU touch -d, then BSD touch -t (darwin's touch rejects '2 hours ago').
 touch -d '2 hours ago' "$S/xbranch.OLDLEGACY" 2>/dev/null || touch -t "$(date -v-2H +%Y%m%d%H%M)" "$S/xbranch.OLDLEGACY"
-TMPDIR="$S" TILLANDSIAS_PLAN_BIN="$5" "$4" script run "$3" -- SOME-PKT --no-fetch </dev/null >"$S/out" 2>"$S/err"; echo "rc=$?"
+TMPDIR="$O" TILLANDSIAS_PLAN_BIN="$5" "$4" script run "$3" -- SOME-PKT --no-fetch </dev/null >"$O/out" 2>"$O/err"; echo "rc=$?"
 for n in 999999.dead OLDLEGACY NEWLEGACY "$live.live"; do [ -d "$S/xbranch.$n" ] && echo "kept:${n#$live.}" || echo "gone:${n#$live.}"; done
-grep -o 'swept-stale-extracts:[0-9]*' "$S/err"
+grep -o 'swept-stale-extracts:[0-9]*' "$O/err"
 kill "$live" 2>/dev/null
 ]==] }
 local so = (sw.stdout or ""):gsub("\r", "")
