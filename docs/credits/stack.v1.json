@@ -298,6 +298,13 @@
       "title": "tillandsias-lean image"
     },
     {
+      "description": "built from images/mesh-fw/Containerfile",
+      "id": "image:mesh-fw",
+      "kind": "container-image",
+      "optional_source": "unknown",
+      "title": "tillandsias-mesh-fw image"
+    },
+    {
       "description": "built from images/proxy/Containerfile",
       "id": "image:proxy",
       "kind": "container-image",
@@ -11114,6 +11121,18 @@
       "kind": "package",
       "optional": false,
       "to": "pkg:debian:zstd"
+    },
+    {
+      "from": "image:mesh-fw",
+      "kind": "base-image",
+      "optional": false,
+      "to": "oci:docker.io/library/alpine:3.20"
+    },
+    {
+      "from": "image:mesh-fw",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:alpine:nftables"
     },
     {
       "from": "image:proxy",
@@ -57996,6 +58015,7 @@
       "optional": false,
       "pulled_by": [
         "image:git",
+        "image:mesh-fw",
         "image:web"
       ],
       "source": "images/git/Containerfile",
@@ -58410,6 +58430,23 @@
       ],
       "source": "images/enclave-fetch/Containerfile",
       "version": "1.1.0-r0"
+    },
+    {
+      "homepage": "https://pkgs.alpinelinux.org/packages?name=nftables",
+      "homepage_kind": "package-index",
+      "id": "pkg:alpine:nftables",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apk; no built image was asked, so no licence is recorded",
+      "name": "nftables",
+      "optional": true,
+      "pulled_by": [
+        "image:mesh-fw"
+      ],
+      "source": "images/mesh-fw/Containerfile",
+      "version": "unknown"
     },
     {
       "homepage": "https://pkgs.alpinelinux.org/packages?name=nss-tools",
@@ -61816,16 +61853,16 @@
   },
   "schema": "tillandsias-stack/v1",
   "summary": {
-    "components": 59,
-    "edges": 3190,
+    "components": 60,
+    "edges": 3192,
     "license_families": {
       "model": 7,
       "permissive": 1721,
       "service": 15,
       "strong-copyleft": 27,
-      "unknown": 164,
+      "unknown": 165,
       "weak-copyleft": 20
     },
-    "nodes": 1954
+    "nodes": 1955
   }
 }

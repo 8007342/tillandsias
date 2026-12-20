@@ -32,10 +32,11 @@ pub(crate) const ADD_NODE_URL: &str =
     "https://one.dash.cloudflare.com/?to=/:account/networks/connectors/cloudflare-mesh";
 /// The image's terms, for the operator to read before accepting them.
 pub(crate) const IMAGE_TERMS_URL: &str = "https://hub.docker.com/r/cloudflare/mesh";
-/// The `cloudflare/mesh` image pinned by digest. Empty until the operator
-/// has accepted the image's terms and a digest is recorded: an empty pin
-/// refuses rather than pulling `latest`.
-pub(crate) const MESH_IMAGE_PIN: &str = "";
+/// The `cloudflare/mesh` image pinned by digest. The operator accepted its
+/// licence on 2026-12-20 ("Yes, we want to use the cloudflare image and
+/// accept its license"); pulled on yoga 2026-12-20T21:03Z, image created
+/// 2026-10-20. An empty pin refuses rather than pulling `latest`.
+pub(crate) const MESH_IMAGE_PIN: &str = "docker.io/cloudflare/mesh@sha256:1c135f07ddac619562f45da5816b25d3ac7663a491c2a065bd83c005007dec5e";
 /// The Mesh address range.
 const MESH_V4: (u32, u32) = (0x6460_0000, 0xfff0_0000); // 100.96.0.0/12
 
