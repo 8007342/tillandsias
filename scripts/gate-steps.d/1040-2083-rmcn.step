@@ -1,0 +1,16 @@
+# Gate step 2083-rmcn — data, not code (order 1072-b7eq).
+#
+# The Claude forge entrypoint joins Remote Control as <project>-forge only when
+# the installed claude advertises --remote-control. The fixture cuts the REAL
+# append_claude_remote_control_args out of entrypoint-forge-claude.sh and runs
+# it against stub CC_BIN binaries, plus a wiring arm. It was an orphan .sh
+# (never bound) until this Lua port bound it; mutating the --help match turns
+# arm 1 red.
+#
+# STEP_LUA is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking the Claude forge joins Remote Control only when claude supports it (2083-rmcn)"
+STEP_LUA="scripts/lua/test-claude-forge-remote-control-args.lua"
+STEP_ERROR="the Claude forge entrypoint no longer appends --remote-control/--name exactly when a session name is set and claude advertises the flag, or never calls the helper (2083-rmcn)"
+STEP_OK="Claude forge remote-control args check passed"
+STEP_SECOND_REGIME="macbookair 2026-12-05 darwin ok:claude-forge-remote-control-args:4 arms"
+STEP_READS="scripts/lua/test-claude-forge-remote-control-args.lua images/default/entrypoint-forge-claude.sh"

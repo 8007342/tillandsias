@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-local-router-counts-a-downsized-lemonade-model-as-loaded
+    order: 2690-4e6h
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [local-models, lemonade, router]
+    size: S
+    related: [2587-rbsy, 2683-g4e6]
+    title: |
+      opencode-router.mjs reads Lemonade 2026.50.7's downsized/in_use status as loaded, so an idle role model still serves
+    context: |
+      Lemonade 2026.50.7 /health status values are loading, ready, in_use, downsizing, downsized, evicting, unloaded
+      (lemonade-sdk/lemonade docs/api/lemonade.md); its eviction engine downsizes a model idle 60 s and evicts one idle
+      300 s unless pinned (src/cpp/server/eviction_engine.cpp). The router counted only "ready" as loaded and any other
+      status as a load in flight, so on doris 2026-12-08 an OpenCode turn got "Qwen3.6-35B-A3B-MTP-GGUF is not loaded"
+      while that model was loaded and downsized. Pinning role models (the tray's warmth job, A3) is the other half.
+    exit_criteria:
+      - 'arm 14 DOWNSIZED in test-local-models-role-map.lua: a downsized role model serves, a loading one is busy'
+    verifiable_closure: 'tillandsias-plan script run scripts/lua/test-local-models-role-map.lua prints ok:local-models-role-map:14 arms.'
+    unscoreable: 'pinned by an existing Lua fixture arm, not a litmus'
+    next_action: Land; A3 warmth pins role models in the tray.
+events:
+  - packet_id: the-local-router-counts-a-downsized-lemonade-model-as-loaded
+    event: {type: note, ts: "2026-12-08T01:33:14Z", host: doris-forge, summary: "claimed at filing by doris-forge"}

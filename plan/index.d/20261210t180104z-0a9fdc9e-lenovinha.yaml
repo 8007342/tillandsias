@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: withdraw-the-never-wired-readme-pre-push-hook-installer-and-its-spec-requirement
+    field: status
+    value: in_progress
+    ts: "2026-12-10T18:01:04Z"
+    host: lenovinha
+    story: shell-retire-bundle-20261210
+
+events:
+  - packet_id: withdraw-the-never-wired-readme-pre-push-hook-installer-and-its-spec-requirement
+    event:
+      type: note
+      ts: "2026-12-10T18:01:04Z"
+      host: lenovinha
+      summary: |-
+        claimed 2026-12-10 for the shell-retirement bundle (coordinator queue item 1)

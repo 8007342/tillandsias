@@ -1,0 +1,37 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yolanda on the coordinator's ask, 2026-12-07: B-W1 of context-metered-local-experts-router.
+packets:
+- packet_id: router-context-meter-headers-and-over-budget
+  order: 2691-pmru
+  status: ready
+  kind: feature
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: windows
+  capability_tags: [forge, router, local-models, context-budget]
+  related: [2679-ssp7, 2685-8mn5]
+  title: "router context meter: x-context-* headers on every local turn, typed over-budget answer"
+  context: |
+    B-W1 of context-metered-local-experts-router (coordinator, 2026-12-07): "router context meter,
+    x-context-{tokens,schema-tokens,budget,profile} headers on every local turn plus over-budget
+    behaviour, litmus router-context-meter, building on #2069". Header contract agreed with yoga's B0
+    meter (2685-8mn5): x-context-chars, x-context-schema-chars, x-context-tokens,
+    x-context-schema-tokens, x-context-token-source, x-context-budget, x-context-profile, x-context-over.
+    yoga measured on Qwen3-4B that ceil(chars/3) under-counts tool turns by 51% and over-counts prose
+    29-39%, so schema tokens come from a measured per-model constant + per-tool cost when one exists.
+  next_action: >-
+    Count on the router's forwarded body; stamp the eight headers on every local turn (experts
+    passthrough excluded). Over budget with a calibrated source: a typed explain() refusal, never a
+    silent trim. With only the chars/3 estimate: report, do not refuse. Windows budget 8192 tokens
+    (25% of 32768).
+  exit_criteria:
+    - "litmus:router-context-meter fails on linux-next before the change and passes after."
+    - "Headers present on plain, streamed and tool-carrying local turns; absent on tillandsias-experts/* turns."
+    - "Over-budget refusal only when token-source is calibrated; estimate-only turns are reported, not refused."
+  verifiable_closure: "litmus:router-context-meter on trunk."
+  unscoreable: "unpinnable-until-the-guard-exists (future litmus: litmus-router-context-meter.yaml)"
+  notes: |
+    size: M
+  events:
+  - {type: filed, ts: "2026-12-08T02:19:00Z", host: yolanda, summary: 'B-W1, minted on the coordinator ask'}

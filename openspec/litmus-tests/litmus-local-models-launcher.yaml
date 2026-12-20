@@ -1,0 +1,35 @@
+# @trace spec:default-image, spec:simplified-tray-ux
+# @trace order:2573-lmlb
+#
+# The tray's "Local Models" launcher (operator direction 2026-12-04): OpenCode
+# on the host's Lemonade models, --auto, "Router LemonadeLocal" as default
+# agent; relay on Windows, inference:13305 on Linux; a one-line reason on
+# Windows when Lemonade is unreachable, CPU ollama fallback only on Linux.
+# Red before 2573-lmlb: 7 of 7 arms failed on work/2572-lmpa + linux-next.
+name: litmus:local-models-launcher
+spec: default-image
+phase: pre-build
+description: Every tray carries an entry labelled exactly "Local Models"; --local-models selects entrypoint-forge-local-models.sh, which runs the OpenCode entrypoint in the local-models lane with --auto and default_agent "Router LemonadeLocal". With no relay the lane uses http://inference:13305/api/v1; on the relay (Windows) an unreachable Lemonade gives ONE note:local-models:lemonade-not-reachable line and no CPU fallback; on Linux it falls back to the inference container's CPU ollama and says so.
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary) and a POSIX shell; stub answers in scratch files; an unreachable Lemonade is 127.0.0.1:1 (no network)
+
+critical_path:
+  - step: "menu label, launch flag, entrypoint, --auto, router default, Linux URL, Windows reason, Linux fallback"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-local-models-launcher.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:local-models-launcher:7 arms"
+
+observability:
+  traces:
+    - "@trace spec:default-image"
+  expected_log: "seven arms: MENU, LAUNCH, IMAGE, DEFAULT, LINUX-URL, WIN-REASON, LINUX-FB"
+  log_fields:
+    spec: "default-image"
+    test: "local-models-launcher"
+
+rollback:
+  on_failure: "read the FAIL lines; the lane is local_models_lane_prepare and local_models_default_agent in images/default/lib-local-models.sh, entrypoint-forge-local-models.sh, and SelectedAgent::LocalModels / ForgeAgentMode::LocalModels / LeafAction::LocalModels"
+  command: "grep -rnE 'local_models_lane_prepare|local_models_default_agent|LocalModels' images/default crates/tillandsias-host-shell/src crates/tillandsias-headless/src"

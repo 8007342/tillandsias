@@ -1,0 +1,38 @@
+packets:
+  - packet_id: no-fixture-issues-an-unscoped-image-removal
+    order: 2745-5pec
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [podman, fixtures, gate, guard]
+    estimated_hours: 3
+    observed_by: tlatoanis-macbook-air
+    related: [2738-8yf8]
+    unscoreable: "unpinnable-until-the-guard-exists: the deliverable is the guard itself (a check over scripts/lua, scripts/*.sh, gate steps and litmus commands, plus its fixture), written in the same commit as its first litmus"
+    title: |
+      No fixture or gate step issues an unscoped image-removing podman call (rmi -a, image prune -a, system reset) against the live store
+    context: |
+      Defence in depth from the 2026-12-09 macuahuitl incident (2738-8yf8). The real issuer was product code (the order-281 overlay self-heal, fixed in #2205), but a test that reaches the live store with a store-wide verb would cause the same loss on any host that runs a gate beside an operator's init or tray.
+      Model: scripts/inference-engine-parity-smoke.sh's store guard and scripts/lua/cold-start-acceptance.lua, which pins CONTAINERS_STORAGE_CONF to a scratch graphroot. A 2026-12-09 source sweep found no unguarded store-wide call today, so this row is a ratchet that keeps it that way.
+    exit_criteria:
+      - a guard refuses any fixture or gate step issuing rmi -a / rmi --all / image prune -a / system prune / system reset unless it is pinned to a scratch store (CONTAINERS_STORAGE_CONF, --root/--runroot) or names only images it created
+      - its fixture's mutant arm (an unscoped `rmi -a` in a planted fixture) is refused, and a scratch-store one passes
+  - packet_id: local-web-preview-concurrent-inspect-test-flakes-under-parallel
+    order: 2745-sgj7
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [flake, tests, headless]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "cargo test -p tillandsias-headless --bin tillandsias --features tray,listen-vsock"
+    title: |
+      local_web_preview::tests::an_unlocked_concurrent_inspect_never_reaches_the_owning_tests_stub passes alone, fails under parallel
+    context: |
+      Seen on tlatoanis-macbook-air 2026-12-10 in a full `cargo test -p tillandsias-headless --bin tillandsias --features tray,listen-vsock` run (1665 passed, 1 failed: this test); run alone it passed 3 of 3, and crates/tillandsias-headless/src/local_web_preview.rs was identical to trunk. A flake that only shows in the full bin run will evict someone's PR eventually.
+    exit_criteria:
+      - the test passes in 20 consecutive full-bin parallel runs, or its shared state is made private to the test

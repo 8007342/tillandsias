@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: tillandsias-embed-build-script-fails-for-x86-64-pc-windows-gnu-in-check-cross-target-build
+    field: status
+    value: completed
+    ts: "2026-12-05T03:44:23Z"
+    host: lenovinha
+
+events:
+  - packet_id: tillandsias-embed-build-script-fails-for-x86-64-pc-windows-gnu-in-check-cross-target-build
+    event:
+      type: completed
+      ts: "2026-12-05T03:44:23Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: 83b44adbc (PR #1174 merge) + ./build.sh --preflight exit 0 on 3605299fe
+  - packet_id: tillandsias-embed-build-script-fails-for-x86-64-pc-windows-gnu-in-check-cross-target-build
+    event:
+      type: note
+      ts: "2026-12-05T03:44:23Z"
+      host: lenovinha
+      summary: |-
+        closed after landing: cross-target guard builds in a private target dir when CARGO_TARGET_DIR is unset

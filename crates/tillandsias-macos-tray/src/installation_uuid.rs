@@ -38,11 +38,27 @@ pub const KEYCHAIN_SERVICE: &str = "tillandsias";
 ///
 /// @trace spec:host-shell-architecture.security.no-host-credentials@v1
 pub fn read_or_generate() -> std::io::Result<String> {
-    if let Some(existing) = read_credential_string(KEYCHAIN_ACCOUNT)? {
+    read_or_generate_in(KEYCHAIN_SERVICE)
+}
+
+fn read_or_generate_in(service: &str) -> std::io::Result<String> {
+    read_or_generate_with(
+        || read_credential_string_in(service, KEYCHAIN_ACCOUNT),
+        |new| write_credential_string_in(service, KEYCHAIN_ACCOUNT, new),
+    )
+}
+
+/// The read-then-generate decision with the Keychain calls passed in, so a
+/// test can make the read fail and see whether a write follows (1591-7yf1).
+fn read_or_generate_with(
+    read: impl FnOnce() -> std::io::Result<Option<String>>,
+    write: impl FnOnce(&str) -> std::io::Result<()>,
+) -> std::io::Result<String> {
+    if let Some(existing) = read()? {
         return Ok(existing);
     }
     let new = generate_uuid();
-    write_credential_string(KEYCHAIN_ACCOUNT, &new)?;
+    write(&new)?;
     Ok(new)
 }
 
@@ -96,15 +112,44 @@ fn spawn_bounded(
         .stderr(Stdio::piped())
         .spawn()?;
 
+    // ORDER 1562-sbpd. Drain both pipes WHILE waiting. Reading them only after
+    // the child exits deadlocks any child whose output exceeds a pipe buffer
+    // (64 KiB): it blocks on write, never exits, and the bound below killed it
+    // and blamed a locked keychain. Measured: `security dump-keychain` (~90 KB)
+    // timed out every time through this helper and took well under a second to
+    // a file.
+    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
+
     let deadline = Instant::now() + budget;
     loop {
         match child.try_wait()? {
-            Some(_) => return child.wait_with_output(),
+            Some(status) => {
+                // The child has exited, so its write ends are closed and both
+                // readers finish (a grandchild still holding a pipe would be a
+                // caller's own doing; none of the `security` calls fork).
+                return Ok(std::process::Output {
+                    status,
+                    stdout: stdout.join().unwrap_or_default(),
+                    stderr: stderr.join().unwrap_or_default(),
+                });
+            }
             None => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     // Reap, so the kill does not leave a zombie (690-w94k
-                    // criterion 4 is the same lesson one call away).
+                    // criterion 4 is the same lesson one call away). The
+                    // readers end when the killed child's pipes close; they
+                    // are not joined, so a straggler cannot hold this return.
                     let _ = child.wait();
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::TimedOut,
@@ -126,17 +171,39 @@ fn spawn_bounded(
 
 /// Read a generic string credential stored under `target` from the macOS keychain.
 pub fn read_credential_string(target: &str) -> std::io::Result<Option<String>> {
-    let output = security_bounded(&[
-        "find-generic-password",
-        "-a",
-        target,
-        "-s",
-        KEYCHAIN_SERVICE,
-        "-w",
-    ])?;
+    read_credential_string_in(KEYCHAIN_SERVICE, target)
+}
+
+pub(crate) fn read_credential_string_in(
+    service: &str,
+    target: &str,
+) -> std::io::Result<Option<String>> {
+    let output = security_bounded(&["find-generic-password", "-a", target, "-s", service, "-w"])?;
+    credential_from_find_output(output)
+}
+
+/// `security` exits 44 (errSecItemNotFound) when the entry is missing.
+const SECURITY_EXIT_ITEM_NOT_FOUND: i32 = 44;
+
+/// Turn a finished `find-generic-password` into the credential it read.
+///
+/// ORDER 1591-7yf1. ONLY 44 MEANS ABSENT. Every non-zero exit used to read as
+/// `Ok(None)`, so a transient failure (36 for a locked or non-interactive
+/// keychain, 51, a securityd busy under load) told `read_or_generate_in` the
+/// anchor was missing, and it wrote a fresh one over the anchor that was there.
+/// A failure is now an `Err` naming the exit, and every caller already has an
+/// error path: delivery fails by name, the hard reset refuses, the clear
+/// reports "could not confirm".
+fn credential_from_find_output(output: std::process::Output) -> std::io::Result<Option<String>> {
     if !output.status.success() {
-        // `security` exits 44 (errSecItemNotFound) when the entry is missing.
-        return Ok(None);
+        if output.status.code() == Some(SECURITY_EXIT_ITEM_NOT_FOUND) {
+            return Ok(None);
+        }
+        return Err(std::io::Error::other(format!(
+            "security find-generic-password exited {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
     }
     let secret = String::from_utf8(output.stdout)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?
@@ -150,12 +217,20 @@ pub fn read_credential_string(target: &str) -> std::io::Result<Option<String>> {
 
 /// Persist a generic string credential `value` under `target` in the macOS keychain.
 pub fn write_credential_string(target: &str, value: &str) -> std::io::Result<()> {
+    write_credential_string_in(KEYCHAIN_SERVICE, target, value)
+}
+
+pub(crate) fn write_credential_string_in(
+    service: &str,
+    target: &str,
+    value: &str,
+) -> std::io::Result<()> {
     let status = security_bounded(&[
         "add-generic-password",
         "-a",
         target,
         "-s",
-        KEYCHAIN_SERVICE,
+        service,
         "-w",
         value,
         "-U",
@@ -171,13 +246,34 @@ pub fn write_credential_string(target: &str, value: &str) -> std::io::Result<()>
 
 /// Remove the credential stored under `target` from the macOS keychain.
 pub fn delete_credential_string(target: &str) -> std::io::Result<()> {
-    let _status = security_bounded(&[
-        "delete-generic-password",
-        "-a",
-        target,
-        "-s",
-        KEYCHAIN_SERVICE,
-    ]);
+    delete_credential_string_in(KEYCHAIN_SERVICE, target)
+}
+
+/// Order 2094-53uw: a freshly written rootfs holds no Vault store, so any
+/// Keychain share and root token belong to a store that no longer exists.
+/// Delivering them made the new guest's Vault reject the key, wipe and re-init
+/// (1118-fqfk) on every boot whose session ended before the new share was
+/// collected. Forgetting them lets the first boot initialise cleanly and hand
+/// its own share back. `tillandsias-vm-uuid` (the installation anchor) is kept.
+/// Nothing is read or written in plaintext: this only deletes the two items.
+pub fn forget_vault_credentials_for_fresh_guest() -> Result<(), String> {
+    forget_vault_credentials_for_fresh_guest_in(KEYCHAIN_SERVICE)
+}
+
+pub(crate) fn forget_vault_credentials_for_fresh_guest_in(service: &str) -> Result<(), String> {
+    for target in ["vault-shamir-share-v1", "vault-root-token-v1"] {
+        delete_credential_string_in(service, target)
+            .map_err(|e| format!("could not forget the stale {target}: {e}"))?;
+    }
+    eprintln!(
+        "[tillandsias-tray] fresh VM disk: forgot the previous Vault share and root token \
+         (the new guest initialises its own; 2094-53uw)"
+    );
+    Ok(())
+}
+
+pub(crate) fn delete_credential_string_in(service: &str, target: &str) -> std::io::Result<()> {
+    let _status = security_bounded(&["delete-generic-password", "-a", target, "-s", service]);
     // Already-absent, successfully deleted, and a bound that fired are all Ok
     // for idempotency — the caller is removing a credential and any of those
     // leaves it removed or absent. The bound still did its job: the child was
@@ -187,13 +283,153 @@ pub fn delete_credential_string(target: &str) -> std::io::Result<()> {
 
 /// Connects to the in-VM agent, delivers the host Keychain-backed `vault-shamir-share-v1`
 /// and `tillandsias-vm-uuid` on connection startup, and retrieves any pending handover credentials.
+///
+/// Order 1919-keyc: the three status polls call this every tick, and each
+/// delivery spawned `security find-generic-password` twice. Once a delivery is
+/// accepted for the current VM boot, later ticks only ask for a pending
+/// handover, which reads no Keychain item. The flag is cached, never the
+/// secret. A new boot ([`note_vm_boot`]) or any failed exchange (the guest may
+/// have restarted) makes the next tick deliver again.
 pub async fn deliver_credentials_and_check_handover(
     client: &mut tillandsias_host_shell::vsock_client::Client,
 ) -> Result<(), String> {
-    let uuid = read_or_generate().map_err(|e| format!("read_or_generate UUID failed: {e}"))?;
-    let share = read_credential_string("vault-shamir-share-v1")
+    deliver_once_per_boot_in(client, KEYCHAIN_SERVICE, &DELIVERY_MEMO).await
+}
+
+/// Order 1925-tdlv: deliver on a control-wire (RE)CONNECT, whatever the memo
+/// says. The tray delivered only from its status polls, and SC-07 suppresses
+/// those while the push subscription is healthy. On v56.11.1.1 the subscription
+/// connected 8 s into the boot, before any poll ran, so the share was never
+/// delivered and Vault held Ready for good ("the host has not delivered").
+/// A reconnect can also mean the guest restarted under a running tray, which
+/// loses an in-memory delivery, so the memo is forgotten first.
+pub async fn deliver_credentials_on_connect(
+    client: &mut tillandsias_host_shell::vsock_client::Client,
+) -> Result<(), String> {
+    deliver_on_connect_in(client, KEYCHAIN_SERVICE, &DELIVERY_MEMO).await
+}
+
+pub(crate) async fn deliver_on_connect_in(
+    client: &mut tillandsias_host_shell::vsock_client::Client,
+    service: &str,
+    memo: &DeliveryMemo,
+) -> Result<(), String> {
+    memo.forget();
+    deliver_once_per_boot_in(client, service, memo).await
+}
+
+/// Which VM boot the host last delivered credentials to.
+pub(crate) struct DeliveryMemo {
+    boot: std::sync::atomic::AtomicU64,
+    delivered_for: std::sync::atomic::AtomicU64,
+}
+
+const NOT_DELIVERED: u64 = u64::MAX;
+
+impl DeliveryMemo {
+    pub(crate) const fn new() -> Self {
+        Self {
+            boot: std::sync::atomic::AtomicU64::new(0),
+            delivered_for: std::sync::atomic::AtomicU64::new(NOT_DELIVERED),
+        }
+    }
+    fn delivered(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.delivered_for.load(SeqCst) == self.boot.load(SeqCst)
+    }
+    fn mark_delivered(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.delivered_for.store(self.boot.load(SeqCst), SeqCst);
+    }
+    fn forget(&self) {
+        self.delivered_for
+            .store(NOT_DELIVERED, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub(crate) fn note_boot(&self) {
+        self.boot.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+static DELIVERY_MEMO: DeliveryMemo = DeliveryMemo::new();
+
+/// Call when the tray boots the VM: the new guest has none of the credentials.
+pub fn note_vm_boot() {
+    DELIVERY_MEMO.note_boot();
+}
+
+pub(crate) async fn deliver_once_per_boot_in(
+    client: &mut tillandsias_host_shell::vsock_client::Client,
+    service: &str,
+    memo: &DeliveryMemo,
+) -> Result<(), String> {
+    let result = if memo.delivered() {
+        capture_vault_handover_in(client, service).await.map(|_| ())
+    } else {
+        deliver_and_handover_in(client, service).await
+    };
+    match &result {
+        Ok(()) => memo.mark_delivered(),
+        Err(_) => memo.forget(),
+    }
+    result
+}
+
+/// Order 1925-cxch: the credential exchange for ONE CLI session's VM boot.
+///
+/// The tray app runs [`deliver_credentials_and_check_handover`] on every status
+/// tick. The CLI modes (`--cloud … --opencode`, `--exec-guest`) boot the VM
+/// without the tray, and until this existed they did neither half. So a boot
+/// whose Vault was sealed waited for Ready forever ("waiting for the host to
+/// unlock the vault"), and a Vault the session initialised never handed its
+/// share to the Keychain, so the share was lost when the VM stopped (v56.10.31.1
+/// macOS smoke). A session calls [`Self::exchange`] after the VM starts
+/// (deliver, which also collects any handover already pending) and again before
+/// it stops (collect the handover of a Vault initialised or healed meanwhile).
+/// The memo is the session's own, so the second call only collects.
+pub struct CliCredentialExchange {
+    service: String,
+    memo: DeliveryMemo,
+}
+
+impl CliCredentialExchange {
+    pub fn new() -> Self {
+        Self::in_service(KEYCHAIN_SERVICE)
+    }
+
+    pub(crate) fn in_service(service: &str) -> Self {
+        Self {
+            service: service.to_string(),
+            memo: DeliveryMemo::new(),
+        }
+    }
+
+    pub async fn exchange(
+        &self,
+        client: &mut tillandsias_host_shell::vsock_client::Client,
+    ) -> Result<(), String> {
+        deliver_once_per_boot_in(client, &self.service, &self.memo).await
+    }
+}
+
+impl Default for CliCredentialExchange {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The delivery and handover against the Keychain service `service`.
+/// Production passes [`KEYCHAIN_SERVICE`]; tests pass a scratch
+/// `tillandsias-scratch-test-...` service they remove, so a test never reads or
+/// writes the operator's real credentials (order 1562-bqcm).
+pub(crate) async fn deliver_and_handover_in(
+    client: &mut tillandsias_host_shell::vsock_client::Client,
+    service: &str,
+) -> Result<(), String> {
+    let uuid =
+        read_or_generate_in(service).map_err(|e| format!("read_or_generate UUID failed: {e}"))?;
+    let share = read_credential_string_in(service, "vault-shamir-share-v1")
         .map_err(|e| format!("read share failed: {e}"))?;
-    let token = read_credential_string("vault-root-token-v1")
+    let token = read_credential_string_in(service, "vault-root-token-v1")
         .map_err(|e| format!("read token failed: {e}"))?;
 
     let seq = client.allocate_seq();
@@ -227,7 +463,8 @@ pub async fn deliver_credentials_and_check_handover(
             outcome,
             ..
         } => {
-            if !outcome.is_accepted() {
+            // ORDER 1562-bqcg: Superseded goes on to read the handover.
+            if !outcome.proceeds_to_handover() {
                 return Err(format!(
                     "DeliverCredentials was received but not accepted: {}",
                     outcome.describe()
@@ -242,7 +479,7 @@ pub async fn deliver_credentials_and_check_handover(
         }
     }
 
-    capture_vault_handover(client).await.map(|_| ())
+    capture_vault_handover_in(client, service).await.map(|_| ())
 }
 
 /// The CAPTURE half of the handover, without the deliver half (701-g98y).
@@ -270,6 +507,13 @@ pub async fn deliver_credentials_and_check_handover(
 pub async fn capture_vault_handover(
     client: &mut tillandsias_host_shell::vsock_client::Client,
 ) -> Result<bool, String> {
+    capture_vault_handover_in(client, KEYCHAIN_SERVICE).await
+}
+
+async fn capture_vault_handover_in(
+    client: &mut tillandsias_host_shell::vsock_client::Client,
+    service: &str,
+) -> Result<bool, String> {
     let seq = client.allocate_seq();
     let env = tillandsias_control_wire::ControlEnvelope {
         wire_version: tillandsias_control_wire::WIRE_VERSION,
@@ -289,12 +533,12 @@ pub async fn capture_vault_handover(
         } => {
             let mut wrote = false;
             if let Some(s) = unseal_share_b64 {
-                write_credential_string("vault-shamir-share-v1", &s)
+                write_credential_string_in(service, "vault-shamir-share-v1", &s)
                     .map_err(|e| format!("write share failed: {e}"))?;
                 wrote = true;
             }
             if let Some(t) = root_token {
-                write_credential_string("vault-root-token-v1", &t)
+                write_credential_string_in(service, "vault-root-token-v1", &t)
                     .map_err(|e| format!("write token failed: {e}"))?;
                 wrote = true;
             }
@@ -350,7 +594,7 @@ fn generate_uuid() -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{SECURITY_CALL_BUDGET, spawn_bounded};
     use std::time::{Duration, Instant};
 
@@ -427,6 +671,40 @@ mod tests {
             "the bound returned but left {survivors} child(ren) alive. That is the \
              21h45m failure macneo measured: the caller is unblocked and the host \
              keeps a process holding a prompt (order 690-w94k)"
+        );
+    }
+
+    /// ORDER 1562-sbpd. Output larger than a pipe buffer must not hold the call
+    /// past the child's own exit. Pre-fix the pipes were read only after exit,
+    /// so this child blocked on write and the bound killed it as TimedOut.
+    #[test]
+    fn output_larger_than_a_pipe_buffer_is_returned_whole() {
+        const BYTES: usize = 200 * 1024;
+        let t0 = Instant::now();
+        let out = spawn_bounded(
+            "/bin/sh",
+            &[
+                "-c",
+                "head -c 204800 /dev/zero; head -c 81920 /dev/zero >&2",
+            ],
+            Duration::from_secs(5),
+        )
+        .expect("a child that writes 200 KiB and exits must not be killed by the bound");
+        assert!(out.status.success(), "{:?}", out.status);
+        assert_eq!(
+            out.stdout.len(),
+            BYTES,
+            "every stdout byte must be returned"
+        );
+        assert_eq!(
+            out.stderr.len(),
+            80 * 1024,
+            "every stderr byte must be returned"
+        );
+        assert!(
+            t0.elapsed() < Duration::from_secs(4),
+            "the call must return when the child exits, not at the bound ({:?})",
+            t0.elapsed()
         );
     }
 
@@ -514,5 +792,599 @@ mod tests {
     #[test]
     fn keychain_account_matches_spec_wording() {
         assert_eq!(KEYCHAIN_ACCOUNT, "tillandsias-vm-uuid");
+    }
+
+    // ─── ORDER 1562-bqcm: the Superseded handover, driven end to end ──────
+
+    /// Every scratch service starts with this, and the production service
+    /// ([`KEYCHAIN_SERVICE`]) does not, so a sweep by this prefix cannot reach
+    /// the operator's real `tillandsias` entries.
+    const SCRATCH_SERVICE_PREFIX: &str = "tillandsias-scratch-test-";
+
+    /// `tillandsias-scratch-test-<pid>-<uuid>`: the pid lets a later run tell
+    /// a dead run's leftovers from a sibling test that is still running.
+    fn scratch_service() -> String {
+        // The counter is what makes this unique. generate_uuid() is only the
+        // wall clock plus the pid, so two tests on parallel threads within one
+        // clock tick got the SAME service and read each other's items
+        // (measured 2026-10-13: a_stored_anchor_read_through_a_failing_find
+        // read another test's anchor, 08fb954c-…-000000000000). The pid stays
+        // first: sweep_scratch reads it to find a dead run's leftovers.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        format!(
+            "{SCRATCH_SERVICE_PREFIX}{}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            generate_uuid()
+        )
+    }
+
+    /// Every (service, account) generic-password item whose service starts
+    /// with the scratch prefix. `dump-keychain` without `-d` reads attributes
+    /// only, never a secret, so it cannot raise a prompt for one.
+    ///
+    /// The dump goes to a FILE, not through `security_bounded`'s pipe: on this
+    /// host it is ~90 KB, past a pipe buffer, and spawn_bounded reads the pipe
+    /// only after the child exits — so the child blocks on a full pipe and the
+    /// bound kills it every time. Bounded the same way: killed and reaped.
+    fn scratch_items() -> Vec<(String, String)> {
+        let path = std::env::temp_dir().join(format!(
+            "tillandsias-scratch-dump-{}-{}",
+            std::process::id(),
+            generate_uuid()
+        ));
+        let file = std::fs::File::create(&path).expect("scratch dump file");
+        let mut child = Command::new("/usr/bin/security")
+            .arg("dump-keychain")
+            .stdout(file)
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("security dump-keychain must spawn");
+        let deadline = Instant::now() + SECURITY_CALL_BUDGET;
+        while child.try_wait().expect("try_wait").is_none() {
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&path);
+                panic!(
+                    "security dump-keychain exceeded {SECURITY_CALL_BUDGET:?} (locked keychain?)"
+                );
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let _ = std::fs::remove_file(&path);
+        let quoted = |line: &str, key: &str| -> Option<String> {
+            let rest = line.trim().strip_prefix(key)?;
+            let v = rest.strip_prefix("<blob>=\"")?.strip_suffix('"')?;
+            Some(v.to_string())
+        };
+        let mut items = Vec::new();
+        let (mut svce, mut acct) = (None::<String>, None::<String>);
+        let mut flush = |svce: &mut Option<String>, acct: &mut Option<String>| {
+            if let (Some(s), Some(a)) = (svce.take(), acct.take())
+                && s.starts_with(SCRATCH_SERVICE_PREFIX)
+            {
+                items.push((s, a));
+            }
+        };
+        for line in text.lines() {
+            if line.starts_with("keychain:") {
+                flush(&mut svce, &mut acct);
+            } else if let Some(v) = quoted(line, "\"svce\"") {
+                svce = Some(v);
+            } else if let Some(v) = quoted(line, "\"acct\"") {
+                acct = Some(v);
+            }
+        }
+        flush(&mut svce, &mut acct);
+        items
+    }
+
+    fn pid_alive(pid: &str) -> bool {
+        std::process::Command::new("/bin/ps")
+            .args(["-p", pid])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(true)
+    }
+
+    /// Delete scratch items. `own` set: exactly that service's items. `own`
+    /// unset: the items of every run that is no longer alive — the leftovers
+    /// of a run killed before its cleanup ran (order 1562-uxhc: a Drop-only
+    /// cleanup is not a cleanup when the process dies).
+    fn sweep_scratch(own: Option<&str>) {
+        for (service, account) in scratch_items() {
+            let doomed = match own {
+                Some(mine) => service == mine,
+                None => {
+                    let pid = service[SCRATCH_SERVICE_PREFIX.len()..]
+                        .split('-')
+                        .next()
+                        .unwrap_or("");
+                    pid.is_empty() || !pid.chars().all(|c| c.is_ascii_digit()) || !pid_alive(pid)
+                }
+            };
+            if doomed {
+                assert!(
+                    service.starts_with(SCRATCH_SERVICE_PREFIX) && service != KEYCHAIN_SERVICE,
+                    "refusing to delete a non-scratch keychain item: {service}"
+                );
+                let _ = delete_credential_string_in(&service, &account);
+            }
+        }
+    }
+
+    /// Before: sweep dead runs. After (Drop, so a failed assertion still
+    /// cleans): sweep this test's own service.
+    pub(crate) struct ScratchService(pub(crate) String);
+    impl ScratchService {
+        pub(crate) fn new() -> Self {
+            sweep_scratch(None);
+            Self(scratch_service())
+        }
+    }
+    impl Drop for ScratchService {
+        fn drop(&mut self) {
+            sweep_scratch(Some(&self.0));
+        }
+    }
+
+    /// 2094-53uw: a fresh rootfs forgets the share and root token (so the new
+    /// guest is never handed a stale share) and keeps the installation anchor.
+    /// Idempotent on an empty service. Red before the fix: the function did not
+    /// exist, and the fetch sites delivered the old share to the new guest.
+    #[test]
+    fn a_fresh_guest_forgets_the_stale_share_and_token_but_keeps_the_anchor() {
+        let scratch = ScratchService::new();
+        let svc = scratch.0.as_str();
+        write_credential_string_in(svc, "vault-shamir-share-v1", "c3RhbGU=").unwrap();
+        write_credential_string_in(svc, "vault-root-token-v1", "stale-token").unwrap();
+        write_credential_string_in(svc, KEYCHAIN_ACCOUNT, "anchor").unwrap();
+        forget_vault_credentials_for_fresh_guest_in(svc).unwrap();
+        assert_eq!(
+            read_credential_string_in(svc, "vault-shamir-share-v1").unwrap(),
+            None
+        );
+        assert_eq!(
+            read_credential_string_in(svc, "vault-root-token-v1").unwrap(),
+            None
+        );
+        assert_eq!(
+            read_credential_string_in(svc, KEYCHAIN_ACCOUNT)
+                .unwrap()
+                .as_deref(),
+            Some("anchor")
+        );
+        forget_vault_credentials_for_fresh_guest_in(svc).unwrap();
+    }
+
+    /// The guest's side of deliver-then-handover. Answers DeliverCredentials
+    /// with `outcome`; returns whether the tray went on to ask for the handover
+    /// (and answers it with fresh credentials when it did).
+    async fn fake_guest(
+        io: tokio::io::DuplexStream,
+        outcome: tillandsias_control_wire::DeliverCredentialsOutcome,
+    ) -> bool {
+        use futures_util::{SinkExt, StreamExt};
+        use tillandsias_control_wire::{ControlEnvelope, ControlMessage, WIRE_VERSION};
+        // The shared codec, not a hand-rolled length prefix (framing ratchet
+        // 1527-v7cy): the fake speaks exactly what the real guest speaks.
+        type Io = tokio_util::codec::Framed<
+            tokio::io::DuplexStream,
+            tokio_util::codec::LengthDelimitedCodec,
+        >;
+        let mut io: Io = tokio_util::codec::Framed::new(
+            io,
+            tillandsias_control_wire::transport::control_frame_codec(),
+        );
+        async fn recv(io: &mut Io) -> Option<ControlEnvelope> {
+            let frame = io.next().await?.ok()?;
+            tillandsias_control_wire::decode(&frame).ok()
+        }
+        async fn send(io: &mut Io, seq: u64, body: ControlMessage) {
+            let bytes = tillandsias_control_wire::encode(&ControlEnvelope {
+                wire_version: WIRE_VERSION,
+                seq,
+                body,
+            })
+            .unwrap();
+            io.send(bytes.into()).await.unwrap();
+        }
+        let Some(env) = recv(&mut io).await else {
+            return false;
+        };
+        let ControlMessage::DeliverCredentials { seq, .. } = env.body else {
+            panic!("expected DeliverCredentials first, got {:?}", env.body)
+        };
+        send(
+            &mut io,
+            env.seq,
+            ControlMessage::DeliverCredentialsReply {
+                seq_in_reply_to: seq,
+                success: true,
+                outcome,
+            },
+        )
+        .await;
+        let Some(env) = recv(&mut io).await else {
+            return false;
+        };
+        let ControlMessage::GetVaultHandover { seq } = env.body else {
+            panic!("expected GetVaultHandover, got {:?}", env.body)
+        };
+        send(
+            &mut io,
+            env.seq,
+            ControlMessage::VaultHandoverReply {
+                seq_in_reply_to: seq,
+                unseal_share_b64: Some("fresh-share".into()),
+                root_token: Some("fresh-token".into()),
+            },
+        )
+        .await;
+        true
+    }
+
+    /// Runs the production delivery against `service` and a fake guest that
+    /// answers `outcome`. Returns (result, whether the handover was asked for).
+    async fn deliver_against_fake_guest(
+        service: &str,
+        outcome: tillandsias_control_wire::DeliverCredentialsOutcome,
+    ) -> (Result<(), String>, bool) {
+        let (host, guest) = tokio::io::duplex(1 << 16);
+        let guest = tokio::spawn(fake_guest(guest, outcome));
+        let mut client = tillandsias_host_shell::vsock_client::Client::from_stream(
+            Box::new(host),
+            tillandsias_control_wire::transport::Transport::Vsock { cid: 0, port: 0 },
+        );
+        let result = deliver_and_handover_in(&mut client, service).await;
+        drop(client);
+        (result, guest.await.unwrap())
+    }
+
+    /// Order 1919-keyc: after one accepted delivery, later status ticks for
+    /// the same boot go straight to GetVaultHandover (no Keychain read); a
+    /// new boot delivers again. Pre-fix every tick sent DeliverCredentials.
+    #[tokio::test]
+    async fn status_ticks_deliver_once_per_vm_boot() {
+        use tillandsias_control_wire::ControlMessage;
+        let scratch = ScratchService::new();
+        let memo = DeliveryMemo::new();
+        // Answers one exchange and reports what the host asked first.
+        async fn tick(service: &str, memo: &DeliveryMemo) -> (Result<(), String>, &'static str) {
+            let (host, io) = tokio::io::duplex(1 << 16);
+            let guest = tokio::spawn(async move {
+                use futures_util::{SinkExt, StreamExt};
+                use tillandsias_control_wire::{ControlEnvelope, WIRE_VERSION};
+                type Io = tokio_util::codec::Framed<
+                    tokio::io::DuplexStream,
+                    tokio_util::codec::LengthDelimitedCodec,
+                >;
+                let mut io: Io = tokio_util::codec::Framed::new(
+                    io,
+                    tillandsias_control_wire::transport::control_frame_codec(),
+                );
+                async fn recv(io: &mut Io) -> Option<ControlEnvelope> {
+                    let frame = io.next().await?.ok()?;
+                    tillandsias_control_wire::decode(&frame).ok()
+                }
+                async fn send(io: &mut Io, seq: u64, body: ControlMessage) {
+                    let bytes = tillandsias_control_wire::encode(&ControlEnvelope {
+                        wire_version: WIRE_VERSION,
+                        seq,
+                        body,
+                    })
+                    .unwrap();
+                    io.send(bytes.into()).await.unwrap();
+                }
+                let mut first = "";
+                while let Some(env) = recv(&mut io).await {
+                    match env.body {
+                        ControlMessage::DeliverCredentials { seq, .. } => {
+                            if first.is_empty() {
+                                first = "deliver";
+                            }
+                            send(
+                                &mut io,
+                                env.seq,
+                                ControlMessage::DeliverCredentialsReply {
+                                    seq_in_reply_to: seq,
+                                    success: true,
+                                    outcome:
+                                        tillandsias_control_wire::DeliverCredentialsOutcome::Accepted,
+                                },
+                            )
+                            .await;
+                        }
+                        ControlMessage::GetVaultHandover { seq } => {
+                            if first.is_empty() {
+                                first = "handover";
+                            }
+                            send(
+                                &mut io,
+                                env.seq,
+                                ControlMessage::VaultHandoverReply {
+                                    seq_in_reply_to: seq,
+                                    unseal_share_b64: None,
+                                    root_token: None,
+                                },
+                            )
+                            .await;
+                        }
+                        other => panic!("unexpected {other:?}"),
+                    }
+                }
+                first
+            });
+            let mut client = tillandsias_host_shell::vsock_client::Client::from_stream(
+                Box::new(host),
+                tillandsias_control_wire::transport::Transport::Vsock { cid: 0, port: 0 },
+            );
+            let result = deliver_once_per_boot_in(&mut client, service, memo).await;
+            drop(client);
+            (result, guest.await.unwrap())
+        }
+        assert_eq!(tick(&scratch.0, &memo).await, (Ok(()), "deliver"));
+        assert_eq!(
+            tick(&scratch.0, &memo).await,
+            (Ok(()), "handover"),
+            "a second tick in the same boot must not deliver (no Keychain read)"
+        );
+        memo.note_boot();
+        assert_eq!(
+            tick(&scratch.0, &memo).await,
+            (Ok(()), "deliver"),
+            "a new VM boot must be delivered to again"
+        );
+    }
+
+    /// ORDER 1562-bqcm (child of 1562-bqcg), the macOS twin of #255's Windows
+    /// test. `Superseded` means the guest holds a NEWER handover (890-y72v), so
+    /// the tray must go on to GetVaultHandover and write what it returns to the
+    /// Keychain. Pre-fix (`is_accepted()`): FAILS — the tray returned Err
+    /// before the handover, so after a reinstall cleared the host credentials
+    /// the Keychain was never repopulated. Scratch Keychain service only.
+    #[tokio::test]
+    async fn a_superseded_delivery_repopulates_the_keychain_from_the_handover() {
+        let scratch = ScratchService::new();
+        assert_eq!(
+            read_credential_string_in(&scratch.0, "vault-shamir-share-v1").unwrap(),
+            None,
+            "the scratch service starts empty, as a reinstalled host does"
+        );
+        let (result, asked) = deliver_against_fake_guest(
+            &scratch.0,
+            tillandsias_control_wire::DeliverCredentialsOutcome::Superseded,
+        )
+        .await;
+        assert_eq!(result, Ok(()), "Superseded must not fail the delivery");
+        assert!(asked, "Superseded must go on to GetVaultHandover");
+        assert_eq!(
+            read_credential_string_in(&scratch.0, "vault-shamir-share-v1")
+                .unwrap()
+                .as_deref(),
+            Some("fresh-share"),
+            "the handover's share must be written to the Keychain"
+        );
+        assert_eq!(
+            read_credential_string_in(&scratch.0, "vault-root-token-v1")
+                .unwrap()
+                .as_deref(),
+            Some("fresh-token"),
+            "the handover's root token must be written to the Keychain"
+        );
+    }
+
+    /// Order 1925-cxch: a CLI session delivers at boot, then before stop it
+    /// only collects, and the handover of a Vault it initialised lands in the
+    /// Keychain. On v56.10.31.1 the CLI did neither, so its Vault's share was
+    /// lost when the VM stopped and the next boot never unsealed.
+    #[tokio::test]
+    async fn a_cli_session_delivers_at_boot_and_collects_before_stop() {
+        use futures_util::{SinkExt, StreamExt};
+        use tillandsias_control_wire::{ControlEnvelope, ControlMessage, WIRE_VERSION};
+        let scratch = ScratchService::new();
+        let session = CliCredentialExchange::in_service(&scratch.0);
+
+        // Boot: an empty Keychain (a reset host) still delivers, so the guest
+        // learns the installation, and the handover it holds is collected.
+        let (host, guest) = tokio::io::duplex(1 << 16);
+        let guest = tokio::spawn(fake_guest(
+            guest,
+            tillandsias_control_wire::DeliverCredentialsOutcome::Superseded,
+        ));
+        let mut client = tillandsias_host_shell::vsock_client::Client::from_stream(
+            Box::new(host),
+            tillandsias_control_wire::transport::Transport::Vsock { cid: 0, port: 0 },
+        );
+        assert_eq!(session.exchange(&mut client).await, Ok(()));
+        drop(client);
+        assert!(
+            guest.await.unwrap(),
+            "the boot exchange delivers, then asks for the handover"
+        );
+
+        // Before stop: the same session only collects (no second delivery),
+        // and a newer handover overwrites the Keychain.
+        let (host, io) = tokio::io::duplex(1 << 16);
+        let guest = tokio::spawn(async move {
+            type Io = tokio_util::codec::Framed<
+                tokio::io::DuplexStream,
+                tokio_util::codec::LengthDelimitedCodec,
+            >;
+            let mut io: Io = tokio_util::codec::Framed::new(
+                io,
+                tillandsias_control_wire::transport::control_frame_codec(),
+            );
+            let frame = io.next().await.unwrap().unwrap();
+            let env = tillandsias_control_wire::decode(&frame).unwrap();
+            let ControlMessage::GetVaultHandover { seq } = env.body else {
+                panic!(
+                    "before stop the session must only collect, got {:?}",
+                    env.body
+                )
+            };
+            let bytes = tillandsias_control_wire::encode(&ControlEnvelope {
+                wire_version: WIRE_VERSION,
+                seq: env.seq,
+                body: ControlMessage::VaultHandoverReply {
+                    seq_in_reply_to: seq,
+                    unseal_share_b64: Some("healed-share".into()),
+                    root_token: Some("healed-token".into()),
+                },
+            })
+            .unwrap();
+            io.send(bytes.into()).await.unwrap();
+        });
+        let mut client = tillandsias_host_shell::vsock_client::Client::from_stream(
+            Box::new(host),
+            tillandsias_control_wire::transport::Transport::Vsock { cid: 0, port: 0 },
+        );
+        assert_eq!(session.exchange(&mut client).await, Ok(()));
+        drop(client);
+        guest.await.unwrap();
+        assert_eq!(
+            read_credential_string_in(&scratch.0, "vault-shamir-share-v1")
+                .unwrap()
+                .as_deref(),
+            Some("healed-share"),
+            "the share the session's Vault handed over must reach the Keychain"
+        );
+    }
+
+    /// Order 1925-tdlv: a (re)connect delivers even when this boot's memo says
+    /// the share was already delivered, because the guest may have restarted
+    /// and lost it. fake_guest panics unless DeliverCredentials comes first.
+    #[tokio::test]
+    async fn a_connect_delivers_even_after_this_boot_was_marked_delivered() {
+        let scratch = ScratchService::new();
+        let memo = DeliveryMemo::new();
+        memo.mark_delivered();
+        let (host, guest) = tokio::io::duplex(1 << 16);
+        let guest = tokio::spawn(fake_guest(
+            guest,
+            tillandsias_control_wire::DeliverCredentialsOutcome::Superseded,
+        ));
+        let mut client = tillandsias_host_shell::vsock_client::Client::from_stream(
+            Box::new(host),
+            tillandsias_control_wire::transport::Transport::Vsock { cid: 0, port: 0 },
+        );
+        assert_eq!(
+            deliver_on_connect_in(&mut client, &scratch.0, &memo).await,
+            Ok(())
+        );
+        drop(client);
+        assert!(
+            guest.await.unwrap(),
+            "the connect delivered, then asked for the handover"
+        );
+    }
+
+    /// ORDER 1562-bqcm, the fail-closed side: a REJECTED delivery is still an
+    /// error, and the handover is neither asked for nor written.
+    #[tokio::test]
+    async fn a_rejected_delivery_still_fails_closed_on_macos() {
+        let scratch = ScratchService::new();
+        let (result, asked) = deliver_against_fake_guest(
+            &scratch.0,
+            tillandsias_control_wire::DeliverCredentialsOutcome::Rejected {
+                reason: "share does not open the store".into(),
+            },
+        )
+        .await;
+        assert!(result.is_err(), "Rejected must fail closed");
+        assert!(!asked, "a rejected delivery must not go on to the handover");
+        assert_eq!(
+            read_credential_string_in(&scratch.0, "vault-shamir-share-v1").unwrap(),
+            None
+        );
+    }
+
+    /// The sweep's own guard: a scratch name can never equal, or be a prefix
+    /// match for, the production service.
+    #[test]
+    fn the_scratch_prefix_cannot_reach_the_production_service() {
+        assert!(!KEYCHAIN_SERVICE.starts_with(SCRATCH_SERVICE_PREFIX));
+        assert!(scratch_service().starts_with(SCRATCH_SERVICE_PREFIX));
+        assert_ne!(scratch_service(), KEYCHAIN_SERVICE);
+    }
+
+    /// A `find-generic-password` that finished with `code`, as `security` would
+    /// leave it. No Keychain is touched: the exit is the whole input.
+    fn find_exited(code: i32, stderr: &str) -> std::process::Output {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: Vec::new(),
+            stderr: stderr.as_bytes().to_vec(),
+        }
+    }
+
+    /// ORDER 1591-7yf1, the control: 44 (errSecItemNotFound) is still absent,
+    /// or the fix below would have made every missing item an error.
+    #[test]
+    fn a_find_that_exits_44_reads_as_absent() {
+        assert_eq!(
+            credential_from_find_output(find_exited(44, "could not be found")).unwrap(),
+            None
+        );
+    }
+
+    /// ORDER 1591-7yf1. Any other failure is an error that names the exit.
+    /// Pre-fix: `Ok(None)` for all of them.
+    #[test]
+    fn a_find_that_fails_any_other_way_is_an_error_naming_the_exit() {
+        for code in [36, 51, 1] {
+            let read = credential_from_find_output(find_exited(code, "keychain busy"));
+            let err = read.expect_err("a failed find is not an absent item");
+            assert!(
+                err.to_string().contains(&format!("exit status: {code}")),
+                "the error names the exit ({code}): {err}"
+            );
+        }
+    }
+
+    /// ORDER 1591-7yf1, the defect's consequence: a failed read must not be
+    /// followed by a write. Pre-fix the failed find read as `None`, and the
+    /// anchor was regenerated over the one already stored.
+    #[test]
+    fn a_failed_find_does_not_generate_and_write_a_new_anchor() {
+        let mut wrote = None;
+        let result = read_or_generate_with(
+            || credential_from_find_output(find_exited(36, "User interaction is not allowed.")),
+            |new| {
+                wrote = Some(new.to_string());
+                Ok(())
+            },
+        );
+        assert!(result.is_err(), "the failed read surfaces: {result:?}");
+        assert_eq!(wrote, None, "no anchor is written after a failed read");
+    }
+
+    /// ORDER 1591-7yf1, the gate observation's shape (reset_state.rs:644 read
+    /// `left: None` for an anchor it had just written). An anchor that IS in
+    /// the Keychain, read through a find that fails with anything but 44,
+    /// surfaces as Err, never as None. The real read afterwards proves the
+    /// item was there, so None would have been a false "absent".
+    /// Scratch Keychain service only.
+    #[test]
+    fn a_stored_anchor_read_through_a_failing_find_is_an_error_not_absent() {
+        let scratch = ScratchService::new();
+        write_credential_string_in(&scratch.0, KEYCHAIN_ACCOUNT, "scratch-anchor").unwrap();
+        let read = credential_from_find_output(find_exited(36, "User interaction is not allowed."));
+        assert!(
+            read.is_err(),
+            "a failing find over a stored anchor: {read:?}"
+        );
+        assert_eq!(
+            read_credential_string_in(&scratch.0, KEYCHAIN_ACCOUNT)
+                .unwrap()
+                .as_deref(),
+            Some("scratch-anchor"),
+            "the anchor really was stored"
+        );
     }
 }

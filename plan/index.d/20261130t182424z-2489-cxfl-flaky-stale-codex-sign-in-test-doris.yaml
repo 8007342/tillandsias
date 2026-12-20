@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows at the coordinator's request: a headless test failed once and passed alone (2026-11-30).
+packets:
+  - packet_id: flaky-a-stale-vaulted-codex-sign-in-is-offered-before-launch
+    order: 2489-cxfl
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [headless, tests, flaky]
+    estimated_hours: 2
+    owned_files:
+      - crates/tillandsias-headless/src/main.rs
+    related: [2486-rpid]
+    title: |
+      tests::a_stale_vaulted_codex_sign_in_is_offered_before_launch fails intermittently in the full headless suite
+    context: |
+      While verifying 2486-rpid (work/2486-rpid, on origin/linux-next of 2026-11-30), a full
+      `cargo test -p tillandsias-headless --bin tillandsias` in the tillandsias-build WSL distro gave 1109 passed, 1 failed.
+      The failure was this test, which panicked at crates/tillandsias-headless/src/main.rs:32698 (the assertion's message
+      was not captured). Re-run alone, it passed. 2486-rpid touches only the router's run args, which this test does not
+      read, so the change did not cause it. Suspect shared process state under parallel test threads: an env var,
+      a vault or credential fixture path, or a global (OnceLock or static) another test sets.
+    verifiable_closure: |
+      Find the shared state it races on and isolate it, then show 20 consecutive full-suite runs with the test green.
+      Or, if it cannot be made deterministic, show a red run that names the interfering test.
+    unscoreable: "closure is repeated cargo test runs of tillandsias-headless, not a litmus"
+    next_action: Reproduce with `cargo test -p tillandsias-headless --bin tillandsias -- --test-threads=24` in a loop, and capture the panic message.

@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-retrieve-lists-above-floor-hits-first
+    order: 2761-kb3f
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, retrieval]
+    related: [2693-masq, 2757-29dd]
+    title: "experts_retrieve lists below-floor project hits ahead of above-floor cheatsheet hits"
+    context: |
+      doris's live replay 2026-12-10 (tlatoani.net forge, trunk bd107590e, Qwen3-Embedding-0.6B,
+      floor 0.55): verdict relevant, best 0.6565, and the off-topic link-page hit is now
+      above_floor=false. But results are listed by tier, project before cheatsheets: 1-4 project
+      0.464/0.434/0.413/0.429 (all below floor), 5-8 cheatsheets 0.657/0.593/0.619 (above) and 0.480.
+      An agent that reads from the top sees four below-floor hits before any usable one; that is the
+      original 12-10 failure (it read link-page first and browsed by hand).
+    next_action: >-
+      When any hit clears the floor, list above-floor hits first (by score) across tiers, and either
+      drop below-floor hits or move them after, clearly marked; keep tier labels per hit. When none
+      clears the floor, keep the no_relevant_hit verdict with why/remedy. Same in the CLI and the MCP
+      experts_retrieve output.
+    exit_criteria:
+      - "With doris's 12-10 shape (4 below-floor project hits, 3 above-floor cheatsheet hits), result 1 is the 0.657 cheatsheet hit and no below-floor hit precedes an above-floor hit."
+      - "When no hit clears the floor, the verdict is no_relevant_hit with why/remedy (unchanged)."
+    verifiable_closure: "cargo test -p tillandsias-plan experts_retrieve_lists_above_floor_first"
+    unscoreable: "fixture-scored: cargo test experts_retrieve_lists_above_floor_first"
+    notes: |
+      size: S
+      refs: 2693-masq (PR #2241), doris replay 2026-12-10
+    events:
+    - {type: filed, ts: "2026-12-10T13:58:45Z", host: memo, summary: "filed from doris's live replay of the ComfyUI case: the floor works, the ordering doesn't"}

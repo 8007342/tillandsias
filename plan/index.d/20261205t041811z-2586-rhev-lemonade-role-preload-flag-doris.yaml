@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge: the dark-landing flag row for 2585-lmpl, per the operator-approved
+# rolling pattern (2026-11-28): land dark behind a host-only flag, test live on regular releases.
+packets:
+  - packet_id: lemonade-role-preload-flag-decision
+    order: 2586-rhev
+    status: pending
+    kind: decision
+    priority: p1
+    desired_release: v0.6
+    pickup_role: windows
+    capability_tags: [tray, windows, lemonade, local-models, feature-flag]
+    size: S
+    estimated_hours: 1
+    owned_files: []
+    related: [2585-lmpl, 2574-lmrc]
+    deadline: 2026-12-18
+    title: |
+      TILLANDSIAS_LEMONADE_ROLE_PRELOAD: turn the Windows tray role-set preload on by default, or remove it, by 2026-12-18
+    context: |
+      2585-lmpl lands dark. The flag is read by the Windows tray on the host only, after the embed preload
+      (it runs only where TILLANDSIAS_LEMONADE_RELAY is also on). Unset, no call reaches Lemonade; pinned by
+      role_preload::tests::flag_off_sends_nothing_to_lemonade. On, the tray loads the role map's windows preload
+      list in order, one at a time, spaced and retried with backoff, skips models that are not downloaded or already
+      resident, stops at max_resident (resident user models count), never unloads, and stops if a load evicts.
+      ONLY THE OPERATOR FLIPS THE FLAG. No agent sets it, on any host.
+    verifiable_closure: |
+      Off-state test role_preload::tests::flag_off_sends_nothing_to_lemonade stays green until the call. Then either
+      the flag is removed and the preload is on by default after the operator saw it load the windows preload list
+      on a release without evicting a resident model, or the preload and the flag are removed; in both cases no
+      reference to TILLANDSIAS_LEMONADE_ROLE_PRELOAD remains.
+    unscoreable: "decision-row: closed by the operator's on-or-remove call after a live run on a release"
+    next_action: Operator sets TILLANDSIAS_LEMONADE_ROLE_PRELOAD=1 on doris after a release carries 2585-lmpl and reads the 'lemonade role preload' line in tray.log.

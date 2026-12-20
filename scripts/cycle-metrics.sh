@@ -101,7 +101,7 @@
 # For that rule to hold, a step name that itself contains `:runs=` is
 # rewritten to `_runs=` in the reported key (no emitter names steps that way;
 # the rewrite keeps the rule true rather than documented). Pinned by a
-# colon-bearing step name in scripts/test-cycle-metrics-recurrence.sh.
+# colon-bearing step name in scripts/test-cycle-metrics-recurrence.lua.
 #
 # STEP NAMES ARE SANITISED BEFORE THEY REACH A LINE. The grammar is
 # whitespace- and comma-delimited, and the three lines are read back ONE PER
@@ -192,6 +192,9 @@
 # measures; the VERDICT carries the judgement instead.
 
 set -uo pipefail
+
+# 2974-q53a: jq.exe ends every line with CRLF, and `read` keeps the CR. --binary writes plain newlines.
+case "${OSTYPE:-}" in cygwin*|msys*) jq() { command jq --binary "$@"; } ;; esac
 
 
 # ORDER 799-tb7q — resolve `jq` through the shared host-preferred /
@@ -298,10 +301,28 @@ if ! command -v metrics_default_log >/dev/null 2>&1; then
     }
 fi
 _metrics_default_log() { metrics_default_log "$1" "$REPO_ROOT"; }
+# ORDER (packet: metrics-default-log-refusal-leaves-only-the-subshell). The
+# resolver runs inside $(...), so the stub's `exit 2` above ended only that
+# subshell: the refusal printed and the reporter carried on with an EMPTY path,
+# for minutes. Resolve each default here, at top level, and exit when it fails.
+# printf -v assigns without another subshell.
+_default_log_into() {
+    local _p
+    _p="$(_metrics_default_log "$2")" || exit 2
+    printf -v "$1" '%s' "$_p"
+}
 
-USAGE_LOG="${TILLANDSIAS_EXPERT_USAGE_LOG:-$(_metrics_default_log forge-expert-usage.jsonl)}"
-FLOW_LOG="${TILLANDSIAS_CYCLE_FLOW_LOG:-$(_metrics_default_log tillandsias-cycle-flow.jsonl)}"
-TIMING_LOG="${TILLANDSIAS_TIMING_LOG:-$(_metrics_default_log tillandsias-timing.jsonl)}"
+USAGE_LOG="${TILLANDSIAS_EXPERT_USAGE_LOG:-}"; [ -n "$USAGE_LOG" ] || _default_log_into USAGE_LOG forge-expert-usage.jsonl
+FLOW_LOG="${TILLANDSIAS_CYCLE_FLOW_LOG:-}"; [ -n "$FLOW_LOG" ] || _default_log_into FLOW_LOG tillandsias-cycle-flow.jsonl
+TIMING_LOG="${TILLANDSIAS_TIMING_LOG:-}"; [ -n "$TIMING_LOG" ] || _default_log_into TIMING_LOG tillandsias-timing.jsonl
+# ORDER 1915-gtph. ONE GATE RUN, ONE ID. build.sh --check exports
+# TILLANDSIAS_TIMING_RUN_ID for its whole run, so its build-check total row,
+# every phase row and every row its children write can be grouped without
+# joining on a flush timestamp or a host field the toolbox renames. Only a
+# plain token is written; anything else writes no key (absence never reads as
+# an id).
+# (2804-rvnj: the run-id field is written by `tillandsias-plan metrics-emit`
+# now; this script writes no timing record.)
 # ORDER 1119-6wn6. Beside the flow log, by the operator's directive: the loop has
 # CPU-time instruments and no token instrument, so nothing could say WHICH
 # repeated work is token-expensive. A 42-agent read-only sweep cost 4,480,590
@@ -313,7 +334,7 @@ TIMING_LOG="${TILLANDSIAS_TIMING_LOG:-$(_metrics_default_log tillandsias-timing.
 # agent states the number and the script folds it — the check-mcp-surface shape.
 # What this buys over prose in a handoff is that the attestation becomes
 # structured, logged, and comparable across cycles.
-TOKENS_LOG="${TILLANDSIAS_TOKENS_LOG:-$(_metrics_default_log tillandsias-tokens.jsonl)}"
+TOKENS_LOG="${TILLANDSIAS_TOKENS_LOG:-}"; [ -n "$TOKENS_LOG" ] || _default_log_into TOKENS_LOG tillandsias-tokens.jsonl
 
 # ── ORDER 1096-p3tn: a SECOND live timing log makes every count a partition ──
 # The refusal above closes the path that CREATES a second log. This closes the
@@ -346,7 +367,7 @@ TOKENS_LOG="${TILLANDSIAS_TOKENS_LOG:-$(_metrics_default_log tillandsias-tokens.
 # take down the step they are measuring; and an --emit-flow caller is not even
 # reading the timing log. Refusing there couples an unrelated writer to a
 # timing-log split — measured: with /tmp debris present,
-# test-cycle-flow-emit-idempotency.sh failed 12 scenarios because a FLOW emit
+# test-cycle-flow-emit-idempotency.lua failed 12 scenarios because a FLOW emit
 # was refused over a TIMING log. The split matters when numbers are PUBLISHED,
 # which is this script's reporting path, so the guard lives there.
 case "${1:-}" in
@@ -358,6 +379,9 @@ if [ "$_tl_reporting" = 1 ] && [ -z "${TILLANDSIAS_TIMING_LOG:-}" ]; then
     _tl_other=""
     case "$TIMING_LOG" in
         /tmp/*) _tl_other="$REPO_ROOT/.cache/metrics/$_tl_base" ;;
+        # 1966-ubsw: always /tmp — the split is the SHARED fallback; the gate's
+        # private fallback dir is checked by build.sh, and probing it here blinded
+        # this guard to a real /tmp split (1455-d7hc).
         *)      _tl_other="/tmp/$_tl_base" ;;
     esac
     if [ -n "$_tl_other" ] && [ "$_tl_other" != "$TIMING_LOG" ] && [ -s "$_tl_other" ]; then
@@ -403,379 +427,23 @@ if [ "$_tl_reporting" = 1 ] && [ -z "${TILLANDSIAS_TIMING_LOG:-}" ]; then
     unset _tl_base _tl_other _tl_n_here _tl_n_there
 fi
 
-# ── --emit-timing: append one build/test/litmus DURATION record (packet 682-emvg)
-# Best-effort by construction, mirroring --emit-flow above and mcp-usage-log.sh:
-# the whole append is wrapped so a full disk, a read-only path, or a missing
-# `date` cannot take down the build/test/litmus step being measured. Always exits
-# 0. Accepts key=value tokens in any order; absent numeric fields default to 0,
-# absent strings to "-". "time spent building, testing" is the most likely
-# bottleneck and was invisible until this rung existed.
-if [ "${1:-}" = "--emit-timing" ]; then
-    shift
-    et_host="-"; et_step="-"; et_phase="-"
-    et_duration_ms=0; et_exit=0
-    et_reproduced=""
-    for tok in "$@"; do
-        case "$tok" in
-            host=*)         et_host="${tok#host=}" ;;
-            step=*)         et_step="${tok#step=}" ;;
-            phase=*)        et_phase="${tok#phase=}" ;;
-            duration_ms=*)  et_duration_ms="${tok#duration_ms=}" ;;
-            exit=*)         et_exit="${tok#exit=}" ;;
-            reproduced=*)   et_reproduced="${tok#reproduced=}" ;;
-        esac
-    done
-    # Numeric fields must be integers or the rolling arithmetic downstream breaks;
-    # coerce any non-numeric to 0 rather than write a poisoned record.
-    for v in et_duration_ms et_exit; do
-        eval "case \"\$$v\" in ''|*[!0-9]*) $v=0 ;; esac"
-    done
-    # A `"` or `\` in a string field would make the row malformed JSON (dropped
-    # by every reader) or, worse, a well-formed row whose step DECODES to a
-    # control character and shifts the report's line labels (1001-q3zf review).
-    # Strip them, exactly as --emit-timing-batch does with gsub(/["\\]/, "").
-    # A raw control byte (a newline in the step) would split the row and lose
-    # the measurement, so it becomes `_` — the report-time sanitiser's rule.
-    # An empty step (`step=`) is recorded as absent, `-`, not as "".
-    et_host="${et_host//[\"\\]/}"; et_step="${et_step//[\"\\]/}"; et_phase="${et_phase//[\"\\]/}"
-    et_host="${et_host//[[:cntrl:]]/_}"; et_step="${et_step//[[:cntrl:]]/_}"; et_phase="${et_phase//[[:cntrl:]]/_}"
-    [ -n "$et_step" ] || et_step="-"
-    # ORDER 1242-4x53. DID THIS FAILURE REPRODUCE when the step was re-run once
-    # in the same regime? Two reds in one release tier passed on re-run in both
-    # regimes, and a timing log carrying only an exit code cannot tell a
-    # regression from non-determinism, so the fleet's 25-29% gate failure rate
-    # is one number when it should be two. Only yes|no is written; anything
-    # else, including absence, writes NO key: absent means "not re-run" (or a
-    # pre-field record), never "did not reproduce". Appended after the root
-    # fields, like them, so field order and every current reader are untouched.
-    case "$et_reproduced" in
-        yes|no) et_repro_field=",\"reproduced\":\"$et_reproduced\"" ;;
-        *)      et_repro_field="" ;;
-    esac
-    {
-        et_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"
-        # ORDER 1299-s2sv. WHERE THIS RECORD WAS WRITTEN FROM, so the question
-        # "which checkout produced it" is answerable from the record instead of
-        # from a transcript one host happens to still hold — which is what
-        # 1268-m2ir cost. Appended as a pre-rendered fragment so the existing
-        # field order is untouched and every current reader stays inert.
-        et_root_fields="$(metrics_root_fields "$TIMING_LOG" 2>/dev/null || true)"
-        printf '{"ts":"%s","host":"%s","step":"%s","phase":"%s","duration_ms":%s,"exit":%s%s%s}\n' \
-            "$et_ts" "$et_host" "$et_step" "$et_phase" \
-            "$et_duration_ms" "$et_exit" "$et_root_fields" "$et_repro_field" \
-            >>"$TIMING_LOG"
-    } 2>/dev/null || true
-    exit 0
-fi
+# ── the --emit-* writers moved (ORDER 2804-rvnj) ────────────────────────────
+# --emit-timing, --emit-context, --emit-timing-batch, --emit-tokens and
+# --emit-flow are `tillandsias-plan metrics-emit <timing|context|timing-batch|
+# tokens|flow>`, with the same record bytes (test-metrics-emit-parity.lua pins
+# them against this script as it was before the move). A caller still passing
+# one gets that said, by name, and exit 0: a metrics write never fails its
+# caller, and falling through to the report would print numbers, not a record.
+case "${1:-}" in
+    --emit-*)
+        _moved="${1#--emit-}"
+        echo "refused:cycle-metrics:emit-moved — scripts/cycle-metrics.sh ${1} is now: tillandsias-plan metrics-emit ${_moved} (2804-rvnj); nothing written" >&2
+        echo "  why: the --emit-* writers moved out of this script; it only reports now" >&2
+        echo "  remedy: call tillandsias-plan metrics-emit ${_moved} with the same key=value arguments" >&2
+        exit 0
+        ;;
+esac
 
-# ── --emit-context: append one CONTEXT-GROWTH PROXY record ───────────────────
-# OPERATOR DIRECTIVE 2026-09-03 (become token-conscious), methodology
-# agent_observability_protocol.cycle_metrics.context_cost_metrics.
-#
-# THESE ARE PROXIES AND THE FIELD NAMES SAY SO. `transcript_bytes` is BYTES of
-# the harness transcript, not tokens. The bytes-per-token ratio is model- and
-# content-dependent and this project does NOT assume one; a caller converting
-# this to a token estimate must cite the measurement that established the
-# conversion. A proxy reported as a token count is the defect the whole
-# observability protocol exists to prevent.
-#
-# Best-effort by construction, exactly like --emit-timing and --emit-flow: a
-# metrics write may never fail the cycle it measures. Always exits 0. An absent
-# transcript is recorded as 0, which the reporter renders `absent` — never
-# guessed, never omitted.
-if [ "${1:-}" = "--emit-context" ]; then
-    shift
-    ec_host="-"; ec_cycle="-"; ec_transcript="-"
-    ec_bytes=0; ec_lines=0; ec_tools=0; ec_compactions=0
-    for tok in "$@"; do
-        case "$tok" in
-            host=*)        ec_host="${tok#host=}" ;;
-            cycle=*)       ec_cycle="${tok#cycle=}" ;;
-            transcript=*)  ec_transcript="${tok#transcript=}" ;;
-            tools=*)       ec_tools="${tok#tools=}" ;;
-            compactions=*) ec_compactions="${tok#compactions=}" ;;
-        esac
-    done
-    # Measure the transcript here rather than trusting a passed-in number: the
-    # caller reporting its own size is a self-report, and a self-report is an
-    # instrument (993-yqie / the 2026-09-03 session's most repeated lesson).
-    if [ -f "$ec_transcript" ]; then
-        ec_bytes="$(wc -c <"$ec_transcript" 2>/dev/null | tr -d ' ')"
-        ec_lines="$(wc -l <"$ec_transcript" 2>/dev/null | tr -d ' ')"
-    fi
-    for v in ec_bytes ec_lines ec_tools ec_compactions; do
-        eval "case \"\$$v\" in ''|*[!0-9]*) $v=0 ;; esac"
-    done
-    {
-        ec_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"
-        printf '{"ts":"%s","host":"%s","cycle":"%s","transcript_bytes":%s,"transcript_lines":%s,"tool_calls":%s,"compactions":%s}\n' \
-            "$ec_ts" "$ec_host" "$ec_cycle" \
-            "$ec_bytes" "$ec_lines" "$ec_tools" "$ec_compactions" \
-            >>"${TILLANDSIAS_CONTEXT_LOG:-${TMPDIR:-/tmp}/tillandsias-context.jsonl}"
-    } 2>/dev/null || true
-    exit 0
-fi
-
-# ── --emit-timing-batch: append MANY duration records in ONE spawn (765-dfry)
-# stdin lines, tab-separated: step<TAB>phase<TAB>duration_ms<TAB>exit<TAB>host
-# Rationale: each spawn of this script costs ~10-20ms; a --check run closes
-# ~45 phases, so per-record emission would tax the gate ~0.7s to measure 6ms
-# guards — the audit's empty-suite-floor lesson applied to telemetry itself.
-# One spawn amortizes the whole gate. Same grammar and best-effort contract as
-# --emit-timing; the 693-tf79 day bound applies per line; malformed lines are
-# skipped, never written poisoned. Always exits 0.
-if [ "${1:-}" = "--emit-timing-batch" ]; then
-    {
-        etb_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"
-        etb_root_fields="$(metrics_root_fields "$TIMING_LOG" 2>/dev/null || true)"
-        awk -F'\t' -v ts="$etb_ts" -v rootf="$etb_root_fields" '
-            NF >= 3 && $1 != "" {
-                step = $1; phase = $2; dur = $3; ec = $4; host = $5
-                if (dur !~ /^[0-9]+$/) dur = 0
-                if (dur + 0 >= 86400000) next
-                if (ec !~ /^[0-9]+$/) ec = 0
-                if (phase == "") phase = "-"
-                if (host == "") host = "-"
-                gsub(/["\\]/, "", step); gsub(/["\\]/, "", phase); gsub(/["\\]/, "", host)
-                # ORDER 1242-4x53 (coordinator decision 2026-09-26): optional
-                # column 6 = pass|fail|skip, column 7 = the step a failed test
-                # died on. Outside the domain writes no key, and absence never
-                # reads as a verdict. Appended after the root fields so every
-                # current reader stays inert.
-                extra = ""
-                if ($6 == "pass" || $6 == "fail" || $6 == "skip") extra = extra ",\"status\":\"" $6 "\""
-                if ($7 ~ /^[0-9]+$/) extra = extra ",\"failed_step\":" $7
-                # ORDER 1395-88tp: optional column 8 = sha256 of the litmus
-                # file bytes, the key the CentiColon grader credits a green
-                # record to. Only a 64-hex value writes the key.
-                if ($8 ~ /^[0-9a-f]+$/ && length($8) == 64) extra = extra ",\"digest\":\"" $8 "\""
-                # Columns 9-11 (1395-88tp): regime (darwin, linux, msys), the
-                # spec the test ran under, and the sha256 of that spec file.
-                if ($9 ~ /^[a-z0-9_-]+$/) extra = extra ",\"regime\":\"" $9 "\""
-                if ($10 ~ /^[A-Za-z0-9_.-]+$/) extra = extra ",\"spec\":\"" $10 "\""
-                if ($11 ~ /^[0-9a-f]+$/ && length($11) == 64) extra = extra ",\"spec_digest\":\"" $11 "\""
-                printf "{\"ts\":\"%s\",\"host\":\"%s\",\"step\":\"%s\",\"phase\":\"%s\",\"duration_ms\":%d,\"exit\":%d%s%s}\n", \
-                    ts, host, step, phase, dur, ec, rootf, extra
-            }' >>"$TIMING_LOG"
-    } 2>/dev/null || true
-    exit 0
-fi
-
-# ── --emit-flow: append one per-cycle packet-flow record (packet 682-epud) ────
-# Best-effort by construction, mirroring images/.../mcp-usage-log.sh: the whole
-# append is wrapped so a full disk, a read-only path, or a missing `date` cannot
-# take down the cycle being measured. Always exits 0. Accepts key=value tokens in
-# any order; absent numeric fields default to 0, absent strings to "-".
-# ── ORDER 1119-6wn6: --emit-tokens ──────────────────────────────────────────
-#
-# One JSONL record per cycle, the same contract as --emit-flow: key=value tokens
-# in any order, absent numerics default to 0, absent strings to "-", replace-on-
-# retry keyed host+cycle, best-effort, ALWAYS exits 0. An instrument that can
-# take down the cycle it measures is worse than no instrument.
-#
-#   cycle-metrics.sh --emit-tokens host=<h> cycle=<id> main_ctx=<n> \
-#       subagent_tokens=<n> agents=<n> by_model=<opus:3,haiku:39> label=<what>
-#
-#   cycle-metrics.sh --emit-tokens --from-transcript host=<h> cycle=<id> \
-#       label=<what> [since=<utc>] [transcript=<path>]
-#
-# --from-transcript (order 1437-3pj7) measures the token fields with
-# scripts/session-tokens.sh from the harness transcript instead of taking them
-# from the caller, and prints the measured line; every record carries `source`.
-#
-# `label` is what makes token_recur: possible: it names the WORK, not the cycle,
-# so the same expensive delegation recurring across days is visible as one
-# ranked entry rather than as seven unrelated rows. Without it the log answers
-# "what did we spend" and never "what do we keep paying for", which is the half
-# the operator actually asked for.
-if [ "${1:-}" = "--emit-tokens" ]; then
-    shift
-    et_host="-"; et_cycle=""; et_by_model="-"; et_label="-"
-    et_main_ctx=0; et_subagent_tokens=0; et_agents=0; et_main_ctx_cum=0
-    # ORDER 1437-3pj7: `source` says where the numbers came from — `caller`
-    # (hand-attested, the pre-3pj7 path), a transcript path, or `absent[:…]`.
-    et_from_transcript=0; et_transcript=""; et_since=""; et_source="caller"
-    for tok in "$@"; do
-        case "$tok" in
-            --from-transcript)  et_from_transcript=1 ;;
-            transcript=*)       et_transcript="${tok#transcript=}" ;;
-            since=*)            et_since="${tok#since=}" ;;
-            host=*)             et_host="${tok#host=}" ;;
-            cycle=*)            et_cycle="${tok#cycle=}" ;;
-            main_ctx=*)         et_main_ctx="${tok#main_ctx=}" ;;
-            # ORDER 1119-6wn6, added on review. `main_ctx` is PER-CYCLE by
-            # contract. A session that spans many cycles cannot always separate
-            # them — this one could not — and putting a session TOTAL in a
-            # per-cycle field is the same conflation that kept the 4.5M baseline
-            # out of a host log, committed one line later. When only the running
-            # total is observable, attest it HERE and leave main_ctx at 0, so a
-            # reader sees which question was answered instead of inferring it.
-            main_ctx_cumulative=*) et_main_ctx_cum="${tok#main_ctx_cumulative=}" ;;
-            subagent_tokens=*)  et_subagent_tokens="${tok#subagent_tokens=}" ;;
-            agents=*)           et_agents="${tok#agents=}" ;;
-            by_model=*)         et_by_model="${tok#by_model=}" ;;
-            label=*)            et_label="${tok#label=}" ;;
-        esac
-    done
-    # ORDER 1437-3pj7: --from-transcript measures instead of trusting the
-    # caller. The measurement REPLACES any hand-passed token fields, and an
-    # absent/drifted transcript writes zeros with the reason in `source`, never
-    # the caller's guess (a proxy recorded as a measurement is the defect).
-    if [ "$et_from_transcript" = 1 ]; then
-        et_st_args=()
-        [ -n "$et_transcript" ] && et_st_args+=(--transcript "$et_transcript")
-        [ -n "$et_since" ] && et_st_args+=(--since "$et_since")
-        et_line="$(bash "$(dirname "$0")/session-tokens.sh" ${et_st_args[@]+"${et_st_args[@]}"} 2>/dev/null)" || et_line=""
-        [ -n "$et_line" ] || et_line="main_ctx=0 main_ctx_cumulative=0 subagent_tokens=0 agents=0 by_model=- source=absent"
-        for kv in $et_line; do
-            case "$kv" in
-                main_ctx=*)            et_main_ctx="${kv#main_ctx=}" ;;
-                main_ctx_cumulative=*) et_main_ctx_cum="${kv#main_ctx_cumulative=}" ;;
-                subagent_tokens=*)     et_subagent_tokens="${kv#subagent_tokens=}" ;;
-                agents=*)              et_agents="${kv#agents=}" ;;
-                by_model=*)            et_by_model="${kv#by_model=}" ;;
-                source=*)              et_source="${kv#source=}" ;;
-            esac
-        done
-        echo "$et_line"
-    fi
-    et_source="${et_source//[\"\\]/_}"; et_source="${et_source//[[:cntrl:][:space:]]/_}"
-    # Coerce non-numerics to 0 rather than write a poisoned row the rolling
-    # average would then carry forever (--emit-flow's rule, same reason).
-    for v in et_main_ctx et_subagent_tokens et_agents et_main_ctx_cum; do
-        eval "case \"\$$v\" in ''|*[!0-9]*) $v=0 ;; esac"
-    done
-    # Strings reach a JSON record, so strip what would break it or shift a
-    # parsed field: quotes, backslashes, control bytes, commas in the label.
-    et_host="${et_host//[\"\\]/_}";       et_host="${et_host//[[:cntrl:]]/_}"
-    et_label="${et_label//[\"\\,]/_}";    et_label="${et_label//[[:cntrl:][:space:]]/_}"
-    et_by_model="${et_by_model//[\"\\]/_}"; et_by_model="${et_by_model//[[:cntrl:][:space:]]/_}"
-    case "$et_host" in '') et_host="-" ;; esac
-    case "$et_label" in '') et_label="-" ;; esac
-    case "$et_by_model" in '') et_by_model="-" ;; esac
-    # Mint the cycle id so `-` is unreachable (801-tpxd): a sentinel that cannot
-    # be written cannot be mistaken for a cycle id, and the replace-key cannot
-    # collapse every unlabelled cycle onto one row.
-    if [ -z "$et_cycle" ] || [ "$et_cycle" = "-" ]; then
-        et_mint_host="$et_host"
-        case "$et_mint_host" in '' | '-') et_mint_host="unknown-host" ;; esac
-        et_cycle="${et_mint_host}-$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || echo unknown)"
-        echo "note: --emit-tokens without a usable cycle=<id>; minted cycle=$et_cycle (order 801-tpxd)." >&2
-    fi
-    et_cycle="${et_cycle//[\"\\]/_}"; et_cycle="${et_cycle//[[:cntrl:][:space:]]/_}"
-    {
-        et_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"
-        et_record="$(printf '{"ts":"%s","host":"%s","cycle":"%s","label":"%s","main_ctx":%s,"main_ctx_cumulative":%s,"subagent_tokens":%s,"agents":%s,"by_model":"%s","source":"%s"}' \
-            "$et_ts" "$et_host" "$et_cycle" "$et_label" \
-            "$et_main_ctx" "$et_main_ctx_cum" "$et_subagent_tokens" "$et_agents" "$et_by_model" "$et_source")"
-        mkdir -p "$(dirname "$TOKENS_LOG")" 2>/dev/null || true
-        if [ -f "$TOKENS_LOG" ] \
-           && grep -q "\"host\":\"${et_host}\",\"cycle\":\"${et_cycle}\"" "$TOKENS_LOG"; then
-            et_tmp="${TOKENS_LOG}.$$"
-            # `|| true` is load-bearing: when the log holds ONLY the record being
-            # replaced, grep -v emits nothing and exits 1, which would abandon
-            # the chain and leave the stale row while reporting success
-            # (--emit-flow learned this the hard way).
-            { grep -v "\"host\":\"${et_host}\",\"cycle\":\"${et_cycle}\"" "$TOKENS_LOG" || true; } > "$et_tmp"
-            printf '%s\n' "$et_record" >> "$et_tmp" && mv -f "$et_tmp" "$TOKENS_LOG"
-        else
-            printf '%s\n' "$et_record" >> "$TOKENS_LOG"
-        fi
-    } 2>/dev/null || true
-    exit 0
-fi
-
-if [ "${1:-}" = "--emit-flow" ]; then
-    shift
-    ef_host="-"; ef_epic="-"; ef_seed="-"; ef_cycle=""
-    ef_batch_size=0; ef_budget=0; ef_claimed=0; ef_completed=0; ef_filed=0
-    ef_commits=0; ef_plan_open=0; ef_plan_total=0
-    for tok in "$@"; do
-        case "$tok" in
-            host=*)        ef_host="${tok#host=}" ;;
-            cycle=*)       ef_cycle="${tok#cycle=}" ;;
-            batch_epic=*)  ef_epic="${tok#batch_epic=}" ;;
-            batch_seed=*)  ef_seed="${tok#batch_seed=}" ;;
-            batch_size=*)  ef_batch_size="${tok#batch_size=}" ;;
-            budget=*)      ef_budget="${tok#budget=}" ;;
-            claimed=*)     ef_claimed="${tok#claimed=}" ;;
-            completed=*)   ef_completed="${tok#completed=}" ;;
-            filed=*)       ef_filed="${tok#filed=}" ;;
-            commits=*)     ef_commits="${tok#commits=}" ;;
-            plan_open=*)   ef_plan_open="${tok#plan_open=}" ;;
-            plan_total=*)  ef_plan_total="${tok#plan_total=}" ;;
-        esac
-    done
-    # Numeric fields must be integers or the rolling arithmetic downstream breaks;
-    # coerce any non-numeric to 0 rather than write a poisoned record.
-    for v in ef_batch_size ef_budget ef_claimed ef_completed ef_filed \
-             ef_commits ef_plan_open ef_plan_total; do
-        eval "case \"\$$v\" in ''|*[!0-9]*) $v=0 ;; esac"
-    done
-    # MINT the cycle id when the caller omitted it (order 801-tpxd). The old
-    # behaviour wrote `"cycle":"-"` and warned; two windows cycles then shipped
-    # a `-` row, and one of them "repaired" it with a global sed that clobbered
-    # a HISTORICAL record. Both failures trace to the same root: the id was
-    # required from the caller but derivable by the callee. Host + UTC timestamp
-    # is exactly what every cycle constructs by hand, so construct it here and
-    # the omission stops being able to produce a poisoned row at all.
-    #
-    # `-` is now unreachable by construction, which is the pinned property
-    # (test-cycle-flow-emit-idempotency.sh scenarios 5 and 8): a sentinel that
-    # cannot be written cannot be mistaken for a cycle id, and the replace-key
-    # (host+cycle) can no longer collapse every unlabelled cycle onto one row.
-    #
-    # Minted ids are second-resolution, so a genuine retry (which happens
-    # seconds-to-minutes later) mints a NEW id and APPENDS — preserving the old
-    # no-cycle= behaviour for the case the caller really is unlabelled — while a
-    # caller that passes cycle= keeps full replace-on-retry idempotency. Passing
-    # cycle= is still the right thing; it is simply no longer load-bearing for
-    # the log's integrity.
-    if [ -z "$ef_cycle" ]; then
-        ef_mint_host="$ef_host"
-        case "$ef_mint_host" in '' | '-') ef_mint_host="unknown-host" ;; esac
-        ef_cycle="${ef_mint_host}-$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || echo unknown)"
-        echo "note: --emit-flow without cycle=<id>; minted cycle=$ef_cycle from host+UTC (order 801-tpxd). Pass cycle=<id> for replace-on-retry idempotency (682-epud)." >&2
-    fi
-    # Defence in depth: a caller that passes the literal sentinel gets it
-    # rewritten too, so no path reaches the record printf with `-`.
-    if [ "$ef_cycle" = "-" ]; then
-        ef_cycle="unlabelled-$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || echo unknown)"
-        echo "note: --emit-flow cycle=- is not a cycle id; minted cycle=$ef_cycle (order 801-tpxd)." >&2
-    fi
-    {
-        ef_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"
-        record="$(printf '{"ts":"%s","host":"%s","cycle":"%s","batch_epic":"%s","batch_seed":"%s","batch_size":%s,"budget":%s,"claimed":%s,"completed":%s,"filed":%s,"commits":%s,"plan_open":%s,"plan_total":%s}' \
-            "$ef_ts" "$ef_host" "$ef_cycle" "$ef_epic" "$ef_seed" \
-            "$ef_batch_size" "$ef_budget" "$ef_claimed" "$ef_completed" \
-            "$ef_filed" "$ef_commits" "$ef_plan_open" "$ef_plan_total")"
-        # Replace-if-present, keyed on host+cycle. Rewrite via a temp file and
-        # mv so an interrupted emit cannot truncate the log it is correcting.
-        if [ "$ef_cycle" != "-" ] && [ -f "$FLOW_LOG" ] \
-           && grep -q "\"host\":\"${ef_host}\",\"cycle\":\"${ef_cycle}\"" "$FLOW_LOG"; then
-            tmp="${FLOW_LOG}.$$"
-            # `|| true` is load-bearing: when the log holds ONLY the record
-            # being replaced, grep -v emits nothing and exits 1, which used to
-            # abandon the && chain and leave the stale record in place -- the
-            # emit reporting success while replacing nothing. The fixture's
-            # scenario 2 is that exact case.
-            { grep -v "\"host\":\"${ef_host}\",\"cycle\":\"${ef_cycle}\"" "$FLOW_LOG" || true; } > "$tmp"
-            printf '%s\n' "$record" >> "$tmp" && mv -f "$tmp" "$FLOW_LOG"
-            rm -f "$tmp"
-        else
-            printf '%s\n' "$record" >> "$FLOW_LOG"
-        fi
-    } 2>/dev/null || true
-    exit 0
-fi
-
-# --experts-only prints just the expert blocks and skips the plan/repo/verdict
-# work. Those blocks shell out to `tillandsias-plan check` and
-# `trace-coverage.sh --gate`, which are real scans over the whole repo and take
-# seconds; the expert numbers are pure arithmetic over one log. Worth having as
-# its own mode rather than a test-only affordance: "how are the experts doing
-# right now" is the question asked most often, and it should not cost a repo
-# scan.
 EXPERTS_ONLY=false
 # ORDER 1245-xxxx — SKIP THE ACCURACY GRADE FOR CALLERS THAT ONLY WANT TELEMETRY.
 #
@@ -921,7 +589,7 @@ printf 'experts_substitution: unknown (needs the agent harness tool log; not der
 # CALL VOLUME CANNOT SEE AN OUTAGE. A server that is DOWN writes no usage rows,
 # and neither does a server nobody called — both render as absence in every
 # count above. `health=` is the field that separates them, sourced from
-# scripts/check-mcp-expert-health.sh's JSONL rather than from usage at all.
+# scripts/lua/check-mcp-expert-health.lua's JSONL rather than from usage at all.
 #   health=ok           every expected expert answered its last probe
 #   health=ok-unexposed the servers answered, but the CYCLE reported the tools
 #                       were absent from its own tool surface (order 801-m9tk)
@@ -945,7 +613,7 @@ printf 'experts_substitution: unknown (needs the agent harness tool log; not der
 # is retro-labelled by a fact nobody recorded. An `ok-unexposed` cycle also
 # fires the mcp_outage: line, because a read path that silently degraded for a
 # whole cycle IS the outage 737-zcj5 was built to stop losing.
-HEALTH_LOG="${TILLANDSIAS_EXPERT_HEALTH_LOG:-$(_metrics_default_log forge-expert-health.jsonl)}"
+HEALTH_LOG="${TILLANDSIAS_EXPERT_HEALTH_LOG:-}"; [ -n "$HEALTH_LOG" ] || _default_log_into HEALTH_LOG forge-expert-health.jsonl
 mcp_health="unprobed"
 mcp_outages=0
 if [ -s "$HEALTH_LOG" ]; then
@@ -1592,7 +1260,7 @@ if [ -n "$SINCE_REF" ] && git -C "$REPO_ROOT" rev-parse --verify "$SINCE_REF" >/
     # merged. The merge commit itself still counts: making it was cycle work.
     commits="$(git -C "$REPO_ROOT" rev-list --count --first-parent "${SINCE_REF}..HEAD" 2>/dev/null || echo -)"
 fi
-# traces= is read from `scripts/trace-coverage.sh --gate`, the ghost-trace
+# traces= is read from the trace-coverage gate (`--gate`), the ghost-trace
 # ratchet that REPLACED the rendered trace index (order 625, 2026-08-08).
 #
 # ORDER 1004-j4p4 — THIS BLOCK PROBED A SCRIPT THAT NO LONGER EXISTED. Until
@@ -1612,13 +1280,24 @@ fi
 # The probe's exit code sets the FIELD, never the reporter's: gate exit 0 is
 # current, exit 1 (a new ghost, or a baseline that must be pruned) is stale,
 # any other exit is an unavailable: that carries the code.
-traces_probe="$REPO_ROOT/scripts/trace-coverage.sh"
-if [ ! -e "$traces_probe" ]; then
-    traces="unavailable:probe-missing:scripts/trace-coverage.sh"
-elif [ ! -x "$traces_probe" ]; then
-    traces="unavailable:probe-not-executable:scripts/trace-coverage.sh"
+# 2624-tclu: the gate is scripts/lua/trace-coverage.lua since the .sh's port, run
+# through PLAN_BIN (resolved above); no runner is named, not "unknown".
+traces_probe="$REPO_ROOT/scripts/lua/trace-coverage.lua"
+_tc_plan="$PLAN_BIN"
+case "$_tc_plan" in ./*) _tc_plan="$REPO_ROOT/${_tc_plan#./}" ;; esac
+if [ "${TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES:-0}" = 1 ]; then
+    # 2006-wahn: a FIXTURE that asks about other lines opts out of the
+    # repository-wide ghost-trace gate, measured at 1.75 s a call on the macOS
+    # M5 tier; the recurrence fixture calls this script 23 times, so the probe
+    # alone outran its 30 s step budget. Like SKIP_GRADE, the field still prints
+    # and says why. Never set by a cycle.
+    traces="skipped:source=TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES"
+elif [ ! -f "$traces_probe" ]; then
+    traces="unavailable:probe-missing:scripts/lua/trace-coverage.lua"
+elif [ -z "$_tc_plan" ]; then
+    traces="unavailable:no-plan-binary"
 else
-    out="$("$traces_probe" --gate 2>/dev/null)"; traces_rc=$?
+    out="$("$_tc_plan" script run "$traces_probe" -- --gate --root "$REPO_ROOT" 2>/dev/null)"; traces_rc=$?
     case "$traces_rc" in
         0) case "$out" in
                *ok:ghost-trace-gate*) traces="current" ;;

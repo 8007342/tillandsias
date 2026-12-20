@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: linux-relay-host-mode-test-asserts-behaviour-not-main-rs-text
+    field: status
+    value: completed
+    ts: "2026-12-10T09:53:24Z"
+    host: linux
+
+events:
+  - packet_id: linux-relay-host-mode-test-asserts-behaviour-not-main-rs-text
+    event:
+      type: completed
+      ts: "2026-12-10T09:53:24Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2230 merged ffcb4817a: the host-mode relay test builds both forge builders' real argv (on: exactly the relay pair, no host address; off: no pair) instead of reading main.rs

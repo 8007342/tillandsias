@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: podman-sync-budgets-find-branch-reads-nothing-on-windows-and-reports-ok
+    field: status
+    value: completed
+    ts: "2026-12-19T17:26:51Z"
+    host: doris
+
+events:
+  - packet_id: podman-sync-budgets-find-branch-reads-nothing-on-windows-and-reports-ok
+    event:
+      type: completed
+      ts: "2026-12-19T17:26:51Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: ef030b932 test-podman-sync-unreadable-blocks.lua ok
+  - packet_id: podman-sync-budgets-find-branch-reads-nothing-on-windows-and-reports-ok
+    event:
+      type: note
+      ts: "2026-12-19T17:26:51Z"
+      host: doris
+      summary: |-
+        Rerun on trunk on native Windows, 2026-12-19: an unreadable listed file blocks, and the checker's own fixture passes.

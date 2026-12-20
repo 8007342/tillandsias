@@ -141,68 +141,14 @@ if [[ -n "$_plan_bin" ]]; then
     # deliberate act rather than every sibling's build (699-dycj).
     out="$("$_plan_bin" check --strict-fragments 2>&1)" && rc=0 || rc=$?
     if [[ $rc -eq 3 ]]; then
-        # ORDER 1128-4ffr — A PENDING CAPABILITY ROW IS NOT AN UNREADABLE CORPUS.
-        #
-        # check-capability-row.sh tells a host whose row is absent or expired to
-        # publish one, and says in its own header that its verdicts "never block
-        # work". But the fold declines to CONSUME a `capabilities:` row whose
-        # host+locus the compacted base does not already carry — correctly, since
-        # consuming it there would lose it — and reports that as an entry it
-        # could not use. --strict-fragments then calls the corpus partial, this
-        # gate refuses, and the pre-push hook wedges EVERY push from that host:
-        # not the row, not unrelated packets, nothing. Obeying the guard is what
-        # breaks the host, and it catches exactly the joining or returning hosts
-        # 850-bif2 exists to onboard. Measured on yolanda 2026-09-12 and
-        # reproduced here.
-        #
-        # THE DISTINCTION IS IN THE VERDICT ITSELF, which is why this can be
-        # decided here rather than by teaching the fold a new merge rule (this
-        # order owns the shell, not the fold). Two different drops wear the same
-        # `dropped-entry:` prefix and they are not the same event:
-        #
-        #   "...carries no host.host_id, so nothing can be matched against the
-        #    base"            -> MALFORMED. The row is unusable by anyone. Refuse.
-        #   "...the compacted base carries no row for that host and locus, so
-        #    consuming this fragment would lose it"
-        #                     -> PENDING. Well-formed, self-resolving the moment
-        #                        the base gains a row for that host. Do not wedge.
-        #
-        # The fragment is NOT lost in the pending case — the fold declines it and
-        # leaves it in plan/index.d, which is why letting the push through is
-        # safe: the data is still there for the compaction that will absorb it.
-        #
-        # NARROW BY CONSTRUCTION, and it has to be: this is a release gate, and a
-        # release is fixed forward — a wrong count ships permanently. So the
-        # allowance requires EVERY dropped entry to be the pending kind AND zero
-        # malformed fragments. One unreadable fragment, or one drop of any other
-        # shape, and this refuses exactly as before.
-        _drop_total="$(printf '%s\n' "$out" | grep -c '^dropped-entry:' || true)"
-        _drop_pending="$(printf '%s\n' "$out" | grep -c 'the compacted base carries no row for that host and locus' || true)"
-        _malformed="$(printf '%s\n' "$out" | grep -c '^malformed:' || true)"
-        if [[ "${_drop_total:-0}" -gt 0 && "${_drop_total:-0}" -eq "${_drop_pending:-0}" \
-              && "${_malformed:-0}" -eq 0 ]]; then
-            note "plan ledger carries ${_drop_pending} PENDING capability row(s) — a host whose row the compacted base does not yet have:"
-            printf '%s\n' "$out" | grep '^dropped-entry:' | sed 's/^/    /' >&2
-            note "  These are well-formed and are NOT lost: the fold leaves them in plan/index.d"
-            note "  for the compaction that will absorb them. Publishing one is what"
-            note "  check-capability-row.sh asks a joining host to do, so it must not wedge"
-            note "  that host's pushes (1128-4ffr). Every other incompleteness still refuses."
-            # CLEAR THE CODE, or the next branch refuses what this one just
-            # allowed. `check --strict-fragments` exits 3 for the whole
-            # incomplete class, and the `-ne 0` test below turns any survivor
-            # into blocked:plan-ledger-invalid — which is how the first cut of
-            # this fix traded one refusal for a differently-labelled one, and a
-            # WORSE label: "invalid" says the ledger is broken, when what
-            # happened is a new host published a row.
-            rc=0
-        else
-            fail "plan ledger is INCOMPLETE — the fold could not read part of the corpus:"
-            fail "$out"
-            fail "repair the fragment before cutting; a release records counts over the whole plan"
-            _afford "a plan fragment does not parse, so every count the release records would cover less than the whole plan" "repair the fragment named above until tillandsias-plan check --strict-fragments exits 0, then re-run"
-            echo "blocked:plan-ledger-incomplete"
-            exit 1
-        fi
+        # A new host's capability row does not reach here: check names it
+        # `pending-entry:` and passes (1128-4ffr, 2509-qibr).
+        fail "plan ledger is INCOMPLETE — the fold could not read part of the corpus:"
+        fail "$out"
+        fail "repair the fragment before cutting; a release records counts over the whole plan"
+        _afford "a plan fragment does not parse, so every count the release records would cover less than the whole plan" "repair the fragment named above until tillandsias-plan check --strict-fragments exits 0, then re-run"
+        echo "blocked:plan-ledger-incomplete"
+        exit 1
     fi
     if [[ $rc -ne 0 ]]; then
         fail "plan ledger check FAILED:"
@@ -214,7 +160,7 @@ if [[ -n "$_plan_bin" ]]; then
     # LEGACY BACKSTOP, same reasoning as the pre-push lane: a binary predating
     # 796-4ydb ignores the unknown flag and exits 0, so the refusal above never
     # fires. A current binary cannot reach here with a skipped fragment.
-    if printf '%s' "$out" | grep -q 'does not parse and was SKIPPED'; then
+    if grep -q <<<"$out" 'does not parse and was SKIPPED'; then
         fail "plan ledger is INCOMPLETE and this binary predates --strict-fragments:"
         printf '%s' "$out" | grep 'does not parse and was SKIPPED' >&2
         _afford "a plan fragment does not parse, so every count the release records would cover less than the whole plan" "repair the fragment named above until tillandsias-plan check --strict-fragments exits 0, then re-run"
@@ -265,6 +211,15 @@ if [[ -d .github/workflows ]]; then
         exit 1
     fi
     note "actions budget clean (release.yml only)"
+fi
+# Order 1966-47vt: the NUMBER behind the budget is cloud.usage. Advisory
+# here (the merge-to-main skill owns the >= 2,700/3,000 refusal); a binary
+# without the flag, or a read that fails, is "not read", never a zero.
+if command -v tillandsias >/dev/null 2>&1 \
+    && _usage="$(timeout 120 tillandsias --cloud-usage 2>/dev/null)"; then
+    note "cloud.usage read ($(printf '%s' "$_usage" | grep -c '"metric"') metrics); see tillandsias --cloud-usage"
+else
+    note "cloud.usage: not read on this host — read the cloud.usage MCP tool before merging"
 fi
 
 # ── Gate 5: the stable tag agrees with the release page (order 1061-zd83) ─────
@@ -336,6 +291,50 @@ else
     fi
 fi
 
+# ── Gate 6: a live release freeze has HELD (order 1255-s4im) ──────────────────
+#
+# The pre-push hook refuses a code push to a frozen branch only on a host whose
+# hook is armed; `--no-verify`, a redirected hooksPath or a host that never ran
+# the installer bypasses it. Reproduced 2026-10-09: a fresh clone pushed code
+# into a frozen linux-next and was accepted. So the cut asks ORIGIN instead: the
+# freeze marker points at the branch as frozen, and `release-freeze.sh audit`
+# names every commit that brought a held path in since — the same answer from
+# any host, hooked or not. A breach REFUSES the cut: the tree that gated is not
+# the tree that would ship. The remedy is mechanical and needs no operator:
+# revert the breach, or re-gate from the new tip and re-freeze there.
+#
+# No origin (a scratch fixture) is not checked. An unreachable origin WARNS and
+# does not refuse, the same COULD-NOT-RUN rule Gate 5 follows (923-ws3r): the
+# cut's own tag push talks to the same remote and cannot proceed without it.
+if [[ -x "$REPO_ROOT/scripts/release-freeze.sh" || -f "$REPO_ROOT/scripts/release-freeze.sh" ]] \
+   && git remote get-url origin >/dev/null 2>&1; then
+    _frz_rc=0
+    _frz_refs="$(git ls-remote origin 'refs/tillandsias/freeze/*' 2>/dev/null)" || _frz_rc=$?
+    if [[ "$_frz_rc" -ne 0 ]]; then
+        echo "  WARNING freeze-audit-could-not-run (1255-s4im): git ls-remote origin failed (rc=$_frz_rc) — a live freeze was NOT audited" >&2
+    elif [[ -z "$_frz_refs" ]]; then
+        note "freeze-audit: no live freeze on origin"
+    else
+        for _frz_branch in $(printf '%s\n' "$_frz_refs" | cut -f2 | awk -F/ '{print $4}' | sort -u); do
+            _frz_arc=0
+            _frz_out="$(bash "$REPO_ROOT/scripts/release-freeze.sh" audit "$_frz_branch" 2>&1)" || _frz_arc=$?
+            if [[ "$_frz_arc" -eq 1 ]]; then
+                printf '%s\n' "$_frz_out" >&2
+                _frz_shas="$(printf '%s\n' "$_frz_out" | sed -n 's/^breach:[^:]*:\([0-9a-f][0-9a-f]*\):.*/\1/p' | tr '\n' ' ' | sed 's/ $//')"
+                _frz_tip="$(printf '%s\n' "$_frz_out" | sed -n 's/^violation:freeze-breached:.*:tip=\([0-9a-f]*\)$/\1/p')"
+                _afford "$_frz_branch was frozen for this cut and code arrived anyway (commits: ${_frz_shas:-see above}); the gate that passed describes a tree that would not ship" \
+                    "revert the breach (git revert ${_frz_shas:-<the commits above>}), or re-gate the cut from the new tip ${_frz_tip:-<tip>} and re-freeze there (scripts/release-freeze.sh clear $_frz_branch && scripts/release-freeze.sh set $_frz_branch); either clears this, and neither needs the operator"
+                echo "blocked:freeze-breached"
+                exit 1
+            elif [[ "$_frz_arc" -ne 0 ]]; then
+                echo "  WARNING freeze-audit-could-not-run (1255-s4im): $(printf '%s\n' "$_frz_out" | tail -n 1)" >&2
+            else
+                note "freeze-audit: $(printf '%s\n' "$_frz_out" | tail -n 1)"
+            fi
+        done
+    fi
+fi
+
 # ORDER 1218-25z3. Report the rows marked REQUIRED IN THE NEXT CUT whose fix is
 # not in the tree being cut. ON STDERR ONLY: this file's contract is ONE line on
 # stdout and nothing else, and an advisory that broke that grammar would be a
@@ -346,8 +345,11 @@ fi
 # closes is that NOBODY WAS TOLD (1211-34v6 missed a cut with nothing reporting
 # it); it was never that someone overrode a warning. `|| true` is belt and
 # braces over a script that already exits 0 on every verdict.
-if [[ -x "$REPO_ROOT/scripts/check-must-ship-rows.sh" ]]; then
-    bash "$REPO_ROOT/scripts/check-must-ship-rows.sh" --cut-ref HEAD >&2 || true
+# Lua since 2390-byz6, on the plan binary resolved above.
+if [[ -n "$_plan_bin" ]]; then
+    "$_plan_bin" script run "$REPO_ROOT/scripts/lua/check-must-ship-rows.lua" -- --cut-ref HEAD >&2 || true
+else
+    echo "could-not-run:must-ship:no-plan-binary" >&2
 fi
 
 # ADVISORY, order 914-nkc4, and a sibling of the one above in every respect —
@@ -359,8 +361,11 @@ fi
 # noticed — which is the condition the row names, not evidence against it.
 # Reports only: table length costs a long README, never a false verdict, and a
 # cut must never be refused over it.
-if [[ -x "$REPO_ROOT/scripts/check-ledger-distillation.sh" ]]; then
-    bash "$REPO_ROOT/scripts/check-ledger-distillation.sh" --ref HEAD >&2 || true
+# Ported to Lua by 1879-5jkt; it runs on the plan binary resolved above.
+if [[ -n "$_plan_bin" ]]; then
+    "$_plan_bin" script run "$REPO_ROOT/scripts/lua/check-ledger-distillation.lua" -- --ref HEAD >&2 || true
+else
+    echo "could-not-run:ledger-distillation:no-plan-binary" >&2
 fi
 
 echo "ok:release-preflight"

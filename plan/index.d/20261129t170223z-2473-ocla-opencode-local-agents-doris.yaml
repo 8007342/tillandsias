@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows for the operator's request: OpenCode Tab cycles local-model agents on host Lemonade.
+packets:
+  - packet_id: opencode-local-lemonade-agents
+    order: 2473-ocla
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [harness, forge, local-inference, opencode]
+    estimated_hours: 3
+    owned_files:
+      - images/default/lib-local-models.sh
+      - images/default/lua/local-models-pi.lua
+      - images/default/entrypoint-forge-opencode.sh
+      - scripts/lua/test-forge-opencode-local-agents.lua
+      - openspec/litmus-tests/litmus-forge-opencode-local-agents.yaml
+      - scripts/gate-steps.d/988-2473-ocla.step
+    related: [2454-lhar, 2456-lrly]
+    title: |
+      OpenCode Tab offers local-build and local-plan agents on the host's Lemonade models
+    context: |
+      Operator request (2026-11-29): Tab in the OpenCode lane cycles only Plan, Build and local-experts. At launch the
+      lane now asks GET $TILLANDSIAS_LEMONADE_URL/models (3 s); with a usable model it adds provider lemonade
+      (@ai-sdk/openai-compatible) and primary agents local-build (full tools) and local-plan (write, edit, bash off),
+      reusing the Pi selection in lua/local-models-pi.lua (new mode opencode, no jq). Chosen model: tool-calling first,
+      then largest context_length, then smallest id. Unreachable or empty Lemonade adds nothing and prints one
+      note:opencode-local line; default model and default_agent are unchanged. Until 2456-lrly's relay is switched on
+      (TILLANDSIAS_LEMONADE_RELAY, host-only, dark) the lane takes the note path.
+    verifiable_closure: |
+      litmus:forge-opencode-local-agents (scripts/lua/test-forge-opencode-local-agents.lua, gate step 988-2473-ocla)
+      prints ok:forge-opencode-local-agents:5 arms; then, on a release with the relay on, Tab in a live OpenCode forge
+      reaches local-build and local-plan and a prompt there is answered by Lemonade.
+    unscoreable: "unpinnable-until-the-guard-exists: the lane ships its own litmus and lua fixture"
+    next_action: Land; prove the live Tab cycle once the Lemonade relay (2456-lrly) is on in a release.

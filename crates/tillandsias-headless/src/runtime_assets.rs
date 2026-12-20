@@ -10,14 +10,9 @@ use tillandsias_core::image_builder::{
     ImageBuildIdentity, ImageBuildSpec, image_build_identity as compute_image_build_identity,
 };
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct EmbeddedRuntimeAsset {
-    pub(crate) path: &'static str,
-    pub(crate) bytes: &'static [u8],
-    pub(crate) executable: bool,
-}
-
-include!(concat!(env!("OUT_DIR"), "/runtime_assets_generated.rs"));
+// ORDER 1916-embd: generated and embedded by the tillandsias-embed crate.
+pub(crate) use tillandsias_embed::EmbeddedRuntimeAsset;
+use tillandsias_embed::runtime_assets as embedded_assets;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct RuntimeAssetManifest {
@@ -99,12 +94,12 @@ pub(crate) fn validate_runtime_assets(version: &str, root: &Path) -> Result<bool
     if manifest.version != version
         || manifest.manifest_digest != embedded_manifest_digest()
         || manifest.materialized_at.trim().is_empty()
-        || manifest.file_count != EMBEDDED_RUNTIME_ASSETS.len()
+        || manifest.file_count != embedded_assets().len()
     {
         return Ok(false);
     }
 
-    for asset in EMBEDDED_RUNTIME_ASSETS {
+    for asset in embedded_assets() {
         let path = root.join(asset.path);
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
@@ -143,7 +138,7 @@ fn materialize_runtime_assets(version: &str, root: &Path) -> Result<(), String> 
     fs::create_dir_all(&tmp)
         .map_err(|e| format!("Failed to create runtime asset temp dir: {e}"))?;
 
-    for asset in EMBEDDED_RUNTIME_ASSETS {
+    for asset in embedded_assets() {
         write_asset(&tmp, asset)?;
     }
 
@@ -151,8 +146,8 @@ fn materialize_runtime_assets(version: &str, root: &Path) -> Result<(), String> 
         version: version.to_string(),
         manifest_digest: embedded_manifest_digest(),
         materialized_at: chrono::Utc::now().to_rfc3339(),
-        file_count: EMBEDDED_RUNTIME_ASSETS.len(),
-        files: EMBEDDED_RUNTIME_ASSETS
+        file_count: embedded_assets().len(),
+        files: embedded_assets()
             .iter()
             .map(|asset| RuntimeAssetManifestFile {
                 path: asset.path.to_string(),
@@ -234,12 +229,7 @@ pub(crate) fn image_identity(
         ));
     }
 
-    let containerfile = match image_name {
-        "forge-base" => context.join("Containerfile.base"),
-        "chromium-core" => context.join("Containerfile.core"),
-        "chromium-framework" => context.join("Containerfile.framework"),
-        _ => context.join("Containerfile"),
-    };
+    let containerfile = context.join(containerfile_name(image_name));
     let spec = ImageBuildSpec {
         image_name: image_name.to_string(),
         context_root: context,
@@ -251,23 +241,80 @@ pub(crate) fn image_identity(
     compute_image_build_identity(&spec).map_err(|e| e.to_string())
 }
 
-fn image_context_rel(image_name: &str) -> Result<&'static str, String> {
+/// The Containerfile of `image_name`, inside its context dir.
+pub(crate) fn containerfile_name(image_name: &str) -> String {
+    match image_name {
+        "forge-base" => "Containerfile.base".to_string(),
+        "chromium-core" => "Containerfile.core".to_string(),
+        "chromium-framework" => "Containerfile.framework".to_string(),
+        // 1861-nmpp: every studio lane image shares images/studio (the front
+        // and the registry copy), one Containerfile per studio.
+        name => match studio_image_id(name) {
+            Some(id) => format!("Containerfile.{id}"),
+            None => "Containerfile".to_string(),
+        },
+    }
+}
+
+/// 1861-nmpp: the registry id of a studio lane image `studio-<id>`.
+pub(crate) fn studio_image_id(image_name: &str) -> Option<&str> {
+    let id = image_name.strip_prefix("studio-")?;
+    crate::studio::find(id).map(|_| id)
+}
+
+pub(crate) fn image_context_rel(image_name: &str) -> Result<&'static str, String> {
     match image_name {
         "forge-base" | "forge" => Ok("images/default"),
         "proxy" => Ok("images/proxy"),
         "git" => Ok("images/git"),
         "inference" => Ok("images/inference"),
         "web" => Ok("images/web"),
+        "web-wrangler" => Ok("images/web-wrangler"),
         "router" => Ok("images/router"),
         "chromium-core" | "chromium-framework" => Ok("images/chromium"),
+        // 1656-tjv4: the WebKit engine window, built on first use.
+        "webkit" => Ok("images/webkit"),
+        // 1637-5765: the opt-in Flutter toolchain, built on first use.
+        "flutter" => Ok("images/flutter"),
+        // 2959-c7x8: the opt-in Lean 4 toolchain, built on first use.
+        "lean" => Ok("images/lean"),
+        // 1874-b9tg: local image generation, built on first use.
+        "imagegen" => Ok("images/imagegen"),
+        // 1874-zry8: the opt-in ComfyUI studio, built only when a project enables it.
+        "imagegen-studio" => Ok("images/imagegen-studio"),
+        // 1956-ucix: the CorridorKey 2.0 proof of concept, built on first use.
+        "imagegen-corridorkey" => Ok("images/imagegen-corridorkey"),
+        // 2055-grzz: the audio studio appliance, built on first use.
+        "audio-studio" => Ok("images/audio-studio"),
         "vault" => Ok("images/vault"),
+        name if studio_image_id(name).is_some() => Ok("images/studio"),
         other => Err(format!("Unknown image type: {other}")),
     }
 }
 
+/// The embedded assets are compiled in, so their digest is a constant of the
+/// process: 1920-lnch computes it once (it was 3 hashes of ~20 MB per
+/// `--init`, ~10 ms each, measured on yoga 2026-11-03).
 pub(crate) fn embedded_manifest_digest() -> String {
+    static DIGEST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIGEST
+        .get_or_init(|| {
+            let t = std::time::Instant::now();
+            let d = compute_embedded_manifest_digest();
+            if std::env::var_os("TILLANDSIAS_DEBUG").is_some() {
+                eprintln!(
+                    "[tillandsias] embedded manifest digest computed ({} ms)",
+                    t.elapsed().as_millis()
+                );
+            }
+            d
+        })
+        .clone()
+}
+
+fn compute_embedded_manifest_digest() -> String {
     let mut hasher = Sha256::new();
-    for asset in EMBEDDED_RUNTIME_ASSETS {
+    for asset in embedded_assets() {
         hasher.update(asset.path.as_bytes());
         hasher.update([0]);
         hasher.update([u8::from(asset.executable)]);
@@ -329,13 +376,48 @@ pub(crate) use crate::test_support::env_lock;
 ///
 /// Acquire this BEFORE `env_lock` wherever both are held, so the pair always
 /// locks in one order.
+///
+/// The guard also marks the HOLDING THREAD (order 2696-sz78), so a podman
+/// crossing can refuse a test thread that does not hold it: see
+/// [`holds_podman_seam`]. Without that, a test that never meant to reach
+/// podman (the MCP `tools/list` fixtures, through `studio_key::enabled` ->
+/// `local_web_preview::inspect`) ran whatever binary another test had just
+/// pointed the seam at, and wrote a stray `ps` into that test's stub log.
 #[cfg(test)]
-pub(crate) fn podman_seam_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn podman_seam_lock() -> PodmanSeamLock {
     use std::sync::{Mutex, OnceLock};
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
+    let guard = LOCK
+        .get_or_init(|| Mutex::new(()))
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(|e| e.into_inner());
+    HOLDS_PODMAN_SEAM.with(|held| held.set(true));
+    PodmanSeamLock { _guard: guard }
+}
+
+#[cfg(test)]
+thread_local! {
+    static HOLDS_PODMAN_SEAM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The held podman seam. `!Send` (it wraps a `MutexGuard`), so it is dropped
+/// on the thread that took it and the per-thread mark is cleared there.
+#[cfg(test)]
+pub(crate) struct PodmanSeamLock {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for PodmanSeamLock {
+    fn drop(&mut self) {
+        HOLDS_PODMAN_SEAM.with(|held| held.set(false));
+    }
+}
+
+/// True only on a thread that currently holds [`podman_seam_lock`].
+#[cfg(test)]
+pub(crate) fn holds_podman_seam() -> bool {
+    HOLDS_PODMAN_SEAM.with(|held| held.get())
 }
 
 #[cfg(test)]
@@ -345,7 +427,7 @@ mod tests {
 
     #[test]
     fn embedded_assets_include_required_runtime_contexts() {
-        let paths = EMBEDDED_RUNTIME_ASSETS
+        let paths = embedded_assets()
             .iter()
             .map(|asset| asset.path)
             .collect::<std::collections::HashSet<_>>();
@@ -355,6 +437,13 @@ mod tests {
             "images/default/Containerfile",
             "images/default/skills/advance-work-from-plan/SKILL.md",
             "images/proxy/allowlist.txt",
+            "images/web-wrangler/Containerfile",
+            "images/web-wrangler/package.json",
+            "images/web-wrangler/package-lock.json",
+            "images/web-wrangler/wrangler.lock.json",
+            "images/web-wrangler/entrypoint.sh",
+            "images/webkit/Containerfile",
+            "images/webkit/webkit-window.js",
             "images/router/tillandsias-router-sidecar",
             "scripts/manage-cache.sh",
         ] {
@@ -365,9 +454,46 @@ mod tests {
         }
     }
 
+    /// ORDER 1767-5q4b. A browser window plays sound but never captures: the
+    /// chromium-framework image installs a managed policy that denies audio,
+    /// video and screen capture. Measured on yoga 2026-10-17 with this policy:
+    /// getUserMedia({audio:true}) rejects NotAllowedError in 112 ms with no
+    /// prompt, permissions report `denied`, and a CDP
+    /// Browser.grantPermissions(audioCapture) does not lift it.
+    #[test]
+    fn the_chromium_framework_image_denies_capture_by_managed_policy() {
+        let asset = |p: &str| {
+            let a = embedded_assets()
+                .iter()
+                .find(|a| a.path == p)
+                .unwrap_or_else(|| panic!("{p} is not embedded"));
+            std::str::from_utf8(a.bytes).expect("utf-8").to_string()
+        };
+        let cf = asset("images/chromium/Containerfile.framework");
+        assert!(
+            cf.lines().any(|l| l.trim()
+                == "COPY chromium-capture-policy.json /etc/chromium/policies/managed/tillandsias-capture.json"),
+            "the framework image must install the capture policy into Chromium's managed policy dir"
+        );
+        let policy: serde_json::Value =
+            serde_json::from_str(&asset("images/chromium/chromium-capture-policy.json"))
+                .expect("the capture policy is JSON");
+        for key in [
+            "AudioCaptureAllowed",
+            "VideoCaptureAllowed",
+            "ScreenCaptureAllowed",
+        ] {
+            assert_eq!(
+                policy[key],
+                serde_json::json!(false),
+                "{key} must be false: {policy}"
+            );
+        }
+    }
+
     #[test]
     fn every_containerfile_copy_source_exists_in_embedded_assets() {
-        let embedded_paths = EMBEDDED_RUNTIME_ASSETS
+        let embedded_paths = embedded_assets()
             .iter()
             .map(|asset| asset.path)
             .collect::<std::collections::HashSet<_>>();
@@ -380,14 +506,29 @@ mod tests {
             ("images/git/Containerfile", "images/git"),
             ("images/inference/Containerfile", "images/inference"),
             ("images/web/Containerfile", "images/web"),
+            ("images/web-wrangler/Containerfile", "images/web-wrangler"),
             ("images/router/Containerfile", "images/router"),
             ("images/chromium/Containerfile.core", "images/chromium"),
             ("images/chromium/Containerfile.framework", "images/chromium"),
             ("images/vault/Containerfile", "images/vault"),
+            ("images/webkit/Containerfile", "images/webkit"),
+            ("images/flutter/Containerfile", "images/flutter"),
+            ("images/lean/Containerfile", "images/lean"),
+            ("images/imagegen/Containerfile", "images/imagegen"),
+            ("images/imagegen/Containerfile.cuda", "images/imagegen"),
+            (
+                "images/imagegen-studio/Containerfile",
+                "images/imagegen-studio",
+            ),
+            (
+                "images/imagegen-corridorkey/Containerfile",
+                "images/imagegen-corridorkey",
+            ),
+            ("images/audio-studio/Containerfile", "images/audio-studio"),
         ];
 
         for (cf_rel_path, context_dir) in containerfiles {
-            let cf_asset = EMBEDDED_RUNTIME_ASSETS
+            let cf_asset = embedded_assets()
                 .iter()
                 .find(|asset| asset.path == cf_rel_path)
                 .unwrap_or_else(|| panic!("Containerfile asset not embedded: {cf_rel_path}"));
@@ -447,6 +588,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 1920-lnch: the cached digest is the computed one, and stays put.
+    #[test]
+    fn the_embedded_digest_is_computed_once_and_matches_a_fresh_hash() {
+        let first = embedded_manifest_digest();
+        assert_eq!(first, compute_embedded_manifest_digest());
+        assert_eq!(embedded_manifest_digest(), first);
+        assert_eq!(first.len(), 64);
     }
 
     #[test]

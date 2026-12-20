@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo (linux-immutable, Silverblue): the join check cannot run on a fresh host (2026-11-30).
+packets:
+  - packet_id: join-check-needs-runner-nothing-builds
+    order: 2495-7n4z
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [onboarding, join-the-fleet, toolbox]
+    estimated_hours: 2
+    owned_files:
+      - .claude/skills/join-the-fleet/SKILL.md
+      - scripts/lua/check-fleet-membership.lua
+    related: [1311-ajpm, 846-idhn]
+    title: |
+      On a fresh Silverblue host the join check's first command fails: nothing on the join path builds tillandsias-plan
+    context: |
+      memo joined on 2026-11-30 from a fresh clone, with no tillandsias install. The skill's verifier,
+      `tillandsias-plan script run scripts/lua/check-fleet-membership.lua`, failed with "command not found" (exit 2)
+      and gave no remedy. Host lua is absent on Silverblue, and plain lua 5.4 in podman fails at line 33
+      ("attempt to index a nil value (global 'proc')"), because the script needs the runner's host API.
+      Work-around: `source scripts/ensure_toolbox.sh`, then `toolbox run --container tillandsias-builder cargo build -p tillandsias-plan`,
+      then `target/debug/tillandsias-plan script run ...`. That gave todos=6 ran=11.
+      Second newcomer trap: the first PR was opened from work/2495-7n4z-join-runner-gap, and the land queue skipped it
+      as not-a-work-ref (only refs named exactly work/<order> land). The join path should say so up front.
+      The capability row (846-idhn) is also unreachable before an install: host-capability-probe.sh wraps `tillandsias --capabilities`.
+    verifiable_closure: |
+      On a fresh clone with no tillandsias-plan on PATH and no target/, the join path's first step either builds
+      the runner itself (through ensure_toolbox) or prints one todo:join-the-fleet:runner:<build command> line.
+      It never ends in a bare command-not-found. A fixture that runs the join entrypoint with PATH stripped of
+      tillandsias-plan fails on today's code.
+    unscoreable: "unpinnable-until-the-guard-exists: the future litmus is scripts/litmus/test-join-check-without-runner-gives-todo.sh, written in the same commit as the fix"
+    next_action: Add a runner bootstrap step to the join-the-fleet skill, plus the PATH-stripped fixture.

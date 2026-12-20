@@ -1,0 +1,22 @@
+packets:
+  - packet_id: lib-common-auth-and-cache-forks-to-bash-builtins
+    order: 2747-uhab
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge-helper-shell, debt]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the forge-helper-shell counter falling by the ported items, with a side-by-side parity fixture and a mutant arm on the branch"
+    owned_files: [images/default/lib-common.sh, scripts/lua/test-lib-common-auth-builtins.lua, openspec/litmus-tests/litmus-forge-seed-branch-resolution-shape.yaml]
+    title: |
+      Replace eight jq/grep/tr/awk/cat forks in images/default/lib-common.sh (opencode_auth_contract_ok, opencode_actual_auth_ok, _pull_cache_evict_lru_if_over_cap, start_src_room_recorder) with bash-3.2 builtins
+    context: |
+      Follows 2742-wqdc (#2209, -10). Greedy bundle per coordinator. Only bash-3.2 forms (printf -v, case, [[ =~ ]] with an unquoted
+      regex variable, read, $(<f)); the line scan is inlined because three fixtures cut these functions by name.
+      _require_release_harness, the experts/spec-index readers and the git calls are left alone.
+    exit_criteria:
+      - the forge-helper-shell counter falls by eight
+      - a fixture runs each old form beside its port on the same inputs, and a quoted-regex mutant arm is caught

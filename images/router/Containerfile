@@ -31,10 +31,25 @@
 # This is belt-and-suspenders on top of the binding-level loopback restriction.
 
 FROM docker.io/library/caddy:2-alpine
+# 1958-yfib: the image inherits its base layer's labels, so without this line it ships
+# the base's licence as ours (measured: fedora-minimal -> MIT, caddy -> Apache-2.0). The
+# label is Tillandsias's own recipe; every base image and package it carries is
+# credited, with its upstream licence, in docs/credits/stack.v1.json.
+LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
 
 # Runtime deps (curl for health probes from the tray + entrypoint sidecar
-# wait, libcap for setcap).
-RUN apk add --no-cache curl libcap
+# wait, libcap for setcap, nss-tools for certutil).
+# nss-tools (order 1761-bvyn): the tray runs `certutil` from this image, never
+# as the router's entrypoint, to add the localhost-only preview CA to the
+# operator's user-scope NSS stores when the host has no certutil of its own
+# (measured on lenovinha, 2026-10-17: Fedora Atomic ships none, and no other
+# Tillandsias image did). The router itself never runs it.
+# Order 2413-i8j7: lua5.4 + lua5.4-filesystem + lua5.4-lpeg are this image's Lua
+# runtime (operator ruling 2026-11-26: Lua, then Rust, then Go in every container),
+# and /usr/bin/lua names it as in the forge. This is the distro Lua chosen for
+# images/git (2413-thcz), not the static tillandsias-plan. Runtime only.
+RUN apk add --no-cache curl libcap nss-tools lua5.4 lua5.4-filesystem lua5.4-lpeg \
+    && ln -sf lua5.4 /usr/bin/lua
 
 # @trace spec:subdomain-routing-via-reverse-proxy
 # CRITICAL: strip the cap_net_bind_service file capability from the

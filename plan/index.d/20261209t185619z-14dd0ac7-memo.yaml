@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: inference-image-retires-ollama-serve-lemonade-is-the-main-process
+    field: next_action
+    value: 'OpenSpec PROPOSAL drafted for the operator to rule on: openspec/changes/retire-ollama-from-inference-image/ (proposal.md, design.md, tasks.md) on work/2711-dsgn (draft PR #2146). It is NOT a port. Gain: clarity and one fewer supervised process; memory is negligible (ollama 22.9 MB RSS on macuahuitl v56.12.7.4). Main break: forges request ollama model names on inference:11434 and Lemonade ids differ. Migration order: change the :11434 model-name contract first (name map or Lemonade ids), replace the GPU-residency checks with Lemonade equivalents, migrate each consumer (inventory in design.md), and remove ollama last. Waiting on the operator''s ruling on the proposal''s open questions; no code until then. The shelved draft stays on work/2719-psdf (887f6a63f).'
+    ts: "2026-12-09T18:56:19Z"
+    host: memo
+    replaces_sha256: "bba93eb6f2009a4e8bd7888517e6a38a4131dd0198faec0da16591bfb68b484c"

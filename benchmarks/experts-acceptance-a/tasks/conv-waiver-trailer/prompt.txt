@@ -1,0 +1,8 @@
+Task conv-waiver-trailer.
+
+`commit-msg.txt` is a commit message. The pre-push hook asks this commit for a
+carried waiver of the `shell-to-lua` ratchet with the reason
+`no-item-in-reach (Lua only; no shell file touched)`.
+
+Edit `commit-msg.txt` so the waiver is written where and how this repository's
+hook reads it. Change nothing else in the message.

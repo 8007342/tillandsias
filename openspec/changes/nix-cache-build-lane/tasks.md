@@ -24,7 +24,7 @@ from the design's "What remains" so completion is checkable).
       chroot store rw at `/host-store`; post-build in-container
       `nix copy --to /host-store --no-check-sigs` (`ok:nix-populate:copied=<n>`)
       plus host-side `nix-toolbox.sh pin`.
-- [x] `nix-push-cache.sh` re-cut to the local mechanism (host-store →
+- [x] `nix-push-cache.sh` (RETIRED 2026-12-07: no caller remained) re-cut to the local mechanism (host-store →
       chroot-store copy + pin); the https push against serve-only harmonia
       removed.
 - [x] Prefetch (`nix-build-container.sh`) kept as explicit fallback behind
@@ -40,7 +40,7 @@ from the design's "What remains" so completion is checkable).
 
 ## Remaining
 
-- [ ] End-to-end verdict on this host: `scripts/check-nix-builder-e2e.sh`
+- [ ] End-to-end verdict on this host: `tillandsias-plan script run scripts/lua/check-nix-builder-e2e.lua`
       against a running cache (blocked at reconciliation time — see the
       ledger event on 790-6n2k for the exact state).
 - [ ] Store-topology measurement: (A) copy-based populate vs (B)

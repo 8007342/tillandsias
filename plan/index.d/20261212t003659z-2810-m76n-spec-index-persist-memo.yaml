@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: spec-index-embeddings-persist-across-forges
+    order: 2810-m76n
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, embeddings, spec-index, forge-image]
+    related: [2773-wubi, 2809-qnbf, 2809-uwxq]
+    title: "every cold forge launch re-embeds the whole spec index (reused=0, 32850 chunks, ~34 min on a 15 GB host)"
+    context: |
+      Measured by yolanda-windows (2026-12-11): every cold forge launch logs spec-index:delta reused=0
+      embed=32850 of 32850 at about 16 chunks/s. The embedder stays in_use the whole time, which likely
+      explains yolanda gap 7, and a previous forge's partial index is thrown away.
+      scripts/spec-index-ensure.sh already reuses chunks within one store (delta reuse); the store does
+      not survive the forge. The coordinator set this to p1, ahead of 2809-qnbf and 2809-uwxq, on 2026-12-12.
+    next_action: "persist chunk embeddings in a host-side or cache-volume store keyed by content hash + embedder id + dims; keep partial progress (write as it goes); re-embed only changed chunks; ship a release-built index for the default embedder if cheap"
+    exit_criteria:
+      - "a second cold launch on the same tree embeds about 0 chunks"
+      - "a one-file change embeds only that file's chunks"
+      - "an interrupted build's finished chunks are reused by the next launch"
+      - "a different embedder id or dims never reuses another's vectors"
+    verifiable_closure: "a litmus with a fake embedder: cold run 1 embeds N, cold run 2 (a fresh forge tmp, the same store) embeds 0, a one-file edit embeds only its chunks, a killed run resumes, and a changed model id re-embeds everything (negative control)"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: M. Should close yolanda gap 7 (embedder in_use long after launch) once confirmed on Windows.
+    events:
+    - {type: filed, ts: "2026-12-12T00:36:59Z", host: memo, summary: "coordinator p1 from yolanda's measurement"}
+    - {type: claimed, ts: "2026-12-12T00:36:59Z", host: memo, summary: "memo claims"}

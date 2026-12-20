@@ -1,0 +1,3 @@
+events:
+  - packet_id: a-cold-opencode-lane-agent-dies-on-eproto-tls-handshake-inside-the-spliced-proxy-tunnel
+    event: {type: note, ts: "2026-11-30T05:45:14Z", host: yoga, summary: "capture landed: #1777 (work/2027-e2cf e57201111) in land-train ec4383891. Every smoke lane now runs scripts/lua/smoke-lane-capture.lua (skill section 4): 04c-lane-sockets/opencode-log/squid-opencode, verdict eproto=yes|no. Still UNMEASURED; the first eproto=yes capture gives the fix its exit criterion."}

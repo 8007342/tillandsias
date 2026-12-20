@@ -37,7 +37,14 @@ pub mod branch_discipline;
 /// Order 1443-isrk: the command policy evaluator (allow | deny | consent for an
 /// argv) behind `policy eval` and proc.run / sh.run.
 pub mod command_policy;
+/// ORDER 1815-tei4 — the project-derived expert context pack that leads every
+/// synthesis prompt byte-identically.
+pub mod context_pack;
+/// ORDER 1826-gi8e — the fleet coordinator client: budgeted, batched, with an
+/// adaptive heartbeat and a git-ledger fallback.
+pub mod coordinator_client;
 pub mod discipline_hooks;
+pub mod disk_preflight;
 /// ORDER 920-pxg6 — the OpenAI-compatible loopback front-end over
 /// `pipeline::run_grounded`. One grounded pipeline, two front-ends.
 pub mod expert_serve;
@@ -65,6 +72,7 @@ pub mod json_query;
 /// justification and the fail-closed guards.
 /// ORDER 964-tzmp — derived, disposable redb cache of the folded ledger.
 pub mod ledger_cache;
+pub mod ledger_core;
 pub mod loop_status;
 /// Lua runtime for the adversarial decomposition pipeline. Sandboxed,
 /// hot-reloadable, type-checked middle layer between Rust and Shell.
@@ -72,6 +80,10 @@ pub mod lua_predicate;
 pub mod lua_runtime;
 pub mod lua_std;
 pub mod methodology;
+pub mod safe_roots;
+pub mod sibling_claims;
+#[doc(hidden)]
+pub mod test_scratch;
 /// ORDER 1506-nvqt — the fleet message bus's pure checks (body budget, secret
 /// shapes, TTL bounds), shared by `msg send` and the mover. Lives in the
 /// `tillandsias-msg` crate since 1506-q7ab so the mover can link it.
@@ -79,10 +91,17 @@ pub use tillandsias_msg::shape as msg_shape;
 /// ORDER 1506-nvqt — the Maildir-shaped lane store behind `tillandsias-plan
 /// msg`; no networking, no ack verb (the ack is the infrastructure's).
 pub mod msg_store;
+// ORDER 2031-dwwy: THE one child-environment builder every door calls.
+pub mod child_env;
 pub mod run_verb;
 // ORDER 1384-bqhy: `script run` (the Lua decider runner) and the one classify.
+pub mod scratch_root;
 pub mod script_run;
 
+/// ORDER 2778-rds6 — code-attached citations, the explanation verifier, and
+/// the retry / escalate / excerpts ladder (local-experts-router-pipeline R10-R12).
+pub mod explain_verify;
+pub mod lock_run;
 /// Order 977-56fd — the seven-state obligation lattice, the product order over
 /// spec and project states, and the refinement operator that
 /// `methodology/math-foundations.yaml` describes and nothing implemented.
@@ -93,6 +112,14 @@ pub mod obligation_props;
 /// Adversarial decomposition pipeline: decompose → tier trim → concurrent
 /// dispatch → CRDT collection.
 pub mod pipeline;
+/// ORDER 2934-qdpy — the whole-project corpus for a forge's Local Experts
+/// (source by symbol, plan rows, manifests, forge tier, coverage, reuse).
+pub mod project_corpus;
+/// ORDER 2937-xdxy — the project corpus embeds in the background: value
+/// order, atomically published segments, coverage while partial, yields to
+/// chat turns.
+pub mod project_embed;
+pub mod push_row;
 /// ORDER 706-f7mq — modular semantic explanation and fallback for documentation & plan corpora.
 pub mod semantic_expert;
 pub mod session_tokens;
@@ -231,7 +258,7 @@ pub fn str_field<'a>(packet: &'a Value, key: &str) -> Option<&'a str> {
 /// (1437-vdz5), never by a refusal.
 pub const TIER_FIELDS: [(&str, &[&str]); 2] = [
     ("size", &["S", "M", "L"]),
-    ("implementer_tier", &["haiku", "sonnet", "opus"]),
+    ("implementer_tier", &["local", "haiku", "sonnet", "opus"]),
 ];
 
 /// ORDER 1437-khnx — a tier field's value: the top-level scalar when present,
@@ -1339,6 +1366,31 @@ impl Ledger {
         out
     }
 
+    /// ORDER 1903-sj5t — an order token that names two distinct packet_ids.
+    /// `check_integrity` proves packet_ids unique, not orders, so a packet
+    /// filed under an order another packet already holds passed as "ids
+    /// unique" (lenovinha's 1874-4sqt misfile, 2026-10-27). One line per order:
+    /// `<order>: <id>, <id>[, …]`, ids sorted.
+    pub fn duplicate_order_tokens(&self) -> Vec<String> {
+        let mut by_order: std::collections::BTreeMap<&str, std::collections::BTreeSet<String>> =
+            std::collections::BTreeMap::new();
+        for p in &self.packets {
+            if let Some(order) = str_field(p, "order") {
+                by_order.entry(order).or_default().insert(self.id_of(p));
+            }
+        }
+        by_order
+            .into_iter()
+            .filter(|(_, ids)| ids.len() > 1)
+            .map(|(order, ids)| {
+                format!(
+                    "{order}: {}",
+                    ids.into_iter().collect::<Vec<_>>().join(", ")
+                )
+            })
+            .collect()
+    }
+
     pub fn validate_against_schema(&self, schema: &Schema) -> Vec<String> {
         let mut violations = Vec::new();
         for p in &self.packets {
@@ -1989,8 +2041,20 @@ pub mod edit {
 mod tests {
     use super::*;
 
+    /// This package's directory in the checkout that RUNS the test, read at
+    /// runtime. Compile-time `env!("CARGO_MANIFEST_DIR")` names the checkout
+    /// that COMPILED the binary, and with a shared CARGO_TARGET_DIR cargo
+    /// reuses that binary from another worktree, because it does not track
+    /// the env-dep it set itself; these tests would then judge THAT
+    /// checkout's plan/index.yaml (1590-j20f, 1604-64q6).
+    fn manifest_dir() -> std::path::PathBuf {
+        std::path::PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo test sets CARGO_MANIFEST_DIR"),
+        )
+    }
+
     fn live_ledger() -> Ledger {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plan/index.yaml");
+        let path = manifest_dir().join("../../plan/index.yaml");
         Ledger::load(&path).expect("live plan/index.yaml loads")
     }
 
@@ -2062,7 +2126,7 @@ plan_index:
     /// total confidence. Folds, not greps.
     #[test]
     fn a_packet_fragment_changes_the_rendered_release_count() {
-        let d = std::env::temp_dir().join(format!("tilland-count-{}", std::process::id()));
+        let d = crate::test_scratch::path(format!("tilland-count-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let index = d.join("plan/index.yaml");
         std::fs::create_dir_all(d.join("plan/index.d")).expect("mkdir");
@@ -2272,7 +2336,7 @@ steps:
     /// item starts with `- order:` rather than `- packet_id:`, fails here.
     #[test]
     fn every_live_packet_has_a_span_that_contains_its_own_id() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plan/index.yaml");
+        let path = manifest_dir().join("../../plan/index.yaml");
         let raw = std::fs::read_to_string(&path).expect("read live ledger");
         let lines: Vec<&str> = raw.lines().collect();
         let ledger = Ledger::load(&path).expect("live ledger loads");
@@ -2642,7 +2706,7 @@ steps:
     /// `parse: did not find expected alpha` for the bullets.
     #[test]
     fn event_block_survives_multiline_summaries_on_the_real_ledger() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plan/index.yaml");
+        let path = manifest_dir().join("../../plan/index.yaml");
         let raw = std::fs::read_to_string(&path).expect("read live ledger");
         let ledger = live_ledger();
 
@@ -2703,7 +2767,7 @@ steps:
         // Slice 2: a well-formed surgical event append on the REAL ledger
         // inserts the event and passes the flush guard (parseable, ids
         // unique, references sound, packet count unchanged).
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plan/index.yaml");
+        let path = manifest_dir().join("../../plan/index.yaml");
         let raw = std::fs::read_to_string(&path).expect("read live ledger");
         let ledger = live_ledger();
         let block = edit::event_block(

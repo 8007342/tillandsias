@@ -25,6 +25,11 @@
 # git sees the same path added with the same bytes on both sides and merges
 # it clean.
 #
+# ISSUE FILES (2536-fgis). A fragment also carries each NEW plan/issues/*.md it
+# names, so a report no longer needs a work ref, a PR and a land run. Only new
+# files: an issue file trunk already has is never changed from here. The hook
+# judges them as it does any issue capture.
+#
 # WHAT GATES IT. The push runs this checkout's pre-push hook like any other
 # push. With the outgoing diff being new fragments only and the parent being
 # trunk's tip, the hook takes the plan-only lane (668-2xeh, 1152-y3bv), so no
@@ -50,7 +55,9 @@
 #   skip:fragments-to-trunk:nothing-new        nothing here is absent from trunk (exit 0: the
 #                                              verdict line, not the exit status, is the signal)
 #   refused:fragments-to-trunk:scope:<path>    an EXPLICIT path that is not plan/index.d/*.yaml
-#                                              or plan/loop_status.d/*.md directly under the dir
+#                                              or plan/loop_status.d/*.md directly under the dir,
+#                                              or an issue capture the hook's lane admits
+#   refused:fragments-to-trunk:unnamed-issue:<path>  an EXPLICIT issue file no carried fragment names
 #   refused:fragments-to-trunk:exists:<path>   on trunk already with different bytes — fragments are
 #                                              immutable; a changed copy is not a new fragment
 #   refused:fragments-to-trunk:missing:<path>  not a file in this worktree
@@ -82,8 +89,8 @@ set -euo pipefail
 _usage() {
     cat >&2 <<'USAGE'
 usage: scripts/push-plan-fragments-to-trunk.sh [--dry-run] [<path> ...]
-  Pushes NEW plan fragments (plan/index.d/*.yaml, plan/loop_status.d/*.md)
-  to origin/linux-next from any checkout in one trunk-parented commit built
+  Pushes NEW plan fragments (plan/index.d/*.yaml, plan/loop_status.d/*.md),
+  and each new plan/issues/*.md file they name, to origin/linux-next from any checkout in one trunk-parented commit built
   with plumbing; the working tree, the index and the current branch are
   untouched. Default paths: every lane file present here (committed here,
   staged, or untracked) and absent on origin/linux-next. Paths are relative
@@ -119,6 +126,9 @@ ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" \
              "cd into the project checkout (any branch) and re-run; paths are resolved from its root"
          exit 2; }
 cd "$ROOT"
+# ORDER 1255-s4im: a floor host's first plan-lane action arms its push guards
+# (bash-only, silent when they already are, never fails this script).
+bash "$(dirname "${BASH_SOURCE[0]}")/ensure-hooks.sh" --prelude || true
 REMOTE="${TILLANDSIAS_TRUNK_REMOTE:-origin}"
 TRUNK="${TILLANDSIAS_TRUNK_BRANCH:-linux-next}"
 TRACK="refs/remotes/$REMOTE/$TRUNK"
@@ -147,7 +157,7 @@ if [ $# -gt 0 ]; then
 fi
 
 # The validator is resolved HERE, in the checkout, where the probe can see
-# it (the lesson of test-pre-push-plan-lane-after-merge.sh). Fail closed
+# it (the lesson of scripts/lua/test-pre-push-plan-lane-after-merge.lua). Fail closed
 # without one, exactly as the lane itself does.
 # shellcheck source=plan-binary-probe.sh
 . "$ROOT/scripts/plan-binary-probe.sh"
@@ -176,7 +186,7 @@ case "$PLAN" in ./*) PLAN="$ROOT/${PLAN#./}" ;; esac
 # scripts/agent-identity.sh already solved exactly this, as order 743-mgf3, for
 # exactly this reason — its `node-name` probe is hostname -s -> hostname ->
 # uname -n -> /etc/hostname, domain-stripped and lowercased with bash builtins,
-# and it is already shared with scripts/mo-full-attest.sh's host label. This
+# and it is already shared with scripts/lua/mo-full-attest.lua's host label. This
 # script simply never adopted it. Calling it is the fix; a second hand-rolled
 # chain would be a third copy to drift.
 #
@@ -195,6 +205,8 @@ HOST="$([ -x "$_ai" ] && "$_ai" node-name 2>/dev/null || true)"
 HOST="$(printf '%s' "$HOST" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9-')"
 if [ -z "$HOST" ]; then
     echo "refused:host-unresolved: scripts/agent-identity.sh node-name returned nothing, so this push would be attributed to no host (1337-3tk6). Nothing pushed." >&2
+    echo "  why: the host label is read from scripts/agent-identity.sh node-name (hostname -s, hostname, uname -n, then /etc/hostname), and every source answered empty" >&2
+    echo "  remedy: give this host a name those sources can read (hostnamectl set-hostname <name>, or a one-line /etc/hostname), check that scripts/agent-identity.sh node-name now prints it, then re-run" >&2
     exit 2
 fi
 BRANCH="$(git symbolic-ref --short -q HEAD 2>/dev/null || echo detached)"
@@ -221,6 +233,20 @@ _in_lane() {
     esac
     case "$rest" in ''|.*|*/*) return 1 ;; esac
     return 0
+}
+
+# An issue capture the hook's lane admits: plan/issues/*.md, or one level down in
+# a Reduction Engine class directory, and not its README or TEMPLATE.
+_is_issue() {
+    local rest="${1#plan/issues/}"
+    [ "$rest" != "$1" ] || return 1
+    case "$rest" in
+        README.md|TEMPLATE.md|*/README.md|*/TEMPLATE.md|.*|*/.*|*/*/*) return 1 ;;
+        research/?*.md|exploration/?*.md|enhancement/?*.md|optimization/?*.md) return 0 ;;
+        */*) return 1 ;;
+        ?*.md) return 0 ;;
+    esac
+    return 1
 }
 
 # The lane's grammar for a loop-status fragment: a '## Cycle' heading and no
@@ -257,11 +283,11 @@ _select_paths() {
     fi
     while IFS= read -r p; do
         [ -n "$p" ] || continue
-        if ! _in_lane "$p"; then
+        if ! _in_lane "$p" && ! _is_issue "$p"; then
             if [ "$EXPLICIT" -eq 1 ]; then
-                echo "fragments-to-trunk: '$p' is not a plan/index.d/*.yaml or plan/loop_status.d/*.md directly under its directory; this lane carries fragments only" >&2
+                echo "fragments-to-trunk: '$p' is not a plan/index.d/*.yaml or plan/loop_status.d/*.md directly under its directory, or an issue capture; this lane carries nothing else" >&2
                 echo "refused:fragments-to-trunk:scope:$p"
-                _afford "this lane carries only plan fragments, which is why a push through it may skip the full gate; anything else must pass that gate" \
+                _afford "this lane carries only plan fragments and the new issue files they name, which is why a push through it may skip the full gate; anything else must pass that gate" \
                     "commit '$p' on a work branch and push it the gated way, or name only plan/index.d/*.yaml and plan/loop_status.d/*.md here"
                 exit 1
             fi
@@ -297,6 +323,12 @@ _select_paths() {
                 echo "fragments-to-trunk: '$p' is already on $REMOTE/$TRUNK byte-for-byte; dropped" >&2
                 continue
             fi
+            if _is_issue "$p"; then
+                echo "refused:fragments-to-trunk:exists:$p"
+                _afford "$REMOTE/$TRUNK already has '$p' with other text, and this lane adds new issue files only" \
+                    "commit the edit on a branch and push it the ordinary way, or write a new issue file"
+                exit 1
+            fi
             echo "fragments-to-trunk: '$p' exists on $REMOTE/$TRUNK with different bytes — fragments are immutable, a changed copy is not a new fragment (write a new fragment instead)" >&2
             echo "refused:fragments-to-trunk:exists:$p"
             _afford "fragments are immutable once on the trunk; a changed copy under the same name would silently rewrite history" \
@@ -305,6 +337,37 @@ _select_paths() {
         fi
         printf '%s\n' "$p" >> "$tmp/paths"
     done < "$tmp/cand"
+    _add_named_issues "$base"
+}
+
+# 2536-fgis: add the new issue files the selected fragments name to $tmp/paths,
+# and refuse an explicit one that none of them names.
+_add_named_issues() {
+    local base="$1" p
+    : > "$tmp/named"
+    while IFS= read -r p; do
+        case "$p" in plan/index.d/*) grep -oE 'plan/issues/[A-Za-z0-9._/-]+\.md' "$p" >> "$tmp/named" || true ;; esac
+    done < "$tmp/paths"
+    sort -u -o "$tmp/named" "$tmp/named"
+    while IFS= read -r p; do
+        case "$p" in plan/issues/*) ;; *) continue ;; esac
+        grep -qxF -- "$p" "$tmp/named" && continue
+        echo "refused:fragments-to-trunk:unnamed-issue:$p"
+        _afford "an issue file goes to the trunk with the fragment that names it, so a reader can find it from its row" \
+            "name '$p' in a plan fragment (tillandsias-plan append-event or set-field) and push that fragment; the file goes with it"
+        exit 1
+    done < "$tmp/paths"
+    while IFS= read -r p; do
+        _is_issue "$p" && [ -f "$p" ] || continue
+        if git cat-file -e "$base:$p" 2>/dev/null; then
+            [ "$(git rev-parse "$base:$p")" = "$(git hash-object -- "$p")" ] \
+                || echo "fragments-to-trunk: note: '$p' differs from $REMOTE/$TRUNK; the edit is not carried" >&2
+            continue
+        fi
+        grep -qxF -- "$p" "$tmp/paths" && continue
+        echo "fragments-to-trunk: note: '$p' is new and named by a fragment; it goes too" >&2
+        printf '%s\n' "$p" >> "$tmp/paths"
+    done < "$tmp/named"
 }
 
 # Trunk's fold plus the new index.d fragments must (a) pass `check
@@ -477,7 +540,7 @@ while :; do
     # fragments write a status, so a run that flipped one locally and carries
     # zero is visible. It is a stderr note rather than a new field on the ok:
     # line, because consumers match that line's `:<n>` suffix
-    # (test-claims-fleet-visible.sh strips `${sha%:1}`), and an extra field
+    # (test-claims-fleet-visible.lua matches `:1$`), and an extra field
     # would silently break them.
     _sw=0
     while IFS= read -r p; do
@@ -490,7 +553,7 @@ while :; do
         echo "ok:fragments-to-trunk:dry-run:$commit:$n"; exit 0
     fi
     rc=0
-    git push "$REMOTE" "$commit:refs/heads/$TRUNK" > "$tmp/push" 2>&1 || rc=$?
+    LANGUAGE=en git push "$REMOTE" "$commit:refs/heads/$TRUNK" > "$tmp/push" 2>&1 || rc=$?
     cat "$tmp/push" >&2
     if [ "$rc" -eq 0 ]; then
         echo "ok:fragments-on-trunk:$commit:$n"; exit 0

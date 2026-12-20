@@ -1,0 +1,21 @@
+packets:
+  - packet_id: port-scripts-scan-litmus-expression-pinning-sh-to-lua-with-a-fixture
+    order: 2657-t7fb
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, port]
+    estimated_hours: 2
+    observed_by: lenovinha
+    title: |
+      Port scripts/scan-litmus-expression-pinning.sh (the 622-rmit expression-pinning ranking, no caller and no test) to Lua with a fixture of its own
+    unscoreable: no-litmus-the-new-fixture-is-the-check
+    verifiable_closure: |
+      scripts/lua/scan-litmus-expression-pinning.lua prints the same candidate and summary lines as the shell scanner on openspec/litmus-tests (diffed); scripts/lua/test-scan-litmus-expression-pinning.lua plants a litmus dir and passes, failing on mutants of the main signals.
+    context: |
+      Census free pure pool. The scanner has no executable caller (one litmus comment names it) and no test; 622-rmit and 624-cf9f, whose closures used its ranking, are closed. Kept as an on-demand report rather than retired.
+    exit_criteria:
+      - 'Lua scanner output identical to the shell on the real litmus corpus'
+      - 'fixture with planted steps; .sh deleted; floors and census row updated'

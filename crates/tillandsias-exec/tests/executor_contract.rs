@@ -248,10 +248,24 @@ async fn a_sigpipe_killed_producer_keeps_its_own_status() {
         .await
         .expect("spawn consumer");
 
+    // Signals are a Unix contract (1553-5x9x). On native Windows there is no
+    // SIGPIPE: the MSYS `sh` reports its own signal death as an EXIT code,
+    // measured Exited(3328) = 13 << 8 on yolanda-windows 2026-10-08. What
+    // still holds there is that the producer keeps its OWN status. The
+    // executor deliberately does NOT decode 3328 back into Signaled(13): a
+    // native Windows program can exit 3328 on its own, and decoding would
+    // invent a signal it never received.
+    #[cfg(unix)]
     assert_eq!(
         producer.completion,
         Completion::Signaled(SIGPIPE),
         "the producer's SIGPIPE death is its own, reported as a signal"
+    );
+    #[cfg(windows)]
+    assert_eq!(
+        producer.completion,
+        Completion::Exited(SIGPIPE << 8),
+        "the producer's MSYS signal-exit code is its own, kept unrelabelled"
     );
     assert!(
         !producer.completion.is_success(),
@@ -333,9 +347,275 @@ async fn timeout_on_a_sigterm_ignoring_child_reports_killed() {
     assert!(!out.completion.is_success());
 }
 
+/// A TIMEOUT ENDS THE WHOLE RUN, not only the call (1553-6e3q). The child is a
+/// shell whose grandchild (`sleep`) holds the stdout pipe. On native Windows the
+/// pipe reader is a blocking thread, and killing only the shell left the
+/// grandchild holding the pipe: run() returned at ~430 ms, but dropping the
+/// runtime waited for the reader until the grandchild exited on its own.
+/// MEASURED pre-fix on yolanda-windows: the criterion-6 test above took 120.09 s
+/// against a 400 ms deadline. The runtime is built and dropped HERE so the
+/// bound covers its shutdown; a #[tokio::test] drops it after the measurement.
+/// The drop finishing is the proof that no live process still holds the pipe.
+#[test]
+fn a_timeout_does_not_leave_the_pipe_held_past_the_run() {
+    let started = std::time::Instant::now();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let out = rt.block_on(
+        Command::new(["sh", "-c", "trap '' TERM; sleep 60"])
+            .timeout(Duration::from_millis(400))
+            .run(),
+    );
+    drop(rt);
+    let whole = started.elapsed();
+    let out = out.expect("spawn");
+    assert!(
+        matches!(out.completion, Completion::TimedOut { .. }),
+        "expected TimedOut, got {:?}",
+        out.completion
+    );
+    assert!(
+        whole < Duration::from_secs(15),
+        "a 400 ms timeout held the run for {whole:?}: the grandchild kept the pipe"
+    );
+}
+
 /// An empty argv is refused rather than guessed at.
 #[tokio::test]
 async fn empty_argv_is_refused() {
     let err = Command::new(Vec::<String>::new()).run().await.unwrap_err();
     assert!(matches!(err, tillandsias_exec::ExecError::EmptyArgv));
+}
+
+// ORDER 1553-q3wi. CRITERION 4 FOR A NEWLINE, ON WINDOWS. Windows has no argv,
+// only a command line the child re-parses. Rust std forces quotes only for a
+// space, a tab or an empty argument, so an argument holding a newline went out
+// bare, and an MSYS child (Git's printf) split it in two: measured on yolanda
+// 2026-10-08, `printf %s "beta\nalpha"` printed only "beta". These pin, byte
+// for byte, that such an argument arrives as ONE entry at an MSYS child and at
+// a native (MSVC-rules) child, and that every argument WITHOUT CR/LF arrives
+// exactly as std delivers it today.
+
+/// The bytes a native child received, one hex line per argv entry.
+#[cfg(windows)]
+async fn native_child_hex(args: &[&str]) -> Vec<String> {
+    let mut argv = vec![env!("CARGO_BIN_EXE_tillandsias-exec-argv-hex").to_string()];
+    argv.extend(args.iter().map(|a| a.to_string()));
+    let out = Command::new(argv)
+        .run()
+        .await
+        .expect("spawn the hex helper");
+    assert!(out.completion.is_success(), "{:?}", out.completion);
+    out.stdout_lossy().lines().map(str::to_string).collect()
+}
+
+#[cfg(windows)]
+fn hex(s: &str) -> String {
+    s.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+/// An MSYS child (Git for Windows' printf) receives an argument holding LF, and
+/// one holding CRLF, as ONE entry, byte-identical. Skips by name where no MSYS
+/// printf is on PATH. Pre-fix: FAILS on LF ("a" printed, "b" dropped).
+#[cfg(windows)]
+#[tokio::test]
+async fn a_newline_argument_arrives_whole_at_an_msys_child() {
+    let probe = Command::new(["printf", "%s", "x"]).run().await;
+    match &probe {
+        Ok(out) if out.stdout_lossy() == "x" => {}
+        _ => {
+            eprintln!("skip:newline-argv-msys:no MSYS printf on PATH");
+            return;
+        }
+    }
+    for arg in ["a\nb", "a\r\nb", "a b\nc", "trailing\\n"] {
+        let out = Command::new(["printf", "%s", arg])
+            .run()
+            .await
+            .expect("spawn");
+        assert_eq!(
+            out.stdout,
+            arg.as_bytes(),
+            "MSYS printf must receive {arg:?} as one byte-identical entry; got {:?} (stderr {:?})",
+            String::from_utf8_lossy(&out.stdout),
+            out.stderr_lossy()
+        );
+    }
+}
+
+/// ORDER 2415-fbyd: an MSYS child started by a native parent GLOBS its own
+/// unquoted argv against its cwd, so `find -name *.rs` beside a decoy.rs
+/// received `-name decoy.rs` and searched the wrong set. A glob-character
+/// argument must arrive literally. Pre-fix: FAILS ("decoy.rs" printed).
+#[cfg(windows)]
+#[tokio::test]
+async fn a_glob_argument_arrives_literally_at_an_msys_child() {
+    let probe = Command::new(["printf", "%s", "x"]).run().await;
+    match &probe {
+        Ok(out) if out.stdout_lossy() == "x" => {}
+        _ => {
+            eprintln!("skip:glob-argv-msys:no MSYS printf on PATH");
+            return;
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("exec-glob-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    std::fs::write(dir.join("decoy.rs"), b"x").expect("decoy");
+    std::fs::write(dir.join("decoy.yaml"), b"x").expect("decoy");
+    for arg in ["*.rs", "?ecoy.rs", "[d]ecoy.yaml", "*"] {
+        let out = Command::new(["printf", "%s", arg])
+            .current_dir(&dir)
+            .run()
+            .await
+            .expect("spawn");
+        assert_eq!(
+            out.stdout,
+            arg.as_bytes(),
+            "MSYS printf must receive {arg:?} literally, not globbed; got {:?}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A native (MSVC CRT rules) child receives the same arguments, plus the
+/// CRITERION 4 hostile literal, as one byte-identical entry each.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_newline_argument_arrives_whole_at_a_native_child() {
+    let args = [
+        "a\nb",
+        "a\r\nb",
+        "lone\rcr",
+        "a b\nc",
+        "trailing\\",
+        "q\\\"x\n",
+        r#"a b "c" *.rs $HOME `id` 'q'"#,
+    ];
+    let got = native_child_hex(&args).await;
+    let want: Vec<String> = args.iter().map(|a| hex(a)).collect();
+    assert_eq!(
+        got, want,
+        "each argument must arrive as one byte-identical entry"
+    );
+}
+
+/// An argument WITHOUT CR/LF goes out exactly as std delivers it today: the
+/// executor's result equals a plain std::process::Command's for the same set.
+#[cfg(windows)]
+#[tokio::test]
+async fn arguments_without_newlines_arrive_exactly_as_std_delivers_them() {
+    let args = [
+        "plain",
+        "",
+        "two words",
+        "tab\there",
+        "trailing\\",
+        "q\"uote",
+        "back\\slash \\\"",
+        r#"a b "c" *.rs $HOME `id` 'q'"#,
+    ];
+    let ours = native_child_hex(&args).await;
+    let std_out = std::process::Command::new(env!("CARGO_BIN_EXE_tillandsias-exec-argv-hex"))
+        .args(args)
+        .output()
+        .expect("spawn the hex helper through std");
+    let theirs: Vec<String> = String::from_utf8_lossy(&std_out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        ours, theirs,
+        "no-CR/LF arguments must be delivered exactly as std does"
+    );
+}
+
+/// 2860-2xge: an MSYS child re-reads the command line: it drops a bare quote,
+/// expands `~` and `{a,b}`, and reads `@file` as a list of arguments. So
+/// `grep -F '"digest":"'` matched nothing on Windows.
+#[tokio::test]
+async fn quotes_and_expansion_characters_arrive_intact() {
+    let file = std::env::temp_dir().join(format!("exec-at-{}", std::process::id()));
+    std::fs::write(&file, "one two").unwrap();
+    let at = format!("@{}", file.display());
+    let args = [
+        "\"q\":\"",
+        "it's",
+        "'s'",
+        "{a,b}",
+        "~",
+        "~/x",
+        "a\\\"b",
+        at.as_str(),
+    ];
+    for arg in args {
+        let out = Command::new(["printf", "<%s>", arg, "end"])
+            .run()
+            .await
+            .expect("spawn");
+        assert_eq!(out.stdout_lossy(), format!("<{arg}><end>"));
+    }
+    let _ = std::fs::remove_file(&file);
+}
+
+/// 2967-unt4: cmd.exe runs a batch file and reads its arguments again, so every
+/// one must go through std's batch escaping. A raw `*"&echo ...` would run the
+/// command after the `&`. std refuses CR and LF, which cannot be escaped.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_batch_file_gets_hostile_arguments_whole_or_not_at_all() {
+    let dir = std::env::temp_dir().join(format!("exec-batch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let body = format!(
+        "@\"{}\" %*\r\n",
+        env!("CARGO_BIN_EXE_tillandsias-exec-argv-hex")
+    );
+    for name in ["a.bat", "b.CMD"] {
+        std::fs::write(dir.join(name), &body).expect("batch file");
+    }
+    // Windows drops trailing dots and spaces, so the last two are a.bat too;
+    // cmd.exe does not find them today, and then nothing must run.
+    let programs = ["a.bat", "b.CMD", "x\\..\\a.bat", "a.bat. .", "a.bat\\."];
+    let hostile = [
+        "*\"&echo x>pwned&\"",
+        "?\" & echo x>pwned & rem \"",
+        "[\"|echo x>pwned",
+        "\"&echo x>pwned&\"",
+        "'&echo x>pwned",
+        "*&echo x>pwned",
+        "*%CMDCMDLINE:~-1%&echo x>pwned",
+        "*%PATH%",
+        "*^&!x!",
+        "*.rs",
+        "{a,b}~@f",
+        "*\\",
+    ];
+    for program in programs {
+        let path = dir.join(program).display().to_string();
+        for arg in hostile {
+            let out = Command::new([path.as_str(), arg, "end"])
+                .current_dir(&dir)
+                .run()
+                .await;
+            assert!(!dir.join("pwned").exists(), "{program} ran part of {arg:?}");
+            let out = out.expect("spawn the batch file");
+            let dotted = program.ends_with('.');
+            if dotted && !out.completion.is_success() && out.stdout.is_empty() {
+                continue;
+            }
+            let got: Vec<String> = out.stdout_lossy().lines().map(str::to_string).collect();
+            assert_eq!(got, [hex(arg), hex("end")], "{program} {arg:?}");
+        }
+        for arg in ["a\nb", "a\r\nb", "*\r\"&echo x>pwned&\""] {
+            let out = Command::new([path.as_str(), arg])
+                .current_dir(&dir)
+                .run()
+                .await;
+            assert!(out.is_err(), "{program} must refuse {arg:?}");
+        }
+    }
+    assert!(!dir.join("pwned").exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }

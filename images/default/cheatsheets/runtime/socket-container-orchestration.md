@@ -43,12 +43,12 @@ summary_generated_by: hand-curated
 
 ## Pure Event-Driven Enforcement — No Fallback Polling
 
-The Tillandsias orchestrator (src-tauri/src/handlers.rs) enforces event-driven coordination:
+The sketch below shows the event-driven pattern. It is not the code in the repo. That is `ensure_enclave_for_project` in `crates/tillandsias-headless/src/main.rs`, with the start order in `container_deps.rs` beside it and readiness events in `crates/tillandsias-podman/src/readiness.rs`:
 
 @trace spec:socket-container-orchestration
 
 ```rust
-// handlers.rs::ensure_enclave_ready() — SIMPLIFIED SKETCH
+// SIMPLIFIED SKETCH
 
 async fn ensure_enclave_ready(
     project_path: &str,
@@ -302,7 +302,7 @@ Phase 2: BACKGROUND TASK (Asynchronous, Non-Blocking)
 
 ```
 Host
- ├─ Tillandsias Tray (handlers.rs)
+ ├─ Tillandsias
  │
  ├─ Network: tillandsias-enclave (bridge)
  │   ├─ CIDR: 10.89.0.0/16 (configurable)
@@ -311,7 +311,7 @@ Host
  ├─ tillandsias-proxy:3128 (CRITICAL)
  │   ├─ Image: tillandsias-proxy:v{VERSION}
  │   ├─ Health: curl --fail http://localhost:3128
- │   └─ Role: Caching HTTP/S proxy; ALL containers use it for outbound
+ │   └─ Role: Allowlisting HTTP/S proxy (no cache); ALL containers use it for outbound
  │
  ├─ tillandsias-git (CRITICAL)
  │   ├─ Image: tillandsias-git:v{VERSION}

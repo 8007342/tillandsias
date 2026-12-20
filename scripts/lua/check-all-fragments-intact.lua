@@ -1,5 +1,5 @@
 -- @trace order:1527-v7cy, order:1500-gu5r, order:846-idhn, order:746-htj9
--- @env TILLANDSIAS_FRAGMENT_SCAN_ROOT
+-- @env TILLANDSIAS_FRAGMENT_SCAN_ROOT TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN PATH HOME
 -- @read-env TILLANDSIAS_FRAGMENT_SCAN_ROOT
 --
 -- check-all-fragments-intact.lua — PORTED from check-all-fragments-intact.sh,
@@ -10,7 +10,7 @@
 -- valid YAML).
 --
 -- TILLANDSIAS_FRAGMENT_SCAN_ROOT is a TEST SEAM
--- (scripts/test-all-fragments-intact.sh points it at an external
+-- (scripts/lua/test-all-fragments-intact.lua points it at an external
 -- `mktemp -d` fixture); -- @read-env widens fs.read/fs.walk under it. The
 -- repository's YAML validator (scripts/tillandsias-policy) is resolved
 -- against the REAL repo root always, never the scan root, exactly as the
@@ -99,7 +99,12 @@ end
 -- Leading whitespace allowed is the whole point: a marker indented inside a
 -- `summary: |` block scalar parses as valid YAML and is invisible to a
 -- column-0 grep.
+-- 2417-jzhh: a fragment that cannot be read is not intact; block naming it
+local SRC = require("common.listed_read").read_all("all-fragments-intact", files, function(d) return read_path[d] end)
+
 local MARKER = [=[^[[:space:]]*(<{7}|={7}|>{7})( |$)]=]
+
+local scan = require "common.line_scan"   -- 2910-k2ny
 
 local checked = 0
 local reason = {}          -- disp_path -> "marker" | "parse"
@@ -107,13 +112,15 @@ local yaml_candidates = {}
 
 for _, disp in ipairs(files) do
     checked = checked + 1
-    local ok_r, content = pcall(fs.read, read_path[disp])
+    local content = SRC[read_path[disp]]
     local has_marker = false
-    if ok_r then
-        for _, line in ipairs(text.lines(content)) do
-            if text.is_match(line, MARKER) then
-                has_marker = true
-                break
+    if content then
+        if scan.may_match(content, MARKER) then
+            for _, line in ipairs(text.lines(content)) do
+                if text.is_match(line, MARKER) then
+                    has_marker = true
+                    break
+                end
             end
         end
     end
@@ -124,10 +131,36 @@ for _, disp in ipairs(files) do
     end
 end
 
+-- 2910-k2ny: ask the plan binary first. fragment-terminal-events parses with the
+-- validator's own type (serde_yaml::Value, so a duplicate key is refused; Lua's
+-- yaml.parse decodes to JSON and accepts one), answers per file, and is a release
+-- build: 0.4 s for 10 000 fragments where the validator's debug build took 1.4 s.
+-- Only an `ok` line counts. Whatever it did not vouch for, or all of them when no
+-- binary answers, goes to the validator, so a refusal still rests on that alone.
 if #yaml_candidates > 0 then
-    local argv = { POLICY, "validate-yaml" }
-    for _, disp in ipairs(yaml_candidates) do argv[#argv + 1] = disp end
-    local res = proc.run({ argv = argv, cwd = SCAN_ROOT })
+    local bin = require("common.fixture").shim_plan_binary{ runner_first = true }
+    if bin then
+        local res = require("common.argv_batch").run({ bin, "fragment-terminal-events", "--files" }, yaml_candidates, { cwd = SCAN_ROOT })
+        local vouched, rest = {}, {}
+        for _, l in ipairs(text.lines(res.stdout)) do
+            local p = l:match("^ok\t([^\t]+)")
+            if p then vouched[p] = true end
+        end
+        for _, disp in ipairs(yaml_candidates) do
+            if not vouched[disp] then rest[#rest + 1] = disp end
+        end
+        yaml_candidates = rest
+    end
+end
+
+if #yaml_candidates > 0 then
+    -- 2418-ct85: in argv batches. One argv naming every fragment (7 820 of them) passed Windows'
+    -- 32 767-character command line, the spawn failed, and every fragment read "damaged".
+    -- On Windows scripts/tillandsias-policy is a shell script, which a native spawn cannot run
+    -- (os error 193), so it goes through Git's bash there; Unix keeps the direct exec.
+    local SH = require("common.fixture").posix_shell()
+    local base = SH ~= "bash" and { SH, POLICY, "validate-yaml" } or { POLICY, "validate-yaml" }
+    local res = require("common.argv_batch").run(base, yaml_candidates, { cwd = SCAN_ROOT })
     local parsed = {}
     if res.status == "exited" then
         for _, l in ipairs(text.lines(res.stdout)) do

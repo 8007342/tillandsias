@@ -96,6 +96,18 @@ that MUST keep refusing, not dead code to delete.
 - **AND** the tray's per-lane listener dispatches it and writes the JSON-RPC
   response back as one line on the same connection
 
+#### Scenario: Every agent harness hands the bridge its socket variable
+
+- **WHEN** a forge agent harness starts the host-browser bridge as a stdio MCP
+  server
+- **THEN** the bridge's environment carries `TILLANDSIAS_CONTROL_SOCKET`
+- **AND** a harness that filters the server environment forwards it
+  explicitly: Codex starts stdio servers with only `HOME LANG PATH PWD SHLVL
+  USER` (codex-cli 0.162.1, measured 2026-10-14), so its registration passes
+  `--env TILLANDSIAS_CONTROL_SOCKET=<path>` (order 1667-jna9)
+- **AND** Claude, OpenCode, Codex, and Antigravity each declare the bridge; a harness that
+  drops it fails `scripts/lua/test-harness-host-browser-parity.lua`
+
 #### Scenario: A frame on the shared control socket is refused
 
 - **WHEN** a client sends `ControlMessage::McpFrame` on
@@ -166,7 +178,7 @@ A single Chromium process SHALL host exactly one CDP target. The MCP
 server SHALL NOT use `Target.createTarget` to multiplex multiple
 windows into a single process.
 
-@trace spec:host-browser-mcp, spec:host-chromium-on-demand
+@trace spec:host-browser-mcp
 
 #### Scenario: Each open call spawns its own chromium process
 
@@ -443,7 +455,7 @@ A Chromium version bump in `host-chromium-on-demand` SHALL trigger a
 refresh of the `cheatsheets/web/cdp.md` pinned method matrix and a
 re-run of the integration test suite before the new image ships.
 
-@trace spec:host-browser-mcp, spec:host-chromium-on-demand
+@trace spec:host-browser-mcp
 
 #### Scenario: CDP method matrix is verifiable against upstream docs
 
@@ -537,6 +549,49 @@ risk note.
   `-32000 ConcurrentCallLimit`
 - **AND** the 16 in-flight calls continue to completion unaffected
 
+
+### Requirement: A successful tool call returns its payload as MCP content
+<!-- req-id: 37592e2e -->
+
+Every successful `tools/call` on the lane socket, whether a browser tool (`browser.*`) or a service tool (`publish_local`, `service_status`, `service_stop`, `service_reload`), SHALL return an MCP `CallToolResult`: a `content` array whose first item is `{type: "text", text: <the payload as JSON>}`, plus `structuredContent: <the payload>` when the payload is an object. A bare payload SHALL NOT be returned, because MCP clients render only `content` and `structuredContent`. A bare payload therefore reaches the agent empty; the 2026-10-14 field report (order 1696-gz2y) lost every window_id that way while the wrapped errors arrived intact.
+
+#### Scenario: a successful list_windows is readable by a client
+
+- **WHEN** a lane calls `browser.list_windows` and it succeeds
+- **THEN** `result.content[0].text` parses to the same object as `result.structuredContent`, which carries `windows`
+- **AND** `result.isError` is not true
+
+### Requirement: Development windows bypass service workers unless the lane keeps them
+<!-- req-id: 1d51dd06 -->
+
+A `browser.open{dev:true}` window SHALL set
+`Network.setBypassServiceWorker{bypass:true}` on every page it attaches,
+after `Network.enable`, so a reload always reaches the preview and a
+stopped preview shows as down, never as a build the service worker cached
+(order 1725-5uue). `keep_service_worker:true` SHALL leave service workers
+active, enable the `ServiceWorker` domain instead, and name the registered
+worker scripts in the reply, waiting a bounded time for the first one. The
+`browser.open` reply SHALL carry `service_workers.mode`: `bypassed`,
+`kept` (with `registered`), or `active` for a window outside development
+mode, which this requirement leaves unchanged. Both methods are
+experimental CDP, pinned to the bundled Chromium like the emulation
+commands.
+
+@trace spec:host-browser-mcp
+
+#### Scenario: A dev window bypasses service workers by default
+
+- **WHEN** an agent opens a dev window without `keep_service_worker`
+- **THEN** every page gets `Network.setBypassServiceWorker{bypass:true}`
+  after `Network.enable`
+- **AND** the reply says `service_workers.mode: bypassed`
+
+#### Scenario: A kept service worker is named
+
+- **WHEN** an agent opens a dev window with `keep_service_worker:true`
+- **THEN** no page bypasses service workers
+- **AND** the reply says `service_workers.mode: kept` and lists the
+  registered worker scripts
 
 ## Litmus Tests
 

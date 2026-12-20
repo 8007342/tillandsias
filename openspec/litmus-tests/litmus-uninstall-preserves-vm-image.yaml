@@ -36,35 +36,22 @@ size: instant
 
 preconditions:
   - workspace contains scripts/uninstall.sh
-  - workspace contains scripts/test-uninstall-preserves-vm.sh
+  - workspace contains scripts/lua/test-uninstall-preserves-vm.lua
   - shell utilities (bash, grep, mktemp) are available in PATH
 
 critical_path:
-  - step: "script and fixture parse and are executable"
-    command: "bash -n scripts/uninstall.sh && bash -n scripts/test-uninstall-preserves-vm.sh && test -x scripts/uninstall.sh && test -x scripts/test-uninstall-preserves-vm.sh && echo 'ok: parses'"
+  - step: "the uninstaller parses and is executable"
+    command: "bash -n scripts/uninstall.sh && test -x scripts/uninstall.sh && echo 'ok: parses'"
     timeout_ms: 5000
     expected_behavior: "ok: parses"
 
-  - step: "all six hermetic scenarios pass (macOS preserve + message + preamble, --wipe removes, Linux negative control)"
-    command: "scripts/test-uninstall-preserves-vm.sh >/dev/null 2>&1 && echo 'ok: scenarios-pass' || { scripts/test-uninstall-preserves-vm.sh; exit 1; }"
+  - step: "all seven hermetic scenarios pass (macOS preserve + message + preamble, --wipe removes, Linux negative control)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-uninstall-preserves-vm.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "ok: scenarios-pass"
-
-  - step: "THE BREACH SHAPE: a macOS uninstall without --wipe leaves rootfs.img on disk"
-    command: "d=$(mktemp -d); mkdir -p \"$d/Library/Application Support/tillandsias/lib\" \"$d/fixture-bin\"; echo rootfs > \"$d/Library/Application Support/tillandsias/rootfs.img\"; HOME=\"$d\" TILLANDSIAS_UNINSTALL_APPS_DIR=\"$d/Applications\" TILLANDSIAS_UNINSTALL_TRAY_PROC=nonce-tray-1401 TILLANDSIAS_UNINSTALL_FAKE_UNAME=Darwin TILLANDSIAS_UNINSTALL_INSTALL_DIR=\"$d/fixture-bin\" bash scripts/uninstall.sh >/dev/null 2>&1; if [ -f \"$d/Library/Application Support/tillandsias/rootfs.img\" ]; then echo 'ok: vm-preserved'; else echo 'FAIL: the uninstaller deleted the VM image without --wipe'; fi; rm -rf \"$d\""
-    timeout_ms: 15000
-    expected_behavior: "ok: vm-preserved"
-
-  - step: "ESCAPE HATCH STAYS HONEST: --wipe on macOS does remove the VM image (a guard that preserved it unconditionally would pass the step above and must be caught here)"
-    command: "d=$(mktemp -d); mkdir -p \"$d/Library/Application Support/tillandsias/lib\" \"$d/fixture-bin\"; echo rootfs > \"$d/Library/Application Support/tillandsias/rootfs.img\"; HOME=\"$d\" TILLANDSIAS_UNINSTALL_APPS_DIR=\"$d/Applications\" TILLANDSIAS_UNINSTALL_TRAY_PROC=nonce-tray-1401 TILLANDSIAS_UNINSTALL_FAKE_UNAME=Darwin TILLANDSIAS_UNINSTALL_INSTALL_DIR=\"$d/fixture-bin\" bash scripts/uninstall.sh --wipe >/dev/null 2>&1; if [ -e \"$d/Library/Application Support/tillandsias/rootfs.img\" ]; then echo 'FAIL: --wipe left the VM image behind'; else echo 'ok: wipe-removes-vm'; fi; rm -rf \"$d\""
-    timeout_ms: 15000
-    expected_behavior: "ok: wipe-removes-vm"
-
-  - step: "NEGATIVE CONTROL: Linux still removes DATA_DIR unconditionally — a fix that preserved it on BOTH platforms would satisfy every step above while silently breaking the Linux uninstall"
-    command: "d=$(mktemp -d); mkdir -p \"$d/.local/share/tillandsias\" \"$d/.local/bin\"; echo bundled > \"$d/.local/share/tillandsias/flake.nix\"; HOME=\"$d\" TILLANDSIAS_UNINSTALL_APPS_DIR=\"$d/Applications\" TILLANDSIAS_UNINSTALL_TRAY_PROC=nonce-tray-1401 TILLANDSIAS_UNINSTALL_FAKE_UNAME=Linux bash scripts/uninstall.sh >/dev/null 2>&1; if [ -e \"$d/.local/share/tillandsias/flake.nix\" ]; then echo 'FAIL: linux uninstall stopped removing bundled data'; else echo 'ok: linux-unchanged'; fi; rm -rf \"$d\""
-    timeout_ms: 15000
-    expected_behavior: "ok: linux-unchanged"
-
-evidence:
-  artifact: "scripts/uninstall.sh + scripts/test-uninstall-preserves-vm.sh"
-  measured_on: "macOS Mac17,3, 2026-08-17 — DATA_DIR 11.83 GiB vs CACHE_DIR 8 KB"
+    expected_behavior: "ok:uninstall-preserves-vm:9"
+  # ORDER 2936-zcww: three inline steps that made a temp HOME with mktemp and removed it with a trailing rm (macOS
+  # preserve, --wipe removes, Linux negative control) duplicated arms 1, 5 and 6
+  # of the fixture above, and leaked their /tmp/tmp.* HOME whenever the step was
+  # killed before its trailing rm. A toolchain resolved under that HOME made each
+  # one ~783 MB; memo had 28 and filled /tmp. The fixture's scratch is cleaned
+  # by T:finish and pins CARGO_HOME/RUSTUP_HOME outside the fake HOME.

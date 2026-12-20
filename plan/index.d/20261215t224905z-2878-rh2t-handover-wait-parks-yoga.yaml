@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: vault-handover-wait-parks-on-its-stage
+    order: 2878-rh2t
+    title: "156 slice (SC-01): the first-boot Vault handover wait parks on the stage instead of sleeping 1 s up to 8 times in the vsock handler"
+    status: in_progress
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    release_target: socket-audit-master
+    owned_files:
+      - crates/tillandsias-headless/src/vault_bootstrap.rs
+      - crates/tillandsias-headless/src/vsock_server.rs
+    unscoreable: "Rust unit tests in tillandsias-headless pin the waiter; no litmus binds it"
+    context: |
+      Child of 156 (linux-native-stream-audit). vsock_server.rs serve_ready_stream answers GetVaultHandover by
+      polling get_pending_handover with sleep(1 s) up to eight times, inside the handler that owns the connection.
+      PR #2068 fixed it on ref work/156, which the land queue refuses because it lands work/<NNNN-xxxx> refs only.
+      This row carries the fix to a ref the queue takes. Every stager, including a lane process's push, goes through
+      store_handover_in_memory in the agent process, so an in-process wake-up cannot miss a handover.
+      156 itself still needs its four-agent verification.
+    exit_criteria:
+      - "the GetVaultHandover handler holds no timer loop; it wakes when a handover is staged"
+      - "the 8 s budget for a handover that never arrives is unchanged"
+      - "a unit test fails when the stage no longer wakes the waiter, and does not write process-wide credential state"

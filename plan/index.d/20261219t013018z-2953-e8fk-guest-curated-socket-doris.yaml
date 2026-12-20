@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris at macuahuitl-fedora's direction (2026-12-19): follow-up of 2703-fjbp for the in-VM guests.
+packets:
+  - packet_id: guest-service-serves-the-curated-metrics-socket
+    order: "2953-e8fk"
+    status: ready
+    kind: feature
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [tray, metrics, forge, router]
+    related: [2703-fjbp, 2699-thhe, 2918-gnyp]
+    title: "The in-VM guest service serves the curated metrics socket, and the Windows tray carries the opt-in to the forge launch"
+    context: |
+      Measured in a live Windows forge on doris, 2026-12-19: five router turns finished and no router.decision
+      reached the host, so nothing fed from it (the residency book, the router queue) had a figure. Only the Linux
+      tray started the curated socket (2699-thhe), so 2703-fjbp's opt-in mount was always refused in a guest, and
+      TILLANDSIAS_CURATED_METRICS set on the Windows host never reached the guest's forge launcher.
+      The reports stay opt-in. Whether they should be on by default is the operator's decision.
+      macOS: the guest service is the same binary, so it serves the socket too; carrying the opt-in from the macOS
+      tray is not done here.
+    exit_criteria:
+      - "Built with listen-vsock only, the guest service serves the curated socket; its accept blocks, so no polling is added."
+      - "With TILLANDSIAS_CURATED_METRICS exactly 1 in the Windows tray's environment, the guest unit and every lane launch carry it; with any other value, or none, neither does."
+      - "In a live Windows forge launched opted in, a finished router turn reaches the host."
+    unscoreable: "pinned-elsewhere: the curated_socket tests run in the listen-vsock build, and host_identity::tests::the_curated_metrics_opt_in_is_carried_only_when_it_is_exactly_1, both in the same PR."
+    next_action: "Land work/2953-e8fk."
+    provenance: "doris live check 2026-12-19, rowed by macuahuitl-fedora."
+    events:
+      - type: filed
+        ts: "2026-12-19T01:30:18Z"
+        host: doris
+        summary: "filed and taken by doris at the coordinator's direction"

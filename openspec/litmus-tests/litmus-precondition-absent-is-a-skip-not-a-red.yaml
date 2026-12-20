@@ -1,0 +1,38 @@
+# @trace spec:ci-release
+# @trace order:2707-pvj3, order:2707-3mve
+#
+# Two litmus went red on an environment fact instead of on their property:
+# approval-broker needs a tillandsias built with --features tray, and
+# audio-studio's reconstruction arms need the registered Demucs weights. Each
+# fixture now names its absent precondition as skip:<name>:could-not-run:<what>,
+# and stays red when its property fails with the precondition present. Both
+# sides are run through the real litmus runner with each litmus's own patterns.
+# No tray binary is built and no weights are fetched to make either green.
+name: litmus:precondition-absent-is-a-skip-not-a-red
+spec: ci-release
+phase: pre-build
+description: approval-broker without a tray build and audio-studio without registered weights are [SKIP] naming could-not-run:<what>; a broken broker and a failing pipeline arm stay [FAIL]; the audio fixture emits its violation before the missing-weights skip
+severity: medium
+size: quick
+
+preconditions:
+  - the plan binary (resolve_plan_binary), bash and ssh-keygen; stub binaries and scratch litmus files under target/plan-scratch; no podman, no network
+
+critical_path:
+  - step: "each precondition absent is a skip, each property failing with it present is a FAIL"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-litmus-precondition-skips.lua 2>&1"
+    timeout_ms: 600000
+    success_pattern: "^ok:litmus-precondition-skips:[0-9]+ arms$"
+    expected_behavior: "ok:litmus-precondition-skips:<n> arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "five arms: approval absent and present, audio absent and present, audio emit order"
+  log_fields:
+    spec: "ci-release"
+    test: "precondition-absent-is-a-skip-not-a-red"
+
+rollback:
+  on_failure: "read the FAIL lines; the skips are in scripts/lua/test-approval-broker.lua (could-not-run:no-tray-build) and scripts/lua/test-audio-studio-separate.lua (could-not-run:no-registered-weights)"
+  command: "grep -n could-not-run scripts/lua/test-approval-broker.lua scripts/lua/test-audio-studio-separate.lua"

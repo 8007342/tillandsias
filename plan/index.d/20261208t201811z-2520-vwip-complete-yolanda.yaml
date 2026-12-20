@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: guest-vault-never-wiped-without-a-connected-deliverer
+    field: status
+    value: completed
+    ts: "2026-12-08T20:18:11Z"
+    host: yolanda
+events:
+  - packet_id: guest-vault-never-wiped-without-a-connected-deliverer
+    event: {type: completed, ts: "2026-12-08T20:18:11Z", host: yolanda, sha: 429688445, summary: "Landed via #2133 (land 429688445). decide_partial_init wipes only on positive evidence: a delivery without a share, or a native keychain that answered no-entry (new ShareCheck.keychain_answered). A wait with no deliverer, or an unanswered keychain, returns WaitForHost and the store is kept. On trunk, natively: no_deliverer_and_an_unanswered_keychain_never_wipes_past_the_deadline and positive_evidence_of_absence_still_wipes pass. The one failing test, a_runtime_secret_mounts_at_its_old_secret_target, is the native-Windows path separator and is untouched here. A sabotage that drops the guard turns the first test red. OPEN: live confirmation by an --exec-guest boot on macOS that leaves vault-data intact needs a macOS host."}

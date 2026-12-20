@@ -22,9 +22,13 @@
 # "I could not look", never a content verdict. STEP_SKIP_EXIT below is what
 # keeps that distinguishable from a pass.
 STEP_DESC="Checking the uninstaller's tray matcher spares bystanders on Darwin (1231-cbie)"
-STEP_SCRIPT="scripts/test-uninstall-matcher-spares-bystanders.sh"
+STEP_LUA="scripts/lua/test-uninstall-matcher-spares-bystanders.lua"
 STEP_SKIP_EXIT=2
 STEP_SKIP_DESC="skipped: not Darwin, or a live tray is present (the matcher was NOT exercised)"
 STEP_ERROR="the uninstaller's tray stop killed a process that merely MENTIONED the literal, or stopped stopping the tray (1231-cbie) — see which arm failed above"
 STEP_OK="Uninstaller tray-matcher bystander safety passed"
-STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok:uninstall-matcher-spares-bystanders"
+STEP_SECOND_REGIME="macbookair 2026-12-05 darwin ok:uninstall-matcher-spares-bystanders:3/3 (Lua port; no live tray)"
+# ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
+# consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
+# cut: the step's own script plus every repo path it names literally.
+STEP_READS="scripts/install-macos.sh scripts/lua/test-uninstall-matcher-spares-bystanders.lua scripts/uninstall.sh"

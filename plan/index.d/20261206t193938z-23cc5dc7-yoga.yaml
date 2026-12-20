@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: openspec-change-i18n-localization-wave-17-is-stale-over-90-days-triage-partly-live
+    field: status
+    value: completed
+    ts: "2026-12-06T19:39:38Z"
+    host: yoga
+
+events:
+  - packet_id: openspec-change-i18n-localization-wave-17-is-stale-over-90-days-triage-partly-live
+    event:
+      type: completed
+      ts: "2026-12-06T19:39:38Z"
+      host: yoga
+      summary: |-
+        status 'completed' with evidence_refs: 48bba87e2
+  - packet_id: openspec-change-i18n-localization-wave-17-is-stale-over-90-days-triage-partly-live
+    event:
+      type: note
+      ts: "2026-12-06T19:39:38Z"
+      host: yoga
+      summary: |-
+        landed #1997: i18n-localization-wave-17 archived, corrected main specs; error-message-localization deferred to 2637-8f9b

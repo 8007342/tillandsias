@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-windows-tray-forge-cli-launches-the-local-models-lane
+    order: 2685-h6j5
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.6
+    pickup_role: windows
+    capability_tags: [windows, tray, local-models]
+    size: S
+    related: [2573-lmlb]
+    title: |
+      tillandsias-tray --forge <project> --local-models launches the Local Models lane, so it is reachable without a tray click
+    context: |
+      The tray menu has a Local Models lane (2573-lmlb) and headless takes --local-models, but the tray's --forge CLI
+      refused the flag (KNOWN_FLAGS) and had no intent arm, so an agent could not relaunch the lane for a remote
+      operator. Live on doris 2026-12-07: --forge 8007342/tlatoani.net --local-models printed
+      ok:forge-launch:8007342/tlatoani.net and started tillandsias-tlatoani.net-forge-local-models. The --help line
+      is unchanged pending operator OK on user-facing text.
+    exit_criteria:
+      - 'known_flags_and_bare_gui_launch_are_accepted covers --forge <p> --local-models'
+    verifiable_closure: 'cargo test -p tillandsias-windows-tray --bin tillandsias-windows-tray known_flags_and_bare_gui_launch_are_accepted'
+    unscoreable: 'pinned by a unit test, not a litmus'
+    next_action: Land; the --help line waits on the operator.
+events:
+  - packet_id: the-windows-tray-forge-cli-launches-the-local-models-lane
+    event: {type: note, ts: "2026-12-08T01:06:51Z", host: doris-forge, summary: "claimed at filing by doris-forge"}

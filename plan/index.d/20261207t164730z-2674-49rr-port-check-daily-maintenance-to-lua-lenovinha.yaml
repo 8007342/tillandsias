@@ -1,0 +1,16 @@
+packets:
+  - packet_id: port-check-daily-maintenance-sh-to-lua
+    order: 2674-49rr
+    status: ready
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, port]
+    estimated_hours: 2
+    observed_by: lenovinha
+    title: |
+      Port scripts/check-daily-maintenance.sh (the once-per-UTC-day maintenance gate, 277 lines) to scripts/lua/check-daily-maintenance.lua with the same verdicts, exit polarity and marker; repoint its day-boundary fixture, litmus, check-fleet-membership.lua and the two skills that call it
+    verifiable_closure: litmus:daily-maintenance-day-boundary
+    context: |
+      Census row in plan/issues/shell-to-lua-census-2026-12-05.md (pure decider, unmarked, no open PR, not bootstrap-allowlisted, no scripts/lua twin). Callers: skills/meta-orchestration (check/stamp/show), skills/join-the-fleet, scripts/lua/check-fleet-membership.lua; fixture scripts/lua/test-daily-maintenance-day-boundary.lua; floors shell-decider, pipe-site, bare-mktemp.

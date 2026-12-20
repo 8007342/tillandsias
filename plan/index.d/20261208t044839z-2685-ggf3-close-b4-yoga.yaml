@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: router-b4-expert-serve-cites-and-synthesis-floor
+    field: status
+    value: completed
+    ts: "2026-12-08T04:48:39Z"
+    host: yoga
+events:
+  - packet_id: router-b4-expert-serve-cites-and-synthesis-floor
+    event: {type: closed, ts: "2026-12-08T04:48:39Z", host: yoga, summary: "Closed per macuahuitl-fedora 2026-12-08. Criteria 1-2 are proven by #2091 (land 4f255acff): retrieve never refuses on the floor and returns every scored excerpt with above_floor; synthesis uses the floor for the index's embedder from spec::EMBEDDER_FLOORS, whose rows cite their measurement. Criterion 3 (experts_feedback) is NOT done here; it is explicitly carried by 2689-fwzu (experts_feedback, blocked on A4), per the coordinator ruling that replaced the event-and-never-auto-apply design."}

@@ -1,5 +1,5 @@
--- @trace order:1528-gxzf, order:1395-ue3i
--- @env TILLANDSIAS_REPO_ROOT TILLANDSIAS_CENTICOLON_DIR
+-- @trace order:1528-gxzf, order:1395-ue3i, order:2860-wp5r
+-- @env TILLANDSIAS_REPO_ROOT TILLANDSIAS_CENTICOLON_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- check-centicolon-ratchet.lua — the advisory CentiColon R line, ported from
 -- check-centicolon-ratchet.sh without changing its protocol stdout or status.
@@ -22,7 +22,8 @@ end
 
 local function grade_verdict(s)
     for _, l in ipairs(lines(s)) do
-        if l:sub(1, 20) == "ok:centicolon-grade:" or l:sub(1, 25) == "blocked:centicolon-grade:" then
+        if l:sub(1, 20) == "ok:centicolon-grade:" or l:sub(1, 25) == "blocked:centicolon-grade:"
+            or l:sub(1, 28) == "unmeasured:centicolon-grade:" then
             return l
         end
     end
@@ -34,13 +35,18 @@ end
 -- can reproduce arbitrary shell `2>&1` interleaving; diagnostics on stderr
 -- remain the grade pipeline's diagnostics, not ratchet protocol lines.
 local SCRIPTS = (arg[0] or "scripts/lua/check-centicolon-ratchet.lua"):gsub("/lua/[^/]+$", "")
-local grade = proc.run({ argv = { "bash", SCRIPTS .. "/centicolon-grade.sh" } })
+local grade = proc.run({ argv = { require("common.fixture").plan_binary(), "script", "run", SCRIPTS .. "/lua/centicolon-grade.lua" }, timeout_ms = 0 })
 local protocol = grade.stdout or ""
 for _, l in ipairs(lines(protocol)) do
     if l:sub(1, 5) == "warn:" then out.line(l) end
 end
 local grade_line = grade_verdict(protocol)
 local grade_ok, grade_json = pcall(fs.read, OUT .. "/grade.json")
+if grade_line:sub(1, 28) == "unmeasured:centicolon-grade:" then
+    -- 1670-gcwu: nothing was measured, so there is nothing to ratchet and the
+    -- zero must not become the baseline a later real grade is compared with.
+    verdict.advisory("centicolon: unmeasured:" .. grade_line:sub(29) .. " (advisory)")
+end
 if grade_line:sub(1, 3) ~= "ok:" or not grade_ok or grade_json == "" then
     -- Preserve the shell's parameter expansion: an empty grade artifact after
     -- an ok verdict reports that full ok line as the blocked reason.
@@ -85,13 +91,18 @@ local function has_trail(spec, req, counted)
 end
 
 local added, retired, vanished, down, first = 0, 0, 0, 0, ""
+-- 2860-wp5r: the previous row of every LOST id (vanished with no record, or
+-- moved down). The snapshot keeps these instead of the current state, so a
+-- loss is reported on every run until it is restored or retired with a record;
+-- otherwise it is warned once and becomes the next run's baseline.
+local held = {}
 local previous_ok, previous = pcall(fs.read, OUT .. "/last.txt")
 if previous_ok and previous ~= "" then
     local prev, cur = {}, {}
     for _, row in ipairs(lines(previous:gsub("\r", ""))) do
         -- awk's default FS splits leading and repeated arbitrary whitespace.
         local id, state, spec, req = row:match("^%s*(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
-        if id then prev[id] = { state = state, spec = spec, req = req } end
+        if id then prev[id] = { state = state, spec = spec, req = req, row = row } end
     end
     for _, row in ipairs(now) do
         local id, state = row:match("^%s*(%S+)%s+(%S+)")
@@ -105,6 +116,7 @@ if previous_ok and previous ~= "" then
         if not cur[id] then gone[#gone + 1] = { id = id, spec = p.spec, req = p.req }
         elseif (rank[cur[id]] or 0) < (rank[p.state] or 0) then
             down = down + 1
+            held[id] = prev[id].row
             if first == "" or id < first then first = id end
         end
     end
@@ -113,6 +125,7 @@ if previous_ok and previous ~= "" then
         if has_trail(g.spec, g.req, counted) then retired = retired + 1
         else
             vanished = vanished + 1
+            held[g.id] = prev[g.id].row
             if first == "" or g.id < first then first = g.id end
         end
     end
@@ -132,7 +145,18 @@ else
     if retired > 0 then parts[#parts + 1] = "retired" end
     regime = #parts == 0 and "monotone" or table.concat(parts, "+")
 end
-if snapshot then fs.write(OUT .. "/last.txt", table.concat(now, "\n") .. "\n") end
+if snapshot then
+    -- The current rows, except that a lost id keeps its previous (higher) row,
+    -- and a vanished one is carried forward. With no loss this is exactly `now`.
+    local write = {}
+    for _, row in ipairs(now) do
+        local id = row:match("^%s*(%S+)")
+        if not (id and held[id]) then write[#write + 1] = row end
+    end
+    for _, row in pairs(held) do write[#write + 1] = row end
+    table.sort(write)
+    fs.write(OUT .. "/last.txt", table.concat(write, "\n") .. "\n")
+end
 verdict.advisory(string.format(
     "centicolon: R=%d satisfied=%d denominator=%d added=%d retired=%d lost=%d histogram=declared:%d,traced:%d,positively_tested:%d regime=%s (advisory)",
     R, sat, den, added, retired, lost, dec, tra, pt, regime))

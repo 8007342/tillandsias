@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows from the v56.11.28.2 windows smoke FAIL
+# (plan/issues/smoke-e2e-findings-v56.11.28.2-2026-11-29-windows-doris.md).
+packets:
+  - packet_id: ca-key-distro-instance-token
+    order: 2468-ckin
+    status: in_progress
+    kind: bug
+    priority: p0
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [vault, ca, wsl, headless]
+    estimated_hours: 3
+    owned_files: [crates/tillandsias-headless/src/ca_key_store.rs]
+    related: [2444-ckrb, 2096-e3te]
+    title: |
+      A WSL distro restart with the kernel still up must discard the guest CA key its lost passphrase sealed
+    context: |
+      2444-ckrb keys "prior boot" on the kernel boot_id and btime, but the guest passphrase lives on the distro's
+      /run tmpfs. On WSL a distro restart wipes /run while the utility VM kernel stays up, so the dead key reads
+      as a same-boot mismatch and 2096-e3te keeps it: on v56.11.28.2 Vault never became Ready on doris (900 s).
+      Coordinator-approved fix: an instance token minted in /run together with the passphrase and stamped beside
+      the key; for an unstamped key, a key older than the passphrase file is stale.
+    verifiable_closure: |
+      cargo test -p tillandsias-headless ca_key_store: a red-first test where the distro restarts with the same
+      boot_id and btime and a new /run token discards the key for a re-mint, while a same-instance mismatch
+      still keeps it.
+    unscoreable: "unpinnable-until-the-guard-exists: closure is the named ca_key_store cargo tests"
+    next_action: Implement on doris; then a live distro-restart check on the next RC.

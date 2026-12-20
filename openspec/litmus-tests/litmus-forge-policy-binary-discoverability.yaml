@@ -1,4 +1,4 @@
-# @trace spec:default-image, spec:forge-as-only-runtime
+# @trace spec:default-image, spec:forge-as-only-runtime, order:2167-wshb
 # Litmus: CARGO_TARGET_DIR-aware binary discoverability for tillandsias-policy and tillandsias-podman.
 name: litmus:forge-policy-binary-discoverability
 spec: default-image
@@ -12,17 +12,17 @@ phase: pre-build
 host_kind: forge
 description: >
   Pin CARGO_TARGET_DIR-aware binary resolution across script wrappers:
-  verify scripts/check-no-python-scripts.sh and scripts/tillandsias-policy
+  verify scripts/lua/check-no-python-scripts.lua (on the one runner) and scripts/tillandsias-policy
   succeed cleanly when CARGO_TARGET_DIR is redirected outside the repo root.
 severity: high
 size: instant
 
 preconditions:
-  - scripts/check-no-python-scripts.sh exists
+  - scripts/lua/check-no-python-scripts.lua exists
   - scripts/tillandsias-policy exists
 
 critical_path:
   - step: "check-no-python-scripts and tillandsias-policy discover binary with redirected CARGO_TARGET_DIR"
-    command: "scripts/test-forge-policy-binary-discoverability.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-policy-binary-discoverability.lua 2>&1"
     timeout_ms: 120000
-    expected_behavior: "ok: forge-policy-binary-discoverability PASS"
+    expected_behavior: "ok:forge-policy-binary-discoverability:4/4"

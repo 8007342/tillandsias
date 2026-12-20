@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: port-check-deslop-due-sh-to-lua-and-bind-its-fixture
+    field: status
+    value: completed
+    ts: "2026-12-07T18:47:00Z"
+    host: lenovinha
+
+events:
+  - packet_id: port-check-deslop-due-sh-to-lua-and-bind-its-fixture
+    event:
+      type: completed
+      ts: "2026-12-07T18:47:00Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: 908d55a3ca08da32c0cca019e64a82fe44544c75 (PR #2053 merge on linux-next; litmus:deslop-due-clock-shape green)
+  - packet_id: port-check-deslop-due-sh-to-lua-and-bind-its-fixture
+    event:
+      type: note
+      ts: "2026-12-07T18:47:00Z"
+      host: lenovinha
+      summary: |-
+        closed on merge of #2053

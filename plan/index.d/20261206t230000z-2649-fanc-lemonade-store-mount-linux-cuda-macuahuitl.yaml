@@ -1,0 +1,27 @@
+packets:
+  - packet_id: inference-container-serves-an-operators-existing-lemonade-store-on-linux-cuda
+    order: 2649-fanc
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [inference, lemonade, gpu-cuda]
+    estimated_hours: 4
+    observed_by: macuahuitl
+    title: |
+      The Linux inference container serves an operator's existing Lemonade store in place (TILLANDSIAS_LEMONADE_STORE), on cuda, with a linux-cuda role map
+    verifiable_closure: |
+      cargo test -p tillandsias-headless inference_run_args_mount_the_lemonade_store_only_when_set passes; scripts/lua/test-local-models-role-map.lua, test-inference-lemonade-enclave-only.lua and test-local-experts-lemonade-backend.lua pass.
+    context: |
+      macuahuitl (RTX A5000 24 GB via CDI) retires its bare-metal lemond (v2026.50.5, store /srv/fastbuild/lemonade: cache/ with
+      user_models.json and bin/llamacpp/cuda, hf/hub 237 GB on a raid0 with 50 GB free, so it must be mounted, never copied).
+      build_inference_run_args mounts TILLANDSIAS_LEMONADE_STORE over LEMONADE_ROOT after the model-cache mount; lemonade-lane.sh
+      pins Lemonade 2026.50.5 (sha256 x64 eea91c70..., arm64 9cf51f6a..., equal to the GitHub release asset digests) and picks the
+      cuda backend on gpu-cuda; local-models-roles.json gains a linux-cuda profile chosen when TILLANDSIAS_INFERENCE_TIER=gpu-cuda;
+      Local Experts on gpu-cuda default the embedder to Qwen3-Embedding-4B-GGUF (synthesis stays Qwen3-4B-Instruct-2507-GGUF).
+      Spec: inference-container "An operator's existing Lemonade store mounts in place".
+    exit_criteria:
+      - 'inference run args carry -v <store>:/home/ollama/.ollama/models/.lemonade:rw only when TILLANDSIAS_LEMONADE_STORE names an existing dir (unit test, negative arms for unset and missing)'
+      - 'live on macuahuitl after a stable release: with the store chowned for uid 1000 and the variable set, GET http://inference:13305/api/v1/models from a forge lists Qwen4-35B-A3B-GGUF downloaded and a chat completion on it runs on llamacpp:cuda'
+      - 'a forge on gpu-cuda starts the router with profile linux-cuda and expert_capability reports embed_model=Qwen3-Embedding-4B-GGUF'

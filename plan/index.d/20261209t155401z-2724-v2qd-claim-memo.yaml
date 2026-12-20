@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: router-decision-span-on-delegate-path
+    field: status
+    value: in_progress
+    ts: "2026-12-09T15:54:01Z"
+    host: memo
+events:
+  - packet_id: router-decision-span-on-delegate-path
+    event: {type: note, ts: "2026-12-09T15:54:01Z", host: memo, summary: "claimed by memo on work/2724-v2qd (coordinator assignment, operator-free); /v1/delegate emits one router.decision lane=delegate. Lands after the cut."}

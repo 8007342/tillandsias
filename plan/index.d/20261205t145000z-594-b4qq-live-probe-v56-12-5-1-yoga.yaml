@@ -1,0 +1,40 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# yoga live probe of 594-b4qq at installed release v56.12.5.1 (coordinator macuahuitl-fedora: install from the release, no provider sign-in).
+events:
+  - packet_id: proxy-cache-never-hits
+    event:
+      type: progress
+      ts: "2026-12-05T14:50:00Z"
+      host: yoga
+      summary: |
+        LIVE half measured at v56.12.5.1 (installed from the release assets, install.sh sha256 OK). `tillandsias --init --debug` rc=0 left the old v56.11.30.1 proxy stopped (its CA-key secret mount was gone, 2586-kty9). `tillandsias --ensure-enclave --debug` rc=0 replaced it with localhost/tillandsias-proxy:v56.12.5.1 (ok:enclave-ensured:proxy=running), so Squid parsed the config, and no provider credential was involved. Client: localhost/tillandsias-forge:v56.12.5.1 on tillandsias-enclave, --cacert = the proxy's Tillandsias CA. github.com/8007342/tillandsias/releases/download/v56.12.5.1/SHA256SUMS was resolved once to its final release-assets.githubusercontent.com URL, and that identical URL was fetched twice: http=200 bytes=789 both, sha256 7be61d38261c40f6 both. Proxy log for the two fetches: TCP_MISS/200 then TCP_MEM_HIT/200 (signed query terms redacted). Non-target hosts were all TCP_TUNNEL/200: github.com, api.github.com, registry.npmjs.org, api.anthropic.com. Signed redirect key: a second resolution of the same public URL gave a DIFFERENT final URL (redirect-key=changes), so per next_action the packet stays open and the StoreID question goes to 2597-x7gq. Not measured: a disk TCP_HIT (789 B served from memory) and the 1.44 GiB ceiling.
+packets:
+  - packet_id: proxy-release-asset-storeid-decision
+    order: 2597-x7gq
+    status: ready
+    kind: decision
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [proxy, squid, security]
+    size: M
+    related: [594-b4qq]
+    title: |
+      Decide a fixture-backed Squid StoreID for release-assets.githubusercontent.com: the signed redirect key changes per resolution, so independently resolved fetches of one asset never share a cache entry
+    exit_criteria:
+      - 'A written decision on whether to strip or normalise the signed query (or to key on the path) for the one bumped host, with the trust argument: what a normalised key lets one client be served that it did not itself authorise.'
+      - 'If adopted: a hermetic fixture pins the StoreID rewrite (two differently signed URLs for one path map to one key, a different path does not), and only the bump target is rewritten.'
+      - 'LIVE: two independent resolutions of one public asset give TCP_MISS then a TCP_HIT; non-target hosts stay TCP_TUNNEL.'
+    verifiable_closure: 'unscoreable until the decision names the rewrite; then the fixture named in criterion 2 and the live re-measure on 594-b4qq.'
+    unscoreable: 'decision-first - the closure instrument does not exist until the decision chooses a rewrite'
+    notes: |
+      size: M
+      implementer_tier: opus
+      DECISION OPTIONS (yoga, 2026-12-05, for the coordinator to take to the operator).
+      Today: images/proxy/squid.conf:227-231 strips query terms from the LOG only; the signed query stays in the cache key. Measured: re-resolving one public asset gives a new signed URL each time, so only a byte-identical final URL hits. The originating incident (one 1.44 GiB tarball tunnelled 4x in 20 min) was four independent resolutions, so as configured it would still miss 4x.
+      A. Leave as is. No new trust surface. Value is limited to a client that reuses one resolved URL (curl retries, a resumed download). It does not fix the incident.
+      B. store_id for the bump target only, keyed on host + path (signed query dropped). Fixes the incident. Trust cost: a cached object can be served to a client that did not present a valid signature for it. The mitigants are untested claims, to be verified before adopting: the path carries a numeric id plus a random asset UUID, so it is not guessable; and every client behind one enclave belongs to the same operator. The open risk is private-repo assets: if they are served from this host under the same path shape, a forge without that repo's grant could read a copy cached by one that had it.
+      C. B, but only when the origin response is public. Not expressible: store_id is decided before the response exists. It would need a helper that pre-checks the asset (an extra origin request per first fetch) or a public-repo allowlist.
+      D. B plus forced revalidation: key on path, but revalidate every hit against the origin with the requesting client's own signed URL (so a bad signature is refused by GitHub), serving the body from cache on a 304. This keeps GitHub as the authoriser, but whether release-assets answers conditional requests with 304 is UNMEASURED; if it does not, D degrades to A.
+      RECOMMENDATION: measure D's premise first (one conditional GET with If-None-Match/If-Modified-Since against a resolved URL). If GitHub answers 304, adopt D: the incident is fixed and nothing new is trusted. If it does not, take B only with an operator ruling scoped to public repos (an allowlist of repo ids), and keep A for everything else. Do not adopt plain B by default: it moves the authorisation decision from GitHub to the cache.
+    next_action: "Read images/proxy squid.conf (ssl_bump bump github_release_assets) and the 594-b4qq yoga 2026-12-05 event; write the decision (StoreID helper vs store_id_regex vs leave as is) as an openspec change before any config edit. Operator ruling may be needed: it changes what the cache may serve across clients."

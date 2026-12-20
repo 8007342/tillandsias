@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: cloud-agents-may-call-local-agents-local-agents-never-call-cloud
+    event:
+      type: ruling
+      ts: "2026-12-02T08:25:08Z"
+      agent_id: windows-doris-claude-20261202t082203z
+      host: doris-forge
+      summary: |
+        Operator ruling, relayed verbatim by the coordinator. 2026-12-01: "Yes, cloud runs-local is ok". 2026-12-02, on depth: "Yes, but we should limit their depth, research online for a healthy default, I would imagine something like 5 levels deep, but maybe that's too much". Outcome: subagent_depth=3 in #1828 (merge 846e802cf), following the research: Codex defaults to 1, Claude Code to 3, and error compounding argues against going deeper.

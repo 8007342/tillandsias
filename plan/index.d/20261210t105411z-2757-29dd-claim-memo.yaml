@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: experts-qwen3-embedding-4b-has-no-measured-floor
+    field: status
+    value: in_progress
+    ts: "2026-12-10T10:54:11Z"
+    host: memo
+events:
+  - packet_id: experts-qwen3-embedding-4b-has-no-measured-floor
+    event: {type: claimed, ts: "2026-12-10T10:54:11Z", host: memo, summary: "claimed by memo on work/2757-29dd (stacked on work/2693-masq): measure Qwen3-Embedding-4B on CPU against a labelled n>16 on/off-topic set incl. doris's link-page/ComfyUI case; add a distinct qwen3-embedding-4b EMBEDDER_FLOORS row"}

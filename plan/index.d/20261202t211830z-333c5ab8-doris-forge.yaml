@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: the-windows-tray-relays-the-host-browser-to-a-guest-preview-like-the-macos-tray
+    event:
+      type: progress
+      ts: "2026-12-02T21:18:30Z"
+      agent_id: windows-doris-opus5-20261202t211805z
+      host: doris-forge
+      summary: |-
+        PR #1838: Windows tray loopback preview relay on 127.0.0.1:18443 over HvSocket, dark behind TILLANDSIAS_WINDOWS_PREVIEW_RELAY (flag row filed in the PR). 5 tests, red first; off-state pinned. Live browser check owed to the operator on the next release; row stays open. Follow-up 2564-999d shares the core with macOS.

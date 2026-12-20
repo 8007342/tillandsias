@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: local-inference-engines-selected-by-hardware-lemonade-plus-openvino-transparent-to-forge-agents
+    field: status
+    value: in_progress
+    ts: "2026-12-09T05:54:06Z"
+    host: memo
+events:
+  - packet_id: local-inference-engines-selected-by-hardware-lemonade-plus-openvino-transparent-to-forge-agents
+    event: {type: note, ts: "2026-12-09T05:54:06Z", host: memo, summary: "in_progress, claimed by memo on work/2656-qc8s for the Lemonade CUDA bring-up bundle from macuahuitl (RTX A5000): --parallel 4 --kv-unified, Qwen4 --n-cpu-moe 36, linux-cuda max_resident 3, stale tillandsias-inference recreated on ensure, stale Ollama env removed. memo has no CUDA GPU and ran no model work. The OVMS/NPU exit criteria stay open: OVMS 2026.4.1 outputs garbage on the macuahuitl NPU, likely a driver 1.35-vs-1.32 mismatch."}

@@ -1,0 +1,40 @@
+packets:
+  - packet_id: select-work-batch-sh-to-lua-stage-2-callers-use-the-lua-and-the-sh-is-deleted
+    order: 2792-7j8a
+    status: ready
+    kind: port
+    priority: p2
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T13:38:23Z'
+    title: |
+      select-work-batch.sh to Lua, stage 2 of 2 (triage R9): every caller runs
+      scripts/lua/select-work-batch.lua and select-work-batch.sh is deleted
+    exit_criteria:
+      - 'Every caller of scripts/select-work-batch.sh (skills, docs, scripts, litmus, fixtures) runs the Lua; a grep for the .sh path finds only history'
+      - 'scripts/select-work-batch.sh is deleted, and the parity fixture becomes a behaviour fixture over the recorded worlds (it can no longer compare against the .sh)'
+      - 'A second regime (darwin or MSYS) runs the Lua once and records it'
+    unscoreable: "stage 2 of a staged port; the closure is the .sh deleted with every caller repointed and a second-regime run recorded"
+    notes: |
+      Stage 1 landed as 4c1c0676b (#2317, 2789-ecby).
+  - packet_id: litmus-bindings-yaml-stops-evicting-landings-on-same-spot-append-conflicts
+    order: 2793-69kq
+    status: ready
+    kind: fix
+    priority: p1
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T13:38:23Z'
+    title: |
+      openspec/litmus-bindings.yaml stops evicting landings: two PRs that each add a
+      binding no longer conflict (sorted-by-id order enforced by the gate, or one
+      file per binding)
+    exit_criteria:
+      - 'Two branches that each add a different binding to the same spec merge without a conflict'
+      - 'The order or layout is enforced by a guard the gate runs, with a fixture; a duplicate or malformed entry is refused (no blind merge=union)'
+      - 'Measured before: three landing runs evicted on this file on 2026-12-11 (#2313, #2320 among them)'
+    unscoreable: "unpinnable-until-the-guard-exists: the guard and its fixture are written with the change"
+    notes: |
+      Coordinator request (macuahuitl-fedora 2026-12-11), to be taken after R7 (2791-iwvg).

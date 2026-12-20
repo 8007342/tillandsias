@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: land-queue-host-door-prunes-cargo-incremental-before-refusing-disk-low
+    field: status
+    value: completed
+    ts: "2026-12-10T18:18:09Z"
+    host: lenovinha
+
+events:
+  - packet_id: land-queue-host-door-prunes-cargo-incremental-before-refusing-disk-low
+    event:
+      type: completed
+      ts: "2026-12-10T18:18:09Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: a798c4e91 (#2086) + test-land-queue-host-door.lua ok 12 arms and litmus:land-queue-host-door-names-its-cause PASS on trunk 2026-12-10
+  - packet_id: land-queue-host-door-prunes-cargo-incremental-before-refusing-disk-low
+    event:
+      type: note
+      ts: "2026-12-10T18:18:09Z"
+      host: lenovinha
+      summary: |-
+        closed: merged in #2086; prune, no-prune control and prune-not-enough arms green

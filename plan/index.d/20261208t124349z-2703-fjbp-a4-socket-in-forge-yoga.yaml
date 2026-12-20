@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga at macuahuitl-fedora's direction (2026-12-08): the A4 follow-up, so #2120 lands without it.
+packets:
+  - packet_id: a4-curated-metrics-socket-reachable-in-forge
+    order: "2703-fjbp"
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [tray, metrics, forge, router]
+    estimated_hours: 4
+    title: "A4 follow-up: the tray's curated metrics socket reachable from the forge router, opt-in, at an in-forge path"
+    context: |
+      After 2699-thhe (#2120): the tray binds $XDG_RUNTIME_DIR/tillandsias/curated-metrics.sock and the router
+      pushes ctx.first_turn to OPENCODE_ROUTER_METRICS_SOCKET, but no forge sees the socket. Coordinator ruling:
+      follow memo's #2111 pattern for OPENCODE_ROUTER_METER_DUMP (2695-4snr, crates/tillandsias-headless/src/main.rs):
+      both headless forge builders, an in-forge path (never the host path), opt-in, and a negative arm. The router
+      launcher (images/default/lib-local-models.sh, opencode_router_start) must pass the variable through as it does
+      OPENCODE_ROUTER_METER_DUMP; that edit owes a forge-helper-shell item (the pre-push guard refused #2120 for it,
+      due item images/default/lib-provider-limit.sh), and the coordinator asks for a real port, not a waiver, if one
+      is in reach.
+    exit_criteria:
+      - "Opted in, both headless forge builders mount the socket at one in-forge path and set OPENCODE_ROUTER_METRICS_SOCKET to that path; the host path never appears in the container's env or argv."
+      - "Not opted in, neither builder mounts the socket nor sets the variable (the negative arm)."
+      - "opencode_router_start passes OPENCODE_ROUTER_METRICS_SOCKET through by value, and the forge-helper-shell item that edit owes is paid by a port (or waived with a TRUE blocked-by, named)."
+      - "litmus:router-curated-emit stays green."
+    unscoreable: "pinned-elsewhere: the builder unit tests written in the same PR."
+    next_action: "Unclaimed. Read #2111's diff first."
+    provenance: "macuahuitl-fedora 2026-12-08, after #2120."
+    events:
+      - type: filed
+        ts: "2026-12-08T12:43:49Z"
+        host: yoga
+        summary: "filed ready; follow-up of 2699-thhe"

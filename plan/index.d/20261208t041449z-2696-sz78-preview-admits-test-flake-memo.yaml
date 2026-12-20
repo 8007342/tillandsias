@@ -1,0 +1,42 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo on the coordinator's ask, 2026-12-08, from the #2111 (2695-4snr) gate run.
+packets:
+- packet_id: preview-admits-launched-outside-project-test-flakes-under-the-full-host-services-suite
+  order: 2696-sz78
+  status: ready
+  kind: bug
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: linux
+  capability_tags: [tests, flake, headless, local-web-preview]
+  related: [2695-4snr]
+  title: "local_web_preview::tests::preview_admits_the_launched_outside_project_and_no_other flakes in the full host-services suite"
+  context: |
+    `cargo test -p tillandsias-headless --features host-services` failed 1 of 1485 tests on
+    work/2695-4snr (memo, 2026-12-08). The test passes when run alone. The assertion that failed was
+    "a refused label never reaches Podman": the stub's call log gained one extra
+    `ps --all --no-trunc --format {{.Names}} {{.ID}}` line between calls_before and the final read.
+    That argv is the one fn inspect sends (local_web_preview.rs).
+    Shared-state lead, not yet verified: with_stub points the process-global TILLANDSIAS_PODMAN_BIN at
+    the stub while holding podman_seam_lock and env_lock. Any thread that calls inspect() during that
+    window without those locks writes to this stub's log. Candidates are a detached thread left by an
+    earlier test (watch_source_lifetime's std::thread::spawn loop, or a spawn_blocking that was never
+    awaited), or a test in another module that reaches inspect() without podman_seam_lock.
+    A known flake reds the gate for whoever happens to hit it.
+  next_action: >-
+    Find the thread that issues the extra inspect(). Either log the pid and thread in the stub, or run the
+    suite with --test-threads=1 to see whether it still fails. Then either make that caller take
+    podman_seam_lock, or give each test its own stub log so the assertion counts only that test's calls.
+  exit_criteria:
+    - "The full --features host-services suite passes this test across 20 consecutive runs."
+  verifiable_closure: "20 green full-suite runs, recorded as an evidence event"
+  unscoreable: "unpinnable-until-the-guard-exists (flake; closure is a repeat-run count)"
+  notes: |
+    size: S. Not fixed in #2111.
+  events:
+  - {type: filed, ts: "2026-12-08T04:14:49Z", host: memo, summary: 'flake seen in the 2695-4snr gate run; coordinator ask'}
+
+events:
+  - packet_id: preview-admits-launched-outside-project-test-flakes-under-the-full-host-services-suite
+    event: {type: note, ts: "2026-12-08T04:14:50Z", host: memo, summary: "the extra ps --all line is inspect(); lead: global TILLANDSIAS_PODMAN_BIN vs a caller without the lock"}

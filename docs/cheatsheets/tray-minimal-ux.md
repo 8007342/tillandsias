@@ -2,6 +2,13 @@
 
 # Tray Minimal UX Cheatsheet
 
+> **RETIRED 2026-12-20 (order 2990-hzcs). History, not the running system.**
+>
+> This describes the first tray, built with Tauri under `src-tauri/`. That folder is gone.
+> The menu for all three trays is now built by `build()` in
+> `crates/tillandsias-host-shell/src/menu_state.rs`. Its rules are in
+> `openspec/specs/tray-ux/spec.md`.
+
 ## Overview
 
 Tillandsias uses a minimalistic tray UX that shows only essential elements at launch, then expands as the environment becomes ready.

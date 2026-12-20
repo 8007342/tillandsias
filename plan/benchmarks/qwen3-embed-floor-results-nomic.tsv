@@ -1,0 +1,21 @@
+band	corpus	best	median	margin	lexical	terms	top1_kind	top1_path	floor_rule	new_rule	question
+in	methodology	0.7712	0.7508	0.0204	0.8000	5	methodology	methodology/multi-host-development.yaml	answer	answer	which branch does a Linux host checkpoint its work to?
+in	methodology	0.8027	0.7529	0.0498	0.8333	6	cheatsheet	cheatsheets/concurrent-git/branches.md	answer	answer	what must I merge before pushing a windows-next or osx-next branch?
+in	spec	0.8188	0.7985	0.0202	0.6250	8	spec	openspec/specs/git-mirror-service/spec.md	answer	answer	how does the git mirror service give the forge container access to the project repository?
+in	spec	0.7454	0.7001	0.0453	0.3750	8	spec	openspec/specs/expert-serve-grounded-pipeline/spec.md	answer	answer	what does the refusal floor do when the best retrieved chunk scores too low?
+in	spec	0.8433	0.7988	0.0445	0.7143	7	spec	openspec/specs/forge-offline/spec.md	answer	answer	how does the forge get credentials for GitHub without storing the token inside the container?
+in	spec	0.8036	0.7731	0.0305	0.4286	7	spec	openspec/specs/forge-offline/spec.md	answer	answer	what network does the enclave use so the forge cannot reach the internet directly?
+in	cheatsheet	0.7461	0.6852	0.0608	0.5714	7	spec	openspec/specs/third-party-licence-demucs-weights-unstated/spec.md	answer	answer	what licences are allowed for third-party models without an explicit acknowledgement?
+in	methodology	0.7119	0.6798	0.0321	0.5000	6	methodology	methodology/distributed-work.yaml	answer	answer	how is a completed plan row closed — which command and field?
+in	spec	0.6738	0.6591	0.0146	0.3333	6	spec	openspec/specs/build-lock/spec.md	answer	answer	what does the build lock prevent when two builds run at once?
+in	spec	0.8092	0.7617	0.0476	0.7143	7	spec	openspec/specs/forge-staleness/spec.md	answer	answer	how does the tray detect that a container image is stale and needs a rebuild?
+near	none	0.7220	0.6975	0.0245	0.2500	4	cheatsheet	docs/cheatsheets/git-mirror-lifecycle-audit.md	answer	answer	how do I deploy the forge as a Kubernetes operator?
+near	none	0.6445	0.6370	0.0075	0.0000	6	methodology	methodology/distributed-work.yaml	answer	refuse:no-lexical-overlap	which Prometheus Alertmanager rules page the on-call engineer?
+near	none	0.6891	0.6777	0.0114	0.3333	6	spec	openspec/specs/windows-native-tray/spec.md	answer	answer	where are Sentry DSNs configured for crash reporting in the tray?
+near	none	0.6536	0.6150	0.0386	0.3333	6	cheatsheet	cheatsheets/cloud/gcp-cloud-run-deploy-paths.md	answer	answer	how does the billing service charge customers through Stripe?
+near	none	0.6644	0.6531	0.0113	0.3333	6	spec	openspec/specs/host-chromium-on-demand/spec.md	answer	answer	what Datadog dashboards track forge launch latency?
+near	none	0.6432	0.6148	0.0284	0.1667	6	methodology	methodology/multi-host-development.yaml	answer	answer	how is pgbouncer connection pooling configured for the plan database?
+near	none	0.6960	0.6589	0.0371	0.6667	6	cheatsheet	cheatsheets/privacy/data-minimization-gdpr.md	answer	answer	what is the SLA for restoring a deleted user account from backup?
+near	none	0.7206	0.7050	0.0155	0.5000	6	cheatsheet	cheatsheets/runtime/macos-vz-gui-research-v2.md	answer	answer	which feature flags does LaunchDarkly control in the macOS tray?
+near	none	0.6333	0.6244	0.0089	0.1667	6	methodology	methodology/distributed-work.yaml	answer	answer	how do I rotate the AWS IAM keys used by the release pipeline?
+near	none	0.6006	0.5919	0.0087	0.0000	5	methodology	methodology/multi-host-development.yaml	refuse:below-floor	refuse:below-floor	who is on the weekly on-call rotation for production incidents?

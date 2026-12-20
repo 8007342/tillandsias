@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by doris-forge: closes 2513-wvlk as superseded.
+status:
+  - packet_id: a-wsl2-inference-container-given-dxg-runs-ollama-on-vulkan-not-cpu
+    field: status
+    value: obsoleted
+    ts: "2026-12-02T07:38:21Z"
+    host: doris-forge
+
+events:
+  - packet_id: a-wsl2-inference-container-given-dxg-runs-ollama-on-vulkan-not-cpu
+    event:
+      type: note
+      ts: "2026-12-02T07:38:21Z"
+      host: doris-forge
+      summary: |-
+        Superseded by 793-a8e7 and 2552-lexl. 793-a8e7 (05eff1848) already gives the WSL2 inference container the Vulkan lane as an opt-in. With TILLANDSIAS_INFERENCE_GPU=vulkan set and both /dev/dxg and /usr/lib/wsl present, wsl2_vulkan_opt_in_tier (headless main.rs) moves the tier from cpu to gpu-vulkan. Without the opt-in or either path, it stays on CPU. The tray forwards the opt-in into the guest unit (wsl_lifecycle.rs). Linux cannot reach it.
+        It stays opt-in instead of default because of slowdowns measured on this stack (dzn over /dev/dxg, ollama 0.32.9). qwen2.5:3b prefill was 2.04x faster and decode 1.37x faster, but qwen2.5:0.5b decode was 1.23x SLOWER and nomic-embed was 1.16x slower. dzn self-reports as non-conformant (Vulkan 1.2, no shaderInt8), and a cold GPU load once hung for >9 min. The run that measured tier=cpu with no OLLAMA_VULKAN was simply without the opt-in.
+        2552-lexl moves Windows Local Experts to host Lemonade, with no ollama in the forge, so the WSL inference container is no longer the Windows GPU path.

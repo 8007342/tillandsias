@@ -33,7 +33,7 @@
 # only lasting effect is objects on the remote.
 #
 # `salvage/<host>/<yyyymmdd>-<slug>` is an EXISTING accepted ref grammar whose
-# YAML gate is deliberately exempt (see scripts/test-pre-receive-yaml-gate.sh),
+# YAML gate is deliberately exempt (see scripts/lua/test-pre-receive-yaml-gate.lua),
 # precisely so a half-edited tree can be pushed. It existed and nothing used it.
 #
 # Verdict, one line on stdout:
@@ -65,6 +65,10 @@
 #                                 discards the tree on the strength of a copy
 #                                 that does not exist
 set -uo pipefail
+
+# ORDER 1255-s4im: a floor host's first plan-lane action arms its push guards
+# (bash-only, silent when they already are, never fails this script).
+bash "$(dirname "${BASH_SOURCE[0]}")/ensure-hooks.sh" --prelude || true
 
 # TILLANDSIAS_SALVAGE_ROOT: test seam (874-w2gc) so the fixture can salvage a
 # scratch repo instead of this checkout. Unset in production.
@@ -131,7 +135,7 @@ esac
 # scripts/agent-identity.sh already solved exactly this, as order 743-mgf3, for
 # exactly this reason — its `node-name` probe is hostname -s -> hostname ->
 # uname -n -> /etc/hostname, domain-stripped and lowercased with bash builtins,
-# and it is already shared with scripts/mo-full-attest.sh's host label. This
+# and it is already shared with scripts/lua/mo-full-attest.lua's host label. This
 # script simply never adopted it. Calling it is the fix; a second hand-rolled
 # chain would be a third copy to drift.
 #
@@ -156,8 +160,12 @@ if [ -z "$HOST" ]; then
     # rescue path where the reader is already having a bad day.
     if [ ! -x "$_ai" ]; then
         echo "refused:host-unresolved: $_ai not found or not executable, so the host could not be named and this push would be attributed to no host (1354-dw8x). Nothing pushed." >&2
+        echo "  why: the host label comes from that helper, and without it nothing can name the salvage ref's origin" >&2
+        echo "  remedy: if the file exists, chmod +x $_ai; if it is missing, git checkout -- scripts/agent-identity.sh (or salvage from a checkout that has it), then re-run" >&2
     else
         echo "refused:host-unresolved: scripts/agent-identity.sh node-name returned nothing, so this push would be attributed to no host (1337-3tk6). Nothing pushed." >&2
+        echo "  why: the host label is read from scripts/agent-identity.sh node-name (hostname -s, hostname, uname -n, then /etc/hostname), and every source answered empty" >&2
+        echo "  remedy: give this host a name those sources can read (hostnamectl set-hostname <name>, or a one-line /etc/hostname), check that scripts/agent-identity.sh node-name now prints it, then re-run" >&2
     fi
     exit 2
 fi
@@ -173,6 +181,8 @@ if git ls-remote --exit-code origin "$REF" >/dev/null 2>&1; then
     REF="${REF}-$(date -u +%H%M%S)"
 fi
 
+# 1184-jqqg: a git that cannot sign in must fail the push, not wait for an answer nobody gives.
+export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never
 if [ -z "$(git status --porcelain=v1 --untracked-files=all 2>/dev/null)" ]; then
     # 1146-8j7i: a clean tree is not necessarily a SAFE tree. MEASURED
     # (yolanda, 2026-09-13): 823-u5zf finished and gated green at 1d7b29bcc,
@@ -265,7 +275,7 @@ for path in ${paths_to_stage[@]+"${paths_to_stage[@]}"}; do
     # TILLANDSIAS_SALVAGE_UNSTAGEABLE_GLOB: test-only seam (1146-8j7i). A
     # dangling symlink stages FINE on ext4 — the Git-for-Windows open()-ENOSYS failure
     # is a substrate quirk this host cannot reproduce — so the `symlink`
-    # fixture in test-salvage-net.sh forces one path to be unstageable
+    # fixture in scripts/lua/test-salvage-net.lua forces one path to be unstageable
     # through this glob instead of weakening what production actually tries.
     # Unset in production; never consulted unless the caller sets it.
     if [ -n "${TILLANDSIAS_SALVAGE_UNSTAGEABLE_GLOB:-}" ] \
@@ -275,6 +285,17 @@ for path in ${paths_to_stage[@]+"${paths_to_stage[@]}"}; do
         continue
     fi
     if ! git add -A -- "$path" 2>"$tmp/err"; then
+        # ORDER 1303-vt3y. A deletion already staged in the real index (git rm)
+        # is copied into $tmp/index above, so the path is in neither the
+        # worktree nor this index and `git add -A -- <path>` fails "pathspec
+        # did not match". The deletion IS in the snapshot; calling it skipped
+        # told the operator the opposite of what the ref carried (measured on
+        # tlatoanis-macbook-air 2026-09-20). Only a path that still exists, or
+        # is still indexed, is genuinely unstageable.
+        if [ ! -e "$path" ] && [ ! -L "$path" ] \
+            && ! git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
+            continue
+        fi
         echo "skip:salvage:unstageable:${path}"
         skipped=$((skipped + 1))
         continue

@@ -1,4 +1,10 @@
 #!/bin/bash
+# 1922-rann: keep the launcher's notify socket for notify_ready ONLY, and hide it
+# from every child. Vault and Vault Agent sd_notify READY=1 on their own start
+# (measured: an event before unseal, and a mirror event before its seed), which
+# would announce this service before it is ready.
+TILLANDSIAS_NOTIFY_SOCKET="${NOTIFY_SOCKET:-}"
+unset NOTIFY_SOCKET
 set -e
 # @trace spec:git-mirror-service
 # Entrypoint for the Tillandsias git service container.
@@ -54,29 +60,133 @@ start_vault_agent() {
         return 1
     }
     rm -f "$VAULT_TOKEN_FILE"
+    # 1978-n8c6: wake on the sink being written, not on a one-second tick. The
+    # agent wrote its token ~0.1 s after start and the old `sleep 1` held every
+    # mirror start ~0.9 s longer (measured on yoga 2026-11-03). inotifyd starts
+    # BEFORE the agent, so the write cannot fall between a check and the wait.
+    # The 1 s read timeout is only the bound for noticing an agent that died;
+    # no new cadence. Without inotifyd, the read is a plain `sleep 1`.
+    _sink_events=""
+    _sink_watch_pid=""
+    if command -v inotifyd >/dev/null 2>&1; then
+        _sink_events="/tmp/.vault-sink-events.$$"
+        rm -f "$_sink_events"
+        if mkfifo "$_sink_events" 2>/dev/null; then
+            inotifyd - "$(dirname "$VAULT_TOKEN_FILE")":wy > "$_sink_events" 2>/dev/null &
+            _sink_watch_pid=$!
+            exec 8<>"$_sink_events"
+        else
+            _sink_events=""
+        fi
+    fi
     "$VAULT_AGENT_BOOTSTRAP" &
     VAULT_AGENT_PID=$!
 
-    waited=0
-    while [ "$waited" -lt "$VAULT_AGENT_START_TIMEOUT" ]; do
+    _deadline=$(( $(date +%s) + VAULT_AGENT_START_TIMEOUT ))
+    _rc=2
+    while [ "$(date +%s)" -lt "$_deadline" ]; do
         if [ -s "$VAULT_TOKEN_FILE" ]; then
             echo "[git-service] Vault Agent auto-auth ready (pid=$VAULT_AGENT_PID; renewable sink=$VAULT_TOKEN_FILE)"
-            return 0
+            _rc=0
+            break
         fi
         if ! kill -0 "$VAULT_AGENT_PID" 2>/dev/null; then
             wait "$VAULT_AGENT_PID" || true
             echo "[vault-agent] exited before writing a client-token sink" >&2
-            return 1
+            _rc=1
+            break
         fi
-        sleep 1
-        waited=$((waited + 1))
+        if [ -n "$_sink_events" ]; then
+            read -r -t 1 _sink_event <&8 || true
+        else
+            sleep 1
+        fi
     done
+    if [ -n "$_sink_watch_pid" ]; then
+        kill "$_sink_watch_pid" 2>/dev/null || true
+        exec 8<&-
+        rm -f "$_sink_events"
+    fi
+    [ "$_rc" -eq 2 ] || return "$_rc"
 
     echo "[vault-agent] timed out after ${VAULT_AGENT_START_TIMEOUT}s waiting for auto-auth" >&2
     kill -TERM "$VAULT_AGENT_PID" 2>/dev/null || true
     wait "$VAULT_AGENT_PID" 2>/dev/null || true
     VAULT_AGENT_PID=""
     return 1
+}
+
+# 1998-mvrs (b): follow an enclave CA rotation without a mirror restart.
+# Vault Agent loads its CA (vault-agent.hcl ca_cert, /etc/tillandsias/ca.crt,
+# a symlink into the read-only ca-trust directory) once, when it builds its
+# client, so after a rotation it kept the old CA and the mirror sat at
+# agent-unauthenticated until restarted by hand (macuahuitl 2026-11-05).
+# This watcher restarts the Agent when a VALID new CA appears. inotify on the
+# directory (busybox inotifyd) when available, else a check once a minute,
+# never faster (operator policy: non-real-time checks at minutes). An invalid
+# certificate is reported once by name and the Agent keeps the CA it has;
+# there is no restart loop.
+CA_TRUST_DIR="${CA_TRUST_DIR:-/etc/tillandsias/ca-trust}"
+CA_TRUST_POLL_SECS="${CA_TRUST_POLL_SECS:-60}"
+case "$CA_TRUST_POLL_SECS" in ''|*[!0-9]*) CA_TRUST_POLL_SECS=60 ;; esac
+[ "$CA_TRUST_POLL_SECS" -ge 60 ] || CA_TRUST_POLL_SECS=60
+VAULT_AGENT_PID_FILE="${VAULT_AGENT_PID_FILE:-/tmp/tillandsias-vault-agent.pid}"
+
+ca_trust_digest() {
+    sha256sum "$CA_TRUST_DIR/intermediate.crt" 2>/dev/null | cut -c1-64
+}
+
+# Prints the reason a certificate is not a usable CA; prints nothing when it is.
+ca_trust_invalid_reason() {
+    _ct="$CA_TRUST_DIR/intermediate.crt"
+    _ext="$(openssl x509 -in "$_ct" -noout -ext basicConstraints 2>/dev/null)" \
+        || { echo "does not parse as an X.509 certificate"; return; }
+    case "$_ext" in *CA:TRUE*) ;; *) echo "is not a CA certificate"; return ;; esac
+    openssl x509 -in "$_ct" -noout -checkend 0 >/dev/null 2>&1 || echo "has expired"
+}
+
+restart_vault_agent_for_ca() {
+    _old="$(cat "$VAULT_AGENT_PID_FILE" 2>/dev/null || true)"
+    if [ -n "$_old" ] && kill -0 "$_old" 2>/dev/null; then
+        kill -TERM "$_old" 2>/dev/null || true
+        _w=0
+        while kill -0 "$_old" 2>/dev/null && [ "$_w" -lt 5 ]; do sleep 1; _w=$((_w + 1)); done
+        kill -KILL "$_old" 2>/dev/null || true
+    fi
+    start_vault_agent
+}
+
+ca_trust_check() {
+    _now="$(ca_trust_digest)"
+    [ -n "$_now" ] || return 0
+    [ "$_now" = "$CA_TRUST_SEEN" ] && return 0
+    _why="$(ca_trust_invalid_reason)"
+    if [ -n "$_why" ]; then
+        if [ "$_now" != "$CA_TRUST_REFUSED" ]; then
+            echo "[ca-trust] refused:ca_trust_invalid: the new enclave CA certificate $_why; Vault Agent keeps the previous CA" >&2
+            CA_TRUST_REFUSED="$_now"
+        fi
+        return 0
+    fi
+    echo "[ca-trust] ok:ca-rotated:$(printf %.12s "$CA_TRUST_SEEN")->$(printf %.12s "$_now"): restarting Vault Agent on the new CA"
+    CA_TRUST_SEEN="$_now"
+    if restart_vault_agent_for_ca; then
+        echo "[ca-trust] ok:vault-agent-restarted"
+    else
+        echo "[ca-trust] warn:vault-agent-restart-failed: see the [vault-agent] lines above" >&2
+    fi
+}
+
+watch_ca_trust() {
+    CA_TRUST_SEEN="$(ca_trust_digest)"
+    CA_TRUST_REFUSED=""
+    if command -v inotifyd >/dev/null 2>&1 && [ -d "$CA_TRUST_DIR" ]; then
+        echo "[ca-trust] watching $CA_TRUST_DIR (inotify)"
+        inotifyd - "$CA_TRUST_DIR:wmyn" | while read -r _ev; do ca_trust_check; done
+    else
+        echo "[ca-trust] watching $CA_TRUST_DIR every ${CA_TRUST_POLL_SECS}s (no inotifyd): a rotation leaves Vault Agent stale for up to that long"
+        while sleep "$CA_TRUST_POLL_SECS"; do ca_trust_check; done
+    fi
 }
 
 # CA certificate from podman secret.
@@ -234,8 +344,15 @@ if [ -n "$PROJECT" ]; then
         # the launcher should pass a clean URL).
         REDACTED_URL="$(echo "$TILLANDSIAS_PROJECT_REMOTE_URL" | sed -E 's#https://[^@/]+@#https://***@#')"
         echo "[git-service] setting $PROJECT_REPO origin to $REDACTED_URL"
-        git -C "$PROJECT_REPO" remote remove origin 2>/dev/null || true
-        git -C "$PROJECT_REPO" remote add origin "$TILLANDSIAS_PROJECT_REMOTE_URL"
+        # 1977-xpus: set-url, never remove+add. `git remote remove` deletes the
+        # remote's tracking refs, so on this persistent volume every warm start
+        # re-listed every upstream branch as new and the forge waited 6.7-12 s
+        # for it (measured on yoga 2026-11-03).
+        if git -C "$PROJECT_REPO" remote get-url origin >/dev/null 2>&1; then
+            git -C "$PROJECT_REPO" remote set-url origin "$TILLANDSIAS_PROJECT_REMOTE_URL"
+        else
+            git -C "$PROJECT_REPO" remote add origin "$TILLANDSIAS_PROJECT_REMOTE_URL"
+        fi
         # @trace spec:git-mirror-service
         # Reconciliation fetches land in remote-tracking refs ONLY. The old
         # "+refs/*:refs/*" mapped upstream branches directly onto the mirror's
@@ -311,6 +428,9 @@ retry_msg() {
 # implementation this entrypoint runs (same pattern as RELAY_REF below).
 # Exit 3 (no heads yet — still seeding) is expected and non-fatal.
 ENSURE_HEAD="${ENSURE_HEAD:-/usr/local/share/git-service/ensure-mirror-head}"
+# 1910-nb6m: the empty-mirror seed, with transport retries (same override
+# pattern, so fixtures run the exact script).
+SEED_MIRROR="${SEED_MIRROR:-/usr/local/share/git-service/seed-mirror}"
 ensure_mirror_head() {
     OUT="$("$ENSURE_HEAD" "$1" 2>&1)" && rc=0 || rc=$?
     [ -n "$OUT" ] && retry_msg "[git-mirror] $OUT"
@@ -464,6 +584,13 @@ shutdown_git_service() {
     # Stop Agent before revoking its current sink token. Revoking first leaves
     # a race in which Agent observes the invalid token, re-authenticates, and
     # writes a fresh token between revoke-self and process termination.
+    # 1998-mvrs (b): stop the CA watcher first, so it cannot restart the
+    # Agent being stopped, and stop an Agent it restarted (known by its pid file).
+    [ -n "${CA_TRUST_WATCH_PID:-}" ] && kill -TERM "$CA_TRUST_WATCH_PID" 2>/dev/null || true
+    _restarted="$(cat "$VAULT_AGENT_PID_FILE" 2>/dev/null || true)"
+    if [ -n "$_restarted" ] && [ "$_restarted" != "$VAULT_AGENT_PID" ]; then
+        kill -TERM "$_restarted" 2>/dev/null || true
+    fi
     if [ -n "$VAULT_AGENT_PID" ]; then
         kill -TERM "$VAULT_AGENT_PID" 2>/dev/null || true
         agent_waited=0
@@ -481,7 +608,7 @@ shutdown_git_service() {
     if [ -s "$VAULT_TOKEN_FILE" ] && command -v vault-cli >/dev/null 2>&1; then
         vault-cli revoke-self >/dev/null 2>&1 || true
     fi
-    for pid in "${GIT_DAEMON_PID:-}" "$VAULT_AGENT_PID" "$MIRROR_RECONCILER_PID"; do
+    for pid in "${CA_TRUST_WATCH_PID:-}" "$(cat "$VAULT_AGENT_PID_FILE" 2>/dev/null || true)" "${GIT_DAEMON_PID:-}" "$VAULT_AGENT_PID" "$MIRROR_RECONCILER_PID"; do
         [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true
     done
     exit "$exit_status"
@@ -494,6 +621,10 @@ trap 'shutdown_git_service 0' SIGTERM SIGINT
 # child, revoke any token sink it wrote, and leave a failing exit status.
 start_vault_agent
 start_mirror_reconciler
+if [ -r /run/secrets/vault-approle ] && [ "${TILLANDSIAS_CA_TRUST_WATCH:-1}" = "1" ]; then
+    watch_ca_trust &
+    CA_TRUST_WATCH_PID=$!
+fi
 # receive-pack IS enabled — it is the forge's live push path (order 450).
 #
 # Order 423 removed --enable=receive-pack to close an "anonymous write path",
@@ -602,94 +733,35 @@ fi
 # Safety: build an explicit refspec list from this mirror's local refs.
 # Anything not in /srv/git/<project>/refs/ is NOT touched upstream. We never
 # pass `--mirror` or `--all` here because the mirror is sparse by design.
-for mirror in "$GIT_SERVICE_ROOT"/*; do
-    [ -d "$mirror" ] || continue
-    # Repair an unborn HEAD on ANY mirror before transport work — including
-    # local-only mirrors (no origin) that skip the fetch paths below but
-    # already hold forge-pushed heads a clone must be able to check out.
-    ensure_mirror_head "$mirror" || true
-    REMOTE="$(git -C "$mirror" remote get-url origin 2>/dev/null || true)"
-    [ -n "$REMOTE" ] || continue
+# ORDER 1968-psy9. THE PER-REF STARTUP RETRY-PUSH RUNS AFTER READY, AND NOT AT
+# ALL WITHOUT AN UPSTREAM CREDENTIAL. MEASURED on yoga 2026-11-02: it walked
+# 1489 refs one push each, every one refused "HTTPS upstream credential is
+# unavailable", for 49.3 s, and READY waited for all of it, so every warm forge
+# launch waited too. The seed fetch and the exported-head fast-forward above
+# still run BEFORE READY (a forge must clone current heads); only this
+# mirror->GitHub recovery relay moves after it.
+#
+# The credential test is relay-refs.sh's own: an https remote needs
+# secret/github/token readable through the Vault Agent sink. Without it every
+# per-ref push would fail the same way, so the whole sweep is ONE line. The next
+# forge push relays through the live hook as before.
+_startup_upstream_credential() {
+    case "$1" in
+        https://*) ;;
+        *) return 0 ;;  # ssh / local remotes are not gated on the GitHub token
+    esac
+    command -v vault-cli >/dev/null 2>&1 || return 1
+    [ -r "${VAULT_TOKEN_FILE:-/run/secrets/vault-token}" ] || return 1
+    vault-cli read -field=token secret/github/token >/dev/null 2>&1
+}
 
-    # Seed an empty mirror or skip if it has no upstream
-    if ! git -C "$mirror" rev-parse --quiet --verify HEAD >/dev/null 2>&1 \
-       && [ -z "$(git -C "$mirror" for-each-ref --format='%(refname)' refs/heads refs/tags 2>/dev/null)" ]; then
-        retry_msg "[git-mirror] Startup: $mirror has no refs but has origin. Fetching upstream to seed mirror."
-        # @trace spec:git-mirror-service
-        # Seed the exported refs explicitly. The configured default refspec only
-        # populates refs/remotes/origin/* (safe reconciliation), which would
-        # leave a fresh mirror with no cloneable heads/tags. This one-time seed
-        # writes local heads and tags directly so clones over the git daemon see
-        # them; subsequent reconcile fetches use the safe tracking refspec.
-        if ! FETCH_OUTPUT="$(git -C "$mirror" fetch origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' 2>&1)"; then
-            case "$FETCH_OUTPUT" in
-                # @trace spec:git-mirror-service
-                # 777-i7hf/731-eupn honesty: an auth refusal must never read
-                # like "upstream empty". Name the credential channel so the
-                # operator repairs Vault/GitHub login, not the upstream repo.
-                *"could not read Username"*|*"terminal prompts disabled"*|*"Authentication failed"*|*"Invalid username or password"*|*"error: 401"*|*"error: 403"*)
-                    retry_msg "[git-mirror] Seed fetch failed: UPSTREAM AUTH REFUSED — the upstream demands credentials (private repository?) and none were accepted. This is NOT an empty upstream. Check the [vault-agent] log and the Vault GitHub token (GitHub Login). $FETCH_OUTPUT"
-                    ;;
-                *)
-                    retry_msg "[git-mirror] Seed fetch failed: $FETCH_OUTPUT"
-                    ;;
-            esac
-        fi
-        # The seed just wrote refs/heads/* into a repo whose HEAD may still
-        # point at a branch upstream never had (unborn-HEAD defect). Repoint
-        # HEAD now so the very first clone checks out a real branch.
-        ensure_mirror_head "$mirror" || true
-        continue
+# startup_retry_push <mirror> <remote> <ref-count>
+startup_retry_push() {
+    mirror="$1"; REMOTE="$2"; REF_COUNT="$3"
+    if ! _startup_upstream_credential "$REMOTE"; then
+        retry_msg "[git-mirror] Startup retry-push SKIPPED: $mirror -> $REMOTE ($REF_COUNT ref(s)): no upstream credential, so every per-ref push would be refused. Run GitHub Login; the next forge push relays through the live hook."
+        return 0
     fi
-
-    # Build synthetic receive records so startup recovery uses the exact same
-    # Vault-backed, atomic relay helper as live pushes.
-    UPDATE_RECORDS=""
-    REF_COUNT=0
-    for ref in $(git -C "$mirror" for-each-ref --format='%(refname)' refs/heads refs/tags 2>/dev/null); do
-        NEWSHA="$(git -C "$mirror" rev-parse "$ref")"
-        UPDATE_RECORDS="${UPDATE_RECORDS}${NEWSHA} ${NEWSHA} ${ref}
-"
-        REF_COUNT=$((REF_COUNT + 1))
-    done
-    if [ "$REF_COUNT" -eq 0 ]; then
-        continue
-    fi
-
-    # @trace spec:git-mirror-service
-    # Fetch upstream state before the retry push so we don't get rejected for
-    # non-fast-forward when the mirror was behind GitHub during the previous
-    # session's post-receive relay. A fetch failure is non-fatal — the push
-    # will fail visibly and the next forge commit will trigger a fresh relay.
-    FETCH_OUTPUT="$(git -C "$mirror" fetch origin 2>&1)" || retry_msg "[git-mirror] Startup retry-push fetch failed (non-fatal): $FETCH_OUTPUT"
-    if [ -n "$FETCH_OUTPUT" ]; then
-        retry_msg "[git-mirror] Startup retry-push fetch output: $FETCH_OUTPUT"
-    fi
-
-    # @trace spec:git-mirror-service
-    # Coherence (order 449): advance this mirror's EXPORTED heads to upstream
-    # where fast-forwardable, so a forge cloning over git:// gets CURRENT code.
-    # The fetch above only populates refs/remotes/origin/* (tracking refs); the
-    # cloneable refs/heads/* are NOT advanced by it. Without this step a mirror
-    # left behind GitHub — e.g. the host pushed DIRECT to origin (order 449) —
-    # keeps serving STALE heads; a forge then commits on stale and its push is
-    # rejected non-fast-forward. That is the coherence break Hy3 hit 2026-07-20
-    # and the reason concurrent forges could not push transparently.
-    # NON-forced (NO leading '+'): a head carrying local un-relayed commits that
-    # would need a rewind is LEFT ALONE (fetch reports "[rejected] non-fast-
-    # forward") and is relayed UP by the per-ref push below. This is the
-    # GitHub->mirror direction; the per-ref retry-push below is mirror->GitHub —
-    # together they keep the mirror coherent both ways. Never --mirror/--all:
-    # only the explicit exported refs/heads/* set (same sparse-mirror invariant
-    # as the seed and relay paths).
-    FF_OUTPUT="$(git -C "$mirror" fetch origin 'refs/heads/*:refs/heads/*' 2>&1)" || retry_msg "[git-mirror] Startup exported-head fast-forward (non-fatal; diverged heads relay UP below): $FF_OUTPUT"
-    if [ -n "$FF_OUTPUT" ]; then
-        retry_msg "[git-mirror] Startup exported-head fast-forward: $FF_OUTPUT"
-    fi
-    # New heads may have just arrived (e.g. an existing volume whose seed
-    # predates the unborn-HEAD fix); make sure HEAD names a cloneable one.
-    ensure_mirror_head "$mirror" || true
-
     # Per-ref relay (order 441): the OLD sweep fed ALL refs to one
     # `git push --atomic` call, so a single stranded (non-fast-forward) ref
     # rejected the ENTIRE transaction and no fast-forwardable ref was flushed.
@@ -737,6 +809,106 @@ for mirror in "$GIT_SERVICE_ROOT"/*; do
     if [ -n "$stranded" ]; then
         retry_msg "[git-mirror] Startup retry-push: $REF_COUNT ref(s) attempted; stranded=$stranded"
     fi
+}
+
+PENDING_RETRY_PUSH=""
+for mirror in "$GIT_SERVICE_ROOT"/*; do
+    [ -d "$mirror" ] || continue
+    # Repair an unborn HEAD on ANY mirror before transport work — including
+    # local-only mirrors (no origin) that skip the fetch paths below but
+    # already hold forge-pushed heads a clone must be able to check out.
+    ensure_mirror_head "$mirror" || true
+    REMOTE="$(git -C "$mirror" remote get-url origin 2>/dev/null || true)"
+    [ -n "$REMOTE" ] || continue
+
+    # Seed an empty mirror or skip if it has no upstream
+    if ! git -C "$mirror" rev-parse --quiet --verify HEAD >/dev/null 2>&1 \
+       && [ -z "$(git -C "$mirror" for-each-ref --format='%(refname)' refs/heads refs/tags 2>/dev/null)" ]; then
+        retry_msg "[git-mirror] Startup: $mirror has no refs but has origin. Fetching upstream to seed mirror."
+        # @trace spec:git-mirror-service
+        # Seed the exported refs explicitly. The configured default refspec only
+        # populates refs/remotes/origin/* (safe reconciliation), which would
+        # leave a fresh mirror with no cloneable heads/tags. This one-time seed
+        # writes local heads and tags directly so clones over the git daemon see
+        # them; subsequent reconcile fetches use the safe tracking refspec.
+        # 1910-nb6m: seed-mirror retries a transport failure with backoff.
+        if ! FETCH_OUTPUT="$("$SEED_MIRROR" "$mirror" 2>&1)"; then
+            case "$FETCH_OUTPUT" in
+                # @trace spec:git-mirror-service
+                # 777-i7hf/731-eupn honesty: an auth refusal must never read
+                # like "upstream empty". Name the credential channel so the
+                # operator repairs Vault/GitHub login, not the upstream repo.
+                *"could not read Username"*|*"terminal prompts disabled"*|*"Authentication failed"*|*"Invalid username or password"*|*"error: 401"*|*"error: 403"*)
+                    retry_msg "[git-mirror] Seed fetch failed: UPSTREAM AUTH REFUSED — the upstream demands credentials (private repository?) and none were accepted. This is NOT an empty upstream. Check the [vault-agent] log and the Vault GitHub token (GitHub Login). $FETCH_OUTPUT"
+                    ;;
+                *"wrong version number"*|*"TLS connect error"*|*"SSL routines"*)
+                    # 2832-kbtq: TLS to the proxy failed; measured on v56.12.12.1 darwin
+                    # as 18 min of "wrong version number" behind a 1205 s silent gate.
+                    SEED_NOT_READY="seed-failed:tls-to-proxy:$(basename "$mirror")"
+                    retry_msg "[git-mirror] Seed fetch failed: TLS TO THE PROXY FAILED — the proxy answered something that is not TLS. Check tillandsias-proxy and this container's HTTPS_PROXY. $FETCH_OUTPUT"
+                    ;;
+                *)
+                    retry_msg "[git-mirror] Seed fetch failed: $FETCH_OUTPUT"
+                    ;;
+            esac
+            [ -n "${SEED_NOT_READY:-}" ] || SEED_NOT_READY="seed-failed:$(basename "$mirror")"
+        fi
+        # The seed just wrote refs/heads/* into a repo whose HEAD may still
+        # point at a branch upstream never had (unborn-HEAD defect). Repoint
+        # HEAD now so the very first clone checks out a real branch.
+        ensure_mirror_head "$mirror" || true
+        continue
+    fi
+
+    # 1977-xpus: one for-each-ref, not a `git rev-parse` per ref. The loop that
+    # stood here built UPDATE_RECORDS, which nothing has read since 1968-psy9
+    # moved the retry-push after READY, and it spawned git once per ref (1506
+    # on the tillandsias mirror) ahead of READY on every start.
+    REF_COUNT="$(git -C "$mirror" for-each-ref --format='x' refs/heads refs/tags 2>/dev/null | wc -l | tr -d ' ')"
+    if [ "$REF_COUNT" -eq 0 ]; then
+        continue
+    fi
+
+    # @trace spec:git-mirror-service
+    # Fetch upstream state before the retry push so we don't get rejected for
+    # non-fast-forward when the mirror was behind GitHub during the previous
+    # session's post-receive relay. A fetch failure is non-fatal — the push
+    # will fail visibly and the next forge commit will trigger a fresh relay.
+    FETCH_OUTPUT="$(git -C "$mirror" fetch origin 2>&1)" || retry_msg "[git-mirror] Startup retry-push fetch failed (non-fatal): $FETCH_OUTPUT"
+    if [ -n "$FETCH_OUTPUT" ]; then
+        retry_msg "[git-mirror] Startup retry-push fetch output: $FETCH_OUTPUT"
+    fi
+
+    # @trace spec:git-mirror-service
+    # Coherence (order 449): advance this mirror's EXPORTED heads to upstream
+    # where fast-forwardable, so a forge cloning over git:// gets CURRENT code.
+    # The fetch above only populates refs/remotes/origin/* (tracking refs); the
+    # cloneable refs/heads/* are NOT advanced by it. Without this step a mirror
+    # left behind GitHub — e.g. the host pushed DIRECT to origin (order 449) —
+    # keeps serving STALE heads; a forge then commits on stale and its push is
+    # rejected non-fast-forward. That is the coherence break Hy3 hit 2026-07-20
+    # and the reason concurrent forges could not push transparently.
+    # NON-forced (NO leading '+'): a head carrying local un-relayed commits that
+    # would need a rewind is LEFT ALONE (fetch reports "[rejected] non-fast-
+    # forward") and is relayed UP by the per-ref push below. This is the
+    # GitHub->mirror direction; the per-ref retry-push below is mirror->GitHub —
+    # together they keep the mirror coherent both ways. Never --mirror/--all:
+    # only the explicit exported refs/heads/* set (same sparse-mirror invariant
+    # as the seed and relay paths).
+    # 1977-xpus: from the tracking refs the fetch above just refreshed, not a
+    # second round trip to upstream (measured on yoga: 140-159 ms against
+    # 700-730 ms). Same non-forced refspec, so the same heads are left alone.
+    FF_OUTPUT="$(git -C "$mirror" fetch . 'refs/remotes/origin/*:refs/heads/*' 2>&1)" || retry_msg "[git-mirror] Startup exported-head fast-forward (non-fatal; diverged heads relay UP below): $FF_OUTPUT"
+    if [ -n "$FF_OUTPUT" ]; then
+        retry_msg "[git-mirror] Startup exported-head fast-forward: $FF_OUTPUT"
+    fi
+    # New heads may have just arrived (e.g. an existing volume whose seed
+    # predates the unborn-HEAD fix); make sure HEAD names a cloneable one.
+    ensure_mirror_head "$mirror" || true
+
+    # 1968-psy9: queued, not run here: startup_retry_push runs after READY.
+    PENDING_RETRY_PUSH="${PENDING_RETRY_PUSH}${mirror}|${REMOTE}|${REF_COUNT}
+"
 done
 
 # @trace spec:git-mirror-service
@@ -755,11 +927,69 @@ for mirror in "$GIT_SERVICE_ROOT"/*; do
     # publish that runs on a LOCAL-ONLY mirror, where the honest answer is
     # heads-unknown/no-tracking-data rather than silence.
     run_sync_state "$mirror"
-    # Order 1443-uit6: and the first discipline ref, for the same reason.
-    run_publish_discipline "$mirror"
+    # Order 1443-uit6: the first discipline ref is published AFTER READY
+    # (1978-n8c6): no forge reads the mirror's refs/tillandsias/discipline/* at
+    # start (install-hooks reads the clone's own git dir, which never fetches
+    # them), and it cost 0.3 s ahead of READY.
 done
 
 echo "$(date -Is) [git-service] startup sweep complete" >> "$SLOG"
+
+# 1922-rann: announce readiness to the launcher. The launcher runs this
+# container with `--sdnotify=container` and its own NOTIFY_SOCKET; podman/conmon
+# relay this datagram there, so readiness is an event, not a probe. socat because
+# BusyBox nc has no unix-socket mode. No socket = an older launcher.
+notify_ready() {
+    [ -n "$TILLANDSIAS_NOTIFY_SOCKET" ] || return 0
+    printf 'READY=1\nSTATUS=%s' "$1" | socat -t1 - "UNIX-SENDTO:$TILLANDSIAS_NOTIFY_SOCKET" 2>/dev/null \
+        || echo "[tillandsias] READY=1 not delivered to $TILLANDSIAS_NOTIFY_SOCKET" >&2
+}
+
+# 2832-kbtq: the one other datagram: `STATUS=not-ready:<reason>` ends the
+# launcher's wait now (tillandsias-podman readiness NOT_READY_PREFIX).
+notify_not_ready() {
+    [ -n "$TILLANDSIAS_NOTIFY_SOCKET" ] || return 0
+    printf 'STATUS=not-ready:%s' "$1" | socat -t1 - "UNIX-SENDTO:$TILLANDSIAS_NOTIFY_SOCKET" 2>/dev/null \
+        || echo "[tillandsias] not-ready not delivered to $TILLANDSIAS_NOTIFY_SOCKET" >&2
+}
+
+# Ready means seeded: every mirror resolves HEAD and holds a concrete branch.
+# An unseeded mirror sends nothing; the launcher's deadline turns that into one
+# failed event with retry_after, never a forge cloning an empty mirror.
+_mirrors_seeded=1
+_mirror_count=0
+for mirror in "$GIT_SERVICE_ROOT"/*; do
+    [ -d "$mirror" ] || continue
+    _mirror_count=$((_mirror_count + 1))
+    if ! git -C "$mirror" rev-parse --quiet --verify HEAD >/dev/null 2>&1 \
+        || [ -z "$(git -C "$mirror" for-each-ref --count=1 --format='%(refname)' refs/heads 2>/dev/null)" ]; then
+        _mirrors_seeded=0
+        echo "$(date -Is) [git-service] not ready: $mirror has no resolvable HEAD or branch" >> "$SLOG"
+    fi
+done
+if [ "$_mirrors_seeded" -eq 1 ] && [ "$_mirror_count" -gt 0 ]; then
+    notify_ready "mirror seeded ($_mirror_count)"
+elif [ -n "${SEED_NOT_READY:-}" ]; then
+    # 2832-kbtq: the seed gave up, so say so now; the launcher fails at once with
+    # this reason instead of waiting out its deadline in silence.
+    notify_not_ready "$SEED_NOT_READY"
+fi
+
+# 1978-n8c6: the first discipline ref, now that READY is out (see the sweep).
+for mirror in "$GIT_SERVICE_ROOT"/*; do
+    [ -d "$mirror" ] || continue
+    run_publish_discipline "$mirror"
+done
+
+# 1968-psy9: the queued startup retry-pushes, after READY, in the background so
+# the daemon (waited on below) keeps serving and READY was never held by them.
+if [ -n "$PENDING_RETRY_PUSH" ]; then
+    (
+        printf '%s' "$PENDING_RETRY_PUSH" | while IFS='|' read -r _m _r _n; do
+            [ -n "$_m" ] && startup_retry_push "$_m" "$_r" "$_n"
+        done
+    ) &
+fi
 
 # The git daemon, Vault Agent, and shutdown trap were all started ABOVE, before
 # the startup sweep, so clones are served the instant the container is up (order

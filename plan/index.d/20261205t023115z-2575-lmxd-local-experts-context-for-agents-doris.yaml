@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge: operator direction 2026-12-04 (local lane launchers).
+packets:
+  - packet_id: local-experts-feed-targeted-context-to-local-models-agents
+    order: 2575-lmxd
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [forge, local-models, local-experts, opencode, mcp]
+    size: M
+    estimated_hours: 5
+    related: [2574-lmrc]
+    title: |
+      Local Experts' grounded retrieval is an OpenCode tool or MCP available to the Local Models coding agents
+    context: |
+      Operator direction 2026-12-04: "the local experts provide highly specialized and targeted context for the
+      local coding agents."
+    exit_criteria:
+      - 'The Local Models OpenCode config registers the Local Experts retrieval as a tool or MCP server.'
+      - 'Coding subagents are allowed that tool; a red-first litmus pins the registration.'
+    verifiable_closure: 'litmus:local-models-experts-context green (scripts/lua/test-local-models-experts-context.lua).'
+    next_action: After 2574-lmrc, find the experts retrieval entrypoint and wire it as an MCP in the forge OpenCode config.

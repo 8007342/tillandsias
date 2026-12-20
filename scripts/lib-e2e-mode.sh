@@ -42,12 +42,23 @@
 # exactly that, so it is refused loud rather than silently ignored — an override
 # that quietly does nothing is how a budget guard rots. The escalating direction
 # already has a reviewed owner: TILLANDSIAS_E2E_FORCE=1 on the limiter itself.
+# e2e_rate_limit <check|record|status> <class>: the limiter, which is
+# scripts/lua/forge-e2e-rate-limit.lua since the 2026-12-07 port. No plan
+# binary prints could-not-run and returns 3, so check reads as LIMITED and the
+# lane falls back to smoke: a missing runner never buys a full-meta run.
+e2e_rate_limit() {
+    local p
+    p="$(. scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || p=""
+    if [ -z "$p" ]; then echo "could-not-run:forge-e2e-rate-limit:no-plan-binary"; return 3; fi
+    "$p" script run scripts/lua/forge-e2e-rate-limit.lua -- "$@"
+}
+
 e2e_resolve_mode() {
-    if scripts/forge-e2e-rate-limit.sh check full-meta >/dev/null 2>&1; then
+    if e2e_rate_limit check full-meta >/dev/null 2>&1; then
         MODE=full
     else
         MODE=smoke
-        echo "NOTE: full-meta e2e rate-limited ($(scripts/forge-e2e-rate-limit.sh status full-meta)) — running smoke mode"
+        echo "NOTE: full-meta e2e rate-limited ($(e2e_rate_limit status full-meta)) — running smoke mode"
     fi
 
     case "${TILLANDSIAS_E2E_FORCE_MODE:-}" in
@@ -59,7 +70,7 @@ e2e_resolve_mode() {
             MODE=smoke
             ;;
         *)
-            echo "FAIL: TILLANDSIAS_E2E_FORCE_MODE='${TILLANDSIAS_E2E_FORCE_MODE}' — only 'smoke' is accepted (de-escalation only; use TILLANDSIAS_E2E_FORCE=1 on scripts/forge-e2e-rate-limit.sh to escalate)" >&2
+            echo "FAIL: TILLANDSIAS_E2E_FORCE_MODE='${TILLANDSIAS_E2E_FORCE_MODE}' — only 'smoke' is accepted (de-escalation only; use TILLANDSIAS_E2E_FORCE=1 on scripts/lua/forge-e2e-rate-limit.lua to escalate)" >&2
             exit 2
             ;;
     esac

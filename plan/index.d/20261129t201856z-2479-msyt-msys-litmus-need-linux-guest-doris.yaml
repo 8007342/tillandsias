@@ -1,0 +1,178 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: pre-build litmus tests red on MSYS that need a Linux guest runtime (2026-11-29).
+packets:
+  - packet_id: msys-prebuild-litmus-need-a-linux-guest-runtime
+    order: 2479-msyt
+    status: ready
+    kind: chore
+    priority: p3
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [litmus, windows, msys]
+    estimated_hours: 4
+    owned_files:
+      - openspec/litmus-tests/
+    title: |
+      Pre-build litmus tests that need a Linux guest runtime skip on msys instead of failing red
+    context: |
+      A full pre-build tier run on doris (MSYS, Windows 11) gave 403 PASS / 151 FAIL, while the Linux re-gate of
+      the same tree was fully green, so these reds are host-environment, not regressions. Each needs a platform tag
+      (needs a Linux guest runtime) so msys skips it. Not triaged one by one; some may be fixable to run on msys.
+      The tests (from target/litmus-runtime/failed-stderr):
+        litmus:a-crowding-llm-releases-the-image-engine
+        litmus:a-graceful-exit-leaves-another-owners-enclave-running
+        litmus:a-second-forge-of-a-project-takes-its-own-instance
+        litmus:agent-selection-menu
+        litmus:agy-install-cached
+        litmus:antigravity-lane-tty-takes-keystrokes
+        litmus:archive-answerability-tree-copy
+        litmus:brew-ondemand-tools-shape
+        litmus:browser-tray-launch-profile
+        litmus:build-cache-sweep-trigger
+        litmus:build-ci-dispatch-shape
+        litmus:build-test-timing-telemetry-shape
+        litmus:cache-recovery-fresh-start
+        litmus:capability-manifest-guard
+        litmus:ci-full-refreshes-stale-plan-binary
+        litmus:citation-frame-and-caller-relation
+        litmus:cli-lane-cold-start-not-refused-by-own-tray
+        litmus:cloudflare-login
+        litmus:cloudflare-oauth-core
+        litmus:cloudflare-token-rotation
+        litmus:codex-device-auth-shape
+        litmus:codex-safe-state-shape
+        litmus:command-policy-evaluator-shape
+        litmus:concurrent-container-ensure-no-race
+        litmus:concurrent-forge-shared-stack-safety
+        litmus:copilot-vault-auth
+        litmus:credential-channel-check-shape
+        litmus:cross-platform-tray
+        litmus:cycle-batch-triage-shape
+        litmus:cycle-metrics-recurrence-shape
+        litmus:daily-maintenance-day-boundary
+        litmus:dead-tray-run-is-reaped
+        litmus:deciders-within-door-deadline
+        litmus:default-vault-cli-security
+        litmus:delegate-outcome-disposition-not-silent-shape
+        litmus:enclave-service-health-shape
+        litmus:expert-capability-skew-honesty
+        litmus:expert-groundtruth-harness
+        litmus:expert-refresh-cargo-target-shape
+        litmus:expert-serve-endpoint-shape
+        litmus:first-launch-feedback
+        litmus:flaky-installs-background
+        litmus:fleet-msg-mcp
+        litmus:fleet-msg-same-host
+        litmus:forge-config-trust-cross-platform-parity
+        litmus:forge-copilot-harness
+        litmus:forge-entrypoints-source-agent-profile
+        litmus:forge-environment-discoverability-install-shape
+        litmus:forge-gitconfig-bidirectional-quarantine
+        litmus:forge-harness-identity
+        litmus:forge-impact-plan-cli
+        litmus:forge-languages
+        litmus:forge-opencode-is-pinned
+        litmus:forge-packed-refs-shared
+        litmus:forge-runtime-ca-trust
+        litmus:forge-secret-capability-contract
+        litmus:forge-src-room
+        litmus:forge-stage-cache-cli
+        litmus:forge-standard-gitconfig-path
+        litmus:forge-trust-refresh-cli
+        litmus:gate-stamp-portable-digest
+        litmus:git-mirror-ready-before-retry-push
+        litmus:git-mirror-warm-start-keeps-tracking-refs
+        litmus:github-token-auto-rotation
+        litmus:guest-binary-embed-integrity
+        litmus:guest-container-metrics-wire-shape
+        litmus:harness-byte-cheap
+        litmus:harness-crash-supervision-shape
+        litmus:harness-refresh-lock-owner
+        litmus:harness-rollback-shape
+        litmus:headless-cloud-one-shot-backstop
+        litmus:headless-init-status-check-source-built
+        litmus:headless-keepalive
+        litmus:headless-least-privilege-delegation-shape
+        litmus:host-browser-mcp-lane-socket-shape
+        litmus:image-build-network-is-explicit
+        litmus:imagegen-result-carries-engine-timings
+        litmus:inference-engine-payload-and-tuning
+        litmus:inference-gpu-device-args
+        litmus:installer-reprovisions-on-install
+        litmus:json-get-parity-binary-swap
+        litmus:land-verdict-through-a-pipe
+        litmus:lane-socket-survives-launcher-exit
+        litmus:lane-tray-build-handshake
+        litmus:litmus-bindings-reconciliation-shape
+        litmus:litmus-name-filter-fail-loud-shape
+        litmus:local-ci-check-catalog
+        litmus:local-ci-landed-guards
+        litmus:local-ci-self-clean-evidence
+        litmus:local-ci-strict-specs
+        litmus:log-field-stability-schema
+        litmus:loop-status-append-input-shape
+        litmus:mcp-plan-resolver-pinning-shape
+        litmus:methodology-path-query-citability
+        litmus:mirror-host-cert-and-sshd-shape
+        litmus:mirror-receive-wrapper-shape
+        litmus:mirror-relay-state
+        litmus:mirror-sshd-posture-shape
+        litmus:mirror-upstream-auth-overwrite
+        litmus:nix-capability-probe
+        litmus:nix-container-lane-shape
+        litmus:no-credentials-at-rest
+        litmus:observatorium-metrics-history
+        litmus:one-tray-per-enclave-and-the-cli-sees-it
+        litmus:opencode-web-startup-sequence
+        litmus:pilot-lua-ports
+        litmus:plan-answer-envelope-citability
+        litmus:plan-binary-refresh-clears-stale
+        litmus:plan-engine-invariants-shape
+        litmus:plan-status-detail
+        litmus:podman-path-availability
+        litmus:podman-web-launch-profile
+        litmus:prebuilt-resolver-refuses-stale
+        litmus:preflight-declarations-host-sed
+        litmus:project-engine-capability-verdict-grammar
+        litmus:promote-stable-refusals-carry-affordance
+        litmus:provider-device-auth-shape
+        litmus:proxy-ca-key-not-world-readable
+        litmus:proxy-crash-supervision-shape
+        litmus:relay-preflight-shape
+        litmus:release-gates-run-locally
+        litmus:release-preflight-latest-read-bounded
+        litmus:reset-keeps-models-macos
+        litmus:reset-state-contract
+        litmus:scorable-obligation-splitter
+        litmus:scratchpad-headroom
+        litmus:script-run-roots-at-a-repository
+        litmus:script-run-verb
+        litmus:selector-urgency-not-inert-shape
+        litmus:shipped-diagnostic-tool-dispatch
+        litmus:sidecar-arch-derivation
+        litmus:skills-single-source-refusals-carry-affordance
+        litmus:smoke-agent-watch-shape
+        litmus:ssh-lane-refuses-when-unwired
+        litmus:ssh-lane-sidecar-shape
+        litmus:studio-custom-nodes-come-only-from-the-manifest
+        litmus:tillandsias-doctor-names-every-fault
+        litmus:timing-telemetry-implausible-guard-shape
+        litmus:tool-dispatch-lib
+        litmus:tray-click-replies-while-a-launch-blocks
+        litmus:tray-menu-lifecycle
+        litmus:uninstall-preserves-vm-image
+        litmus:unreferenced-guard-fixtures-run
+        litmus:unreferenced-lane-fixtures-run
+        litmus:unreferenced-slow-and-regime-fixtures-run
+        litmus:user-runtime-checkout-free-install
+        litmus:uv-venv-survives-forge-replacement
+        litmus:validator-surface-currency
+        litmus:vault-recreate-mutex
+        litmus:vsock-exec-heartbeat
+        litmus:vsock-unauthenticated-peer-rejected
+        litmus:web-container-stop
+    verifiable_closure: |
+      A pre-build tier run on msys reports each listed test as skipped (platform), not FAIL, and the Linux tier
+      still runs every one.
+    unscoreable: "closure is a tier-run summary across many existing litmus tests, not a single litmus"
+    next_action: Add platform tags; triage any that should run on msys.

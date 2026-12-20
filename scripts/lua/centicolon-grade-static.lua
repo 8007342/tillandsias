@@ -1,16 +1,18 @@
 -- centicolon-grade-static.lua — the Cacheable half of the CentiColon grader (order 1395-88tp).
--- @trace order:1395-88tp
+-- @trace order:1395-88tp, order:1469-vhuk
 --
 -- Pure over repo bytes: fs.read, yaml.parse, json.encode, hash.sha256. No shell,
 -- no clock, no fs.list, no `next`.
 --
 --   tillandsias-plan predicate scripts/lua/centicolon-grade-static.lua --class cacheable \
 --       --arg '<obligations.json>|<litmus-file>,<litmus-file>,...'
+--   or --arg '<obligations.json>|@<file holding that list>'
 --
 -- <obligations.json> is the extractor's (1395-n7qd) canonical JSON, written by
 -- the caller to a path inside the repository root; the litmus file list comes
 -- from the caller for the same reason the extractor's spec list does (the
--- Cacheable class has no fs.list), and it is part of the cache key.
+-- Cacheable class has no fs.list), and it is part of the cache key: the argument
+-- is, and so is every file read.
 --
 -- RUNGS DECIDED HERE (design §4.2, rules reused, not re-decided):
 --   declared  — the obligation is in the extractor's output.
@@ -21,7 +23,7 @@
 --               enforcement.sh's rule: assert_exit, assert_output_contains,
 --               assert_output_matches, assert_output_nonempty, success_pattern)
 --   reachable — the file's name is bound in litmus-bindings.yaml under a spec
---               the file itself declares (test-litmus-binding-truth.sh), its
+--               the file itself declares (test-litmus-binding-truth.lua), its
 --               phase is not retired, and it is not in unbound-grandfathered.txt
 --   tier      — pre-build (phase pre-build, size instant|quick) or release
 --               (any other non-retired phase); otherwise untiered
@@ -96,7 +98,9 @@ local function grade(arg)
     local ob_path = parts[1]
     if not ob_path then error("usage: --arg '<obligations.json>|<litmus files>'") end
     local ext = json.parse(fs.read(ob_path))
-    local files = split(parts[2] or "", ",")
+    local list = parts[2] or ""
+    if list:sub(1, 1) == "@" then list = fs.read(list:sub(2)) end
+    local files = split(list, ",")
     table.sort(files)
 
     local reg = yaml.parse(fs.read("openspec/litmus-bindings.yaml")) or {}
@@ -152,12 +156,16 @@ local function grade(arg)
             else reach = "reachable" end
 
             local file_reqs = as_list(doc.requirement)
+            local file_scen = as_list(doc.scenario)
             local steps = {}
             collect_steps(doc, steps)
             for idx, st in ipairs(steps) do
                 local reqs = {}
                 for _, r in ipairs(file_reqs) do reqs[#reqs + 1] = r end
                 for _, r in ipairs(as_list(st.requirement)) do reqs[#reqs + 1] = r end
+                local scen = {}
+                for _, s in ipairs(file_scen) do scen[#scen + 1] = s end
+                for _, s in ipairs(as_list(st.scenario)) do scen[#scen + 1] = s end
                 for _, r in ipairs(reqs) do
                     key_count = key_count + 1
                     if known[r] then
@@ -166,7 +174,7 @@ local function grade(arg)
                         table.insert(refs[r], {
                             litmus = name, file = path, digest = digest, step = idx,
                             step_name = st.step, enforced = enforced(st),
-                            reach = reach, tier = tier,
+                            reach = reach, tier = tier, scenarios = A(scen),
                         })
                     else
                         unresolved[#unresolved + 1] = path .. ":" .. idx .. ":" .. r
@@ -177,9 +185,27 @@ local function grade(arg)
     end
     table.sort(unresolved); table.sort(parse_errors)
 
+    -- 1469-vhuk SIBLING: a step credits only the obligations it covers. One
+    -- naming scenarios (`scenario:`, file- or step-level; the scenario's title,
+    -- its obligation id, or the id's last segment) covers exactly those. One
+    -- naming none covers its req-id only when that req-id has a single
+    -- obligation, so a pass never spreads across sibling scenarios.
+    local function covers(c, o)
+        if #c.scenarios == 0 then return #(by_req[o.req_id] or {}) == 1 end
+        for _, s in ipairs(c.scenarios) do
+            if s == o.title or s == o.id or ("cc:" .. tostring(o.req_id) .. ":" .. s) == o.id then return true end
+        end
+        return false
+    end
     local out_obs = A()
     for _, o in ipairs(ext.obligations or {}) do
-        local cands = refs[o.req_id] or {}
+        local cands = {}
+        for _, c in ipairs(refs[o.req_id] or {}) do
+            local row = {}
+            for k, v in pairs(c) do row[k] = v end
+            row.covers = covers(c, o)
+            cands[#cands + 1] = row
+        end
         local row = { id = o.id, req_id = o.req_id, spec = o.spec, spec_digest = o.spec_digest, candidates = A() }
         if #cands == 0 then
             row.state = "declared"; row.reason = "no-binding"
@@ -188,7 +214,8 @@ local function grade(arg)
             local best = nil
             for _, c in ipairs(cands) do
                 local why
-                if not c.enforced then why = "unenforced"
+                if not c.covers then why = "scenario-not-named"
+                elseif not c.enforced then why = "unenforced"
                 elseif c.reach ~= "reachable" then why = c.reach
                 elseif c.tier ~= "pre-build" and c.tier ~= "release" then why = "untiered"
                 else why = "candidate" end

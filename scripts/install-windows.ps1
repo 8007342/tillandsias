@@ -34,7 +34,7 @@
     irm https://github.com/8007342/tillandsias/releases/latest/download/install-windows.ps1 | iex
     irm https://.../install-windows.ps1 | iex  # (same URL, short form)
 
-# @trace spec:windows-native-tray, spec:vm-provisioning-lifecycle
+# @trace spec:windows-native-tray, spec:vm-provisioning-lifecycle, spec:host-state-lifecycle
 #>
 [CmdletBinding()]
 param(
@@ -52,7 +52,7 @@ $ExeName    = 'tillandsias-tray.exe'
 # ORDER 1171-ccf2. The headless probe binary ships beside the tray and installs
 # beside it. It is NOT added to PATH: that is a permanent change to state the
 # platform does not own, made on every install, and the capability probe reaches
-# it through the install directory instead (host-capability-probe.sh's
+# it through the install directory instead (host-capability-probe.lua's
 # _windows_install_candidate). Best-effort on install -- a release that predates
 # 1171-ccf2 carries no such file and must still install its tray.
 $HeadlessName  = 'tillandsias.exe'
@@ -91,12 +91,23 @@ switch ($Channel) {
     default    { throw "Unknown TILLANDSIAS_CHANNEL '$Channel' (want stable or unstable)" }
 }
 
-# ORDER 1369-sjbc. Resolved channel, its source and base URL, printed before
+# ORDER 1561-47a8. THE INSTALL LOG. Operator ruling 2026-10-08: "we do not need
+# to print any power user messages during install, at all ... a pretty
+# installer, rather than an informational/debugging installer." Diagnostic
+# detail (channel, base URL, verification output, the WSL platform installer's
+# own lines) goes HERE, and the screen gets plain end-user lines; a failure
+# names this file. scripts/check-installer-end-user-output.sh holds the line.
+$InstallLog = Join-Path $env:TEMP 'tillandsias-install.log'
+function Log { param([string]$msg) try { Add-Content -Path $InstallLog -Value $msg -ErrorAction Stop } catch {} }
+
+# ORDER 1369-sjbc. Resolved channel, its source and base URL, recorded before
 # anything is downloaded and long before the reset, so a mismatch can still be
-# stopped. TILLANDSIAS_INSTALL_RESOLVE_ONLY=1 stops here (fixture seam).
+# stopped. It goes to the install log; it is printed only under
+# TILLANDSIAS_INSTALL_RESOLVE_ONLY=1, the fixture seam, which stops here.
 $ResolvedBase = if ($env:TILLANDSIAS_VERSION) { "https://github.com/$Repo/releases/download/v$($env:TILLANDSIAS_VERSION.TrimStart('v'))" } else { $ChannelBase }
-Write-Host "  resolved-channel: $Channel ($ChannelSource) base: $ResolvedBase"
-if ($env:TILLANDSIAS_INSTALL_RESOLVE_ONLY -eq '1') { return }
+$ResolvedLine = "resolved-channel: $Channel ($ChannelSource) base: $ResolvedBase"
+Log $ResolvedLine
+if ($env:TILLANDSIAS_INSTALL_RESOLVE_ONLY -eq '1') { Write-Host "  $ResolvedLine"; return }  # power-user-only: the resolve-only seam
 # windows-260722-3: the tray (and thus its child processes, e.g. the WSL
 # keepalive) must NEVER run with the INSTALL dir as CWD -- children that
 # outlive a hard-killed tray hold the directory handle and block the next
@@ -113,22 +124,23 @@ function SayWn { param([string]$msg) Write-Host "  $msg" -ForegroundColor Yellow
 # Operator, 2026-09-26: "print some big text with what's pending, like a
 # restart for windows hosts where WSL was just enabled." Steps below APPEND to
 # $PendingActions as they discover something the user must still do; the
-# banner is the script's LAST output. "PENDING: none" is printed rather than
-# omitted, because silence and "nothing pending" produce the same bytes.
+# banner is the script's LAST output, and it prints ONLY when something is
+# pending (order 1639-8gfw). 1380-zmpi printed an empty box reading "nothing
+# pending" so that silence and nothing-pending differed; the end-user ruling
+# (2026-10-08) outranks that, and the line before the banner ("Tray started.
+# ...") already tells the user the install finished. With no items this returns
+# an empty list.
 # Format-PendingBanner is pure (items in, lines out) so the fixture
-# scripts/test-installers-print-pending-banner.sh runs it through PowerShell;
+# scripts/lua/test-installers-print-pending-banner.lua runs it through PowerShell;
 # the marker lines around it are what that fixture cuts on.
 $PendingActions = New-Object System.Collections.Generic.List[string]
 # BEGIN-PENDING-BANNER
 function Format-PendingBanner {
     param([string[]]$Items)
+    if ($null -eq $Items -or $Items.Count -eq 0) { return ,@() }
     $rule = '=' * 64
     $out = @('', $rule, '  PENDING ACTIONS', $rule)
-    if ($null -eq $Items -or $Items.Count -eq 0) {
-        $out += '  PENDING: none'
-    } else {
-        foreach ($i in $Items) { $out += "  >> $i" }
-    }
+    foreach ($i in $Items) { $out += "  >> $i" }
     $out += $rule
     $out += ''
     return ,$out
@@ -155,14 +167,14 @@ if ($Uninstall -or $Purge) {
     Say "$action $AppName..."
     Get-Process -Name 'tillandsias-tray' -ErrorAction SilentlyContinue | Stop-Process -Force
     foreach ($p in @($ShortcutPath, $StartupLnk)) {
-        if (Test-Path $p) { Remove-Item $p -Force; Say "  removed $p" }
+        if (Test-Path $p) { Remove-Item $p -Force; Log "  removed $p" }
     }
-    if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force; Say "  removed $InstallDir" }
+    if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force; Log "  removed $InstallDir" }
     # windows-260722-3: Installed-Software entry + every Tillandsias
     # tray-icon settings entry go with the app (uninstall AND purge -- a
     # removed app must vanish from Settings surfaces entirely).
     $UninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tillandsias'
-    if (Test-Path $UninstKey) { Remove-Item $UninstKey -Recurse -Force -ErrorAction SilentlyContinue; Say "  removed Installed-Software entry" }
+    if (Test-Path $UninstKey) { Remove-Item $UninstKey -Recurse -Force -ErrorAction SilentlyContinue; Log "  removed Installed-Software entry" }
     try {
         $nis = 'HKCU:\Control Panel\NotifyIconSettings'
         if (Test-Path $nis) {
@@ -170,7 +182,7 @@ if ($Uninstall -or $Purge) {
                 $p = (Get-ItemProperty -Path $_.PSPath -Name 'ExecutablePath' -ErrorAction SilentlyContinue).ExecutablePath
                 if ($p -and ($p -like '*tillandsias-tray.exe')) {
                     Remove-Item -Path $_.PSPath -Recurse -Force -ErrorAction SilentlyContinue
-                    Say "  removed tray-icon settings entry: $p"
+                    Log "  removed tray-icon settings entry: $p"
                 }
             }
         }
@@ -179,20 +191,20 @@ if ($Uninstall -or $Purge) {
     # per-distro folders that `wsl --unregister` leaves behind).
     foreach ($d in @('tillandsias', 'tillandsias-build') | ForEach-Object { Join-Path $StartMenuDir $_ }) {
         if ((Test-Path $d) -and -not (Get-ChildItem $d -ErrorAction SilentlyContinue)) {
-            Remove-Item $d -Force -ErrorAction SilentlyContinue; Say "  removed empty $d"
+            Remove-Item $d -Force -ErrorAction SilentlyContinue; Log "  removed empty $d"
         }
     }
     if ($Purge) {
         $wsl = Get-Command wsl -ErrorAction SilentlyContinue
         if ($wsl) {
-            $listed = (& wsl --list --quiet 2>$null) | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ }
+            $listed = (& cmd.exe /c "wsl --list --quiet 2>nul") | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ }
             if ($listed -contains 'tillandsias') {
-                & wsl --unregister tillandsias 2>$null
-                Say "  unregistered WSL distro 'tillandsias'"
+                & cmd.exe /c "wsl --unregister tillandsias 2>nul" | Out-Null
+                Log "  unregistered WSL distro 'tillandsias'"
             }
         }
         foreach ($d in @('cache', 'logs', 'wsl') | ForEach-Object { Join-Path $DataRoot $_ }) {
-            if (Test-Path $d) { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue; Say "  removed $d" }
+            if (Test-Path $d) { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue; Log "  removed $d" }
         }
         # 803-49re: unregistering the distro destroys the guest Vault, which
         # makes the host's copy of THAT vault's identity worse than useless
@@ -210,11 +222,11 @@ if ($Uninstall -or $Purge) {
         # events stay in the Application log by design (they are the record).
         try {
             Remove-EventLog -Source 'Tillandsias' -ErrorAction Stop
-            Say "  removed Event Log source 'Tillandsias'"
+            Log "  removed Event Log source 'Tillandsias'"
         } catch {}
         SayOk "Purged."
     } else {
-        SayOk "Uninstalled. (Use -Purge for full cleanup including WSL distro + cache.)"
+        SayOk "Uninstalled."
     }
     return
 }
@@ -224,7 +236,7 @@ if ($PSVersionTable.PSVersion.Major -lt 5) {
     Die "PowerShell 5+ is required. Please update via Windows Update."
 }
 if (-not [System.Environment]::Is64BitOperatingSystem) {
-    Die "Tillandsias requires a 64-bit Windows installation."
+    Die "Tillandsias requires a 64-bit Windows installation. Please install it on a 64-bit PC."
 }
 
 # -- WSL platform preflight (order 324; mirrors the order-323 tray classifier) -
@@ -277,9 +289,9 @@ switch ($WslState) {
         SayWn "WSL is not installed. Running the one-time platform install now"
         SayWn "(idempotent; you may see a Windows approval prompt)..."
         try {
-            & wsl --install --no-distribution 2>&1 | ForEach-Object { Say "  $($_ -replace "`0", '')" }
+            & cmd.exe /c "wsl --install --no-distribution 2>&1" | ForEach-Object { Log ($_ -replace "`0", '') }
         } catch {
-            SayWn "wsl --install did not complete ($_)."
+            Log "wsl --install did not complete ($_)."
         }
         $WslState = Get-WslPlatformState
         switch ($WslState) {
@@ -290,10 +302,9 @@ switch ($WslState) {
                 $NoLaunchReason = 'restart Windows first, then launch Tillandsias from the Start Menu'
             }
             default {
-                SayWn "WSL is still not available. Install it manually with:"
-                SayWn "  wsl --install --no-distribution"
-                SayWn "(restart Windows if the installer asks), then launch Tillandsias."
-                $NoLaunchReason = 'install WSL2 (wsl --install --no-distribution) first, then launch Tillandsias'
+                SayWn "Windows could not finish setting up WSL automatically."
+                SayWn "Restart Windows, then run this installer again. Details: $InstallLog"
+                $NoLaunchReason = 'restart Windows, then run the installer again'
             }
         }
     }
@@ -326,11 +337,11 @@ if ($NoLaunchReason -and -not $NoLaunch) {
 # never killed once. The more capable machine was the unreliable one, and the
 # difference was entirely configuration.
 #
-# THIS BLOCK REPORTS AND OFFERS. IT NEVER WRITES .wslconfig SILENTLY. That
-# file is the user's and may carry settings for work that has nothing to do
-# with us; writing it behind their back would be a worse defect than the one
-# being fixed. Same consent discipline the destructive reset already follows.
-# The ONE write below (the swap keys, 2026-09-26) is behind an explicit yes.
+# THE SHAPE ADVICE (memory, processors) IS REPORTED, NEVER WRITTEN: those keys
+# are the user's choice and go to the install log. THE SWAP AND RECLAIM KEYS
+# ARE HARD REQUIREMENTS AND ARE ALWAYS ENSURED (order 1560-uam3). Operator,
+# 2026-10-12: "HyperV and SWAP should not be prompts, our install should add
+# them forcibly as they're hard requirements."
 #
 # SWAP KEYS (1339-r9xv, design plan/issues/forge-memory-swap-architecture-
 # design-2026-09-26.md section 4.2). WSL's default swap is 25% of the guest's
@@ -338,14 +349,24 @@ if ($NoLaunchReason -and -not $NoLaunch) {
 # forge that should spill to swap is reaped instead. Target: [wsl2] swap=8GB
 # and a swapFile under %LocalAppData%\tillandsias (a path we own; %Temp% is
 # purged by cleanup tools); [experimental] sparseVhd=true and
-# autoMemoryReclaim=gradual. ONLY ABSENT KEYS ARE ADDED, each under a
-# "# tillandsias:" comment. A present memory, swap, swapFile or processors is
-# never overwritten; a present key with another value is reported, not changed.
+# autoMemoryReclaim=gradual. An ABSENT key is added under a "# tillandsias:"
+# comment. A PRESENT key that breaks a hard requirement is replaced in place,
+# under a "# tillandsias: replaced" comment naming the old value: swap below the
+# 8 GB floor (swap=0 turns swap off), sparseVhd other than true,
+# autoMemoryReclaim other than gradual. A present swap at or above the floor
+# and a present swapFile are kept. memory and processors are never touched.
 #
-# Get-WslConfigMerge is PURE (lines in, lines out, no I/O) so the fixture
-# scripts/test-installer-merges-wslconfig-swap-keys.sh runs the real function
-# through PowerShell rather than reading its source. The two marker lines
-# around it are what that fixture cuts on; keep them.
+# .wslconfig IS GLOBAL. WSL2 runs ONE utility VM for every distro, so "our VM"
+# is that shared VM; swap and memory reclaim have no per-distro equivalent
+# (/etc/wsl.conf carries neither). The tray re-ensures the same keys at startup
+# (crates/tillandsias-windows-tray/src/wslconfig_ensure.rs); keep the two rule
+# sets identical.
+#
+# Get-WslConfigMerge is PURE (lines in, lines out, no I/O) and
+# Invoke-WslConfigEnsure does the one write (backup first), so the fixture
+# scripts/lua/test-installer-merges-wslconfig-swap-keys.lua runs the real functions
+# through PowerShell against scratch files rather than reading their source.
+# The two marker lines around them are what that fixture cuts on; keep them.
 # BEGIN-WSLCONFIG-MERGE
 # SWAP SIZE SCALES WITH FREE DISK (operator, 2026-09-26: "start at 8GB, but if
 # the host has generous amounts of diskspace ... 16 or 24gb. Disk is the
@@ -366,6 +387,23 @@ function Get-WslSwapSizeGB {
     }
     return [pscustomobject]@{ SizeGB = 8; Warn = (($FreeGB - 8) -lt $SwapReserveGB) }
 }
+# A .wslconfig size ("8GB", "4096MB", "1TB", a bare byte count) in GB; $null
+# when it does not parse. WSL reads the suffix case-insensitively.
+function ConvertTo-WslSizeGB {
+    param([string]$Value)
+    $v = "$Value".Trim()
+    if ($v -match '^(\d+(?:\.\d+)?)\s*([KMGT]?)B?$') {
+        $n = [double]$Matches[1]
+        switch ($Matches[2].ToUpperInvariant()) {
+            'T' { return $n * 1024 }
+            'G' { return $n }
+            'M' { return $n / 1024 }
+            'K' { return $n / 1048576 }
+            default { return $n / 1073741824 }
+        }
+    }
+    return $null
+}
 function Get-WslConfigMerge {
     param([string[]]$Lines, [string]$SwapFile, [int]$SwapSizeGB = 8)
     if ($null -eq $Lines) { $Lines = @() }
@@ -375,22 +413,37 @@ function Get-WslConfigMerge {
         'wsl2'         = [ordered]@{ 'swap' = "${SwapSizeGB}GB"; 'swapFile' = ($SwapFile -replace '\\', '\\') }
         'experimental' = [ordered]@{ 'sparseVhd' = 'true'; 'autoMemoryReclaim' = 'gradual' }
     }
-    # Pass 1: where each section ends, and which keys each section holds.
+    # Does a present value meet the hard requirement? $true keeps it.
+    $meets = {
+        param([string]$key, [string]$value)
+        switch ($key) {
+            'swap'              { $gb = ConvertTo-WslSizeGB $value; return ($null -ne $gb -and $gb -ge 8) }
+            'swapFile'          { return ($value.Trim() -ne '') }
+            'sparseVhd'         { return ($value.Trim() -ieq 'true') }
+            'autoMemoryReclaim' { return ($value.Trim() -ieq 'gradual') }
+        }
+        return $true
+    }
+    # Pass 1: where each section ends, and where each wanted key sits.
     $section = ''
-    $present = @{}
+    $present = @{}      # "sec/key" -> list of line indexes
     $lastLine = @{}
     for ($i = 0; $i -lt $Lines.Count; $i++) {
         $t = $Lines[$i].Trim()
         if ($t -match '^\[([^\]]+)\]$') { $section = $Matches[1].Trim().ToLowerInvariant(); $lastLine[$section] = $i; continue }
         if ($t -eq '' -or $t.StartsWith('#') -or $t.StartsWith(';')) { continue }
         if ($t -match '^([^=\s]+)\s*=\s*(.*)$') {
-            $present["$section/$($Matches[1].ToLowerInvariant())"] = $Matches[2].Trim()
+            $pk = "$section/$($Matches[1].ToLowerInvariant())"
+            if (-not $present.ContainsKey($pk)) { $present[$pk] = @() }
+            $present[$pk] += $i
             $lastLine[$section] = $i
         }
     }
     $added = @()
-    $differs = @()
-    $insertAfter = @{}   # line index -> lines to insert after it
+    $replaced = @()
+    $kept = @()
+    $replaceAt = @{}    # line index -> replacement lines
+    $insertAfter = @{}  # line index -> lines to insert after it
     $appendAtEnd = @()
     foreach ($sec in $want.Keys) {
         $block = @()
@@ -398,7 +451,15 @@ function Get-WslConfigMerge {
             $v = $want[$sec][$k]
             $pk = "$sec/$($k.ToLowerInvariant())"
             if ($present.ContainsKey($pk)) {
-                if ($present[$pk] -ne $v) { $differs += "[$sec] $k=$($present[$pk]) (tillandsias would use $v; left unchanged)" }
+                foreach ($idx in $present[$pk]) {
+                    $old = ($Lines[$idx].Trim() -replace '^[^=]*=\s*', '')
+                    if (& $meets $k $old) {
+                        if ($old -ne $v) { $kept += "[$sec] $k=$old" }
+                    } else {
+                        $replaceAt[$idx] = @("# tillandsias: replaced $k=$old (hard requirement, order 1560-uam3)", "$k=$v")
+                        $replaced += "[$sec] $k=$old -> $v"
+                    }
+                }
                 continue
             }
             $block += "# tillandsias: added by the Tillandsias installer (order 1339-r9xv)"
@@ -416,11 +477,59 @@ function Get-WslConfigMerge {
     }
     $out = New-Object System.Collections.Generic.List[string]
     for ($i = 0; $i -lt $Lines.Count; $i++) {
-        $out.Add($Lines[$i])
+        if ($replaceAt.ContainsKey($i)) { foreach ($l in $replaceAt[$i]) { $out.Add($l) } } else { $out.Add($Lines[$i]) }
         if ($insertAfter.ContainsKey($i)) { foreach ($l in $insertAfter[$i]) { $out.Add($l) } }
     }
     foreach ($l in $appendAtEnd) { $out.Add($l) }
-    return [pscustomobject]@{ Added = $added; Differs = $differs; Lines = $out.ToArray() }
+    # Differs is the old name for Kept; both are returned so a caller reading
+    # either sees the present-and-kept values.
+    return [pscustomobject]@{ Added = $added; Replaced = $replaced; Kept = $kept; Differs = $kept; Lines = $out.ToArray() }
+}
+# The ONE write of .wslconfig. Merges, and only when something changed writes
+# the backup FIRST (.wslconfig.tillandsias-bak beside it), then the file as
+# UTF-8 without a BOM (WSL's parser does not skip one). Returns the merge plus
+# Changed and Backup; throws on an I/O failure so the caller can log it.
+function Invoke-WslConfigEnsure {
+    param([string]$Path, [string]$SwapFile, [int]$SwapSizeGB = 8)
+    $lines = @()
+    if (Test-Path -LiteralPath $Path) { $lines = @(Get-Content -LiteralPath $Path -ErrorAction Stop) }
+    $m = Get-WslConfigMerge -Lines $lines -SwapFile $SwapFile -SwapSizeGB $SwapSizeGB
+    $changed = ($m.Added.Count + $m.Replaced.Count) -gt 0
+    $backup = ''
+    if ($changed) {
+        if (Test-Path -LiteralPath $Path) {
+            $backup = "$Path.tillandsias-bak"
+            Copy-Item -LiteralPath $Path -Destination $backup -Force -ErrorAction Stop
+        }
+        [System.IO.File]::WriteAllLines($Path, [string[]]$m.Lines, (New-Object System.Text.UTF8Encoding($false)))
+    }
+    return [pscustomobject]@{ Added = $m.Added; Replaced = $m.Replaced; Kept = $m.Kept; Changed = $changed; Backup = $backup; Lines = $m.Lines }
+}
+# Hyper-V access, decided for the user (order 1560-uam3). $Test answers "does
+# this account hold an ENABLED Administrators or Hyper-V Administrators
+# membership" (IsInRole); $Add performs the elevated group-add (Windows' own
+# UAC dialog is the only thing the user sees). Both are parameters so the
+# fixture can run the real decision without touching group membership.
+# Outcome: already | active | sign-out (added, but this logon token predates
+# it) | failed (the add threw: UAC declined, or no interactive desktop).
+function Invoke-HyperVAccessEnsure {
+    param([scriptblock]$Test, [scriptblock]$Add)
+    if (& $Test) { return [pscustomobject]@{ Outcome = 'already'; SignOut = $false; Error = '' } }
+    try { & $Add } catch { return [pscustomobject]@{ Outcome = 'failed'; SignOut = $false; Error = "$_" } }
+    if (& $Test) { return [pscustomobject]@{ Outcome = 'active'; SignOut = $false; Error = '' } }
+    return [pscustomobject]@{ Outcome = 'sign-out'; SignOut = $true; Error = '' }
+}
+# When may a changed .wslconfig be applied by restarting the shared WSL VM?
+# none-running: nothing to restart, the next VM boot reads it. restart: ours is
+# the ONLY running distro, so `wsl --shutdown` stops nothing of the user's.
+# deferred: another distro is running; never stop it, the keys apply at the
+# next WSL restart. $Running is the `wsl --list --running --quiet` names.
+function Get-WslRestartDecision {
+    param([string[]]$Running, [string]$Ours = 'tillandsias')
+    $names = @($Running | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    if ($names.Count -eq 0) { return 'none-running' }
+    if (@($names | Where-Object { $_ -ine $Ours }).Count -eq 0) { return 'restart' }
+    return 'deferred'
 }
 # END-WSLCONFIG-MERGE
 $WslCfgPath = Join-Path $env:USERPROFILE '.wslconfig'
@@ -431,10 +540,12 @@ try {
     $HostMemGiB = [math]::Round((Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).TotalVisibleMemorySize / 1MB, 2)
 } catch {}
 
+# ORDER 1561-47a8: this guest-shape advice is power-user detail, so it goes to
+# the install log, not the screen (operator ruling 2026-10-08).
 if ($HostLogicalCpus -le 0) {
     # COULD-NOT-MEASURE IS NOT A VERDICT. Say so rather than reporting a shape
     # derived from a host reading we do not have.
-    SayWn "  wsl-shape: could not read this host's CPU/memory; no guest-shape advice given."
+    Log "  wsl-shape: could not read this host's CPU/memory; no guest-shape advice given."
 } else {
     $CfgProcessors = ''
     $CfgMemory = ''
@@ -456,8 +567,8 @@ if ($HostLogicalCpus -le 0) {
     elseif ($CfgMemory -match '^(\d+)\s*MB$')         { $EffMemGiB = [math]::Round([double]$Matches[1] / 1024, 2) }
     else { $EffMemGiB = [math]::Round($HostMemGiB / 2, 2) }
 
-    Say "  wsl-shape: guest will take $EffCpus vCPU(s) of $HostLogicalCpus and about $EffMemGiB GiB of $HostMemGiB GiB."
-    if (-not (Test-Path $WslCfgPath)) { Say "  wsl-shape: no .wslconfig found; these are WSL defaults." }
+    Log "  wsl-shape: guest will take $EffCpus vCPU(s) of $HostLogicalCpus and about $EffMemGiB GiB of $HostMemGiB GiB."
+    if (-not (Test-Path $WslCfgPath)) { Log "  wsl-shape: no .wslconfig found; these are WSL defaults." }
 
     # THE KNOWN-BAD RATIO, NAMED WITH ITS NUMBERS. A generality here would be
     # useless: the user needs to see their own figures next to the measured
@@ -477,91 +588,80 @@ if ($HostLogicalCpus -le 0) {
     $AlreadyRecommended = ($CfgMemory -ieq '8GB' -and $CfgProcessors -eq "$HostLogicalCpus" -and -not $ReclaimOff)
 
     if (($RatioBad -or $ReclaimOff) -and -not $AlreadyRecommended) {
-        Write-Host ""
-        SayWn "  Your WSL2 guest is shaped in a way that has killed builds on a host like this."
+        Log ""
+        Log "  Your WSL2 guest is shaped in a way that has killed builds on a host like this."
         if ($RatioBad) {
-            SayWn "    $EffCpus vCPUs sharing $EffMemGiB GiB is about $MbPerCpu MB per vCPU."
-            SayWn "    Measured: ~320 MB per vCPU killed four consecutive builds on a 16-core host."
+            Log "    $EffCpus vCPUs sharing $EffMemGiB GiB is about $MbPerCpu MB per vCPU."
+            Log "    Measured: ~320 MB per vCPU killed four consecutive builds on a 16-core host."
         }
         if ($ReclaimOff) {
-            SayWn "    autoMemoryReclaim is not set, so the guest never returns memory to Windows."
+            Log "    autoMemoryReclaim is not set, so the guest never returns memory to Windows."
         }
-        SayWn "  Recommended .wslconfig for this host (processors = ALL of them, not a copied number):"
-        Write-Host ""
-        Say "    [wsl2]"
-        Say "    memory=8GB"
-        Say "    processors=$HostLogicalCpus"
-        Say ""
-        Say "    [experimental]"
-        Say "    autoMemoryReclaim=gradual"
-        Write-Host ""
-        SayWn "  autoMemoryReclaim lives under [experimental]; appending it to [wsl2] does nothing."
-        SayWn "  Edit $WslCfgPath yourself, then run: wsl --shutdown"
-        SayWn "  This installer does not modify that file -- it is yours and may hold other settings."
-        Write-Host ""
+        Log "  Recommended .wslconfig for this host (processors = ALL of them, not a copied number):"
+        Log ""
+        Log "    [wsl2]"
+        Log "    memory=8GB"
+        Log "    processors=$HostLogicalCpus"
+        Log ""
+        Log "    [experimental]"
+        Log "    autoMemoryReclaim=gradual"
+        Log ""
+        Log "  autoMemoryReclaim lives under [experimental]; appending it to [wsl2] does nothing."
+        Log "  Edit $WslCfgPath yourself, then run: wsl --shutdown"
+        Log "  This installer sets only the swap and memory-reclaim keys there; memory and processors stay yours."
+        Log ""
     }
 }
 
-# -- WSL2 swap keys: add the ABSENT ones, with consent (order 1339-r9xv) ------
-# Consent: interactive -> ask [y/N]. TILLANDSIAS_WSLCONFIG=apply answers yes
-# without a prompt; =skip, or any non-interactive run without =apply, adds
-# nothing and says so. The default is NO because the file is the user's.
+# -- WSL2 swap and memory-reclaim keys: always ensured (orders 1339-r9xv, 1560-uam3)
+# No prompt: these are hard requirements (operator, 2026-10-12). Every detail
+# goes to the install log; the screen gets one plain line at most.
 $SwapFileTarget = Join-Path $env:LOCALAPPDATA 'tillandsias\wsl-swap.vhdx'
 $SwapFreeGB = -1
 try { $SwapFreeGB = [math]::Round((Get-Item $env:LOCALAPPDATA -ErrorAction Stop).PSDrive.Free / 1GB, 1) } catch {}
 if ($SwapFreeGB -lt 0) {
     # Could not measure the volume: take the floor rather than guess upward.
     $SwapSize = [pscustomobject]@{ SizeGB = 8; Warn = $false }
-    Say "  wsl-swap: could not read free space for $SwapFileTarget; sizing swap at the 8 GB floor."
+    Log "  wsl-swap: could not read free space for $SwapFileTarget; sizing swap at the 8 GB floor."
 } else {
     $SwapSize = Get-WslSwapSizeGB -FreeGB $SwapFreeGB
-    Say "  wsl-swap: $SwapFreeGB GB free on the swap volume -> swap=$($SwapSize.SizeGB)GB (8 GB floor; 16 at 100+ GB free, 24 at 200+)."
-    if ($SwapSize.Warn) { SayWn "  wsl-swap: under $SwapReserveGB GB would remain free if the 8 GB swap filled; free some disk space." }
+    Log "  wsl-swap: $SwapFreeGB GB free on the swap volume -> swap=$($SwapSize.SizeGB)GB (8 GB floor; 16 at 100+ GB free, 24 at 200+)."
+    if ($SwapSize.Warn) { SayWn "Disk space is low. Free some space so Tillandsias has room to work." }
 }
-$WslCfgLines = @()
-if (Test-Path $WslCfgPath) { $WslCfgLines = @(Get-Content $WslCfgPath -ErrorAction SilentlyContinue) }
-$WslMerge = Get-WslConfigMerge -Lines $WslCfgLines -SwapFile $SwapFileTarget -SwapSizeGB $SwapSize.SizeGB
-foreach ($d in $WslMerge.Differs) { Say "  wsl-swap: present and kept: $d" }
-if ($WslMerge.Added.Count -eq 0) {
-    Say "  wsl-swap: .wslconfig already has swap, swapFile, sparseVhd and autoMemoryReclaim; nothing to add."
-} else {
-    Write-Host ""
-    SayWn "  WSL's default swap is 25% of the guest's memory (2 GB at memory=8GB), below what one"
-    SayWn "  Tillandsias forge spills. WSL creates the swap file fresh at each VM boot and deletes"
-    SayWn "  it at shutdown. These keys are ABSENT from $WslCfgPath"
-    foreach ($a in $WslMerge.Added) { Say "    + $a" }
-    Say "  Nothing already in the file is changed. A backup is written beside it first."
-    Say "  They take effect after 'wsl --shutdown', which STOPS every running WSL distro."
-    $doWsl = $false
-    if ($env:TILLANDSIAS_WSLCONFIG -eq 'apply') {
-        $doWsl = $true
-    } elseif ($env:TILLANDSIAS_WSLCONFIG -ne 'skip' -and [Environment]::UserInteractive) {
-        $resp = Read-Host "  Add these keys and run 'wsl --shutdown' now? [y/N]"
-        if ($resp -match '^[yY]') { $doWsl = $true }
-    }
-    if ($doWsl) {
-        try {
-            New-Item -ItemType Directory -Force -Path (Split-Path $SwapFileTarget -Parent) | Out-Null
-            if (Test-Path $WslCfgPath) { Copy-Item -LiteralPath $WslCfgPath -Destination "$WslCfgPath.tillandsias-bak" -Force }
-            # UTF-8 without a BOM: WSL's parser does not skip one.
-            [System.IO.File]::WriteAllLines($WslCfgPath, [string[]]$WslMerge.Lines, (New-Object System.Text.UTF8Encoding($false)))
-            SayOk "  wsl-swap: added $($WslMerge.Added.Count) key(s) to $WslCfgPath (backup: .wslconfig.tillandsias-bak)."
-            & wsl.exe --shutdown 2>$null
-            Say "  wsl-swap: ran 'wsl --shutdown'; WSL needs ~8 seconds before the new settings apply."
-        } catch {
-            SayWn "  wsl-swap: could not update ${WslCfgPath}: $($_.Exception.Message). Nothing else was changed."
-        }
+try {
+    New-Item -ItemType Directory -Force -Path (Split-Path $SwapFileTarget -Parent) | Out-Null
+    $WslEnsure = Invoke-WslConfigEnsure -Path $WslCfgPath -SwapFile $SwapFileTarget -SwapSizeGB $SwapSize.SizeGB
+    foreach ($a in $WslEnsure.Added)    { Log "  wsl-swap: added $a" }
+    foreach ($r in $WslEnsure.Replaced) { Log "  wsl-swap: replaced $r (hard requirement)" }
+    foreach ($k in $WslEnsure.Kept)     { Log "  wsl-swap: present and kept: $k" }
+    if (-not $WslEnsure.Changed) {
+        Log "  wsl-swap: $WslCfgPath already meets the swap and memory-reclaim requirements."
     } else {
-        Say "  wsl-swap: not applied. To apply later: set TILLANDSIAS_WSLCONFIG=apply and re-run, or add the keys above yourself."
+        if ($WslEnsure.Backup) { Log "  wsl-swap: backup written first: $($WslEnsure.Backup)" }
+        # .wslconfig is read when the shared WSL VM boots. Restart it only when
+        # that stops nothing but our own distro.
+        $prevUtf8 = $env:WSL_UTF8
+        $env:WSL_UTF8 = '1'
+        $running = @(& cmd.exe /c "wsl.exe --list --running --quiet 2>nul" | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ })
+        $env:WSL_UTF8 = $prevUtf8
+        switch (Get-WslRestartDecision -Running $running) {
+            'restart'  { & cmd.exe /c "wsl.exe --shutdown 2>nul"; Log "  wsl-swap: only the tillandsias distro was running; restarted WSL so the keys apply now." }
+            'deferred' { Log "  wsl-swap: other WSL distros are running ($($running -join ', ')); the keys apply at the next WSL restart." }
+            default    { Log "  wsl-swap: no WSL distro running; the keys apply when WSL next starts." }
+        }
+        SayOk "WSL memory settings are ready."
     }
-    Write-Host ""
+} catch {
+    Log "  wsl-swap: could not update ${WslCfgPath}: $($_.Exception.Message). Nothing else was changed."
+    SayWn "Tillandsias could not update its WSL memory settings. It will try again when it starts. Details: $InstallLog"
 }
 
 # -- Hyper-V Administrators membership (order 312) ---------------------------
 # The tray's hvsocket VM lookup (hcsdiag) requires an ENABLED membership in
 # Administrators or 'Hyper-V Administrators' (BUILTIN SID S-1-5-32-578) --
 # standard-user installs can otherwise never connect to the VM (masked for
-# months by elevated dev shells). Offer a one-time elevated group-add.
+# months by elevated dev shells). The block below always runs the elevated
+# group-add when access is missing (1560-uam3).
 # SIDs, not names: group names are localized ("Administrateurs Hyper-V").
 # IsInRole, not token-group scan: it correctly ignores deny-only (UAC-
 # filtered) memberships, matching what hcsdiag actually enforces.
@@ -596,38 +696,34 @@ if (-not (Test-EventSourceRegistered)) {
     }
 }
 
+# -- Hyper-V Administrators: always ensured (orders 312, 1560-uam3) ----------
+# No prompt: a hard requirement (operator, 2026-10-12). When the account lacks
+# access, the elevated group-add always runs; Windows' own UAC dialog is the
+# only thing the user is asked. The sign-out note appears only when IsInRole is
+# still false after a successful add (the logon token predates the membership).
 if (-not (Test-HcsAccess)) {
-    SayWn "Your account is not in 'Hyper-V Administrators' - Tillandsias cannot"
-    SayWn "reach its VM without it (https://aka.ms/hcsadmin)."
-    $doAdd = $true
-    if ([Environment]::UserInteractive -and -not $env:TILLANDSIAS_NO_GROUP_ADD) {
-        $resp = Read-Host "  Add your user to Hyper-V Administrators now? (one admin approval) [Y/n]"
-        if ($resp -match '^[nN]') { $doAdd = $false }
-    } elseif ($env:TILLANDSIAS_NO_GROUP_ADD) {
-        $doAdd = $false
+    $me = "${env:USERDOMAIN}\${env:USERNAME}"
+    Log "  hyperv: $me lacks an enabled Administrators / Hyper-V Administrators membership (https://aka.ms/hcsadmin); adding."
+    $HvResult = Invoke-HyperVAccessEnsure -Test { Test-HcsAccess } -Add {
+        # Single UAC prompt does double duty: group-add + (best-effort)
+        # Event Log source registration, so we never ask for admin twice.
+        Start-Process powershell -Verb RunAs -Wait -ArgumentList @(
+            '-NoProfile', '-Command',
+            "Add-LocalGroupMember -SID 'S-1-5-32-578' -Member '$me'; $RegisterEventSourceCmd"
+        ) -ErrorAction Stop
     }
-    if ($doAdd) {
-        $me = "${env:USERDOMAIN}\${env:USERNAME}"
-        try {
-            # Single UAC prompt does double duty: group-add + (best-effort)
-            # Event Log source registration, so we never ask for admin twice.
-            Start-Process powershell -Verb RunAs -Wait -ArgumentList @(
-                '-NoProfile', '-Command',
-                "Add-LocalGroupMember -SID 'S-1-5-32-578' -Member '$me'; $RegisterEventSourceCmd"
-            ) -ErrorAction Stop
-            if (Test-HcsAccess) {
-                SayOk "Membership active."
-            } else {
-                SayOk "Added to Hyper-V Administrators. SIGN OUT AND BACK IN before launching Tillandsias (new logon token required)."
-                $PendingActions.Add('SIGN OUT AND BACK IN: the Hyper-V Administrators membership needs a new logon token.')
-            }
-        } catch {
-            SayWn "Group add declined or failed ($_). Fix later from an elevated PowerShell:"
-            SayWn "  Add-LocalGroupMember -SID 'S-1-5-32-578' -Member '$me'"
+    Log "  hyperv: outcome=$($HvResult.Outcome) $($HvResult.Error)"
+    switch ($HvResult.Outcome) {
+        'active'   { SayOk "Hyper-V access is ready." }
+        'sign-out' {
+            SayOk "Hyper-V access added. SIGN OUT AND BACK IN before launching Tillandsias."
+            $PendingActions.Add('SIGN OUT AND BACK IN: Hyper-V access takes effect at your next sign-in.')
         }
-    } else {
-        SayWn "Skipped. Fix later from an elevated PowerShell:"
-        SayWn "  Add-LocalGroupMember -SID 'S-1-5-32-578' -Member '<your DOMAIN\username>'"
+        'failed'   {
+            Log "  hyperv: to add it by hand, from an elevated PowerShell: Add-LocalGroupMember -SID 'S-1-5-32-578' -Member '$me'"
+            SayWn "Windows did not grant Hyper-V access. Run this installer again and approve the Windows prompt. Details: $InstallLog"
+            $PendingActions.Add('Run the installer again and approve the Windows prompt, so Tillandsias can reach its VM.')
+        }
     }
 }
 
@@ -635,7 +731,7 @@ Write-Host ""
 Say "Tillandsias Installer"
 Say "====================="
 Say "Target: Windows x64"
-Say "Install path: $InstalledExe"
+Log "Install path: $InstalledExe"
 Write-Host ""
 
 # -- Resolve version and base URL ---------------------------------------------
@@ -645,15 +741,16 @@ Write-Host ""
 if ($env:TILLANDSIAS_VERSION) {
     $Version = $env:TILLANDSIAS_VERSION.TrimStart('v')
     $Base = "https://github.com/$Repo/releases/download/v$Version"
-    Say "Pinned to v$Version"
+    Log "Pinned to v$Version"
 } else {
     $Base = $ChannelBase
-    Say "Channel: $Channel"
+    Log "Channel: $Channel"
     if ($Channel -eq 'unstable') {
-        Say "  !! UNSTABLE channel - newest daily build, NOT promoted to stable."
-        Say "     Expect breakage. Clear TILLANDSIAS_CHANNEL for the stable build."
+        # The end user is told what it means, not which variable chose it.
+        SayWn "  !! Preview build: the newest daily version, not yet released as stable."
+        SayWn "     It may have problems."
     }
-    Say "Resolving latest release..."
+    Log "Resolving latest release..."
 }
 
 # -- Temp workspace ------------------------------------------------------------
@@ -664,7 +761,12 @@ try {
     # -- Download SHA256SUMS-windows -------------------------------------------
 # BEGIN-SUMS-DOWNLOAD
     $SumsUrl = "$Base/SHA256SUMS-windows"
-    Say "Fetching SHA256SUMS-windows..."
+    # ONE end-user line for resolve, fetch, download and verify (coordinator
+    # ruling 2026-10-10 under the SOFT installer rule): the steps, the URLs, the
+    # asset name and the digest go to the install log; a failure says what
+    # happened in plain words and shows the log by path.
+    Say "Getting Tillandsias ready..."
+    Log "Fetching $SumsUrl"
     try {
         # ORDER 1420-jmp4: Invoke-WebRequest's own bar is slow and flickers on
         # PowerShell 5, so it runs silenced in a child scope; the script's
@@ -674,7 +776,8 @@ try {
             Invoke-WebRequest -Uri $SumsUrl -OutFile "$Tmp\SHA256SUMS-windows" -UseBasicParsing -ErrorAction Stop
         }
     } catch {
-        Die "Could not download SHA256SUMS-windows from $SumsUrl -- check network or version."
+        Log "Could not download $SumsUrl ($_)"
+        Die "Tillandsias could not be downloaded. Check your internet connection and try again. Details: $InstallLog"
     }
 # END-SUMS-DOWNLOAD
 
@@ -682,12 +785,15 @@ try {
     $SumsContent = Get-Content "$Tmp\SHA256SUMS-windows" -Raw
     $ZipName = ($SumsContent -split "`n" | Where-Object { $_ -match 'tillandsias-tray-.*-windows-x64\.zip' } |
                 Select-Object -First 1 | ForEach-Object { ($_ -split '\s+')[1] }).Trim()
-    if (-not $ZipName) { Die "No tillandsias-tray-*-windows-x64.zip entry in SHA256SUMS-windows." }
-    Say "Asset: $ZipName"
+    if (-not $ZipName) {
+        Log "No tillandsias-tray-*-windows-x64.zip entry in $SumsUrl"
+        Die "This Tillandsias release is incomplete, so nothing was installed. Please try again in an hour, when the release is complete. Details: $InstallLog"
+    }
+    Log "Asset: $ZipName"
 
     # -- Download zip ----------------------------------------------------------
     $ZipUrl = "$Base/$ZipName"
-    Say "Downloading $ZipUrl..."
+    Log "Downloading $ZipUrl"
 # BEGIN-PROGRESS-DOWNLOAD
     # ORDER 1420-jmp4: one clean progress bar for the release zip. The download
     # is streamed here and reported with Write-Progress once per whole percent,
@@ -738,70 +844,75 @@ try {
     try {
         Save-WithProgress -Url $ZipUrl -OutFile "$Tmp\$ZipName" -Activity "Downloading Tillandsias"
     } catch {
-        Die "Download failed: $_"
+        Log "Download of $ZipUrl failed ($_)"
+        Die "Tillandsias could not be downloaded. Check your internet connection and try again. Details: $InstallLog"
     }
 # END-PROGRESS-DOWNLOAD
 
     # -- Verify SHA-256 --------------------------------------------------------
-    Say "Verifying SHA-256..."
     $Expected = ($SumsContent -split "`n" | Where-Object { $_ -match [regex]::Escape($ZipName) } |
                  Select-Object -First 1 | ForEach-Object { ($_ -split '\s+')[0] }).ToLower()
     $Actual = (Get-FileHash "$Tmp\$ZipName" -Algorithm SHA256).Hash.ToLower()
     if ($Expected -ne $Actual) {
-        Die "SHA-256 mismatch: expected $Expected, got $Actual"
+        Log "SHA-256 mismatch for ${ZipName}: expected $Expected, got $Actual"
+        Die "The download was damaged, so nothing was installed. Please try again. Details: $InstallLog"
     }
-    SayOk "sha256: ok ($Expected)"
+    Log "sha256: ok ($Expected)"
 
     # -- Stop running tray + back up --------------------------------------------
     Get-Process -Name 'tillandsias-tray' -ErrorAction SilentlyContinue | Stop-Process -Force
     if (Test-Path $InstallDir) {
         $Backup = "$InstallDir.bak"
         Remove-Item -Recurse -Force $Backup -ErrorAction SilentlyContinue
-        Say "Backing up existing install to $(Split-Path $Backup -Leaf)..."
+        Log "Backing up existing install to $Backup..."
         Rename-Item $InstallDir $Backup
     }
 
     # -- Extract ----------------------------------------------------------------
-    Say "Extracting to $InstallDir..."
+    Log "Extracting to $InstallDir..."
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     Expand-Archive -Path "$Tmp\$ZipName" -DestinationPath $InstallDir -Force
     if (-not (Test-Path $InstalledExe)) {
-        Die "Extraction did not produce $InstalledExe -- zip may be corrupt."
+        Log "Extraction did not produce $InstalledExe -- zip may be corrupt."
+        Die "The download was damaged, so nothing was installed. Please try again. Details: $InstallLog"
     }
     # ORDER 1171-ccf2. Expand-Archive already places everything the zip carries,
     # so the headless probe binary needs no copy step -- only a word about
     # whether it arrived. Best-effort and NEVER fatal: a release cut before
     # 1171-ccf2 carries no tillandsias.exe and must still install its tray.
-    # Said out loud because its ABSENCE is the condition that left a Windows
-    # host unable to publish a capability row at all, and silence is what made
-    # that hard to see.
+    # Recorded because its ABSENCE is the condition that left a Windows host
+    # unable to publish a capability row at all, and silence is what made that
+    # hard to see. It goes to the install log, not the screen (order 1639-8gfw:
+    # an end user cannot act on it).
     $InstalledHeadless = Join-Path $InstallDir $HeadlessName
     if (Test-Path $InstalledHeadless) {
-        Say "  capability probe binary: $InstalledHeadless"
+        Log "  capability probe binary: $InstalledHeadless"
     } else {
-        Say "  note: this release carries no $HeadlessName; the capability probe will have no runnable binary at this locus (1171-ccf2)"
+        Log "  note: this release carries no $HeadlessName; the capability probe will have no runnable binary at this locus (1171-ccf2)"
     }
 
     # -- Start Menu shortcut ---------------------------------------------------
     New-Shortcut -LinkPath $ShortcutPath -Target $InstalledExe -Arguments '' -WorkDir $DataRootDir
-    SayOk "Start Menu shortcut: $ShortcutPath"
+    Log "Start Menu shortcut: $ShortcutPath"
+    SayOk "Added Tillandsias to the Start menu."
 
     if ($LoginItem) {
         New-Shortcut -LinkPath $StartupLnk -Target $InstalledExe -Arguments '' -WorkDir $DataRootDir
-        SayOk "Startup entry: $StartupLnk"
+        Log "Startup entry: $StartupLnk"
     }
 
     # -- Verify installation ---------------------------------------------------
-    Say "Verifying installation via --version..."
+    Say "Checking Tillandsias..."
     $VerTmp = Join-Path $env:TEMP "tillandsias-ver-$([guid]::NewGuid().ToString('N')).txt"
     & cmd.exe /c "`"$InstalledExe`" --version > `"$VerTmp`" 2>nul"
     $VerExit = $LASTEXITCODE
     $VerLine = (Get-Content $VerTmp -Raw -ErrorAction SilentlyContinue) -replace '\s+$', ''
     Remove-Item $VerTmp -ErrorAction SilentlyContinue
     if ($VerExit -ne 0 -or -not $VerLine) {
-        Die "tillandsias-tray --version failed (exit $VerExit); binary is broken."
+        Log "tillandsias-tray --version failed (exit $VerExit)."
+        Die "The downloaded Tillandsias does not start, so it was not set up. Restart Windows and run the installer again. Details: $InstallLog"
     }
-    SayOk $VerLine
+    Log "tillandsias-tray --version: $VerLine"
 
     # -- Verify the install bits via --diagnose --json (order 1258-8wfb) ------
     # RESTORED. Added by d7bfcdd9f (2026-05-28), extended by 567009f68
@@ -837,14 +948,15 @@ try {
     # Captured through cmd.exe for the same reason as --version above: the
     # release tray is GUI-subsystem and PowerShell's direct stdout capture is
     # unreliable for large writes.
-    Say "Verifying install bits via --diagnose --json..."
+    Log "Verifying install bits via --diagnose --json..."
     $DiagTmp = Join-Path $env:TEMP "tillandsias-install-diag-$([guid]::NewGuid().ToString('N')).json"
     & cmd.exe /c "`"$InstalledExe`" --diagnose --json > `"$DiagTmp`" 2>nul"
     $DiagExit = $LASTEXITCODE
     $DiagJson = Get-Content $DiagTmp -Raw -ErrorAction SilentlyContinue
     Remove-Item $DiagTmp -ErrorAction SilentlyContinue
     if ($DiagExit -eq 1) {
-        Die "tillandsias-tray --diagnose --json hard-failed (exit $DiagExit); install bits broken."
+        Log "tillandsias-tray --diagnose --json hard-failed (exit $DiagExit)."
+        Die "The downloaded Tillandsias failed its self-check. Restart Windows and run the installer again. Details: $InstallLog"
     }
     if ($DiagJson) {
         try {
@@ -852,13 +964,13 @@ try {
             $DiagCommit = if ($DiagReport.build_commit) { $DiagReport.build_commit } else { '(unknown)' }
             $DiagOsVer  = if ($DiagReport.os_version)   { $DiagReport.os_version }   else { '(not detected)' }
             $DiagWslVer = if ($DiagReport.wsl_version)  { $DiagReport.wsl_version }  else { '(not detected -- run wsl --install)' }
-            SayOk "diagnose: version=$($DiagReport.version) commit=$DiagCommit (--diagnose exit $DiagExit)"
-            SayOk "host:     OS=$DiagOsVer; WSL=$DiagWslVer"
+            Log "diagnose: version=$($DiagReport.version) commit=$DiagCommit (--diagnose exit $DiagExit)"
+            Log "host:     OS=$DiagOsVer; WSL=$DiagWslVer"
         } catch {
-            SayWn "--diagnose ran (exit $DiagExit) but its JSON did not parse; the binary may still be sound."
+            Log "--diagnose ran (exit $DiagExit) but its JSON did not parse; the binary may still be sound."
         }
     } else {
-        SayWn "--diagnose ran (exit $DiagExit) but captured no JSON output."
+        Log "--diagnose ran (exit $DiagExit) but captured no JSON output."
     }
 
     # -- Reset and reprovision the local state (order 1286-4437) --------------
@@ -890,86 +1002,67 @@ try {
     # bare call does not wait and records no exit status (see the OUTPUT NOTE
     # in `tillandsias-tray.exe --help`).
     Write-Host ""
-    # CAPABILITY PROBE BEFORE THE CALL, and it is not belt-and-braces. This
-    # installer always DOWNLOADS the tray, and TILLANDSIAS_VERSION can pin an
-    # older tag -- which is exactly what the release smoke does. A tray from
-    # before 1286-4437 does not know --reset-state and exits 2 with
-    # "unknown flag", so an unconditional call would turn every pinned-older
-    # install into a hard failure at a step that did not exist when that tag
-    # shipped.
+    # THE RESET IS ITS OWN CAPABILITY PROBE (order 1565-qtuk). This installer
+    # always DOWNLOADS the tray, and TILLANDSIAS_VERSION can pin an older tag --
+    # which is exactly what the release smoke does. A tray from before
+    # 1286-4437 does not know --reset-state and exits 2 with "unknown flag",
+    # so an exit 2 here means "installed, but this tray cannot reset": say so
+    # and do not Die. Every tray that knows the flag exits 0 (Ready) or 1
+    # (failed), and a 1 is a real failure of the reset that RAN.
     #
-    # PROBE BY ATTEMPT, NOT BY ADVERTISEMENT (order 1323-5taw). This asked
-    # `--help` whether the flag existed, which is defeated by exactly the
-    # defect it was written to survive: a binary whose --help MENTIONS a flag
-    # its parser REJECTS. That binary is not hypothetical -- v56.9.20.1's
-    # published Linux headless does precisely this (its allow-list at
-    # crates/tillandsias-headless/src/main.rs:612-651 carries no entry, and
-    # pirria's install died on `Unsupported option: --reset-state`,
-    # install_exit=2). Against such a tray the --help probe answers YES, the
-    # installer proceeds, and it Dies on the exit 2 the probe existed to avoid.
+    # PROBE BY ATTEMPT, NOT BY ADVERTISEMENT (1323-5taw) still holds: the call
+    # below IS the attempt. A --help that mentions a flag its parser rejects
+    # (v56.9.20.1's Linux headless did) gets the same exit 2 and the same
+    # outcome, and a refusing parser has done nothing at all.
     #
-    # So attempt the flag and read the OUTCOME. The attempt is non-destructive
-    # BY CONSTRUCTION: TILLANDSIAS_DESTRUCTIVE_RESET_OK=0 is the flag's own
-    # documented opt-out, honoured inside the binary, so a supporting tray
-    # announces the skip and provisions the existing state (exit 0) while a
-    # tray that does not know the flag refuses with "unknown flag" (exit 2).
-    # That distinguishes a parser that honours the flag from a --help that
-    # merely mentions it, which is the fleet's standing rule for stale
-    # binaries: probe a refusal by asking for the refusal.
-    #
-    # NOT a version comparison: that would have to know which tag first
-    # carried the flag and would be wrong for any build off that line.
+    # WHY THERE IS NO SEPARATE PROBE ANY MORE. Until 1565-qtuk the installer
+    # first ran --reset-state with TILLANDSIAS_DESTRUCTIVE_RESET_OK=0 and read
+    # its outcome (1323-5taw; 1449-4qqu added the skip line). But that opt-out
+    # skips only the WIPE: the tray still provisions the existing state to
+    # Ready, so every install provisioned the guest TWICE. Measured on yolanda
+    # 2026-10-09, two v56.10.9.1 SOFT installs: tray.log carried two
+    # "reset-state (SOFT): VM Ready" cycles per install (17:18:13Z and
+    # 17:18:59Z; 17:42:52Z and 17:43:28Z), ~35 s of the install each time. The
+    # probe never guarded against destruction, only against Dying on exit 2,
+    # and the real call answers that question itself. 1449-4qqu's case (the
+    # flag accepted, the re-init of a broken state failed) is gone with the
+    # probe: the SOFT reset that was the repair now runs first.
 # BEGIN-RESET-PROBE
-    $ProbeLog = Join-Path $env:TEMP "tillandsias-reset-probe.log"
-    & cmd.exe /c "set TILLANDSIAS_DESTRUCTIVE_RESET_OK=0&& `"$InstalledExe`" --reset-state > `"$ProbeLog`" 2>&1"
-    $ProbeExit = $LASTEXITCODE
-    $ProbeOut = if (Test-Path $ProbeLog) { (Get-Content $ProbeLog -Raw) } else { "" }
-    Remove-Item $ProbeLog -Force -ErrorAction SilentlyContinue
-    # Exit 0 means the parser accepted it. An unknown-flag refusal is exit 2
-    # and names itself; anything else is treated as unsupported too, because a
-    # probe that cannot get a clean acceptance must not authorise a
-    # destructive call.
-    #
-    # ORDER 1449-4qqu: EXCEPT when the binary SAYS it accepted the flag. With
-    # the opt-out set, a supporting tray prints the skip line (the phrase
-    # tillandsias-core pins byte-exact in reset_state::RESET_SKIPPED_LINE) and
-    # then re-inits the EXISTING state. When that state is broken the re-init
-    # fails (exit 1), and reading the exit code alone called it "predates
-    # --reset-state" and skipped the one repair the guest needed (measured on
-    # yolanda 2026-09-27, v56.9.27.2). The skip line proves the parser took the
-    # flag, so the flag ran and failed: proceed to the full reset.
-    $ProbeAccepted = $ProbeOut -match [regex]::Escape('reset skipped by TILLANDSIAS_DESTRUCTIVE_RESET_OK=0')
-    $HasResetState = ($ProbeExit -eq 0) -or $ProbeAccepted
-    if ($HasResetState -and $ProbeExit -ne 0) {
-        SayWn "  probe: this tray knows --reset-state; its re-init of the existing state failed (exit $ProbeExit)."
-        SayWn "  proceeding to the full reset, which is the repair for exactly that."
-    }
-    if (-not $HasResetState) {
-        SayWn "  probe: --reset-state not usable on this tray (exit $ProbeExit)."
-        if ($ProbeOut) { SayWn ("  probe said: " + (($ProbeOut -split "`n")[0]).Trim()) }
-    }
+    # @trace spec:host-state-lifecycle, order:1559-sqzp, order:1437-3iux, order:1565-qtuk
+    # SOFT, ALWAYS, AND QUIET. Operator ruling 2026-10-08, verbatim: "we do not
+    # ask end users to do power user stuff. That's our guideline. An install
+    # prompt asking for destructive cases should not be an acceptable case. End
+    # user is NOT a power user. No prompts like those, we make all the decisions
+    # for them, on their behalf, for their best interests. So SOFT reset is the
+    # default only and forever. A power user wanting to do a hard reset should be
+    # capable of figuring out where to place a flag and which flag, we do not
+    # need to print any power user messages during install, at all. Install
+    # should be for END USER (NOT POWER USER) and be a pretty installer, rather
+    # than an informational/debugging installer. As frictionless as possible for
+    # end users." So: the SOFT reset (it keeps the distro, the Vault store, the
+    # sign-ins and the downloads), no reset kind, no prompt, no flag names, and
+    # the tray's own reset log stays in a file, shown by path only on failure.
+    # stdin is NUL so the GUI-subsystem tray can never wait on a prompt nobody
+    # can see. scripts/lua/test-installer-reset-kind.lua pins all of it, and
+    # scripts/lua/test-installer-provisions-once.lua pins ONE provisioning per
+    # install, through the SOFT reset. No line of its own: "Getting Tillandsias
+    # ready..." was said once, before the download, and covers this step too.
+    $ResetLog = Join-Path $env:TEMP "tillandsias-setup.log"
+    & cmd.exe /c "`"$InstalledExe`" --reset-state < NUL > `"$ResetLog`" 2>&1"
+    $ResetExit = $LASTEXITCODE
+    # Exit 2 is the parser's refusal and nothing ran; everything else is the
+    # reset's own verdict.
+    $HasResetState = ($ResetExit -ne 2)
 # END-RESET-PROBE
     if (-not $HasResetState) {
-        SayWn "this tray predates --reset-state (order 1286-4437); skipping the state reset."
-        SayWn "  the install is complete, but a broken local state was NOT repaired."
-        SayWn "  install a release that carries --reset-state to get the repair."
-    }
-    if ($HasResetState) {
-    Say "Resetting local state and reprovisioning (--reset-state)..."
-    Say "  preserved: tillandsias-vm-uuid (the installation identity)"
-    Say "  destroyed: the WSL2 distro and its disk, the two host vault credentials, the download cache"
-    Say "  set TILLANDSIAS_DESTRUCTIVE_RESET_OK=0 to skip the destructive half"
-    $ResetLog = Join-Path $env:TEMP "tillandsias-reset-state.log"
-    & cmd.exe /c "`"$InstalledExe`" --reset-state > `"$ResetLog`" 2>&1"
-    $ResetExit = $LASTEXITCODE
-    if (Test-Path $ResetLog) {
-        Get-Content $ResetLog | ForEach-Object { Write-Host "  $_" }
         Remove-Item $ResetLog -Force -ErrorAction SilentlyContinue
-    }
-    if ($ResetExit -ne 0) {
-        Die "tillandsias-tray --reset-state failed (exit $ResetExit); the local state was not reprovisioned."
-    }
-    SayOk "reset-state: provisioned and ready (exit $ResetExit)"
+        SayWn "Tillandsias is installed. Restart it from the Start menu to finish setting up."
+    } elseif ($ResetExit -ne 0) {
+        Log "tillandsias-tray --reset-state failed (exit $ResetExit)."
+        Die "Tillandsias is installed but could not finish setting up. Restart Windows, then open Tillandsias from the Start menu. Details: $ResetLog"
+    } else {
+        Remove-Item $ResetLog -Force -ErrorAction SilentlyContinue
+        SayOk "Tillandsias is ready."
     }
 
     # -- Installed-Software registration (windows-260722-3) -------------------
@@ -994,9 +1087,9 @@ try {
         Set-ItemProperty -Path $UninstKey -Name 'NoRepair' -Value 1 -Type DWord
         $sizeKb = [int]((Get-Item $InstalledExe).Length / 1KB)
         Set-ItemProperty -Path $UninstKey -Name 'EstimatedSize' -Value $sizeKb -Type DWord
-        SayOk "Registered in Installed Software (v$InstalledVersion)."
+        Log "Registered in Installed Software (v$InstalledVersion)."
     } catch {
-        SayWn "Installed-Software registration failed ($_) - continuing."
+        Log "Installed-Software registration failed ($_) - continuing."
     }
 
     # -- Tray-icon settings hygiene (windows-260722-3) ------------------------
@@ -1020,7 +1113,7 @@ try {
                         New-ItemProperty -Path 'HKCU:\Software\Tillandsias' -Name 'TrayIconPromoted' -Value 1 -PropertyType DWord -Force | Out-Null
                     }
                     Remove-Item -Path $_.PSPath -Recurse -Force -ErrorAction SilentlyContinue
-                    Say "  removed stale tray-icon entry: $p"
+                    Log "  removed stale tray-icon entry: $p"
                 }
             }
         }
@@ -1029,12 +1122,12 @@ try {
     # -- Launch (triggers WSL2 provisioning = tillandsias --init) -------------
     Write-Host ""
     if (-not $NoLaunch) {
-        Say "Launching Tillandsias (WSL2 provisioning = --init will run automatically)..."
+        Say "Starting Tillandsias..."
         Start-Process -FilePath $InstalledExe -WorkingDirectory $DataRootDir
         SayOk "Tray started. Look for the Tillandsias icon in the notification area."
         SayOk "(Right-click the icon for the menu; provisioning runs in the background.)"
     } else {
-        Say "Installation complete. Run $InstalledExe to provision WSL2 (--init)."
+        Say "Installation complete. Start Tillandsias from the Start menu."
         if ($NoLaunchReason) {
             SayWn "Reminder: $NoLaunchReason."
         }
@@ -1054,5 +1147,5 @@ if ($WslState -eq 'reboot-pending') {
     $PendingActions.Insert(0, "BEFORE FIRST LAUNCH: $NoLaunchReason.")
 }
 foreach ($l in (Format-PendingBanner -Items $PendingActions.ToArray())) {
-    if ($PendingActions.Count -gt 0) { Write-Host $l -ForegroundColor Yellow } else { Write-Host $l }
+    Write-Host $l -ForegroundColor Yellow
 }

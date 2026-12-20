@@ -97,6 +97,9 @@ pub fn decide_route(msg: &ControlMessage, transport: TransportKind) -> DispatchO
         // Unix-only: it is a local notification to the tray on this host.
         (GithubLoginStored { .. }, UnixSocket) => Handle,
         (GithubLoginStored { .. }, Vsock) => Unsupported,
+        // Order 1719-83po: the same CLI-to-tray wake for the Cloudflare login.
+        (CloudflareLoginStored { .. }, UnixSocket) => Handle,
+        (CloudflareLoginStored { .. }, Vsock) => Unsupported,
 
         // Q2: VM lifecycle queries on BOTH transports. Linux native has
         // a "phase" (Provisioning/Starting/Ready/...) too — useful for
@@ -155,6 +158,12 @@ pub fn decide_route(msg: &ControlMessage, transport: TransportKind) -> DispatchO
         // property is worth more than the line it costs.
         (SetVsockForwardTarget { .. }, Vsock) => Handle,
         (SetVsockForwardTarget { .. }, UnixSocket) => Unsupported,
+        // 2456-lrly: the tray asks for the live Lemonade lanes, vsock only.
+        (LemonadeLanesRequest { .. }, Vsock) => Handle,
+        (LemonadeLanesRequest { .. }, UnixSocket) => Unsupported,
+        // 2764-kezp: the tray says why its host's Lemonade is not relayed.
+        (LemonadeHostState { .. }, Vsock) => Handle,
+        (LemonadeHostState { .. }, UnixSocket) => Unsupported,
 
         // HostClockSync (1503-qrgz) is vsock-only and host->guest: only the
         // host knows its wall clock survived a sleep the VM did not run through.
@@ -169,6 +178,12 @@ pub fn decide_route(msg: &ControlMessage, transport: TransportKind) -> DispatchO
         // GithubLoginStatusRequest is vsock-only.
         (GithubLoginStatusRequest { .. }, Vsock) => Handle,
         (GithubLoginStatusRequest { .. }, UnixSocket) => Unsupported,
+
+        // Order 1719-83po: whether a Cloudflare login is stored is a GUEST
+        // Vault fact, asked by the macOS/Windows trays over vsock. A Linux
+        // tray reads its own Vault, so the unix socket has no handler.
+        (CloudflareLoginStatusRequest { .. }, Vsock) => Handle,
+        (CloudflareLoginStatusRequest { .. }, UnixSocket) => Unsupported,
 
         // Order 333: MetricsSnapshotRequest is vsock-only. The samples are
         // GUEST facts — per-container cgroup counters and per-mount I/O for
@@ -198,13 +213,15 @@ pub fn decide_route(msg: &ControlMessage, transport: TransportKind) -> DispatchO
             | DeliverCredentialsReply { .. }
             | VaultHandoverReply { .. }
             | GithubLoginStatusReply { .. }
+            | CloudflareLoginStatusReply { .. }
             | SubscribeAck
             | VmStatusPush { .. }
             | LoginStatePush { .. }
             | CloudProjectsPush { .. }
             | FlowStatePush { .. }
             | ProgressPush { .. }
-            | MetricsSnapshotReply { .. },
+            | MetricsSnapshotReply { .. }
+            | LemonadeLanesReply { .. },
             _,
         ) => ResponseOnly,
 
@@ -230,6 +247,30 @@ mod tests {
     /// variant answering Unsupported is how two earlier omissions were caught
     /// on their first live run; this asserts the registration exists so that
     /// property is not quietly spent.
+    /// ORDER 2456-lrly: the lane request is registered by name, vsock only,
+    /// and its reply never opens a connection.
+    #[test]
+    fn lemonade_lanes_request_is_vsock_only() {
+        let req = ControlMessage::LemonadeLanesRequest { seq: 1 };
+        assert_eq!(
+            decide_route(&req, TransportKind::Vsock),
+            DispatchOutcome::Handle
+        );
+        assert_eq!(
+            decide_route(&req, TransportKind::UnixSocket),
+            DispatchOutcome::Unsupported
+        );
+        let reply = ControlMessage::LemonadeLanesReply {
+            seq: 1,
+            boot_id: String::new(),
+            lanes: vec![],
+        };
+        assert_eq!(
+            decide_route(&reply, TransportKind::Vsock),
+            DispatchOutcome::ResponseOnly
+        );
+    }
+
     #[test]
     fn set_vsock_forward_target_is_vsock_only() {
         use ControlMessage::SetVsockForwardTarget as T;
@@ -428,6 +469,17 @@ mod tests {
                 "GithubLoginStatusRequest",
             ),
             (
+                ControlMessage::CloudflareLoginStatusRequest { seq: 1 },
+                "CloudflareLoginStatusRequest",
+            ),
+            (
+                ControlMessage::CloudflareLoginStatusReply {
+                    seq_in_reply_to: 1,
+                    logged_in: Some(false),
+                },
+                "CloudflareLoginStatusReply",
+            ),
+            (
                 ControlMessage::GithubLoginStatusReply {
                     seq_in_reply_to: 1,
                     logged_in: true,
@@ -531,6 +583,7 @@ mod tests {
 | "DeliverCredentials"
 | "GetVaultHandover"
 | "GithubLoginStatusRequest"
+| "CloudflareLoginStatusRequest"
 // Order 333: guest-only facts (cgroup + /proc sampling).
 | "MetricsSnapshotRequest" => DispatchOutcome::Unsupported,
 "HelloAck"
@@ -541,6 +594,7 @@ mod tests {
 | "DeliverCredentialsReply"
 | "VaultHandoverReply"
 | "GithubLoginStatusReply"
+| "CloudflareLoginStatusReply"
 | "SubscribeAck"
 | "VmStatusPush"
 | "LoginStatePush"
@@ -577,6 +631,7 @@ _ => unreachable!("test fixture missing case for {name}"),
                 | "DeliverCredentials"
                 | "GetVaultHandover"
                 | "GithubLoginStatusRequest"
+                | "CloudflareLoginStatusRequest"
                 | "MetricsSnapshotRequest"
                 | "Subscribe" => DispatchOutcome::Handle,
                 "IssueWebSession" | "EvictProject" | "McpFrame" => DispatchOutcome::Unsupported,
@@ -588,6 +643,7 @@ _ => unreachable!("test fixture missing case for {name}"),
                 | "DeliverCredentialsReply"
                 | "VaultHandoverReply"
                 | "GithubLoginStatusReply"
+                | "CloudflareLoginStatusReply"
                 | "SubscribeAck"
                 | "VmStatusPush"
                 | "LoginStatePush"
@@ -675,6 +731,10 @@ _ => unreachable!("test fixture missing case for {name}"),
                 seq_in_reply_to: 1,
                 logged_in: true,
                 handle: Some("user".to_string()),
+            },
+            ControlMessage::CloudflareLoginStatusReply {
+                seq_in_reply_to: 1,
+                logged_in: None,
             },
             ControlMessage::SubscribeAck,
             ControlMessage::VmStatusPush {

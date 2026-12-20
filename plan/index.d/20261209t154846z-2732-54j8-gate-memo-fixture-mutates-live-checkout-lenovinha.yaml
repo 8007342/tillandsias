@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha at the coordinator's direction (macuahuitl-fedora, v56.12.9.1 third cut).
+packets:
+  - packet_id: the-gate-memo-fixture-never-writes-into-the-checkout-it-gates
+    order: "2732-54j8"
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [gate, fixture, release-cut]
+    estimated_hours: 3
+    title: "test-gate-stamp-memoization.sh runs its WIRING layer in a throwaway worktree, never the live checkout, and proves the live tree byte-identical"
+    context: |
+      The v56.12.9.1 cut gate (third try) went red on fmt, clippy and all-features clippy.
+      scripts/test-gate-stamp-memoization.sh appended `pub fn memo_fixture_badfmt( )->u8{1}`
+      to crates/tillandsias-vault-client/src/error.rs in $ROOT, the LIVE checkout, ran
+      build.sh, then restored it. The gate's own cargo fmt --check ran concurrently and saw
+      the mutation. A fixture must never write into the checkout it is gating.
+    exit_criteria:
+      - "The WIRING layer (real build.sh, the planted fmt break, its gate-state files) runs in a throwaway worktree, not $ROOT."
+      - "A guard arm proves the live checkout's tracked bytes are identical before and after the fixture."
+      - "Sibling fixtures were checked for the same append-into-$ROOT shape; any found are fixed or named."
+    unscoreable: "unpinnable-until-the-guard-exists: the fixture's own live-tree byte-identity arm; pre-fix result: error.rs mutated during the run."
+    next_action: "Claimed by lenovinha; work/2732-54j8."
+    provenance: "macuahuitl-fedora, v56.12.9.1 cut gate red (third try), 2026-12-09."
+    events:
+      - type: filed
+        ts: "2026-12-09T15:48:46Z"
+        host: lenovinha
+        summary: "filed ready"

@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: macos-forge-uses-host-inference-through-the-relay-and-never-starts-the-ollama-container
+    event: {type: note, ts: "2026-12-05T03:03:17Z", host: tlatoanis-macbook-air, summary: 'Contract per doris (lemonade_lane.rs:71). 13305 is FORGE_LOOPBACK_PORT, the forge-side forwarder; macOS remaps it to its own vsock transport, and no per-platform port is needed. lemonade_relay_forge_env(armed) is shared headless code: armed means any tray announced the relay (LemonadeLanesRequest). So the macOS tray must announce BEFORE the first forge launch; a forge created earlier never gets the env (the 2576-embr gap). Update the "only a Windows tray arms" doc comment. Optional: localhost instead of 127.0.0.1, per memo''s ruling.'}

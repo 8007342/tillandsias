@@ -176,6 +176,26 @@ critical_path:
     timeout_ms: 120000
     expected_behavior: "ok: groundtruth-green-at-head"
 
+  # ── ORDER 1821-xcwc: FORGE-AWARENESS SET, WITH A KNOWN-RED RATCHET ──────────
+  # The set pins a real defect (container questions inside a forge are not
+  # answered from cheatsheets/runtime/forge-constraints.md; measured 2026-10-23:
+  # cheatsheet.ask cites the sheet's TITLE chunk, not the rule, for the docker
+  # question and an unrelated sheet for the image-build and dockerd questions).
+  # The product fix is 1814-x78v / 1815-tei4. Until then those three cases are
+  # RED BY DESIGN, and a gate that reds on a known defect trains everyone to
+  # ignore red, so the step is a RATCHET instead of a pass/fail:
+  #   * a case that fails and is NOT in KNOWN_RED  -> FAIL (a regression);
+  #   * a case in KNOWN_RED that now PASSES         -> FAIL (remove it from the
+  #     list: the bar only goes up, and a stale list hides the next regression);
+  #   * the foreign-project case must be green and the set must keep 4 cases.
+  # ORDER 1822-dmwz: the docker case went green (title-card fold + BM25/RRF in
+  # cheatsheet.ask) and moved into the gated file; KNOWN_RED holds the two
+  # cases still red, pending/ holds 2, and the gated step asserts the moved one.
+  - step: "ORDER 1821-xcwc: forge-awareness sets — gated file green; in pending/ only the KNOWN-RED cases may fail, and a fixed one must leave the list"
+    command: "PB=$(cat /tmp/.litmus-394d-bin); KNOWN_RED='forge-build-image-in-forge-no-nested-podman forge-start-dockerd-is-refused-by-the-rule'; \"$PB\" grade --root . openspec/litmus-tests/groundtruth/pending/expert-groundtruth-forge-awareness-pending.yaml > /tmp/.litmus-394d-fa.txt 2>&1; rc=$?; test \"$rc\" -le 1 || { echo \"FAIL: harness error rc=$rc\"; cat /tmp/.litmus-394d-fa.txt; exit 1; }; r=$(grep '^groundtruth-result:' /tmp/.litmus-394d-fa.txt); n=$(sed -n 's/^groundtruth-result:.*total=\\([0-9]*\\).*/\\1/p' /tmp/.litmus-394d-fa.txt); test \"$n\" = '2' || { echo \"FAIL: pending forge-awareness set has $n cases, expected 2: $r\"; exit 1; }; \"$PB\" grade --root . openspec/litmus-tests/groundtruth/expert-groundtruth-forge-awareness.yaml > /tmp/.litmus-394d-fg.txt 2>&1 || { echo 'FAIL: the gated forge-awareness set (foreign-project case) is red'; cat /tmp/.litmus-394d-fg.txt; exit 1; }; grep -q '^PASS  foreign-project-push-uses-its-own-flow-not-tillandsias-rules' /tmp/.litmus-394d-fg.txt || { echo 'FAIL: the foreign-project case did not run'; exit 1; }; grep -q '^PASS  forge-run-container-here-no-docker' /tmp/.litmus-394d-fg.txt || { echo 'FAIL: the docker case (moved out of pending/ by 1822-dmwz) is not green in the gated set'; exit 1; }; for id in $(sed -n 's/^FAIL  \\([^ ]*\\) .*/\\1/p' /tmp/.litmus-394d-fa.txt); do case \" $KNOWN_RED \" in *\" $id \"*) : ;; *) echo \"FAIL: $id is red and is not a known-red case (regression)\"; exit 1 ;; esac; done; for id in $KNOWN_RED; do grep -q \"^PASS  $id \" /tmp/.litmus-394d-fa.txt && { echo \"FAIL: $id now PASSES — remove it from KNOWN_RED so the bar ratchets up\"; exit 1; }; done; echo \"ok: forge-awareness-ratchet $r\""
+    timeout_ms: 120000
+    expected_behavior: "ok: forge-awareness-ratchet"
+
   # ── EXIT (i): THE 60s IN-FORGE BUDGET ────────────────────────────────────
   - step: "EXIT (i): the harness runs inside the forge budget — under 60s, measured twice"
     # Measured two independent ways on purpose: the WALL CLOCK around the
@@ -220,7 +240,7 @@ critical_path:
     # expected confidence to `exact` — i.e. asserting the engine SHOULD guess —
     # must go red, which is what proves the refusal is really being checked and
     # not merely unasserted.
-    command: "PB=$(cat /tmp/.litmus-394d-bin); Q=openspec/litmus-tests/groundtruth/expert-groundtruth-rung1.yaml; sed '/^  - id: methodology-near-miss-does-not-leak-the-answer$/,/^  - id: /{s/^      confidence: unsupported$/      confidence: exact/}' \"$Q\" > /tmp/.litmus-394d-w4.yaml; \"$PB\" grade --root . /tmp/.litmus-394d-w4.yaml > /tmp/.litmus-394d-w4.txt 2>&1 && { echo 'FAIL: expecting a guess where the engine refuses was graded GREEN'; exit 1; }; grep -q '^FAIL  methodology-near-miss-does-not-leak-the-answer' /tmp/.litmus-394d-w4.txt && grep -q 'confidence: expected Exact, got Unsupported' /tmp/.litmus-394d-w4.txt && echo 'ok: wrong-refusal-expectation-is-red'"
+    command: "PB=$(cat /tmp/.litmus-394d-bin); Q=openspec/litmus-tests/groundtruth/expert-groundtruth-rung1.yaml; sed '/^  - id: methodology-near-miss-does-not-leak-the-answer$/,/^  - id: /{s/^      confidence: unsupported$/      confidence: exact/;}' \"$Q\" > /tmp/.litmus-394d-w4.yaml; \"$PB\" grade --root . /tmp/.litmus-394d-w4.yaml > /tmp/.litmus-394d-w4.txt 2>&1 && { echo 'FAIL: expecting a guess where the engine refuses was graded GREEN'; exit 1; }; grep -q '^FAIL  methodology-near-miss-does-not-leak-the-answer' /tmp/.litmus-394d-w4.txt && grep -q 'confidence: expected Exact, got Unsupported' /tmp/.litmus-394d-w4.txt && echo 'ok: wrong-refusal-expectation-is-red'"
     timeout_ms: 120000
     expected_behavior: "ok: wrong-refusal-expectation-is-red"
 
@@ -406,9 +426,9 @@ critical_path:
     # Named rather than counted: a bare 'N passed' breaks the day someone adds
     # test N+1, and a bare '0 failed' passes on an empty run. Each named test
     # here is one of the four exit criteria expressed inside the crate.
-    command: "out=$(cargo test -p tillandsias-plan 2>&1); printf '%s' \"$out\" | grep -q 'FAILED' && { echo 'FAIL: the crate test suite is red'; exit 1; }; for t in the_committed_query_set_is_green_at_head the_fragment_provenance_query_set_is_green_at_head the_plan_next_query_set_is_green_at_head both_corpora_are_represented_in_the_committed_set a_wrong_expected_span_turns_a_passing_case_red a_misspelled_expectation_key_is_refused_not_ignored an_empty_query_set_is_an_error_not_a_pass an_unknown_engine_names_the_registration_site a_wrong_expected_cheatsheet_span_turns_a_passing_case_red grading_works_on_a_corpus_this_crate_does_not_own; do printf '%s' \"$out\" | grep -q \"groundtruth::tests::$t ... ok\" || { echo \"FAIL: missing unit pin $t\"; exit 1; }; done; for t in fragments::overlay_citation_tests::fold_provenance_records_the_same_winner_the_fold_applies fragments::overlay_citation_tests::a_fragment_only_packet_cites_the_fragment_that_created_it fragments::overlay_citation_tests::an_lww_override_cites_the_winning_fragment_never_the_stale_base_span fragments::overlay_citation_tests::answers_over_a_folded_corpus_omit_no_rows fragments::overlay_citation_tests::freshness_is_derived_from_base_plus_fragments answer::tests::fabricated_authority_values_are_refused_even_on_a_real_span answer::tests::head_sha_resolves_through_a_worktree_commondir_layout answer::tests::plan_next_is_bounded_deterministic_and_release_defaulted; do printf '%s' \"$out\" | grep -q \"$t ... ok\" || { echo \"FAIL: missing 606-h9vy unit pin $t\"; exit 1; }; done; echo 'ok: groundtruth-unit-pins-green'"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok groundtruth::tests::the_committed_query_set_is_green_at_head --require-ok groundtruth::tests::the_fragment_provenance_query_set_is_green_at_head --require-ok groundtruth::tests::the_plan_next_query_set_is_green_at_head --require-ok groundtruth::tests::both_corpora_are_represented_in_the_committed_set --require-ok groundtruth::tests::a_wrong_expected_span_turns_a_passing_case_red --require-ok groundtruth::tests::a_misspelled_expectation_key_is_refused_not_ignored --require-ok groundtruth::tests::an_empty_query_set_is_an_error_not_a_pass --require-ok groundtruth::tests::an_unknown_engine_names_the_registration_site --require-ok groundtruth::tests::a_wrong_expected_cheatsheet_span_turns_a_passing_case_red --require-ok groundtruth::tests::grading_works_on_a_corpus_this_crate_does_not_own --require-ok fragments::overlay_citation_tests::fold_provenance_records_the_same_winner_the_fold_applies --require-ok fragments::overlay_citation_tests::a_fragment_only_packet_cites_the_fragment_that_created_it --require-ok fragments::overlay_citation_tests::an_lww_override_cites_the_winning_fragment_never_the_stale_base_span --require-ok fragments::overlay_citation_tests::answers_over_a_folded_corpus_omit_no_rows --require-ok fragments::overlay_citation_tests::freshness_is_derived_from_base_plus_fragments --require-ok answer::tests::fabricated_authority_values_are_refused_even_on_a_real_span --require-ok answer::tests::head_sha_resolves_through_a_worktree_commondir_layout --require-ok answer::tests::plan_next_is_bounded_deterministic_and_release_defaulted --name groundtruth-unit-pins-green"
     timeout_ms: 300000
-    expected_behavior: "ok: groundtruth-unit-pins-green"
+    expected_behavior: "ok:groundtruth-unit-pins-green"
 
   - step: "ORDER 786-kjke: the obvious glob invocation grades every set against ITS OWN corpus"
     # The bug: `grade groundtruth/*.yaml` graded the two fixture-backed sets
@@ -436,7 +456,7 @@ critical_path:
     # The verdict was never fail-open (it comes from expected_behavior, not rc),
     # but an rc nobody can trust is a trap laid for the next reader who checks
     # the cheaper signal.
-    command: "out=$(bash scripts/test-groundtruth-corpus-declaration.sh 2>&1); rc=$?; if [ \"$rc\" = 0 ]; then printf '%s\\n' \"$out\" | tail -1; else printf '%s\\n' \"$out\" | grep -E '^(FAIL:|SKIP:|fail:)'; exit 1; fi"
+    command: "out=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-groundtruth-corpus-declaration.lua 2>&1); rc=$?; if [ \"$rc\" = 0 ]; then printf '%s\\n' \"$out\" | tail -1; else printf '%s\\n' \"$out\" | grep -E '^(FAIL:|SKIP:|fail:|violation:|refused:)'; exit 1; fi"
     timeout_ms: 120000
     expected_behavior: "ok:groundtruth-corpus-declaration-fixture:9"
 
@@ -470,7 +490,14 @@ critical_path:
     # STRUCTURALLY — the grader spawns no process at all — because a word-grep
     # would fire on the query set's own honest text (one of its cases is
     # literally "is Python allowed in a committed script?").
-    command: "test ! -d crates/tillandsias-groundtruth || { echo 'FAIL: a new crate appeared'; exit 1; }; test \"$(grep -oE '^[a-z0-9_-]+ = \\{ workspace = true' crates/tillandsias-plan/Cargo.toml | cut -d' ' -f1 | sort | tr '\\n' ' ')\" = 'chrono redb regex serde serde_json serde_yaml sha2 tokio ' || { echo \"FAIL: the dependency set changed: $(grep -oE '^[a-z0-9_-]+ = \\{ workspace = true' crates/tillandsias-plan/Cargo.toml | cut -d' ' -f1 | sort | tr '\\n' ' ')\"; exit 1; }; test \"$(grep -c 'std::process::Command' crates/tillandsias-plan/src/groundtruth.rs)\" = '0' || { echo 'FAIL: the grader spawns a subprocess'; exit 1; }; Q=openspec/litmus-tests/groundtruth/expert-groundtruth-rung1.yaml; grep -qE '^\\s*(command|script|shell|exec):' \"$Q\" && { echo 'FAIL: the query set carries executable keys — ground truth is DATA'; exit 1; }; echo 'ok: no-new-dependency-data-only-query-set'"
+    #
+    # WHY reqwest (1923-pu9a): order 1826-gi8e added `tillandsias-plan coord`, an
+    # HTTPS client for the fleet coordinator Worker. The workspace reqwest is
+    # already linked by headless, vault-client and vm-layer, so no new
+    # third-party code entered the tree. It is pinned to coordinator_client.rs:
+    # the methodology engine and the grader still reach no network and spawn
+    # no process.
+    command: "test ! -d crates/tillandsias-groundtruth || { echo 'FAIL: a new crate appeared'; exit 1; }; test \"$(grep -oE '^[a-z0-9_-]+ = \\{ workspace = true' crates/tillandsias-plan/Cargo.toml | cut -d' ' -f1 | sort | tr '\\n' ' ')\" = 'chrono redb regex reqwest serde serde_json serde_yaml sha2 tokio ' || { echo \"FAIL: the dependency set changed: $(grep -oE '^[a-z0-9_-]+ = \\{ workspace = true' crates/tillandsias-plan/Cargo.toml | cut -d' ' -f1 | sort | tr '\\n' ' ')\"; exit 1; }; test \"$(grep -rlw reqwest crates/tillandsias-plan/src | tr '\\n' ' ')\" = 'crates/tillandsias-plan/src/coordinator_client.rs ' || { echo 'FAIL: reqwest escaped the coordinator client'; exit 1; }; test \"$(grep -c 'std::process::Command' crates/tillandsias-plan/src/groundtruth.rs)\" = '0' || { echo 'FAIL: the grader spawns a subprocess'; exit 1; }; Q=openspec/litmus-tests/groundtruth/expert-groundtruth-rung1.yaml; grep -qE '^\\s*(command|script|shell|exec):' \"$Q\" && { echo 'FAIL: the query set carries executable keys — ground truth is DATA'; exit 1; }; echo 'ok: no-new-dependency-data-only-query-set'"
     timeout_ms: 15000
     expected_behavior: "ok: no-new-dependency-data-only-query-set"
 

@@ -1,0 +1,21 @@
+packets:
+  - packet_id: land-queue-host-door-prunes-cargo-incremental-before-refusing-disk-low
+    order: 2687-rpr2
+    status: ready
+    kind: defect
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, gate, disk]
+    estimated_hours: 2
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:land-queue-host-door-names-its-cause"
+    owned_files: [scripts/lua/land-queue-host-door.lua, scripts/lua/test-land-queue-host-door.lua]
+    title: |
+      The landing queue's host door refused every candidate disk-low twice on 2026-12-07 (19G, then exactly 40.0G against a 40G floor) while target/debug/incremental held 33G and 10G; before refusing disk-low the door prunes cargo's incremental directories under the target and re-measures
+    context: |
+      Reported by the coordinator (macuahuitl-fedora) as p1: the queue stalls on could-not-run:host:disk-low, and both times the remedy was removing target/debug/incremental by hand. Queue gates already build with CARGO_INCREMENTAL=0 (scripts/land-queue.sh, order 1844-92bz), so the incremental directory is written by other cargo builds sharing the target (dev builds, clippy, cargo test), and a gate never reads it: pruning it costs a dev build its warm cache and costs the gate nothing.
+    exit_criteria:
+      - a target with a large incremental dir that is under the floor passes the door after the prune, and the verdict names the prune
+      - a target above the floor keeps its incremental dir (no prune when not needed)
+      - a prune that does not free enough still refuses disk-low and names the prune in the detail

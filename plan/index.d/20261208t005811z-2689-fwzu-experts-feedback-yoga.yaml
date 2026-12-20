@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga at the coordinator's direction (macuahuitl-fedora 2026-12-08): criterion 3 of 2685-ggf3 (B4), deferred.
+packets:
+  - packet_id: experts-feedback-to-tray-metrics-socket
+    order: "2689-fwzu"
+    status: blocked
+    blocked_by: "A4 — the tray metrics socket does not exist yet, and no A4 row is filed on trunk as of 2026-12-08 (yoga searched index.d); replace this prose with A4's packet_id when it is filed"
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-experts, expert-serve, tray, metrics]
+    estimated_hours: 4
+    title: "experts_feedback: a curated tray event carrying excerpt id, verdict and index digest (never text) to the tray metrics socket; only the weekly rollup reaches the tree"
+    context: |
+      Split from 2685-ggf3 (B4) criterion 3, "experts_feedback appends an event and changes no floor"
+      (#2091 shipped criteria 1-2). Coordinator ruling 2026-12-08: feedback is a curated tray event and its
+      pipe is A4's metrics socket. NOT a plan ledger event (churn), NOT the fleet msg bus, NOT a jsonl beside
+      the index. The tool lives behind tillandsias-plan's MCP surface, NOT in the 1.9k-line shell
+      images/default/config-overlay/mcp/forge-plan.sh.
+    exit_criteria:
+      - "An experts_feedback tool on tillandsias-plan's MCP surface sends {excerpt_id, verdict, index_digest} to the tray metrics socket; no excerpt text, query or answer text leaves the forge in it."
+      - "No floor, threshold or EMBEDDER_FLOORS row changes in response to feedback; a test feeds feedback and asserts the floors are byte-identical after."
+      - "Only the weekly rollup is committed to the tree; per-event records are never committed."
+      - "Excerpt ids are the stable ids from the B3 excerpt-ids row (2685-jvp6)."
+    unscoreable: "pinned-elsewhere: litmus written in the same PR."
+    next_action: "Blocked on A4 (tray metrics socket). Unclaimed."
+    provenance: "macuahuitl-fedora 2026-12-08, ruling on #2091 criterion 3."
+    events:
+      - type: filed
+        ts: "2026-12-08T00:58:11Z"
+        host: yoga
+        summary: "filed blocked on A4"

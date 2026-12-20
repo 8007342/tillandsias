@@ -54,6 +54,16 @@ command -v shasum   >/dev/null || die "shasum not in PATH"
 command -v zig      >/dev/null || die "zig not in PATH (install via brew install zig)"
 command -v cargo-zigbuild >/dev/null || die "cargo-zigbuild not in PATH (install via cargo install cargo-zigbuild)"
 
+# ORDER 1562-tc7p: build with the PINNED toolchain or not at all. rustup applies
+# rust-toolchain.toml by itself; this refuses the cases where it would not (a
+# non-rustup cargo first on PATH, or a RUSTUP_TOOLCHAIN override), because a
+# bundle built on another rustc is the one no gate measured.
+PINNED_RUST="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+ACTIVE_RUST="$(rustc --version | awk '{print $2}')"
+[[ -n "$PINNED_RUST" ]] || die "rust-toolchain.toml names no channel — the pin is the single source of the build toolchain (1562-tc7p)"
+[[ "$ACTIVE_RUST" == "$PINNED_RUST" ]] || die "rustc $ACTIVE_RUST is active but rust-toolchain.toml pins $PINNED_RUST (1562-tc7p). Use a rustup-managed cargo and unset RUSTUP_TOOLCHAIN"
+say "rustc $ACTIVE_RUST (pinned by rust-toolchain.toml)"
+
 # Apple Silicon is the host triple, so 'cargo build --release' is enough; an
 # explicit --target aarch64-apple-darwin produces the same binary but adds
 # a different output path. We use --release without --target.
@@ -69,7 +79,7 @@ MIN_MACOS="14.0"
 say "version: $VERSION  label: $BUILD_LABEL  short: $VERSION_SHORT  min_macos: $MIN_MACOS"
 
 # ── 3b. Stage the router sidecar ────────────────────────────────────────
-# MUST run before the first cargo invocation. tillandsias-headless/build.rs
+# MUST run before the first cargo invocation. crates/tillandsias-embed/build.rs
 # lists images/router/tillandsias-router-sidecar in its `required` runtime
 # assets (build.rs:93) and panics at build.rs:104 when it is absent.
 #
@@ -81,7 +91,7 @@ say "version: $VERSION  label: $BUILD_LABEL  short: $VERSION_SHORT  min_macos: $
 # break is invisible locally and certain on a fresh clone.
 #
 # Reproduced on this host 2026-08-13 by moving the artifact aside:
-#   thread 'main' panicked at crates/tillandsias-headless/build.rs:104:13:
+#   thread 'main' panicked at crates/tillandsias-embed/build.rs:13:
 #   required runtime asset missing: .../images/router/tillandsias-router-sidecar
 # — an error naming a runtime asset, for what is really a missing build step.
 #
@@ -250,7 +260,7 @@ codesign --verify --deep --strict --verbose=2 "$APP" >&2
 
 # Check entitlement present
 ENTITLE_DUMP="$(codesign -d --entitlements - "$APP" 2>&1 || true)"
-echo "$ENTITLE_DUMP" | grep -q 'com.apple.security.virtualization' \
+grep -q <<<"$ENTITLE_DUMP" 'com.apple.security.virtualization' \
     || die "com.apple.security.virtualization entitlement NOT present after sign"
 
 # ── 6b. Notarize + staple (only with a real identity AND notary creds) ──
@@ -264,14 +274,24 @@ echo "$ENTITLE_DUMP" | grep -q 'com.apple.security.virtualization' \
 # cannot staple an archive, so stapling after packaging would silently produce
 # an un-stapled release that works only while Apple's notary service is
 # reachable — the kind of green that fails in someone else's airport lounge.
-if [[ "$SIGN_IDENTITY" != "-" && -n "${TILLANDSIAS_NOTARY_KEY:-}" \
+# ORDER 2031-z4rm: the .p8 path is TILLANDSIAS_NOTARY_KEY_FILE. It used to be
+# TILLANDSIAS_NOTARY_KEY, a name spelled like a credential although it holds a
+# path, which the Lua door's credential filter would drop. The old name is read
+# for one transition window, with a warning, so a Mac whose environment still
+# exports it keeps notarizing.
+NOTARY_KEY_FILE="${TILLANDSIAS_NOTARY_KEY_FILE:-}"
+if [[ -z "$NOTARY_KEY_FILE" && -n "${TILLANDSIAS_NOTARY_KEY:-}" ]]; then
+    NOTARY_KEY_FILE="$TILLANDSIAS_NOTARY_KEY"
+    say "warn: TILLANDSIAS_NOTARY_KEY is deprecated (2031-z4rm); export TILLANDSIAS_NOTARY_KEY_FILE instead"
+fi
+if [[ "$SIGN_IDENTITY" != "-" && -n "$NOTARY_KEY_FILE" \
       && -n "${TILLANDSIAS_NOTARY_KEY_ID:-}" && -n "${TILLANDSIAS_NOTARY_ISSUER:-}" ]]; then
     command -v xcrun >/dev/null || die "xcrun not in PATH (needed to notarize)"
     NOTARY_ZIP="$DIST/Tillandsias-notarize.zip"
     say "notarize: submitting (this waits for Apple's verdict)"
     ditto -c -k --keepParent "$APP" "$NOTARY_ZIP"
     if ! xcrun notarytool submit "$NOTARY_ZIP" \
-            --key "$TILLANDSIAS_NOTARY_KEY" \
+            --key "$NOTARY_KEY_FILE" \
             --key-id "$TILLANDSIAS_NOTARY_KEY_ID" \
             --issuer "$TILLANDSIAS_NOTARY_ISSUER" \
             --wait >&2; then
@@ -286,7 +306,7 @@ if [[ "$SIGN_IDENTITY" != "-" && -n "${TILLANDSIAS_NOTARY_KEY:-}" \
     spctl -a -vvv -t exec "$APP" >&2 || die "spctl assessment rejected the stapled app"
     say "notarize: accepted and stapled"
 elif [[ "$SIGN_IDENTITY" != "-" ]]; then
-    say "notarize: SKIPPED (identity set, but TILLANDSIAS_NOTARY_KEY/_KEY_ID/_ISSUER not all set)"
+    say "notarize: SKIPPED (identity set, but TILLANDSIAS_NOTARY_KEY_FILE/_KEY_ID/_ISSUER not all set)"
     say "          the app is Developer-ID signed but NOT notarized — Gatekeeper will still block a quarantined copy"
 fi
 

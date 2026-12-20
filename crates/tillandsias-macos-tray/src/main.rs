@@ -20,13 +20,27 @@ mod action_host;
 #[cfg(target_os = "macos")]
 mod app_delegate;
 #[cfg(target_os = "macos")]
+mod approval_signer;
+#[cfg(target_os = "macos")]
+mod bringup_timer;
+#[cfg(target_os = "macos")]
 mod diagnose;
 #[cfg(target_os = "macos")]
 mod guest_binary;
 #[cfg(target_os = "macos")]
+mod guest_exec_relay;
+// 2869-gbh4: this Mac's name and OS, passed to every forge the tray launches.
+#[cfg(target_os = "macos")]
+mod host_identity;
+#[cfg(target_os = "macos")]
 mod installation_uuid;
+// 2714-v64k: the forge -> host Lemonade relay (opt-in TILLANDSIAS_LEMONADE_RELAY=1).
+#[cfg(target_os = "macos")]
+mod lemonade_relay;
 #[cfg(target_os = "macos")]
 mod main_thread;
+#[cfg(target_os = "macos")]
+mod preview_relay;
 #[cfg(target_os = "macos")]
 mod pty_vsock_bridge;
 // THE ATTRIBUTE IS LOAD-BEARING and every sibling above carries it. Without it
@@ -192,16 +206,14 @@ fn main() {
              FLAGS:\n    \
              (no flags)    Launch the menu-bar tray and auto-boot the VM\n    \
              --provision   Provision the VM disk from the manifest, then exit\n    \
-             --reset-guest EPHEMERAL RESET: wipe the guest disk (and with it the\n                  \
-             in-VM vault) and reprovision from scratch. Destructive by design;\n                  \
-             you'll re-authenticate once\n    \
-             --reset-state FULL LOCAL RESET (order 1286-4437): everything\n                  \
-             --reset-guest destroys, plus the host-held vault credentials and\n                  \
-             the app caches, then reprovisions. PRESERVES the installation\n                  \
-             identity. The installer runs it by default after an upgrade.\n                  \
-             TILLANDSIAS_DESTRUCTIVE_RESET_OK=0 skips the destruction (and only\n                  \
-             the destruction); TILLANDSIAS_RESET_KEEP_MODELS=1 spares the model\n                  \
-             cache\n    \
+             --reset-guest HARD RESET: wipe the guest disk (and with it the\n                  \
+             in-VM vault), clear the vault Keychain items, and reprovision\n                  \
+             from scratch. Needs a per-run approval: add --approve-hard-reset\n                  \
+             (or set TILLANDSIAS_HARD_RESET_APPROVED=1). You'll sign in again\n    \
+             --reset-state SOFT RESET (order 1437-8c6p): keeps the VM, its guest\n                  \
+             and Vault store, your sign-ins and the downloads; the guest\n                  \
+             rebuilds its containers at its next boot. The installer runs it on\n                  \
+             every install. TILLANDSIAS_DESTRUCTIVE_RESET_OK=0 skips it\n    \
              --exec-guest <cmd...>  Boot the VM, run a command in the guest over\n                  \
              the control wire, print its output + exit, then stop. An ABSOLUTE\n                  \
              argv[0] is sent as a verbatim argv vector with no shell in the\n                  \
@@ -213,9 +225,10 @@ fn main() {
              prompts for your git name, email, and PAT (token hidden)\n    \
              --list-cloud-projects  Boot the VM and list GitHub repos via the\n                  \
              stored Vault token; streams the repo listing to stdout\n    \
-             --opencode <path> [--prompt <text>]  Boot the VM and launch the\n                  \
-             OpenCode forge on <path> inside the guest; streams forge output\n                  \
-             to this terminal. With --prompt runs non-interactively (one shot).\n    \
+             --cloud <owner>/<repo> --opencode [--prompt <text>]  Boot the VM and\n                  \
+             launch the OpenCode forge on that GitHub project inside the guest;\n                  \
+             streams forge output to this terminal. With --prompt runs\n                  \
+             non-interactively (one shot).\n    \
              --diagnose    Print a static health report, then exit\n    \
              --with-metrics  With --diagnose: boot the VM, read the guest\n                  \
              metrics snapshot over the control wire, print it in the report,\n                  \
@@ -278,15 +291,13 @@ fn main() {
         require_no_live_tray("--reset-guest");
         std::process::exit(diagnose::reset_guest_main());
     }
-    // ORDER 1286-4437 — the same flag name and the same meaning on all three
-    // platforms. It is a DELTA over --reset-guest, not a rename of it: the guest
-    // wipe above is reused verbatim, and the host-held credentials and caches
-    // that macOS never cleared are this body's own steps.
+    // ORDER 1286-4437, re-scoped by 1437-8c6p — the same flag name and the same
+    // meaning on all three platforms: the SOFT reset. It keeps the VM, the
+    // guest's Vault store and the Keychain items; HARD is --reset-guest above.
     //
-    // IT TAKES THE SAME ORDER-277 GUARD AS --reset-guest AND MUST. It destroys
-    // strictly more than the alias does, so a version that skipped the live-tray
-    // check would pull the disk out from under a running VM in exactly the case
-    // the guard was written for.
+    // IT TAKES THE SAME ORDER-277 GUARD AS --reset-guest. It leaves the guest a
+    // wipe request and reprovisions, and a live tray owning the VM would boot
+    // through that underneath it.
     //
     // Err => exit 1, one convention across the fleet. See reset_state.rs's note
     // on why this returns Result while its three siblings return i32.
@@ -307,8 +318,28 @@ fn main() {
     // main dispatch queue from its calling thread) — exec_guest_main uses a
     // current-thread runtime for exactly that. See
     // plan/issues/optimization-macos-vz-idiomatic-exec-layer-2026-06-21.md.
+    // Order 1886-hf9j: the approval key. Enrol prints the allowed-signers
+    // line; sign asks for Touch ID and prints the SSHSIG. Neither touches the
+    // VM, so neither needs the tray quit.
+    // One key per repo slug (operator 2026-10-27).
+    if let Some(idx) = args.iter().position(|a| a == "--approval-enrol") {
+        let Some(slug) = args.get(idx + 1) else {
+            eprintln!("usage: --approval-enrol <owner/name>");
+            std::process::exit(2);
+        };
+        std::process::exit(approval_signer::enrol_main(slug));
+    }
+    if let Some(idx) = args.iter().position(|a| a == "--approval-sign") {
+        let (Some(slug), Some(file)) = (args.get(idx + 1), args.get(idx + 2)) else {
+            eprintln!("usage: --approval-sign <owner/name> <statement-file>");
+            std::process::exit(2);
+        };
+        std::process::exit(approval_signer::sign_main(slug, file));
+    }
     if let Some(idx) = args.iter().position(|a| a == "--exec-guest") {
-        require_no_live_tray("--exec-guest");
+        // 1897-y7j2: a running tray relays the command instead of refusing.
+        // The tray is asked only after the request is classified below.
+        let tray_owns_vm = live_tray_holds_singleton();
         // 795-zshi: the guest allowlist now has TWO arms, so this call site
         // DISCRIMINATES instead of flattening everything. An absolute argv[0]
         // with no shell metacharacters anywhere is sent as a verbatim argv
@@ -337,6 +368,13 @@ fn main() {
                 (vec!["/bin/bash".to_string(), "-lc".to_string(), cmd], None)
             }
         };
+        if tray_owns_vm {
+            match diagnose::exec_guest_via_tray(guest_argv, required_cap) {
+                Some(code) => std::process::exit(code),
+                None => require_no_live_tray("--exec-guest"),
+            }
+            std::process::exit(3);
+        }
         std::process::exit(diagnose::exec_guest_main(guest_argv, required_cap));
     }
     // Shared GuestTransport conformance fixtures (order 128) against the live
@@ -345,6 +383,11 @@ fn main() {
     // prints the falsifiable verdict line `transport-conformance: PASS n=<N>`
     // (or `FAIL <fixture>: <reason>`), then stops the VM. Main-thread rule as
     // for --exec-guest.
+    // 1918-vzsr criterion 3: time one VZ save and restore-to-podman-info.
+    if args.iter().any(|a| a == "--measure-save-restore") {
+        require_no_live_tray("--measure-save-restore");
+        std::process::exit(diagnose::measure_save_restore_main());
+    }
     if args.iter().any(|a| a == "--transport-conformance") {
         require_no_live_tray("--transport-conformance");
         std::process::exit(diagnose::transport_conformance_main());
@@ -364,19 +407,23 @@ fn main() {
         require_no_live_tray("--list-cloud-projects");
         std::process::exit(diagnose::list_cloud_projects_main());
     }
-    // `--opencode <path> [--prompt <text>]`: boot VM and launch forge in guest.
-    if let Some(oc_idx) = args.iter().position(|a| a == "--opencode") {
+    // `--cloud <owner>/<repo> --opencode [--prompt <text>]`: boot VM and launch
+    // the forge in the guest (1925-mcld: the cloud is the only launch).
+    if args.iter().any(|a| a == "--opencode") {
+        let cloud = match diagnose::opencode_cloud_target(&args) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("{{\"error\":\"{e}\"}}");
+                std::process::exit(2);
+            }
+        };
         require_no_live_tray("--opencode");
-        let path = args
-            .get(oc_idx + 1)
-            .cloned()
-            .unwrap_or_else(|| ".".to_string());
         let prompt = args
             .iter()
             .position(|a| a == "--prompt")
             .and_then(|i| args.get(i + 1))
             .cloned();
-        std::process::exit(diagnose::opencode_main(path, prompt));
+        std::process::exit(diagnose::opencode_main(cloud, prompt));
     }
     if args.iter().any(|a| a == "--diagnose") {
         let format = if args.iter().any(|a| a == "--json") {
@@ -806,10 +853,10 @@ mod tests {
             // windows-260717-4: the destructive reset must never wipe the
             // disk out from under a running tray's VM.
             ("--reset-guest", "diagnose::reset_guest_main()"),
-            // 1286-4437: --reset-state destroys strictly MORE than the alias
-            // above, so order 277's guard applies to it a fortiori. Asserted
-            // here rather than trusted, because the two dispatches sit side by
-            // side and a copy that drops the guard line still compiles.
+            // 1286-4437 / 1437-8c6p: --reset-state reprovisions too, so order
+            // 277's guard applies to it. Asserted here rather than trusted,
+            // because the two dispatches sit side by side and a copy that drops
+            // the guard line still compiles.
             ("--reset-state", "reset_state::run_reset_state()"),
         ] {
             let guard_call = format!("require_no_live_tray(\"{mode}\")");

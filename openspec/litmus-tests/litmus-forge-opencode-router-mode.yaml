@@ -1,0 +1,33 @@
+# @trace spec:inference-policy-router
+# @trace order:2550-lrtr, order:2556-lhrn, order:2587-rbsy, order:2750-vpij
+#
+# Bound by 2750-vpij: unbound, arm 8 sat red after 2587-rbsy taught the
+# router to GET <base>/health, because this fixture's fake Lemonade crashed
+# on that body-less GET.
+name: litmus:forge-opencode-router-mode
+spec: inference-policy-router
+phase: pre-build
+description: "Router LemonadeLocal: overlay provider and agent, loopback-only router with /health and no download path, fail-soft 200 answers when Lemonade is unreachable, benchmark role defaults (judge Qwen3-4B-Instruct-2507, CODE -> gpt-oss-20b, overrides win, absent default -> scoring) against a fake Lemonade that answers /models and /health like lemond, readable localhost defaults, dual-stack loopback."
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH for the live arms 6, 8 and 10 (named skips without it); the plan binary and a POSIX shell; no network
+
+critical_path:
+  - step: "overlay, router shape, fail-soft, role picks, defaults, dual stack"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-opencode-router-mode.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:forge-opencode-router-mode:"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "ok:forge-opencode-router-mode:10 arms"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "forge-opencode-router-mode"
+
+rollback:
+  on_failure: "read the FAIL line; arm 8's got= carries the router's reply (a 'Lemonade is unreachable' text there means the fake died)"
+  command: "grep -nE 'async function residency|upstream\\}/health' images/default/opencode-router.mjs"

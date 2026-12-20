@@ -8,7 +8,7 @@
 # `[ -x ./target/release/tillandsias-plan ]`, first match wins — and all three
 # failed the same way on a shared Windows/WSL checkout, where a WSL build leaves
 # a **Linux ELF** at exactly that path beside the usable `.exe`. Two of them
-# (check-stranded-in-progress.sh, check-fragment-closure-evidence-added.sh) were
+# (check-stranded-in-progress.sh, check-fragment-closure-evidence-added.sh, since ported to scripts/lua) were
 # fixed in place under 702-68zj; select-work-batch.sh then arrived from another
 # host carrying a fresh copy of the same bug, which is the signal that fixing
 # instances is not enough.
@@ -25,6 +25,19 @@
 #
 # `resolve_plan_binary` prints the path and exits 0, or prints nothing and
 # returns 1. It never prints a verdict — the caller owns its own grammar.
+
+# The main checkout's release path, without .exe, when cwd is a linked worktree; else nothing.
+_pbp_main_release() {
+    local gitdir="" main
+    [ -f .git ] || return 0
+    read -r gitdir < .git || true
+    gitdir="${gitdir%$'\r'}"
+    case "$gitdir" in "gitdir: "*/.git/worktrees/*) ;; *) return 0 ;; esac
+    main="${gitdir#gitdir: }"
+    main="${main%/.git/worktrees/*}"
+    case "$main" in /*|[A-Za-z]:*) ;; *) main="$PWD/$main" ;; esac
+    printf '%s\n' "$main/target/release/tillandsias-plan"
+}
 
 # Print the first candidate that actually runs. `.exe` first: on the host where
 # both exist, that is the runnable one.
@@ -103,16 +116,42 @@ resolve_plan_binary() {
     # per-distro setting that can be turned back on without anyone touching this
     # repository, which is why this is fixed by ordering rather than left to the
     # environment.
+    #
+    # ORDER 2404-7yv4 — EVERY RELEASE BUILD, AND PATH, BEFORE ANY DEBUG BUILD. A crate's
+    # `cargo test` leaves target/debug/tillandsias-plan behind, and nothing keeps
+    # it current. With debug second in each group, a worktree without a release
+    # build answered that leftover ahead of the release copy on PATH (which
+    # check-plan-binary-current.sh keeps in ~/.local/bin): lenovinha 2026-11-26,
+    # three ci-release litmus red on one worktree only. Debug still answers when
+    # nothing else runs. Fixture: test-plan-binary-probe-release-over-debug.lua.
+    #
+    # ORDER 2815-heta — THE RUNNER build.sh ALREADY RESOLVED, BEFORE ANY target/.
+    # _run_lua_decider hands every decider its runner as
+    # TILLANDSIAS_SCRIPT_RUNNER_BIN (1570-mxcg). A worktree with no target/ has
+    # no other candidate, and the litmus runner refused blocked:litmus-no-plan-
+    # binary while the decider beside it ran fine. Judged like every candidate
+    # here (it must answer `capabilities`), unlike the explicit override above.
+    #
+    # ORDER 2527-pbin — A LINKED WORKTREE FALLS BACK TO THE MAIN CHECKOUT'S RELEASE.
+    # It has no target/ of its own until something builds there, so every hook run
+    # from one refused no-plan-binary beside a working binary. A linked worktree's
+    # .git is a FILE naming <main>/.git/worktrees/<name>; read here without git,
+    # which a caller's PATH may lack. After PATH, before any debug build.
+    local main_rel
+    main_rel="$(_pbp_main_release)"
     for candidate in \
+        ${TILLANDSIAS_SCRIPT_RUNNER_BIN:+"$TILLANDSIAS_SCRIPT_RUNNER_BIN"} \
         ${ctd:+"$ctd/release/tillandsias-plan"} \
-        ${ctd:+"$ctd/debug/tillandsias-plan"} \
         ${ctd:+"$ctd/release/tillandsias-plan.exe"} \
-        ${ctd:+"$ctd/debug/tillandsias-plan.exe"} \
         ./target/release/tillandsias-plan \
-        ./target/debug/tillandsias-plan \
         ./target/release/tillandsias-plan.exe \
-        ./target/debug/tillandsias-plan.exe \
-        "$(command -v tillandsias-plan 2>/dev/null)"; do
+        "$(command -v tillandsias-plan 2>/dev/null)" \
+        ${main_rel:+"$main_rel"} \
+        ${main_rel:+"$main_rel.exe"} \
+        ${ctd:+"$ctd/debug/tillandsias-plan"} \
+        ${ctd:+"$ctd/debug/tillandsias-plan.exe"} \
+        ./target/debug/tillandsias-plan \
+        ./target/debug/tillandsias-plan.exe; do
         [ -n "$candidate" ] || continue
         [ -f "$candidate" ] || continue
         # ORDER 1508-7s4w. On MSYS (Git Bash) an EXTENSIONLESS name whose `.exe`
@@ -135,6 +174,29 @@ resolve_plan_binary() {
         # only on a binary built from sources carrying order 569, and its
         # output is the capability set the caller may want next.
         if "$candidate" capabilities >/dev/null 2>&1; then
+            # ORDER 1637-arwp: a PROBED candidate is returned ABSOLUTE. The
+            # ./target/... spelling is relative to the caller's cwd at resolve
+            # time, and every caller that later cd's (a scratch repo, a fake
+            # tree) or hands it to a child that does got "spawn failed" or
+            # `env: './target/release/tillandsias-plan': No such file`. 38
+            # callers hand-normalised ./ themselves (their `./*)` arms are now
+            # no-ops); the release-tier fixtures that cd'd elsewhere were the
+            # ones that never got one, and they went red only in the release
+            # gate (shell-ratchet, fragment-status-loss-attribution-shape).
+            # $PWD, not `pwd -P`: the spelling must stay comparable with
+            # ensure_fresh_plan_binary's readlink -f under a symlinked checkout.
+            # A relative CARGO_TARGET_DIR was given a ./ prefix above, so this
+            # covers it too. The TILLANDSIAS_PLAN_BIN override is NOT rewritten:
+            # it is returned verbatim on purpose (704-zcgi).
+            case "$candidate" in
+                ./*) candidate="$PWD/${candidate#./}" ;;
+            esac
+            # 2971-qb88: say on stderr when another checkout's binary answers.
+            if [ "${candidate%.exe}" = "$main_rel" ]; then
+                "$candidate" validator-surface-hash --check >/dev/null 2>&1 \
+                    && echo "note:plan-binary-borrowed:current:$candidate" >&2 \
+                    || echo "note:plan-binary-borrowed:stale:$candidate" >&2
+            fi
             printf '%s\n' "$candidate"
             return 0
         fi
@@ -167,15 +229,30 @@ resolve_plan_binary() {
 # Never blocks: a canonical copy that stays PUT is the safe outcome, and the
 # caller's contract is that a failed refresh is a report, not a refusal to start.
 #
+# ORDER 2217-ab8h: TRUNK ONLY, when the caller names its checkout ($3). The
+# copy is the HOST's PATH binary, and fixtures that cannot find one in their
+# scratch tree fall through to it. Installing a WORK-BRANCH build there turned
+# a trunk fixture red on one host only (lenovinha 2026-11-22: a 2213-ag5u build
+# whose validator surface differed from trunk's, so the pre-push lane refused
+# it as STALE inside test-pre-push-plan-lane-fails-closed-without-binary).
+# With $3 the copy is refreshed only when that checkout's HEAD is contained in
+# ${TILLANDSIAS_PLAN_COPY_TRUNK_REF:-${TILLANDSIAS_GATE_DIFF_BASE:-origin/linux-next}}; otherwise it is left
+# as it is and the answer says why. Without $3 the old contract holds.
+#
 # Prints exactly one token: absent | current | refreshed |
-# refresh-refused-not-runnable | refresh-failed
+# refresh-refused-not-runnable | refresh-failed | refresh-skipped-off-trunk
 refresh_plan_binary_copy() {
-    local src="$1" dest="$2"
+    local src="$1" dest="$2" root="${3:-}"
     [ -e "$dest" ] || { printf 'absent
 '; return 0; }
     if cmp -s "$src" "$dest"; then
         printf 'current
 '
+        return 0
+    fi
+    if [ -n "$root" ] && ! git -C "$root" merge-base --is-ancestor HEAD \
+            "${TILLANDSIAS_PLAN_COPY_TRUNK_REF:-${TILLANDSIAS_GATE_DIFF_BASE:-origin/linux-next}}" 2>/dev/null; then
+        printf '%s\n' refresh-skipped-off-trunk
         return 0
     fi
     if ! "$src" capabilities >/dev/null 2>&1; then
@@ -251,6 +328,57 @@ plan_binary_is_stale() {   # $1 = binary path; true when any source FILE is newe
     [ -n "$(find crates/tillandsias-plan Cargo.lock -type f -newer "$1" -print -quit 2>/dev/null)" ]
 }
 
+# 2187-sdtz: on Windows the stale binary is often the image RUNNING the caller
+# (a Lua runner's script sourcing this probe). Windows refuses to delete or
+# overwrite a running image (cargo: "failed to remove file ... Access is denied
+# (os error 5)"), but it does allow RENAMING one. So move the old .exe aside
+# before cargo links, put it back if the build produced nothing, and sweep
+# earlier set-aside copies whose process has since exited. A no-op off Windows:
+# only a .exe artifact is set aside.
+_PBP_EXE="target/release/tillandsias-plan.exe"
+_pbp_cargo_build() {
+    local _pbp_aside="" _pbp_rc _pbp_old
+    for _pbp_old in "$_PBP_EXE".old-*; do
+        [ -e "$_pbp_old" ] && rm -f "$_pbp_old" 2>/dev/null
+    done
+    if [ -f "$_PBP_EXE" ]; then
+        _pbp_aside="$_PBP_EXE.old-$$"
+        # Rename the (possibly running) image aside, then put a COPY back under
+        # the real name: the copy is not running, so cargo may delete it, and a
+        # build killed at any point still leaves a runnable binary where every
+        # resolver looks (measured: a memory reap mid-build left only .old-<pid>).
+        if mv -f "$_PBP_EXE" "$_pbp_aside" 2>/dev/null; then
+            cp -p "$_pbp_aside" "$_PBP_EXE" 2>/dev/null || true
+        else
+            _pbp_aside=""
+        fi
+    fi
+    _pbp_cargo_build_inner
+    _pbp_rc=$?
+    if [ -n "$_pbp_aside" ]; then
+        if [ -f "$_PBP_EXE" ]; then
+            rm -f "$_pbp_aside" 2>/dev/null   # still running: the next build sweeps it
+        else
+            mv -f "$_pbp_aside" "$_PBP_EXE" 2>/dev/null
+        fi
+    fi
+    return $_pbp_rc
+}
+
+# 1804-sccl: build the plan binary; a failing ambient compiler wrapper (sccache)
+# must never become "no fresh tillandsias-plan". Retry once without the wrapper.
+_pbp_cargo_build_inner() {
+    local _pbp_log
+    _pbp_log="$(mktemp "${TMPDIR:-/tmp}/pbp-build.XXXXXX" 2>/dev/null || echo /dev/null)"
+    if cargo build --release -p tillandsias-plan >"$_pbp_log" 2>&1; then rm -f "$_pbp_log"; return 0; fi
+    # Name WHY the first build failed (a wrapper failure used to vanish into /dev/null).
+    [ "$_pbp_log" = /dev/null ] || { tail -n 15 "$_pbp_log" | sed 's/^/plan-binary-probe: first build: /' >&2; rm -f "$_pbp_log"; }
+    [ -n "${RUSTC_WRAPPER:-}${RUSTC_WORKSPACE_WRAPPER:-}${CARGO_BUILD_RUSTC_WRAPPER:-}" ] || return 1
+    echo "plan-binary-probe: build failed under a compiler wrapper; retrying without it" >&2
+    env -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER -u CARGO_BUILD_RUSTC_WRAPPER \
+        cargo build --release -p tillandsias-plan >/dev/null 2>&1
+}
+
 ensure_fresh_plan_binary() {
     local bin
     if [ -n "${TILLANDSIAS_PLAN_BIN:-}" ]; then
@@ -260,15 +388,21 @@ ensure_fresh_plan_binary() {
     if ! bin="$(resolve_plan_binary)"; then
         # Nothing runnable anywhere: try to create one, then re-resolve.
         command -v cargo >/dev/null 2>&1 || return 1
-        cargo build --release -p tillandsias-plan >/dev/null 2>&1 || return 1
+        _pbp_cargo_build || return 1
         bin="$(resolve_plan_binary)" || return 1
     fi
-    if ! plan_binary_is_stale "$bin"; then
+    # 2527-pbin: the main checkout's binary was built from ANOTHER tree, so its mtime
+    # says nothing about this one; it must vouch for this surface by content.
+    local _pbp_borrowed=""
+    case "${bin%.exe}" in
+        "$(_pbp_main_release)") "$bin" validator-surface-hash --check >/dev/null 2>&1 || _pbp_borrowed=stale ;;
+    esac
+    if [ -z "$_pbp_borrowed" ] && ! plan_binary_is_stale "$bin"; then
         printf '%s\n' "$bin"
         return 0
     fi
     if command -v cargo >/dev/null 2>&1 \
-        && cargo build --release -p tillandsias-plan >/dev/null 2>&1; then
+        && _pbp_cargo_build; then
         # A zero-exit build means the release artifact matches the tree by
         # cargo's own HASH-BASED fingerprints — but a no-op build never
         # touches the binary, so the mtime vintage test above can still call
@@ -304,12 +438,14 @@ ensure_fresh_plan_binary() {
         if [ -n "$_pbp_built" ]; then
             # Prefer the RESOLVER'S SPELLING of that same file. Callers treat
             # this return value as a path and 851-cduu pins its form — it
-            # expects ./target/release/tillandsias-plan, and returning the
-            # constructed ${CARGO_TARGET_DIR:-target}/... spelling reds it with
-            # "expected ./target/..., got target/...". The two are the same
-            # FILE; only the string differs. What must agree is the artefact,
-            # which readlink -f settles; the string should stay the one every
-            # other caller already sees.
+            # expects the resolver's ABSOLUTE $PWD/target/release/... spelling
+            # (1637-arwp; it was ./target/... before), and returning the
+            # constructed ${CARGO_TARGET_DIR:-target}/... spelling reds it. The
+            # two are the same FILE; only the string differs. What must agree
+            # is the artefact, which readlink -f settles; the string should
+            # stay the one every other caller already sees. When the resolver
+            # disagrees, the built path is used and is made absolute the same
+            # way, so neither branch hands a caller a cwd-relative path.
             # REFUSE ON AN EMPTY SIDE — this compare used to pass SILENTLY when
             # both substitutions failed. `readlink -f` is GNU-only on older BSD,
             # and where it is missing BOTH sides are "" and `[ "" = "" ]` is
@@ -329,6 +465,11 @@ ensure_fresh_plan_binary() {
                 bin="$_pbp_r"
             else
                 bin="$_pbp_built"
+                case "$bin" in
+                    /*|[A-Za-z]:*) ;;
+                    ./*) bin="$PWD/${bin#./}" ;;
+                    *) bin="$PWD/$bin" ;;
+                esac
             fi
         else
             bin="$(resolve_plan_binary)" || return 1
@@ -348,7 +489,7 @@ ensure_fresh_plan_binary() {
 # the identical bug on a shared Windows/WSL checkout: a WSL build leaves a
 # Linux ELF at exactly that extensionless path beside the runnable `.exe`, the
 # exact-name match wins over the shell's `.exe` fallback, and the script dies
-# with "Exec format error" (~30s lost per run of regenerate-cheatsheet-index.sh
+# with "Exec format error" (~30s lost per run of the former regenerate-cheatsheet-index.sh
 # on the windows host — see
 # plan/issues/windows-host-tooling-hits-linux-elves-in-target-2026-08-16.md).
 #
@@ -412,4 +553,57 @@ resolve_target_binary() {
         done
     done
     return 1
+}
+
+# ── plan_lua_run: THE launcher for a Lua script (order 2770-4fk6) ────────────
+#
+#   plan_lua_run [--helper] <script.lua> [-- args...]
+#
+# Resolves the runner ONCE per shell, then either runs the script (its own
+# stdout, stderr and exit code, untouched) or prints ONE line on stdout and
+# returns 3:
+#   could-not-run:lua-host:<name>:no-plan-binary     nothing resolves
+#   could-not-run:lua-host:<name>:no-script-runner   the binary predates `script`
+#   could-not-run:lua-host:<name>:stale-plan-binary  crate sources are newer than it
+# <name> is the script's basename without .lua.
+#
+# WHY: each of local-ci.sh's ~22 launch sites resolved the binary its own way,
+# and a missing or stale host fell through as an empty command or an empty
+# report. Measured in source: the dead-env check then archived "pass"
+# ("treated as advisory-clean") when the runner never ran.
+#
+# A TILLANDSIAS_PLAN_BIN override skips the staleness test, as
+# ensure_fresh_plan_binary does: the caller named the binary. Call from the
+# repo root, the same contract as resolve_plan_binary.
+_pbp_lua_host() {
+    if [ "${_PBP_LUA_KEY-unset}" = "${TILLANDSIAS_PLAN_BIN-}" ] && [ -n "${_PBP_LUA_HOST:-}${_PBP_LUA_WHY:-}" ]; then
+        return 0
+    fi
+    _PBP_LUA_KEY="${TILLANDSIAS_PLAN_BIN-}"
+    _PBP_LUA_HOST="" _PBP_LUA_WHY=""
+    local bin
+    if ! bin="$(resolve_plan_binary)" || [ -z "$bin" ]; then
+        _PBP_LUA_WHY="no-plan-binary"; return 0
+    fi
+    case "$bin" in /*) ;; *) bin="$PWD/${bin#./}" ;; esac
+    if ! plan_binary_has "$bin" script; then
+        _PBP_LUA_WHY="no-script-runner"; return 0
+    fi
+    if [ -z "${TILLANDSIAS_PLAN_BIN:-}" ] && [ -d crates/tillandsias-plan ] && plan_binary_is_stale "$bin"; then
+        _PBP_LUA_WHY="stale-plan-binary"; return 0
+    fi
+    _PBP_LUA_HOST="$bin"
+}
+plan_lua_run() {
+    local helper=""
+    if [ "${1:-}" = "--helper" ]; then helper="--helper"; shift; fi
+    local script="${1:-}"
+    [ -n "$script" ] && shift
+    local name="${script##*/}"; name="${name%.lua}"
+    _pbp_lua_host
+    if [ -z "$_PBP_LUA_HOST" ]; then
+        printf 'could-not-run:lua-host:%s:%s\n' "${name:-<none>}" "$_PBP_LUA_WHY"
+        return 3
+    fi
+    "$_PBP_LUA_HOST" script run $helper "$script" "$@"
 }

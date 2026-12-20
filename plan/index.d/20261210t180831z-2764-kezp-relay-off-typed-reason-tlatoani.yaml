@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with slice 1 of 2764-kezp.
+events:
+  - packet_id: macos-local-experts-out-of-the-box
+    event:
+      type: note
+      ts: "2026-12-10T18:08:31Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        slice 1: a VM-guest forge with no armed relay now carries TILLANDSIAS_LEMONADE_UNAVAILABLE=relay-off (lemonade_lane::forge_lemonade_env, used by both forge builders; a Linux host's env unchanged, pinned by a_vm_guest_without_the_relay_tells_its_forge_relay_off). resolve_embed_pair (edit agreed with memo 2026-12-10) reports unreachable:embed-pair:host-lemonade-<reason>:<tried> with a per-reason host remedy in the existing kebab remedy shape for relay-off / lemonade-not-running / lemonade-not-installed; with the variable unset the verdict and the ollama remedy are byte-identical (negative control). litmus:embed-pair-one-source 6 -> 10 arms, red on 3 arms under a mutant that drops the branch. Open: the tray's probe of host Lemonade so the guest can say not-running / not-installed (needs a control-wire message), and (a) as a separate draft PR.

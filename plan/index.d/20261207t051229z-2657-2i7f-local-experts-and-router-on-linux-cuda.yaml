@@ -1,0 +1,45 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-experts-serve-every-project-forge-and-the-linux-cuda-router-fits-opencode-turns
+    order: 2657-2i7f
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [inference, lemonade, local-experts, router, cuda]
+    estimated_hours: 4
+    observed_by: macuahuitl
+    title: |
+      Local Experts answer grounded in every project's forge (checkout + cheatsheets, embedded by Lemonade), and the linux-cuda router tab fits OpenCode's turns with router, embedder and Qwen4 resident together
+    verifiable_closure: |
+      cargo test -p tillandsias-plan --lib embedded_lua_covers_every_shipped_script_and_loads_without_a_checkout; then, in a relaunched Local Models forge of a non-tillandsias project, /tmp/forge-lifecycle.log shows "[spec-index] ok:expert-corpus:built" and "expert-serve | starting", and tellme howto "how do I run python unit tests with pytest" prints "[expert-serve: grounded answer" with cheatsheet citations.
+    unscoreable: "live-only: the lane and the tmpfs ownership need a rebuilt forge image and a relaunch; the Rust half is pinned by the cargo test in verifiable_closure"
+    context: |
+      Operator 2026-12-06 on macuahuitl (v56.12.7.3, forge tillandsias-tlatoani.net-forge-local-models): the Local Experts failed,
+      the Router LemonadeLocal tab refused every turn, and models "failed to load". Measured root causes:
+      1 expert-serve never started outside the tillandsias repo: "[lifecycle] expert-serve | skipped (no-binary):
+        /home/forge/.local/bin/tillandsias-plan is not installed" although /usr/local/bin/tillandsias-plan carries expert-serve;
+        "[spec-index] skipped (no-ensure-script)" (only the tillandsias repo has scripts/spec-index-ensure.sh); and expert-serve
+        refused every request "lua load error: failed to read lua dir <root>/crates/tillandsias-plan/lua".
+      2 /opt/cheatsheets was a root-owned tmpfs: "cp: cannot create directory '/opt/cheatsheets/./runtime': Permission denied"
+        (podman --tmpfs without U; the quarantine tmpfs already carry U).
+      3 tellme howto sent only argv[2] ("run") to expert-serve.
+      4 Router: OpenCode's first turn measured 25,246 chars of messages + 95,638 chars of tools (125 tools) = ~42.3k tokens by
+        fitsFor's chars/3+2048; every Lemonade chat model was loaded at ctx 32768.
+      5 VRAM: three models at the server-wide -ub 2048, ctx 32768 held ~22 GB and the next load OOMed.
+      Fix: images/default/forge-expert-corpus.sh (generic corpus root + Lemonade embed, spec-index layout), lib-common fallbacks,
+      embedded lua in tillandsias-plan, tmpfs U, tellme argv join, linux-cuda chat_ctx_size 65536, per-model Lemonade options
+      saved and preloaded by images/inference/lemonade-lane.sh on gpu-cuda (embed 5.8 GB, router 7.9 GB, Qwen4 --n-cpu-moe 5.6 GB;
+      20.6 of 24.5 GB). Proved live by hand in the running forge: 3,178 chunks embedded in 109 s; grounded tellme answers with
+      citations; opencode run -m lemonade-router/auto and /code answered (Qwen4 decode 32.5 tok/s).
+    exit_criteria:
+      - 'RED/GREEN: embedded_lua_covers_every_shipped_script_and_loads_without_a_checkout fails on the pre-fix create_shared_runtime and passes after'
+      - 'a relaunched non-tillandsias Local Models forge logs ok:expert-corpus:built (or fresh) and starts expert-serve from /usr/local/bin/tillandsias-plan'
+      - '/opt/cheatsheets is forge-owned and holds INDEX.md in a relaunched forge (hot-paths copy succeeds)'
+      - 'on a restarted gpu-cuda inference container, GET /api/v1/models/Qwen3-4B-Instruct-2507-GGUF/options shows ctx_size 65536 and the three linux-cuda models are resident within 24 GB'
+      - 'the Router LemonadeLocal tab answers a first OpenCode turn; with no model fitting it still refuses, naming the needed and largest context'
+    next_action: 'Rebuild the forge and inference images, relaunch the Local Models forge, and check the four live exit criteria.'
+    provenance: 'macuahuitl 2026-12-06, operator report in session.'
+    events:
+      - {type: filed, ts: '2026-12-07T05:12:29Z', host: macuahuitl, summary: 'filed with its fix on work/2657-393q'}

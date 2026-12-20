@@ -54,11 +54,13 @@ preconditions:
 
 critical_path:
   # ── (a) the envelope shape on the methodology corpus ─────────────────────
-  - step: "the methodology query emits EXACTLY the four ratified envelope keys"
+  - step: "the methodology query emits EXACTLY the ratified envelope keys"
+    # RATIFIED 2026-12-15 by operator (order 2870-3339): `verify` joins the
+    # top-level keys, the same list the plan-answer citability litmus pins.
     # The `rm -f` is load-bearing, not tidiness: every later step reads these
     # files, so a stale copy from a previous run would let them all pass while
     # the engine emitted nothing at all.
-    command: "rm -f /tmp/.litmus-394c-env.json /tmp/.litmus-394c-q /tmp/.litmus-394c-f1 /tmp/.litmus-394c-f2 /tmp/.litmus-394c-f3 /tmp/.litmus-394c-f4 /tmp/.litmus-394c-mcp.json /tmp/.litmus-394c-uns.json; tb=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; cargo build -q --release -p tillandsias-plan && \"$tb\" methodology --root . forge_cycle_budget.rule > /tmp/.litmus-394c-env.json 2>/dev/null && test \"$(jq -r 'keys | join(\",\")' /tmp/.litmus-394c-env.json)\" = 'answer,citation_root,citations,confidence,freshness' && echo 'ok: methodology-envelope-keys-exact'"
+    command: "rm -f /tmp/.litmus-394c-env.json /tmp/.litmus-394c-q /tmp/.litmus-394c-f1 /tmp/.litmus-394c-f2 /tmp/.litmus-394c-f3 /tmp/.litmus-394c-f4 /tmp/.litmus-394c-mcp.json /tmp/.litmus-394c-uns.json; tb=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; cargo build -q --release -p tillandsias-plan && \"$tb\" methodology --root . forge_cycle_budget.rule > /tmp/.litmus-394c-env.json 2>/dev/null && test \"$(jq -r 'keys | join(\",\")' /tmp/.litmus-394c-env.json)\" = 'answer,citation_root,citations,confidence,freshness,verify' && echo 'ok: methodology-envelope-keys-exact'"
     timeout_ms: 300000
     expected_behavior: "ok: methodology-envelope-keys-exact"
 
@@ -173,7 +175,14 @@ critical_path:
     # engine spawns NO subprocess at all, so no interpreter of any language is
     # reachable from it, and the MCP wrapper's methodology path executes only
     # the compiled binary.
-    command: "test ! -d crates/tillandsias-methodology || { echo 'FAIL: a new crate appeared'; exit 1; }; test \"$(grep -oE '^[a-z0-9_-]+ = \\{ workspace = true' crates/tillandsias-plan/Cargo.toml | cut -d' ' -f1 | sort | tr '\\n' ' ')\" = 'chrono redb regex serde serde_json serde_yaml sha2 tokio ' || { echo \"FAIL: the dependency set changed: $(grep -oE '^[a-z0-9_-]+ = \\{ workspace = true' crates/tillandsias-plan/Cargo.toml | cut -d' ' -f1 | sort | tr '\\n' ' ')\"; exit 1; }; test \"$(grep -cE 'std::process::Command|std::process::' crates/tillandsias-plan/src/methodology.rs)\" = '0' || { echo 'FAIL: the L0 engine spawns a subprocess'; exit 1; }; sed -n '/^methodology_envelope() {/,/^}/p' images/default/config-overlay/mcp/forge-plan.sh | grep -q 'out=\"$(\"$PLAN_BIN\"' || { echo 'FAIL: the wrapper does not execute the compiled binary'; exit 1; }; echo 'ok: no-new-crate-no-new-dependency'"
+    #
+    # WHY reqwest (1923-pu9a): order 1826-gi8e added `tillandsias-plan coord`, an
+    # HTTPS client for the fleet coordinator Worker. The workspace reqwest is
+    # already linked by headless, vault-client and vm-layer, so no new
+    # third-party code entered the tree. It is pinned to coordinator_client.rs:
+    # the methodology engine and the grader still reach no network and spawn
+    # no process.
+    command: "test ! -d crates/tillandsias-methodology || { echo 'FAIL: a new crate appeared'; exit 1; }; test \"$(grep -oE '^[a-z0-9_-]+ = \\{ workspace = true' crates/tillandsias-plan/Cargo.toml | cut -d' ' -f1 | sort | tr '\\n' ' ')\" = 'chrono redb regex reqwest serde serde_json serde_yaml sha2 tokio ' || { echo \"FAIL: the dependency set changed: $(grep -oE '^[a-z0-9_-]+ = \\{ workspace = true' crates/tillandsias-plan/Cargo.toml | cut -d' ' -f1 | sort | tr '\\n' ' ')\"; exit 1; }; test \"$(grep -rlw reqwest crates/tillandsias-plan/src | tr '\\n' ' ')\" = 'crates/tillandsias-plan/src/coordinator_client.rs ' || { echo 'FAIL: reqwest escaped the coordinator client'; exit 1; }; test \"$(grep -cE 'std::process::Command|std::process::' crates/tillandsias-plan/src/methodology.rs)\" = '0' || { echo 'FAIL: the L0 engine spawns a subprocess'; exit 1; }; sed -n '/^methodology_envelope() {/,/^}/p' images/default/config-overlay/mcp/forge-plan.sh | grep -q 'out=\"$(\"$PLAN_BIN\"' || { echo 'FAIL: the wrapper does not execute the compiled binary'; exit 1; }; echo 'ok: no-new-crate-no-new-dependency'"
     timeout_ms: 15000
     expected_behavior: "ok: no-new-crate-no-new-dependency"
 
@@ -226,9 +235,9 @@ critical_path:
     # adds test N+1, and a bare '0 failed' passes on an empty run. The named
     # pin is the corpus-wide index self-check — the substrate every methodology
     # citation's resolvability rests on.
-    command: "out=$(cargo test -p tillandsias-plan 2>&1); printf '%s' \"$out\" | grep -q 'FAILED' && exit 1; n=$(printf '%s' \"$out\" | grep -c '^test methodology::tests::.* ok$'); test \"$n\" -ge 10 || exit 1; printf '%s' \"$out\" | grep -q 'every_indexed_entry_starts_at_its_own_key_line_and_ends_in_bounds ... ok' && printf '%s' \"$out\" | grep -q 'all_ten_canonical_questions_answer_with_an_exact_path_and_a_resolvable_file_line ... ok' && echo \"ok: methodology-unit-pins-green n=$n\""
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --min-ok 'methodology::tests::' 10 --require-ok every_indexed_entry_starts_at_its_own_key_line_and_ends_in_bounds --require-ok all_ten_canonical_questions_answer_with_an_exact_path_and_a_resolvable_file_line --name methodology-unit-pins-green"
     timeout_ms: 300000
-    expected_behavior: "ok: methodology-unit-pins-green"
+    expected_behavior: "ok:methodology-unit-pins-green"
 
 observability:
   traces:

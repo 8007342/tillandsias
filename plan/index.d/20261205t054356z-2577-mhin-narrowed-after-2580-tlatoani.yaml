@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: macos-forge-uses-host-inference-through-the-relay-and-never-starts-the-ollama-container
+    event: {type: note, ts: "2026-12-05T05:43:56Z", host: tlatoanis-macbook-air, summary: 'Narrowed after doris''s #1853 (2580-wnol, merged). Exit criterion 1 is covered: the macOS guest headless runs --listen-vsock (vz.rs unit), so it sets TILLANDSIAS_NO_LOCAL_INFERENCE=1 and skips tillandsias-inference; only the live check on a release remains. Criterion 2, half: this PR makes forge_lemonade_url_for take no_inference_container, so a VM-guest forge with no relay gets NO TILLANDSIAS_LEMONADE_URL instead of the dead inference:13305 (memo''s one-switch design). LEFT on macOS: the tray arms and announces the Lemonade relay over vsock to the host''s Local Models service before the first forge launch (the 2576-embr creation-time gap), then a live check on a cut.'}

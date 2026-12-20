@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-test-tool-materialize-to-lua
+    order: 2795-yr68
+    title: "Port test-tool-materialize.sh to Lua and retire the .sh"
+    status: implemented
+    owner_host: any
+    pickup_role: any
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/test-tool-materialize.lua
+      - scripts/test-tool-materialize.sh
+      - scripts/lua/test-tool-materialize-litmus-surfaces-arm.lua
+    verifiable_closure: "litmus:tool-materialization"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-11). Same arms, same output lines, because
+      test-tool-materialize-litmus-surfaces-arm.lua reads them: 9/9 on Linux with the toolbox arms live
+      (852ms vs 8589ms margin). The meta-test now runs the Lua: 5/5 + the BSD-only ARM 4 skip. Its ARM 1
+      runs the litmus step's own command string, which now carries YAML-escaped quotes, so the capture
+      unescapes them. GNU date timing is replaced by the runner's clock, so the BSD-date skip is gone.

@@ -4,11 +4,19 @@
 # Security model: read-only root, no external network, no credentials, reduced capabilities
 
 FROM registry.fedoraproject.org/fedora-minimal:44
+# 1958-yfib: the image inherits its base layer's labels, so without this line it ships
+# the base's licence as ours (measured: fedora-minimal -> MIT, caddy -> Apache-2.0). The
+# label is Tillandsias's own recipe; every base image and package it carries is
+# credited, with its upstream licence, in docs/credits/stack.v1.json.
+LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
 
 # System packages (minimal set for headless rendering + locale support)
 # chromium-headless brings most dependencies; add only necessary extras
 RUN microdnf install -y --nogpgcheck \
     glibc-langpack-en \
+    lua \
+    lua-filesystem \
+    lua-lpeg \
     chromium-headless \
     mesa-dri-drivers \
     libglvnd \

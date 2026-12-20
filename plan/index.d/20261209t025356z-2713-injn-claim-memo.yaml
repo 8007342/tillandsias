@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: lemonade-relay-disarm-event-requests-a-capability-rewrite
+    field: status
+    value: in_progress
+    ts: "2026-12-09T02:53:56Z"
+    host: memo
+events:
+  - packet_id: lemonade-relay-disarm-event-requests-a-capability-rewrite
+    event: {type: note, ts: "2026-12-09T02:53:56Z", host: memo, summary: "in_progress, claimed by memo on work/2713-injn. 2713-hhdh is already satisfied on linux-next (request_refresh from lemonade_host and relay arming, 5-min tick, down/up and role-map tests)."}

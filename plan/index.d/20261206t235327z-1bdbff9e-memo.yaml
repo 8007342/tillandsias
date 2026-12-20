@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: inference-container-runs-lemonade-on-the-enclave
+    event:
+      type: progress
+      ts: "2026-12-06T23:53:27Z"
+      agent_id: linux-memo-claude-20261206t235326z
+      host: memo
+      summary: |-
+        the CURL 60 blocker's fix landed: #1931 (2609-gt7x, proxy no longer bumps TLS) merged into linux-next 2026-12-06; the throwaway-network live check on that branch loaded Qwen3-Embedding-0.6B with llama-server installed through the new proxy. Live re-check in the real enclave waits on the first release cut after v56.12.6.1.

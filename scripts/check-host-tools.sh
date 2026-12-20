@@ -48,7 +48,7 @@ done
 # ── the REQUIRED set ────────────────────────────────────────────────────────
 #
 # EVERY ENTRY HERE IS EMPIRICALLY VERIFIED, not asserted:
-# scripts/test-host-tools.sh hides each one and asserts the gate actually fails
+# scripts/lua/test-host-tools.lua hides each one and asserts the gate actually fails
 # without it. That is what keeps this list from becoming the same prose it
 # replaces — a wrong entry is caught by its own fixture.
 #
@@ -86,7 +86,7 @@ required_tools() {
     #                    infer. The triple is the tool name.
     #
     # <prover> is a check script that FAILS without the tool, so every claim
-    # carries its own falsification and scripts/test-host-tools.sh runs it.
+    # carries its own falsification and scripts/lua/test-host-tools.lua runs it.
     # `-` means no cheap prover exists and the gate itself is the evidence;
     # the fixture then REPORTS how many entries it could not verify rather
     # than pretending it verified them.
@@ -95,21 +95,9 @@ required_tools() {
     # with jq absent the credential guard and the long-running view both
     # still pass, because each prefers the compiled plan binary and only
     # falls back to jq. Listing it would report a working host as broken.
-    cat <<'SPEC'
-git|binary|gate|macos,linux,windows|check-committable-branch.sh|blocked:not-a-git-repo|every check reads the outgoing diff|xcode-select --install
-timeout|binary|gate|macos|check-credential-channel.sh|blocked:gh-cli-only|GNU coreutils. check-credential-channel.sh bounds gh api with it; without it the probe returns 127 and the guard reported a KEYRING fault on a platform with no keyring (988-7kxf). MEASURED here: omitting timeout AND gtimeout flips ok:gh-keyring-push-verified to blocked:gh-cli-only. PRECONDITION (1004-x9ua): this prover only reaches the timeout dependency AFTER the credential guard gets past its token arm, so on a host with a dead or absent gh token it answers missing:no-credential-channel either way and proves nothing about coreutils. test-host-tools.sh detects that by comparing the with-tool and without-tool verdicts and SKIPS, named, rather than reporting a coreutils fault|brew install coreutils
-cargo|binary|gate|macos,linux,windows|-|-|the gate compiles and clippies the workspace|rustup toolchain install stable
-rustc|binary|gate|macos,linux,windows|-|-|same as cargo|rustup toolchain install stable
-pkg-config|binary|gate|macos|-|-|the workspace build needs it to locate native deps; without it --check cannot start. NOT self-measured: reported by macneo-macos on a factory-fresh Mac 2026-09-03|brew install pkg-config
-openssl|binary|gate|linux|-|-|ORDER 1042-svey. The gate's CA-generating test (source_built_init_and_status_check_smoke_uses_fake_podman -> ensure_ca_bundle) shells out to the openssl COMMAND. Without it that test dies with os error 2 ELEVEN MINUTES into the run, long after this step passed. Tagged linux because on Windows the gate re-execs into the tillandsias-build WSL2 distro and this check reports ok:host-tools:linux — a windows tag would never fire during a gate. NOT self-measured by a prover: the only thing that fails is a Rust test, not a check script, so the honest entry is '-' and the fixture counts it unverified rather than pretending otherwise|dnf install -y openssl
-rg|binary|gate|linux|check-ripgrep-available.sh|missing:rg|ORDER 1129-xm5z. check-cheatsheet-refs.sh hard-requires ripgrep (host PATH first, then the builder toolbox, else refuse), and 1087-h2z9 promoted that check from --ci-full into --check, so it runs on every land on every host. Tagged linux for the same reason as openssl above: on Windows the gate re-execs into the tillandsias-build WSL2 distro and this check reports ok:host-tools:linux. The prover is a PRESENCE probe rather than check-cheatsheet-refs.sh, deliberately: that script writes its rg-absent refusal to STDERR and exits 2, while this fixture's falsification arm reads the prover's last STDOUT line, so it could not be falsified here — and it proves a downstream symptom rather than the tool. MEASURED on esmeraldinha 2026-09-12: with rg absent the land refused with `a cheatsheet reference does not resolve (1087-h2z9)` having examined ZERO references, and with rg present the same step passes in 4.2s resolving 577|the provisioning fix is with-wsl2-builder.sh's dnf init set (1129-xm5z); on a builder distro stood up BEFORE that fix, run `dnf install -y ripgrep` once inside it
-codesign|binary|tray-build|macos|-|-|build-macos-tray.sh:43 signs the .app; without it the build dies before compiling|xcode-select --install
-shasum|binary|tray-build|macos|-|-|build-macos-tray.sh:44 hashes the staged guest binary for the provenance sidecar|xcode-select --install
-zig|binary|tray-build|macos|-|-|build-macos-tray.sh:45. MEASURED by macneo-macos 2026-09-04: absent, the build exits rc=1 in under a second with its whole output being "ERROR: zig not in PATH", while check-host-tools said ok:host-tools:macos:5 required present|brew install zig
-cargo-zigbuild|binary|tray-build|macos|-|-|build-macos-tray.sh:46, the linker driver for the musl guest cross-builds below|cargo install cargo-zigbuild
-aarch64-unknown-linux-musl|rustup-target|tray-build|macos|-|-|build-macos-tray.sh:141 builds the guest binary for this triple|rustup target add aarch64-unknown-linux-musl
-x86_64-unknown-linux-musl|rustup-target|tray-build|macos|-|-|build-macos-tray.sh:142. MEASURED: installed for aarch64 and NOT x86_64, so the first cross-build succeeded and the second died with E0463 "can't find crate for core" after 166 seconds. A command -v could not have seen either|rustup target add x86_64-unknown-linux-musl
-SPEC
+    # The rows are DATA in scripts/host-tools-spec.txt (2717-7v6d); readers load
+    # that file, never this script's text.
+    sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' "$ROOT/scripts/host-tools-spec.txt"
 }
 
 # ── advisory: tools the scripts THEMSELVES probe for, that are absent ────────
@@ -150,9 +138,9 @@ derived_probed_tools() {
 # own header warns about.
 #
 # THIS IS 876-irn7 AGAIN, AND IT IS THE FIFTH SITE. The registry is
-# scripts/lib-cargo-sites.sh, which asks that the next site be ADDED there rather
+# lib/lua/common/cargosites.lua, which asks that the next site be ADDED there rather
 # than discovered on a floor host; this file is now listed in it, together with
-# the reason it resolves through its own list instead of calling cargo_resolve
+# the reason it resolves through its own list instead of calling its resolver
 # (it must cover /opt/homebrew/bin too, and its fixture has to be able to
 # construct absence for an absolute prefix). check-cheatsheet-tiers.sh:57, named
 # in this packet as an open third site, was ALREADY FIXED by 1005-m6rz before
@@ -177,7 +165,7 @@ tool_prefixes() {
     #
     # Distinct from the CYCLE_PREFLIGHT_SKIP_BUILD shape 1004-ws5q declined: that
     # was a production escape hatch a human had to remember. This is exercised by
-    # scripts/test-host-tools.sh on every gate run, so it cannot rot unnoticed,
+    # scripts/lua/test-host-tools.lua on every gate run, so it cannot rot unnoticed,
     # and unset it changes nothing about how the check behaves on a real host.
     if [ -n "${TILLANDSIAS_HOST_TOOL_PREFIXES:-}" ]; then
         printf '%s\n' "$TILLANDSIAS_HOST_TOOL_PREFIXES" | tr ':' '\n'
@@ -239,8 +227,13 @@ present=0
 # rustup is absent, which is correct — no rustup means no installed targets, and
 # every rustup-target entry then reports missing with `rustup target add` as its
 # remedy, which is the actionable line.
+# ORDER 1123-99jc: rustup is resolved through `have`, the same PATH repair cargo
+# and rustc get from the very same toolchain directory. A bare `command -v`
+# answered a question about this script's PATH (a launchd or /usr/bin-only
+# shell) as if it were about the host, and reported two installed musl targets
+# as MISSING with a remedy that changed nothing (macneo, 2026-09-12).
 _installed_targets=""
-if command -v rustup >/dev/null 2>&1; then
+if have rustup; then
     _installed_targets="$(rustup target list --installed 2>/dev/null || true)"
 fi
 
@@ -308,7 +301,7 @@ while IFS= read -r t; do
     [ -n "$t" ] || continue
     # Skip repo-defined shell functions and project binaries: they are not host
     # tools, and reporting them would bury the real answer in noise.
-    case "$t" in tillandsias*|resolve_*|timing_emit|metrics_default_log|fast_tool|materialize_tool|make_no_tool_path|ensure_forge_git_index|harness_contract_ok) continue ;; esac
+    case "$t" in tillandsias*|resolve_*|timing_emit|metrics_default_log|ensure_forge_git_index|harness_contract_ok) continue ;; esac
     have "$t" || absent_probed="${absent_probed:+$absent_probed,}$t"
 done <<EOF
 $(derived_probed_tools)

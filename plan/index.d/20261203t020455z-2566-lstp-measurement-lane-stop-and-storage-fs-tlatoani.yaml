@@ -1,0 +1,64 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air, 2026-12-03, at macuahuitl's ruling on the 2521-kpan round-3 proposals
+# (plan/issues/kpan-measurement-round3-2026-12-03-macos-macbookair.md).
+packets:
+- packet_id: measurement-lanes-stop-at-the-forge-launch-without-a-provider-turn
+  order: 2566-lstp
+  status: in-progress
+  kind: tooling
+  priority: p1
+  desired_release: v0.5
+  owner_host: macos
+  pickup_role: macos
+  capability_tags: [rust, macos, vm, measurement]
+  related: [2521-kpan]
+  title: "a VM measurement lane spends a provider turn per run; 45 arm lanes hit the opencode usage limit"
+  context: |
+    2521-kpan round 3 (2026-12-02) ran 45 `--opencode` lanes. From 14:30Z every agent turn answered
+    blocked:provider-usage-limit:provider=opencode:retry_after=2026-12-03T14:38:53Z, ten lanes sat to their
+    105-min timeout, and every lane on the fleet lost its agent turn for about 24 h. The arms need the guest
+    workload (image builds, vault, mirror, router), not the agent.
+  next_action: >-
+    A measurement-only env TILLANDSIAS_LANE_STOP_AT_FORGE_LAUNCH_FOR_MEASUREMENT=1, forwarded by the macOS tray into
+    the guest command, makes the headless OpenCode lane stop before the agent container, print
+    ok:lane:stopped-at-forge-launch:no-provider-turn, and clean up as usual. No CLI flag, menu or doc surface.
+  exit_criteria:
+    - "Unset or any value other than exactly 1 leaves the lane unchanged (unit test in headless and tray)."
+    - "With 1, every image is ensured before the stop, the agent container is the skipped branch, and cleanup runs after both (source pin)."
+    - "Live: a macOS lane with the env set on a release carrying it prints the verdict and makes no provider request."
+  verifiable_closure: "cargo test -p tillandsias-headless lane_stop_at_forge_launch and -p tillandsias-macos-tray measurement_lane_stop; live on the next cut."
+  unscoreable: "fixture-scored: cargo tests; live check on a release"
+  notes: |
+    size: S
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-03T02:04:55Z", host: tlatoanis-macbook-air, summary: 'filed and claimed at macuahuitl''s ruling (proposal 3, first)'}
+- packet_id: measurement-only-guest-container-storage-filesystem
+  order: 2567-ctfs
+  status: ready
+  kind: tooling
+  priority: p1
+  desired_release: v0.5
+  owner_host: macos
+  pickup_role: macos
+  capability_tags: [rust, macos, vm, measurement, storage]
+  related: [2521-kpan, 2566-lstp]
+  title: "split btrfs from VZ/virtio in the guest faults: a measurement-only override putting /var/lib/containers on xfs or ext4"
+  context: |
+    btrfs is in 4 of the 7 recorded guest kernel faults (extent-map shrinker, folio release under reclaim). Under
+    slub_debug one fault was a slab page zero-filled while in use, which fits corruption below the filesystem as
+    well as a btrfs bug. Moving container storage off btrfs separates the two.
+  next_action: >-
+    A measurement-only env (TILLANDSIAS_VZ_CONTAINERS_FS_FOR_MEASUREMENT=xfs|ext4), off by default, with no
+    user-facing surface: the provisioning script formats a loop or swap-free image for /var/lib/containers with that
+    filesystem before podman first runs. Then a 2521-kpan arm at n=15 in the 2566-lstp mode.
+  exit_criteria:
+    - "Unset leaves provisioning byte-identical (test on the rendered script); only xfs or ext4 are accepted."
+    - "An arm at n=15 with the override, run in the 2566-lstp mode, recorded in plan/issues."
+  verifiable_closure: "cargo test -p tillandsias-vm-layer on the rendered provisioning script; the arm's table in plan/issues."
+  unscoreable: "fixture-scored for the seam; the arm is measured on hardware"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-03T02:04:55Z", host: tlatoanis-macbook-air, summary: 'filed at macuahuitl''s ruling (proposal 2)'}

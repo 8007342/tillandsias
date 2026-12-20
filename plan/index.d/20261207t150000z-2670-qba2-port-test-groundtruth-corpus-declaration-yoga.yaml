@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga for the hourly fleet pass's shell-to-lua debt item (macuahuitl-fedora).
+packets:
+  - packet_id: port-test-groundtruth-corpus-declaration-sh-to-lua
+    order: 2670-qba2
+    status: in_progress
+    kind: cleanup
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua]
+    size: S
+    title: |
+      Port scripts/test-groundtruth-corpus-declaration.sh (786-kjke, 888-miiy, 1229-2862) to scripts/lua and repoint its litmus step
+    context: |
+      A shell-to-lua item with one runner, a step of litmus-expert-groundtruth-harness. Passed over this hour:
+      check-release-asset-integrity.sh (the GitHub release workflow runs it with bash, where no plan
+      binary exists) and test-salvage-net.sh (a dozen litmus lines drive it by scenario name).
+    exit_criteria:
+      - 'The Lua fixture has the .sh scenarios and the twelve arm-selection pins 1:1, gives the .sh results on yoga (sets=5 total=35 fail=0), keeps the verdict ok:groundtruth-corpus-declaration-fixture:9, and a classifier that demotes an rc-1 red fails the pins.'
+      - 'The .sh is deleted, the litmus step runs the Lua fixture, and the .sh leaves its floors.'
+    unscoreable: 'a port; the fixture is its own proof'
+    related: [786-kjke, 888-miiy, 1229-2862, 2669-gp3e]
+    next_action: Land the work ref.

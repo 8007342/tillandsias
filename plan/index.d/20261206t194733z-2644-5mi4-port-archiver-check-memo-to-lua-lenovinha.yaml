@@ -1,0 +1,24 @@
+packets:
+  - packet_id: port-scripts-archiver-check-memo-sh-to-lua-with-a-byte-identical-digest
+    order: 2644-5mi4
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, port]
+    estimated_hours: 2
+    observed_by: lenovinha
+    title: |
+      Port scripts/archiver-check-memo.sh (107 lines, digest/check/record) to scripts/lua/archiver-check-memo.lua
+    unscoreable: pinned-by-gate-step-473-911-m7js-not-a-litmus
+    verifiable_closure: |
+      gate step 473-911-m7js (scripts/lua/test-archiver-check-memo.lua) passes against the Lua tool (the fixture drives it instead of the .sh); the Lua digest equals the retired shell digest on the same tree, so memo entries recorded before the port still hit; check-archiver-ready-set.lua calls the Lua tool.
+    context: |
+      Census-top free pure pool (plan/issues/shell-to-lua-census-2026-12-05.md). Callers: scripts/lua/check-archiver-ready-set.lua (check, record)
+      and scripts/lua/test-archiver-check-memo.lua (14 arms, gate step 473-911-m7js). The memo set lives in the common git dir (2118-tnut);
+      the key includes the plan binary build-id (2429-amem). The plan-binary probe stays shell, called the way check-claims-across-branches.lua does.
+    exit_criteria:
+      - 'scripts/lua/archiver-check-memo.lua answers digest, check and record with the same verdict tokens'
+      - 'Lua digest == shell digest on this checkout (parity measured before the .sh is deleted)'
+      - 'fixture and caller switched; scripts/archiver-check-memo.sh deleted; census row marked'

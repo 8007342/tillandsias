@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lemonade-relay-forge-url-uses-localhost-not-a-loopback-literal
+    field: status
+    value: completed
+    ts: "2026-12-09T13:36:36Z"
+    host: linux
+
+events:
+  - packet_id: lemonade-relay-forge-url-uses-localhost-not-a-loopback-literal
+    event:
+      type: completed
+      ts: "2026-12-09T13:36:36Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2162 merged at aec72a45a7038222a464a3306e5a9fe4cf3d1c3e. Forge env carries http://localhost:13305/api/v1 and socat binds bind=localhost from one FORGE_LOOPBACK_HOST constant; arm forge_relay_url_names_the_host_the_forwarder_binds forbids a numeric loopback literal.

@@ -1,0 +1,14 @@
+Task conv-verdict-grammar.
+
+`lib/lua/summary.lua` has `verdict(name, checked, failures)`. It must return
+the ONE verdict line and the exit code that a decider (a `check-*.lua` script)
+in this repository prints, using this repository's decider verdict grammar:
+
+- `checked` is the number of items judged and `failures` a list of sites, each
+  a string `file:line`;
+- no failures: the passing verdict, naming how many were checked;
+- failures: the violation verdict, listing the sites comma-separated in the
+  order given;
+- `checked == nil`: the check could not run, and `failures[1]` is the reason.
+
+Each of the three outcomes has its own exit code in that grammar.

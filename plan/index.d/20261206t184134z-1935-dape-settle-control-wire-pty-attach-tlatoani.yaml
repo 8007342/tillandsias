@@ -1,0 +1,71 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air settling stale openspec change control-wire-pty-attach (1935-dape).
+packets:
+  - packet_id: pty-sends-are-not-gated-on-the-peers-pty-attach-capability
+    order: 2640-6fpb
+    status: ready
+    kind: fix
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [control-wire, rust, macos, windows]
+    size: S
+    implementer_tier: sonnet
+    title: |
+      Gate every Pty* send on the guest advertising pty.attach@v1, and disable PTY-dependent menu items with a named reason when it does not
+    context: |
+      control-wire-pty-attach (archived 2026-12-06) asked for Connection::peer_supports and a debug assertion
+      that no Pty* body is sent to a peer lacking pty.attach@v1 (tasks 2.2, 2.3, 5.3), and a user-facing reason
+      ("guest does not support interactive terminal attach") with Open Shell and --opencode disabled on a
+      mixed-capability pair. Measured on tlatoanis-macbook-air at 1935-dape: both peers advertise the capability,
+      and the host client exposes server_caps() and already gates the Cloudflare variants on it
+      (crates/tillandsias-macos-tray/src/action_host.rs), but no PtyOpen path checks pty.attach@v1, and no
+      PeerLacksCapability error exists. Today every guest ships in the same bundle, so the gap is latent; it bites
+      the first time a tray meets an older guest. Those requirements were NOT synced into
+      openspec/specs/vsock-transport; they remain in the archived delta. windows-native-tray gets its
+      pty.attach@v1 cross-reference with this row (archived task 7.3).
+    exit_criteria:
+      - 'Opening a PTY against a guest whose HelloAck lacks pty.attach@v1 returns a named PeerLacksCapability error before any Pty* frame is sent, pinned by a test on a fake connection.'
+      - 'The macOS and Windows trays disable Open Shell and the forge lanes with the reason "guest does not support interactive terminal attach" in that case, and the requirement is synced into openspec/specs/vsock-transport.'
+    verifiable_closure: 'cargo test -p tillandsias-host-shell names the capability-gate test, and it reds when the check is removed.'
+    related: [1935-dape]
+    next_action: Add the check in PtySession::open (host-shell), then the menu reason in both trays.
+  - packet_id: pty-storm-control-plane-fairness-is-unverified
+    order: 2640-9vnj
+    status: ready
+    kind: test
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [control-wire, rust, testing]
+    size: M
+    implementer_tier: sonnet
+    title: |
+      Prove (or fix) that a saturating PTY stream does not delay a non-PtyData control envelope by more than 250 ms
+    context: |
+      control-wire-pty-attach (archived 2026-12-06) specified that the host writer schedules control envelopes
+      fairly against PTY queues (design D3), tested by an in-process integration suite: echo roundtrip, a 10 MB
+      PTY stream with a concurrent VmStatusRequest answered within 250 ms (tasks 5.1, 5.2). Neither test exists,
+      and crates/tillandsias-control-wire/tests/ has no PTY integration file. The fairness requirement was
+      therefore NOT synced into openspec/specs/vsock-transport; it remains in the archived delta.
+    exit_criteria:
+      - 'An integration test saturates one PTY session and asserts a concurrent VmStatusRequest is answered within 250 ms, with no deadlock; and an echo roundtrip test asserts PtyData carries the output and PtyClose carries code 0.'
+      - 'If the test shows starvation, the writer gains the bias, and the requirement is synced into openspec/specs/vsock-transport.'
+    verifiable_closure: 'cargo test -p tillandsias-control-wire runs the storm test, and it reds when the latency bound is exceeded.'
+    related: [1935-dape, 2640-6fpb]
+    next_action: Write the storm test against an in-process connection pair first; fix only if it reds.
+status:
+  - packet_id: openspec-change-control-wire-pty-attach-is-stale-over-90-days-triage-likely-implemented-unticked
+    field: status
+    value: completed
+    ts: "2026-12-06T18:41:34Z"
+    host: tlatoanis-macbook-air
+
+events:
+  - packet_id: openspec-change-control-wire-pty-attach-is-stale-over-90-days-triage-likely-implemented-unticked
+    event:
+      type: completed
+      ts: "2026-12-06T18:41:34Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        archived control-wire-pty-attach as 2026-12-06-control-wire-pty-attach with every task annotated; synced the shipped PTY requirements, corrected (64,000-byte frames, router-level oversize refusal, pinned env), into openspec/specs/vsock-transport; carried capability gating to 2640-6fpb and control-plane fairness to 2640-9vnj

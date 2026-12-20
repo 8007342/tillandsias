@@ -1,0 +1,34 @@
+# @trace spec:inference-policy-router
+# @trace order:2708-6y8m
+#
+# Row B (operator direction via doris, 2026-12-08): the router sends delegating
+# backends advisory runtime hints, each carrying its source measurement. Red on
+# linux-next d2878c29b (the test file did not exist; arm 1 also goes red under a
+# sabotage that sends hints with the flag unset).
+name: litmus:router-runtime-hints
+spec: inference-policy-router
+phase: pre-build
+description: "With OPENCODE_ROUTER_HINTS=1 a /v1/delegate call forwards an x-tillandsias-hints JSON list whose every hint carries name, value, source and sampled_at (residency among them); unset, no header is sent; the forwarded body is byte-identical either way; the router issues no load; the host sampler runs every HINT_SAMPLE_MS >= 60000; with OPENCODE_ROUTER_EXPERIMENT and the metrics socket set, each delegated call sends one router.delegate_outcome (no text), and nothing without the experiment name."
+severity: medium
+size: instant
+
+preconditions:
+  - node on PATH (every arm is live); the plan binary (resolve_plan_binary) and a POSIX shell; a stub Lemonade on a loopback port, no network
+
+critical_path:
+  - step: "hints opt-in, sourced, header-only, no loads, minutes-scale sampling"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-runtime-hints.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:router-runtime-hints:"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "arms OFF, ON, BODY, NO-LOADS, CADENCE, EXPERIMENT, EXP-OFF (a named pipe stands in for the socket on MSYS)"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-runtime-hints"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is delegateHints(), sampleHost() and emitDelegateOutcome() in images/default/opencode-router.mjs"
+  command: "grep -nE 'delegateHints|sampleHost|HINTS_HEADER|HINT_SAMPLE_MS' images/default/opencode-router.mjs"

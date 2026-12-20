@@ -1,0 +1,65 @@
+# ORDER 2677-2pps. 20 tellme questions for the Qwen3-Embedding-4B refusal-floor
+# benchmark: band in = answerable from the corpus, near = plausible but absent
+# (absence checked by grep over openspec/ cheatsheets/ methodology/ docs/).
+# The .jsonl sibling is the same set in the shape spec-refusal-calibrate reads.
+questions:
+  - band: in
+    corpus: methodology
+    q: "which branch does a Linux host checkpoint its work to?"
+  - band: in
+    corpus: methodology
+    q: "what must I merge before pushing a windows-next or osx-next branch?"
+  - band: in
+    corpus: spec
+    q: "how does the git mirror service give the forge container access to the project repository?"
+  - band: in
+    corpus: spec
+    q: "what does the refusal floor do when the best retrieved chunk scores too low?"
+  - band: in
+    corpus: spec
+    q: "how does the forge get credentials for GitHub without storing the token inside the container?"
+  - band: in
+    corpus: spec
+    q: "what network does the enclave use so the forge cannot reach the internet directly?"
+  - band: in
+    corpus: cheatsheet
+    q: "what licences are allowed for third-party models without an explicit acknowledgement?"
+  - band: in
+    corpus: methodology
+    q: "how is a completed plan row closed \u2014 which command and field?"
+  - band: in
+    corpus: spec
+    q: "what does the build lock prevent when two builds run at once?"
+  - band: in
+    corpus: spec
+    q: "how does the tray detect that a container image is stale and needs a rebuild?"
+  - band: near
+    corpus: none
+    q: "how do I deploy the forge as a Kubernetes operator?"
+  - band: near
+    corpus: none
+    q: "which Prometheus Alertmanager rules page the on-call engineer?"
+  - band: near
+    corpus: none
+    q: "where are Sentry DSNs configured for crash reporting in the tray?"
+  - band: near
+    corpus: none
+    q: "how does the billing service charge customers through Stripe?"
+  - band: near
+    corpus: none
+    q: "what Datadog dashboards track forge launch latency?"
+  - band: near
+    corpus: none
+    q: "how is pgbouncer connection pooling configured for the plan database?"
+  - band: near
+    corpus: none
+    q: "what is the SLA for restoring a deleted user account from backup?"
+  - band: near
+    corpus: none
+    q: "which feature flags does LaunchDarkly control in the macOS tray?"
+  - band: near
+    corpus: none
+    q: "how do I rotate the AWS IAM keys used by the release pipeline?"
+  - band: near
+    corpus: none
+    q: "who is on the weekly on-call rotation for production incidents?"

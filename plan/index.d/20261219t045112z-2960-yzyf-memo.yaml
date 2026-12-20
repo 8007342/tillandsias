@@ -1,0 +1,24 @@
+packets:
+  - packet_id: experts-config-data-ranks-red-on-trunk
+    order: 2960-yzyf
+    status: ready
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [experts, local-models]
+    related: [2948-3spn]
+    title: "test-experts-config-data-ranks red on trunk: a comment in lib-local-models.sh outranks local-models-roles.json"
+    verifiable_closure: "litmus:experts-config-data-ranks green; litmus:experts-retrieve-authority and the #2551 cargo tests still pass"
+    context: |
+      Reported by doris at 21779c99b. For the trial question the first experts-retrieve result is images/default/lib-local-models.sh
+      (a comment about order 2882-23cm, score 0.774) instead of images/default/local-models-roles.json.
+      Suspects: #2551 source_authority (2948-3spn), #2564 role-map growth (kv_mib_per_1k_f16), #2528 project corpus chunking.
+    next_action: "On work/2960-yzyf: bisect, fix the ranking or chunking so config data outranks a comment that mentions it; keep #2551 arms green."
+    exit_criteria:
+      - "litmus:experts-config-data-ranks ok:2 arms on trunk"
+      - "litmus:experts-retrieve-authority and the source_authority cargo tests still pass"
+    events:
+    - {type: filed, ts: "2026-12-19T04:51:12Z", host: memo, summary: "p2 bug: experts-config-data-ranks red on trunk"}

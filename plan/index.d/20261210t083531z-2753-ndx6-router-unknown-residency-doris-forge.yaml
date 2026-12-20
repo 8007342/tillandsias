@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-forge-router-never-admits-on-unknown-residency
+    order: 2753-ndx6
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [router, relay, local-models, lemonade]
+    size: S
+    related: [2587-rbsy, 2456-lrly, 2683-g4e6]
+    title: |
+      The forge router refuses, never admits, when it cannot read which models are loaded
+    context: |
+      residency() answers null on a 429, a timeout or a malformed /health, and admits(null) was true, so the router
+      sent the turn with its eviction guard off. The Windows relay made that likely: the router's own GET /models and
+      GET /health took the same two per-lane permits as the answers, so two running answers hid residency. Found by
+      doris reading trunk on 2026-12-10; confirmed red against a stub Lemonade (6 of 8 arms) and in the relay's tests.
+      Fix: unknown residency is retried on the busy back-off, then the turn is busy; and body-less reads get their own
+      gate of two per lane. The answers' cap stays at two, as 2456-lrly approved.
+    exit_criteria:
+      - 'a turn, a media request or a classifier call sent while /health is unreadable is red (gate step 1060-2753-ndx6)'
+      - 'a lane at its answers cap that cannot read /models or /health, or whose reads exceed their own bound, is red (cargo test -p tillandsias-lemonade-relay)'
+    verifiable_closure: 'tillandsias-plan script run scripts/lua/test-router-unknown-residency.lua prints ok:router-unknown-residency:8 arms.'
+    unscoreable: 'pinned by a gate step (a Lua fixture) and the relay unit tests, not a litmus'
+    next_action: Land.
+events:
+  - packet_id: the-forge-router-never-admits-on-unknown-residency
+    event: {type: note, ts: "2026-12-10T08:35:31Z", host: doris-forge, summary: "claimed at filing by doris-forge"}

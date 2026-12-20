@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-05: one .sh-to-Lua migration per pass (coordinator lane).
+packets:
+  - packet_id: test-scorable-closure-quoting-moves-onto-the-lua-fixture-kit
+    order: 2603-4pve
+    status: ready
+    kind: chore
+    priority: p2
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [lua, shell-to-lua, fixture-hygiene, gate]
+    title: "Port scripts/test-scorable-closure-quoting.sh to scripts/lua/test-scorable-closure-quoting.lua and rebind gate step 225-1139-ipqt"
+    context: |
+      Gate-step fixture for scripts/check-scorable-obligation-added.sh (order 1139-ipqt). It has
+      5 arms, each run against the real guard in a throwaway detached worktree:
+      - double-quoted, unquoted and single-quoted closures naming a script are accepted;
+      - an empty quoted closure and quoted prose still refuse.
+      Only caller: scripts/gate-steps.d/225-1139-ipqt.step (STEP_SCRIPT -> STEP_LUA).
+      The step carries STEP_SECOND_REGIME (macneo 2026-09-22 darwin) for the .sh, so the port
+      needs a fresh darwin or msys run before it lands; the PR is held until that record exists.
+      Not ported on any origin/work/* ref (checked 2026-12-05); not yoga's (2590-2602).
+    exit_criteria:
+      - "scripts/lua/test-scorable-closure-quoting.lua passes 5/5 on trunk and goes red with the guard's unquoting removed, and with an empty quoted closure laundered into a pass."
+      - "Gate step 225 runs the Lua port and carries a darwin or msys STEP_SECOND_REGIME record for it; the .sh and its floor entries are deleted."
+    verifiable_closure: "./build.sh --check runs gate step 225-1139-ipqt, which runs scripts/lua/test-scorable-closure-quoting.lua (5 arms)"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+      - type: filed
+        ts: "2026-12-05T17:46:39Z"
+        host: lenovinha
+        summary: "filed by lenovinha for the hourly sh-to-Lua pass"

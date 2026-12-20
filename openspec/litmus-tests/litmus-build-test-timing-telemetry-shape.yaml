@@ -27,7 +27,7 @@ name: litmus:build-test-timing-telemetry-shape
 spec: methodology-accountability
 phase: pre-build
 description: >
-  Execute scripts/cycle-metrics.sh --emit-timing and the timing reporter against
+  Execute tillandsias-plan metrics-emit timing (was cycle-metrics.sh --emit-timing, 2804-rvnj) and the timing reporter against
   a fixture log and assert the per-step record grammar, that the timing: line
   computes rolling build-check and litmus averages plus the slowest step, and
   that an unwritable log path never fails the step nor the reporter.
@@ -39,8 +39,10 @@ inputs:
   - scripts/cycle-metrics.sh
   - scripts/local-ci.sh
   - scripts/run-litmus-test.sh
-  - scripts/test-build-step-timing-attribution.sh
-  - scripts/test-slowest-span-marker.sh
+  - scripts/lua/test-build-step-timing-attribution.lua
+  - scripts/lua/test-gate-phase-rows-carry-run-id.lua
+  - scripts/lua/test-litmus-step-timing.lua
+  - scripts/lua/test-slowest-span-marker.lua
   - scripts/timing-log.sh
 
 preconditions:
@@ -50,8 +52,12 @@ preconditions:
   - shell utilities (grep, mktemp) are available in PATH
 
 critical_path:
+  # 2093-aggt: every step points ALL of cycle-metrics.sh's logs at /dev/null
+  # first (a step's own VAR=fixture still wins), so no step reads the live
+  # telemetry logs: 19.0 s / 11.9 s on macuahuitl's 683,776-record timing log,
+  # 262 ms on fixtures.
   - step: "--emit-timing appends one record carrying the pinned duration grammar"
-    command: "F=$(mktemp); TILLANDSIAS_TIMING_LOG=$F scripts/cycle-metrics.sh --emit-timing host=linux-mutable step=build-check phase=check duration_ms=1234 exit=0 >/dev/null 2>&1; out=$(cat $F); rm -f $F; echo \"$out\" | jq -e 'has(\"ts\") and .host==\"linux-mutable\" and .step==\"build-check\" and .phase==\"check\" and .duration_ms==1234 and .exit==0' >/dev/null 2>&1 && echo 'ok: timing record grammar' || { echo \"observed=$out\"; echo 'fail: timing record grammar'; }"
+    command: "export TILLANDSIAS_CONTEXT_LOG=/dev/null TILLANDSIAS_CYCLE_FLOW_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=/dev/null TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_TIMING_LOG=/dev/null TILLANDSIAS_TOKENS_LOG=/dev/null; F=$(mktemp); TILLANDSIAS_TIMING_LOG=$F \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" metrics-emit timing host=linux-mutable step=build-check phase=check duration_ms=1234 exit=0 >/dev/null 2>&1; out=$(cat $F); rm -f $F; echo \"$out\" | jq -e 'has(\"ts\") and .host==\"linux-mutable\" and .step==\"build-check\" and .phase==\"check\" and .duration_ms==1234 and .exit==0' >/dev/null 2>&1 && echo 'ok: timing record grammar' || { echo \"observed=$out\"; echo 'fail: timing record grammar'; }"
     timeout_ms: 10000
     expected_behavior: "ok: timing record grammar"
 
@@ -59,56 +65,23 @@ critical_path:
     # build-check durations 100+300 -> avg 200; litmus-suite 1000+3000 -> avg 2000;
     # slowest across all is litmus-suite:3000. Distinct step namespaces prove no
     # double-count.
-    command: "F=$(mktemp); printf '{\"ts\":\"t\",\"host\":\"h\",\"step\":\"build-check\",\"phase\":\"check\",\"duration_ms\":100,\"exit\":0}\\n{\"ts\":\"t\",\"host\":\"h\",\"step\":\"build-check\",\"phase\":\"check\",\"duration_ms\":300,\"exit\":0}\\n{\"ts\":\"t\",\"host\":\"h\",\"step\":\"litmus-suite\",\"phase\":\"pre-build\",\"duration_ms\":1000,\"exit\":0}\\n{\"ts\":\"t\",\"host\":\"h\",\"step\":\"litmus-suite\",\"phase\":\"pre-build\",\"duration_ms\":3000,\"exit\":0}\\n' > $F; out=$(TILLANDSIAS_TIMING_LOG=$F scripts/cycle-metrics.sh --no-experts --experts-only 2>/dev/null | grep '^timing:'); rm -f $F; case \"$out\" in *steps=4*build_check_ms_avg=200*litmus_ms_avg=2000*slowest=litmus-suite:3000*) echo 'ok: rolling namespaced averages' ;; *) echo \"observed=$out expected steps=4 build_check_ms_avg=200 litmus_ms_avg=2000 slowest=litmus-suite:3000\"; echo 'fail: rolling namespaced averages' ;; esac"
-    # ============================================================================
-    # !!! ELEVATED TIMEOUT — NOT A BUDGET. REMOVE ME. (order 1236-bmjh) !!!
-    # ============================================================================
-    # THIS NUMBER IS A LIE THE OPERATOR AUTHORISED ON 2026-09-17 SO A RELEASE
-    # COULD SHIP. It was 10000 ms. Nothing about this step got slower on purpose
-    # and nothing about it was fixed; the budget was raised to get out of the way
-    # of a defect that lives somewhere else entirely.
-    #
-    # MEASURED, and this is why the old number was not wrong when it was written:
-    #   scripts/cycle-metrics.sh: rc=0 in 29,908 ms on a QUIET host against 10,000 ms.
-    #
-    # THE REAL CAUSE IS A QUADRATIC LEDGER FOLD, not this step and not this host.
-    # Measured within one host across two commits, same binary, quiet:
-    #   c587bf335  4.32 MB base / 364 fragments  full load ~222 ms  raw parse ~48 ms
-    #   HEAD       8.50 MB base / 827 fragments  full load ~992 ms  raw parse ~85 ms
-    # 4.5x the time for 2x the data, and the PARSE IS ONLY 85 ms OF 992 — so the
-    # obvious fix, "parse the ledger once", aims at 8.6% of the cost. The
-    # superlinearity is three per-packet linear scans in
-    # crates/tillandsias-plan/src/fragments.rs plus a full clone of the parsed
-    # tree: roughly 1.1 MILLION string comparisons per load on this corpus,
-    # growing as packets x fragments. See 964-tzmp and 1233-jqp4.
-    #
-    # SO THIS NUMBER ROTS BY DESIGN. It buys time proportional to how fast the
-    # fleet files packets, and it buys it on the BUSIEST host last — the host
-    # with the most work done reds first and looks like an outlier when it is the
-    # leading indicator. Raising it again is not a remedy; it is this same
-    # decision taken a second time with less excuse.
-    #
-    # DO NOT COPY THIS VALUE TO A NEW STEP. A step written against 300000 has no
-    # measured basis at all; it has inherited a workaround.
-    #
-    # A BUDGET KILL IS STILL A FAIL (820-c8q8), so a genuinely hung producer still
-    # reds the gate — it now costs five minutes to say so instead of ten seconds.
-    #
-    # REMOVAL IS TRACKED AS 1236-bmjh AND IS SEQUENCED: these five come out ONE
-    # AT A TIME as the fold fix lands, each removal proving on its own that the
-    # step passes at its ORIGINAL budget. A single sweeping revert would tell us
-    # nothing about which of the five the fix actually reached.
-    # ============================================================================
-    timeout_ms: 300000
+    command: "export TILLANDSIAS_CONTEXT_LOG=/dev/null TILLANDSIAS_CYCLE_FLOW_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=/dev/null TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_TIMING_LOG=/dev/null TILLANDSIAS_TOKENS_LOG=/dev/null; F=$(mktemp); printf '{\"ts\":\"t\",\"host\":\"h\",\"step\":\"build-check\",\"phase\":\"check\",\"duration_ms\":100,\"exit\":0}\\n{\"ts\":\"t\",\"host\":\"h\",\"step\":\"build-check\",\"phase\":\"check\",\"duration_ms\":300,\"exit\":0}\\n{\"ts\":\"t\",\"host\":\"h\",\"step\":\"litmus-suite\",\"phase\":\"pre-build\",\"duration_ms\":1000,\"exit\":0}\\n{\"ts\":\"t\",\"host\":\"h\",\"step\":\"litmus-suite\",\"phase\":\"pre-build\",\"duration_ms\":3000,\"exit\":0}\\n' > $F; out=$(TILLANDSIAS_TIMING_LOG=$F scripts/cycle-metrics.sh --no-experts --experts-only 2>/dev/null | grep '^timing:'); rm -f $F; case \"$out\" in *steps=4*build_check_ms_avg=200*litmus_ms_avg=2000*slowest=litmus-suite:3000*) echo 'ok: rolling namespaced averages' ;; *) echo \"observed=$out expected steps=4 build_check_ms_avg=200 litmus_ms_avg=2000 slowest=litmus-suite:3000\"; echo 'fail: rolling namespaced averages' ;; esac"
+    # Budget RESTORED to 10000 ms (1236-bmjh, yoga 2026-10-15). It was elevated
+    # to 300000 ms on 2026-09-17, when scripts/cycle-metrics.sh took 29,908 ms
+    # on a quiet host. What brought this step back: --no-experts --experts-only exits after the timing line (orders 1245, 1105-h8vr), so the step reads only its fixture timing log and no ledger at all.
+    # Measured: max 2699 ms over 6 runs in yoga's .cache/metrics/
+    # litmus-step-timing.jsonl (mixed quiet/gate regime), timing log 116,745
+    # records, ledger 4,567 fragments.
+    timeout_ms: 10000
     expected_behavior: "ok: rolling namespaced averages"
 
   - step: "an absent timing log reports source=absent with no fabricated numbers"
-    command: "F=$(mktemp -u); out=$(TILLANDSIAS_TIMING_LOG=$F scripts/cycle-metrics.sh --no-experts --experts-only 2>/dev/null | grep '^timing:'); case \"$out\" in *steps=0*build_check_ms_avg=-*litmus_ms_avg=-*source=absent*) echo 'ok: absent honest' ;; *) echo \"observed=$out\"; echo 'fail: absent log must report source=absent' ;; esac"
+    command: "export TILLANDSIAS_CONTEXT_LOG=/dev/null TILLANDSIAS_CYCLE_FLOW_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=/dev/null TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_TIMING_LOG=/dev/null TILLANDSIAS_TOKENS_LOG=/dev/null; F=$(mktemp -u); out=$(TILLANDSIAS_TIMING_LOG=$F scripts/cycle-metrics.sh --no-experts --experts-only 2>/dev/null | grep '^timing:'); case \"$out\" in *steps=0*build_check_ms_avg=-*litmus_ms_avg=-*source=absent*) echo 'ok: absent honest' ;; *) echo \"observed=$out\"; echo 'fail: absent log must report source=absent' ;; esac"
     timeout_ms: 10000
     expected_behavior: "ok: absent honest"
 
   - step: "an emit to an unwritable log path does NOT fail (a metric must not fail the step it measures)"
-    command: "TILLANDSIAS_TIMING_LOG=/proc/1/nope-cannot-write.jsonl scripts/cycle-metrics.sh --emit-timing step=build-check phase=check duration_ms=5 exit=0 >/dev/null 2>&1; rc=$?; if [ $rc -eq 0 ]; then echo 'ok: emit survives unwritable log'; else echo \"observed rc=$rc expected 0\"; echo 'fail: a metric must not fail the step it measures'; fi"
+    command: "export TILLANDSIAS_CONTEXT_LOG=/dev/null TILLANDSIAS_CYCLE_FLOW_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=/dev/null TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_TIMING_LOG=/dev/null TILLANDSIAS_TOKENS_LOG=/dev/null; TILLANDSIAS_TIMING_LOG=/proc/1/nope-cannot-write.jsonl \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" metrics-emit timing step=build-check phase=check duration_ms=5 exit=0 >/dev/null 2>&1; rc=$?; if [ $rc -eq 0 ]; then echo 'ok: emit survives unwritable log'; else echo \"observed rc=$rc expected 0\"; echo 'fail: a metric must not fail the step it measures'; fi"
     timeout_ms: 10000
     expected_behavior: "ok: emit survives unwritable log"
 
@@ -120,17 +93,17 @@ critical_path:
   - step: "--emit-timing-batch (765-dfry) writes N grammar-valid records in ONE spawn, drops malformed and day-bound lines"
     # Three input lines: valid guard record; day-bound violation (86400000ms);
     # malformed (no numeric duration -> coerced 0, still valid grammar).
-    command: "F=$(mktemp); printf 'step:checking-x\\tbuild\\t42\\t0\\thost1\\nstep:huge\\tbuild\\t86400000\\t0\\thost1\\nlitmus:t-y\\tpre-build\\tnotanumber\\t1\\thost1\\n' | TILLANDSIAS_TIMING_LOG=$F scripts/cycle-metrics.sh --emit-timing-batch; n=$(wc -l < $F | tr -d ' '); ok1=$(head -1 $F | jq -e '.step==\"step:checking-x\" and .duration_ms==42 and .exit==0' >/dev/null 2>&1 && echo y); ok2=$(tail -1 $F | jq -e '.step==\"litmus:t-y\" and .duration_ms==0 and .exit==1' >/dev/null 2>&1 && echo y); rm -f $F; if [ \"$n\" = 2 ] && [ \"$ok1\" = y ] && [ \"$ok2\" = y ]; then echo 'ok: batch grammar and bounds'; else echo \"observed n=$n ok1=$ok1 ok2=$ok2\"; echo 'fail: batch grammar and bounds'; fi"
+    command: "export TILLANDSIAS_CONTEXT_LOG=/dev/null TILLANDSIAS_CYCLE_FLOW_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=/dev/null TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_TIMING_LOG=/dev/null TILLANDSIAS_TOKENS_LOG=/dev/null; F=$(mktemp); printf 'step:checking-x\\tbuild\\t42\\t0\\thost1\\nstep:huge\\tbuild\\t86400000\\t0\\thost1\\nlitmus:t-y\\tpre-build\\tnotanumber\\t1\\thost1\\n' | TILLANDSIAS_TIMING_LOG=$F \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" metrics-emit timing-batch; n=$(wc -l < $F | tr -d ' '); ok1=$(head -1 $F | jq -e '.step==\"step:checking-x\" and .duration_ms==42 and .exit==0' >/dev/null 2>&1 && echo y); ok2=$(tail -1 $F | jq -e '.step==\"litmus:t-y\" and .duration_ms==0 and .exit==1' >/dev/null 2>&1 && echo y); rm -f $F; if [ \"$n\" = 2 ] && [ \"$ok1\" = y ] && [ \"$ok2\" = y ]; then echo 'ok: batch grammar and bounds'; else echo \"observed n=$n ok1=$ok1 ok2=$ok2\"; echo 'fail: batch grammar and bounds'; fi"
     timeout_ms: 10000
     expected_behavior: "ok: batch grammar and bounds"
 
   - step: "a batch emit to an unwritable path still exits 0 (fault injection: timing sink unwritable, gate exit untouched)"
-    command: "printf 'step:x\\tbuild\\t1\\t0\\th\\n' | TILLANDSIAS_TIMING_LOG=/proc/1/nope.jsonl scripts/cycle-metrics.sh --emit-timing-batch; rc=$?; if [ $rc -eq 0 ]; then echo 'ok: batch survives unwritable log'; else echo \"observed rc=$rc\"; echo 'fail: batch emit must never fail its caller'; fi"
+    command: "export TILLANDSIAS_CONTEXT_LOG=/dev/null TILLANDSIAS_CYCLE_FLOW_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=/dev/null TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_TIMING_LOG=/dev/null TILLANDSIAS_TOKENS_LOG=/dev/null; printf 'step:x\\tbuild\\t1\\t0\\th\\n' | TILLANDSIAS_TIMING_LOG=/proc/1/nope.jsonl \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" metrics-emit timing-batch; rc=$?; if [ $rc -eq 0 ]; then echo 'ok: batch survives unwritable log'; else echo \"observed rc=$rc\"; echo 'fail: batch emit must never fail its caller'; fi"
     timeout_ms: 10000
     expected_behavior: "ok: batch survives unwritable log"
 
   - step: "the 765-dfry emitters are WIRED: build.sh flushes phases, local-ci archives duration_ms per check, the litmus runner batches per-test records"
-    command: "grep -q '_phase_emit_timing' build.sh && grep -q 'duration_ms:\\$duration_ms' scripts/local-ci.sh && grep -q '_PER_TEST_LOG' scripts/run-litmus-test.sh && grep -q 'emit-timing-batch' scripts/run-litmus-test.sh && echo 'ok: per-step emitters wired'"
+    command: "grep -q '_phase_emit_timing' build.sh && grep -q 'duration_ms:\\$duration_ms' scripts/local-ci.sh && grep -q '_PER_TEST_LOG' scripts/run-litmus-test.sh && grep -q 'metrics-emit' scripts/run-litmus-test.sh && echo 'ok: per-step emitters wired'"
     timeout_ms: 5000
     expected_behavior: "ok: per-step emitters wired"
 
@@ -140,26 +113,38 @@ critical_path:
     # asserts the fast step's record stays fast. Reverting the fix makes it
     # report the adjacent second instead — the defect that got a packet filed
     # on an inflated reading.
-    command: "bash scripts/test-build-step-timing-attribution.sh 2>&1 | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-build-step-timing-attribution.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ok:build-step-timing-attribution-fixture:9"
+    expected_behavior: "ok:build-step-timing-attribution:"
+
+  - step: "1915-gtph: one gate run's phase rows and its build-check row share a run_id"
+    # Stub gate of three phases through build.sh's real tracker: asserts three
+    # phase rows plus the total row, all carrying one run_id, and wall_ms on
+    # each phase row. Failed on the pre-fix tree (no _gate_run_id_begin).
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-gate-phase-rows-carry-run-id.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:gate-phase-rows-carry-run-id-fixture:6"
 
   - step: "785-ibu9: a phase with no measurable work is labelled build-span and slowest= marks it ~span"
     # The honesty half: when there is no attributable number, the wall-clock
     # fallback must announce itself rather than pose as a step cost.
-    command: "bash scripts/test-slowest-span-marker.sh 2>&1 | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-slowest-span-marker.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "ok:slowest-span-marker-fixture:3"
+    expected_behavior: "ok:slowest-span-marker-fixture:4"
 
   - step: "1233-jqp4: the litmus runner records one duration per EXECUTED STEP (budgets are per step; per-test totals only bound them)"
-    command: "bash scripts/test-litmus-step-timing.sh 2>&1 | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-step-timing.lua 2>&1 | tail -1"
     success_pattern: "^ok:litmus-step-timing:[0-9]+ arms$"
     timeout_ms: 120000
 
   - step: "1233-jqp4: a budget is a ceiling, not a grace period — a hung step is killed AND red, a wrong answer under a generous budget is red and fast"
-    command: "bash scripts/test-litmus-budget-negative-control.sh 2>&1 | tail -1"
-    success_pattern: "^ok:litmus-budget-negative-control:[0-9]+ arms$"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-budget-negative-control.lua 2>&1"
+    success_pattern: "^ok:litmus-budget-negative-control:[0-9]+-arms$"
     timeout_ms: 120000
+  - step: "2804-rvnj: tillandsias-plan metrics-emit writes the same record bytes as the pre-port cycle-metrics.sh --emit-* for all five writers, and always exits 0"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-metrics-emit-parity.lua 2>&1 | tail -1"
+    timeout_ms: 300000
+    expected_behavior: "ok:metrics-emit-parity:10 arms"
 
 observability:
   traces:
@@ -176,5 +161,5 @@ failure_modes:
   - "an unwritable timing log path fails the build/test/litmus step it was measuring"
 
 rollback:
-  on_failure: "inspect scripts/cycle-metrics.sh --emit-timing emitter and the timing: reporting block, and scripts/timing-log.sh, for grammar or arithmetic drift"
+  on_failure: "inspect tillandsias-plan metrics-emit timing (was cycle-metrics.sh --emit-timing, 2804-rvnj) emitter and the timing: reporting block, and scripts/timing-log.sh, for grammar or arithmetic drift"
   command: "F=$(mktemp); printf '{\"step\":\"build-check\",\"duration_ms\":200}\\n{\"step\":\"litmus-suite\",\"duration_ms\":2000}\\n' > $F; TILLANDSIAS_TIMING_LOG=$F scripts/cycle-metrics.sh --no-experts --experts-only 2>/dev/null | grep '^timing:'; rm -f $F"

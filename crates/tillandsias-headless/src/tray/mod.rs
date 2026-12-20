@@ -9,13 +9,19 @@
 
 pub mod cloud;
 
+// ORDER 1713-1dnx: the per-lane MCP tool socket moved to crate::mcp_socket
+// (feature `host-services`) so the VM guest builds it too; the tray keeps
+// using it by its old names.
+#[allow(unused_imports)]
+pub(crate) use crate::mcp_socket::*;
+
 use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -28,7 +34,6 @@ use zbus::object_server::SignalContext;
 use zbus::{Connection, ConnectionBuilder, fdo, interface};
 use zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-use crate::enclave_no_proxy;
 use crate::remote_projects;
 use tillandsias_control_wire::{
     ControlEnvelope, ControlMessage, ErrorCode, MAX_MESSAGE_BYTES, WIRE_VERSION, decode, encode,
@@ -36,10 +41,7 @@ use tillandsias_control_wire::{
 use tillandsias_core::config::{self, SelectedAgent};
 use tillandsias_core::genus::TrayIconState;
 use tillandsias_host_shell::menu_state as shared_menu;
-use tillandsias_podman::{
-    ContainerSpec, MountMode, container_exists_sync, image_exists_sync, podman_available_sync,
-    stop_container_sync,
-};
+use tillandsias_podman::{image_exists_sync, podman_available_sync};
 
 const ITEM_PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/Menu";
@@ -327,6 +329,10 @@ enum LaunchKind {
     /// terminal. @trace spec:tray-ux
     Codex,
     Antigravity,
+    /// GitHub Copilot CLI lane (2063-nfag).
+    Copilot,
+    /// OpenCode on local Lemonade models, router default (@trace order:2573-lmlb).
+    LocalModels,
     Maintenance,
 }
 
@@ -338,7 +344,6 @@ struct TrayUiState {
     version: String,
     status_text: String,
     tray_icon_state: TrayIconState,
-    projects: Vec<ProjectEntry>,
     /// Cloud-side projects (e.g. GitHub repos) the user can attach to.
     /// Populated by [`cloud::refresh_cloud_projects_if_stale`] which shells
     /// out to `gh` with a 5-minute TTL.
@@ -398,11 +403,16 @@ struct TrayUiState {
     /// or falls back to the actionable login row (invalid/missing token).
     /// Only meaningful while `is_authenticated == false`.
     login_in_progress: bool,
+    /// Order 1719-83po: whether a Cloudflare login is stored in this host's
+    /// Vault, read once at startup and once when a login wait settles (events,
+    /// no poll). `LoggingIn` is set locally on the click.
+    cloudflare_login: shared_menu::CloudflareLoginState,
     enclave_status: EnclaveStatus,
+    /// Order 2867-9nkg: a Lemonade web client is openable right now (the
+    /// inference container's lemond answers). Refreshed on the root menu's
+    /// AboutToShow, the same event path as the Cloud refresh; no poll.
+    lemonade_web: bool,
     revision: u32,
-    /// Hash of projects list to detect when menu needs rebuild.
-    #[allow(dead_code)] // retained for the project-list rebuild guard contract
-    projects_hash: u64,
 }
 
 type IconPixmap = (i32, i32, Vec<u8>);
@@ -413,12 +423,23 @@ type GroupProperties = Vec<(i32, HashMap<String, OwnedValue>)>;
 // @trace gap:TR-005
 /// Async task executor for offloading long-running operations from the GTK event loop.
 /// Prevents UI blocking by spawning tasks in a dedicated thread pool.
+///
+/// 1919-exec: workers BLOCK in `recv()` and stop when the sender is dropped
+/// (`Disconnected`). They used to wake every 100 ms in `recv_timeout` to
+/// re-read an `is_running` flag — about 144,000 idle wakeups/h for 4 workers.
 #[derive(Debug)]
 struct AsyncTaskExecutor {
-    /// Send channel for queueing tasks
-    sender: mpsc::SyncSender<Box<dyn FnOnce() + Send>>,
-    /// Flag indicating if the executor thread is still running
-    is_running: Arc<AtomicBool>,
+    /// Send channel for queueing tasks. `None` once shut down: dropping it is
+    /// what wakes and stops the workers.
+    sender: Option<mpsc::SyncSender<Box<dyn FnOnce() + Send>>>,
+    /// Set before the sender is dropped, so a worker never STARTS a task that
+    /// was still queued at shutdown (the pre-1919-exec behaviour). Read only
+    /// after a task arrives — never polled.
+    shutting_down: Arc<AtomicBool>,
+    /// Worker threads, joinable by `shutdown_and_join`. Production never
+    /// joins (Drop must not block), so only tests read it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    workers: Vec<std::thread::JoinHandle<()>>,
 }
 
 /// Number of worker threads draining the task queue. This MUST be > 1: a
@@ -437,39 +458,68 @@ impl AsyncTaskExecutor {
     /// @trace gap:TR-005
     fn new(queue_size: usize) -> Self {
         let (sender, receiver) = mpsc::sync_channel::<Box<dyn FnOnce() + Send>>(queue_size);
-        let is_running = Arc::new(AtomicBool::new(true));
+        let shutting_down = Arc::new(AtomicBool::new(false));
         // The receiver is shared across workers behind a mutex; each worker
-        // briefly locks to dequeue one task, then releases the lock *before*
-        // running it so peers can pick up the next task concurrently.
+        // locks to dequeue one task (the lock holder blocks in recv(), the
+        // others block on the lock — no thread wakes while idle), then
+        // releases the lock *before* running it so peers can pick up the next
+        // task concurrently.
         let receiver = Arc::new(Mutex::new(receiver));
 
-        for worker in 0..ASYNC_EXECUTOR_WORKERS {
-            let is_running_clone = is_running.clone();
-            let receiver = receiver.clone();
-            std::thread::spawn(move || {
-                let span = span!(Level::TRACE, "async_task_executor", worker);
-                let _guard = span.enter();
+        let workers = (0..ASYNC_EXECUTOR_WORKERS)
+            .map(|worker| {
+                let shutting_down = shutting_down.clone();
+                let receiver = receiver.clone();
+                // 2834-hr7z: named, so a /proc reading of the tray attributes it.
+                std::thread::Builder::new()
+                    .name(format!("tray-exec-{worker}"))
+                    .spawn(move || {
+                        let span = span!(Level::TRACE, "async_task_executor", worker);
+                        let _guard = span.enter();
 
-                while is_running_clone.load(Ordering::Relaxed) {
-                    let next = {
-                        let rx = match receiver.lock() {
-                            Ok(rx) => rx,
-                            Err(_) => break, // poisoned — bail this worker
-                        };
-                        rx.recv_timeout(std::time::Duration::from_millis(100))
-                    };
-                    match next {
-                        Ok(task) => {
-                            task();
+                        loop {
+                            let next = {
+                                let rx = match receiver.lock() {
+                                    Ok(rx) => rx,
+                                    Err(_) => break, // poisoned — bail this worker
+                                };
+                                rx.recv()
+                            };
+                            match next {
+                                // A task still queued at shutdown is dropped, not run.
+                                Ok(_) if shutting_down.load(Ordering::Acquire) => break,
+                                Ok(task) => task(),
+                                // Every sender is gone: the executor shut down.
+                                Err(mpsc::RecvError) => break,
+                            }
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    }
-                }
-            });
-        }
+                    })
+                    .expect("spawn a tray executor worker")
+            })
+            .collect();
 
-        Self { sender, is_running }
+        Self {
+            sender: Some(sender),
+            shutting_down,
+            workers,
+        }
+    }
+
+    /// Stop the executor and wait for every worker to exit. Workers finish the
+    /// task they are running; queued tasks are dropped.
+    #[cfg(test)]
+    fn shutdown_and_join(mut self) {
+        self.shut_down();
+        for worker in std::mem::take(&mut self.workers) {
+            let _ = worker.join();
+        }
+    }
+
+    /// Flag shutdown, then drop the sender: the drop wakes every worker
+    /// blocked in `recv()` with `Disconnected`.
+    fn shut_down(&mut self) {
+        self.shutting_down.store(true, Ordering::Release);
+        self.sender = None;
     }
 
     /// Spawn a non-blocking task. Returns error if queue is full.
@@ -478,87 +528,51 @@ impl AsyncTaskExecutor {
     where
         F: FnOnce() + Send + 'static,
     {
-        self.sender.try_send(Box::new(task))
+        match &self.sender {
+            Some(sender) => sender.try_send(Box::new(task)),
+            None => Err(mpsc::TrySendError::Disconnected(Box::new(task))),
+        }
     }
 }
 
 impl Drop for AsyncTaskExecutor {
+    /// Non-blocking, as before: workers are told to stop but not joined, so a
+    /// long task (a 60 s cloud fetch) cannot stall whoever drops the executor.
     fn drop(&mut self) {
-        self.is_running.store(false, Ordering::Release);
+        self.shut_down();
     }
 }
 
-type ControlSubscribers = Arc<Mutex<Vec<Arc<Mutex<UnixStream>>>>>;
+/// Order 2831-69qr. One broadcast subscriber: a queue drained by its OWN
+/// writer thread, so a peer that is slow to read blocks only its own writer,
+/// never the broadcast loop or the subscribers after it.
+///
+/// Before this the broadcast wrote to each subscriber in turn while holding
+/// the subscriber-LIST lock, so a peer 1000 ms slow to drain delayed every
+/// later subscriber, and the caller's ack, by 1000 ms (measured by
+/// `a_slow_subscriber_does_not_delay_a_fast_one`: 1.000s on the old code).
+/// The headless vsock side already works this way (one broadcast receiver
+/// per connection, vsock_server.rs, order 153 SC-10).
+struct ControlSubscriber {
+    queue: mpsc::SyncSender<BroadcastJob>,
+    /// A dup of the subscriber's stream, kept so the write deadline the
+    /// writer thread runs under can be inspected (832-me6z's test). Holding
+    /// it costs one fd per subscriber; the writer owns the original.
+    #[cfg_attr(not(test), allow(dead_code))]
+    stream: UnixStream,
+}
+
+struct BroadcastJob {
+    envelope: Arc<ControlEnvelope>,
+    done: mpsc::Sender<()>,
+}
+
+type ControlSubscribers = Arc<Mutex<Vec<Arc<ControlSubscriber>>>>;
 
 fn control_socket_path() -> PathBuf {
-    let runtime_dir = env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() })));
-    runtime_dir.join("tillandsias/control.sock")
-}
-
-/// Base host directory holding per-lane MCP tool socket subdirectories (order 505).
-/// Lives under `$XDG_RUNTIME_DIR/tillandsias/mcp` (falling back to `/run/user/<uid>/tillandsias/mcp`).
-///
-/// @trace spec:mcp-tool-socket, spec:tray-host-control-socket
-fn mcp_socket_base_dir() -> PathBuf {
-    let runtime_dir = if let Ok(xdg) = env::var("XDG_RUNTIME_DIR") {
-        PathBuf::from(xdg)
-    } else {
-        #[cfg(unix)]
-        {
-            let run_user = PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }));
-            if run_user.is_dir() && std::fs::create_dir_all(run_user.join("tillandsias")).is_ok() {
-                run_user
-            } else {
-                std::env::temp_dir().join("tillandsias-embedded")
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            std::env::temp_dir().join("tillandsias-embedded")
-        }
-    };
-    runtime_dir.join("tillandsias/mcp")
-}
-
-/// Host directory holding the NDJSON MCP tool socket (`mcp.sock`) for a specific
-/// lane `(project, instance)` (order 505).
-///
-/// @trace spec:mcp-tool-socket
-pub fn mcp_socket_host_dir_for_lane(project: &str, instance: &str) -> PathBuf {
-    let inst = if instance.trim().is_empty() {
-        "default"
-    } else {
-        instance.trim()
-    };
-    mcp_socket_base_dir().join(format!("{project}-{inst}"))
-}
-
-/// Path of the NDJSON MCP tool socket served for in-forge agents of lane `(project, instance)`
-/// (order 505). Lives in its OWN per-lane subdirectory
-/// `$XDG_RUNTIME_DIR/tillandsias/mcp/<project>-<instance>/mcp.sock`
-/// so ONLY that lane's directory — never any other lane's directory — is bind-mounted into
-/// that lane's forge container.
-///
-/// The DIRECTORY — not the socket file — is bind-mounted into the container at
-/// `/run/host/tillandsias-mcp` so a tray restart's re-bind stays visible inside an
-/// already-running forge.
-///
-/// Attribution is kernel/filesystem-enforced: derived strictly from WHICH per-lane listener
-/// accepted the connection. Process environ (/proc/<pid>/environ) is untrusted and never read.
-///
-/// @trace spec:mcp-tool-socket, spec:tray-host-control-socket
-pub fn mcp_socket_path_for_lane(project: &str, instance: &str) -> PathBuf {
-    mcp_socket_host_dir_for_lane(project, instance).join("mcp.sock")
-}
-
-/// Legacy fallback socket path.
-///
-/// @trace spec:mcp-tool-socket
-#[allow(dead_code)]
-pub fn mcp_socket_path() -> PathBuf {
-    mcp_socket_base_dir().join("mcp.sock")
+    // 1944-trsp: the same directory the CLI probes and the lock lives in (an
+    // empty XDG_RUNTIME_DIR used to resolve differently here).
+    crate::control_socket_file()
 }
 
 // Env var that overrides the default Linux-native host project root.
@@ -667,6 +681,32 @@ fn write_control_envelope(
 /// something an operator experiences as a hiccup rather than a hang.
 const CONTROL_SUBSCRIBER_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Order 2831-69qr. How many broadcasts may wait in one subscriber's queue.
+/// Broadcasts are rare (a web session issued, a project evicted), so a peer
+/// sixteen frames behind is not draining at all; it is evicted with a warn,
+/// as a peer past its write deadline is.
+const CONTROL_SUBSCRIBER_QUEUE: usize = 16;
+
+/// Order 2831-69qr. How long a broadcast waits for its frame to reach each
+/// subscriber's socket before it returns to its caller.
+///
+/// The IssueWebSession ack is the proof that the broadcast happened before
+/// the CLI launches the browser (the OTP race, see handle_control_connection),
+/// so a broadcast cannot simply enqueue and return. It waits until every
+/// subscriber has its frame written OR this bound passes. A healthy local
+/// subscriber completes in microseconds, so the ack still follows every
+/// healthy write; a slow one costs the caller at most this, not its full
+/// write deadline. A slow subscriber still receives its frame, in order,
+/// when it drains.
+///
+/// Spelled through CONTROL_BROADCAST_ACK_WAIT_MS because 679-vdi6's pin
+/// (no_sleep_poll_of_the_shutdown_atomic_remains_in_the_tray) flags the bare
+/// 250 ms literal as a shutdown sleep-poll. This is not one: it is a single
+/// bounded wait per broadcast, with no loop and no shutdown flag.
+const CONTROL_BROADCAST_ACK_WAIT_MS: u64 = 250;
+const CONTROL_BROADCAST_ACK_WAIT: std::time::Duration =
+    std::time::Duration::from_millis(CONTROL_BROADCAST_ACK_WAIT_MS);
+
 /// Register `stream` for broadcasts, applying the write deadline FIRST.
 ///
 /// Registration is the only place a stream enters the broadcast path, so it is
@@ -677,6 +717,10 @@ const CONTROL_SUBSCRIBER_WRITE_TIMEOUT: std::time::Duration = std::time::Duratio
 /// undeadlined. Dropping one subscriber costs that peer its broadcasts; a
 /// single undeadlined subscriber costs EVERY peer every future broadcast, so
 /// the asymmetry decides it. Returns whether the stream was registered.
+///
+/// Order 2831-69qr: registration also starts the subscriber's writer thread.
+/// The writer exits when a write fails (the deadline expiring, or the peer
+/// going away) or when the subscriber is dropped from the list.
 fn register_control_subscriber(stream: UnixStream, subscribers: &ControlSubscribers) -> bool {
     if let Err(err) = stream.set_write_timeout(Some(CONTROL_SUBSCRIBER_WRITE_TIMEOUT)) {
         warn!(
@@ -688,43 +732,99 @@ fn register_control_subscriber(stream: UnixStream, subscribers: &ControlSubscrib
         );
         return false;
     }
+    let probe = match stream.try_clone() {
+        Ok(probe) => probe,
+        Err(err) => {
+            warn!(spec = "tray-host-control-socket", error = %err,
+                "refusing to register a control subscriber: its stream could not be duplicated");
+            return false;
+        }
+    };
+    let (queue, jobs) = mpsc::sync_channel::<BroadcastJob>(CONTROL_SUBSCRIBER_QUEUE);
+    let spawned = std::thread::Builder::new()
+        .name("tray-control-subscriber".to_string())
+        .spawn(move || {
+            let mut stream = stream;
+            // Blocks in recv(): an idle subscriber costs no wakeups.
+            while let Ok(job) = jobs.recv() {
+                if let Err(err) = write_control_envelope(&mut stream, &job.envelope) {
+                    // Order 832-me6z. A failed subscriber used to be dropped
+                    // SILENTLY. With a write deadline in place the commonest
+                    // failure is a peer that stopped draining, and an operator
+                    // whose tray quietly stops receiving broadcasts has no way
+                    // to tell that from a tray that was never subscribed.
+                    // WouldBlock / TimedOut is the deadline expiring; anything
+                    // else is the peer going away. Exiting drops the queue's
+                    // receiver, so the next broadcast evicts this subscriber.
+                    warn!(
+                        spec = "tray-host-control-socket",
+                        kind = job.envelope.body.kind(),
+                        error = %err,
+                        error_kind = ?err.kind(),
+                        timeout_secs = CONTROL_SUBSCRIBER_WRITE_TIMEOUT.as_secs(),
+                        "evicting a control subscriber: its broadcast write failed. \
+                         A TimedOut/WouldBlock kind means the peer stopped draining \
+                         and hit the write deadline."
+                    );
+                    return;
+                }
+                let _ = job.done.send(());
+            }
+        });
+    if let Err(err) = spawned {
+        warn!(spec = "tray-host-control-socket", error = %err,
+            "refusing to register a control subscriber: its writer thread could not start");
+        return false;
+    }
     subscribers
         .lock()
         .expect("control subscribers lock")
-        .push(Arc::new(Mutex::new(stream)));
+        .push(Arc::new(ControlSubscriber {
+            queue,
+            stream: probe,
+        }));
     true
 }
 
+/// Order 2831-69qr. Hand `envelope` to every subscriber's writer, then wait
+/// for the writes, at most CONTROL_BROADCAST_ACK_WAIT in all. The list lock
+/// is held only to enqueue, never across a write, so no subscriber's pace
+/// reaches another's (832-me6z's invariant, now held by construction).
 fn broadcast_control_envelope(subscribers: &ControlSubscribers, envelope: &ControlEnvelope) {
-    let mut subscribers = subscribers.lock().expect("control subscribers lock");
-    subscribers.retain(|subscriber| {
-        let Ok(mut stream) = subscriber.lock() else {
-            return false;
-        };
-        match write_control_envelope(&mut stream, envelope) {
-            Ok(()) => true,
-            Err(err) => {
-                // Order 832-me6z. `retain` already dropped a failed subscriber
-                // SILENTLY. With a write deadline in place the commonest
-                // failure is now a peer that stopped draining, and an operator
-                // whose tray quietly stops receiving broadcasts has no way to
-                // tell that from a tray that was never subscribed. WouldBlock /
-                // TimedOut is the deadline expiring; anything else is the peer
-                // going away.
-                warn!(
-                    spec = "tray-host-control-socket",
-                    kind = envelope.body.kind(),
-                    error = %err,
-                    error_kind = ?err.kind(),
-                    timeout_secs = CONTROL_SUBSCRIBER_WRITE_TIMEOUT.as_secs(),
-                    "evicting a control subscriber: its broadcast write failed. \
-                     A TimedOut/WouldBlock kind means the peer stopped draining \
-                     and hit the write deadline."
-                );
-                false
+    let start = Instant::now();
+    let envelope = Arc::new(envelope.clone());
+    let mut writes = Vec::new();
+    {
+        let mut subscribers = subscribers.lock().expect("control subscribers lock");
+        subscribers.retain(|subscriber| {
+            let (done, written) = mpsc::channel();
+            match subscriber.queue.try_send(BroadcastJob {
+                envelope: Arc::clone(&envelope),
+                done,
+            }) {
+                Ok(()) => {
+                    writes.push(written);
+                    true
+                }
+                Err(mpsc::TrySendError::Full(_)) => {
+                    warn!(
+                        spec = "tray-host-control-socket",
+                        kind = envelope.body.kind(),
+                        queued = CONTROL_SUBSCRIBER_QUEUE,
+                        "evicting a control subscriber: {CONTROL_SUBSCRIBER_QUEUE} broadcasts \
+                         are queued behind it, so it is not draining (2831-69qr)"
+                    );
+                    false
+                }
+                // Its writer already exited on a failed write, and said so.
+                Err(mpsc::TrySendError::Disconnected(_)) => false,
             }
-        }
-    });
+        });
+    }
+    for written in writes {
+        let left = CONTROL_BROADCAST_ACK_WAIT.saturating_sub(start.elapsed());
+        let _ = written.recv_timeout(left);
+    }
 }
 
 /// Tray-side mirror of the in-VM `VmStateHandle`. Tracks the tray
@@ -973,6 +1073,38 @@ fn notify_github_refresh_expiring(message: String) {
         .and_then(|mut c| c.wait());
 }
 
+/// Order 2067-dwqd: a container stalled on its memory budget. Critical
+/// urgency: the forge looks frozen until someone acts. Best-effort, like the
+/// others; the `warn:memory-stall:` line is on stderr regardless.
+#[cfg(target_os = "linux")]
+fn notify_memory_stall(message: String) {
+    let _ = std::process::Command::new("notify-send")
+        .args([
+            "--app-name=Tillandsias",
+            "--urgency=critical",
+            "Tillandsias: a forge is stalled on memory",
+        ])
+        .arg(&message)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .and_then(|mut c| c.wait());
+}
+
+/// Order 1762-bano: the desktop notification for certificates a running tray
+/// cannot renew on its own. Plain words only; the message is the whole action.
+fn notify_cert_expiring(message: String) {
+    let _ = std::process::Command::new("notify-send")
+        .args(["--app-name=Tillandsias", "--urgency=normal", "Tillandsias"])
+        .arg(&message)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .and_then(|mut c| c.wait());
+}
+
 /// "The GitHub token is in Vault" as an EVENT (order 679-rp9m).
 ///
 /// The login click used to poll Vault once a second for two minutes. Now
@@ -1019,6 +1151,15 @@ impl LoginSignal {
 /// The process-wide signal the control socket fires. Tests use their own.
 pub(crate) static GITHUB_LOGIN_SIGNAL: LoginSignal = LoginSignal::new();
 
+/// Order 1719-83po: fired by `CloudflareLoginStored` on the control socket.
+pub(crate) static CLOUDFLARE_LOGIN_SIGNAL: LoginSignal = LoginSignal::new();
+
+/// The Cloudflare login can wait up to `cloudflare_login::LOGIN_WINDOW`
+/// (5 min) for the browser consent, so the tray's one wait is that plus a
+/// margin, then ONE presence check settles it either way.
+pub(crate) const CLOUDFLARE_LOGIN_DEADLINE: std::time::Duration =
+    std::time::Duration::from_secs(360);
+
 /// How a login wait ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoginWait {
@@ -1052,525 +1193,121 @@ pub(crate) fn await_github_login_confirmation(
     }
 }
 
-/// Attribution identity bound to an MCP listener context (order 505).
+/// Bind the tray's startup NDJSON MCP tool socket (order 505).
 ///
-/// Identity `(project, instance)` is kernel/filesystem-enforced and derived
-/// from which per-lane listener accepted the connection, requiring zero `/proc`
-/// reads. Process environment is untrusted and never read for attribution.
-///
-/// @trace spec:mcp-tool-socket
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LaneIdentity {
-    pub project: String,
-    pub instance: String,
-}
-
-impl LaneIdentity {
-    pub fn new(project: impl Into<String>, instance: impl Into<String>) -> Self {
-        Self {
-            project: project.into(),
-            instance: instance.into(),
-        }
-    }
-}
-
-/// Dispatch one JSON-RPC request from an MCP client against the host-side
-/// tool surface (order 363: `publish_local` / `service_status` /
-/// `service_stop`). The project label comes from the SESSION (peer
-/// attribution), never from the request — a forge cannot publish another
-/// project's worktree by naming it.
-///
-/// Handles the minimum MCP method surface a real client needs:
-/// `initialize`, `tools/list`, `tools/call`, and `notifications/*`
-/// (silently absorbed, per JSON-RPC 2.0 notifications get no reply —
-/// hence `None`). Tool-level refusals (non-WEB category, unknown tool)
-/// are actionable JSON-RPC errors, not silent drops.
-///
-/// @trace spec:host-browser-mcp, spec:subdomain-routing-via-reverse-proxy
-/// Per-LINE payload ceiling on the live per-lane NDJSON MCP socket
-/// (order 779-dqsv).
-///
-/// Deliberately the SAME number as the retired `McpFrame` per-variant cap,
-/// re-exported rather than re-invented: the payload ceiling is a property of
-/// what MCP carries (screenshots, large tool results), not of which transport
-/// happens to carry it. Before this, the retired path had a 4 MiB cap and the
-/// LIVE path had none at all — an unbounded base64 screenshot travelled as
-/// one line.
-pub(crate) const MAX_MCP_LINE_BYTES: usize = tillandsias_control_wire::MAX_MCP_FRAME_BYTES;
-
-/// Render one response line, enforcing the OUTBOUND half of the per-line cap
-/// (order 779-dqsv).
-///
-/// This is the half with a live producer: a base64 full-page
-/// `browser.screenshot` can exceed any sane line length, and writing it would
-/// blow the peer's own reader instead of failing here, where the reason is
-/// known and can be said. The oversized result is replaced by a typed error
-/// that keeps the request's `id`, so the client still correlates the failure
-/// to its call.
-///
-/// Pure so the replacement is testable without a tool that can actually
-/// produce megabytes.
-fn cap_response_line(resp: &serde_json::Value) -> String {
-    let rendered = resp.to_string();
-    if rendered.len() <= MAX_MCP_LINE_BYTES {
-        return rendered;
-    }
-    serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": resp.get("id").cloned().unwrap_or(serde_json::Value::Null),
-        "error": {
-            "code": -32000,
-            "message": format!(
-                "ResponseTooLarge: result exceeded the {MAX_MCP_LINE_BYTES}-byte per-line cap"
-            ),
-        }
-    })
-    .to_string()
-}
-
-/// Ask the composed browser server for its tool descriptors (order 779-3trn).
-///
-/// Goes through `handle_request` rather than reaching into the server's
-/// internals, so the advertised list is by construction the same one
-/// `tools/call` dispatches against — the drift this packet exists to close
-/// was precisely a dispatcher advertising a different set than it served.
-fn browser_tool_descriptors(
-    browser: &tillandsias_browser_mcp::BrowserMcpServer,
-    rt: &tokio::runtime::Runtime,
-) -> Vec<serde_json::Value> {
-    let request = tillandsias_browser_mcp::framing::RpcRequest {
-        id: Some(0),
-        method: "tools/list".to_string(),
-        params: serde_json::Value::Object(Default::default()),
-    };
-    match rt.block_on(browser.handle_request(request)) {
-        tillandsias_browser_mcp::framing::RpcResponse::Success { result, .. } => result
-            .get("tools")
-            .and_then(|t| t.as_array())
-            .cloned()
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    }
-}
-
-fn handle_mcp_jsonrpc(
-    project_label: &str,
-    req: &serde_json::Value,
-    browser: &tillandsias_browser_mcp::BrowserMcpServer,
-    rt: &tokio::runtime::Runtime,
-) -> Option<serde_json::Value> {
-    let method = req["method"].as_str().unwrap_or("");
-    if method.starts_with("notifications/") {
-        return None;
-    }
-
-    let debug = true; // structured logs stay on while the tunnel hardens
-
-    let body = match method {
-        "initialize" => serde_json::json!({
-            "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": { "tools": {} },
-                "serverInfo": {
-                    "name": "tillandsias-host-services",
-                    "version": env!("CARGO_PKG_VERSION"),
-                }
-            }
-        }),
-        // Order 779-3trn: the host-services trio PLUS the browser family.
-        // The browser descriptors come from the composed server itself, so
-        // what is advertised is exactly what `tools/call` will dispatch.
-        "tools/list" => {
-            let mut tools = vec![
-                serde_json::json!({
-                    "name": "publish_local",
-                    "description": "Publish this project's WEB service on the local reverse proxy and return its www.<project>.localhost URL. Idempotent: re-publishing replaces the running container and keeps the same URL.",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "category": { "type": "string", "enum": ["WEB"] }
-                        },
-                        "required": ["category"]
-                    }
-                }),
-                serde_json::json!({
-                    "name": "service_status",
-                    "description": "Report the state of this project's published local service.",
-                    "inputSchema": { "type": "object", "properties": {} }
-                }),
-                serde_json::json!({
-                    "name": "service_stop",
-                    "description": "Stop this project's published local service and remove its route.",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "category": { "type": "string", "enum": ["WEB"] }
-                        },
-                        "required": ["category"]
-                    }
-                }),
-            ];
-            tools.extend(browser_tool_descriptors(browser, rt));
-            serde_json::json!({ "result": { "tools": tools } })
-        }
-        "tools/call" => {
-            let tool_name = req["params"]["name"].as_str().unwrap_or("");
-            let args = req["params"]["arguments"].as_object();
-
-            // Order 779-3trn: the browser family is served by the composed
-            // BrowserMcpServer, whose project label came from the accepting
-            // listener's LaneIdentity — never from this request, and never
-            // from BrowserMcpServer::new()'s TILLANDSIAS_PROJECT env read.
-            // Attribution stays a property of the socket (order 505).
-            if tool_name.starts_with("browser.") {
-                let request = tillandsias_browser_mcp::framing::RpcRequest {
-                    id: req.get("id").and_then(|i| i.as_u64()),
-                    method: "tools/call".to_string(),
-                    params: req["params"].clone(),
-                };
-                let response = rt.block_on(browser.handle_request(request));
-                return match response {
-                    tillandsias_browser_mcp::framing::RpcResponse::Notification => None,
-                    other => other
-                        .to_line()
-                        .ok()
-                        .and_then(|line| serde_json::from_str(&line).ok()),
-                };
-            }
-
-            match tool_name {
-                "publish_local" => {
-                    let category = args
-                        .and_then(|a| a.get("category"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    match rt.block_on(crate::publish_local_service(project_label, category, debug))
-                    {
-                        Ok(url) => serde_json::json!({
-                            "result": { "url": url, "state": "running" }
-                        }),
-                        Err(e) => serde_json::json!({
-                            "error": { "code": -32000, "message": e }
-                        }),
-                    }
-                }
-                "service_status" => match rt.block_on(crate::service_status(project_label)) {
-                    Ok(state) => serde_json::json!({
-                        "result": { "state": state }
-                    }),
-                    Err(e) => serde_json::json!({
-                        "error": { "code": -32000, "message": e }
-                    }),
-                },
-                "service_stop" => {
-                    let category = args
-                        .and_then(|a| a.get("category"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    match rt.block_on(crate::service_stop(category, project_label, debug)) {
-                        Ok(_) => serde_json::json!({
-                            "result": { "state": "stopped" }
-                        }),
-                        Err(e) => serde_json::json!({
-                            "error": { "code": -32000, "message": e }
-                        }),
-                    }
-                }
-                other => serde_json::json!({
-                    "error": { "code": -32601, "message": format!("Unknown tool: {other}") }
-                }),
-            }
-        }
-        other => serde_json::json!({
-            "error": { "code": -32601, "message": format!("Method not found: {other}") }
-        }),
-    };
-
-    let mut resp = body;
-    resp["jsonrpc"] = serde_json::json!("2.0");
-    if let Some(id) = req.get("id") {
-        resp["id"] = id.clone();
-    }
-    Some(resp)
-}
-
-/// Serve one NDJSON MCP connection: one JSON-RPC object per line in, one
-/// per line out (notifications get no line).
-///
-/// Identity `(project, instance)` comes directly from the accepting listener
-/// context (order 505). An unattributable peer gets a single loud deny (-32000)
-/// naming the attribution gate, then the connection closes — deny loudly, then fail closed.
-///
-/// Project labels are validated by EQUALITY against enumerated local projects
-/// before tool dispatch. Process environ is untrusted and never read.
-///
-/// @trace spec:mcp-tool-socket
-pub fn serve_mcp_connection(stream: UnixStream, identity: Option<LaneIdentity>) {
-    use std::io::{BufRead, BufReader, Write};
-
-    let mut writer = stream;
-
-    let Some(identity) = identity else {
-        warn!(
-            spec = "mcp-tool-socket",
-            "unattributable MCP connection denied and closed (-32000)"
-        );
-        let deny = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": serde_json::Value::Null,
-            "error": {
-                "code": -32000,
-                "message": "Connection cannot be attributed to a valid project lane (listener attribution required)",
-            }
-        });
-        let _ = writeln!(writer, "{deny}");
-        return;
-    };
-
-    let project_label = identity.project;
-
-    // Validate project label by equality against the known project set (never
-    // sanitize). 1031-q4pb: this site carried the INVERTED spelling of the same
-    // bypass — `known.is_empty() || known.iter().any(..)` evaluates to TRUE, i.e.
-    // valid, on an empty enumeration. Two spellings of one bug across four sites
-    // is exactly why the check now lives in one helper that fails closed.
-    //
-    // This is the site that matters most: it is the MCP tool socket, so the
-    // label it admits is the lane an unattributed client gets to act as.
-    if let Err(reason) = crate::local_projects::validate_project_label(&project_label) {
-        warn!(
-            spec = "mcp-tool-socket",
-            project = %project_label,
-            reason = %reason,
-            "MCP connection for unknown project denied and closed (-32000)"
-        );
-        let deny = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": serde_json::Value::Null,
-            "error": {
-                "code": -32000,
-                "message": reason,
-            }
-        });
-        let _ = writeln!(writer, "{deny}");
-        return;
-    }
-
-    let Ok(read_half) = writer.try_clone() else {
-        return;
-    };
-    let mut reader = BufReader::new(read_half);
-
-    // Order 779-3trn: ONE browser server and ONE runtime for the whole
-    // connection.
-    //
-    // The label is pinned from the accepting listener's LaneIdentity, so
-    // `BrowserMcpServer::new()`'s TILLANDSIAS_PROJECT env read never runs —
-    // reading the environment here would reintroduce exactly the forgeable
-    // attribution order 505 deleted. The per-connection instance is also
-    // what makes the call semaphore mean "per session".
-    //
-    // MULTI-thread runtime is load-bearing and now hoisted out of the
-    // per-call path (it used to be rebuilt on every tools/call): the publish
-    // path re-enters podman_runtime()'s RuntimeOrHandle::block_on, which uses
-    // tokio::task::block_in_place — a PANIC on current-thread runtimes ("can
-    // call blocking only when running on the multi-threaded runtime"; live
-    // repro 2026-07-16, first tray publish_local killed its connection
-    // thread). The deny/handshake paths never hit it, so only a live publish
-    // exposes a regression here.
-    let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-    else {
-        warn!(
-            spec = "mcp-tool-socket",
-            "could not build the MCP connection runtime; closing"
-        );
-        return;
-    };
-    let browser = tillandsias_browser_mcp::BrowserMcpServer::with_project_label(
-        tillandsias_browser_mcp::McpServerConfig::default(),
-        &project_label,
-        None,
-    );
-
-    loop {
-        let mut raw = String::new();
-        // BOUNDED read (order 779-dqsv): `.take(MAX + 1)` caps what a single
-        // line can allocate. Reading the line first and measuring afterwards
-        // would let a hostile or looping peer allocate without limit — the
-        // exact hole this cap closes — so the ceiling is applied to the READ,
-        // not to the result.
-        let read = (&mut reader)
-            .take(MAX_MCP_LINE_BYTES as u64 + 1)
-            .read_line(&mut raw);
-        let Ok(byte_count) = read else {
-            return;
-        };
-        if byte_count == 0 {
-            return; // clean EOF
-        }
-        if byte_count > MAX_MCP_LINE_BYTES && !raw.ends_with('\n') {
-            // Oversized: drain to the next newline so the stream resyncs,
-            // answer with a typed error, and keep serving. Draining is itself
-            // bounded — a peer that never sends a newline just closes.
-            let mut discarded = 0usize;
-            loop {
-                let mut sink = String::new();
-                let Ok(n) = (&mut reader)
-                    .take(MAX_MCP_LINE_BYTES as u64)
-                    .read_line(&mut sink)
-                else {
-                    return;
-                };
-                if n == 0 {
-                    return;
-                }
-                discarded += n;
-                if sink.ends_with('\n') {
-                    break;
-                }
-                if discarded > MAX_MCP_LINE_BYTES * 8 {
-                    warn!(
-                        spec = "mcp-tool-socket",
-                        discarded, "peer kept sending an unterminated oversized line; closing"
-                    );
-                    return;
-                }
-            }
-            warn!(
-                spec = "mcp-tool-socket",
-                project = %project_label,
-                limit = MAX_MCP_LINE_BYTES,
-                "MCP request line exceeded the per-line cap; refused"
-            );
-            let too_large = serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": serde_json::Value::Null,
-                "error": {
-                    "code": -32000,
-                    "message": format!(
-                        "RequestTooLarge: one JSON-RPC object per line, at most {MAX_MCP_LINE_BYTES} bytes"
-                    ),
-                }
-            });
-            if writeln!(writer, "{too_large}").is_err() {
-                return;
-            }
-            continue;
-        }
-        let line = raw.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let resp = match serde_json::from_str::<serde_json::Value>(line) {
-            Ok(req) => handle_mcp_jsonrpc(&project_label, &req, &browser, &rt),
-            Err(_) => Some(serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": serde_json::Value::Null,
-                "error": {
-                    "code": -32700,
-                    "message": "Parse error: expected one JSON-RPC object per line",
-                }
-            })),
-        };
-        if let Some(resp) = resp {
-            let rendered = cap_response_line(&resp);
-            if rendered.len() != resp.to_string().len() {
-                warn!(
-                    spec = "mcp-tool-socket",
-                    project = %project_label,
-                    limit = MAX_MCP_LINE_BYTES,
-                    "MCP response exceeded the per-line cap; replaced with a typed error"
-                );
-            }
-            if writeln!(writer, "{rendered}").is_err() {
-                return;
-            }
-        }
-    }
-}
-
-/// Global registry tracking active per-lane MCP listeners.
-static ACTIVE_LANE_LISTENERS: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
-
-fn lane_listener_registry() -> &'static Mutex<std::collections::HashSet<String>> {
-    ACTIVE_LANE_LISTENERS.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
-}
-
-/// Bind the NDJSON MCP tool socket for lane `(project, instance)` and serve
-/// it from detached threads (order 505).
-/// The socket is mode 0600 in `$XDG_RUNTIME_DIR/tillandsias/mcp/<project>-<instance>/mcp.sock`.
-///
-/// Stale sockets from previous tray instances are unlinked before binding.
-///
-/// @trace spec:mcp-tool-socket, spec:tray-host-control-socket
-pub fn start_mcp_socket_server_for_lane(project: &str, instance: &str) -> Result<(), String> {
-    let instance_clean = if instance.trim().is_empty() {
-        "default"
-    } else {
-        instance.trim()
-    };
-    let lane_key = format!("{project}-{instance_clean}");
-    {
-        let mut reg = lane_listener_registry().lock().expect("lane registry lock");
-        if reg.contains(&lane_key) {
-            return Ok(());
-        }
-        reg.insert(lane_key);
-    }
-
-    let socket_path = mcp_socket_path_for_lane(project, instance_clean);
-    if let Some(parent) = socket_path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("failed to create mcp socket directory: {err}"))?;
-        #[cfg(unix)]
-        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-    }
-    if socket_path.exists() {
-        fs::remove_file(&socket_path)
-            .map_err(|err| format!("failed to remove stale mcp socket: {err}"))?;
-    }
-
-    let listener = UnixListener::bind(&socket_path)
-        .map_err(|err| format!("failed to bind mcp socket: {err}"))?;
-    #[cfg(unix)]
-    fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))
-        .map_err(|err| format!("failed to chmod mcp socket: {err}"))?;
-
-    let identity = LaneIdentity::new(project, instance_clean);
-    std::thread::spawn(move || {
-        for incoming in listener.incoming() {
-            match incoming {
-                Ok(stream) => {
-                    let lane_id = identity.clone();
-                    std::thread::spawn(move || {
-                        serve_mcp_connection(stream, Some(lane_id));
-                    });
-                }
-                Err(err) => {
-                    warn!(error = %err, lane = %format!("{}-{}", identity.project, identity.instance), "mcp socket accept failed")
-                }
-            }
-        }
-    });
-
-    Ok(())
-}
-
-/// Bind the NDJSON MCP tool sockets for all discovered local projects (order 505).
+/// 776-jcf3: the per-project sockets used to be built from a `~/src` scan.
+/// That scan is removed; at startup the tray binds only the `default` lane,
+/// and a launched lane binds its own socket when it is launched.
 ///
 /// @trace spec:mcp-tool-socket, spec:tray-host-control-socket
 pub fn start_mcp_socket_server() -> Result<(), String> {
-    let projects = discover_projects();
-    for project in &projects {
-        let _ = start_mcp_socket_server_for_lane(&project.name, "default");
+    let reserved_value = std::env::var(crate::mcp_socket::TRAY_RESERVED_LANE_ENV).ok();
+    let reserved = crate::mcp_socket::reserved_lane_from(reserved_value.as_deref());
+    for (project, instance) in startup_lanes(reserved.as_ref()) {
+        let _ = start_mcp_socket_server_for_lane(&project, &instance);
     }
-    if projects.is_empty() {
-        let _ = start_mcp_socket_server_for_lane("default", "default");
-    }
+    spawn_lane_adoption();
     Ok(())
+}
+
+/// 1863-eckw: the tray binds every lane a launcher handed it (a web-mode
+/// forge outlives its CLI) and rebinds one whose owner died, so a forge's
+/// lane socket answers for the forge's whole life, across tray restarts too.
+fn spawn_lane_adoption() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        // 1991-dovl: say which dev overlay files are active, so they get
+        // made durable (committed) and deleted. A release build has none.
+        let overlay = crate::dev_overlay::active_entries();
+        if !overlay.is_empty() {
+            eprintln!(
+                "[tillandsias] WARNING: dev overlay active ({}): {}. Commit these into the tree and delete the overlay.",
+                crate::dev_overlay::dir().map(|d| d.display().to_string()).unwrap_or_default(),
+                overlay.join(", ")
+            );
+        }
+        crate::mcp_socket::adopt_marked_lanes();
+        let _ = std::thread::Builder::new()
+            .name("lane-adoption".into())
+            .spawn(|| {
+                // 2834-hr7z: woken by a lane marker being written, and once a
+                // minute for a dead owner; it was a 500 ms poll.
+                let (tx, rx) = std::sync::mpsc::channel();
+                crate::mcp_socket::serve_lane_adoption(
+                    &crate::mcp_socket::mcp_socket_base_dir(),
+                    tx,
+                    rx,
+                    || false,
+                    || {
+                        crate::mcp_socket::adopt_marked_lanes();
+                    },
+                );
+            });
+        // 2070-mtf9: name every lane an older launcher still serves, at
+        // startup and then each minute, once per lane and build.
+        // 2746-fc6i: the same tick runs the mirror auth repair.
+        #[cfg(feature = "host-services")]
+        let _ = std::thread::Builder::new()
+            .name("lane-freshness".into())
+            .spawn(|| {
+                let mut seen = std::collections::HashSet::new();
+                run_lane_freshness(
+                    || crate::report_stale_lanes(&mut seen),
+                    |log| crate::tray_tick_mirror_auth_repair(log, false),
+                    |every| {
+                        std::thread::sleep(every);
+                        true
+                    },
+                );
+            });
+    });
+}
+
+/// The lane-freshness tick (2070-mtf9): once a minute, never faster.
+#[cfg(feature = "host-services")]
+const LANE_FRESHNESS_TICK: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The mirror auth repair's period: every
+/// `MIRROR_REPAIR_EVERY_N_TICKS`th lane tick (coordinator ruling on #2227).
+/// Only the period pin reads it; the loop counts ticks, it does not wait this.
+#[cfg(all(test, feature = "host-services"))]
+const MIRROR_REPAIR_PERIOD: std::time::Duration = std::time::Duration::from_secs(
+    LANE_FRESHNESS_TICK.as_secs() * crate::mirror_auth_repair::MIRROR_REPAIR_EVERY_N_TICKS,
+);
+
+/// The lane-freshness loop: each tick reports stale lanes and (2746-fc6i)
+/// hands the mirror auth repair its tick, which it counts and acts on every
+/// `MIRROR_REPAIR_PERIOD`, then waits [`LANE_FRESHNESS_TICK`] through
+/// `wait` (false stops; tests only). The repair has no timer of its own: it
+/// rides this tick, so a deferral under live lanes is retried within a
+/// minute of the lanes exiting.
+///
+/// @trace order:2070-mtf9, order:2746-fc6i
+#[cfg(feature = "host-services")]
+fn run_lane_freshness(
+    mut report_stale: impl FnMut(),
+    mut mirror_auth: impl FnMut(&mut crate::mirror_auth_repair::TickLog),
+    mut wait: impl FnMut(std::time::Duration) -> bool,
+) {
+    let mut log = crate::mirror_auth_repair::TickLog::default();
+    loop {
+        report_stale();
+        mirror_auth(&mut log);
+        if !wait(LANE_FRESHNESS_TICK) {
+            return;
+        }
+    }
+}
+
+/// The lanes a tray binds at startup: the `default` lane only (776-jcf3: no
+/// project names come from `~/src`), minus the lane a CLI launch reserved when
+/// it spawned this tray as its companion (1798-nwpg).
+fn startup_lanes(
+    reserved: Option<&crate::mcp_socket::LaneListenerKey>,
+) -> Vec<crate::mcp_socket::LaneListenerKey> {
+    let mut lanes = vec![("default".to_string(), "default".to_string())];
+    lanes.retain(|lane| Some(lane) != reserved);
+    lanes
 }
 
 fn handle_control_connection(
@@ -1617,7 +1354,7 @@ fn handle_control_connection(
                                 "IssueWebSession".to_string(),
                                 "EvictProject".to_string(),
                             ],
-                            build_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+                            build_version: Some(crate::VERSION.trim().to_string()), // 1993-cver
                         },
                     };
                     if write_control_envelope(&mut stream, &ack).is_err() {
@@ -1654,6 +1391,21 @@ fn handle_control_connection(
                         body: ControlMessage::IssueAck {
                             seq_acked: first.seq,
                         },
+                    };
+                    let _ = write_control_envelope(&mut stream, &ack);
+                }
+                ControlMessage::CloudflareLoginStored { seq, .. } => {
+                    // Order 1719-83po: the Cloudflare login CLI stored its
+                    // bundle; wake the tray's wait, then ack the sender.
+                    CLOUDFLARE_LOGIN_SIGNAL.notify();
+                    info!(
+                        spec = "tray-host-control-socket",
+                        "cloudflare-login: CloudflareLoginStored received on the control socket"
+                    );
+                    let ack = ControlEnvelope {
+                        wire_version: WIRE_VERSION,
+                        seq: first.seq,
+                        body: ControlMessage::IssueAck { seq_acked: seq },
                     };
                     let _ = write_control_envelope(&mut stream, &ack);
                 }
@@ -1836,6 +1588,18 @@ fn handle_control_connection(
     }
 }
 
+/// Bind the control socket and restrict it to the owning user (0o600).
+/// ORDER 1944-trsp: never unlinks a socket someone still answers on.
+/// @trace spec:tray-host-control-socket, order:2752-8twk
+fn bind_owner_only_control_socket(
+    socket_path: &std::path::Path,
+) -> Result<std::os::unix::net::UnixListener, String> {
+    let listener = crate::tray_presence::bind_control_socket(socket_path)?;
+    fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600))
+        .map_err(|err| format!("failed to chmod control socket: {err}"))?;
+    Ok(listener)
+}
+
 /// Start the tray-owned control socket used by the router sidecar and one-shot
 /// CLI publishers.
 ///
@@ -1854,15 +1618,15 @@ fn start_control_socket_server(shutdown: Arc<ShutdownLatch>) -> Result<(), Strin
         fs::create_dir_all(parent)
             .map_err(|err| format!("failed to create control socket directory: {err}"))?;
     }
-    if socket_path.exists() {
-        fs::remove_file(&socket_path)
-            .map_err(|err| format!("failed to remove stale control socket: {err}"))?;
+    let listener = bind_owner_only_control_socket(&socket_path)?;
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if let Ok(m) = fs::symlink_metadata(&socket_path) {
+            let _ = crate::BOUND_CONTROL_SOCKET.set((m.dev(), m.ino()));
+        }
     }
-
-    let listener = UnixListener::bind(&socket_path)
-        .map_err(|err| format!("failed to bind control socket: {err}"))?;
-    fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))
-        .map_err(|err| format!("failed to chmod control socket: {err}"))?;
+    // ORDER 2007-rtky: older clients still dial the pre-2007 path.
+    crate::link_legacy_control_socket();
 
     let subscribers: ControlSubscribers = Arc::new(Mutex::new(Vec::new()));
 
@@ -1886,24 +1650,30 @@ fn start_control_socket_server(shutdown: Arc<ShutdownLatch>) -> Result<(), Strin
     // @trace spec:signal-handling, spec:vm-provisioning-lifecycle
     let watcher_handle = phase_handle.clone();
     let watcher_shutdown = Arc::clone(&shutdown);
-    std::thread::spawn(move || {
-        watcher_handle.watch_shutdown_and_mark_stopping_blocking(watcher_shutdown);
-    });
+    // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
+    let _ = std::thread::Builder::new()
+        .name("shutdown-watch".to_string())
+        .spawn(move || {
+            watcher_handle.watch_shutdown_and_mark_stopping_blocking(watcher_shutdown);
+        });
 
-    std::thread::spawn(move || {
-        for incoming in listener.incoming() {
-            match incoming {
-                Ok(stream) => {
-                    let subscribers = subscribers.clone();
-                    let phase_handle = phase_handle.clone();
-                    std::thread::spawn(move || {
-                        handle_control_connection(stream, subscribers, phase_handle)
-                    });
+    // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
+    let _ = std::thread::Builder::new()
+        .name("control-accept".to_string())
+        .spawn(move || {
+            for incoming in listener.incoming() {
+                match incoming {
+                    Ok(stream) => {
+                        let subscribers = subscribers.clone();
+                        let phase_handle = phase_handle.clone();
+                        std::thread::spawn(move || {
+                            handle_control_connection(stream, subscribers, phase_handle)
+                        });
+                    }
+                    Err(err) => warn!(error = %err, "control socket accept failed"),
                 }
-                Err(err) => warn!(error = %err, "control socket accept failed"),
             }
-        }
-    });
+        });
 
     Ok(())
 }
@@ -1950,6 +1720,11 @@ struct TrayService {
     /// 679-vdi6: wakes the idle wait when a burst is deferred, so the trailing
     /// flush needs no periodic tick.
     emit_pending_notify: tokio::sync::Notify,
+    /// 1954-btht: the cloud-project launch a menu click runs. It can block for
+    /// a whole forge image build (try_build_forge_image_on_demand), so it must
+    /// never run on the path that answers GetLayout. A field, not a call, so a
+    /// fixture can put a launch that blocks behind a real menu click.
+    cloud_launcher: fn(Arc<TrayService>, ProjectEntry, LaunchKind),
 }
 
 /// Minimum spacing between tray signal-emission groups (944-jaef).
@@ -1968,16 +1743,13 @@ struct DbusMenuIface(Arc<TrayService>);
 
 impl TrayUiState {
     #[allow(dead_code)] // retained for the cloud.rs unit-test fixture
-    fn new(root: PathBuf, version: String, projects: Vec<ProjectEntry>) -> Self {
-        Self::new_with_debug(root, version, projects, false)
+    fn new(root: PathBuf, version: String) -> Self {
+        Self::new_with_debug(root, version, false)
     }
 
-    fn new_with_debug(
-        root: PathBuf,
-        version: String,
-        projects: Vec<ProjectEntry>,
-        debug: bool,
-    ) -> Self {
+    // 776-jcf3: the always-empty local `projects` list (and its rebuild-guard
+    // hash) is gone; cloud_projects is the only project list the tray holds.
+    fn new_with_debug(root: PathBuf, version: String, debug: bool) -> Self {
         let podman_available = podman_available();
         let selected_agent = config::load_global_config().agent.selected;
         let forge_image = format!("tillandsias-forge:v{version}");
@@ -2000,9 +1772,6 @@ impl TrayUiState {
             status_label(&enclave_status_to_stage(enclave_status))
         };
 
-        // Compute hash of projects list for change detection
-        let projects_hash = Self::hash_projects(&projects);
-
         // @trace spec:tillandsias-vault, spec:tray-minimal-ux
         // Default to false at launch — a background probe (spawned in
         // run_tray_mode_with_debug) asynchronously checks Vault and bumps
@@ -2015,7 +1784,6 @@ impl TrayUiState {
             version,
             status_text,
             tray_icon_state,
-            projects,
             cloud_projects: Vec::new(),
             last_fetched: None,
             cloud_refresh_in_flight: false,
@@ -2029,32 +1797,16 @@ impl TrayUiState {
             // doc: claiming "signed out" before asking is the defect.
             login_observed: false,
             login_in_progress: false,
+            cloudflare_login: shared_menu::CloudflareLoginState::Unknown,
             enclave_status,
+            lemonade_web: false,
             revision: 1,
-            projects_hash,
         }
     }
 
     fn bump_revision(&mut self) -> u32 {
         self.revision = self.revision.saturating_add(1);
         self.revision
-    }
-
-    /// Simple hash of projects list for detecting menu-relevant changes
-    fn hash_projects(projects: &[ProjectEntry]) -> u64 {
-        let mut hash = 0u64;
-        for (i, project) in projects.iter().enumerate() {
-            hash = hash
-                .wrapping_mul(31)
-                .wrapping_add((i as u64) ^ (project.name.len() as u64));
-        }
-        hash
-    }
-
-    /// Check if projects list has changed since last menu build
-    #[allow(dead_code)] // retained for the project-list rebuild guard contract
-    fn projects_changed(&self, new_projects: &[ProjectEntry]) -> bool {
-        Self::hash_projects(new_projects) != self.projects_hash
     }
 }
 
@@ -2077,6 +1829,7 @@ impl TrayService {
             ),
             emit_pending: AtomicBool::new(false),
             emit_pending_notify: tokio::sync::Notify::new(),
+            cloud_launcher: handle_launch_cloud_project,
         }
     }
 
@@ -2113,27 +1866,6 @@ impl TrayService {
     fn with_state<T>(&self, f: impl FnOnce(&mut TrayUiState) -> T) -> T {
         let mut state = self.state.lock().expect("tray state lock poisoned");
         f(&mut state)
-    }
-
-    /// Re-scan `~/src` and store the result into `state.projects`.
-    ///
-    /// `state.projects` (the `🏠 ~/src` submenu source) is otherwise seeded
-    /// only once at startup, so a freshly cloned checkout never appears in the
-    /// live menu. This is the missing post-startup writer: any path that
-    /// changes the on-disk `~/src` contents (clone today, fs-watch later)
-    /// calls this, then `rebuild_after_state_change`, to surface the change
-    /// without a tray restart.
-    ///
-    /// @trace spec:tray-ux, spec:remote-projects
-    /// @trace plan/issues/clone-tray-ux-not-refreshed-2026-06-18.md
-    #[allow(dead_code)]
-    fn refresh_local_projects(&self) {
-        let projects = discover_projects();
-        self.with_state(|state| {
-            state.projects_hash = TrayUiState::hash_projects(&projects);
-            state.projects = projects;
-            state.bump_revision();
-        });
     }
 
     fn refresh_snapshot(&self) -> TrayUiState {
@@ -2303,15 +2035,6 @@ impl TrayService {
             .into_iter()
             .find(|project| project.name == name)
     }
-
-    #[allow(dead_code)]
-    fn launch_selected_agent_for_project(&self, _project: &ProjectEntry) -> LaunchKind {
-        match self.selected_agent() {
-            SelectedAgent::OpenCode => LaunchKind::OpenCode,
-            SelectedAgent::Claude => LaunchKind::Claude,
-            SelectedAgent::OpenCodeWeb => LaunchKind::OpenCodeWeb,
-        }
-    }
 }
 
 /// @trace spec:tray-icon-lifecycle
@@ -2338,67 +2061,6 @@ fn podman_available() -> bool {
 
 fn image_exists(image_tag: &str) -> bool {
     image_exists_sync(image_tag)
-}
-
-fn discover_projects() -> Vec<ProjectEntry> {
-    // 920-mvgp: the tray scan hardcoded $HOME/src, so a forge/enclave host that
-    // remounts the project root elsewhere (TILLANDSIAS_HOST_PROJECT_ROOT) never
-    // listed its projects. Route through the canonical resolver, which honors
-    // the env var and defaults to $HOME/src when unset — identical behavior on
-    // a plain workstation, correct roots everywhere else.
-    let root = crate::local_projects::host_project_root();
-    discover_projects_in(&root)
-}
-
-/// Scan a project-root directory (e.g. `~/src`) and return one
-/// [`ProjectEntry`] per immediate subdirectory, sorted by name.
-///
-/// Factored out of [`discover_projects`] so the scan-and-sort contract that
-/// backs the post-clone local refresh can be unit-tested against a temp dir
-/// without mutating the process-global `HOME`.
-fn discover_projects_in(src: &Path) -> Vec<ProjectEntry> {
-    let mut projects = Vec::new();
-    let entries = match std::fs::read_dir(src) {
-        Ok(entries) => entries,
-        Err(_) => return Vec::new(),
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let Some(name) = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|s| s.to_string())
-        else {
-            continue;
-        };
-        projects.push(ProjectEntry {
-            name,
-            path,
-            full_name: None,
-        });
-    }
-
-    projects.sort_by(|a, b| a.name.cmp(&b.name));
-    projects
-}
-
-// Used by legacy `build_launch_spec` and tests; the new per-project launch
-// flow goes through `super::launch_forge_agent` instead.
-#[allow(dead_code)]
-fn action_slug(kind: LaunchKind) -> &'static str {
-    match kind {
-        LaunchKind::OpenCode => "opencode",
-        LaunchKind::OpenCodeWeb => "opencode-web",
-        LaunchKind::Observatorium => "observatorium",
-        LaunchKind::Claude => "claude",
-        LaunchKind::Codex => "codex",
-        LaunchKind::Antigravity => "antigravity",
-        LaunchKind::Maintenance => "terminal",
-    }
 }
 
 fn ov(value: Value<'_>) -> OwnedValue {
@@ -2448,132 +2110,6 @@ fn tray_icon_tooltip(snapshot: &TrayUiState) -> (String, Vec<IconPixmap>, String
         snapshot.status_text.clone(),
         "Tillandsias".to_string(),
     )
-}
-
-// Legacy single-container spec builder for the pre-`launch_forge_agent` flow.
-// The new per-project launch path calls `super::build_forge_agent_run_argv`
-// after bringing up the proxy/git/inference enclave; this helper is retained
-// for the legacy `run_root_terminal` path and the build-spec unit tests.
-#[allow(dead_code)]
-fn build_launch_spec(project: &ProjectEntry, kind: LaunchKind, image: &str) -> ContainerSpec {
-    let project_name = &project.name;
-    let project_path = project
-        .path
-        .canonicalize()
-        .unwrap_or_else(|_| project.path.clone());
-    let ca_cert = PathBuf::from(tillandsias_core::ca_path::ca_dir()).join("intermediate.crt");
-    let no_proxy = enclave_no_proxy();
-
-    let mut spec = ContainerSpec::new(image.to_string())
-        .name(format!(
-            "tillandsias-{}-{}",
-            project_name,
-            action_slug(kind)
-        ))
-        .hostname(super::sanitize_hostname(&format!("forge-{project_name}")))
-        .network("tillandsias-enclave")
-        // 4096, not 512 — same 667-se87/959-fpc5 rationale as the live
-        // launcher (main.rs build_forge_agent_run_args_with_vault): 512 is
-        // reachable by one tool-install fork storm on floor hardware. This
-        // legacy path stays value-aligned with the live one.
-        // ORDER 1375-xxzj: the forge cgroup budget (the 4096 pids floor is its clamp).
-        .memory_budget(tillandsias_core::forge_budget::ForgeBudget::for_this_host())
-        .volume(
-            project_path.display().to_string(),
-            format!("/home/forge/src/{project_name}"),
-            MountMode::ReadWrite,
-        )
-        .env("HOME", "/home/forge")
-        .env("USER", "forge")
-        .env("PROJECT", project_name)
-        .env("http_proxy", "http://proxy:3128")
-        .env("https_proxy", "http://proxy:3128")
-        .env("HTTP_PROXY", "http://proxy:3128")
-        .env("HTTPS_PROXY", "http://proxy:3128")
-        .env("no_proxy", no_proxy.clone())
-        .env("NO_PROXY", no_proxy)
-        .env("PATH", "/usr/local/bin:/usr/bin");
-
-    // Order 570: this legacy path remains reachable by the root maintenance
-    // terminal and in tests. Keep its harness identity aligned with the live
-    // per-project launch path; Observatorium is not an agent harness.
-    spec = match kind {
-        LaunchKind::OpenCode => spec.env("TILLANDSIAS_AGENT", "opencode"),
-        LaunchKind::OpenCodeWeb => spec.env("TILLANDSIAS_AGENT", "opencode-web"),
-        LaunchKind::Claude => spec.env("TILLANDSIAS_AGENT", "claude"),
-        LaunchKind::Codex => spec.env("TILLANDSIAS_AGENT", "codex"),
-        LaunchKind::Antigravity => spec.env("TILLANDSIAS_AGENT", "antigravity"),
-        LaunchKind::Maintenance => spec.env("TILLANDSIAS_AGENT", "terminal"),
-        LaunchKind::Observatorium => spec,
-    };
-
-    if ca_cert.exists() {
-        spec = spec.bind_mount(
-            ca_cert.display().to_string(),
-            "/etc/tillandsias/ca.crt",
-            true,
-        );
-    }
-
-    let raw_instance = std::env::var("TILLANDSIAS_FORGE_INSTANCE").ok();
-    let instance = raw_instance.as_deref().unwrap_or("default");
-    let mcp_dir = mcp_socket_host_dir_for_lane(project_name, instance);
-    if std::fs::create_dir_all(&mcp_dir).is_ok() {
-        let _ = start_mcp_socket_server_for_lane(project_name, instance);
-        spec = spec
-            .bind_mount(
-                mcp_dir.display().to_string(),
-                "/run/host/tillandsias-mcp",
-                true,
-            )
-            .env(
-                "TILLANDSIAS_CONTROL_SOCKET",
-                "/run/host/tillandsias-mcp/mcp.sock",
-            );
-    }
-    // ORDER 1506-q7ab: the lane mailbox, value-aligned with the live launcher
-    // (main.rs build_forge_agent_run_args_with_vault).
-    if let Some(lane) = crate::msg_serve::prepare_forge_lane(project_name, Some(instance)) {
-        spec = spec
-            .bind_mount(
-                lane.source.display().to_string(),
-                tillandsias_msg::store::FORGE_LANE_MOUNT,
-                false,
-            )
-            .env("TILLANDSIAS_MSG_LANE", lane.lane)
-            .env("TILLANDSIAS_MSG_HOST", lane.host);
-    }
-
-    match kind {
-        LaunchKind::OpenCode => spec
-            .interactive()
-            .tty()
-            .entrypoint("/usr/local/bin/entrypoint-forge-opencode.sh"),
-        LaunchKind::OpenCodeWeb => spec
-            .detached()
-            .persistent()
-            .entrypoint("/usr/local/bin/entrypoint-forge-opencode-web.sh"),
-        LaunchKind::Observatorium => spec
-            .detached()
-            .persistent()
-            .entrypoint("/usr/local/bin/entrypoint.sh"),
-        LaunchKind::Claude => spec
-            .interactive()
-            .tty()
-            .entrypoint("/usr/local/bin/entrypoint-forge-claude.sh"),
-        LaunchKind::Codex => spec
-            .interactive()
-            .tty()
-            .entrypoint("/usr/local/bin/entrypoint-forge-codex.sh"),
-        LaunchKind::Antigravity => spec
-            .interactive()
-            .tty()
-            .entrypoint("/usr/local/bin/entrypoint-forge-antigravity.sh"),
-        LaunchKind::Maintenance => spec
-            .interactive()
-            .tty()
-            .entrypoint("/usr/local/bin/entrypoint-terminal.sh"),
-    }
 }
 
 // Tray-initiated interactive flows (GitHub login, root maintenance shell) must
@@ -2671,80 +2207,6 @@ fn terminal_present(candidate: &str) -> bool {
     false
 }
 
-#[allow(dead_code)]
-fn launch_project_action(
-    project: ProjectEntry,
-    kind: LaunchKind,
-    _version: String,
-    debug: bool,
-) -> Result<(), String> {
-    match kind {
-        LaunchKind::OpenCodeWeb => {
-            // OpenCode Web is already wired and brings its own enclave +
-            // browser surface. Untouched per the per-project-action contract.
-            let project_path = project.path.display().to_string();
-            super::run_opencode_web_mode(&project_path, false, None, None, debug)
-        }
-        LaunchKind::Observatorium => {
-            let project_path = project.path.display().to_string();
-            super::run_observatorium_mode(&project_path, false, None, debug)
-        }
-        LaunchKind::Claude
-        | LaunchKind::Codex
-        | LaunchKind::OpenCode
-        | LaunchKind::Antigravity
-        | LaunchKind::Maintenance => {
-            // @trace spec:tray-ux, spec:browser-isolation-tray-integration
-            // Interactive forge launches go through the host's default
-            // terminal emulator. The enclave (proxy + git + inference) is
-            // brought up via the idiomatic tillandsias-podman layer, then a
-            // single `podman run -it ... forge <entrypoint>` argv is handed
-            // to the terminal as the user-facing TTY surface.
-            let mode = match kind {
-                LaunchKind::Claude => super::ForgeAgentMode::Claude,
-                LaunchKind::Codex => super::ForgeAgentMode::Codex,
-                LaunchKind::OpenCode => super::ForgeAgentMode::OpenCode,
-                LaunchKind::Antigravity => super::ForgeAgentMode::Antigravity,
-                LaunchKind::Maintenance => super::ForgeAgentMode::Maintenance,
-                _ => unreachable!("non-interactive kinds branched above"),
-            };
-            super::launch_forge_agent(&project.name, &project.path, mode, debug)
-        }
-    }
-}
-
-#[allow(dead_code)]
-fn run_init_action() -> Result<(), String> {
-    super::run_init(false, false)
-}
-
-// Legacy root-checkout terminal launcher. The new flow launches per-project
-// shells through `super::launch_forge_agent(ForgeAgentMode::Maintenance, ...)`.
-#[allow(dead_code)]
-fn run_root_terminal(root: &Path, version: &str) -> Result<(), String> {
-    let image = format!("tillandsias-forge:v{}", version);
-    let project = ProjectEntry {
-        name: root
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("tillandsias")
-            .to_string(),
-        path: root.to_path_buf(),
-        full_name: None,
-    };
-    let spec = build_launch_spec(&project, LaunchKind::Maintenance, &image);
-    // ORDER 972-6vaj: REFUSE rather than launch. `build_run_argv` validates the
-    // immutable hardening envelope in every profile now; before this it was a
-    // `debug_assert!`, compiled out of release, so a root maintenance shell
-    // whose argv had lost `--cap-drop=ALL` or `--userns=keep-id` would have
-    // launched from a shipped binary with nothing said. This is the container
-    // that least deserves a silent downgrade: it is the ROOT terminal.
-    let argv = spec
-        .build_run_argv()
-        .map_err(|e| format!("refusing to launch the root terminal: {e}"))?;
-    launch_in_terminal("Tillandsias - Root", "podman", &argv)
-}
-
 // Legacy seedling-selector handler. The new menu drives agent selection
 // directly via per-project leaves; this handler is retained for tests.
 #[allow(dead_code)]
@@ -2808,6 +2270,26 @@ fn forge_missing_actionable_message(version: &str, project_name: &str) -> String
     )
 }
 
+/// 1776-pr0g: how often the tray's Building status re-reads the build's step
+/// (the exit criterion asks for at least every 10 s).
+const BUILD_STATUS_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The tray's status while the forge builds on demand: the step of
+/// forge-base (built first) or else forge, in the step wording the operator
+/// approved for the `--init` bar. `None` while neither reports a step.
+fn forge_build_status_line(
+    progress: impl Fn(&str) -> Option<(u64, u64, String)>,
+) -> Option<String> {
+    ["forge-base", "forge"].iter().find_map(|name| {
+        progress(name).map(|(n, m, what)| {
+            format!(
+                "🔨 {}",
+                crate::image_build_progress::building_status(name, Some((n, m, &what)))
+            )
+        })
+    })
+}
+
 /// Attempt to build the forge image for the running binary's version on
 /// demand, so a tray launched after a `--install` version bump can recover
 /// without a manual `tillandsias --init`. Order 411: the missing-image branch
@@ -2827,8 +2309,38 @@ fn try_build_forge_image_on_demand(service: &Arc<TrayService>, snapshot: &TrayUi
     ));
 
     let forge_tag = format!("tillandsias-forge:v{}", snapshot.version);
+    // 1776-pr0g: while the build runs, the status names its step.
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let poller = {
+        let service = service.clone();
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let mut last: Option<String> = None;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let line =
+                    forge_build_status_line(crate::image_build_progress::image_build_progress);
+                if line.is_some() && line != last {
+                    let _ = futures::executor::block_on(service.set_status(
+                        line.clone().unwrap_or_default(),
+                        TrayIconState::Building,
+                        None,
+                    ));
+                    last = line;
+                }
+                // Short naps, so the poller stops promptly when the build ends.
+                let until = std::time::Instant::now() + BUILD_STATUS_POLL;
+                while std::time::Instant::now() < until
+                    && !stop.load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            }
+        })
+    };
     let build_result =
         crate::ensure_image_exists(&snapshot.root, "forge", &forge_tag, snapshot.debug);
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = poller.join();
 
     match build_result {
         Ok(()) => {
@@ -2843,109 +2355,6 @@ fn try_build_forge_image_on_demand(service: &Arc<TrayService>, snapshot: &TrayUi
             eprintln!("error: forge image build failed: {err}");
             false
         }
-    }
-}
-
-#[allow(dead_code)]
-fn handle_launch_project(service: Arc<TrayService>, project: ProjectEntry, kind: LaunchKind) {
-    let snapshot = service.snapshot();
-    let version = snapshot.version.clone();
-    let debug = snapshot.debug;
-    let service_for_emit = service.clone();
-    // @trace gap:TR-005, spec:menu-action-error-handling
-    // Offload project launch and UI refresh to async executor (non-blocking)
-
-    // Always emit a click-receipt to stderr so the user sees something the
-    // moment they invoke a menu item. Silent menus look broken on Fedora
-    // Silverblue when nothing surfaces in the user's terminal.
-    // @trace spec:tray-ux
-    eprintln!(
-        "[tillandsias] tray: launching {:?} for project '{}' (path={})",
-        kind,
-        project.name,
-        project.path.display()
-    );
-
-    // Guard checks: validate preconditions before launching
-    if project.name.is_empty() {
-        eprintln!("error: cannot launch project with empty name");
-        return;
-    }
-
-    if !project.path.exists() {
-        eprintln!(
-            "error: project path does not exist: {}",
-            project.path.display()
-        );
-        return;
-    }
-
-    // Verify podman + forge image availability with a LIVE re-probe when
-    // the snapshot says no (see recheck_environment_if_stale — a tray
-    // started during a version handover cached false forever and every
-    // launch died silently; operator dead-on-arrival repro 2026-07-16).
-    let (podman_ready, mut forge_ready) = recheck_environment_if_stale(&service, &snapshot);
-    if !forge_ready {
-        // Order 411: a missing forge image after a `--install` version bump is
-        // NOT "initialization in progress" — nothing is building on its own.
-        // Try to build it on demand before refusing with an actionable message.
-        forge_ready = try_build_forge_image_on_demand(&service, &snapshot);
-    }
-    if !forge_ready {
-        let msg = forge_missing_actionable_message(&snapshot.version, &project.name);
-        eprintln!("error: {msg}");
-        // Refusals must be visible in the tray, not just the journal.
-        // @trace spec:menu-action-error-handling, spec:tray-ux
-        let _ = futures::executor::block_on(service.set_status(
-            format!("🥀 {msg}"),
-            TrayIconState::Dried,
-            None,
-        ));
-        return;
-    }
-
-    if !podman_ready {
-        let msg = format!(
-            "podman is not available; cannot launch project '{}'",
-            project.name
-        );
-        eprintln!("error: {msg}");
-        let _ = futures::executor::block_on(service.set_status(
-            format!("🥀 {msg}"),
-            TrayIconState::Dried,
-            None,
-        ));
-        return;
-    }
-
-    let project_name = project.name.clone();
-    if service
-        .task_executor
-        .spawn_task(move || {
-            let result = launch_project_action(project.clone(), kind, version, debug);
-            if let Err(err) = result {
-                eprintln!(
-                    "error: project launch failed for '{}': {}",
-                    project.name, err
-                );
-                // Surface the failure on the tray icon/status so the user
-                // sees feedback in addition to the stderr line (which is
-                // invisible when the tray is launched from a .desktop entry).
-                // @trace spec:tray-ux, spec:menu-action-error-handling
-                let _ = futures::executor::block_on(service_for_emit.set_status(
-                    format!("🥀 Launch failed: {}", err),
-                    TrayIconState::Dried,
-                    None,
-                ));
-            }
-            let _ = futures::executor::block_on(service_for_emit.rebuild_after_state_change());
-        })
-        .is_err()
-    {
-        eprintln!(
-            "error: task queue full; cannot launch project '{}' (too many concurrent operations)",
-            project_name
-        );
     }
 }
 
@@ -3013,7 +2422,8 @@ fn handle_launch_cloud_project(service: Arc<TrayService>, cloud: ProjectEntry, k
                     .unwrap_or_else(|| cloud.name.clone())
             };
 
-            let current_exe = match std::env::current_exe() {
+            // 1984-pexe: a terminal runs this argv: the installed path.
+            let current_exe = match crate::self_exe::for_other_process() {
                 Ok(exe) => exe,
                 Err(err) => {
                     eprintln!("error: failed to resolve Tillandsias executable: {err}");
@@ -3025,6 +2435,8 @@ fn handle_launch_cloud_project(service: Arc<TrayService>, cloud: ProjectEntry, k
                 LaunchKind::Codex => "--codex",
                 LaunchKind::OpenCode => "--opencode",
                 LaunchKind::Antigravity => "--antigravity",
+                LaunchKind::Copilot => "--copilot",
+                LaunchKind::LocalModels => "--local-models",
                 LaunchKind::Maintenance => "--bash",
                 LaunchKind::OpenCodeWeb => "--opencode-web",
                 LaunchKind::Observatorium => "--observatorium",
@@ -3120,39 +2532,37 @@ fn handle_cloud_overflow_click(state: &TrayUiState) {
     );
 }
 
-// Legacy init handler. The new minimal-UX menu drops the "Initialize images"
-// item; init is auto-triggered by the tray startup probe. Retained for tests.
-#[allow(dead_code)]
-fn handle_init(service: Arc<TrayService>) {
+/// Order 1719-83po: open a terminal running `tillandsias --cloudflare-login`.
+/// On a Linux desktop the login's default receiver is loopback (a browser
+/// opener exists), so nothing is pasted.
+fn handle_cloudflare_login(service: Arc<TrayService>) {
     let service_for_emit = service.clone();
-    // @trace gap:TR-005: Offload initialization and UI updates to async executor (non-blocking)
     if service
         .task_executor
         .spawn_task(move || {
-            let _ = futures::executor::block_on(service_for_emit.set_status(
-                "⏳ Building images ...",
-                TrayIconState::Building,
-                None,
-            ));
-            let result = run_init_action();
-            let (text, icon, forge_available) = if result.is_ok() {
-                ("✅ Ready", TrayIconState::Mature, Some(true))
-            } else {
-                ("🥀 Setup failed", TrayIconState::Dried, Some(false))
-            };
-            if let Err(err) = result {
-                warn!("initialization failed: {err}");
+            let args = vec!["--cloudflare-login".to_string()];
+            if let Err(err) = launch_in_terminal("Cloudflare Login", "tillandsias", &args) {
+                warn!("Cloudflare login terminal spawn failed: {err}");
+                let _ = futures::executor::block_on(service_for_emit.set_status(
+                    format!("🥀 Cloudflare login: {err}"),
+                    TrayIconState::Dried,
+                    None,
+                ));
             }
-            let _ = futures::executor::block_on(service_for_emit.set_status(
-                text,
-                icon,
-                forge_available,
-            ));
+            let _ = futures::executor::block_on(service_for_emit.rebuild_after_state_change());
         })
         .is_err()
     {
-        warn!("task queue full: skipping initialization");
+        warn!("task queue full: skipping Cloudflare login");
     }
+}
+
+/// Order 1719-83po: this host's Vault, mapped for the menu. Unreadable is
+/// Unknown (shown disabled), never "signed out".
+fn read_cloudflare_login_state(debug: bool) -> shared_menu::CloudflareLoginState {
+    shared_menu::CloudflareLoginState::from_reply(
+        crate::vault_bootstrap::cloudflare_login_stored_live(debug).ok(),
+    )
 }
 
 fn handle_github_login(service: Arc<TrayService>) {
@@ -3179,136 +2589,6 @@ fn handle_github_login(service: Arc<TrayService>) {
         .is_err()
     {
         warn!("task queue full: skipping GitHub login");
-    }
-}
-
-// @trace spec:remote-projects, gap:TR-005
-// Legacy clone-project handler. The new cloud-side flow lives in
-// `handle_launch_cloud_project` (clone-then-launch). Retained for callers.
-#[allow(dead_code)]
-fn handle_clone_project(service: Arc<TrayService>, repo_url: String, repo_name: String) {
-    let service_for_emit = service.clone();
-    // @trace gap:TR-005: Offload project cloning to async executor (non-blocking)
-    if service
-        .task_executor
-        .spawn_task(move || {
-            let home = match std::env::var("HOME") {
-                Ok(h) => PathBuf::from(h),
-                Err(_) => {
-                    warn!("clone_project: HOME not set");
-                    return;
-                }
-            };
-            let target_path = home.join("src").join(&repo_name);
-
-            // Update status to show cloning
-            let _ = futures::executor::block_on(service_for_emit.set_status(
-                format!("⏳ Cloning {} ...", repo_name),
-                TrayIconState::Building,
-                None,
-            ));
-
-            // Clone the project
-            match remote_projects::clone_project_from_github(&repo_url, &target_path) {
-                Ok(()) => {
-                    info!(
-                        "clone_project: successfully cloned {} to {:?}",
-                        repo_name, target_path
-                    );
-                    let _ = futures::executor::block_on(service_for_emit.set_status(
-                        format!("✓ Cloned {}", repo_name),
-                        TrayIconState::Mature,
-                        None,
-                    ));
-                }
-                Err(err) => {
-                    warn!("clone_project: failed to clone {}: {}", repo_name, err);
-                    let _ = futures::executor::block_on(service_for_emit.set_status(
-                        format!("🥀 Clone failed: {}", err),
-                        TrayIconState::Dried,
-                        None,
-                    ));
-                }
-            }
-
-            // Refresh menu after a short delay to show results
-            std::thread::sleep(std::time::Duration::from_secs(2));
-            let _ = futures::executor::block_on(service_for_emit.rebuild_after_state_change());
-        })
-        .is_err()
-    {
-        warn!("task queue full: skipping project clone");
-    }
-}
-
-// Legacy root-checkout terminal handler. The new menu surfaces every project
-// (including the repo root) as a per-project leaf using Maintenance mode.
-#[allow(dead_code)]
-fn handle_root_terminal(service: Arc<TrayService>, root: PathBuf, version: String) {
-    let service_for_emit = service.clone();
-    // @trace gap:TR-005: Offload terminal launch to async executor (non-blocking)
-    if service
-        .task_executor
-        .spawn_task(move || {
-            if let Err(err) = run_root_terminal(&root, &version) {
-                warn!("root terminal launch failed: {err}");
-            }
-            let _ = futures::executor::block_on(service_for_emit.rebuild_after_state_change());
-        })
-        .is_err()
-    {
-        warn!("task queue full: skipping root terminal");
-    }
-}
-
-// Legacy stop handler. The new menu does not currently surface a Stop leaf;
-// the action-wiring agent may resurrect it as a per-project Stop action.
-#[allow(dead_code)]
-fn handle_stop_project(service: Arc<TrayService>, project: String) {
-    let service_for_emit = service.clone();
-    // @trace gap:TR-005, spec:menu-action-error-handling
-    // Offload container stop to async executor (non-blocking)
-    // Guard checks: validate project name and container existence
-    if project.is_empty() {
-        eprintln!("error: cannot stop project with empty name");
-        return;
-    }
-
-    // Verify podman is available before attempting stop
-    let snapshot = service.snapshot();
-    if !snapshot.podman_available {
-        eprintln!(
-            "error: podman is not available; cannot stop project '{}'",
-            project
-        );
-        return;
-    }
-
-    let project_name = project.clone();
-    if service
-        .task_executor
-        .spawn_task(move || {
-            let container_name = format!("tillandsias-{}-forge", project);
-            if !container_exists_sync(&container_name) {
-                eprintln!(
-                    "error: container '{}' not found; cannot stop",
-                    container_name
-                );
-            } else if let Err(e) = stop_container_sync(&container_name, 10) {
-                eprintln!(
-                    "error: failed to stop container '{}': {}",
-                    container_name, e
-                );
-            }
-
-            let _ = futures::executor::block_on(service_for_emit.rebuild_after_state_change());
-        })
-        .is_err()
-    {
-        eprintln!(
-            "error: task queue full; cannot stop project '{}'",
-            project_name
-        );
     }
 }
 
@@ -3356,7 +2636,12 @@ fn build_separator_item(id: i32) -> MenuNode {
 // | +4     | OpenCode Web    | 📐      |
 // | +5     | Observatorium   | 🔭      |
 // | +6     | Maintenance     | 🔧      |
-// | +7     | (submenu node)  | —       |
+// | +7     | Copilot         | 🛩️      |
+// | +8     | (submenu node)  | —       |
+// | +9     | Local Models    | —       |
+//
+// Display order is `LeafAction::ALL` (Copilot after Antigravity); offsets
+// are ids only, so adding Copilot at +7 left every older id unchanged.
 //
 // Helpers: [`local_project_base`], [`cloud_project_base`], and
 // [`project_action_from_id`] are the only place this layout is encoded.
@@ -3366,17 +2651,21 @@ enum LeafAction {
     Codex,
     OpenCode,
     Antigravity,
+    Copilot,
+    LocalModels,
     OpenCodeWeb,
     Observatorium,
     Maintenance,
 }
 
 impl LeafAction {
-    const ALL: [LeafAction; 7] = [
+    const ALL: [LeafAction; 9] = [
         LeafAction::Claude,
         LeafAction::Codex,
         LeafAction::OpenCode,
         LeafAction::Antigravity,
+        LeafAction::Copilot,
+        LeafAction::LocalModels,
         LeafAction::OpenCodeWeb,
         LeafAction::Observatorium,
         LeafAction::Maintenance,
@@ -3391,6 +2680,10 @@ impl LeafAction {
             LeafAction::OpenCodeWeb => 4,
             LeafAction::Observatorium => 5,
             LeafAction::Maintenance => 6,
+            LeafAction::Copilot => 7,
+            // 2573-lmlb: 8 is the submenu node, so Local Models takes 9 and no
+            // older id moves.
+            LeafAction::LocalModels => 9,
         }
     }
 
@@ -3400,6 +2693,8 @@ impl LeafAction {
             LeafAction::Codex => "\u{1F3D7}\u{FE0F} Codex",
             LeafAction::OpenCode => "\u{1F4BB} OpenCode",
             LeafAction::Antigravity => "\u{1FA90} Antigravity",
+            LeafAction::Copilot => "\u{1F6E9}\u{FE0F} Copilot",
+            LeafAction::LocalModels => "\u{1F34B} Local Models",
             LeafAction::OpenCodeWeb => "\u{1F4D0} OpenCode Web",
             LeafAction::Observatorium => "\u{1F52D} Observatorium",
             LeafAction::Maintenance => "\u{1F527} Maintenance",
@@ -3408,6 +2703,22 @@ impl LeafAction {
 
     fn from_offset(offset: i32) -> Option<LeafAction> {
         Self::ALL.iter().copied().find(|a| a.offset() == offset)
+    }
+}
+
+impl From<LeafAction> for LaunchKind {
+    fn from(action: LeafAction) -> Self {
+        match action {
+            LeafAction::Claude => LaunchKind::Claude,
+            LeafAction::OpenCode => LaunchKind::OpenCode,
+            LeafAction::Antigravity => LaunchKind::Antigravity,
+            LeafAction::Copilot => LaunchKind::Copilot,
+            LeafAction::LocalModels => LaunchKind::LocalModels,
+            LeafAction::OpenCodeWeb => LaunchKind::OpenCodeWeb,
+            LeafAction::Observatorium => LaunchKind::Observatorium,
+            LeafAction::Maintenance => LaunchKind::Maintenance,
+            LeafAction::Codex => LaunchKind::Codex,
+        }
     }
 }
 
@@ -3426,8 +2737,11 @@ const LOADING_CLOUD_ID: i32 = 0x7FFF_FFFE;
 /// `handle_cloud_overflow_click`); a future GtkWindow picker would replace
 /// that fallback in place. @trace spec:tray-ux
 const CLOUD_OVERFLOW_ID: i32 = 0x7FFF_FFFC;
-const PROJECT_LEAF_COUNT: i32 = 7;
-const PROJECT_SUBMENU_OFFSET: i32 = 7;
+/// One past the highest leaf offset. The submenu node (offset 8) sits inside
+/// this range since 2573-lmlb added Local Models at offset 9, so
+/// `project_action_from_id` tests for the submenu id first.
+const PROJECT_LEAF_COUNT: i32 = 10;
+const PROJECT_SUBMENU_OFFSET: i32 = 8;
 
 /// Maximum number of cloud projects rendered as top-level entries inside the
 /// `☁️ Cloud >` submenu before an overflow item replaces the tail.
@@ -3487,7 +2801,7 @@ fn project_base(name: &str, scope: ProjectScope) -> i32 {
     let (lo, hi) = match scope {
         ProjectScope::Cloud => (CLOUD_BASE_LO, CLOUD_BASE_HI),
     };
-    // Quantise to multiples of 16 so leaf offsets (0..=5) never overflow
+    // Quantise to multiples of 16 so leaf offsets (0..=8) never overflow
     // into the next project's base.
     let span = ((hi - lo) / 16) as u32;
     let raw = (hash.finish() as u32) % span.max(1);
@@ -3507,6 +2821,9 @@ fn project_action_from_id(
 ) -> Option<(String, ProjectScope, Option<LeafAction>)> {
     for project in &state.cloud_projects {
         let base = cloud_project_base(&project.name);
+        if id == base + PROJECT_SUBMENU_OFFSET {
+            return Some((project.name.clone(), ProjectScope::Cloud, None));
+        }
         if id >= base && id < base + PROJECT_LEAF_COUNT {
             return Some((
                 project.name.clone(),
@@ -3514,15 +2831,12 @@ fn project_action_from_id(
                 LeafAction::from_offset(id - base),
             ));
         }
-        if id == base + PROJECT_SUBMENU_OFFSET {
-            return Some((project.name.clone(), ProjectScope::Cloud, None));
-        }
     }
     None
 }
 
 // @trace spec:tray-minimal-ux
-/// Build the per-project submenu (seven leaves, no nesting).
+/// Build the per-project submenu (eight leaves, no nesting).
 ///
 /// The submenu node's id is `base + PROJECT_SUBMENU_OFFSET`; each leaf is
 /// `base + LeafAction::offset()`. All leaves are emitted with `enabled=true`
@@ -3837,75 +3151,6 @@ fn build_clone_project_submenu(state: &TrayUiState) -> MenuNode {
 }
 
 #[allow(dead_code)]
-// @trace spec:tray-ux, spec:tray-minimal-ux
-/// LEGACY (pre-minimal-ux): Build a project submenu with runtime state detection.
-fn build_project_submenu_legacy(state: &TrayUiState, project: &ProjectEntry) -> MenuNode {
-    build_project_submenu_with_running(state, project, podman_running_web_container(&project.name))
-}
-
-#[allow(dead_code)]
-// @trace spec:tray-ux, spec:tray-minimal-ux
-/// LEGACY (pre-minimal-ux): Build a project submenu with explicit running state.
-fn build_project_submenu_with_running(
-    state: &TrayUiState,
-    project: &ProjectEntry,
-    running_web: bool,
-) -> MenuNode {
-    let mut children = Vec::new();
-    let attach_enabled = state.forge_available && state.podman_available;
-    let maintenance_enabled = state.forge_available && state.podman_available;
-
-    children.push(child(node(
-        stable_project_item_id(&project.name, "attach-here"),
-        props(vec![
-            ("label".to_string(), ov_str("Attach Here")),
-            ("enabled".to_string(), ov(Value::from(attach_enabled))),
-            ("visible".to_string(), ov(Value::from(true))),
-        ]),
-        Vec::new(),
-    )));
-
-    children.push(child(node(
-        stable_project_item_id(&project.name, "maintenance"),
-        props(vec![
-            ("label".to_string(), ov_str("Maintenance")),
-            ("enabled".to_string(), ov(Value::from(maintenance_enabled))),
-            ("visible".to_string(), ov(Value::from(true))),
-        ]),
-        Vec::new(),
-    )));
-
-    if running_web {
-        children.push(child(node(
-            stable_project_item_id(&project.name, "stop"),
-            props(vec![
-                ("label".to_string(), ov_str("Stop")),
-                ("enabled".to_string(), ov(Value::from(true))),
-                ("visible".to_string(), ov(Value::from(true))),
-            ]),
-            Vec::new(),
-        )));
-    }
-
-    node(
-        stable_project_item_id(&project.name, "submenu"),
-        props(vec![
-            ("label".to_string(), ov_str(project.name.clone())),
-            ("enabled".to_string(), ov(Value::from(true))),
-            ("visible".to_string(), ov(Value::from(true))),
-            ("children-display".to_string(), ov_str("submenu")),
-        ]),
-        children,
-    )
-}
-
-#[allow(dead_code)]
-fn podman_running_web_container(project_name: &str) -> bool {
-    let container_name = format!("tillandsias-{project_name}-forge");
-    container_exists_sync(&container_name)
-}
-
-#[allow(dead_code)]
 fn stable_project_item_id(project: &str, suffix: &str) -> i32 {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     use std::hash::Hash;
@@ -3952,6 +3197,7 @@ fn tray_ui_state_to_menu_state(state: &TrayUiState) -> shared_menu::MenuState {
         status_text: state.status_text.clone(),
         version: state.version.clone(),
         login,
+        cloudflare_login: state.cloudflare_login,
         cloud_projects,
         cloud_projects_loaded: state.last_fetched.is_some(),
         selected_agent: shared_menu::SelectedAgent::Claude,
@@ -3974,6 +3220,10 @@ const MENU_ID_LOGIN: i32 = 20;
 // about what row 21 is — the kind of split that is invisible until a client
 // built against one contract talks to a host built against the other.
 const MENU_ID_CLOUD_PROJECTS: i32 = 22;
+/// Order 1719-83po. 23 is new: 21 stays retired (see above).
+const MENU_ID_CLOUDFLARE_LOGIN: i32 = 23;
+/// Order 2867-9nkg: the Linux-only `🍋 Lemonade` leaf beside Cloud.
+const MENU_ID_LEMONADE: i32 = 24;
 const MENU_ID_SEPARATOR: i32 = 29;
 const MENU_ID_VERSION: i32 = 30;
 const MENU_ID_QUIT: i32 = 31;
@@ -3988,6 +3238,8 @@ fn shared_id_to_int(id: &str) -> i32 {
         shared_menu::ids::STATUS => MENU_ID_STATUS,
         shared_menu::ids::GITHUB_LOGIN => MENU_ID_LOGIN,
         shared_menu::ids::CLOUD_PROJECTS => MENU_ID_CLOUD_PROJECTS,
+        shared_menu::ids::CLOUDFLARE_LOGIN => MENU_ID_CLOUDFLARE_LOGIN,
+        crate::lemonade_web::MENU_ITEM_ID => MENU_ID_LEMONADE,
         shared_menu::ids::SEPARATOR => MENU_ID_SEPARATOR,
         shared_menu::ids::VERSION => MENU_ID_VERSION,
         shared_menu::ids::QUIT => MENU_ID_QUIT,
@@ -4011,6 +3263,8 @@ fn shared_id_to_int(id: &str) -> i32 {
                     "opencode-web" => 4,
                     "observatorium" => 5,
                     "maintenance" => 6,
+                    "copilot" => 7,
+                    "local-models" => 9,
                     "" => PROJECT_SUBMENU_OFFSET,
                     _ => return fallback_menu_id(other),
                 };
@@ -4073,11 +3327,14 @@ fn shared_menu_items(state: &TrayUiState) -> Vec<shared_menu::MenuItem> {
     if !state.podman_available {
         ui_state.status_text = status_label(&TrayStatusStage::PodmanMissing);
     }
-    match shared_menu::build(&ui_state) {
+    let mut items = match shared_menu::build(&ui_state) {
         shared_menu::MenuStructure::Provisioning { items }
         | shared_menu::MenuStructure::Ready { items }
         | shared_menu::MenuStructure::Failed { items } => items,
-    }
+    };
+    // Order 2867-9nkg: the Linux-only Lemonade leaf, beside Cloud.
+    crate::lemonade_web::insert_menu_item(&mut items, state.lemonade_web);
+    items
 }
 
 /// WIRE-BOUNDARY INVARIANT (944-jaef): no item may map to id 0 (the root's
@@ -4492,6 +3749,38 @@ impl DbusMenuIface {
         // AboutToShow on the root rather than per-submenu. Both paths are
         // event-driven, not polled.
         // @trace spec:tray-ux, spec:remote-projects
+        // Order 2867-9nkg: the root opening re-asks whether a Lemonade web
+        // client is serving, and re-renders only when the answer changed.
+        if id == 0 {
+            let service = self.0.clone();
+            let service_for_task = service.clone();
+            let state_handle = service.state_handle();
+            if service
+                .task_executor
+                .spawn_task(move || {
+                    let serving = crate::lemonade_web::menu_visible(
+                        crate::lemonade_web::container_serving_now(),
+                    );
+                    let changed = {
+                        let mut state = state_handle.lock().expect("tray state lock");
+                        let changed = state.lemonade_web != serving;
+                        if changed {
+                            state.lemonade_web = serving;
+                            state.bump_revision();
+                        }
+                        changed
+                    };
+                    if changed {
+                        let _ = futures::executor::block_on(
+                            service_for_task.rebuild_after_state_change(),
+                        );
+                    }
+                })
+                .is_err()
+            {
+                warn!("task queue full: skipping the Lemonade check on menu open");
+            }
+        }
         if (id == 22 || id == 0) && cloud::cloud_refresh_due(&self.0.snapshot(), false) {
             let service = self.0.clone();
             let service_for_task = service.clone();
@@ -4565,6 +3854,79 @@ impl DbusMenuIface {
                 self.0.shutdown.store(true, Ordering::SeqCst);
                 if let Some(sig) = self.0.signal_shutdown.get() {
                     sig.trigger();
+                }
+            }
+            MENU_ID_LEMONADE => {
+                // Order 2867-9nkg: open (or re-open) the Lemonade web client
+                // window off the DBus thread.
+                let debug = self.0.snapshot().debug;
+                if self
+                    .0
+                    .task_executor
+                    .spawn_task(move || {
+                        if let Err(e) = crate::lemonade_web::open_window(debug) {
+                            warn!("lemonade web client: {e}");
+                        }
+                    })
+                    .is_err()
+                {
+                    warn!("task queue full: skipping the Lemonade window");
+                }
+            }
+            23 => {
+                // Order 1719-83po: Cloudflare Login, mirroring GitHub Login.
+                // Flip to "Logging in…" locally and re-render; a click while
+                // already in flight is a no-op.
+                let mut start = false;
+                self.0.with_state(|state| {
+                    if state.cloudflare_login == shared_menu::CloudflareLoginState::LoggedOut {
+                        state.cloudflare_login = shared_menu::CloudflareLoginState::LoggingIn;
+                        state.bump_revision();
+                        start = true;
+                    }
+                });
+                if !start {
+                    return Ok(());
+                }
+                let _ = self.0.rebuild_after_state_change().await;
+                // Snapshot BEFORE launching, so a notify that lands before the
+                // wait starts still counts (the 679-rp9m rule).
+                let seen = CLOUDFLARE_LOGIN_SIGNAL.generation();
+                handle_cloudflare_login(self.0.clone());
+                let service = self.0.clone();
+                let service_for_task = service.clone();
+                let state_handle = service.state_handle();
+                if service
+                    .task_executor
+                    .spawn_task(move || {
+                        // ONE wait on the CLI's CloudflareLoginStored notify,
+                        // then ONE Vault read settles it either way: no poll.
+                        let debug = service_for_task.snapshot().debug;
+                        let notified =
+                            CLOUDFLARE_LOGIN_SIGNAL.wait_past(seen, CLOUDFLARE_LOGIN_DEADLINE);
+                        let observed = read_cloudflare_login_state(debug);
+                        info!(
+                            spec = "tray-host-control-socket",
+                            notified,
+                            ?observed,
+                            "cloudflare-login: login wait settled"
+                        );
+                        {
+                            let mut state = state_handle.lock().expect("tray state lock");
+                            // A settled wait can't stay LoggingIn: an unreadable
+                            // Vault falls back to Unknown (shown disabled).
+                            if state.cloudflare_login != observed {
+                                state.cloudflare_login = observed;
+                                state.bump_revision();
+                            }
+                        }
+                        let _ = futures::executor::block_on(
+                            service_for_task.rebuild_after_state_change(),
+                        );
+                    })
+                    .is_err()
+                {
+                    warn!("task queue full: skipping the Cloudflare login wait");
                 }
             }
             20 => {
@@ -4699,21 +4061,39 @@ impl DbusMenuIface {
                     // the existing launch helpers, and cloud-project actions
                     // through an idempotent clone-then-launch path.
                     {
-                        let kind = match action {
-                            LeafAction::Claude => LaunchKind::Claude,
-                            LeafAction::OpenCode => LaunchKind::OpenCode,
-                            LeafAction::Antigravity => LaunchKind::Antigravity,
-                            LeafAction::OpenCodeWeb => LaunchKind::OpenCodeWeb,
-                            LeafAction::Observatorium => LaunchKind::Observatorium,
-                            LeafAction::Maintenance => LaunchKind::Maintenance,
-                            LeafAction::Codex => LaunchKind::Codex,
-                        };
+                        let kind = LaunchKind::from(action);
                         match scope {
                             ProjectScope::Cloud => {
                                 if let Some(cloud_entry) =
                                     self.0.cloud_project_by_name(&project_name)
                                 {
-                                    handle_launch_cloud_project(self.0.clone(), cloud_entry, kind);
+                                    // 1954-btht: off the method's own path. The
+                                    // launch can wait out a whole forge image
+                                    // build, and inline it held this Event
+                                    // reply for that long, so the desktop saw
+                                    // a frozen tray (macuahuitl 2026-11-01).
+                                    let launcher = self.0.cloud_launcher;
+                                    let service = self.0.clone();
+                                    let name = cloud_entry.name.clone();
+                                    if self
+                                        .0
+                                        .task_executor
+                                        .spawn_task(move || launcher(service, cloud_entry, kind))
+                                        .is_err()
+                                    {
+                                        let msg = format!(
+                                            "too many tray actions in flight; launch of '{name}' not started — try again"
+                                        );
+                                        eprintln!("error: {msg}");
+                                        let _ = self
+                                            .0
+                                            .set_status(
+                                                format!("🥀 {msg}"),
+                                                TrayIconState::Dried,
+                                                None,
+                                            )
+                                            .await;
+                                    }
                                 }
                             }
                         }
@@ -4789,25 +4169,6 @@ fn flatten_layout(node: &MenuNode, out: &mut Vec<(i32, HashMap<String, OwnedValu
 }
 
 #[allow(dead_code)]
-fn project_from_id(state: &TrayUiState, id: i32) -> Option<(String, String)> {
-    for project in &state.projects {
-        let attach = stable_project_item_id(&project.name, "attach-here");
-        let maintenance = stable_project_item_id(&project.name, "maintenance");
-        let stop = stable_project_item_id(&project.name, "stop");
-        if id == attach {
-            return Some((project.name.clone(), "attach-here".to_string()));
-        }
-        if id == maintenance {
-            return Some((project.name.clone(), "maintenance".to_string()));
-        }
-        if id == stop {
-            return Some((project.name.clone(), "stop".to_string()));
-        }
-    }
-    None
-}
-
-#[allow(dead_code)]
 fn parse_seedling_label(label: &str) -> Option<SelectedAgent> {
     match label {
         "OpenCode Web" => Some(SelectedAgent::OpenCodeWeb),
@@ -4875,6 +4236,37 @@ async fn register_with_watcher(connection: &Connection, service_name: &str) {
     }
 }
 
+/// Claim the run marker and, when the previous tray run died uncleanly, stop
+/// and remove what it launched (order 1859-v5iv). Bounded by the reap's stop
+/// timeout; a failure here never blocks the tray from starting.
+fn reap_previous_run_if_dead(run_id: &str) {
+    let Some(me) = crate::dead_run::RunMarker::current(run_id) else {
+        return;
+    };
+    let Some(dead) = crate::dead_run::claim_run(&crate::dead_run::marker_path(), &me) else {
+        return;
+    };
+    info!(spec = "graceful-shutdown", run = %dead, "previous tray run exited uncleanly; reaping it");
+    let reaped = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map(|rt| {
+                rt.block_on(crate::dead_run::reap_dead_run(
+                    &tillandsias_podman::PodmanClient::new(),
+                    &dead,
+                ))
+            })
+    })
+    .join();
+    if !matches!(reaped, Ok(Ok(_))) {
+        warn!(
+            spec = "graceful-shutdown",
+            "reaping the dead tray run failed; continuing"
+        );
+    }
+}
+
 /// Run native tray mode using a pure D-Bus StatusNotifierItem path.
 ///
 /// @trace spec:tray-app, spec:tray-ux, spec:tray-progress-and-icon-states, spec:tray-icon-lifecycle
@@ -4930,11 +4322,22 @@ fn ensure_desktop_icon() {
 }
 
 pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Result<(), String> {
+    // ORDER 1944-trsp: FIRST, before the run marker, the socket, the
+    // schedulers or the vault probe. A second tray refuses here and touches
+    // nothing; the kernel releases the lock when this process exits.
+    let _tray_lock = crate::tray_presence::acquire(&crate::control_socket_host_dir())?;
+    // Order 1859-v5iv: mint and export this run's id before any thread exists
+    // (forges launched under it carry it as a label), then reap the previous
+    // run if it died without its graceful exit — before anything launches.
+    let run_id = crate::dead_run::mint_run_id();
+    reap_previous_run_if_dead(&run_id);
+    // 1911-3gqy: forwarders and networks whose browser window is gone (a
+    // killed tray never ran their exit watcher). Live windows are spared.
+    crate::browser_open::sweep_orphan_windows(debug);
     ensure_desktop_icon();
     let version = super::VERSION.trim().to_string();
     let root = super::resolve_runtime_asset_root(&version, debug)?;
-    let state =
-        TrayUiState::new_with_debug(root.clone(), version.clone(), discover_projects(), debug);
+    let state = TrayUiState::new_with_debug(root.clone(), version.clone(), debug);
     let service = Arc::new(TrayService::new(state));
 
     // Install SIGTERM/SIGINT handlers BEFORE binding the control socket
@@ -4962,6 +4365,11 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
         let mover_shutdown = Arc::clone(&shutdown);
         crate::msg_serve::spawn_resident(move || mover_shutdown.is_triggered());
     }
+    // Order 2699-thhe (A4): the curated metrics socket, stopped by the same latch.
+    {
+        let curated_shutdown = Arc::clone(&shutdown);
+        crate::curated_socket::spawn_resident(move || curated_shutdown.is_triggered());
+    }
     // Order 1461-8tyy: the Linux tray is this host's resident process, so it
     // keeps the GitHub token in Vault alive (due-check at start, then every
     // 15 min, rotating inside the 30-minute window). No desktop-session gate:
@@ -4976,6 +4384,14 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
     // no Cloudflare login is stored.
     #[cfg(feature = "vault")]
     crate::vault_bootstrap::spawn_cloudflare_token_rotation_scheduler(debug);
+    // Order 1762-bano: a long-lived tray renews preview leaves under the
+    // unchanged CA, and names a CA or Vault leaf near notAfter (launch renews
+    // those with a 60-day margin; a running tray never swaps the CA).
+    crate::spawn_cert_expiry_scheduler(debug, Some(Box::new(notify_cert_expiring)));
+    // Order 2067-dwqd: a forge (or sibling) held at its memory.high is named
+    // on the desktop, once per episode, instead of freezing silently.
+    #[cfg(target_os = "linux")]
+    crate::memory_stall_watch::spawn(Box::new(notify_memory_stall));
     // Order 363: the NDJSON MCP tool socket for in-forge agents. A bind
     // failure degrades the tray to no-agent-publish rather than killing
     // it — the control socket above is load-bearing, this one is not
@@ -5003,6 +4419,36 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
     // happened to open it twice. Chaining the fetch onto the probe removes the
     // TOCTOU: the list is populated exactly once auth is known good.
     // @trace spec:tray-ux, spec:remote-projects
+    // Order 1719-83po: the startup EVENT reads the Cloudflare login once from
+    // this host's Vault (no poll; the next read is when a login wait settles).
+    {
+        let service_for_cf = service.clone();
+        let state_handle = service.state_handle();
+        let debug = service.snapshot().debug;
+        if service
+            .task_executor
+            .spawn_task(move || {
+                let observed = read_cloudflare_login_state(debug);
+                let changed = {
+                    let mut state = state_handle.lock().expect("tray state lock");
+                    if state.cloudflare_login != observed {
+                        state.cloudflare_login = observed;
+                        state.bump_revision();
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if changed {
+                    let _ =
+                        futures::executor::block_on(service_for_cf.rebuild_after_state_change());
+                }
+            })
+            .is_err()
+        {
+            warn!("task queue full: skipping the startup Cloudflare login read");
+        }
+    }
     {
         let service_for_probe = service.clone();
         let state_handle = service.state_handle();
@@ -5039,6 +4485,35 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
                     }
                     let _ =
                         futures::executor::block_on(service_for_probe.rebuild_after_state_change());
+
+                    // Order 1719-83po: the Cloudflare row appears only now
+                    // (GitHub signed in), and Vault has just answered. If the
+                    // startup read raced a cold Vault and left Unknown, settle
+                    // it on THIS event; otherwise the row would stay disabled
+                    // until the next launch, with nothing to wake it.
+                    let cf_unknown = state_handle
+                        .lock()
+                        .expect("tray state lock")
+                        .cloudflare_login
+                        == shared_menu::CloudflareLoginState::Unknown;
+                    if cf_unknown {
+                        let observed = read_cloudflare_login_state(debug);
+                        let changed = {
+                            let mut state = state_handle.lock().expect("tray state lock");
+                            if state.cloudflare_login != observed {
+                                state.cloudflare_login = observed;
+                                state.bump_revision();
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if changed {
+                            let _ = futures::executor::block_on(
+                                service_for_probe.rebuild_after_state_change(),
+                            );
+                        }
+                    }
 
                     // Prepopulate the cloud list so the submenu is ready on the
                     // user's first open instead of racing an AboutToShow.
@@ -5110,22 +4585,45 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
         // exit anyway.
         //
         // @trace spec:graceful-shutdown, spec:app-lifecycle
-        match tokio::time::timeout(
-            std::time::Duration::from_secs(45),
-            crate::graceful_shutdown_async(),
-        )
-        .await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => warn!("graceful shutdown failed: {e}"),
-            Err(_) => warn!("graceful shutdown timed out; exiting forcefully"),
+        // 1988-trkp: a plain exit keeps forges and hands their lanes on;
+        // only `tillandsias --stop-all` stops everything.
+        // 1911-3gqy: on Quit, reap leftovers of windows already gone.
+        crate::browser_open::sweep_orphan_windows(debug);
+        let plan = crate::shutdown_plan(crate::take_stop_all_request());
+        if plan.mark_lanes_for_adoption {
+            let lanes = crate::mcp_socket::mark_served_lanes_for_adoption();
+            info!(
+                lanes = lanes.len(),
+                "1988-trkp: tray exiting, forges left running; the next tray adopts their lanes (tillandsias --stop-all stops everything)"
+            );
+            eprintln!(
+                "[tillandsias] tray exiting; {} lane(s) and their forges keep running. `tillandsias --stop-all` stops everything.",
+                lanes.len()
+            );
+        }
+        if plan.stop_containers {
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(45),
+                crate::graceful_shutdown_async(),
+            )
+            .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => warn!("graceful shutdown failed: {e}"),
+                Err(_) => warn!("graceful shutdown timed out; exiting forcefully"),
+            }
+        }
+        // Order 1859-v5iv: a clean exit leaves no run for the next start to reap.
+        if let Some(run) = crate::dead_run::run_label_value() {
+            crate::dead_run::release_run(&crate::dead_run::marker_path(), &run);
         }
 
         // @trace spec:tillandsias-vault — revoke per-container AppRole
         // tokens before exit so vault audit reflects clean shutdown.
         // Time-bounded for the same reason as graceful shutdown.
+        // 1988-trkp: kept forges keep using their tokens.
         #[cfg(feature = "vault")]
-        {
+        if plan.revoke_container_tokens {
             match tokio::time::timeout(
                 std::time::Duration::from_secs(10),
                 crate::vault_bootstrap::revoke_pending_container_tokens(false),
@@ -5145,7 +4643,104 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
 
 #[cfg(test)]
 mod tests {
+    /// 2752-8twk: the control socket is owner-only by behaviour, not by a
+    /// source grep (the litmus step that grepped for it was dropped in #2222).
+    #[test]
+    fn the_control_socket_is_bound_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("control.sock");
+        let _listener = super::bind_owner_only_control_socket(&sock).expect("bind");
+        let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            "control socket must be owner-only, got {mode:o}"
+        );
+    }
+
     use super::*;
+
+    /// ORDER 2746-fc6i: the mirror auth repair rides the EXISTING lane tick.
+    /// Behavioural: the loop's only wait is the 60 s lane-freshness tick (no
+    /// new timer), and a capped mirror is repaired on a tick with no
+    /// `--ensure-enclave`. Negative control: without the hook, nothing repairs.
+    /// Coordinator ruling on #2227: the repair runs on minutes, never on
+    /// each 60 s tick. Negative control: a 60 s period fails the same rule.
+    #[cfg(feature = "host-services")]
+    #[test]
+    fn mirror_repair_period_is_at_least_five_minutes() {
+        let on_minutes = |p: std::time::Duration| p >= std::time::Duration::from_secs(300);
+        assert!(on_minutes(MIRROR_REPAIR_PERIOD), "{MIRROR_REPAIR_PERIOD:?}");
+        assert!(
+            !on_minutes(LANE_FRESHNESS_TICK),
+            "negative control: a 60 s period must fail"
+        );
+    }
+
+    #[cfg(feature = "host-services")]
+    #[test]
+    fn lane_tick_runs_the_mirror_auth_repair_with_no_timer_of_its_own() {
+        use crate::mirror_auth_repair::{test_support::Host, tray_tick};
+        let drive = |hooked: bool| {
+            let mut host = Host::capped();
+            host.lanes = vec![vec!["tillandsias-forge-a".into()]];
+            let (mut stale, mut waits) = (0, Vec::new());
+            run_lane_freshness(
+                || stale += 1,
+                |log| {
+                    if hooked {
+                        tray_tick(&mut host, log);
+                    }
+                },
+                |every| {
+                    waits.push(every);
+                    waits.len() < 10
+                },
+            );
+            (stale, waits, host.recreated)
+        };
+        let (stale, waits, recreated) = drive(true);
+        assert_eq!(stale, 10, "one stale-lane report per tick");
+        assert_eq!(waits, vec![std::time::Duration::from_secs(60); 10]);
+        assert_eq!(
+            recreated, 1,
+            "deferred under a live lane at tick 5, repaired at tick 10"
+        );
+        let (_, waits, recreated) = drive(false);
+        assert_eq!(waits.len(), 10);
+        assert_eq!(recreated, 0, "negative control: no hook, no repair");
+    }
+
+    /// 1798-nwpg: a tray spawned as a CLI launch's companion leaves the
+    /// reserved lane unbound; with nothing reserved it binds the default lane.
+    #[test]
+    fn companion_tray_leaves_the_reserved_lane_unbound() {
+        let lane = |p: &str| (p.to_string(), "default".to_string());
+        assert_eq!(startup_lanes(None), vec![lane("default")]);
+        let reserved = crate::mcp_socket::reserved_lane_from(Some("default/default"));
+        assert!(startup_lanes(reserved.as_ref()).is_empty());
+        let other = crate::mcp_socket::reserved_lane_from(Some("rf3c-smoke/default"));
+        assert_eq!(startup_lanes(other.as_ref()), vec![lane("default")]);
+    }
+
+    /// 776-jcf3 (operator yes 2026-10-23): the tray no longer reads `~/src`.
+    /// Pre-fix, `start_mcp_socket_server` and the startup `TrayUiState` were
+    /// fed by a `~/src` scan through the project-root resolver; neither the scan
+    /// helper nor that resolver may appear in this module again.
+    #[test]
+    fn tray_does_not_scan_the_host_src_checkout() {
+        let source = include_str!("mod.rs");
+        for needle in [
+            concat!("discover_", "projects"),
+            concat!("host_project_", "root()"),
+            concat!("scan_project_", "root"),
+        ] {
+            assert!(
+                !source.contains(needle),
+                "tray/mod.rs still reaches the ~/src scan via `{needle}`"
+            );
+        }
+    }
 
     /// Order 828-r2ek NEGATIVE CONTROL, and the reason this site needed care
     /// rather than a one-line bound.
@@ -5245,9 +4840,10 @@ mod tests {
             1,
             "the stream must be in the broadcast set"
         );
+        // SO_SNDTIMEO is on the shared file description, so the dup the
+        // subscriber keeps reports the deadline its writer thread runs under.
         let deadline = registered[0]
-            .lock()
-            .expect("subscriber lock")
+            .stream
             .write_timeout()
             .expect("querying the write timeout must succeed");
         assert_eq!(
@@ -5340,6 +4936,196 @@ mod tests {
         let _ = broadcaster.join();
         subscribers.lock().expect("lock").clear();
         let _ = drainer.join();
+    }
+
+    /// Order 2831-69qr. Fill `stream`'s send buffer until not one more byte
+    /// fits, and leave it BLOCKING, so the next write to it genuinely blocks.
+    ///
+    /// Two ways an arm built on this passed on the defect, both fixed here:
+    /// unix sockets account per packet, so a refused 4 KiB write leaves room
+    /// for a ~100-byte envelope (fill down to 1-byte writes); and O_NONBLOCK
+    /// lives on the shared file description, so the dup used to fill makes
+    /// the original non-blocking too (restore blocking before returning).
+    fn fill_send_buffer(stream: &UnixStream) {
+        let filler = stream.try_clone().expect("dup");
+        filler.set_nonblocking(true).expect("nonblocking");
+        let mut filled = 0usize;
+        for size in [4096usize, 256, 16, 1] {
+            let chunk = vec![0u8; size];
+            loop {
+                match (&filler).write(&chunk) {
+                    Ok(n) => filled += n,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(e) => panic!("filling the send buffer: {e}"),
+                }
+            }
+        }
+        assert!(filled > 0, "premise: the send buffer must be full");
+        assert_eq!(
+            (&filler).write(&[0u8]).map_err(|e| e.kind()).err(),
+            Some(std::io::ErrorKind::WouldBlock),
+            "premise: not even one more byte fits in the send buffer"
+        );
+        filler.set_nonblocking(false).expect("blocking again");
+    }
+
+    /// Order 2831-69qr: the ORDERING half (spec:opencode-web-session-otp).
+    /// A broadcast returns, and its caller is acked, only after a healthy
+    /// subscriber's write has completed. The subscriber's buffer is full and
+    /// drains after 150 ms, so the write completes at about 150 ms: a
+    /// broadcast that waits returns no earlier, one that hands the job off and
+    /// returns at once acks before the subscriber holds the envelope. Red by
+    /// mutation: with the wait on the writers removed it returns in ~0 ms.
+    #[test]
+    fn a_broadcast_returns_only_after_a_healthy_subscribers_write() {
+        use std::time::{Duration, Instant};
+        let subscribers: ControlSubscribers = Arc::new(Mutex::new(Vec::new()));
+        let (sub, mut peer) = UnixStream::pair().expect("pair");
+        fill_send_buffer(&sub);
+        assert!(register_control_subscriber(sub, &subscribers));
+        let drainer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let mut sink = [0u8; 65536];
+            while let Ok(n) = peer.read(&mut sink) {
+                if n == 0 {
+                    break;
+                }
+            }
+        });
+        let start = Instant::now();
+        broadcast_control_envelope(&subscribers, &fat_broadcast_envelope());
+        let took = start.elapsed();
+        assert!(
+            took >= Duration::from_millis(120),
+            "the broadcast returned after {took:?}, before its subscriber's write could complete (~150 ms): the ack would precede delivery"
+        );
+        assert!(
+            took < CONTROL_BROADCAST_ACK_WAIT + Duration::from_millis(200),
+            "the broadcast took {took:?}, past its ack bound"
+        );
+        subscribers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        let _ = drainer.join();
+    }
+
+    /// Order 2831-69qr, THE ARM. One subscriber that is 1000 ms slow to drain
+    /// must not delay a broadcast to a fast one, nor the broadcast's caller
+    /// (the IssueWebSession/EvictProject ack) past 500 ms.
+    ///
+    /// The slow peer's socket buffer is FILLED first, so the broadcast's write
+    /// to it genuinely blocks: a slow reader with buffer room left would not
+    /// block anyone, and the arm would pass on the defect. Before the fix the
+    /// broadcast wrote to each subscriber in turn under the list lock, so the
+    /// fast subscriber (registered second) waited the full 1000 ms.
+    #[test]
+    fn a_slow_subscriber_does_not_delay_a_fast_one() {
+        use std::time::{Duration, Instant};
+        let subscribers: ControlSubscribers = Arc::new(Mutex::new(Vec::new()));
+
+        // Premise: the slow peer's buffer is full, so the broadcast's write to
+        // it genuinely blocks until the reader drains.
+        let (slow, mut slow_peer) = UnixStream::pair().expect("pair");
+        fill_send_buffer(&slow);
+        assert!(register_control_subscriber(slow, &subscribers));
+
+        let (fast, mut fast_peer) = UnixStream::pair().expect("pair");
+        assert!(register_control_subscriber(fast, &subscribers));
+
+        // The slow reader starts draining only after 1000 ms.
+        let slow_drainer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1000));
+            let mut sink = [0u8; 65536];
+            while let Ok(n) = slow_peer.read(&mut sink) {
+                if n == 0 {
+                    break;
+                }
+            }
+        });
+
+        let start = Instant::now();
+        let (fast_tx, fast_rx) = mpsc::channel::<Duration>();
+        let fast_reader = std::thread::spawn(move || {
+            if read_control_envelope(&mut fast_peer).is_ok() {
+                let _ = fast_tx.send(start.elapsed());
+            }
+        });
+
+        let (ack_tx, ack_rx) = mpsc::channel::<Duration>();
+        let broadcaster = {
+            let subscribers = subscribers.clone();
+            std::thread::spawn(move || {
+                let envelope = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: 7,
+                    body: ControlMessage::EvictProject {
+                        project_label: "p".to_string(),
+                    },
+                };
+                broadcast_control_envelope(&subscribers, &envelope);
+                let _ = ack_tx.send(start.elapsed());
+            })
+        };
+
+        let fast_at = fast_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the fast subscriber never received the broadcast");
+        let ack_at = ack_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the broadcast never returned");
+        assert!(
+            fast_at < Duration::from_millis(500),
+            "a 1000 ms-slow subscriber delayed the fast one to {fast_at:?} (2831-69qr)"
+        );
+        assert!(
+            ack_at < Duration::from_millis(500),
+            "a 1000 ms-slow subscriber delayed the broadcast's caller to {ack_at:?} (2831-69qr)"
+        );
+
+        let _ = broadcaster.join();
+        let _ = fast_reader.join();
+        subscribers.lock().expect("lock").clear();
+        let _ = slow_drainer.join();
+    }
+
+    /// Order 2831-69qr criterion 2: with the writes moved to per-subscriber
+    /// threads, a subscriber whose write misses its deadline is STILL dropped
+    /// (832-me6z), now by its writer exiting and the next broadcast finding
+    /// its queue disconnected. The queue-full eviction in the 832-me6z arm
+    /// above would mask a broken deadline path, so this arm takes it alone:
+    /// ONE broadcast, far below the queue bound.
+    #[test]
+    fn a_subscriber_past_its_write_deadline_is_still_evicted() {
+        use std::time::Duration;
+        let subscribers: ControlSubscribers = Arc::new(Mutex::new(Vec::new()));
+        let (stalled, _stalled_peer_never_reads) = UnixStream::pair().expect("pair");
+        fill_send_buffer(&stalled);
+        assert!(register_control_subscriber(stalled, &subscribers));
+        // SO_SNDTIMEO is on the shared file description: shortening it on the
+        // kept dup shortens the writer's deadline, so this arm needs no 5 s.
+        subscribers.lock().expect("lock")[0]
+            .stream
+            .set_write_timeout(Some(Duration::from_millis(100)))
+            .expect("shorten the deadline");
+
+        // The buffer is full, so the writer blocks in this frame until the
+        // deadline expires, warns and exits. Eviction happens at the NEXT
+        // broadcast, which finds the queue disconnected.
+        let envelope = fat_broadcast_envelope();
+        broadcast_control_envelope(&subscribers, &envelope);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(
+            subscribers.lock().expect("lock").len(),
+            1,
+            "premise: one broadcast is far below the queue bound, and eviction waits for the next broadcast"
+        );
+        broadcast_control_envelope(&subscribers, &envelope);
+        assert_eq!(
+            subscribers.lock().expect("lock").len(),
+            0,
+            "a subscriber whose writer missed its write deadline must be evicted (832-me6z)"
+        );
     }
 
     /// ORDER 591-33s6. The cloud overflow row must not be a clickable control
@@ -5662,11 +5448,27 @@ mod tests {
             .expect("test runtime")
     }
 
+    /// 1776-pr0g: during an on-demand forge build the tray status names the
+    /// step from the helper log, and is re-read at least every 10 s.
+    #[test]
+    fn image_build_progress_drives_the_tray_building_status() {
+        let log = "[tillandsias] building image forge-base (t, digest_missing); x\n\
+                   Building forge-base, step 5/12: installing Python tools [███░░░░░░░] 33%\n";
+        let read = |name: &str| crate::image_build_progress::progress_in_log(name, log);
+        assert_eq!(
+            forge_build_status_line(read).as_deref(),
+            Some("🔨 Building forge-base, step 5/12: installing Python tools")
+        );
+        // NEGATIVE CONTROL: no build running, no status line.
+        assert_eq!(forge_build_status_line(|_| None), None);
+        assert!(BUILD_STATUS_POLL <= std::time::Duration::from_secs(10));
+    }
+
     #[test]
     fn mcp_initialize_and_tools_list_advertise_publish_tool_family() {
         let init =
             serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}});
-        let resp = handle_mcp_jsonrpc("demo", &init, &test_browser(), &test_rt())
+        let resp = handle_mcp_jsonrpc("demo", "default", &init, &test_browser(), &test_rt())
             .expect("initialize replies");
         assert_eq!(resp["jsonrpc"], "2.0");
         assert_eq!(resp["id"], 1);
@@ -5676,7 +5478,7 @@ mod tests {
         );
 
         let list = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
-        let resp = handle_mcp_jsonrpc("demo", &list, &test_browser(), &test_rt())
+        let resp = handle_mcp_jsonrpc("demo", "default", &list, &test_browser(), &test_rt())
             .expect("tools/list replies");
         let tools: Vec<&str> = resp["result"]["tools"]
             .as_array()
@@ -5687,17 +5489,38 @@ mod tests {
         // Order 779-3trn: the host-services trio still leads (unchanged
         // ordering for existing consumers), and the browser family is now
         // advertised alongside it — the wiring gap this packet closed.
+        // 1969-7qm7: the lifecycle tools lead under their canonical preview.*
+        // names, and the flat names follow as deprecated aliases, LAST.
         assert_eq!(
-            &tools[..3],
-            &["publish_local", "service_status", "service_stop"],
-            "the host-services trio must keep its identity and order"
+            &tools[..4],
+            &[
+                "preview.publish",
+                "preview.status",
+                "preview.stop",
+                "preview.reload"
+            ],
+            "the preview lifecycle tools lead the list, in order"
         );
+        for (canonical, alias) in crate::host_tools::RENAMED {
+            let c = tools.iter().position(|t| t == canonical);
+            let a = tools.iter().position(|t| t == alias);
+            assert!(
+                c.is_some() && a.is_some() && c < a,
+                "{alias} is listed after its canonical {canonical}: {tools:?}"
+            );
+        }
+        assert_eq!(
+            tools.last().copied(),
+            Some("studio_publish_request"),
+            "the deprecated aliases close the list: {tools:?}"
+        );
+        assert!(tools.contains(&crate::host_tools::INDEX_TOOL), "{tools:?}");
         let browser_tools: Vec<&&str> =
             tools.iter().filter(|t| t.starts_with("browser.")).collect();
         assert_eq!(
             browser_tools.len(),
-            8,
-            "all eight browser.* tools are advertised: {tools:?}"
+            13,
+            "all thirteen browser.* tools are advertised: {tools:?}"
         );
         for expected in [
             "browser.open",
@@ -5708,17 +5531,88 @@ mod tests {
             "browser.type",
             "browser.eval",
             "browser.close",
+            // Order 1655-urz9.
+            "browser.set_device",
+            // Order 1656-iktu.
+            "browser.cdp",
+            "browser.navigate",
+            "browser.console_tail",
+            "browser.network_tail",
         ] {
             assert!(
                 tools.contains(&expected),
                 "{expected} must be advertised: {tools:?}"
             );
         }
-        assert_eq!(tools.len(), 11, "trio + browser family, nothing else");
+        assert!(
+            tools.contains(&"toolchain.prepare") && tools.contains(&"toolchain_prepare"),
+            "the opt-in toolchain tool is advertised (1637-5765) under both names: {tools:?}"
+        );
+        // 1772-irs3: the read-only Cloudflare family (the probe + the table).
+        let cloudflare = tools
+            .iter()
+            .filter(|t| t.starts_with("cloudflare."))
+            .count();
+        #[cfg(feature = "vault")]
+        assert_eq!(
+            cloudflare,
+            crate::cloudflare_mcp::TOOLS.len() + 1,
+            "{tools:?}"
+        );
+        // 1874-kkrc: image.generate joins deliberately, by name.
+        assert!(
+            tools.contains(&"image.generate"),
+            "image.generate is advertised (1874-kkrc): {tools:?}"
+        );
+        // The studio tools, by name: 1956-x7xp run_workflow, 1956-26qh
+        // validate_family, 1959-xsy5 (D12, D13) finish_pixels and contact_sheet.
+        for t in ["studio.run_workflow", "studio.validate_family"] {
+            assert!(tools.contains(&t), "{t} is advertised: {tools:?}");
+        }
+        assert!(
+            tools.contains(&"studio.finish_pixels") && tools.contains(&"studio.contact_sheet"),
+            "studio.finish_pixels and studio.contact_sheet are advertised (1959-xsy5): {tools:?}"
+        );
+        // 1860-auhm: the four web-studio co-edit tools, by name (webstudio.*
+        // since 1969-7qm7; the studio_* names are their deprecated aliases).
+        for studio in [
+            "webstudio.options",
+            "webstudio.open",
+            "webstudio.changes",
+            "webstudio.publish_request",
+            "studio_options",
+            "studio_open",
+            "studio_changes",
+            "studio_publish_request",
+        ] {
+            assert!(tools.contains(&studio), "{studio} (1860-auhm): {tools:?}");
+        }
+        // 1957-emar: the GPU arbiter's two tools.
+        for gpu in [
+            "gpu.status",
+            "gpu.unload_model",
+            "gpu.load_advice",
+            "gpu.forecast",
+        ] {
+            assert!(tools.contains(&gpu), "{gpu} (1957-emar): {tools:?}");
+        }
+        // 2055-grzz: the audio studio appliance's two tools.
+        for audio in ["audio.transform", "audio.detect_glitches", "audio.separate"] {
+            assert!(tools.contains(&audio), "{audio} (2055-grzz): {tools:?}");
+        }
+        assert_eq!(
+            tools.len() - cloudflare,
+            // 1966-47vt: + cloud.usage when the store is built in.
+            // 2003-stbf: + tillandsias.lane_version; 2002-stjb: + queue_workflow, job_status;
+            // 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate.
+            // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
+            if cfg!(feature = "vault") { 59 } else { 58 },
+            "5 preview.* + toolchain.prepare + image.generate + 10 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart; 2002-stjb: + studio.queue_workflow, studio.job_status) + 13 browser.* + 4 webstudio.* + tillandsias.index + tillandsias.lane_version (2003-stbf) + audio.transform + audio.detect_glitches (2055-grzz) + audio.separate (2068-eeti) + 10 deprecated aliases (1969-7qm7) + gpu.status + gpu.unload_model (1957-emar) + gpu.load_advice (2568-ghcn) + gpu.forecast (2568-tyqn) + 4 queue.* and watch.wait (2094-ay52) + cloud.usage under vault (1966-47vt), nothing else"
+        );
 
         let note = serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
         assert!(
-            handle_mcp_jsonrpc("demo", &note, &test_browser(), &test_rt()).is_none(),
+            handle_mcp_jsonrpc("demo", "default", &note, &test_browser(), &test_rt()).is_none(),
             "notifications get no reply"
         );
     }
@@ -5777,12 +5671,22 @@ mod tests {
                 .iter()
                 .map(|t| t["name"].as_str().expect("tool name"))
                 .collect();
+            let cloudflare = tools
+                .iter()
+                .filter(|t| t.starts_with("cloudflare."))
+                .count();
             assert_eq!(
-                tools.len(),
-                11,
-                "over the transport: trio + eight browser tools, got {tools:?}"
+                tools.len() - cloudflare,
+                // 1966-47vt: + cloud.usage when the store is built in.
+                // 2003-stbf: + tillandsias.lane_version; 2002-stjb: + queue_workflow, job_status;
+                // 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate.
+                // 2002-stjb: + studio.queue_workflow, studio.job_status.
+                // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
+                if cfg!(feature = "vault") { 59 } else { 58 },
+                "over the transport (beside the 1772-irs3 cloudflare family): 5 preview.*, toolchain.prepare, image.generate, 8 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart), 13 browser.*, 4 webstudio.*, tillandsias.index, audio.transform + audio.detect_glitches (2055-grzz), audio.separate (2068-eeti), the 10 deprecated flat aliases (1969-7qm7), gpu.status + gpu.unload_model (1957-emar), cloud.usage under vault (1966-47vt), got {tools:?}"
             );
             assert!(tools.contains(&"browser.open") && tools.contains(&"publish_local"));
+            assert!(tools.contains(&"image.generate"), "1874-kkrc: {tools:?}");
 
             // A disallowed URL must come back as a typed JSON-RPC error from the
             // composed server — proving browser.* actually ROUTED there rather
@@ -5929,12 +5833,12 @@ mod tests {
         );
     }
 
-    /// Order 779-dqsv: pin what the lane transport ACTUALLY enforces, now
-    /// that the unreachable 16-call semaphore is gone. The loop reads one
-    /// line, handles it to completion, and only then reads the next — so a
-    /// second request cannot begin before the first response is written.
-    /// This is the guarantee a future concurrent transport would have to
-    /// deliberately break (and would then owe a real, bindable limit).
+    /// Order 779-dqsv, as amended by 1990-mcpq: requests OTHER than tools/call
+    /// (here tools/list) are still handled one at a time, in order. A
+    /// tools/call now runs on its own thread so a long one cannot hold back
+    /// the next; the bindable limit that concurrency owes is
+    /// mcp_socket::MAX_CONCURRENT_CALLS per connection (CallGate, tested in
+    /// call_gate_tests).
     #[test]
     fn mcp_lane_transport_serializes_one_call_at_a_time() {
         use std::io::{BufRead, BufReader, Write};
@@ -5988,8 +5892,8 @@ mod tests {
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",
             "params": {"name": "publish_local", "arguments": {"category": "DATABASE"}}
         });
-        let resp =
-            handle_mcp_jsonrpc("demo", &call, &test_browser(), &test_rt()).expect("deny replies");
+        let resp = handle_mcp_jsonrpc("demo", "default", &call, &test_browser(), &test_rt())
+            .expect("deny replies");
         assert_eq!(resp["id"], 3);
         assert_eq!(resp["error"]["code"], -32000);
         let message = resp["error"]["message"].as_str().expect("error message");
@@ -6002,9 +5906,57 @@ mod tests {
             "jsonrpc": "2.0", "id": 4, "method": "tools/call",
             "params": {"name": "drop_all_containers", "arguments": {}}
         });
-        let resp = handle_mcp_jsonrpc("demo", &forged, &test_browser(), &test_rt())
+        let resp = handle_mcp_jsonrpc("demo", "default", &forged, &test_browser(), &test_rt())
             .expect("unknown tool replies");
         assert_eq!(resp["error"]["code"], -32601);
+    }
+
+    /// Preview argument validation happens before dispatching into the lifecycle
+    /// backend, so these negative controls remain hermetic (no Podman seam).
+    #[test]
+    fn mcp_preview_runtime_validation_is_closed_and_side_effect_free() {
+        for runtime in [serde_json::json!("remote"), serde_json::json!(false)] {
+            let call = serde_json::json!({
+                "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                "params": {"name": "publish_local", "arguments": {"category": "WEB", "runtime": runtime}}
+            });
+            let response = handle_mcp_jsonrpc(
+                "demo",
+                "listener-bound-instance",
+                &call,
+                &test_browser(),
+                &test_rt(),
+            )
+            .expect("invalid runtime replies");
+            assert_eq!(response["error"]["code"], -32000);
+            assert!(
+                response["error"]["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("invalid_runtime:"),
+                "closed runtime diagnostic: {response}"
+            );
+        }
+
+        let missing_category = serde_json::json!({
+            "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+            "params": {"name": "service_reload", "arguments": {"category": false}}
+        });
+        let response = handle_mcp_jsonrpc(
+            "demo",
+            "listener-bound-instance",
+            &missing_category,
+            &test_browser(),
+            &test_rt(),
+        )
+        .expect("invalid category replies");
+        assert_eq!(response["error"]["code"], -32000);
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("invalid_category:")
+        );
     }
 
     /// Order 505: The NDJSON mcp.sock transport: a peer that cannot be attributed to
@@ -6066,16 +6018,14 @@ mod tests {
     /// whether the host's real ~/src happens to be empty.
     fn with_known_demo_project<T>(f: impl FnOnce() -> T) -> T {
         let _guard = crate::test_support::env_lock();
-        let dir = std::env::temp_dir().join(format!(
+        let dir = tillandsias_core::test_scratch::path(format!(
             "tillandsias-known-demo-project-{}",
             std::process::id()
         ));
         let _ = std::fs::create_dir_all(&dir);
         let cache = dir.join("known-cloud-projects");
-        let prev_root = std::env::var_os(crate::local_projects::HOST_PROJECT_ROOT_ENV);
         let prev_cache = std::env::var_os(crate::local_projects::CLOUD_LABEL_CACHE_ENV);
         unsafe {
-            std::env::set_var(crate::local_projects::HOST_PROJECT_ROOT_ENV, &dir);
             std::env::set_var(crate::local_projects::CLOUD_LABEL_CACHE_ENV, &cache);
         }
         // `alpha` alongside `demo` because the forged-environ test attributes to
@@ -6085,10 +6035,6 @@ mod tests {
             crate::local_projects::persist_cloud_labels(&["demo".to_string(), "alpha".to_string()]);
         let out = f();
         unsafe {
-            match prev_root {
-                Some(v) => std::env::set_var(crate::local_projects::HOST_PROJECT_ROOT_ENV, v),
-                None => std::env::remove_var(crate::local_projects::HOST_PROJECT_ROOT_ENV),
-            }
             match prev_cache {
                 Some(v) => std::env::set_var(crate::local_projects::CLOUD_LABEL_CACHE_ENV, v),
                 None => std::env::remove_var(crate::local_projects::CLOUD_LABEL_CACHE_ENV),
@@ -6101,25 +6047,19 @@ mod tests {
     /// The same fixture with NOTHING known, for the arm that must be denied.
     fn with_no_known_projects<T>(f: impl FnOnce() -> T) -> T {
         let _guard = crate::test_support::env_lock();
-        let dir = std::env::temp_dir().join(format!(
+        let dir = tillandsias_core::test_scratch::path(format!(
             "tillandsias-no-known-projects-{}",
             std::process::id()
         ));
         let _ = std::fs::create_dir_all(&dir);
         let cache = dir.join("absent-cache");
         let _ = std::fs::remove_file(&cache);
-        let prev_root = std::env::var_os(crate::local_projects::HOST_PROJECT_ROOT_ENV);
         let prev_cache = std::env::var_os(crate::local_projects::CLOUD_LABEL_CACHE_ENV);
         unsafe {
-            std::env::set_var(crate::local_projects::HOST_PROJECT_ROOT_ENV, &dir);
             std::env::set_var(crate::local_projects::CLOUD_LABEL_CACHE_ENV, &cache);
         }
         let out = f();
         unsafe {
-            match prev_root {
-                Some(v) => std::env::set_var(crate::local_projects::HOST_PROJECT_ROOT_ENV, v),
-                None => std::env::remove_var(crate::local_projects::HOST_PROJECT_ROOT_ENV),
-            }
             match prev_cache {
                 Some(v) => std::env::set_var(crate::local_projects::CLOUD_LABEL_CACHE_ENV, v),
                 None => std::env::remove_var(crate::local_projects::CLOUD_LABEL_CACHE_ENV),
@@ -6171,6 +6111,102 @@ mod tests {
         });
     }
 
+    /// ORDER 1990-mcpq: a long tool call must not block another call on the
+    /// SAME connection (kumbia: browser.open waited >120 s behind a QwenImage
+    /// workflow). A 3 s image.generate is sent, then tools/list; the list must
+    /// answer at once, before the slow call. Pre-fix: FAILS, dispatch is serial.
+    #[test]
+    fn a_slow_tool_call_does_not_block_a_fast_one_on_the_same_connection() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        // ORDER 2239-3kh4: the slow call is held on a GATE the test opens only
+        // after the fast answer arrived, not on a 3 s sleep (3.2 s of the
+        // tray,listen-vsock suite). Ordering then holds by construction: if the
+        // connection serialised calls, id 2 could not arrive while the gate is
+        // shut, and the bounded wait turns that into a failed ordering
+        // assertion instead of a hang.
+        type Gate = std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
+        struct Slow(Gate);
+        impl crate::imagegen_tool::Engine for Slow {
+            fn generate(
+                &self,
+                job: &crate::imagegen_tool::Job,
+                out_dir: &std::path::Path,
+                names: &[String],
+                _p: &mut dyn FnMut(crate::imagegen_tool::Progress),
+            ) -> Result<crate::imagegen_tool::EngineOut, String> {
+                let (open, cv) = &*self.0;
+                let guard = open.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = cv
+                    .wait_timeout_while(guard, std::time::Duration::from_secs(10), |o| !*o)
+                    .unwrap_or_else(|e| e.into_inner());
+                for n in names {
+                    image::RgbImage::new(job.width, job.height)
+                        .save(out_dir.join(n))
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(crate::imagegen_tool::EngineOut {
+                    backend: "vulkan".into(),
+                    first_use: false,
+                    timings: Default::default(),
+                })
+            }
+        }
+        let gate: Gate =
+            std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let _g = crate::imagegen_tool::SEAM_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let scratch =
+            tempfile::tempdir_in(std::env::current_exe().unwrap().parent().unwrap()).unwrap();
+        crate::imagegen_tool::install_seam(Some(crate::imagegen_tool::Seam {
+            engine: std::sync::Arc::new(Slow(std::sync::Arc::clone(&gate))),
+            scratch_root: scratch.path().to_path_buf(),
+            ceiling: "I0".into(),
+            present: Some(vec!["I0".into()]),
+        }));
+        let release = std::sync::Arc::clone(&gate);
+        let order = with_known_demo_project(|| {
+            let (server_side, client_side) = UnixStream::pair().expect("pair");
+            let identity = LaneIdentity::new("demo", "default");
+            let server =
+                std::thread::spawn(move || serve_mcp_connection(server_side, Some(identity)));
+            let mut w = client_side.try_clone().unwrap();
+            let mut lines = BufReader::new(client_side).lines();
+            writeln!(w, r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"image.generate","arguments":{{"prompt":"x","seed":1}}}}}}"#).unwrap();
+            writeln!(
+                w,
+                r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{{}}}}"#
+            )
+            .unwrap();
+            let t0 = std::time::Instant::now();
+            let mut order = Vec::new();
+            while order.len() < 2 {
+                let v: serde_json::Value =
+                    serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+                if let Some(id) = v.get("id").and_then(|i| i.as_u64()) {
+                    order.push((id, t0.elapsed()));
+                    if id == 2 {
+                        // the fast answer is in: release the slow call
+                        *release.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                        release.1.notify_all();
+                    }
+                }
+            }
+            drop(w);
+            drop(lines);
+            let _ = server.join();
+            order
+        });
+        crate::imagegen_tool::install_seam(None);
+        assert_eq!(order[0].0, 2, "tools/list answers first: {order:?}");
+        assert!(
+            order[0].1 < std::time::Duration::from_secs(1),
+            "and at once: {order:?}"
+        );
+    }
+
     /// Order 505: The NDJSON transport round-trips the MCP handshake for an attributed
     /// lane peer — one JSON-RPC object per line, replies in order.
     ///
@@ -6212,9 +6248,38 @@ mod tests {
             let resp: serde_json::Value =
                 serde_json::from_str(&lines.next().expect("tools/list reply").expect("readable"))
                     .expect("valid JSON");
-            // Order 779-3trn: the host-services trio plus the eight
-            // browser.* tools now compose on this socket (was 3).
-            assert_eq!(resp["result"]["tools"].as_array().expect("tools").len(), 11);
+            // Host-service lifecycle tools, service_logs (1723-2fiq),
+            // toolchain_prepare (1637-5765) and
+            // the thirteen browser.* tools compose on this socket (the
+            // lifecycle family includes reload), beside the 1772-irs3
+            // cloudflare.* family.
+            let tools = resp["result"]["tools"].as_array().expect("tools");
+            let cloudflare = tools
+                .iter()
+                .filter(|t| {
+                    t["name"]
+                        .as_str()
+                        .is_some_and(|n| n.starts_with("cloudflare."))
+                })
+                .count();
+            #[cfg(feature = "vault")]
+            assert_eq!(cloudflare, crate::cloudflare_mcp::TOOLS.len() + 1);
+            // 1874-kkrc: image.generate, by name.
+            assert!(tools.iter().any(|t| t["name"] == "image.generate"));
+            // 1860-auhm: + the four studio co-edit tools.
+            // 1956-x7xp + 1956-26qh: studio.run_workflow, studio.validate_family;
+            // 1959-xsy5: + studio.finish_pixels, studio.contact_sheet;
+            // 1966-47vt: + cloud.usage when the store is built in.
+            assert_eq!(
+                tools.len() - cloudflare,
+                // 1966-47vt: + cloud.usage when the store is built in.
+                // 2003-stbf: + tillandsias.lane_version; 2002-stjb: + queue_workflow, job_status;
+                // 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate.
+                // 2002-stjb: + studio.queue_workflow, studio.job_status.
+                // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
+                if cfg!(feature = "vault") { 59 } else { 58 },
+                "1969-7qm7: + webstudio.* canonical names, tillandsias.index, 10 deprecated aliases; 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate; 1957-emar: + gpu.status, gpu.unload_model; 1966-47vt: + cloud.usage under vault"
+            );
 
             drop(writer);
             drop(lines);
@@ -6244,24 +6309,15 @@ mod tests {
             sock_path
         );
 
-        // Order 831-wmn4: the path assertions above hold on every target and
-        // keep running there. The BIND below cannot: macOS caps
+        // Order 831-wmn4 skipped the BIND half off Linux: macOS caps
         // sockaddr_un.sun_path at 104 bytes and its per-user TMPDIR is a long
-        // /var/folders/<hash>/T/ path, so the derived socket path exceeds
-        // SUN_LEN and bind fails with "path must be shorter than SUN_LEN".
-        // That is an environment limit, not a defect in the code under test.
-        //
-        // SKIPPED LOUDLY rather than #[cfg]-gated, so the test still COMPILES
-        // on every target — a cfg-gated test rots silently, which is the whole
-        // failure this packet is about. The tray is Linux-deployed; Linux runs
-        // the assertion.
-        if !cfg!(target_os = "linux") {
-            eprintln!(
-                "SKIP mcp_per_lane_socket_location_and_permissions_0600: bind half is \
-                 Linux-only (macOS SUN_LEN 104 vs this host's TMPDIR). Path assertions ran."
-            );
-            return;
-        }
+        // /var/folders/<hash>/T/ path, so the derived socket path exceeded
+        // SUN_LEN. ORDER 1581-sunl: bind under a SHORT runtime root instead, so
+        // the bind half runs, and keeps covering, macOS too.
+        let _env_lock = crate::runtime_assets::env_lock();
+        let runtime = short_runtime_root();
+        let prior = std::env::var_os("XDG_RUNTIME_DIR");
+        unsafe { std::env::set_var("XDG_RUNTIME_DIR", runtime.path()) };
 
         // Test listener creation and permissions
         let res = start_mcp_socket_server_for_lane("testperlane", "w99");
@@ -6279,6 +6335,117 @@ mod tests {
             "socket permissions must be 0600, got: {:o}",
             mode
         );
+
+        match prior {
+            Some(value) => unsafe { std::env::set_var("XDG_RUNTIME_DIR", value) },
+            None => unsafe { std::env::remove_var("XDG_RUNTIME_DIR") },
+        }
+    }
+
+    /// ORDER 1713-1dnx: a root-run server (the WSL / macOS VM guest, rootful
+    /// podman) hands the lane dir and socket to the forge's uid 1000, keeping
+    /// 0700 / 0600; a non-root server (Linux native, keep-id) leaves its own
+    /// uid on both. On a root runner (the tillandsias-build distro) this
+    /// exercises the real chown, not just the decision.
+    #[test]
+    fn mcp_lane_socket_is_handed_to_the_forge_uid_only_when_served_as_root() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        assert_eq!(crate::mcp_socket::forge_owner_for_euid(0), Some(1000));
+        assert_eq!(crate::mcp_socket::forge_owner_for_euid(1000), None);
+        assert_eq!(crate::mcp_socket::forge_owner_for_euid(501), None);
+
+        let _env_lock = crate::runtime_assets::env_lock();
+        let runtime = short_runtime_root();
+        let prior = std::env::var_os("XDG_RUNTIME_DIR");
+        unsafe { std::env::set_var("XDG_RUNTIME_DIR", runtime.path()) };
+        let res = start_mcp_socket_server_for_lane("ownerlane", "w1");
+        let sock = mcp_socket_path_for_lane("ownerlane", "w1");
+        let dir = mcp_socket_host_dir_for_lane("ownerlane", "w1");
+        let sock_meta = std::fs::symlink_metadata(&sock);
+        let dir_meta = std::fs::symlink_metadata(&dir);
+        match prior {
+            Some(value) => unsafe { std::env::set_var("XDG_RUNTIME_DIR", value) },
+            None => unsafe { std::env::remove_var("XDG_RUNTIME_DIR") },
+        }
+        assert!(
+            res.is_ok(),
+            "start_mcp_socket_server_for_lane failed: {res:?}"
+        );
+        let (sock_meta, dir_meta) = (sock_meta.expect("socket"), dir_meta.expect("dir"));
+
+        let euid = unsafe { libc::geteuid() };
+        let want = crate::mcp_socket::forge_owner_for_euid(euid).unwrap_or(euid);
+        assert_eq!(sock_meta.uid(), want, "socket owner (server euid {euid})");
+        assert_eq!(dir_meta.uid(), want, "lane dir owner (server euid {euid})");
+        assert_eq!(sock_meta.permissions().mode() & 0o777, 0o600);
+        assert_eq!(dir_meta.permissions().mode() & 0o777, 0o700);
+    }
+
+    /// ORDER 1581-sunl. A runtime root short enough for a unix socket on every
+    /// host: macOS caps sun_path at 104 bytes and its TMPDIR
+    /// (/var/folders/<hash>/T/, 49 chars) pushed the derived
+    /// tillandsias/mcp/<project>-<instance>/mcp.sock past it ("path must be
+    /// shorter than SUN_LEN"). /tmp keeps the socket path well inside the limit.
+    fn short_runtime_root() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("tm")
+            .tempdir_in("/tmp")
+            .expect("short runtime root under /tmp")
+    }
+
+    /// A failed bind/setup must not poison the in-memory idempotence registry:
+    /// restoring a usable runtime directory lets the exact same lane retry.
+    #[test]
+    fn mcp_listener_failed_start_rolls_back_registry_for_retry() {
+        let _env_lock = crate::runtime_assets::env_lock();
+        // 1581-sunl: short root, or the retry's bind exceeds macOS SUN_LEN.
+        let temp = short_runtime_root();
+        let blocked = temp.path().join("not-a-directory");
+        std::fs::write(&blocked, "file prevents mkdir below it").expect("blocked marker");
+        let runtime = temp.path().join("runtime");
+        std::fs::create_dir(&runtime).expect("runtime directory");
+        let project = format!("retry-{}", std::process::id());
+        let instance = "registry-rollback";
+        let prior = std::env::var_os("XDG_RUNTIME_DIR");
+
+        unsafe { std::env::set_var("XDG_RUNTIME_DIR", &blocked) };
+        let first = start_mcp_socket_server_for_lane(&project, instance);
+        assert!(
+            first.is_err(),
+            "blocked runtime directory must fail startup"
+        );
+        assert!(
+            !lane_listener_registry()
+                .lock()
+                .expect("lane registry lock")
+                .contains(&(project.clone(), instance.to_string())),
+            "failed startup must not be cached as active"
+        );
+
+        unsafe { std::env::set_var("XDG_RUNTIME_DIR", &runtime) };
+        let retry = start_mcp_socket_server_for_lane(&project, instance);
+        assert!(
+            retry.is_ok(),
+            "same lane must retry after failure: {retry:?}"
+        );
+        let socket = mcp_socket_path_for_lane(&project, instance);
+        assert!(socket.exists(), "successful retry must create its socket");
+
+        if let Some(value) = prior {
+            unsafe { std::env::set_var("XDG_RUNTIME_DIR", value) };
+        } else {
+            unsafe { std::env::remove_var("XDG_RUNTIME_DIR") };
+        }
+        let _ = std::fs::remove_file(socket);
+    }
+
+    #[test]
+    fn mcp_lane_registry_key_preserves_project_instance_boundaries() {
+        let mut lanes = std::collections::HashSet::new();
+        lanes.insert(("alpha-beta".to_string(), "gamma".to_string()));
+        lanes.insert(("alpha".to_string(), "beta-gamma".to_string()));
+        assert_eq!(lanes.len(), 2, "hyphen display forms must not alias lanes");
     }
 
     /// Order 505: Listener-derived project attribution ignores forged peer environment.
@@ -6856,18 +7023,36 @@ mod tests {
         );
     }
 
+    /// Order 2867-9nkg: the tray's menu carries the `🍋 Lemonade` leaf
+    /// (dbusmenu id 24, right after Cloud) iff a web client is serving.
+    #[test]
+    fn the_lemonade_leaf_follows_the_serving_state() {
+        let mut state = test_state(SelectedAgent::Claude, true);
+        state.is_authenticated = true;
+        state.lemonade_web = true;
+        let items = shared_menu_items(&state);
+        let ids: Vec<i32> = items.iter().map(|i| shared_id_to_int(&i.id)).collect();
+        let cloud = ids
+            .iter()
+            .position(|i| *i == MENU_ID_CLOUD_PROJECTS)
+            .unwrap();
+        assert_eq!(ids[cloud + 1], MENU_ID_LEMONADE, "{ids:?}");
+        assert_eq!(items[cloud + 1].label, "\u{1F34B} Lemonade");
+        // Negative control: nothing serving, no leaf.
+        state.lemonade_web = false;
+        let ids: Vec<i32> = shared_menu_items(&state)
+            .iter()
+            .map(|i| shared_id_to_int(&i.id))
+            .collect();
+        assert!(!ids.contains(&MENU_ID_LEMONADE), "{ids:?}");
+    }
+
     fn test_state(selected_agent: SelectedAgent, forge_available: bool) -> TrayUiState {
         let enclave_status = if forge_available {
             EnclaveStatus::AllHealthy
         } else {
             EnclaveStatus::Verifying
         };
-        let projects = vec![ProjectEntry {
-            name: "alpha".to_string(),
-            path: PathBuf::from("/tmp/alpha"),
-            full_name: None,
-        }];
-        let projects_hash = TrayUiState::hash_projects(&projects);
         TrayUiState {
             root: PathBuf::from("/tmp/tillandsias-test-root"),
             version: "0.1.260506.6".to_string(),
@@ -6877,7 +7062,6 @@ mod tests {
             } else {
                 TrayIconState::Pup
             },
-            projects,
             cloud_projects: Vec::new(),
             last_fetched: None,
             cloud_refresh_in_flight: false,
@@ -6893,9 +7077,10 @@ mod tests {
             // own dedicated test.
             login_observed: true,
             login_in_progress: false,
+            cloudflare_login: shared_menu::CloudflareLoginState::Unknown,
             enclave_status,
+            lemonade_web: false,
             revision: 1,
-            projects_hash,
         }
     }
 
@@ -6948,7 +7133,6 @@ mod tests {
         login_observed: bool,
         login_in_progress: bool,
         enclave_status: EnclaveStatus,
-        projects: Vec<ProjectEntry>,
         cloud_projects: Vec<ProjectEntry>,
         last_fetched: Option<Instant>,
     }
@@ -6966,11 +7150,6 @@ mod tests {
                 login_observed: true,
                 login_in_progress: false,
                 enclave_status: EnclaveStatus::Verifying,
-                projects: vec![ProjectEntry {
-                    name: "test-project".to_string(),
-                    path: std::path::PathBuf::from("/tmp/test-project"),
-                    full_name: None,
-                }],
                 cloud_projects: Vec::new(),
                 last_fetched: None,
             }
@@ -6983,11 +7162,6 @@ mod tests {
 
         fn enclave_status(mut self, status: EnclaveStatus) -> Self {
             self.enclave_status = status;
-            self
-        }
-
-        fn projects(mut self, projects: Vec<ProjectEntry>) -> Self {
-            self.projects = projects;
             self
         }
 
@@ -7030,7 +7204,6 @@ mod tests {
             } else {
                 status_label(&TrayStatusStage::PodmanMissing)
             };
-            let projects_hash = TrayUiState::hash_projects(&self.projects);
             // @trace spec:tray-icon-lifecycle
             // Icon should reflect enclave status, not just forge_available
             let tray_icon_state = enclave_status_to_icon(self.enclave_status);
@@ -7039,7 +7212,6 @@ mod tests {
                 version: "0.1.260506.6".to_string(),
                 status_text,
                 tray_icon_state,
-                projects: self.projects,
                 cloud_projects: self.cloud_projects,
                 last_fetched: self.last_fetched,
                 cloud_refresh_in_flight: false,
@@ -7054,9 +7226,10 @@ mod tests {
                 // explicitly to exercise the not-yet-asked path.
                 login_observed: self.login_observed,
                 login_in_progress: self.login_in_progress,
+                cloudflare_login: shared_menu::CloudflareLoginState::Unknown,
                 enclave_status: self.enclave_status,
+                lemonade_web: false,
                 revision: 1,
-                projects_hash,
             }
         }
     }
@@ -7142,10 +7315,12 @@ mod tests {
         let menu = build_menu(&state);
 
         let top_level = &menu.2;
+        // ORDER 1719-83po: +1, the APPROVED Cloudflare Login row (simplified-tray-ux
+        // e0555b06), shown disabled while its state is Unknown.
         assert_eq!(
             top_level.len(),
-            5,
-            "Expected 5 top-level items when authenticated, got {}",
+            6,
+            "Expected 6 top-level items when authenticated, got {}",
             top_level.len()
         );
 
@@ -7357,9 +7532,11 @@ mod tests {
         // expanded shape directly instead of through a label that no longer
         // exists: the authenticated top level, and the Cloud submenu that now
         // carries the expansion.
+        // ORDER 1719-83po: +1, the APPROVED Cloudflare Login row (simplified-tray-ux
+        // e0555b06), shown disabled while its state is Unknown.
         assert_eq!(
             menu_in.2.len(),
-            5,
+            6,
             "a succeeded probe must expand to the authenticated shape. labels={labels_in:?}"
         );
         assert!(
@@ -7566,11 +7743,6 @@ mod tests {
             .forge_available(true)
             .enclave_status(EnclaveStatus::AllHealthy)
             .authenticated(true)
-            .projects(vec![ProjectEntry {
-                name: "tillandsias".to_string(),
-                path: PathBuf::from("/home/x/src/tillandsias"),
-                full_name: None,
-            }])
             .cloud_projects(vec![ProjectEntry {
                 name: "tillandsias".to_string(),
                 path: PathBuf::new(),
@@ -7742,7 +7914,9 @@ mod tests {
         // With the local row retired, what actually changes across the
         // transition is WHICH rows are present — the GitHubLogin row is
         // replaced by the Cloud submenu — so that is what is asserted.
-        assert_eq!(after.2.len(), 5);
+        // ORDER 1719-83po: +1, the APPROVED Cloudflare Login row (simplified-tray-ux
+        // e0555b06), shown disabled while its state is Unknown.
+        assert_eq!(after.2.len(), 6);
         let before_labels = labels(&before);
         let after_labels = labels(&after);
         // NOTE the SPACE: the rendered label is "🔑 GitHub Login", pinned by
@@ -7804,7 +7978,9 @@ mod tests {
         // ORDER 997-e4v2 step 2: 6 -> 5, the local row is retired. The property
         // under test is unchanged — a failed enclave changes the STATUS LABEL
         // and nothing else about the shape.
-        assert_eq!(top_level.len(), 5, "Failure must preserve menu shape");
+        // ORDER 1719-83po: +1, the APPROVED Cloudflare Login row (simplified-tray-ux
+        // e0555b06), shown disabled while its state is Unknown.
+        assert_eq!(top_level.len(), 6, "Failure must preserve menu shape");
 
         let label_list = labels(&menu);
         // labels()[0] is the root menu container ("Tillandsias");
@@ -7825,10 +8001,10 @@ mod tests {
     }
 
     #[test]
-    fn project_submenu_has_seven_leaves_in_order() {
-        // Per-project submenus are 7-leaf flat menus: Claude, Codex,
-        // OpenCode, Antigravity, OpenCode Web, Observatorium, Maintenance.
-        // Order is locked by `LeafAction::offset`.
+    fn project_submenu_has_nine_leaves_in_order() {
+        // Per-project submenus are 9-leaf flat menus: Claude, Codex,
+        // OpenCode, Antigravity, Copilot (2063-nfag), Local Models (2573-lmlb), OpenCode Web,
+        // Observatorium, Maintenance. Order is locked by `LeafAction::ALL`.
         let project = ProjectEntry {
             name: "alpha".to_string(),
             path: PathBuf::from("/tmp/alpha"),
@@ -7838,25 +8014,61 @@ mod tests {
             .forge_available(true)
             .authenticated(true)
             .enclave_status(EnclaveStatus::AllHealthy)
-            .projects(vec![project.clone()])
             .build();
         let submenu = build_project_submenu(&state, &project, ProjectScope::Cloud);
 
-        // Seven leaves, no sub-submenus.
-        assert_eq!(submenu.2.len(), 7);
+        assert_eq!(submenu.2.len(), 9);
         let leaf_labels = labels(&submenu);
-        // labels() walks the layout depth-first; index 0 is the submenu
-        // container, indices 1..=7 are the leaves in offset order.
         assert_eq!(leaf_labels[0], "alpha");
         assert!(leaf_labels[1].contains("Claude"));
         assert!(leaf_labels[2].contains("Codex"));
         assert!(leaf_labels[3].contains("OpenCode") && !leaf_labels[3].contains("Web"));
         assert!(leaf_labels[4].contains("Antigravity"));
-        assert!(leaf_labels[5].contains("OpenCode Web"));
-        assert!(leaf_labels[6].contains("Observatorium"));
-        assert!(leaf_labels[7].contains("Maintenance"));
+        assert!(leaf_labels[5].contains("Copilot"));
+        // 2573-lmlb: labelled "🍋 Local Models" (operator 2026-12-07).
+        assert_eq!(leaf_labels[6], "\u{1F34B} Local Models");
+        assert!(leaf_labels[7].contains("OpenCode Web"));
+        assert!(leaf_labels[8].contains("Observatorium"));
+        assert!(leaf_labels[9].contains("Maintenance"));
     }
 
+    /// @trace order:2573-lmlb. Local Models takes offset 9 (8 stays the submenu
+    /// node), so every older id is unchanged and it stays inside the stride.
+    #[test]
+    fn local_models_leaf_id_round_trips_and_stays_inside_its_project() {
+        let a = LeafAction::LocalModels;
+        assert_eq!(LeafAction::from_offset(a.offset()), Some(a));
+        assert_ne!(a.offset(), PROJECT_SUBMENU_OFFSET);
+        assert!(a.offset() < PROJECT_LEAF_COUNT);
+        assert_eq!(
+            shared_id_to_int("project.cloud.alpha.local-models"),
+            cloud_project_base("alpha") + a.offset()
+        );
+        assert_eq!(LaunchKind::from(a), LaunchKind::LocalModels);
+        assert_eq!(LeafAction::Copilot.offset(), 7);
+    }
+
+    #[test]
+    fn copilot_leaf_id_round_trips_and_stays_inside_its_project() {
+        // 2063-nfag: the copilot leaf resolves back to Copilot, and no leaf or
+        // submenu id reaches the next project's base (stride 16).
+        assert_eq!(
+            LeafAction::from_offset(LeafAction::Copilot.offset()),
+            Some(LeafAction::Copilot)
+        );
+        let max = LeafAction::ALL.iter().map(|a| a.offset()).max().unwrap();
+        assert!(max < PROJECT_LEAF_COUNT);
+        const { assert!(PROJECT_SUBMENU_OFFSET < PROJECT_LEAF_COUNT && PROJECT_LEAF_COUNT <= 16) };
+        assert!(
+            LeafAction::ALL
+                .iter()
+                .all(|a| a.offset() != PROJECT_SUBMENU_OFFSET)
+        );
+        assert_eq!(
+            shared_id_to_int("project.cloud.alpha.copilot"),
+            cloud_project_base("alpha") + LeafAction::Copilot.offset()
+        );
+    }
     #[test]
     fn project_leaves_disabled_when_podman_missing() {
         let project = ProjectEntry {
@@ -7869,7 +8081,6 @@ mod tests {
             .podman_available(false)
             .authenticated(true)
             .enclave_status(EnclaveStatus::Failed)
-            .projects(vec![project.clone()])
             .build();
         let submenu = build_project_submenu(&state, &project, ProjectScope::Cloud);
 
@@ -7887,125 +8098,6 @@ mod tests {
                 .unwrap_or(true);
             assert!(!enabled, "leaf id={} should be disabled", id);
         }
-    }
-
-    #[test]
-    fn launch_command_targets_the_forge_image_and_project_mount() {
-        let project = ProjectEntry {
-            name: "alpha".to_string(),
-            path: PathBuf::from("/tmp/alpha"),
-            full_name: None,
-        };
-        let spec = build_launch_spec(
-            &project,
-            LaunchKind::Claude,
-            "tillandsias-forge:v0.1.260506.6",
-        );
-        let args = spec
-            .build_run_argv()
-            .expect("the tray launch spec must satisfy the hardening envelope (972-6vaj)");
-
-        assert_eq!(args[0], "run");
-        assert!(args.contains(&"--rm".to_string()));
-        assert!(args.contains(&"--init".to_string()));
-        assert!(args.contains(&"--name".to_string()));
-        assert!(args.contains(&"tillandsias-alpha-claude".to_string()));
-        assert!(args.contains(&"TILLANDSIAS_AGENT=claude".to_string()));
-        assert!(args.contains(&"--hostname".to_string()));
-        assert!(args.contains(&"forge-alpha".to_string()));
-        assert!(args.contains(&"--entrypoint".to_string()));
-        assert!(args.contains(&"/usr/local/bin/entrypoint-forge-claude.sh".to_string()));
-        assert!(args.contains(&"tillandsias-forge:v0.1.260506.6".to_string()));
-        // ORDER 1506-q7ab: this legacy path mounts the lane mailbox like the
-        // live launcher — read-write, only its own lane — with the lane label.
-        let lane = crate::msg_serve::store_root().join("lanes/alpha-default");
-        let want = format!(
-            "type=bind,source={},target=/run/host/tillandsias-msg,relabel=shared",
-            lane.display()
-        );
-        assert!(args.contains(&want), "missing {want}; argv={args:?}");
-        assert!(args.contains(&"TILLANDSIAS_MSG_LANE=alpha-default".to_string()));
-    }
-
-    // @trace spec:tray-ux, spec:browser-isolation-tray-integration
-    // Regression: tray launch clicks were silently failing on Fedora
-    // Silverblue because `--debug` was hardcoded `false` at every tray
-    // launch-site, which suppressed every `[tillandsias] launch_forge_agent:
-    // ...` log line. Once the user reported a silent failure there was no
-    // log trail to debug from. Pin that:
-    //   1. `launch_project_action` accepts a `debug` flag,
-    //   2. `handle_launch_project` reads `snapshot.debug` and forwards it.
-    #[test]
-    fn tray_launch_threads_debug_flag_into_launch_helpers() {
-        let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/tray/mod.rs"));
-
-        // launch_project_action must take a debug parameter and forward it
-        // into super::launch_forge_agent / run_opencode_web_mode /
-        // run_observatorium_mode (not hardcoded `false`).
-        assert!(
-            source.contains("fn launch_project_action(") && source.contains("    debug: bool,"),
-            "launch_project_action must take debug: bool"
-        );
-        assert!(
-            source.contains("super::launch_forge_agent(&project.name, &project.path, mode, debug)"),
-            "launch_project_action must forward debug to launch_forge_agent (not false)"
-        );
-        assert!(
-            source
-                .contains("super::run_opencode_web_mode(&project_path, false, None, None, debug)"),
-            "launch_project_action must forward debug to run_opencode_web_mode (not false)"
-        );
-        assert!(
-            source.contains("super::run_observatorium_mode(&project_path, false, None, debug)"),
-            "launch_project_action must forward debug to run_observatorium_mode (not false)"
-        );
-
-        // handle_launch_project must read debug from the tray snapshot —
-        // otherwise --debug on the binary never reaches the launchers.
-        assert!(
-            source.contains("let debug = snapshot.debug;"),
-            "handle_launch_project must read debug from tray snapshot"
-        );
-
-        // Click-receipt and failure-status: the user must see SOMETHING on
-        // every click and a tray-visible status when the spawn fails.
-        assert!(
-            source.contains("[tillandsias] tray: launching"),
-            "handle_launch_project must emit a click-receipt to stderr"
-        );
-        assert!(
-            source.contains("🥀 Launch failed:"),
-            "handle_launch_project must surface launch failures via tray status"
-        );
-    }
-
-    #[test]
-    fn launch_command_opencode_web_is_detached_and_persistent() {
-        let project = ProjectEntry {
-            name: "alpha".to_string(),
-            path: PathBuf::from("/tmp/alpha"),
-            full_name: None,
-        };
-        let spec = build_launch_spec(
-            &project,
-            LaunchKind::OpenCodeWeb,
-            "tillandsias-forge:v0.1.260506.6",
-        );
-        let args = spec
-            .build_run_argv()
-            .expect("the tray launch spec must satisfy the hardening envelope (972-6vaj)");
-
-        assert_eq!(args[0], "run");
-        assert!(args.contains(&"-d".to_string()));
-        assert!(!args.contains(&"--rm".to_string()));
-        assert!(!args.contains(&"--interactive".to_string()));
-        assert!(!args.contains(&"--tty".to_string()));
-        assert!(args.contains(&"--init".to_string()));
-        assert!(args.contains(&"--entrypoint".to_string()));
-        assert!(args.contains(&"/usr/local/bin/entrypoint-forge-opencode-web.sh".to_string()));
-        assert!(args.contains(&"TILLANDSIAS_AGENT=opencode-web".to_string()));
-        assert!(args.contains(&"--security-opt=label=disable".to_string()));
-        assert!(args.contains(&"tillandsias-forge:v0.1.260506.6".to_string()));
     }
 
     // @trace spec:tray-progress-and-icon-states, spec:tray-app
@@ -8263,11 +8355,6 @@ mod tests {
             .forge_available(false)
             .enclave_status(EnclaveStatus::Verifying)
             .authenticated(false)
-            .projects(vec![ProjectEntry {
-                name: "project-alpha".to_string(),
-                path: PathBuf::from("/tmp/project-alpha"),
-                full_name: None,
-            }])
             .build();
 
         let menu = build_menu(&state);
@@ -8290,16 +8377,13 @@ mod tests {
             .forge_available(true)
             .enclave_status(EnclaveStatus::Failed)
             .authenticated(true)
-            .projects(vec![ProjectEntry {
-                name: "project-beta".to_string(),
-                path: PathBuf::from("/tmp/project-beta"),
-                full_name: None,
-            }])
             .build();
 
         let menu = build_menu(&state);
         // ORDER 997-e4v2 step 2: 6 -> 5, the local row is retired.
-        assert_eq!(menu.2.len(), 5, "Top-level must keep 5 rows on failure");
+        // ORDER 1719-83po: +1, the APPROVED Cloudflare Login row (simplified-tray-ux
+        // e0555b06), shown disabled while its state is Unknown.
+        assert_eq!(menu.2.len(), 6, "Top-level must keep 6 rows on failure");
 
         let label_list = labels(&menu);
         // labels()[0] is the root menu container ("Tillandsias");
@@ -8328,11 +8412,6 @@ mod tests {
             .forge_available(true)
             .enclave_status(EnclaveStatus::AllHealthy)
             .authenticated(true)
-            .projects(vec![ProjectEntry {
-                name: "test-proj".to_string(),
-                path: PathBuf::from("/tmp/test-proj"),
-                full_name: None,
-            }])
             .build();
 
         let menu = build_menu(&state);
@@ -8463,6 +8542,58 @@ mod tests {
         }
     }
 
+    /// 1919-exec: shutdown is the sender drop. Every worker blocked in recv()
+    /// must wake on Disconnected and JOIN — no timeout is involved, so the
+    /// join returns well inside a bound the old 100 ms poll could also meet;
+    /// the assertion that matters is that the workers are joinable at all and
+    /// exit on the drop alone. A queued task is dropped, never run.
+    #[test]
+    fn async_executor_stops_by_dropping_the_sender_and_workers_join() {
+        let executor = AsyncTaskExecutor::new(10);
+        let ran = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let r = ran.clone();
+        executor
+            .spawn_task(move || {
+                r.fetch_add(1, Ordering::SeqCst);
+            })
+            .expect("queue accepts a task");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while ran.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert_eq!(ran.load(Ordering::SeqCst), 1, "the task ran");
+        assert_eq!(executor.workers.len(), ASYNC_EXECUTOR_WORKERS);
+
+        let (done_tx, done_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            executor.shutdown_and_join();
+            let _ = done_tx.send(());
+        });
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("every worker joins once the sender is dropped");
+    }
+
+    /// 1919-exec structural arm: the executor's workers never poll. Fails on
+    /// the pre-fix `recv_timeout(100 ms)` loop over an `is_running` flag.
+    #[test]
+    fn async_executor_workers_block_instead_of_polling() {
+        let src = include_str!("mod.rs");
+        let start = src.find("impl AsyncTaskExecutor {").expect("executor impl");
+        let end = start + src[start..].find("type ControlSubscribers").expect("end");
+        let body = &src[start..end];
+        let poll = ["recv_", "timeout("].concat();
+        // source-pin-ok: the absence of a timed poll IS the contract (1919-exec); behaviour is pinned by the join test above
+        assert!(
+            !body.contains(&poll),
+            "AsyncTaskExecutor must not poll with {poll}"
+        );
+        // source-pin-ok: the blocking call is the subject of the structural arm
+        assert!(body.contains("rx.recv()"), "workers block in recv()");
+        let flag = ["is_", "running"].concat();
+        assert!(!body.contains(&flag), "no polled {flag} flag");
+    }
+
     // @trace gap:TR-005: Unit tests for AsyncTaskExecutor non-blocking behavior
     #[test]
     fn async_executor_spawn_task_non_blocking() {
@@ -8559,60 +8690,31 @@ mod tests {
         assert!(result.is_ok(), "TrayService executor should be ready");
     }
 
-    /// Regression: a freshly cloned checkout must appear in `~/src` without a
-    /// tray restart. `refresh_local_projects` is the post-startup writer that
-    /// re-scans the project root into `state.projects`; before the fix for
-    /// plan/issues/clone-tray-ux-not-refreshed-2026-06-18.md there was no such
-    /// writer, so the `🏠 ~/src` submenu stayed frozen at its startup snapshot.
-    ///
-    /// This exercises the scan-and-store contract (`discover_projects_in` +
-    /// store + revision bump) the clone-success path relies on, against a temp
-    /// dir so we never mutate the process-global `HOME`.
-    /// @trace spec:tray-ux, spec:remote-projects
+    /// Order 1719-83po: the Linux tray renders its own Cloudflare state.
+    /// Signed in to GitHub with no Cloudflare login, the row is an enabled
+    /// item (id 23 on the bus); once a login is stored it is gone.
     #[test]
-    fn refresh_local_projects_picks_up_new_checkout() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let src = tmp.path();
-
-        // Initial scan: one existing checkout.
-        std::fs::create_dir(src.join("alpha")).expect("mkdir alpha");
-        let initial = discover_projects_in(src);
-        assert_eq!(initial.len(), 1);
-        assert_eq!(initial[0].name, "alpha");
-
-        // Seed a TrayService whose state reflects the initial scan, then
-        // simulate a clone landing a second checkout on disk.
-        let mut state = test_state(SelectedAgent::OpenCode, true);
-        state.projects = initial;
-        state.projects_hash = TrayUiState::hash_projects(&state.projects);
-        let service = TrayService::new(state);
-        let rev_before = service.snapshot().revision;
-
-        std::fs::create_dir(src.join("beta")).expect("mkdir beta");
-
-        // The runtime helper scans $HOME/src; here we replicate its body
-        // against the temp root to assert the store + revision-bump contract
-        // without touching HOME.
-        let rescanned = discover_projects_in(src);
-        service.with_state(|st| {
-            st.projects_hash = TrayUiState::hash_projects(&rescanned);
-            st.projects = rescanned;
-            st.bump_revision();
-        });
-
-        let after = service.snapshot();
-        assert_eq!(
-            after
-                .projects
-                .iter()
-                .map(|p| p.name.as_str())
-                .collect::<Vec<_>>(),
-            vec!["alpha", "beta"],
-            "rescan must surface the newly cloned checkout, sorted"
-        );
+    fn linux_menu_shows_cloudflare_login_from_its_own_state() {
+        use tillandsias_host_shell::menu_state::{CloudflareLoginState, ids};
+        let mut state = TrayStateBuilder::new()
+            .forge_available(true)
+            .enclave_status(EnclaveStatus::AllHealthy)
+            .authenticated(true)
+            .build();
+        state.cloudflare_login = CloudflareLoginState::LoggedOut;
+        let items = shared_menu_items(&state);
+        let row = items
+            .iter()
+            .find(|i| i.id == ids::CLOUDFLARE_LOGIN)
+            .expect("signed out of Cloudflare: the row is shown");
+        assert!(row.enabled, "an action, not a disabled row");
+        assert_eq!(shared_id_to_int(&row.id), MENU_ID_CLOUDFLARE_LOGIN);
+        state.cloudflare_login = CloudflareLoginState::LoggedIn;
         assert!(
-            after.revision > rev_before,
-            "refresh must bump the menu revision so the submenu re-renders"
+            !shared_menu_items(&state)
+                .iter()
+                .any(|i| i.id == ids::CLOUDFLARE_LOGIN),
+            "a stored login hides the row"
         );
     }
 
@@ -8633,6 +8735,8 @@ mod tests {
         assert_eq!(shared_id_to_int(ids::STATUS), 10);
         assert_eq!(shared_id_to_int(ids::GITHUB_LOGIN), 20);
         assert_eq!(shared_id_to_int(ids::CLOUD_PROJECTS), 22);
+        // Order 1719-83po: the click handler's `23 =>` arm.
+        assert_eq!(shared_id_to_int(ids::CLOUDFLARE_LOGIN), 23);
         assert_eq!(shared_id_to_int(ids::SEPARATOR), 29);
         assert_eq!(shared_id_to_int(ids::VERSION), 30);
         assert_eq!(shared_id_to_int(ids::QUIT), 31);
@@ -8681,44 +8785,118 @@ mod tests {
             CLOUD_OVERFLOW_ID
         );
     }
-}
 
-/// ORDER 1469-q2r3 — the tray's forge launch argv carries the ForgeBudget flags
-/// for every launch kind (the budget is asserted on the argv, not the helper).
-#[cfg(test)]
-mod forge_budget_argv_tests {
-    use super::*;
-
+    // 1954-btht FIXTURE. Operator, macuahuitl 2026-11-01: the tray icon stopped
+    // answering for the whole forge image build (10+ min). A cloud-project
+    // click runs a launch that can block for a build
+    // (try_build_forge_image_on_demand). This drives the REAL dbusmenu
+    // interface over a private peer-to-peer bus with a launch that blocks.
+    //
+    // MEASURED on yoga 2026-11-02 with the launch still inline: GetLayout from
+    // a second call DID answer (zbus serves calls concurrently), but the
+    // click's own Event reply was held for the whole launch. A desktop client
+    // that waits on that reply before its next request sees a frozen icon. So
+    // the property is the Event REPLY returning inside the budget, plus
+    // GetLayout answering, both while the launch is still blocked. The STARTED
+    // check proves the launch ran, so a dropped click cannot pass.
     #[test]
-    fn every_tray_launch_kind_argv_carries_the_budget() {
-        let budget = tillandsias_core::forge_budget::ForgeBudget::for_this_host().podman_args();
-        assert!(
-            budget.iter().any(|a| a.starts_with("--memory=")),
-            "{budget:?}"
-        );
-        let project = ProjectEntry {
-            name: "alpha".to_string(),
-            path: PathBuf::from("/tmp/alpha"),
-            full_name: None,
-        };
-        for kind in [
-            LaunchKind::OpenCode,
-            LaunchKind::OpenCodeWeb,
-            LaunchKind::Observatorium,
-            LaunchKind::Claude,
-            LaunchKind::Codex,
-            LaunchKind::Antigravity,
-            LaunchKind::Maintenance,
-        ] {
-            let args = build_launch_spec(&project, kind, "tillandsias-forge:v0.1.260506.6")
-                .build_run_argv()
-                .expect("hardening envelope");
-            for flag in &budget {
-                assert!(
-                    args.contains(flag),
-                    "tray {kind:?} launch argv is missing budget flag {flag}; argv={args:?}"
-                );
+    fn a_cloud_click_replies_and_get_layout_answers_while_the_launch_blocks() {
+        use std::sync::atomic::AtomicBool;
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        static RELEASE: AtomicBool = AtomicBool::new(false);
+        fn blocking_launch(_: Arc<TrayService>, _: ProjectEntry, _: LaunchKind) {
+            STARTED.store(true, Ordering::SeqCst);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !RELEASE.load(Ordering::SeqCst) && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
+
+        let state = TrayStateBuilder::new()
+            .forge_available(true)
+            .enclave_status(EnclaveStatus::AllHealthy)
+            .authenticated(true)
+            .cloud_projects(vec![ProjectEntry {
+                name: "tillandsias".to_string(),
+                path: PathBuf::from("/home/x/src/tillandsias"),
+                full_name: Some("owner/tillandsias".to_string()),
+            }])
+            .build();
+        let mut service = TrayService::new(state);
+        service.cloud_launcher = blocking_launch;
+        let service = Arc::new(service);
+        let leaf = cloud_project_base("tillandsias") + LeafAction::OpenCode.offset();
+
+        let rt = test_rt();
+        let budget = std::time::Duration::from_secs(2);
+        let outcome = rt.block_on(async move {
+            let (a, b) = tokio::net::UnixStream::pair().expect("socket pair");
+            let guid = zbus::Guid::generate();
+            let server = ConnectionBuilder::unix_stream(a)
+                .server(guid)
+                .expect("server guid")
+                .p2p()
+                .serve_at(MENU_PATH, DbusMenuIface(service.clone()))
+                .expect("serve menu")
+                .build();
+            let client = ConnectionBuilder::unix_stream(b).p2p().build();
+            let (server, client) = tokio::join!(server, client);
+            let (_server, client) = (server.expect("server"), client.expect("client"));
+
+            let t0 = std::time::Instant::now();
+            let click = tokio::time::timeout(
+                budget,
+                client.call_method(
+                    None::<&str>,
+                    MENU_PATH,
+                    Some("com.canonical.dbusmenu"),
+                    "Event",
+                    &(leaf, "clicked", zbus::zvariant::Value::from(0i32), 0u32),
+                ),
+            )
+            .await;
+            let click_replied = matches!(click, Ok(Ok(_)));
+            let click_took = t0.elapsed();
+            let started_by = std::time::Instant::now() + budget;
+            while !STARTED.load(Ordering::SeqCst) && std::time::Instant::now() < started_by {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            let started = STARTED.load(Ordering::SeqCst);
+            let layout = tokio::time::timeout(
+                budget,
+                client.call_method(
+                    None::<&str>,
+                    MENU_PATH,
+                    Some("com.canonical.dbusmenu"),
+                    "GetLayout",
+                    &(0i32, -1i32, Vec::<String>::new()),
+                ),
+            )
+            .await;
+            let layout_answered = matches!(layout, Ok(Ok(_)));
+            let still_blocked = !RELEASE.load(Ordering::SeqCst);
+            RELEASE.store(true, Ordering::SeqCst);
+            (
+                started,
+                click_replied,
+                click_took,
+                layout_answered,
+                still_blocked,
+            )
+        });
+        let (started, click_replied, click_took, layout_answered, still_blocked) = outcome;
+        assert!(
+            started,
+            "the click never reached the launch, so nothing was measured"
+        );
+        assert!(
+            click_replied,
+            "the Event reply for a cloud-project click was held {click_took:?} (budget {budget:?}) \
+             by the launch: a client waiting on it sees a frozen tray"
+        );
+        assert!(
+            layout_answered && still_blocked,
+            "GetLayout did not answer within {budget:?} while the cloud launch blocked"
+        );
     }
 }

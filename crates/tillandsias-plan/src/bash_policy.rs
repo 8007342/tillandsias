@@ -9,7 +9,7 @@
 //! until agents call the runtime directly (1443-8pur, 1443-r4cj) and the Bash
 //! tool stops being the default door. RETIREMENT_CONDITION says when.
 //!
-//! LEXICAL, NOT A PARSER, over the seven measured shapes (bash cannot be trusted
+//! LEXICAL, NOT A PARSER, over the eight measured shapes (bash cannot be trusted
 //! to parse bash; 1252-r72q's tree-sitter lint is the future parser):
 //!   1 unquoted heredoc whose body carries a backtick or `$(`       deny
 //!   2 pipefail + a pipeline ending in `grep -q` (SIGPIPE verdict)  deny
@@ -21,6 +21,11 @@
 //!   6 a shell string crossing a boundary (wsl.exe … bash -c "…",
 //!     bash -c "…") that carries a pipe, a backtick or `$(`         deny
 //!   7 a token-shaped literal on the command line                  deny
+//!   8 a whole-command-line kill (pkill -f, killall -r), directly or
+//!     inside a shell string: it kills its own shell (1724-kcj4)   deny
+//!   9 an agent merge: `gh pr merge` naming a licences/ head, or the
+//!     merge (gh pr merge N, REST pulls/N/merge, GraphQL) whose head
+//!     the hook resolves to licences/ or cannot resolve (2094-h3rq) deny
 //! ANYTHING ELSE IS ALLOWED: a bridge that refuses what it does not understand
 //! stops the fleet.
 
@@ -440,6 +445,297 @@ fn string_crosses_boundary(stage: &[String]) -> Option<String> {
     None
 }
 
+/// ORDER 1724-kcj4: a kill that matches WHOLE command lines (`pkill -f`,
+/// `killall -r`) run from a shell whose own argv holds the pattern. The Bash
+/// tool runs every command as `<shell> -c "<cmd>"`, so the pattern is always
+/// in the caller's command line and the kill takes its own shell with it
+/// (measured in the lakanoa forge: exit 144). `pgrep -f` only lists, so it is
+/// the safe first step and stays allowed. Looks through the usual wrappers and,
+/// to a small depth, into `bash -c "…"` strings.
+fn self_matching_kill(argv: &[String], depth: u8) -> Option<String> {
+    let mut i = 0;
+    while i < argv.len() {
+        match cp::program_name(&argv[i]).as_str() {
+            "sudo" | "env" | "nohup" | "exec" | "command" => i += 1,
+            "timeout" => {
+                i += 1;
+                while i < argv.len() && argv[i].starts_with('-') {
+                    i += 1;
+                }
+                i += 1; // the duration
+            }
+            _ => break,
+        }
+        // env's and sudo's own options and VAR=value words are not the program
+        while i < argv.len() && (argv[i].starts_with('-') || argv[i].contains('=')) {
+            i += 1;
+        }
+    }
+    let argv = argv.get(i..)?;
+    let prog = cp::program_name(argv.first()?);
+    let short_has =
+        |a: &str, c: char| a.starts_with('-') && !a.starts_with("--") && a[1..].contains(c);
+    let opts = argv.iter().skip(1).take_while(|a| a.as_str() != "--");
+    match prog.as_str() {
+        "pkill" => {
+            let hit = opts.into_iter().any(|a| short_has(a, 'f') || a == "--full");
+            return hit.then(|| "pkill -f".to_string());
+        }
+        "killall" => {
+            let hit = opts
+                .into_iter()
+                .any(|a| short_has(a, 'r') || a == "--regexp");
+            return hit.then(|| "killall -r".to_string());
+        }
+        _ => {}
+    }
+    if depth >= 3 || !cp::is_shell_string_call(argv) {
+        return None;
+    }
+    let pos = argv.iter().position(|a| {
+        let l = a.to_ascii_lowercase();
+        l.starts_with('-') && !l.starts_with("--") && l[1..].contains('c')
+    })?;
+    let inner = argv.get(pos + 1)?;
+    lex(inner)
+        .pipelines
+        .iter()
+        .flatten()
+        .find_map(|stage| self_matching_kill(&argv_of(stage), depth + 1))
+}
+
+/// SHAPE 9 (order 2094-h3rq, coordinator ruling 2026-11-17): an agent merging
+/// a licence pull request. The human merge of a `licences/<id>` PR in the
+/// GitHub web UI IS the licence approval, so no agent may perform it.
+/// - `gh pr merge` whose selector names a `licences/` head: refused here, from
+///   the words alone ([`agent_merge`]).
+/// - every other merge — `gh pr merge <n|url|branch|nothing>`, the REST
+///   `pulls/<n>/merge` endpoint (any method or flags, through `gh api` or a
+///   raw HTTP client) and GraphQL `mergePullRequest` /
+///   `enablePullRequestAutoMerge` — is a [`MergeTarget`] whose head the HOOK
+///   resolves through `gh` ([`merge_lookup_argv`]) before allowing it
+///   ([`judge_merge`]). A lookup that fails or times out REFUSES (fail
+///   closed); a head starting `licences/` refuses.
+fn agent_merge(argv: &[String]) -> Option<String> {
+    let i = argv.iter().position(|a| cp::program_name(a) == "gh")?;
+    let rest = &argv[i + 1..];
+    if rest.len() >= 2
+        && rest[0] == "pr"
+        && rest[1] == "merge"
+        && let Some(head) = rest[2..].iter().find(|a| a.contains("licences/"))
+    {
+        return Some(format!("gh pr merge {head}"));
+    }
+    None
+}
+
+/// A merge whose head the hook must resolve before it can allow it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeTarget {
+    /// `gh pr merge <selector>` (`""` = the current branch's PR).
+    PrCli {
+        selector: String,
+        repo: Option<String>,
+    },
+    /// REST `repos/<owner>/<name>/pulls/<n>/merge` (repo `None` when the path
+    /// is the `{owner}/{repo}` placeholder form or relative).
+    Rest {
+        repo: Option<String>,
+        number: String,
+    },
+    /// GraphQL merge; `node_id` is the pull request's node id when the
+    /// command spells it literally.
+    Graphql { node_id: Option<String> },
+}
+
+impl MergeTarget {
+    fn label(&self) -> String {
+        match self {
+            MergeTarget::PrCli { selector, .. } if selector.is_empty() => {
+                "gh pr merge (current branch)".into()
+            }
+            MergeTarget::PrCli { selector, .. } => format!("gh pr merge {selector}"),
+            MergeTarget::Rest { number, .. } => format!("the merge API for pull {number}"),
+            MergeTarget::Graphql { .. } => "GraphQL mergePullRequest".into(),
+        }
+    }
+}
+
+/// Every merge in `cmd` the hook must resolve (see [`agent_merge`]).
+pub fn merge_targets(cmd: &str) -> Vec<MergeTarget> {
+    let rest_path =
+        Regex::new(r"(?:repos/([^/\s]+/[^/\s]+)/)?pulls/(\d+)/merge/?(?:\?.*)?$").expect("static");
+    let node = Regex::new(r#"pullRequestId\s*:\s*\\?"([A-Za-z0-9_=-]+)\\?""#).expect("static");
+    let mut out = Vec::new();
+    for p in &lex(cmd).pipelines {
+        for stage in p {
+            let argv = argv_of(stage);
+            if let Some(g) = argv.iter().find(|a| {
+                a.contains("mergePullRequest") || a.contains("enablePullRequestAutoMerge")
+            }) {
+                out.push(MergeTarget::Graphql {
+                    node_id: node.captures(g).map(|c| c[1].to_string()),
+                });
+                continue;
+            }
+            if let Some(c) = argv.iter().find_map(|a| rest_path.captures(a)) {
+                let repo = c
+                    .get(1)
+                    .map(|m| m.as_str().to_string())
+                    .filter(|r| !r.contains('{'));
+                out.push(MergeTarget::Rest {
+                    repo,
+                    number: c[2].to_string(),
+                });
+                continue;
+            }
+            let Some(i) = argv.iter().position(|a| cp::program_name(a) == "gh") else {
+                continue;
+            };
+            let rest = &argv[i + 1..];
+            if rest.len() < 2 || rest[0] != "pr" || rest[1] != "merge" {
+                continue;
+            }
+            let mut selector = String::new();
+            let mut repo = None;
+            let mut j = 2;
+            while j < rest.len() {
+                let a = rest[j].as_str();
+                match a {
+                    "-R" | "--repo" => {
+                        repo = rest.get(j + 1).cloned();
+                        j += 2;
+                        continue;
+                    }
+                    "-b"
+                    | "--body"
+                    | "-F"
+                    | "--body-file"
+                    | "-t"
+                    | "--subject"
+                    | "--match-head-commit"
+                    | "-A"
+                    | "--author-email" => {
+                        j += 2;
+                        continue;
+                    }
+                    _ => {}
+                }
+                if let Some(r) = a.strip_prefix("--repo=") {
+                    repo = Some(r.to_string());
+                } else if !a.starts_with('-') && selector.is_empty() {
+                    selector = a.to_string();
+                }
+                j += 1;
+            }
+            if selector.contains("licences/") {
+                continue; // agent_merge refuses it from the words alone
+            }
+            out.push(MergeTarget::PrCli { selector, repo });
+        }
+    }
+    out
+}
+
+/// The `gh` argv whose stdout is the target's head ref name, or `None` when
+/// the command does not say enough to look it up (which refuses).
+pub fn merge_lookup_argv(t: &MergeTarget) -> Option<Vec<String>> {
+    let s = |x: &str| x.to_string();
+    match t {
+        MergeTarget::PrCli { selector, repo } => {
+            let mut v = vec![s("pr"), s("view")];
+            if !selector.is_empty() {
+                v.push(selector.clone());
+            }
+            if let Some(r) = repo {
+                v.extend([s("-R"), r.clone()]);
+            }
+            v.extend([s("--json"), s("headRefName"), s("--jq"), s(".headRefName")]);
+            Some(v)
+        }
+        MergeTarget::Rest { repo, number } => {
+            let mut v = vec![s("pr"), s("view"), number.clone()];
+            if let Some(r) = repo {
+                v.extend([s("-R"), r.clone()]);
+            }
+            v.extend([s("--json"), s("headRefName"), s("--jq"), s(".headRefName")]);
+            Some(v)
+        }
+        MergeTarget::Graphql { node_id } => {
+            let id = node_id.as_ref()?;
+            Some(vec![
+                s("api"),
+                s("graphql"),
+                s("-f"),
+                format!("query={{node(id:\"{id}\"){{... on PullRequest{{headRefName}}}}}}"),
+                s("--jq"),
+                s(".data.node.headRefName"),
+            ])
+        }
+    }
+}
+
+/// Judge a merge from its head lookup. `Err` (failed, timed out, or no
+/// lookup possible) REFUSES: fail closed. An empty head refuses too.
+pub fn judge_merge(t: &MergeTarget, lookup: Result<String, String>) -> Option<Classification> {
+    let what = t.label();
+    match lookup {
+        Err(e) => Some(Classification::deny(
+            "no-agent-merge",
+            &format!(
+                "`{what}`: the hook could not resolve the pull request's head to rule out a licence PR ({e}); it fails closed (2094-h3rq)"
+            ),
+            "retry when GitHub is reachable; and never merge a licences/ PR: give the user its URL and let them press Merge in the GitHub web UI",
+        )),
+        Ok(out) => {
+            let head = out.lines().next().unwrap_or("").trim().to_string();
+            if head.is_empty() {
+                return judge_merge(t, Err("empty head ref".into()));
+            }
+            head.starts_with("licences/").then(|| {
+                Classification::deny(
+                    "no-agent-merge",
+                    &format!(
+                        "`{what}` merges head `{head}`, a licence PR: the human merge in the GitHub web UI is the approval (2094-h3rq)"
+                    ),
+                    "never merge a licence PR: give the user its URL and let them press Merge in the GitHub web UI",
+                )
+            })
+        }
+    }
+}
+
+/// The hook's resolution: run `gh` (bounded by `timeout 10`) for each merge
+/// target and judge it. `gh_program` is `gh` in production.
+pub fn resolve_merges(cmd: &str, gh_program: &str) -> Option<Classification> {
+    for t in merge_targets(cmd) {
+        let lookup = match merge_lookup_argv(&t) {
+            None => Err("the command does not name the pull request literally".to_string()),
+            Some(argv) => match std::process::Command::new("timeout")
+                .arg("10")
+                .arg(gh_program)
+                .args(&argv)
+                .stdin(std::process::Stdio::null())
+                .output()
+            {
+                Err(e) => Err(format!("gh: {e}")),
+                Ok(o) if !o.status.success() => Err(format!(
+                    "gh exited {} {}",
+                    o.status
+                        .code()
+                        .map_or("by signal".into(), |c| c.to_string()),
+                    String::from_utf8_lossy(&o.stderr).trim()
+                )),
+                Ok(o) => Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
+            },
+        };
+        if let Some(c) = judge_merge(&t, lookup) {
+            return Some(c);
+        }
+    }
+    None
+}
+
 /// Expand a leading `~` and `$VAR` / `${VAR}` / `${VAR:-default}` from the
 /// environment. `None` when the word depends on something the hook cannot know
 /// before the shell runs: an unset variable, `$(…)`, a backtick, or `$` followed
@@ -527,6 +823,8 @@ fn floor_on(argv: &[String], ctx: &Context, workspace: &Path) -> Option<cp::Deci
         host_kind: ctx.host_kind,
         regime: "hook".into(),
         caller: "pretooluse".into(),
+        env: Vec::new(),
+        script: None,
     };
     cp::floor_decide(&req, &ctx.protected)
 }
@@ -641,6 +939,24 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
             if argv.is_empty() {
                 continue;
             }
+            if let Some(how) = self_matching_kill(&argv, 0) {
+                return Classification::deny(
+                    "self-matching-kill-pattern",
+                    &format!(
+                        "`{how}` matches against whole command lines, and the shell running this command carries the pattern in its own argv, so it kills its own shell (exit 144, 1724-kcj4)"
+                    ),
+                    "find the process first, then kill it by PID, skipping your own shell: `pgrep -f PATTERN` lists candidates, `kill <pid>` ends the one you mean ($$ is your own shell)",
+                );
+            }
+            if let Some(how) = agent_merge(&argv) {
+                return Classification::deny(
+                    "no-agent-merge",
+                    &format!(
+                        "`{how}` merges a licences/ pull request as an agent; the human merge in the GitHub web UI is the licence approval (2094-h3rq)"
+                    ),
+                    "never merge: give the user the PR URL and let them press Merge in the GitHub web UI",
+                );
+            }
             // A plain shell string is the bridge's business only in shape 6.
             if cp::is_shell_string_call(&argv) {
                 continue;
@@ -743,6 +1059,22 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
 /// The context the hook runs in: cwd from the hook input, host kind from the
 /// policy engine's three sources, scratch roots from TMPDIR and the env.
 pub fn context_for(cwd: &Path) -> Context {
+    context_from(
+        cwd,
+        std::env::var("TMPDIR").ok(),
+        std::env::var("TILLANDSIAS_PRETOOLUSE_SCRATCH").ok(),
+        darwin_user_temp_dir(),
+    )
+}
+
+/// [`context_for`] with its environment passed in, so a test can name the
+/// scratch roots instead of inheriting the test process's own TMPDIR.
+pub fn context_from(
+    cwd: &Path,
+    tmpdir: Option<String>,
+    extra: Option<String>,
+    darwin_temp: Option<PathBuf>,
+) -> Context {
     let root = crate::branch_discipline::find_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
     // Scratch roots: $TMPDIR, and /tmp and /private/tmp on every platform
     // (coordinator ruling 2026-09-28, from macbookair's darwin run: TMPDIR is
@@ -750,12 +1082,25 @@ pub fn context_for(cwd: &Path) -> Context {
     // for /tmp as on Linux). Paths BENEATH a root are scratch; the roots
     // themselves still ask (the floor treats target == root as a destroy).
     let mut scratch = vec![PathBuf::from("/tmp"), PathBuf::from("/private/tmp")];
-    if let Ok(t) = std::env::var("TMPDIR")
+    if let Some(t) = tmpdir
         && !t.is_empty()
     {
         scratch.push(PathBuf::from(t.trim_end_matches('/')));
     }
-    if let Ok(extra) = std::env::var("TILLANDSIAS_PRETOOLUSE_SCRATCH") {
+    // ORDER 1621-bvb2. darwin's per-user temp dir is the OS's own TMPDIR, the
+    // same class as /tmp (coordinator ruling 2026-10-11). An agent session can
+    // run with TMPDIR elsewhere, and there, cleaning what a bare mktemp leaked
+    // into /var/folders/…/T (1619-7i9r) went to the OPERATOR as a
+    // workspace-destroy consent: 2 of the 3 real prompts measured 2026-10-11.
+    // Beneath it is scratch; the dir itself, and /var/folders, still ask. Both
+    // spellings: confstr says /var/…, a resolved path says /private/var/….
+    if let Some(d) = darwin_temp {
+        if let Ok(rest) = d.strip_prefix("/var") {
+            scratch.push(Path::new("/private/var").join(rest));
+        }
+        scratch.push(d);
+    }
+    if let Some(extra) = extra {
         scratch.extend(
             extra
                 .split(':')
@@ -769,6 +1114,37 @@ pub fn context_for(cwd: &Path) -> Context {
         scratch,
         protected: cp::protected_refs(&root),
     }
+}
+
+/// `getconf DARWIN_USER_TEMP_DIR`, read with confstr(3) and no fork: the hook
+/// runs on every Bash call. Trailing `/` trimmed; None off darwin or on error.
+#[cfg(target_vendor = "apple")]
+pub fn darwin_user_temp_dir() -> Option<PathBuf> {
+    let mut buf = vec![0u8; 1024];
+    // SAFETY: buf is valid for buf.len() bytes, and confstr writes at most that
+    // many, NUL-terminated; a return of 0 (error) or more than the buffer
+    // (truncated) is rejected before the bytes are read.
+    let n = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if n == 0 || n > buf.len() {
+        return None;
+    }
+    let s = std::ffi::CStr::from_bytes_until_nul(&buf)
+        .ok()?
+        .to_str()
+        .ok()?;
+    let s = s.trim_end_matches('/');
+    (!s.is_empty()).then(|| PathBuf::from(s))
+}
+
+#[cfg(not(target_vendor = "apple"))]
+pub fn darwin_user_temp_dir() -> Option<PathBuf> {
+    None
 }
 
 /// Where the bridge's decisions go: the per-host policy AUDIT (1443-w9hf),
@@ -888,6 +1264,181 @@ mod tests {
         assert_eq!(classify("git status", &c).verdict, Verdict::Allow);
     }
 
+    /// ORDER 2028-j4a7. The Bash-tool hook refuses an agent-run sign-in flow, in
+    /// the shapes the incident used (backgrounded, with its log redirected), and
+    /// the refusal names the rule; read-only gh still runs.
+    #[test]
+    fn the_hook_refuses_agent_run_sign_in_flows() {
+        let c = ctx();
+        for cmd in [
+            "tillandsias-tray --github-login > /tmp/login.log 2>&1 &",
+            "nohup tillandsias --github-login &",
+            "./target/release/tillandsias --codex-login",
+            "tillandsias --claude-login",
+            "tillandsias --cloudflare-login",
+            "gh auth login --web",
+            "gh auth refresh -s repo",
+            "cd /x && tillandsias-tray --github-login",
+            // 2063-nfag: the copilot lane's sign-in, both shapes.
+            "tillandsias --copilot-login",
+            "copilot login --device-code > /tmp/c.log 2>&1 &",
+        ] {
+            let k = classify(cmd, &c);
+            assert_eq!(k.verdict, Verdict::Deny, "{cmd}");
+            assert_eq!(
+                k.token, "refused:bash-policy:no-credential-mutation",
+                "{cmd}"
+            );
+            assert!(
+                k.remedy
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("OPERATOR signs in from the tray"),
+                "{cmd}: {:?}",
+                k.remedy
+            );
+        }
+        for cmd in ["gh auth status", "gh pr view 999", "tillandsias --version"] {
+            assert_eq!(classify(cmd, &c).verdict, Verdict::Allow, "{cmd}");
+        }
+    }
+
+    /// ORDER 2094-h3rq: the human merge of a licences/ PR is the gate.
+    #[test]
+    fn a_licences_head_named_in_gh_pr_merge_is_refused_from_its_words() {
+        let c = ctx();
+        for cmd in [
+            "gh pr merge licences/fish-audio-research-license --merge",
+            "gh pr merge --squash licences/llama3",
+            "cd /x && gh pr merge https://github.com/o/r/tree/licences/x",
+        ] {
+            let k = classify(cmd, &c);
+            assert_eq!(k.verdict, Verdict::Deny, "{cmd}");
+            assert_eq!(k.token, "refused:bash-policy:no-agent-merge", "{cmd}");
+            assert!(merge_targets(cmd).is_empty(), "{cmd}");
+        }
+        for cmd in [
+            "gh pr create --head licences/x --base main --title t --body-file b.md",
+            "gh pr view 12 --json mergedBy,mergeCommit",
+            "gh pr merge 12 --merge",
+        ] {
+            assert_eq!(classify(cmd, &c).verdict, Verdict::Allow, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn every_other_merge_form_is_a_target_the_hook_resolves() {
+        let pr = |s: &str, r: Option<&str>| MergeTarget::PrCli {
+            selector: s.into(),
+            repo: r.map(String::from),
+        };
+        let rest = |r: Option<&str>, n: &str| MergeTarget::Rest {
+            repo: r.map(String::from),
+            number: n.into(),
+        };
+        for (cmd, want) in [
+            ("gh pr merge 12 --merge", pr("12", None)),
+            ("gh pr merge --squash -R o/r 12", pr("12", Some("o/r"))),
+            ("gh pr merge --auto", pr("", None)),
+            (
+                "gh api -X PUT repos/o/r/pulls/12/merge",
+                rest(Some("o/r"), "12"),
+            ),
+            ("gh api repos/o/r/pulls/12/merge", rest(Some("o/r"), "12")),
+            (
+                "gh api repos/{owner}/{repo}/pulls/9/merge -f x=y",
+                rest(None, "9"),
+            ),
+            (
+                "curl -X PUT https://api.github.com/repos/o/r/pulls/3/merge",
+                rest(Some("o/r"), "3"),
+            ),
+            (
+                "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"PR_kw1\"}){clientMutationId}}'",
+                MergeTarget::Graphql {
+                    node_id: Some("PR_kw1".into()),
+                },
+            ),
+            (
+                "gh api graphql -F query=@merge.graphql -f x=mergePullRequest",
+                MergeTarget::Graphql { node_id: None },
+            ),
+        ] {
+            assert_eq!(merge_targets(cmd), vec![want], "{cmd}");
+        }
+        assert!(merge_targets("gh pr view 12").is_empty());
+        assert!(merge_targets("gh api repos/o/r/pulls/12").is_empty());
+    }
+
+    #[test]
+    fn a_merge_is_judged_by_its_resolved_head_and_fails_closed() {
+        let t = MergeTarget::Rest {
+            repo: Some("o/r".into()),
+            number: "12".into(),
+        };
+        // Forced error branch first: the guard is reached and refuses.
+        let k = judge_merge(&t, Err("timed out".into())).expect("fail closed");
+        assert_eq!(k.token, "refused:bash-policy:no-agent-merge");
+        assert!(k.remedy.unwrap().contains("retry when GitHub is reachable"));
+        assert!(judge_merge(&t, Ok(String::new())).is_some(), "empty head");
+        let k = judge_merge(&t, Ok("licences/llama3\n".into())).expect("licence head");
+        assert_eq!(k.token, "refused:bash-policy:no-agent-merge");
+        assert!(judge_merge(&t, Ok("release/version-bump-1\n".into())).is_none());
+        // A GraphQL merge that does not spell its node id cannot be looked up.
+        assert!(merge_lookup_argv(&MergeTarget::Graphql { node_id: None }).is_none());
+    }
+
+    /// ORDER 1621-bvb2, with the roots named rather than inherited: beneath the
+    /// darwin per-user temp dir is scratch (both spellings), and the dir itself
+    /// and /var/folders still ask. Without the root (the pre-fix context), the
+    /// same rm beneath it asked: the operator prompts measured 2026-10-11.
+    #[test]
+    fn darwin_user_temp_dir_is_a_scratch_root() {
+        let t = "/var/folders/ab/cdef/T";
+        let with = context_from(Path::new("/work/proj"), None, None, Some(PathBuf::from(t)));
+        let without = context_from(Path::new("/work/proj"), None, None, None);
+        let rm = |p: &str| format!("rm -rf {p}");
+        assert_eq!(
+            classify(&rm(&format!("{t}/x.abc")), &with).verdict,
+            Verdict::Allow
+        );
+        assert_eq!(
+            classify(&rm(&format!("/private{t}/x.abc")), &with).verdict,
+            Verdict::Allow
+        );
+        assert_eq!(classify(&rm(t), &with).verdict, Verdict::Ask);
+        assert_eq!(classify(&rm("/var/folders"), &with).verdict, Verdict::Ask);
+        assert_eq!(
+            classify(&rm(&format!("{t}/x.abc")), &without).verdict,
+            Verdict::Ask
+        );
+    }
+
+    /// The real confstr answer, on darwin: the exit criterion's own form,
+    /// `rm -rf "$(getconf DARWIN_USER_TEMP_DIR)/x.abc"`, allows, while the dir
+    /// and /var/folders ask, in one run. getconf is asked independently.
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn darwin_user_temp_dir_matches_getconf() {
+        let out = std::process::Command::new("getconf")
+            .arg("DARWIN_USER_TEMP_DIR")
+            .output()
+            .expect("getconf runs on darwin");
+        let g = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        let d = darwin_user_temp_dir().expect("confstr answers on darwin");
+        assert_eq!(d, PathBuf::from(&g));
+        let c = context_from(Path::new("/work/proj"), None, None, Some(d));
+        assert_eq!(
+            classify(&format!("rm -rf {g}/x.abc"), &c).verdict,
+            Verdict::Allow
+        );
+        assert_eq!(classify(&format!("rm -rf {g}"), &c).verdict, Verdict::Ask);
+        assert_eq!(classify("rm -rf /var/folders", &c).verdict, Verdict::Ask);
+    }
+
     #[test]
     fn inline_smoke_env_preauthorises_soft_reset_on_bare_metal_only() {
         let bm = cp::HostKind::BareMetal;
@@ -917,5 +1468,46 @@ mod tests {
             "TILLANDSIAS_DESTRUCTIVE_RESET_OK=0 TILLANDSIAS_SKILL=smoke-curl-install-and-test-e2e tillandsias --reset-state",
         );
         assert!(!stage_env_preauthorises(&opt_out, "soft-reset", bm, bm));
+    }
+
+    /// ORDER 1724-kcj4: a whole-command-line kill run from a shell that holds
+    /// the pattern kills that shell (lakanoa, exit 144), directly or inside a
+    /// `bash -c` string or a wrapper. Listing with pgrep, killing by name and
+    /// killing by PID stay allowed, and so does text that only MENTIONS it.
+    #[test]
+    fn self_matching_kill_is_refused_and_pgrep_is_not() {
+        let c = ctx();
+        for cmd in [
+            "pkill -f vite",
+            "pkill -9f 'node server'",
+            "pkill --full vite",
+            "killall -r 'vi.*'",
+            "killall --regexp vite",
+            "bash -c \"pkill -f vite\"",
+            "bash -lc 'sleep 1; pkill -f vite'",
+            "sh -c \"bash -c 'pkill -f vite'\"",
+            "sudo pkill -f vite",
+            "timeout 5 pkill -f vite",
+            "env FOO=1 pkill -f vite",
+            "cd /tmp && pkill -f vite",
+        ] {
+            let got = classify(cmd, &c);
+            assert_eq!(got.verdict, Verdict::Deny, "{cmd}");
+            assert_eq!(got.rule, "self-matching-kill-pattern", "{cmd}");
+            assert!(got.remedy.unwrap().contains("pgrep -f"), "{cmd}");
+        }
+        for cmd in [
+            "pgrep -f vite",
+            "pgrep -af 'node server'",
+            "pkill vite",
+            "pkill -x vite",
+            "killall vite",
+            "kill 4242",
+            "bash -c \"pgrep -f vite\"",
+            "grep -n 'pkill -f' notes.md",
+            "echo pkill -f vite",
+        ] {
+            assert_eq!(classify(cmd, &c).verdict, Verdict::Allow, "{cmd}");
+        }
     }
 }

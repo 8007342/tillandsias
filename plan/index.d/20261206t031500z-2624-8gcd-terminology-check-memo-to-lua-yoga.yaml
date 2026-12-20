@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt (coordinator macuahuitl-fedora).
+packets:
+  - packet_id: port-terminology-check-memo-sh-to-lua
+    order: 2624-8gcd
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, gate, memo]
+    size: S
+    title: |
+      Port scripts/terminology-check-memo.sh to scripts/lua/terminology-check-memo.lua; build.sh runs digest/check/record through _run_lua_decider
+    exit_criteria:
+      - 'scripts/terminology-check-memo.sh is deleted and off the pipe-site floor; build.sh calls the Lua memo for check (read by exit code) and record.'
+      - 'test-terminology-check-memo.lua drives the Lua memo (11 arms); dropping the scanned locale files from the key reds the two scanned-file arms.'
+    unscoreable: |
+      No litmus binds the terminology memo. build.sh runs scripts/lua/test-terminology-check-memo.lua (11 arms) on every --check, so a landed sha whose gate passed has run it.
+    next_action: Land the PR from work/2624-8gcd.

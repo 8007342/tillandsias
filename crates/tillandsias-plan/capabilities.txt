@@ -12,6 +12,8 @@
 answer
 append-event
 arrival-routing-check
+# ask: order 1823-4kwh — the ONE expert client entry every front-end calls.
+ask
 # `[a-z][a-z0-9-]*` only. Comments (`#`) and blank lines are ignored by every
 blocked-by
 blocked-closure
@@ -28,10 +30,15 @@ capability-matrix
 carry-forward-check
 carry-forward-check-batch
 check
+check-bash-dialect
+check-mo-full-attestations
+check-shell-ratchet
 # close: order 531 ran a forge whose checkout was a pre-expert `main` snapshot,
 closure-evidence-check
 collect
 compact
+# coord: order 1826-gi8e — the fleet coordinator client (git-ledger fallback).
+coord
 corpus-coverage
 declared-closures
 declared-closures-check
@@ -40,11 +47,19 @@ dependencies-of
 # discipline: order 1443-w79y — branch-discipline seed (show|target|check-ref);
 #   order 1446-xqi6 adds install-hooks|raise|hook (per-project hook templates).
 discipline
+# disk-preflight: order 1878-2cwt — D4 worktree eviction before a new worktree.
+disk-preflight
+# expert-context-pack: order 1815-tei4 — writes .forge-expert-context.md at forge launch.
+expert-context-pack
 expert-serve
+experts-expand
 experts-probe
+experts-retrieve
+experts-retrieve-exact
 expire-claims
 # does not remove the capability — it makes the expert UNDER-report itself, and
 # file are checked against each other BEHAVIOURALLY by
+fold-at
 forgotten
 fragment-event-packets
 fragment-misplaced-definitions
@@ -58,6 +73,10 @@ json
 # IF YOU ADD A SUBCOMMAND: add it here in the same commit. The dispatch and this
 #      include_str!, so the answer describes the sources that binary was
 # litmus:expert-capability-skew-honesty, which runs every token declared here
+# list-replace: order 1601-398e — replace a list field of a trunk packet (LWW by ts, host).
+list-replace
+# lock: order 2115-jkdv — `lock run`, the host-wide smoke/e2e flock (was scripts/with-smoke-lock.sh).
+lock
 loop-status
 loop-status-append
 loop-status-compact
@@ -67,6 +86,8 @@ lua
 methodology
 methodology-ask
 methodology-index
+# metrics-emit: order 2804-rvnj — the cycle-metrics.sh --emit-* writers, same record bytes, always exit 0.
+metrics-emit
 metrics-log-path
 # msg: order 1506-nvqt — the fleet message bus's local lane store (no ack verb).
 msg
@@ -80,6 +101,10 @@ plan-events
 # policy: order 1443-isrk — command policy evaluator (eval|show).
 policy
 predicate
+# project-embed: order 2937-xdxy — background embedder the forge launches
+# (lib-common.sh ensure_forge_spec_index); declared so dispatch and manifest agree.
+project-embed
+push-row
 query
 # reader.
 ready
@@ -98,6 +123,7 @@ source-revision
 spec-envelope
 spec-floor
 spec-index
+spec-refusal-calibrate
 spec-retrieve
 split-parents
 status
@@ -108,6 +134,8 @@ time
 validate-yaml
 validator-surface-hash
 verify-answer
+# wip-check-added: order 2806-gfdp — a fragment that files a row at in_progress meets the WIP limit.
+wip-check-added
 yaml
 yaml-get
 yaml-json

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: nineteen-unreferenced-bash-operator-tools-are-deleted-with-their-restore-shas-recorded
+    field: status
+    value: completed
+    ts: "2026-12-05T14:46:18Z"
+    host: lenovinha
+
+events:
+  - packet_id: nineteen-unreferenced-bash-operator-tools-are-deleted-with-their-restore-shas-recorded
+    event:
+      type: completed
+      ts: "2026-12-05T14:46:18Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: 22de30888 land(1155) on linux-next; landing-queue gate green; 5 scripts absent on trunk
+  - packet_id: nineteen-unreferenced-bash-operator-tools-are-deleted-with-their-restore-shas-recorded
+    event:
+      type: note
+      ts: "2026-12-05T14:46:18Z"
+      host: lenovinha
+      summary: |-
+        landed: deleted bench-hot-path-placement, macos-tray-ax-smoke, measure-forge-memory-budget, measure-forge-spill, record-nix-cache-metrics; refusal-calibration scripts kept per coordinator scope narrowing

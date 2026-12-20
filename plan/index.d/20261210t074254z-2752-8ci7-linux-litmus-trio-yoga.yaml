@@ -1,0 +1,45 @@
+packets:
+  - packet_id: linux-runtime-litmus-trio-bind-or-tombstone
+    order: 2752-8ci7
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, debt]
+    estimated_hours: 2
+    observed_by: yoga
+    unscoreable: "a ledger decision per litmus file; the closure is check-litmus-bound-or-tombstoned's CARRIED list losing each line, with the live run that justified it cited"
+    owned_files: [openspec/litmus-tests/litmus-ca-ephemeral.yaml, openspec/litmus-tests/litmus-mount-cleanup.yaml, openspec/litmus-tests/litmus-publish-local-e2e.yaml, openspec/litmus-tests/litmus-ca-bind-current.yaml, openspec/litmus-bindings.yaml, openspec/litmus-tests/unbound-grandfathered.txt, scripts/lua/check-litmus-bound-or-tombstoned.lua]
+    title: |
+      The three Linux-runtime litmus of 2737-n8n7 (ca-ephemeral, mount-cleanup, publish-local-e2e): bind each under a live spec on a Silverblue run, or tombstone it naming what pins its property
+    context: |
+      Handed over by macbookair (2737-n8n7 keeps its macOS half), routed by macuahuitl. ca-ephemeral's premise is the
+      reversed design (975-rsgm durable CA), and its one live guard (check-ca-bind-migration) moves to a new bound
+      litmus:ca-bind-current; mount-cleanup is unobservable under rootless podman; publish-local-e2e stays carried behind 2752-wcrd.
+    exit_criteria:
+      - each of the three is bound with a cited Silverblue run, or tombstoned naming what pins its property, and its CARRIED line deleted
+  - packet_id: publish-local-e2e-litmus-cannot-run-on-an-admitting-host
+    order: 2752-wcrd
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, local-web-preview]
+    estimated_hours: 2
+    observed_by: yoga
+    unscoreable: "the litmus is unbound, so no runner executes it; the closure is a bound litmus:publish-local-e2e passing on a Linux host"
+    owned_files: [openspec/litmus-tests/litmus-publish-local-e2e.yaml]
+    title: |
+      litmus:publish-local-e2e cannot pass: --publish-local refuses its fixture project as not admitted, and its stop step re-publishes before asserting the route is gone
+    context: |
+      Measured on yoga 2026-12-10 with target/debug/tillandsias v56.12.9.1: `--publish-local e2e-fixture-project` exits 1 with
+      "is not a known project on this host: projects are admitted only from the confirmed cloud list ... or by the cloud lane".
+      The fixture needs an admitted name, or an admission seam the litmus can set without touching the operator's list.
+      The last step runs --service-stop, then --publish-local AGAIN to get the URL, so it re-serves and would print
+      STILL_SERVING even after a working stop; capture the URL before the stop. Step 2 removes the live tillandsias-router.
+      Until fixed it stays in check-litmus-bound-or-tombstoned's CARRIED list (2752-8ci7).
+    exit_criteria:
+      - the litmus admits its fixture without editing the operator's known-cloud-projects, takes the URL before the stop, and does not remove a router it did not create
+      - bound under enclave-service-catalog with a passing Linux run

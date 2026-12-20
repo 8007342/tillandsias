@@ -62,7 +62,10 @@ impl Drop for RestoreRepoRoot {
 }
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    // Runtime read (1590-j20f, 1610-d6ra): a compile-time env! path names the
+    // checkout that compiled this binary, which a shared target may reuse.
+    Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("cargo test sets CARGO_MANIFEST_DIR"))
+        .join("../..")
 }
 
 fn module_path() -> PathBuf {
@@ -88,7 +91,22 @@ fn with_repo_root<T>(root: &Path, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+thread_local! {
+    // Full evaluator runs performed on THIS thread. Each run reads the real
+    // module, builds a VM, parses the manifest and reads every named source.
+    // Pre-fix (1604-fsxu) one assertion set evaluated the manifest nine times:
+    // once for the expected-value comparison and once more per negative
+    // control. Thread-local, because libtest runs sibling tests on their own
+    // threads and a process-wide count would attribute their runs to this one.
+    static EVALUATOR_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn evaluator_runs() -> usize {
+    EVALUATOR_RUNS.with(|runs| runs.get())
+}
+
 fn outcomes_at(root: &Path, manifest_relative: &str) -> (bool, Option<String>, Vec<Outcome>) {
+    EVALUATOR_RUNS.with(|runs| runs.set(runs.get() + 1));
     with_repo_root(root, || {
         let source = std::fs::read_to_string(module_path())
             .expect("the real Lua module must exist at runtime");
@@ -157,6 +175,7 @@ fn expected_by_id() -> BTreeMap<String, (i64, String, Option<String>)> {
 #[test]
 fn explicit_manifest_cases_match_their_expected_guard_verdicts() {
     let expected = expected_by_id();
+    let runs_before = evaluator_runs();
     let actual = outcomes();
     assert!(
         !actual.is_empty(),
@@ -167,7 +186,7 @@ fn explicit_manifest_cases_match_their_expected_guard_verdicts() {
         expected.len(),
         "every named case must execute once"
     );
-    for outcome in actual {
+    for outcome in &actual {
         let Some((exit, verdict, stderr)) = expected.get(&outcome.id) else {
             panic!("evaluator returned undeclared case {}", outcome.id);
         };
@@ -177,7 +196,9 @@ fn explicit_manifest_cases_match_their_expected_guard_verdicts() {
     }
 
     // Each mutation is a real failure.  An evaluator changed to always accept
-    // makes this target red even if the live tree still agrees.
+    // makes this target red even if the live tree still agrees. The outcome
+    // map captured above already holds every case; re-evaluating the manifest
+    // per control (the pre-1604-fsxu shape) proved nothing the one run did not.
     for id in [
         "tray-old-field",
         "tray-removed-new-field",
@@ -188,12 +209,21 @@ fn explicit_manifest_cases_match_their_expected_guard_verdicts() {
         "inference-missing-declaration",
         "inference-missing-file",
     ] {
-        let outcome = outcomes()
-            .into_iter()
+        let outcome = actual
+            .iter()
             .find(|outcome| outcome.id == id)
-            .unwrap();
+            .unwrap_or_else(|| panic!("negative control {id} missing from the evaluated manifest"));
         assert_ne!(outcome.exit, 0, "{id} must remain a negative control");
     }
+
+    // ORDER 1604-fsxu. One assertion set, one evaluator run. The pre-fix
+    // body ran the evaluator nine times on this thread (1 + 8 controls), so
+    // this count is what the fix changes and what a regression would move.
+    let runs = evaluator_runs() - runs_before;
+    assert_eq!(
+        runs, 1,
+        "the explicit manifest is evaluated once per assertion set, not {runs} times"
+    );
 }
 
 #[test]
@@ -305,10 +335,28 @@ fn cutover_callers_name_inputs_and_leave_no_bash_fallback() {
             "build caller names {named_input}"
         );
     }
+    // 2231-zmzd: local-ci.sh's landed guards are rows of a roster, and its loop
+    // runs a Lua row as `script run <path> -- <args>`. The same typed runner is
+    // reached when the roster carries the path and the named inputs on ONE row
+    // (fields are 0x1f-separated in its output; in its source, one table).
+    let roster = std::fs::read_to_string(root.join("scripts/lua/local-ci-landed-guards.lua"))
+        .expect("read local-ci's landed-guards roster");
+    let row = roster
+        .split("{ id = ")
+        .find(|r| r.contains("\"dev-embed-model-agreement\""))
+        .expect("the roster has a dev-embed-model-agreement row");
     assert!(
-        local_ci
-            .contains("script run scripts/lua/source-agreements.lua -- dev_embed_model_agreement"),
-        "local-ci reaches the same typed production runner"
+        row.contains("path = \"scripts/lua/source-agreements.lua\"")
+            && row.contains(
+                "args = \"dev_embed_model_agreement images/default/config-overlay/mcp/lib-dev-env.sh scripts/dev-inference-ensure.sh\""
+            )
+            && row.contains("runtime = \"lua\""),
+        "local-ci's roster runs source-agreements.lua with the named inputs"
+    );
+    assert!(
+        local_ci.contains("script run --helper scripts/lua/local-ci-landed-guards.lua")
+            && local_ci.contains("script run \"$_lg_path\" -- \"${_lg_argv[@]}\""),
+        "local-ci reaches the same typed production runner through its roster"
     );
     for legacy in [
         "check-tray-process-running-naming.sh",
@@ -321,7 +369,7 @@ fn cutover_callers_name_inputs_and_leave_no_bash_fallback() {
             "build has no Bash fallback {legacy}"
         );
         assert!(
-            !local_ci.contains(legacy),
+            !local_ci.contains(legacy) && !roster.contains(legacy),
             "local-ci has no Bash fallback {legacy}"
         );
     }
@@ -387,5 +435,253 @@ fn production_script_run_preserves_pinned_exit_stdout_and_stderr_bytes() {
             "{} stderr bytes",
             case.id
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ORDER 2031-dwwy (R1 of design 2029-39bt §4.1, risk "Two builders drift
+// again"): the child environment has ONE builder, child_env.rs. No other file
+// of the plan crate clears a child's environment or walks the runner's
+// TILLANDSIAS_* names. PRE-FIX: two of each (lua_predicate::base_env_command
+// and run_verb::base_env/execute).
+// ---------------------------------------------------------------------------
+#[test]
+fn child_environment_has_one_builder() {
+    let src = repo_root().join("crates/tillandsias-plan/src");
+    let mut offenders = Vec::new();
+    let mut builder_seen = false;
+    for entry in std::fs::read_dir(&src).expect("read the plan crate's src") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let body = std::fs::read_to_string(&path).expect("read a source file");
+        if name == "child_env.rs" {
+            builder_seen = body.contains("env_clear()") && body.contains("\"TILLANDSIAS_\"");
+            continue;
+        }
+        for (i, line) in body.lines().enumerate() {
+            if line.contains("starts_with(\"TILLANDSIAS_\")") || line.contains(".env_clear()") {
+                offenders.push(format!("{name}:{}: {}", i + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "a second child-environment builder exists outside child_env.rs:\n{}",
+        offenders.join("\n")
+    );
+    assert!(
+        builder_seen,
+        "child_env.rs is missing or no longer builds the environment (premise)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ORDER 2031-dwwy (tasks 1.2): the Rust credential shape
+// (child_env::credential_shape) and the namespace-hygiene guard's shape
+// (scripts/lua/check-env-namespace-hygiene.lua) are ONE rule. The guard itself
+// is RUN — not a replica of it — over a scratch tree holding every
+// TILLANDSIAS_ name in the checkout's code plus one probe per arm of the rule,
+// and the names it refuses must be exactly the names the Rust rule calls
+// credential-shaped, minus the guard's own listed credentials and retired
+// spellings. PRE-FIX (the guard of 2031-z4rm): it passed PASSWD, PASSPHRASE,
+// CREDENTIAL(S), COOKIE, SESSION terminals and ACCESS_KEY / SIGNING_KEY /
+// CREDENTIAL infixes that the Rust rule (design §4.2 A2) blocks.
+// ---------------------------------------------------------------------------
+
+fn tillandsias_names_in(text: &str, into: &mut std::collections::BTreeSet<String>) {
+    let re = regex::Regex::new(r"TILLANDSIAS_[A-Z0-9_]*[A-Z0-9]").unwrap();
+    for m in re.find_iter(text) {
+        into.insert(m.as_str().to_string());
+    }
+}
+
+fn code_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() {
+            if p.file_name().is_some_and(|n| n == "target" || n == ".git") {
+                continue;
+            }
+            code_files(&p, out);
+        } else if ft.is_file()
+            && p.extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| matches!(x, "sh" | "lua" | "rs"))
+        {
+            out.push(p);
+        }
+    }
+}
+
+/// The names a Lua table literal `local <table> = { NAME = ..., }` lists.
+fn lua_table_names(src: &str, table: &str) -> Vec<String> {
+    let open = format!("local {table} = {{");
+    let start = src
+        .find(&open)
+        .unwrap_or_else(|| panic!("{table} in the guard"));
+    let body = &src[start + open.len()..];
+    let body = &body[..body.find("\n}").expect("table end")];
+    let re = regex::Regex::new(r"(?m)^\s*(TILLANDSIAS_[A-Z0-9_]+)\s*=").unwrap();
+    re.captures_iter(body).map(|c| c[1].to_string()).collect()
+}
+
+#[test]
+fn rust_and_lua_credential_shapes_agree() {
+    use tillandsias_plan::child_env::{
+        CREDENTIAL_CONTAINS, CREDENTIAL_TERMINAL, LOCATOR_SUFFIXES, PROJECT_CREDENTIAL_NAMES,
+        credential_shape,
+    };
+    let root = repo_root().canonicalize().expect("repo root");
+    let guard_path = root.join("scripts/lua/check-env-namespace-hygiene.lua");
+    let guard = std::fs::read_to_string(&guard_path).expect("read the guard");
+    let listed_credentials = lua_table_names(&guard, "CREDENTIAL_NAMES");
+    let retired = lua_table_names(&guard, "RETIRED_NAMES");
+
+    // The two credential lists are one list.
+    let mut rust_list: Vec<String> = PROJECT_CREDENTIAL_NAMES
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let mut lua_list = listed_credentials.clone();
+    rust_list.sort();
+    lua_list.sort();
+    assert_eq!(
+        rust_list, lua_list,
+        "child_env::PROJECT_CREDENTIAL_NAMES and the guard's CREDENTIAL_NAMES differ"
+    );
+    // A listed or retired name the Rust rule would pass would be a dead entry.
+    for n in listed_credentials.iter().chain(retired.iter()) {
+        assert!(
+            credential_shape(n).is_some(),
+            "{n} is listed but not shaped"
+        );
+    }
+
+    // The sample: the checkout's names, plus one probe per arm of the rule.
+    let mut names = std::collections::BTreeSet::new();
+    let mut files = Vec::new();
+    for d in ["scripts", "crates", "images"] {
+        code_files(&root.join(d), &mut files);
+    }
+    files.push(root.join("build.sh"));
+    for f in &files {
+        if let Ok(t) = std::fs::read_to_string(f) {
+            tillandsias_names_in(&t, &mut names);
+        }
+    }
+    assert!(names.len() > 100, "premise: the census found the namespace");
+    for t in CREDENTIAL_TERMINAL {
+        names.insert(format!("TILLANDSIAS_DWWY_PROBE_{t}"));
+        for l in LOCATOR_SUFFIXES {
+            names.insert(format!("TILLANDSIAS_DWWY_PROBE_{t}{l}"));
+        }
+    }
+    for c in CREDENTIAL_CONTAINS {
+        names.insert(format!("TILLANDSIAS_DWWY_PROBE_{c}_MODE"));
+    }
+    for not in ["SESSION_MODE", "AUTH_MODE", "KEYS_MODE", "PASS_OUT"] {
+        names.insert(format!("TILLANDSIAS_DWWY_PROBE_{not}"));
+    }
+
+    // A scratch tree the guard scans: ONE file holding every name. Repo-
+    // relative (the guard skips any path containing /target/ when absolute).
+    let rel = format!(
+        "target/plan-scratch/dwwy-shape-agreement-{}",
+        std::process::id()
+    );
+    let scratch = root.join(&rel);
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(scratch.join("scripts")).unwrap();
+    let body: String = names.iter().map(|n| format!("export {n}\n")).collect();
+    std::fs::write(scratch.join("scripts/probe.sh"), body).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_tillandsias-plan"))
+        .current_dir(&root)
+        .env("TILLANDSIAS_REPO_ROOT", &root)
+        .env("TILLANDSIAS_ENV_HYGIENE_SCAN_ROOT", &rel)
+        .args([
+            "script",
+            "run",
+            "scripts/lua/check-env-namespace-hygiene.lua",
+        ])
+        .output()
+        .expect("run the guard");
+    let _ = std::fs::remove_dir_all(&scratch);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let refused: std::collections::BTreeSet<String> = stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix("violation:env-namespace:credential-shape:"))
+        .map(|rest| rest.split(':').next().unwrap_or("").to_string())
+        .collect();
+    let expected: std::collections::BTreeSet<String> = names
+        .iter()
+        .filter(|n| credential_shape(n).is_some())
+        .filter(|n| !listed_credentials.contains(n) && !retired.contains(n))
+        .cloned()
+        .collect();
+    assert!(
+        !expected.is_empty() && output.status.code() == Some(1),
+        "premise: the probes must make the guard refuse (exit {:?})",
+        output.status.code()
+    );
+    let only_lua: Vec<_> = refused.difference(&expected).collect();
+    let only_rust: Vec<_> = expected.difference(&refused).collect();
+    assert!(
+        only_lua.is_empty() && only_rust.is_empty(),
+        "the shapes disagree\n  refused by the guard only: {only_lua:?}\n  shaped by Rust only: {only_rust:?}"
+    );
+}
+
+// ORDER 2031-dwwy (tasks 1.4): every profile and every name a profile passes
+// appears in design 2029-39bt §5.3 (the proxy names' lower-case twins are
+// named there in prose: "and lower-case twins"). The design lives in the
+// openspec change lua-door-environment-inheritance (PR #1000) or its archived
+// copy; on a tree carrying neither this SKIPS BY NAME, and becomes live when
+// the change lands.
+#[test]
+fn every_profile_name_appears_in_the_design_classification() {
+    let root = repo_root();
+    let mut candidates =
+        vec![root.join("openspec/changes/lua-door-environment-inheritance/design.md")];
+    if let Ok(rd) = std::fs::read_dir(root.join("openspec/changes/archive")) {
+        for e in rd.flatten() {
+            if e.file_name()
+                .to_string_lossy()
+                .ends_with("lua-door-environment-inheritance")
+            {
+                candidates.push(e.path().join("design.md"));
+            }
+        }
+    }
+    let Some(design) = candidates
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok())
+    else {
+        eprintln!("skip:profile-design-agreement:design-2029-39bt-not-in-this-tree");
+        return;
+    };
+    let start = design.find("### 5.3 Classification").expect("design §5.3");
+    let section = &design[start..];
+    let section = &section[..section.find("### 5.4").unwrap_or(section.len())];
+    for (profile, vars) in tillandsias_plan::child_env::ENV_INHERIT_PROFILES {
+        assert!(
+            section.contains(&format!("`{profile}`")),
+            "profile {profile}"
+        );
+        for (var, _, _) in *vars {
+            let twin = var.to_ascii_uppercase();
+            let named = section.contains(&format!("`{var}`"))
+                || (twin != *var
+                    && section.contains(&format!("`{twin}`"))
+                    && section.contains("lower-case twins"));
+            assert!(named, "{profile}: {var} is not in design §5.3");
+        }
     }
 }

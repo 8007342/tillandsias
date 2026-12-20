@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-check-archive-answerability-to-lua
+    order: 2861-4m38
+    title: "check-archive-answerability.sh ported to scripts/lua/check-archive-answerability.lua and retired (shell-to-lua, counted)"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    unscoreable: "its caller archive-plan-packets.sh --check runs it; the tree-copy litmus reads its source"
+    context: |
+      Shell-to-lua debt, COUNTED population (scripts/portability/shell-decider-floor.txt), taken by yoga on a
+      fleet pass; the last unclaimed linux-runnable entry. The decider reflink-copies the tree (tar fallback,
+      .git/objects by alternate, dangling ignored symlinks pruned, 1 GiB budget), runs the real archive sweep in
+      the copy, asserts the ready set is unchanged, then runs `cargo test -p tillandsias-plan --lib` INSIDE the
+      copy so the crate's fixtures re-ask their questions of the post-archive ledger. Three-valued exit
+      (0 ok / 1 regression / 2 could-not-run) and the profile lines (TILLANDSIAS_ARCHIVER_PROFILE) are contract.
+    exit_criteria:
+      - "scripts/lua/check-archive-answerability.lua gives the same verdict line and exit code as the .sh on the real tree, side by side"
+      - "a mutant that breaks archived-id resolution turns both red with exit 1, and a missing toolchain gives exit 2 in both"
+      - "archive-plan-packets.sh --check and litmus archive-answerability-tree-copy run the Lua; the .sh is deleted and leaves shell-decider-floor.txt"

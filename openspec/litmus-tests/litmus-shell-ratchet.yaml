@@ -1,5 +1,5 @@
 # @trace spec:ci-release
-# @trace order:1384-bxhk
+# @trace order:1384-bxhk, order:1580-8hra, order:2872-847h, order:2877-k55a
 #
 # Order 1384-bxhk: the Lua migration's forcing function and score. An available
 # seam with no forcing function stays at one adopter (902-5bf9). The ratchet
@@ -14,21 +14,37 @@ description: >
   check-*.sh refused naming script run; a new piped litmus command refused once
   steps: exists while a quoted pipe is accepted; a raised floor refused and an
   honest lowering accepted; an empty population could-not-run; allow_shell_strings
-  counted. Every arm runs in a fresh scratch repo, so no arm encodes a moment.
+  counted; a new shell fixture and a new pipe site warned; a deleted file whose
+  floor was not lowered refused as stale-floor (ARM 9, b211fd1d3); and the
+  litmus arm unconditional with no steps: anywhere (NOSTEPS, 81950df3b). Every
+  arm runs in a fresh scratch repo, so no arm encodes a moment. Since 2872-847h
+  the ratchet is the plan binary's check-shell-ratchet subcommand, and every run
+  also runs the frozen Lua it replaced: EQUIV requires identical stdout and exit
+  code, and EQUIV-CONTROL shows a planted one-byte difference is caught.
+  STRIPPED (a named skip when no binary sits beside the checkout, with a
+  STRIPPED-CONTROL that always runs it in a scratch checkout holding one) and
+  STALE-BINARY pin the shim: with no binary named it finds the
+  one beside its checkout, and with a binary that predates the subcommand it
+  runs the frozen Lua; each has a negative control.
 severity: high
 size: quick
 
 preconditions:
-  - workspace contains scripts/test-shell-ratchet.sh
+  - workspace contains scripts/lua/test-shell-ratchet.lua (the Lua port of the
+    retired scripts/test-shell-ratchet.sh, 1580-8hra)
   - a runnable tillandsias-plan that knows `script`, or the fixture answers could-not-run
 
 critical_path:
-  - step: "the fixture parses and carries its exec bit"
-    command: "bash -n scripts/test-shell-ratchet.sh && test -x scripts/test-shell-ratchet.sh && echo 'ok: shell-ratchet-parses'"
+  - step: "the fixture exists"
+    command: "test -f scripts/lua/test-shell-ratchet.lua && echo 'ok: shell-ratchet-fixture-present'"
     timeout_ms: 5000
-    expected_behavior: "ok: shell-ratchet-parses"
+    expected_behavior: "ok: shell-ratchet-fixture-present"
 
-  - step: "the six arms hold"
-    command: "bash scripts/test-shell-ratchet.sh"
+  # 2884-shbl: 16 arms everywhere. STRIPPED no longer skips in a fresh
+  # worktree (the shim runs the runner itself, arg[-1]); STRIPPED-SELF-CONTROL
+  # (self-path hidden or bogus: no-plan-binary) is new; STRIPPED-CONTROL stays.
+  - step: "the sixteen arms hold, in a fresh worktree too"
+    command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-shell-ratchet.lua"
     timeout_ms: 600000
-    expected_behavior: "shell-ratchet: 8 passed, 0 failed"
+    success_pattern: "^ok:shell-ratchet-fixture:16$"
+    failure_pattern: "^(violation|FAIL)"

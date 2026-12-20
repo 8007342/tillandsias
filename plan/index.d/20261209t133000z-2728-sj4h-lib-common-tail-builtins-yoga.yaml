@@ -1,0 +1,22 @@
+packets:
+  - packet_id: lib-common-cut-tr-head-tails-to-bash-builtins
+    order: 2728-sj4h
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge-helper-shell, debt]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the forge-helper-shell counter falling by the ported items, with a side-by-side parity fixture and a mutant arm on the branch"
+    owned_files: [images/default/lib-common.sh, scripts/lua/test-lib-common-tail-builtins.lua, openspec/litmus-tests/litmus-forge-seed-branch-resolution-shape.yaml]
+    title: |
+      Replace eleven cut/tr/head/tail forks in images/default/lib-common.sh with bash builtins: the sha first-field cuts in _forge_experts_source_hash and opencode_render_contract_cached, _require_harness's version head|tr, ensure_openspec_pinned's tr -d, and two tail|tr|cut error tails folded into a one-fork _tail_flat helper (forge-helper-shell 189 -> 179 measured at the branch head)
+    context: |
+      Follows 2726-g4dr (merged #2180). Coordinator direction 2026-12-08 (macuahuitl-fedora): drive the shell-out backlog down in bundles; leave
+      _require_release_harness, the hook installers and the git calls alone, so _require_release_harness's identical error tail and sha cut stay.
+      The spec-index fingerprint read is left to the Local Models owners. Every touched function runs only inside the forge (bash 5).
+    exit_criteria:
+      - the sites fork no cut, tr or head, the two error tails fork one tail instead of three, and the forge-helper-shell counter falls by ten
+      - a fixture runs each pre-port pipeline beside its port on the same inputs, and a sentinel-less _tail_flat mutant arm shows it would notice a lost trailing space

@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Claimed by doris-windows: the Windows host arm needs a Windows host to measure DXGI on.
+packets:
+- packet_id: windows-gpu-memory-model-from-dxgi
+  order: 968-mp4e
+  status: in_progress
+  kind: enhancement
+  priority: p3
+  desired_release: v0.6
+  pickup_role: windows
+  title: |
+    The Windows arm classifies a GPU's memory model from a DXGI heap, and specifically not from Win32_VideoController.AdapterRAM, which is a plausible wrong number.
+  verifiable_closure: |
+    cargo test -p tillandsias-headless --bin tillandsias dxgi: the classifier arms (discrete over 4 GiB reports its true size, APU is unified, no DXGI is None, the software adapter is excluded, AdapterRAM is never an input) pass on Windows and Linux.
+  unscoreable: "no litmus binds a Rust unit test of a Windows-only probe; the closure is the named cargo tests plus the doris measurement in PR #1748"
+  next_action: 'Land PR #1748; a discrete-GPU host runs dxgi_measure_this_host once it is on trunk. doris measured a Radeon 890M (unified).'
+  events:
+  - type: claimed
+    ts: '2026-11-28T20:58:20Z'
+    host: doris
+    agent_id: doris-windows
+    summary: claimed in_progress by doris-windows on work/968-mp4e

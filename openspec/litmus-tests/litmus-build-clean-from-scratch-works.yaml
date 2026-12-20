@@ -105,4 +105,4 @@ observability:
 
 rollback:
   on_failure: "verify build.sh does not skip cargo clean or uses wrong image"
-  command: "grep -n 'cargo clean' scripts/build.sh && grep -n '\\-\\-clean' scripts/build.sh"
+  command: "grep -n 'cargo clean' build.sh && grep -n '\\-\\-clean' build.sh"

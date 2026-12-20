@@ -1,0 +1,405 @@
+-- @env PATH HOME
+-- @trace order:1376-8zdz, order:1448-kmyn, order:2981-3ueb
+--
+-- test-forge-swap-service.lua — the non-root arms of 1376-8zdz's closure, and of
+-- 1448-kmyn's (arms 8-12: the binary's own --swap on|off|status). PORTED from
+-- scripts/test-forge-swap-service.sh, same arms and lines; history in
+-- `git log -- scripts/test-forge-swap-service.sh`.
+--
+-- The live arm (a forge launch lists /var/swap/tillandsias-<id> at pri 10, stop
+-- removes it, kill -9 of the tray removes it within 3 min) needs the operator's
+-- one-time sudo install and is recorded on the row, not here.
+--   1 the sources of scripts/forge-swap/, staged in a scratch prefix with both
+--     placeholders filled (the arms up to 7 judge them, with no product binary); 3 systemd-analyze verify accepts the units;
+--   4 the helper refuses "../x", "a b", a 65-char id and "" with refused:instance
+--     and creates nothing, and stop refuses a traversal id;
+--   5 the polkit rule, evaluated by node over fixture (action, subject) pairs;
+--   6 gc stops exactly the instances whose lease is not held;
+--   6b gc swapoffs and removes an ACTIVE tillandsias-* swapfile whose unit is
+--     gone and whose lease is not held (2866-reqn), and keeps one with a unit,
+--     one with a held lease, and any non-tillandsias swap;
+--   6c-6f (2981-3ueb) /proc/swaps names a swapfile MOUNT-RELATIVE (/swap/tillandsias-x for
+--     /srv/fastbuild/swap/tillandsias-x): stop swapoffs and removes it, reap keeps it while
+--     active, a failed rm is refused: never ok:, and gc collects a mount-relative orphan;
+--   7 the §9.6 size policy; 7b the total across instances is capped (default 2x RAM);
+--   8-12 --swap on writes the staged files with their modes, a second on changes
+--     nothing and keeps an edited swap.conf, a hostile --user is refused, off removes every installed path and the per-launch swapfile, the removal
+--     list is complete, and off on an empty root removes nothing.
+-- Each needed tool is checked first; a missing one is a NAMED skip, never a pass.
+-- --swap is never run live here: on a host with pkexec it would prompt.
+--
+-- Verdict: ok:forge-swap-service:<n> arms (skipped=<k>), or a FAIL:forge-swap-service:<pass>/<total>
+-- (skipped=<k>) line, then violation:forge-swap-service:<n>-failed
+
+local fixture = require "common.fixture"
+local T = fixture.new("forge-swap-service")
+local ROOT = fixture.repo_root()
+local SH = fixture.posix_shell()
+local PATH = env.get("PATH") or "/usr/bin:/bin"
+local skipped = 0
+local function skp(m) skipped = skipped + 1; out.line("skip " .. m) end
+
+local W = T:scratch("w")
+local P = W.abs .. "/root"
+local H = P .. "/usr/local/libexec/tillandsias-swap"
+
+local function run(argv, e, extra)
+    local spec = {}
+    for i, a in ipairs(argv) do spec[i] = a end
+    spec.env = e or { PATH = PATH }
+    -- 2305-zm8j: a gate exports TILLANDSIAS_* and CARGO_TARGET_DIR (forge host
+    -- kind, seed branch, embed endpoint...), and the runtime passes them on to
+    -- this subject. Every call here judges the script's own defaults: drop them.
+    spec.env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" }
+    spec.cwd = ROOT
+    if extra then for k, v in pairs(extra) do spec[k] = v end end
+    local r = T:run(spec)
+    return text.trim(r.stdout or ""), r.code, r
+end
+local function sh(script, args, e)
+    local argv = { SH, "-s", "--" }
+    for _, a in ipairs(args or {}) do argv[#argv + 1] = a end
+    return run(argv, e, { stdin = script })
+end
+local function has_tool(t) return fixture.which(t) ~= nil end
+-- The six files as scripts/forge-swap/ has them, placeholders filled, under `rel`.
+local FILES = {
+    { "tillandsias-swap", "usr/local/libexec/tillandsias-swap", "755" },
+    { "tillandsias-swap@.service", "etc/systemd/system/tillandsias-swap@.service", "644" },
+    { "tillandsias-swap-gc.service", "etc/systemd/system/tillandsias-swap-gc.service", "644" },
+    { "tillandsias-swap-gc.timer", "etc/systemd/system/tillandsias-swap-gc.timer", "644" },
+    { "50-tillandsias-swap.rules", "etc/polkit-1/rules.d/50-tillandsias-swap.rules", "644" },
+    { "swap.conf", "etc/tillandsias/swap.conf", "644" },
+}
+local function stage(rel, abs, user)
+    for _, f in ipairs(FILES) do
+        T:must{ "mkdir", "-p", abs .. "/" .. f[2]:match("^(.*)/") }
+        local body = fs.read("scripts/forge-swap/" .. f[1])
+        body = body:gsub("@(%u[%u_]*)@", { HELPER = abs .. "/usr/local/libexec/tillandsias-swap", INSTALL_USER = user })
+        fs.write(rel .. "/" .. f[2], body)
+        T:must{ "chmod", f[3], abs .. "/" .. f[2] }
+    end
+end
+local function exists(p) return select(2, run({ "test", "-e", p })) == 0 end
+local function nlines(s) local n = 0; for l in (s .. "\n"):gmatch("([^\n]*)\n") do if l ~= "" then n = n + 1 end end; return n end
+local function helper(args, e)
+    local x = { TILLANDSIAS_SWAP_CONF = "/dev/null", PATH = PATH }
+    for k, v in pairs(e or {}) do x[k] = v end
+    local argv = { H }
+    for _, a in ipairs(args) do argv[#argv + 1] = a end
+    return run(argv, x)
+end
+
+-- ── 1: the staged sources ────────────────────────────────────────────────
+stage(W.rel .. "/root", P, "tester")
+local left = sh('cd "$1" && grep -rlE "@[A-Z_]+@" . || true\n', { P })
+T:arm("1 every placeholder in scripts/forge-swap/ is one --swap on fills", left == "", left)
+
+-- ── 3: systemd-analyze verify ─────────────────────────────────────────────
+if has_tool("systemd-analyze") then
+    local U = P .. "/etc/systemd/system"
+    T:must{ "cp", U .. "/tillandsias-swap@.service", W.abs .. "/tillandsias-swap@abc-123.service" }
+    local _, rc, r = run({ "systemd-analyze", "verify", W.abs .. "/tillandsias-swap@abc-123.service",
+        U .. "/tillandsias-swap-gc.service", U .. "/tillandsias-swap-gc.timer" })
+    T:arm("3 systemd-analyze verify accepts the template instance, gc service and timer", rc == 0, (r.stderr or ""):sub(1, 300))
+else skp("systemd-analyze absent (not a systemd host): units unverified here") end
+
+-- ── 4: instance refusals, and nothing created ─────────────────────────────
+for _, id in ipairs({ "../x", "a b", string.rep("a", 65), "" }) do
+    local o, rc = helper({ "start", id }, { SWAP_DIR = W.abs .. "/swapdir" })
+    T:arm("4 start refuses instance '" .. id:sub(1, 12) .. "' with refused:instance and creates nothing",
+        rc == 2 and o:sub(1, 17) == "refused:instance:" and not exists(W.abs .. "/swapdir"), "rc=" .. tostring(rc) .. " out=" .. o)
+end
+local o4, rc4 = helper({ "stop", "../x" })
+T:arm("4b stop refuses a traversal id", rc4 == 2, "rc=" .. tostring(rc4) .. " " .. o4)
+
+-- ── 5: the polkit rule under node ─────────────────────────────────────────
+if has_tool("node") then
+    fs.write(W.rel .. "/polkit.js", [[
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[2], "utf8");
+const R = { YES: "yes", NO: "no", NOT_HANDLED: "not_handled" };
+let rule = null;
+const polkit = { Result: R, addRule: (f) => { rule = f; } };
+new Function("polkit", src)(polkit);
+const act = (id, unit, verb) => ({ id, lookup: (k) => ({ unit, verb })[k] });
+const sub = (user, groups) => ({ user, isInGroup: (g) => groups.includes(g) });
+const M = "org.freedesktop.systemd1.manage-units";
+const cases = [
+  ["group member starts a matching instance", act(M, "tillandsias-swap@abc-123.service", "start"), sub("alice", ["tillandsias"]), "yes"],
+  ["group member stops a matching instance", act(M, "tillandsias-swap@abc-123.service", "stop"), sub("alice", ["tillandsias"]), "yes"],
+  ["installing user (no group) starts", act(M, "tillandsias-swap@abc-123.service", "start"), sub("tester", []), "yes"],
+  ["restart is not granted", act(M, "tillandsias-swap@abc-123.service", "restart"), sub("alice", ["tillandsias"]), "not_handled"],
+  ["another user outside the group", act(M, "tillandsias-swap@x.service", "start"), sub("mallory", ["wheel"]), "not_handled"],
+  ["any other unit", act(M, "sshd.service", "stop"), sub("alice", ["tillandsias"]), "not_handled"],
+  ["a traversal-shaped instance", act(M, "tillandsias-swap@../x.service", "start"), sub("alice", ["tillandsias"]), "not_handled"],
+  ["a 65-char instance", act(M, "tillandsias-swap@" + "a".repeat(65) + ".service", "start"), sub("alice", ["tillandsias"]), "not_handled"],
+  ["another action", act("org.freedesktop.login1.reboot", "tillandsias-swap@abc.service", "start"), sub("alice", ["tillandsias"]), "not_handled"],
+];
+for (const [name, a, s, want] of cases) {
+  const got = rule(a, s);
+  console.log((got === want ? "ok " : "FAIL ") + "polkit: " + name + " -> " + got);
+}
+]])
+    local o = select(3, run({ "node", W.abs .. "/polkit.js", P .. "/etc/polkit-1/rules.d/50-tillandsias-swap.rules" }))
+    local seen = 0
+    for l in ((o.stdout or "") .. "\n"):gmatch("([^\n]*)\n") do
+        local m = l:match("^ok (.*)$")
+        if m then seen = seen + 1; T:arm("5 " .. m, true) end
+        local f = l:match("^FAIL (.*)$")
+        if f then seen = seen + 1; T:arm("5 " .. f, false, f) end
+    end
+    if seen ~= 9 then T:arm("5 premise: node evaluated all 9 polkit cases", false, tostring(seen) .. " " .. (o.stderr or ""):sub(1, 200)) end
+else skp("node absent: the polkit rule was not evaluated here (the gate's toolbox has node)") end
+
+-- ── 6: gc stops exactly the instances whose lease is not held ─────────────
+if has_tool("flock") then
+    local RUN = W.rel .. "/run/1000/tillandsias"
+    fs.mkdir(W.rel .. "/run"); fs.mkdir(W.rel .. "/run/1000"); fs.mkdir(RUN)
+    fs.write(W.rel .. "/systemctl", "#!/bin/sh\nif [ \"$1\" = list-units ]; then\n"
+        .. "  printf '%s\\n' \"tillandsias-swap@held-1.service loaded active exited x\" \\\n"
+        .. "                \"tillandsias-swap@free-2.service loaded active exited x\" \\\n"
+        .. "                \"tillandsias-swap@gone-3.service loaded active exited x\"\n  exit 0\nfi\n"
+        .. "echo \"$*\" >> \"" .. W.abs .. "/systemctl.log\"\n")
+    T:must{ "chmod", "+x", W.abs .. "/systemctl" }
+    fs.write(RUN .. "/swap-held-1.lease", ""); fs.write(RUN .. "/swap-free-2.lease", "")
+    local lease = W.abs .. "/run/1000/tillandsias/swap-held-1.lease"
+    -- premise: hold one lease from a live process, exactly as the tray does
+    local holder = proc.spawn{ argv = { "flock", lease, "sleep", "60" }, env = { PATH = PATH }, timeout_ms = 90000 }
+    local held = false
+    for _ = 1, 10 do
+        if select(2, run({ "flock", "-n", lease, "true" })) ~= 0 then held = true; break end
+        run({ "sleep", "0.2" })
+    end
+    if not held then
+        T:arm("6 premise: the held lease is held", false, "flock -n acquired it")
+    else
+        -- An empty fake /proc/swaps and a scratch SWAP_DIR: gc's orphan pass
+        -- (2866-reqn) must never see this host's real swaps.
+        fs.write(W.rel .. "/swaps-empty", "Filename\tType\tSize\tUsed\tPriority\n")
+        local o = helper({ "gc" }, { TILLANDSIAS_SWAP_SYSTEMCTL = W.abs .. "/systemctl",
+            TILLANDSIAS_SWAP_LEASE_GLOB = W.abs .. "/run/*/tillandsias",
+            TILLANDSIAS_SWAP_PROC_SWAPS = W.abs .. "/swaps-empty", SWAP_DIR = W.abs .. "/swap6" })
+        local log = {}
+        for l in ((fs.exists(W.rel .. "/systemctl.log") and fs.read(W.rel .. "/systemctl.log") or "") .. ""):gmatch("([^\n]+)") do log[#log + 1] = l end
+        table.sort(log)
+        local stopped = table.concat(log, ",")
+        T:arm("6 gc stops the unheld and the lease-less instance, keeps the held one",
+            stopped == "stop tillandsias-swap@free-2.service,stop tillandsias-swap@gone-3.service" and o == "ok:swap-gc:stopped=2:orphans=0",
+            "out=" .. o .. " stopped=[" .. stopped .. "]")
+    end
+    holder:kill()
+
+    -- ── 6b (2866-reqn): an ACTIVE swapfile whose unit is gone is collected ──
+    -- 17 codex-worker forges left ~270 GB of active swapfiles after their units
+    -- were gone: gc only stopped listed units and reap skips active files.
+    -- Fake /proc/swaps, stub systemctl and swapoff (PATH), scratch SWAP_DIR and
+    -- lease dir; rm is real but only ever reaches the scratch dir.
+    local SD, SB = W.abs .. "/swap6b", W.abs .. "/stub6b"
+    T:must{ "mkdir", "-p", SD, SB, W.abs .. "/run6b/1000/tillandsias" }
+    for _, n in ipairs({ "tillandsias-orph-6", "tillandsias-live-4", "tillandsias-lease-5", "other.swap" }) do
+        fs.write(W.rel .. "/swap6b/" .. n, "x")
+    end
+    fs.write(W.rel .. "/swaps6b", "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"
+        .. SD .. "/tillandsias-orph-6 file 8388604 1024 10\n"
+        .. SD .. "/tillandsias-live-4 file 8388604 1024 10\n"
+        .. SD .. "/tillandsias-lease-5 file 8388604 1024 10\n"
+        .. SD .. "/other.swap file 8388604 0 -2\n"
+        .. "/dev/zram0 partition 8388604 0 100\n")
+    fs.write(W.rel .. "/stub6b/systemctl", "#!/bin/sh\nif [ \"$1\" = list-units ]; then\n"
+        .. "  echo 'tillandsias-swap@live-4.service loaded active exited x'\n  exit 0\nfi\n"
+        .. "echo \"$*\" >> \"" .. W.abs .. "/systemctl6b.log\"\n")
+    fs.write(W.rel .. "/stub6b/swapoff", "#!/bin/sh\necho \"$*\" >> \"" .. W.abs .. "/swapoff6b.log\"\n")
+    T:must{ "chmod", "+x", SB .. "/systemctl", SB .. "/swapoff" }
+    -- orph-6's tray crashed: its lease file exists but is not held
+    fs.write(W.rel .. "/run6b/1000/tillandsias/swap-orph-6.lease", "")
+    fs.write(W.rel .. "/run6b/1000/tillandsias/swap-lease-5.lease", "")
+    local lease5 = W.abs .. "/run6b/1000/tillandsias/swap-lease-5.lease"
+    local holder5 = proc.spawn{ argv = { "flock", lease5, "sleep", "60" }, env = { PATH = PATH }, timeout_ms = 90000 }
+    local held5 = false
+    for _ = 1, 10 do
+        if select(2, run({ "flock", "-n", lease5, "true" })) ~= 0 then held5 = true; break end
+        run({ "sleep", "0.2" })
+    end
+    if not held5 then
+        T:arm("6b premise: lease-5 is held", false, "flock -n acquired it")
+    else
+        local o = helper({ "gc" }, { PATH = SB .. ":" .. PATH, TILLANDSIAS_SWAP_SYSTEMCTL = SB .. "/systemctl",
+            TILLANDSIAS_SWAP_LEASE_GLOB = W.abs .. "/run6b/*/tillandsias",
+            TILLANDSIAS_SWAP_PROC_SWAPS = W.abs .. "/swaps6b", SWAP_DIR = SD })
+        local offs = fs.exists(W.rel .. "/swapoff6b.log") and text.trim(fs.read(W.rel .. "/swapoff6b.log")) or ""
+        T:arm("6b gc swapoffs and removes the active orphan (no unit, lease not held)",
+            o:match(":orphans=1$") ~= nil and offs:find(SD .. "/tillandsias-orph-6", 1, true) ~= nil and not exists(SD .. "/tillandsias-orph-6"),
+            "out=" .. o .. " swapoff=[" .. offs .. "]")
+        T:arm("6b negative control: gc only swapoffs the orphan (live unit, held lease, other swaps untouched)",
+            offs == SD .. "/tillandsias-orph-6", "swapoff=[" .. offs .. "]")
+        T:arm("6b negative control: the live-unit, held-lease and non-tillandsias files are kept",
+            exists(SD .. "/tillandsias-live-4") and exists(SD .. "/tillandsias-lease-5") and exists(SD .. "/other.swap"),
+            "out=" .. o)
+    end
+    holder5:kill()
+else skp("flock absent: gc unverified here") end
+
+-- ── 6c-6f (2981-3ueb): mount-relative /proc/swaps ────────────────────────────
+-- macuahuitl 2026-12-19: 23 active swapfiles (352 GB) under /srv/fastbuild/swap, listed
+-- in /proc/swaps as /swap/tillandsias-<id>; every stop and reap skipped swapoff and
+-- reported ok while rm failed with EPERM.
+do
+    local SD, SB = W.abs .. "/swapmr", W.abs .. "/stubmr"
+    T:must{ "mkdir", "-p", SD, SB }
+    fs.write(W.rel .. "/stubmr/swapoff", "#!/bin/sh\necho \"$*\" >> \"" .. W.abs .. "/swapoffmr.log\"\n")
+    fs.write(W.rel .. "/stubmr/systemctl", "#!/bin/sh\n[ \"$1\" = list-units ] && exit 0\nexit 0\n")
+    T:must{ "chmod", "+x", SB .. "/swapoff", SB .. "/systemctl" }
+    local function swaps(...)
+        local t = { "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority" }
+        for _, n in ipairs({ ... }) do t[#t + 1] = "/swap/" .. n .. " file 8388604 1024 10" end
+        fs.write(W.rel .. "/swapsmr", table.concat(t, "\n") .. "\n")
+    end
+    local E = { PATH = SB .. ":" .. PATH, TILLANDSIAS_SWAP_PROC_SWAPS = W.abs .. "/swapsmr", SWAP_DIR = SD,
+        TILLANDSIAS_SWAP_SYSTEMCTL = SB .. "/systemctl", TILLANDSIAS_SWAP_LEASE_GLOB = W.abs .. "/nolease" }
+    local function offs() return fs.exists(W.rel .. "/swapoffmr.log") and text.trim(fs.read(W.rel .. "/swapoffmr.log")) or "" end
+
+    fs.write(W.rel .. "/swapmr/tillandsias-mr-1", "x"); swaps("tillandsias-mr-1")
+    local o, rc = helper({ "stop", "mr-1" }, E)
+    T:arm("6c stop swapoffs a swapfile /proc/swaps lists mount-relative, and removes it",
+        rc == 0 and o == "ok:swap-stop:mr-1" and offs():find(SD .. "/tillandsias-mr-1", 1, true) ~= nil
+            and not exists(SD .. "/tillandsias-mr-1"), "rc=" .. tostring(rc) .. " out=" .. o .. " swapoff=[" .. offs() .. "]")
+
+    fs.write(W.rel .. "/swapmr/tillandsias-mr-2", "x"); fs.write(W.rel .. "/swapmr/tillandsias-mr-3", "x"); swaps("tillandsias-mr-2")
+    o, rc = helper({ "reap" }, E)
+    T:arm("6d reap keeps a file active under its mount-relative name and removes the inactive one",
+        rc == 0 and o == "ok:swap-reap:removed=1" and exists(SD .. "/tillandsias-mr-2") and not exists(SD .. "/tillandsias-mr-3"),
+        "rc=" .. tostring(rc) .. " out=" .. o)
+
+    fs.write(W.rel .. "/swapmr/tillandsias-mr-4", "x"); swaps("tillandsias-mr-2")
+    T:must{ "chmod", "555", SD }
+    o, rc = helper({ "reap" }, E)
+    T:must{ "chmod", "755", SD }
+    T:arm("6e a reap whose rm fails says refused, never ok",
+        rc ~= 0 and o:find("refused:swap-reap:rm-failed=1", 1, true) ~= nil, "rc=" .. tostring(rc) .. " out=" .. o)
+
+    fs.write(W.rel .. "/swapoffmr.log", ""); swaps("tillandsias-mr-2", "tillandsias-mr-4")
+    o, rc = helper({ "gc" }, E)
+    T:arm("6f gc collects mount-relative orphans (no unit, no lease)",
+        rc == 0 and o == "ok:swap-gc:stopped=0:orphans=2" and not exists(SD .. "/tillandsias-mr-2")
+            and not exists(SD .. "/tillandsias-mr-4"), "rc=" .. tostring(rc) .. " out=" .. o .. " swapoff=[" .. offs() .. "]")
+end
+
+-- ── 7b (2981-3ueb): the total across instances is capped ─────────────────────
+do
+    local SD = W.abs .. "/swapcap"
+    T:must{ "mkdir", "-p", SD }
+    fs.write(W.rel .. "/meminfo", "MemTotal:       16000000 kB\n")   -- 16.4 GB -> cap 32 GB
+    local E = { TILLANDSIAS_SWAP_MEMINFO = W.abs .. "/meminfo", SWAP_DIR = SD }
+    local function capped(free) local g, rc = helper({ "size-capped", free }, E); return rc == 0 and g or "refused" end
+    local a1 = capped("250")
+    T:must{ "truncate", "-s", "16GB", SD .. "/tillandsias-c-1" }
+    local a2 = capped("250")
+    T:must{ "truncate", "-s", "16GB", SD .. "/tillandsias-c-2" }
+    local a3 = capped("250")
+    T:arm("7b the total is capped at 2x RAM: none -> 24, 16 used -> 16, 32 used -> refused",
+        a1 == "24" and a2 == "16" and a3 == "refused", a1 .. " " .. a2 .. " " .. a3)
+end
+
+-- ── 7: size policy (§9.6) ─────────────────────────────────────────────────
+for _, pair in ipairs({ "250:24", "210:24", "150:16", "105:16", "60:8", "30:8", "28:8", "27:refused", "5:refused" }) do
+    local free, want = pair:match("^(%d+):(.+)$")
+    local got, rc = helper({ "size-for-free-gb", free })
+    if rc ~= 0 then got = "refused" end
+    T:arm("7 size: free " .. free .. " GB -> " .. want, got == want, got)
+end
+
+-- ── 8-12: the binary's own `--swap` (order 1448-kmyn) ─────────────────────
+-- Resolved through the shared probe (721-nyev) from THIS checkout's default
+-- target. 2305-zm8j: neither TILLANDSIAS_BIN nor CARGO_TARGET_DIR is read here
+-- any more; a gate exports both for its own product binary, and honouring them
+-- judged whatever binary the gate had built (refused:fixture-default-target:
+-- gate-env, five arms red under the gate's variables). run() strips them too.
+-- --swap is Linux-only by design (swap_cmd.rs is cfg(linux)); on Windows
+-- target/debug/tillandsias.exe is the tray (1462-trch). Name the skip there.
+local BIN = sh('. scripts/plan-binary-probe.sh && resolve_target_binary tillandsias debug "$PWD"\n', {})
+if BIN == "" then BIN = ROOT .. "/target/debug/tillandsias" end
+local os_name = run({ "uname", "-s" })
+if os_name ~= "Linux" then
+    skp("swap-is-linux-only: --swap arms not run on " .. os_name)
+elseif select(2, run({ "test", "-x", BIN })) ~= 0 then
+    skp("no tillandsias binary at " .. BIN .. ": the --swap arms did not run (./build.sh builds it)")
+else
+    -- Verdicts on stdout only; a runtime dir the test owns (macuahuitl-forge 2026-09-28).
+    T:must{ "mkdir", "-p", "-m", "700", W.abs .. "/xdg" }
+    local function swapbin(...)
+        local argv = { BIN, ... }
+        return run(argv, { PATH = PATH, HOME = env.get("HOME"), XDG_RUNTIME_DIR = W.abs .. "/xdg" })
+    end
+    local B, S = W.abs .. "/bin-root", W.abs .. "/stage-root"
+    stage(W.rel .. "/stage-root", S, "tester")
+    local o8, r8 = swapbin("--swap", "on", "--prefix", B, "--user", "tester")
+    -- The units name the helper by an absolute path inside each root: normalise.
+    local TREE = 'cd "$1" && find . -type f | LC_ALL=C sort | while read -r f; do\n'
+        .. '  printf "%s %s %s\\n" "$f" "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")" "$(sed "s|$1|<ROOT>|g" "$f" | cksum)"; done\n'
+    local tb, ts = sh(TREE, { B }), sh(TREE, { S })
+    if r8 ~= 0 or o8 ~= "ok:swap-on:prefix=" .. B .. ":user=tester:helper=" .. B .. "/usr/local/libexec/tillandsias-swap" then
+        T:arm("8 --swap on", false, "rc=" .. tostring(r8) .. " out=[" .. o8 .. "] (a binary without the verb is the pre-fix state)")
+    elseif nlines(tb) ~= 6 then
+        T:arm("8 premise: --swap on wrote 6 files", false, tostring(nlines(tb)))
+    else
+        T:arm("8 --swap on writes the files of scripts/forge-swap/, with their modes", tb == ts, "the embedded files differ: is " .. BIN .. " built from this tree?")
+    end
+
+    local o9 = swapbin("--swap", "on", "--prefix", B, "--user", "tester")
+    local t9 = sh(TREE, { B })
+    T:arm("9 a second --swap on changes nothing", o9:sub(1, 11) == "ok:swap-on:" and o9 == o8 and t9 == tb, o9)
+
+    local CONF = "/bin-root/etc/tillandsias/swap.conf"
+    local conf = fs.read(W.rel .. CONF)
+    fs.write(W.rel .. CONF, conf .. "# the operator's edit\n")
+    swapbin("--swap", "on", "--prefix", B, "--user", "tester")
+    T:arm("9b and keeps an edited swap.conf", fs.read(W.rel .. CONF) == conf .. "# the operator's edit\n", "overwritten")
+    fs.write(W.rel .. CONF, conf)
+    local U = W.abs .. "/bad-root"
+    local obad, rbad = swapbin("--swap", "on", "--prefix", U, "--user", "x; rm -rf /")
+    T:arm("9c a hostile --user is refused and nothing is written", rbad == 1 and obad:sub(1, 21) == "refused:swap-on:user:" and not exists(U),
+        "rc=" .. tostring(rbad) .. " " .. obad)
+
+    local st_on = swapbin("--swap", "status", "--prefix", B)
+    T:must{ "mkdir", "-p", B .. "/var/swap" }
+    T:must{ "touch", B .. "/var/swap/tillandsias-launch-1", B .. "/var/swap/forge-live.swap" }
+    local o10, r10 = swapbin("--swap", "off", "--prefix", B)
+    local left = {}
+    for _, p in ipairs({ "usr/local/libexec/tillandsias-swap", "etc/systemd/system/tillandsias-swap@.service",
+        "etc/systemd/system/tillandsias-swap-gc.service", "etc/systemd/system/tillandsias-swap-gc.timer",
+        "etc/polkit-1/rules.d/50-tillandsias-swap.rules", "etc/tillandsias/swap.conf" }) do
+        if exists(B .. "/" .. p) then left[#left + 1] = p end
+    end
+    T:arm("10 --swap off removes every installed path and the per-launch swapfile, and keeps a file it did not create",
+        r10 == 0 and o10 == "ok:swap-off:prefix=" .. B .. ":removed=6:swapfiles=1" and #left == 0
+            and not exists(B .. "/var/swap/tillandsias-launch-1") and exists(B .. "/var/swap/forge-live.swap"),
+        "rc=" .. tostring(r10) .. " out=[" .. o10 .. "] left=[" .. table.concat(left, " ") .. "]")
+
+    -- 11: the removal is COMPLETE (the list --uninstall reuses, 1437-evzi).
+    local rest = sh('cd "$1" && find . -type f | LC_ALL=C sort\n', { B })
+    local st_off = swapbin("--swap", "status", "--prefix", B)
+    T:arm("11 the removal list covers every file --swap on installs (status yes -> no)",
+        rest == "./var/swap/forge-live.swap" and st_on == "ok:swap-status:installed=yes:active=0"
+            and st_off == "ok:swap-status:installed=no:active=0",
+        "left [" .. rest .. "] status on=[" .. st_on .. "] off=[" .. st_off .. "]")
+
+    -- 12: NEGATIVE CONTROL — off with nothing installed removes nothing else.
+    local N = W.abs .. "/empty-root"
+    T:must{ "mkdir", "-p", N .. "/etc/polkit-1/rules.d", N .. "/var/swap" }
+    fs.write(W.rel .. "/empty-root/etc/polkit-1/rules.d/10-other.rules", "keep\n")
+    fs.write(W.rel .. "/empty-root/var/swap/other.swap", "keep\n")
+    local o12, r12 = swapbin("--swap", "off", "--prefix", N)
+    T:arm("12 negative control: off with nothing installed exits 0 and removes nothing",
+        r12 == 0 and o12 == "ok:swap-off:prefix=" .. N .. ":removed=0:swapfiles=0"
+            and exists(N .. "/etc/polkit-1/rules.d/10-other.rules") and exists(N .. "/var/swap/other.swap"),
+        "rc=" .. tostring(r12) .. " out=[" .. o12 .. "]")
+end
+
+T:finish{
+    ok = function(n) return "ok:forge-swap-service:" .. n .. " arms (skipped=" .. skipped .. ")" end,
+    fail = function(n)
+        out.line("FAIL:forge-swap-service:" .. T.passed .. "/" .. (T.passed + n) .. " (skipped=" .. skipped .. ")")
+        return "violation:forge-swap-service:" .. n .. "-failed"
+    end,
+}

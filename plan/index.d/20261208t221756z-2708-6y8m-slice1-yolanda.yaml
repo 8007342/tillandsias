@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: router-runtime-hints-from-measured-resources
+    event: {type: progress, ts: "2026-12-08T22:17:56Z", host: yolanda, sha: 18856c277, summary: "Slice 1 landed via #2142 (land 18856c277). With OPENCODE_ROUTER_HINTS=1, a delegated call sends x-tillandsias-hints carrying residency and host free/total memory, each with its source and sampled_at; the memory sampler runs every 60 s. The hints are header-only and the router issues no loads. litmus:router-runtime-hints PASS on trunk. Exit criteria 1-3 met. STILL OPEN: the parallelism hints, which wait on doris's measured numbers; the experiment arm behind a named flag, reporting through A4's metrics socket (criterion 4)."}

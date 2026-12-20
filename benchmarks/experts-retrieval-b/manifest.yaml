@@ -1,0 +1,23 @@
+# @trace order:2808-zm4k, spec:expert-serve-grounded-pipeline
+#
+# FREEZE record for retrieval set B, committed BEFORE any scored run and before
+# any reading of the set by an embedder or a lexical baseline (row 2808-zm4k
+# exit criterion 1). set_sha256 = sha256 of set.yaml's bytes. Verified by
+# `scripts/lua/experts-retrieval-b-set.lua` and litmus:experts-retrieval-b-frozen-set,
+# and pinned again in scripts/lua/experts-acceptance-a-retrieval.lua (--set B).
+# A changed set needs a new freeze row; never edit this sha to match.
+
+frozen_by: "order 2808-zm4k (memo), 2026-12-12"
+# Re-frozen by order 2970-ekcw (memo), 2026-12-19: the spec-index chunker grew
+# the corpus at the same corpus_commit from 32826 to 33401 chunks; 4 decoy ids
+# moved by +575 (same path and content_hash), no question, answer or target
+# changed. Done with `experts-retrieval-b-set.lua -- refreeze`.
+refrozen_by: "order 2970-ekcw (memo), 2026-12-19"
+set_file: set.yaml
+set_sha256: 3ff5c1872244e52481dfd2e45f4a5d03e512a1c28a513f4a59b453921181a4c6
+corpus_commit: 343f443686850cfa2f6502cc4fbc53b852019ceb
+corpus_chunks: 33401
+corpus_builder: "tillandsias-plan spec-index --root <git archive of corpus_commit> --out <dir>  (chunks.jsonl only; no embeddings)"
+questions: 49
+decoys: 158
+decoy_kinds: {other-spec: 56, cheatsheet: 50, same-file-sibling: 26, code: 21, project-doc: 4, methodology: 1}

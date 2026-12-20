@@ -1,0 +1,64 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yolanda from the v56.12.3.1 Windows smoke (full reset, §4 FAIL), on the coordinator's ask 2026-12-05.
+packets:
+- packet_id: opencode-harness-install-fails-on-fresh-reset-windows
+  order: 2568-m3ym
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: windows
+  capability_tags: [forge, harness, windows, smoke]
+  related: [2568-52k2, 2027-e2cf]
+  title: "smoke-finding: on a fresh-reset Windows v56.12.3.1 the forge's opencode harness install fails and the lane exits 1 before the agent runs"
+  context: |
+    yolanda, 2026-12-04, smoke of v56.12.3.1 after a full §2 reset. §1-§3 passed (provision Ready, podman_ready=true).
+    §4, after the operator's GitHub sign-in: the enclave came up, the mirror seeded in 61 s, the forge cloned and
+    checked out linux-next, then about 1 s later harness_missing_fatal fired: "the 'opencode' agent harness is not
+    installed and its launch-time npm install failed". No SMOKE-AGENT-OK token, and no credential-guard line.
+    Proxy egress to registry.npmjs.org showed only TCP_TUNNEL/200, so it is not a proxy denial. opencode is a release
+    harness now (_require_release_harness, a GitHub release asset), so the banner's "npm install" may be wrong as well.
+    The real error is unknown because the lifecycle lines are lost (2568-52k2).
+    Evidence, local on yolanda: target/smoke-e2e/04-opencode.log, 04-forge-journal.txt, 04-harness-evidence.txt.
+  next_action: >-
+    After 2568-52k2 lands, re-run the §4 lane on a fresh-reset Windows host and read the harness lines the banner now
+    carries; fix the cause they name.
+  exit_criteria:
+    - "A §4 lane on a fresh-reset Windows host prints SMOKE-AGENT-OK alone on a line."
+  verifiable_closure: "a Windows smoke record whose §4 shows the token."
+  unscoreable: "live-run: a smoke lane on a fresh-reset Windows host, not a fixture"
+  notes: |
+    size: M
+    blocked_by_instrument: 2568-52k2
+  events:
+  - {type: filed, ts: "2026-12-05T00:30:00Z", host: yolanda, summary: 'v56.12.3.1 Windows smoke §4 FAIL'}
+- packet_id: harness-missing-banner-carries-the-lifecycle-lines-it-names
+  order: 2568-52k2
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: any
+  capability_tags: [forge, harness, observability]
+  related: [2568-m3ym]
+  title: "harness_missing_fatal tells you to read the 'harness' lifecycle lines above, but they only go to /tmp in the removed container"
+  context: |
+    trace_lifecycle writes to /tmp/forge-lifecycle.log inside the forge container and echoes to stderr only when
+    TILLANDSIAS_DEBUG is set. harness_missing_fatal exits 1 and the container is removed, so the lines its own banner
+    points at never reach the lane log or the journal. Measured on yolanda, v56.12.3.1: zero harness lines anywhere.
+  next_action: >-
+    Make harness_missing_fatal print the 'harness' lines from /tmp/forge-lifecycle.log (and the tail of a failed
+    install's error log) to stderr before it exits, so the banner carries its evidence. Red first: a fixture that
+    sources lib-common.sh, records a failed install, and calls harness_missing_fatal.
+  exit_criteria:
+    - "A fixture arm: a failed harness install followed by harness_missing_fatal prints the install's error tail on stderr (fails on today's lib-common.sh)."
+    - "Negative control: with no failed install recorded, the banner still prints and names that nothing was recorded."
+  verifiable_closure: "the fixture's arms on trunk."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: S
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-05T00:30:00Z", host: yolanda, summary: 'found reading the §4 failure of the v56.12.3.1 Windows smoke'}

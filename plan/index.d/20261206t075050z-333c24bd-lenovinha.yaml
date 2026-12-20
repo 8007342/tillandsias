@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: census-of-grep-qv-used-as-an-assertion-each-site-judged-by-hand
+    field: status
+    value: completed
+    ts: "2026-12-06T07:50:50Z"
+    host: lenovinha
+
+events:
+  - packet_id: census-of-grep-qv-used-as-an-assertion-each-site-judged-by-hand
+    event:
+      type: completed
+      ts: "2026-12-06T07:50:50Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: ce6fe9313 + census on the row: 0 live vacuous grep -qv sites; the 1 defect is in retired litmus-vm-shutdown-drains-forges (phase retired, run-litmus-test refuses it as test-not-bound)
+  - packet_id: census-of-grep-qv-used-as-an-assertion-each-site-judged-by-hand
+    event:
+      type: note
+      ts: "2026-12-06T07:50:50Z"
+      host: lenovinha
+      summary: |-
+        census complete: all ~12 live grep -qv sites are correct existential or universal uses or one-line inputs; the only wrong one is in a retired, unbound litmus, so it was not edited; zero live defects, so no guard is filed (coordinator rule: guard only if it recurs)

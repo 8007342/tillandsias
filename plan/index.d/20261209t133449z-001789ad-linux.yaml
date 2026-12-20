@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-land-gate-runs-the-pre-build-litmus-bound-to-the-files-a-candidate-changes
+    field: status
+    value: completed
+    ts: "2026-12-09T13:34:49Z"
+    host: linux
+
+events:
+  - packet_id: the-land-gate-runs-the-pre-build-litmus-bound-to-the-files-a-candidate-changes
+    event:
+      type: completed
+      ts: "2026-12-09T13:34:49Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 74fbad65d (PR #2179 merged via land queue run284) + ok:check-bound-prebuild-litmus:7 arms, land-queue landing 29 / trains 37 arms
+  - packet_id: the-land-gate-runs-the-pre-build-litmus-bound-to-the-files-a-candidate-changes
+    event:
+      type: note
+      ts: "2026-12-09T13:34:49Z"
+      host: linux
+      summary: |-
+        closed: the land queue now runs bound pre-build litmus on the solo and train paths (macuahuitl confirms run284 runs it)

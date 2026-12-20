@@ -1,0 +1,29 @@
+# @trace order:2789-ecby, order:2792-7j8a
+name: litmus:select-work-batch
+spec: ci-release
+phase: pre-build
+description: scripts/lua/select-work-batch.lua, the batch selector, over the live ledger (a batch within budget or a named refusal, repeatable per seed) and twelve recorded worlds (epics, ungrouped, urgent, low-end tier, model tier, tool caps, accelerators, roster routing, cross-branch holds, host-scoped criteria, refusals, the locale difference), where its output must equal the retired .sh's recorded answer in scripts/fixtures/select-work-batch-recorded.txt. It was litmus:select-work-batch-parity until the .sh was deleted (2792-7j8a).
+severity: high
+size: long
+
+preconditions:
+  - workspace contains scripts/lua/select-work-batch.lua, scripts/lua/test-select-work-batch.lua and scripts/fixtures/select-work-batch-recorded.txt
+
+critical_path:
+  - step: "fourteen arms: live ledger, twelve recorded worlds, the locale difference, a cksum mutant"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run --timeout 15m scripts/lua/test-select-work-batch.lua"
+    timeout_ms: 900000
+    expected_behavior: "ok:select-work-batch:14 arms"
+
+observability:
+  traces:
+    - "@trace order:2792-7j8a"
+  expected_log: "ok:select-work-batch:14 arms"
+  log_fields:
+    spec: "ci-release"
+    test: "select-work-batch"
+    artifact: "scripts/lua/select-work-batch.lua + scripts/lua/test-select-work-batch.lua + scripts/fixtures/select-work-batch-recorded.txt"
+
+rollback:
+  on_failure: "read the arm named in the FAIL line; its --recorded .sh-- and --lua-- blocks show the two outputs side by side. A deliberate behaviour change edits the recorded entry and says why in the PR."
+  command: "cat scripts/lua/test-select-work-batch.lua"

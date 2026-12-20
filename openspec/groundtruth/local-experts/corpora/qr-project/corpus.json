@@ -1,0 +1,5 @@
+{
+  "embedder": "Qwen3-Embedding-0.6B",
+  "description": "A small non-tillandsias project (a link page) beside the bundled cheatsheets that outranked its own README in doris's live run (2026-12-08, tlatoani.net). The README is synthetic, shaped after that project; the cheatsheets are byte copies of this repo's cheatsheets/ at the commit that added them, including the five that took doris's top-8 slots.",
+  "provenance": {"author": "yoga", "date": "2026-12-08", "why": "order:2692-afz3"}
+}

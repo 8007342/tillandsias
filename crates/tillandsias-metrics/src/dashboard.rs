@@ -3,7 +3,7 @@
 //! `emit_dashboard_metric` writes a named metric value to the tracing
 //! subscriber so any sink (file logger, journald, etc.) can pick it up.
 //! `DashboardSnapshot` is the shape the convergence dashboard expects under
-//! its `metrics` key (see `docs/convergence/centicolon-dashboard.json`).
+//! its `metrics` key (see `target/convergence/centicolon-dashboard.json`).
 //!
 //! @trace spec:observability-metrics, spec:observability-convergence
 //! @cheatsheet observability/cheatsheet-metrics.md
@@ -15,7 +15,7 @@ use tracing::info;
 
 /// Shape of the `metrics` block embedded in the convergence dashboard JSON.
 ///
-/// The renderer (`scripts/update-convergence-dashboard.sh`) reads this
+/// The renderer (`scripts/lua/update-convergence-dashboard.lua`) reads this
 /// structure to project the latest resource sample alongside the existing
 /// CentiColon trend metrics. Fields are intentionally flat to make the JSON
 /// trivially diffable. Disk-I/O and PSI fields default to zero on older

@@ -1,0 +1,37 @@
+# @trace spec:ci-release
+# @trace order:2702-id3t
+#
+# Coordinator ruling 2026-12-08: the stale stack ledger stays an advisory for
+# trunk-wide drift (dependency bumps are refreshed at each stable release,
+# 1958-jyfk), but a diff that ADDS or REMOVES a crate or an image must
+# regenerate docs/credits/stack.v1.json in the same PR. #2065 added a crate
+# without one, and every gate after it printed violation:stack-ledger:stale.
+# Red before 2702-id3t: there was no scoped check.
+name: litmus:stack-ledger-scoped-ratchet
+spec: ci-release
+phase: pre-build
+description: A diff adding or removing a crate or an image over a stale stack ledger is refused, the same diff with a regenerated ledger passes, and an unrelated diff or a Cargo.toml edit is not in scope
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary) and git; a scratch repo under target/plan-scratch with a stub ledger check; no network, no cargo
+
+critical_path:
+  - step: "new crate or removed image over a stale ledger is refused; regenerated passes; unrelated diff and Cargo.toml edit are not in scope; an unrunnable check is could-not-run"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-stack-ledger-scoped.lua 2>&1"
+    timeout_ms: 120000
+    success_pattern: "^ok:stack-ledger-scoped-fixture:[0-9]+ arms$"
+    expected_behavior: "ok:stack-ledger-scoped-fixture:<n> arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "six arms: add-crate refused, regenerated passes, unrunnable check, unrelated diff, Cargo.toml edit, removed image"
+  log_fields:
+    spec: "ci-release"
+    test: "stack-ledger-scoped-ratchet"
+
+rollback:
+  on_failure: "read the FAIL lines; the decider is scripts/lua/check-stack-ledger-scoped.lua and build.sh calls it beside the stack-ledger advisory"
+  command: "grep -n check-stack-ledger-scoped build.sh"

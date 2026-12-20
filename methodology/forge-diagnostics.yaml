@@ -55,7 +55,7 @@ forge_diagnostics:
       to the first raw log.
     prompt_source: plan/diagnostics/forge-diagnostics-prompt.txt
     dedupe_marker: target/forge-diagnostics/current-prompt.sha256
-    distillation_command: scripts/distill-forge-diagnostics.sh
+    distillation_command: tillandsias-plan script run scripts/lua/distill-forge-diagnostics.lua
     non_blocking_annex: true
 
   orchestrator_approval_gate:

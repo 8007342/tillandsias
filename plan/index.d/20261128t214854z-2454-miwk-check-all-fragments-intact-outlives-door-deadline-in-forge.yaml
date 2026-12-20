@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: check-all-fragments-intact-outlives-the-5s-door-deadline-in-a-forge
+    order: "2454-miwk"
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge, litmus, preflight, door-deadline, policy-binary]
+    estimated_hours: 2
+    title: "litmus:deciders-within-door-deadline reds 5/6 in a Linux forge on 9a858c6c3: check-all-fragments-intact takes >60s alone (door deadline 5s), so the preflight door would silently skip it"
+    context: |
+      Measured 2026-11-28 in the yoga-silverblue podman forge (session a3c84d), HEAD 9a858c6c3.
+      In the instant pre-build suite and twice more alone:
+        FAIL: check-all-fragments-intact outlived the 5s door deadline (5s) — the door would skip it, not refuse
+        violation:deciders-within-door-deadline:5/6
+      The other five deciders finished in 0-4s. Running
+      `tillandsias-plan script run scripts/lua/check-all-fragments-intact.lua` alone hit a 60s timeout
+      twice (plan/index.d holds 7,978 entries).
+      Likely cause (shared with 2454-3u6e): the guard makes one proc.run into scripts/tillandsias-policy
+      for the YAML validation, and with no prebuilt policy binary in the forge that facade runs
+      `cargo run -p tillandsias-policy`, i.e. a cold build. Not yet confirmed: a queued
+      `cargo build -p tillandsias-policy` (queue ticket qaa8d00002) was still held for memory when this
+      was filed. If the guard is still >5s with the binary present, the cause is the fragment count, and
+      1500-gu5r's speed-up needs revisiting.
+      Impact: the door skips the integrity guard on every forge preflight, so conflict markers in a
+      fragment would not be refused there. Not among the 2445-epv5 WSL2 reds.
+    exit_criteria:
+      - "In a forge on clean linux-next, scripts/lua/test-deciders-within-door-deadline.lua prints ok for check-all-fragments-intact, or the guard names a could-not-run skip when the policy binary is absent instead of compiling inside the door."
+      - "Timing with a prebuilt policy binary is recorded in this packet's closure."
+    unscoreable: "fixture-scored"
+    provenance: "yoga-silverblue forge a3c84d instant pre-build litmus on 9a858c6c3, 2026-11-28, for coordinator macuahuitl-fedora"
+    related: [2445-epv5, 2454-3u6e, 2454-dzc3, 1500-gu5r, 1527-v7cy]

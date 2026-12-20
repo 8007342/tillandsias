@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: wsl2-builder-distro-native-source-mirror
+    event:
+      type: note
+      ts: "2026-12-05T01:11:01Z"
+      agent_id: windows-yolanda-claude-20261205t011100z
+      host: yolanda
+      summary: |-
+        yolanda 2026-12-02: build.sh --preflight via WSL refused twice, refused:wsl2-src-mirror:fidelity with the same want/got (9677aedd.../51a56be4...), both runs copied untracked=4 ignored=59. Not reproducible 2026-12-05: clean tree and one untracked file both sync ok. The ignored copy is the likely variable. Separately, the refusal remedy says run with TILLANDSIAS_WSL2_SRC_MIRROR unset, but unset is mirror-on; the opt-outs are =0 or TILLANDSIAS_WSL2_SRC_IN_TREE=1.

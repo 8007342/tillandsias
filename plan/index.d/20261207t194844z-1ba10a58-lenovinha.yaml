@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: opencode-web-launched-from-the-tray-loads-in-the-confined-app-window-on-every-platform
+    event:
+      type: progress
+      ts: "2026-12-07T19:48:44Z"
+      agent_id: linux-lenovinha-claude-20261207t194844z
+      host: lenovinha
+      summary: |
+        Probe design before any re-land (coordinator + lenovinha, 2026-12-07). First decide whether the tray's OpenCode Web window is broken on today's trunk. Trunk opens plain http://opencode.<label>.localhost:<port>/ via build_project_browser_spec. The 1802-axsp half is already on trunk (c011a2b7c, 1989-owrd), so only the window half is in question.
+        Preferred read: the operator opens OpenCode Web from the tray and records what the window shows (app / proxy-error / blank) and the URL.
+        Non-visual fallback: fetch the URL FROM A CONTAINER on build_project_browser_spec's image and network, NEVER from the host. On the host, *.localhost reaches the router via loopback and would read 200; in the window's container on podman's default network (pasta), *.localhost is the container's OWN loopback. A host-side curl is therefore exactly the false green the 9xix diagnosis names. Run the fallback only with a forge already up: a lane launch restarts that project's forge and must not be used for this probe. Label a fallback result "fetched, not seen".
+        Outcome: broken -> one p2 bundle on 1802-9xix (window via start_app_window/app_window_spec, the router-sidecar TLS site + safe landing, the OTP landing), with check-opencode-web-window as the litmus red on today's trunk. Works -> retire the 9xix diagnosis with the probe as evidence.

@@ -1,0 +1,61 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha at the coordinator's direction (macuahuitl-fedora 2026-12-09, v56.12.9.1 cut red on release-tier pre-build litmus).
+packets:
+  - packet_id: four-pre-build-litmus-reds-on-the-v56-12-9-1-cut-are-stale-scaffolds-and-pins
+    order: "2723-9u8w"
+    status: in_progress
+    kind: debt
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, gate, release]
+    estimated_hours: 2
+    title: "Four pre-build litmus reds on the v56.12.9.1 cut: stale scaffolds and pins, not product faults"
+    context: |
+      The cut ran release-tier pre-build litmus that the land gate never runs. Measured on lenovinha 2026-12-09
+      at linux-next, each with run-litmus-test.sh <spec> --test <name> --phase pre-build:
+      - plan-only-push-lane-shape step 2: the scaffold copies the hook without scripts/plan-lane-paths.txt, which
+        2716-dqxz (#2161) made fail closed.
+      - forge-lib-copies step 2: the negative control's scratch has no lua/ dir, so check-forge-lib-copies also
+        names three lua modules beside the planted lib (out=violation:...:lib-mcp-build-id.sh,lua/agent-config-seed.lua,...).
+      - unreferenced-lane-fixtures-run step 5: pinned ok:order-citations-resolve-fixture:9 arms; the fixture now has 12.
+      - tillandsias-doctor-names-every-fault: arm 7 read inject_startup_context in lib-common.sh, but the startup
+        context now renders from images/default/lua/startup-context.md.tmpl, which does name tillandsias-doctor.
+    exit_criteria:
+      - "All four litmus tests pass with run-litmus-test.sh --phase pre-build on the merged tree."
+    unscoreable: "pinned-elsewhere: litmus:plan-only-push-lane-shape, litmus:forge-lib-copies, litmus:unreferenced-lane-fixtures-run, litmus:tillandsias-doctor-names-every-fault."
+    next_action: "lenovinha: PR open with all four fixes."
+    provenance: "macuahuitl-fedora 2026-12-09, v56.12.9.1 cut."
+    events:
+      - type: filed
+        ts: "2026-12-09T10:22:54Z"
+        host: lenovinha
+        summary: "filed and claimed by lenovinha"
+  - packet_id: the-land-gate-runs-the-pre-build-litmus-bound-to-the-files-a-candidate-changes
+    order: "2723-zfsa"
+    status: ready
+    kind: enhancement
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, gate, land-queue]
+    estimated_hours: 6
+    depends_on: [four-pre-build-litmus-reds-on-the-v56-12-9-1-cut-are-stale-scaffolds-and-pins]
+    title: "The land gate runs the pre-build litmus bound to the files a candidate changes, so a red is seen at land, not at the cut"
+    context: |
+      ./build.sh --check runs no litmus (748-tkjx), so a change that breaks a pre-build litmus lands green and the
+      red surfaces only in the release tier. The v56.12.9.1 cut found 16 such reds at once (coordinator,
+      2026-12-09); four were lenovinha's lanes (2723-9u8w). openspec/litmus-bindings.yaml already maps files to
+      litmus, and run-litmus-test.sh --diff-scope selects by it.
+    exit_criteria:
+      - "The land queue's gate on a candidate runs the pre-build litmus bound to its changed files and evicts on a red, naming the test and step."
+      - "Negative control: a candidate that edits a bound file so its litmus goes red is evicted; pre-fix it lands."
+      - "A candidate touching no bound file runs no litmus, and its gate wall time does not regress."
+    unscoreable: "unpinnable-until-the-guard-exists: a land-queue fixture arm that plants a red bound litmus and asserts eviction; pre-fix result: lands green."
+    next_action: "Unclaimed; lenovinha plans to take it after 2723-9u8w."
+    provenance: "macuahuitl-fedora 2026-12-09, v56.12.9.1 cut."
+    events:
+      - type: filed
+        ts: "2026-12-09T10:22:54Z"
+        host: lenovinha
+        summary: "filed ready"

@@ -17,11 +17,11 @@ size: instant
 phase: pre-build
 
 preconditions:
-  - workspace contains scripts/check-script-exec-bits.sh
+  - workspace contains scripts/lua/check-script-exec-bits.lua
 
 critical_path:
-  - step: "Req: the guard exists, is itself executable, and emits its pinned grammar"
-    command: "test -x scripts/check-script-exec-bits.sh && scripts/check-script-exec-bits.sh | grep -qE '^(ok:script-exec-bits:[0-9]+ checked|violation:script-not-executable:[0-9]+)$' && echo 'ok: guard present and grammar pinned'"
+  - step: "Req: the guard exists and emits its pinned grammar (a Lua decider since 2754-yygq)"
+    command: "test -f scripts/lua/check-script-exec-bits.lua && \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-script-exec-bits.lua | grep -qE '^(ok:script-exec-bits:[0-9]+ checked|violation:script-not-executable:[0-9]+)$' && echo 'ok: guard present and grammar pinned'"
     timeout_ms: 30000
     expected_behavior: "ok: guard present and grammar pinned"
 
@@ -34,7 +34,7 @@ critical_path:
     # (REFUSED), the same naming an interpreter (silent), and a CI-workflow bare
     # invocation (REFUSED). Those cover the non-shell caller surfaces; the
     # litmus one is the 2026-08-16 breach itself.
-    command: "scripts/test-script-exec-bits.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-script-exec-bits.lua 2>&1"
     success_pattern: "PASS: script-exec-bits fixture"
     timeout_ms: 60000
 
@@ -49,12 +49,13 @@ critical_path:
     # unreachable for the same reason `: "` was. Pinned as NAMED awk variables
     # (`dotslash`, `envpfx`) rather than inlined regex, precisely so this grep
     # can see them.
-    command: "grep -q 'openspec/litmus-tests/\\*.yaml' scripts/check-script-exec-bits.sh && grep -q '.github/workflows/\\*.yml' scripts/check-script-exec-bits.sh && grep -q 'yamlcmd' scripts/lib/exec-bits-filter.awk && grep -q 'dotslash' scripts/lib/exec-bits-filter.awk && grep -q 'envpfx' scripts/lib/exec-bits-filter.awk && echo 'ok: non-shell caller surfaces covered'"
+    # 2754-yygq: the guard and its filter are one Lua file; the same names pin it.
+    command: "grep -q 'openspec/litmus-tests/\\*.yaml' scripts/lua/check-script-exec-bits.lua && grep -q '.github/workflows/\\*.yml' scripts/lua/check-script-exec-bits.lua && grep -q 'yamlcmd' scripts/lua/check-script-exec-bits.lua && grep -q 'dotslash' scripts/lua/check-script-exec-bits.lua && grep -q 'envpfx' scripts/lua/check-script-exec-bits.lua && echo 'ok: non-shell caller surfaces covered'"
     timeout_ms: 5000
     expected_behavior: "ok: non-shell caller surfaces covered"
 
   - step: "LIVE: every bare-invoked script in this tree is tracked executable"
-    command: "mf_stage prod 0 OUT -- scripts/check-script-exec-bits.sh && mf_holds_ere OUT '^ok:script-exec-bits:[0-9]+ checked$' && echo 'ok: tree clean'"
+    command: "mf_stage prod 0 OUT -- \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-script-exec-bits.lua && mf_holds_ere OUT '^ok:script-exec-bits:[0-9]+ checked$' && echo 'ok: tree clean'"
     timeout_ms: 30000
     expected_behavior: "ok: tree clean"
 
@@ -65,15 +66,19 @@ critical_path:
     # defect it exists for. Widening the class naively then flagged three
     # COMMENTS containing "(scripts/x.sh)", one of them a sourced library that
     # must stay non-executable, so ")" is permitted only after "$(".
-    command: "scripts/test-script-exec-bits.sh 2>&1 | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-script-exec-bits.lua 2>&1"
     timeout_ms: 60000
+    success_pattern: "ok:script-exec-bits-fixture:17"
     # 7 -> 10 with order 770-dyqr's non-shell caller scenarios; 10 -> 11 with
     # order 851-gpb5's portable-xargs pin (no GNU-only `xargs -r`, hit by the
     # first macOS host); 11 -> 14 with order 754-kptj's ./-prefix and
     # env-assignment-prefix scenarios plus the `bash ./` narrowness control;
     # 14 -> 17 with order 1321-2ixp's `test -x` requirement form, its `[ -x ]`
     # spelling, and the narrowness control that an interpreter-prefixed caller
-    # with NO assertion must stay silent.
+    # with NO assertion must stay silent. 17 -> 17 with 2754-yygq's port to Lua:
+    # missing-helper-refuses and portable-xargs left with the awk file and the
+    # xargs sweep they guarded; worktree-only-nonexec-refused (887-bz88) and
+    # lua-sh-parity (every scenario run beside the pre-port .sh) took their place.
     # The count is pinned deliberately: it is how a wholesale fixture rewrite
     # that drops coverage gets caught, which already happened once under
     # 758-jw6v.
@@ -93,8 +98,8 @@ observability:
   log_fields:
     spec: "ci-release"
     test: "script-exec-bit-shape"
-    artifact: "scripts/check-script-exec-bits.sh"
+    artifact: "scripts/lua/check-script-exec-bits.lua"
 
 rollback:
-  on_failure: "run scripts/check-script-exec-bits.sh — it names each offending path and prints the one-line git update-index --chmod=+x fix"
-  command: "scripts/check-script-exec-bits.sh"
+  on_failure: "run tillandsias-plan script run scripts/lua/check-script-exec-bits.lua — it names each offending path and prints the one-line git update-index --chmod=+x fix"
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-script-exec-bits.lua"

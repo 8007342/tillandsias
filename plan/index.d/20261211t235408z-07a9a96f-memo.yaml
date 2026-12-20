@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: small-model-experts-benchmark-v1
+    field: status
+    value: in_progress
+    ts: "2026-12-11T23:54:08Z"
+    host: memo
+
+events:
+  - packet_id: small-model-experts-benchmark-v1
+    event:
+      type: note
+      ts: "2026-12-11T23:54:08Z"
+      host: memo
+      summary: |-
+        claim: retrieval scorer for frozen acceptance set A (work/2772-mp9f)
+  - packet_id: small-model-experts-benchmark-v1
+    event:
+      type: note
+      ts: "2026-12-11T23:54:08Z"
+      host: memo
+      summary: |-
+        wip-override by memo: operator-directed pickup of the set-A retrieval scorer, XS Lua-only change — admitted past: refused:set-field:wip-limit:12/5 — memo already holds 12 in_progress packet(s) outside a story: 2568-yu6q, 2568-ut8k, 2568-k3yk, 2656-qc8s, 2696-sz78, 2711-iykj, 2731-rt75, 2734-azki, 2774-d5e3, 2778-224q, 2778-rds6, 2778-2fby (1367-2sbc; the limit is 5, from methodology/distributed-work.yaml packet_discipline.wip_limit).

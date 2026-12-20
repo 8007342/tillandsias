@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: delete-dead-shell-scripts-2026-12
+    field: next_action
+    value: |-
+      Re-check callers for each file; delete it; lower any ratchet floor and fix the litmus shape that names it.
+
+      [2026-12-05T05:51:20Z linux] lenovinha 2026-12-05: PR #1863 (work/2534-dlsh 686e3fd68) deletes run-tillandsia.sh, build-all-images.sh, tests/test-dashboard-refresh-detection.sh; .sh 502->499; litmus image-build-convergence-shape PASS; --floor ok. Kept: research-warp-sidecar-rootless.sh is fleet-messaging-poc task 6.2's deliverable, so not dead. Remaining after #1176/#1155/#1157 land: run_smoke.sh, bench-hot-path-placement.sh, measure-forge-memory-budget.sh, measure-forge-spill.sh. Row returns to ready after #1863 lands.
+
+      [2026-12-05T12:46:48Z linux] Released by lenovinha 2026-12-05 (coordinator agreed). Remaining work: delete run_smoke.sh once #1155 (2110-h2pn) lands. That PR already deletes bench-hot-path-placement.sh, measure-forge-memory-budget.sh and measure-forge-spill.sh, so run_smoke.sh is the only script left on this row.
+
+      [2026-12-05T14:46:31Z linux] lenovinha 2026-12-05 (after #1155 landed as 22de30888): run_smoke.sh is NOT dead, so do not delete it under this row. scripts/lua/test-smoke-agent-prompt-is-minimal.lua reads it as a subject (line 96), and the open openspec change hot-upgrade-live-stack task 2.3 plans to edit run_smoke.sh:16. Every other file this row named is now gone from trunk. Proposal: obsolete the row's remaining scope (coordinator's call).
+    ts: "2026-12-05T14:46:31Z"
+    host: linux

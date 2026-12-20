@@ -20,15 +20,15 @@ size: instant
 phase: pre-build
 
 preconditions:
-  - workspace contains scripts/test-git-mirror-ref-convergence.sh
+  - workspace contains scripts/lua/test-git-mirror-ref-convergence.lua
   - workspace contains images/git/entrypoint.sh
   - workspace contains images/git/relay-refs.sh
 
 critical_path:
   - step: "ref-convergence fixture passes all three cases (safe converges, unsafe controls reproduce the bug)"
-    command: "scripts/test-git-mirror-ref-convergence.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-git-mirror-ref-convergence.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "PASS: git mirror ref-convergence fixtures (order 301)"
+    expected_behavior: "ok:git-mirror-ref-convergence:8 arms"
 
   - step: "entrypoint fetches upstream into remote-tracking refs, not exported heads"
     command: "grep -Fq 'config remote.origin.fetch \"+refs/heads/*:refs/remotes/origin/*\"' images/git/entrypoint.sh && grep -Fq 'config remote.origin.tagOpt \"--no-tags\"' images/git/entrypoint.sh && echo 'ok: safe reconcile refspec configured'"
@@ -36,7 +36,7 @@ critical_path:
     expected_behavior: "ok: safe reconcile refspec configured"
 
   - step: "entrypoint seeds empty mirrors with an explicit heads/tags refspec"
-    command: "grep -Fq \"fetch origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'\" images/git/entrypoint.sh && echo 'ok: explicit empty-mirror seed'"
+    command: "grep -Fq \"fetch origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'\" images/git/seed-mirror.sh && grep -qF 'FETCH_OUTPUT=\"$(\"$SEED_MIRROR\" \"$mirror\"' images/git/entrypoint.sh && echo 'ok: explicit empty-mirror seed'"
     timeout_ms: 10000
     expected_behavior: "ok: explicit empty-mirror seed"
 
@@ -44,6 +44,11 @@ critical_path:
     command: "awk 'BEGIN{bad=0} /^[[:space:]]*#/ {next} /remote\\.origin\\.fetch[^#]*\\+refs\\/\\*:refs\\/\\*/ {bad=1} END{exit bad}' images/git/entrypoint.sh && echo 'ok: no unsafe all-refs mapping'"
     timeout_ms: 10000
     expected_behavior: "ok: no unsafe all-refs mapping"
+
+  - step: "NEGATIVE CONTROL: a seed-mirror whose seed writes only tracking refs must FAIL the empty-mirror seed pin"
+    command: "T=$(mktemp -d); sed \"s|'+refs/heads/\\*:refs/heads/\\*' '+refs/tags/\\*:refs/tags/\\*'|'+refs/heads/*:refs/remotes/origin/*'|\" images/git/seed-mirror.sh > \"$T/seed-mirror.sh\"; if cmp -s images/git/seed-mirror.sh \"$T/seed-mirror.sh\"; then rm -rf \"$T\"; echo 'FAIL: the mutation did not reach seed-mirror.sh'; exit 1; fi; if grep -Fq \"fetch origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'\" \"$T/seed-mirror.sh\"; then rm -rf \"$T\"; echo 'FAIL: seed pin blind to a tracking-only seed'; exit 1; fi; rm -rf \"$T\"; echo 'ok: seed pin fails on a tracking-only seed'"
+    timeout_ms: 10000
+    expected_behavior: "ok: seed pin fails on a tracking-only seed"
 
 observability:
   traces:
@@ -59,5 +64,5 @@ rollback:
     Inspect images/git/entrypoint.sh remote.origin.fetch/tagOpt config and the
     empty-mirror seed refspec; a reconcile fetch mapped onto refs/heads/* will
     clobber just-received branches (order 301). Re-run
-    scripts/test-git-mirror-ref-convergence.sh for the offline reproduction.
-  command: "scripts/test-git-mirror-ref-convergence.sh"
+    scripts/lua/test-git-mirror-ref-convergence.lua for the offline reproduction.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-git-mirror-ref-convergence.lua 2>&1"

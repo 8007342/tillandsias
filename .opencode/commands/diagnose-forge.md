@@ -40,7 +40,7 @@ Read the state file at `plan/forge-improvements/.diagnose-state` (YAML with fiel
 **Two input sources, in priority order:**
 
 1. **Raw log** (`target/forge-diagnostics/diagnostics_<UTC>.log`) — present only on the host that actually ran the forge-diagnostics annex this cycle. `target/` is gitignored so this never reaches sibling hosts.
-2. **Distilled summary** (`plan/diagnostics/diagnostics_<UTC>-summary.md`) — committed, durable, propagates across hosts. `scripts/distill-forge-diagnostics.sh` produces it from a raw log on whichever host ran the annex. Contains the same actionable arrays the raw log carries (`missing_tools`, `proposed_enhancements`, `isolation_or_privacy_risks`) plus a `Container-Start Stream` section.
+2. **Distilled summary** (`plan/diagnostics/diagnostics_<UTC>-summary.md`) — committed, durable, propagates across hosts. `scripts/lua/distill-forge-diagnostics.lua` produces it from a raw log on whichever host ran the annex. Contains the same actionable arrays the raw log carries (`missing_tools`, `proposed_enhancements`, `isolation_or_privacy_risks`) plus a `Container-Start Stream` section.
 
 If BOTH are absent (or contain only zero-byte logs from failed runs), print "No diagnostics data yet — waiting for first E2E diagnostics run" and skip to step 5.
 
@@ -89,7 +89,7 @@ For each gap you can confidently identify:
 Run the distillation script to formalize the analysis:
 
 ```bash
-scripts/distill-forge-diagnostics.sh >/dev/null 2>&1 || true
+tillandsias-plan script run scripts/lua/distill-forge-diagnostics.lua >/dev/null 2>&1 || true
 ```
 
 ### 5. Update state

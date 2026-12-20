@@ -1,0 +1,199 @@
+// @trace order:2538-fagt, openspec/changes/fleet-messaging-poc/specs/fleet-messaging/spec.md
+//
+// presence — which agents run on this host, for `msg agents`.
+//
+// A launch leaves one record under <root>/agents, which no forge can see. On
+// its TTL sweep the mover asks which of those containers run and writes the
+// roster, with an expiry, into every lane as agents.yaml. A stopped forge is
+// left out of the next roster; a stopped mover lets the roster itself expire.
+
+use crate::lanefs::{self, Lane};
+use crate::store::{self, box_files, fmt_ts, parse_ts, read_yaml};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::io;
+use std::path::Path;
+
+/// How long a roster entry lives after the mover last saw its forge: three sweeps.
+pub const AGENT_TTL_S: i64 = 180;
+/// How long a launch record waits for its container to appear.
+pub const START_GRACE_S: i64 = 600;
+/// The roster's name in a lane directory.
+pub const ROSTER: &str = "agents.yaml";
+
+/// What a launch records, once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Launch {
+    pub container: String,
+    pub address: String,
+    pub harness: String,
+    pub project: String,
+    pub since: String,
+}
+
+/// One roster entry.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Agent {
+    pub address: String,
+    pub harness: String,
+    pub project: String,
+    pub since: String,
+    pub expires: String,
+}
+
+pub fn record_launch(root: &Path, l: &Launch) -> io::Result<()> {
+    if l.container.is_empty() || l.container.starts_with('.') || l.container.contains(['/', '\\']) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{:?} is not a container name", l.container),
+        ));
+    }
+    let dir = root.join("agents");
+    let y = serde_yaml::to_string(l).map_err(io::Error::other)?;
+    store::write_durable(&dir.join("tmp"), &dir, &l.container, y.as_bytes()).map(|_| ())
+}
+
+/// Write the roster of running agents into every lane of `lanes`. `running`
+/// names the running containers, and is asked only when there is a launch
+/// record; `None` means it could not tell, and the rosters are left to expire.
+pub fn refresh(
+    root: &Path,
+    lanes: &[String],
+    now: DateTime<Utc>,
+    running: impl FnOnce() -> Option<BTreeSet<String>>,
+) {
+    let mut agents = Vec::new();
+    let files = box_files(&root.join("agents"));
+    if !files.is_empty() {
+        let Some(up) = running() else { return };
+        for f in files {
+            let Some(l) = read_yaml::<Launch>(&f) else {
+                let _ = std::fs::remove_file(&f);
+                continue;
+            };
+            if up.contains(&l.container) {
+                agents.push(Agent {
+                    address: l.address,
+                    harness: l.harness,
+                    project: l.project,
+                    since: l.since,
+                    expires: fmt_ts(now + Duration::seconds(AGENT_TTL_S)),
+                });
+            } else if parse_ts(&l.since).is_none_or(|t| now >= t + Duration::seconds(START_GRACE_S))
+            {
+                let _ = std::fs::remove_file(&f);
+            }
+        }
+    }
+    agents.sort();
+    let body = serde_yaml::to_string(&agents).unwrap_or_default();
+    for lane in lanes {
+        // A lane that is not plain is reported by the pass that drains it.
+        let Ok(l) = Lane::open(&root.join("lanes").join(lane)) else {
+            continue;
+        };
+        let _ = if agents.is_empty() {
+            l.remove("", ROSTER).map(|_| ())
+        } else {
+            l.write_durable("inbox/tmp", "", ROSTER, body.as_bytes(), lanefs::no_sync)
+        };
+    }
+}
+
+/// The agents this lane's roster names that have not expired.
+pub fn live(lane_dir: &Path, now: DateTime<Utc>) -> Vec<Agent> {
+    let bytes = Lane::open(lane_dir).and_then(|l| l.read("", ROSTER));
+    let Ok(Some(bytes)) = bytes else {
+        return Vec::new();
+    };
+    let all: Vec<Agent> = serde_yaml::from_slice(&bytes).unwrap_or_default();
+    all.into_iter()
+        .filter(|a| parse_ts(&a.expires).is_some_and(|t| now < t))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(s: i64) -> DateTime<Utc> {
+        parse_ts("2026-12-19T10:00:00Z").unwrap() + Duration::seconds(s)
+    }
+
+    fn launch(container: &str, harness: &str) -> Launch {
+        Launch {
+            container: container.into(),
+            address: "h/a-default".into(),
+            harness: harness.into(),
+            project: "a".into(),
+            since: fmt_ts(at(0)),
+        }
+    }
+
+    fn up(names: &[&str]) -> Option<BTreeSet<String>> {
+        Some(names.iter().map(|n| n.to_string()).collect())
+    }
+
+    fn root() -> (tempfile::TempDir, Vec<String>) {
+        let t = tempfile::tempdir().unwrap();
+        let lanes = vec!["a-default".to_string(), "host".to_string()];
+        for l in &lanes {
+            store::ensure_lane(&t.path().join("lanes").join(l)).unwrap();
+        }
+        (t, lanes)
+    }
+
+    #[test]
+    fn every_lane_sees_the_running_agents_and_a_stopped_one_leaves() {
+        let (t, lanes) = root();
+        let r = t.path();
+        record_launch(r, &launch("c1", "claude")).unwrap();
+        record_launch(r, &launch("c2", "codex")).unwrap();
+        refresh(r, &lanes, at(5), || up(&["c1", "c2"]));
+        for l in &lanes {
+            let got = live(&r.join("lanes").join(l), at(6));
+            let h: Vec<_> = got.iter().map(|a| a.harness.as_str()).collect();
+            assert_eq!(h, ["claude", "codex"], "{l}");
+        }
+        refresh(r, &lanes, at(START_GRACE_S), || up(&["c2"]));
+        let got = live(&r.join("lanes/host"), at(START_GRACE_S));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].harness, "codex");
+        assert!(!r.join("agents/c1").exists());
+        refresh(r, &lanes, at(2 * START_GRACE_S), || up(&[]));
+        assert!(!r.join("lanes/host").join(ROSTER).exists());
+    }
+
+    #[test]
+    fn a_roster_nobody_renews_expires_after_its_ttl() {
+        let (t, lanes) = root();
+        let (r, host) = (t.path(), t.path().join("lanes/host"));
+        record_launch(r, &launch("c1", "claude")).unwrap();
+        refresh(r, &lanes, at(0), || up(&["c1"]));
+        // Podman could not answer: nothing is renewed and no record is dropped.
+        refresh(r, &lanes, at(START_GRACE_S), || None);
+        assert_eq!(live(&host, at(AGENT_TTL_S - 1)).len(), 1);
+        assert!(live(&host, at(AGENT_TTL_S)).is_empty());
+        refresh(r, &lanes, at(START_GRACE_S), || up(&["c1"]));
+        assert_eq!(live(&host, at(START_GRACE_S)).len(), 1);
+    }
+
+    #[test]
+    fn a_launch_still_starting_keeps_its_record_and_is_not_listed() {
+        let (t, lanes) = root();
+        let r = t.path();
+        record_launch(r, &launch("c1", "claude")).unwrap();
+        refresh(r, &lanes, at(30), || up(&[]));
+        assert!(live(&r.join("lanes/host"), at(30)).is_empty());
+        refresh(r, &lanes, at(60), || up(&["c1"]));
+        assert_eq!(live(&r.join("lanes/host"), at(60)).len(), 1);
+    }
+
+    #[test]
+    fn without_a_launch_record_nobody_asks_what_runs() {
+        let (t, lanes) = root();
+        refresh(t.path(), &lanes, at(0), || panic!("asked"));
+        assert!(record_launch(t.path(), &launch("../x", "claude")).is_err());
+    }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "tillandsias-observatorium",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "site": "node site/build.mjs",
+    "publish": "node site/publish.mjs",
+    "preview": "wrangler dev --local --ip 0.0.0.0 --port 8080",
+    "test": "node --test metrics/*.test.mjs scripts/*.test.mjs site/*.test.mjs",
+    "release-snapshot": "node scripts/build.mjs --release-snapshot"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "wrangler": "4.150.0"
+  }
+}

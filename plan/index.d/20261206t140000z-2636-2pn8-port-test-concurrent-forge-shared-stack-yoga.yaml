@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt, podman pool (coordinator direction 2026-12-06).
+packets:
+  - packet_id: port-test-concurrent-forge-shared-stack-sh-to-lua
+    order: 2636-2pn8
+    status: in_progress
+    kind: fix
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [shell-to-lua, scripts, podman]
+    size: S
+    title: |
+      Port scripts/test-concurrent-forge-shared-stack.sh to scripts/lua/test-concurrent-forge-shared-stack.lua with the same five fixtures against the stateful fake podman, and repoint litmus:concurrent-forge-shared-stack-safety
+    exit_criteria:
+      - 'scripts/test-concurrent-forge-shared-stack.sh is deleted and off the bare-mktemp and shell-decider floors; the litmus step runs the Lua fixture through the resolved plan binary.'
+      - 'The Lua fixture passes on a Linux host with the fake stateful podman, scratch outside the passwd home (2000-camv guard).'
+    verifiable_closure: 'litmus:concurrent-forge-shared-stack-safety (its step runs scripts/lua/test-concurrent-forge-shared-stack.lua)'
+    related: [2400-prg4]
+    next_action: Land the PR from work/2636-2pn8.

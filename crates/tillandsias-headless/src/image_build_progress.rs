@@ -56,6 +56,9 @@ pub struct ImageBuildProgress {
     image: String,
     done: u64,
     total: Option<u64>,
+    /// The step podman last announced: `n`, `m` and its instruction text
+    /// (order 1771-4iw3, so the bar can say which step it is on).
+    step: Option<(u64, u64, String)>,
     now_ms: fn() -> u64,
 }
 
@@ -77,6 +80,7 @@ impl ImageBuildProgress {
             image: image.to_string(),
             done: 0,
             total: None,
+            step: None,
             now_ms,
         }
     }
@@ -104,6 +108,11 @@ impl ImageBuildProgress {
         let before = (self.done, self.total);
         match parse_build_line(line)? {
             BuildSignal::Step { n, m } => {
+                let instruction = line
+                    .trim_start()
+                    .split_once(':')
+                    .map_or("", |(_, rest)| rest.trim());
+                self.step = Some((n, m, instruction.to_string()));
                 // Grow-only: a total that changes (a multi-stage build restarts
                 // its count) never moves `done` backwards.
                 self.total = Some(self.total.map_or(m, |t| t.max(m)));
@@ -129,7 +138,14 @@ impl ImageBuildProgress {
         }
     }
 
-    /// Whole-percent completion for the legacy one-line bar, from real counts.
+    /// The step podman last announced, as `(n, m, what it does)`.
+    pub fn current_step(&self) -> Option<(u64, u64, &'static str)> {
+        self.step
+            .as_ref()
+            .map(|(n, m, instruction)| (*n, *m, step_label(instruction)))
+    }
+
+    /// Whole-percent completion for the one-line bar, from real counts.
     pub fn percent(&self) -> usize {
         match self.total {
             Some(t) if t > 0 => ((self.done * 100) / t) as usize,
@@ -138,18 +154,137 @@ impl ImageBuildProgress {
     }
 }
 
-/// The legacy stdout line, same format as before, now fed by real counts.
-/// Its WORDING is unchanged on purpose: changing user-facing text needs the
-/// operator's approval under spec:tray-ux, which this row does not carry.
-pub fn legacy_bar_line(image: &str, percent: usize) -> String {
-    let filled = (percent.min(100)) / 10;
-    format!(
-        "Pulling image {} [{}{}] {}%",
-        image,
+/// What a build step does, in words, from podman's instruction text. The
+/// first recognised tool in the instruction wins, so a RUN that installs
+/// Python tools and then Node tools reads as the Python step it starts with.
+pub fn step_label(instruction: &str) -> &'static str {
+    let keyword = instruction
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    match keyword.as_str() {
+        "FROM" => return "fetching the base image",
+        "COPY" | "ADD" => return "copying files",
+        "ENV" | "ARG" | "LABEL" | "WORKDIR" | "USER" | "EXPOSE" | "ENTRYPOINT" | "CMD"
+        | "VOLUME" | "SHELL" | "STOPSIGNAL" | "HEALTHCHECK" => return "configuring the image",
+        _ => {}
+    }
+    const TOOLS: &[(&str, &str)] = &[
+        ("pip3 install", "installing Python tools"),
+        ("pip install", "installing Python tools"),
+        ("npm install", "installing Node tools"),
+        ("cargo install", "installing Rust tools"),
+        ("rustup", "installing the Rust toolchain"),
+        ("microdnf install", "installing system packages"),
+        ("dnf install", "installing system packages"),
+        ("apk add", "installing system packages"),
+        ("apt-get install", "installing system packages"),
+        ("curl ", "downloading"),
+        ("git clone", "downloading"),
+    ];
+    TOOLS
+        .iter()
+        .filter_map(|(needle, label)| instruction.find(needle).map(|at| (at, *label)))
+        .min_by_key(|(at, _)| *at)
+        .map_or("running a build step", |(_, label)| label)
+}
+
+/// The stdout line for one image's build, fed by real counts.
+///
+/// WORDING APPROVED by the operator, 2026-10-17 (order 1771-4iw3), under
+/// spec:tray-ux. It used to read "Pulling image forge-base [████░░░░░░] 40%"
+/// for a BUILD, and it held that frozen line through a 10-30 min pip stall
+/// without saying which step was running. It now names the step.
+pub fn bar_line(image: &str, percent: usize, step: Option<(u64, u64, &str)>) -> String {
+    let percent = percent.min(100);
+    let filled = percent / 10;
+    let bar = format!(
+        "[{}{}] {}%",
         "█".repeat(filled),
         "░".repeat(10 - filled),
-        percent.min(100)
-    )
+        percent
+    );
+    match step {
+        Some((n, m, what)) if percent < 100 => {
+            format!("Building {image}, step {n}/{m}: {what} {bar}")
+        }
+        _ => format!("Building {image} {bar}"),
+    }
+}
+
+/// Where a running on-demand build of `image` is, from its helper log
+/// (order 1776-pr0g): `(n, m, what the step does)`.
+///
+/// The helper log is append-only across runs, so only the lines after this
+/// run's `[tillandsias] building image <image> (` announcement count. Both
+/// shapes a log can carry are read: podman's own `STEP n/m: <instruction>`
+/// (with `--debug`, or in a `--init` log) and the bar line the build prints,
+/// `Building <image>, step n/m: <what> [...]`. A finished build (`COMMIT`, or
+/// the step-less 100% bar) is `None`: nothing is running.
+#[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+pub fn progress_in_log(image: &str, log: &str) -> Option<(u64, u64, String)> {
+    let announce = format!("[tillandsias] building image {image} (");
+    let at = log.rfind(&announce)?;
+    // 2755-8jmx: a base builds inside its dependent's helper, into the same
+    // log, so the newest announcement names the image that is building.
+    if log.rfind("[tillandsias] building image ")? != at {
+        return None;
+    }
+    let run = &log[at..];
+    let bar_prefix = format!("Building {image}, step ");
+    let done_prefix = format!("Building {image} [");
+    for line in run.lines().rev() {
+        let line = line.trim_start();
+        if line.starts_with(&done_prefix) {
+            return None;
+        }
+        if let Some(rest) = line.strip_prefix(&bar_prefix) {
+            let (frac, rest) = rest.split_once(": ")?;
+            let (n, m) = frac.split_once('/')?;
+            let what = rest.rsplit_once(" [").map_or(rest, |(w, _)| w);
+            return Some((n.parse().ok()?, m.parse().ok()?, what.to_string()));
+        }
+        match parse_build_line(line.rsplit_once("] ").map_or(line, |(_, l)| l)) {
+            Some(BuildSignal::Commit) => return None,
+            Some(BuildSignal::Step { n, m }) => {
+                let instruction = line.split_once(": ").map_or("", |(_, i)| i);
+                return Some((n, m, step_label(instruction).to_string()));
+            }
+            None => {}
+        }
+    }
+    None
+}
+
+/// [`progress_in_log`] over `image`'s helper log on this host.
+#[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+pub(crate) fn image_build_progress(image: &str) -> Option<(u64, u64, String)> {
+    let text = std::fs::read_to_string(crate::image_build_helper_log_path(image)).ok()?;
+    progress_in_log(image, &text)
+}
+
+/// 2755-8jmx: [`image_build_progress`] for a `base` that builds inside its
+/// `dependent`'s helper, so it reports in the dependent's log.
+#[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+pub(crate) fn base_build_progress(base: &str, dependent: &str) -> Option<(u64, u64, String)> {
+    let text = std::fs::read_to_string(crate::image_build_helper_log_path(dependent)).ok()?;
+    progress_in_log(base, &text)
+}
+
+/// What a "preparing" reply says when no step is known (2755-8jmx).
+#[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+pub(crate) const STEP_UNKNOWN: &str =
+    "step unknown: the build log names no running step, so it is starting or finishing";
+
+/// The tray's status while an on-demand build runs, in the step wording the
+/// operator approved for the `--init` bar (1771-4iw3), without the bar.
+#[cfg_attr(not(feature = "tray"), allow(dead_code))]
+pub fn building_status(image: &str, step: Option<(u64, u64, &str)>) -> String {
+    match step {
+        Some((n, m, what)) => format!("Building {image}, step {n}/{m}: {what}"),
+        None => format!("Building {image}"),
+    }
 }
 
 /// One line for the build log, marking a typed event so a reader (and the
@@ -257,16 +392,39 @@ Successfully tagged localhost/pbtest:1\n\
         );
     }
 
+    /// Order 1771-4iw3 (wording approved by the operator, 2026-10-17): the
+    /// bar names the image as BUILT and the step it is on.
     #[test]
-    fn legacy_line_keeps_its_format() {
+    fn bar_line_names_the_step() {
         assert_eq!(
-            legacy_bar_line("forge", 40),
-            "Pulling image forge [████░░░░░░] 40%"
+            bar_line("forge-base", 40, Some((5, 12, "installing Python tools"))),
+            "Building forge-base, step 5/12: installing Python tools [████░░░░░░] 40%"
         );
         assert_eq!(
-            legacy_bar_line("forge", 100),
-            "Pulling image forge [██████████] 100%"
+            bar_line("forge", 100, Some((12, 12, "copying files"))),
+            "Building forge [██████████] 100%"
         );
+        assert_eq!(bar_line("forge", 0, None), "Building forge [░░░░░░░░░░] 0%");
+    }
+
+    #[test]
+    fn step_label_reads_what_the_step_does() {
+        let mut p = ImageBuildProgress::with_clock("forge-base", clock);
+        p.observe("STEP 5/12: RUN rc=0;     timeout \"${PIP_STALL_BUDGET_S}\" pip3 install --timeout 30 pyright     && npm install -g typescript");
+        assert_eq!(p.current_step(), Some((5, 12, "installing Python tools")));
+        for (instruction, label) in [
+            (
+                "FROM registry.fedoraproject.org/fedora-minimal:44",
+                "fetching the base image",
+            ),
+            ("COPY entrypoint.sh /usr/local/bin/", "copying files"),
+            ("ENV CARGO_HOME=/usr/local/cargo", "configuring the image"),
+            ("RUN microdnf install -y git", "installing system packages"),
+            ("RUN npm install -g prettier", "installing Node tools"),
+            ("RUN chmod +x /usr/local/bin/x", "running a build step"),
+        ] {
+            assert_eq!(step_label(instruction), label, "{instruction}");
+        }
     }
 
     #[test]
@@ -276,5 +434,65 @@ Successfully tagged localhost/pbtest:1\n\
             event_log_line(&p.finish(&Ok(()))),
             "[progress-event] forge: done"
         );
+    }
+
+    /// 1776-pr0g: any image's helper log yields its step, in both shapes,
+    /// and only this run's lines count.
+    #[test]
+    fn image_build_progress_reads_any_image() {
+        let log = "\
+[tillandsias] building image chromium-framework (localhost/x:v1, digest_missing); this may take several minutes
+STEP 7/7: COPY . .
+COMMIT localhost/x
+[tillandsias] building image chromium-framework (localhost/x:v1, label_mismatch); this may take several minutes
+STEP 2/9: FROM localhost/tillandsias-chromium-core:v1
+STEP 3/9: RUN microdnf install -y fonts
+";
+        assert_eq!(
+            progress_in_log("chromium-framework", log),
+            Some((3, 9, "installing system packages".to_string()))
+        );
+        // The bar line the build itself prints round-trips.
+        let bar = bar_line("forge-base", 40, Some((5, 12, "installing Python tools")));
+        let log =
+            format!("[tillandsias] building image forge-base (t, digest_missing); x\n{bar}\n");
+        assert_eq!(
+            progress_in_log("forge-base", &log),
+            Some((5, 12, "installing Python tools".to_string()))
+        );
+        // NEGATIVE CONTROLS: a finished run, another image, no announcement.
+        let done = format!("{log}{}\n", bar_line("forge-base", 100, None));
+        assert_eq!(progress_in_log("forge-base", &done), None);
+        assert_eq!(progress_in_log("forge", &log), None);
+        assert_eq!(progress_in_log("forge-base", "STEP 1/2: FROM x\n"), None);
+    }
+
+    /// 2755-8jmx: a base builds in its dependent's helper, into that log. While
+    /// it does, its step is the one reported and the dependent has none; once
+    /// the dependent's build is announced it is the other way round.
+    #[test]
+    fn a_base_building_in_its_dependents_log_reports_its_step() {
+        let base = "[tillandsias] building image chromium-core (t, digest_missing); x\n\
+                    Building chromium-core, step 3/12: installing system packages [#] 16%\n";
+        let old = "[tillandsias] building image chromium-framework (t, stale); x\n\
+                   Building chromium-framework, step 9/22: copying files [#] 40%\n";
+        let log = format!("{old}{base}");
+        assert_eq!(
+            progress_in_log("chromium-core", &log),
+            Some((3, 12, "installing system packages".to_string()))
+        );
+        assert_eq!(progress_in_log("chromium-framework", &log), None);
+        let log = format!("{base}{old}");
+        assert_eq!(progress_in_log("chromium-core", &log), None);
+        assert!(progress_in_log("chromium-framework", &log).is_some());
+    }
+
+    #[test]
+    fn image_build_progress_status_names_the_step() {
+        assert_eq!(
+            building_status("forge", Some((2, 4, "copying files"))),
+            "Building forge, step 2/4: copying files"
+        );
+        assert_eq!(building_status("forge", None), "Building forge");
     }
 }

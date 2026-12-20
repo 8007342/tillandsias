@@ -64,11 +64,27 @@ A connection that cannot be attributed SHALL receive exactly one JSON-RPC
 error (`-32000`) naming the attribution requirement, after which the
 connection SHALL be closed — deny loudly, then fail closed.
 
-A project label that is not among the host's enumerated local projects SHALL
-be refused the same way. Labels SHALL be compared by EQUALITY, never
-sanitized into validity.
+A project label that is not in the host's known project set SHALL be refused
+the same way. The known set is the cloud project labels last confirmed by a
+successful fetch plus the cloud lanes this process launched; it SHALL NOT be
+read from a scan of `~/src` (or `TILLANDSIAS_HOST_PROJECT_ROOT`) and no host
+path is ever bound into it, because positional host-path launches are retired
+(776-jcf3, operator 2026-10-24). At
+startup the tray binds only the `default` lane's socket; a launched lane binds
+its own. Labels SHALL be compared by EQUALITY, never sanitized into validity.
 
 @trace spec:mcp-tool-socket, spec:tray-host-control-socket
+
+`browser.open` with no `device` SHALL emulate desktop. The lane SHALL NOT
+read a host checkout's `.tillandsias/config.toml` for a `[browser] device`
+default (776-jcf3): a cloud project's config exists only inside its ephemeral
+forge, which is where a device would have to be named.
+
+#### Scenario: A directory under ~/src is not a known project
+
+- **WHEN** `~/src/foo` exists, no lane was launched for `foo`, and `foo` is not a confirmed cloud label
+- **THEN** a connection attributed to `foo` is refused with `-32000`
+- **AND** the tray binds no socket for `foo` at startup
 
 #### Scenario: An unattributable peer is denied and closed
 
@@ -157,3 +173,66 @@ name its reason.
 - **WHEN** a client calls a tool name neither family implements
 - **THEN** the tray replies `-32601` naming the unknown tool
 - **AND** the connection remains open for further requests
+
+### Requirement: Read-only Cloudflare tools hold the sign-in on the host
+<!-- req-id: 5a1fe1ad -->
+
+The socket SHALL also carry the `cloudflare.*` family (order 1772-irs3,
+operator-approved 2026-10-17): `cloudflare.scope_probe` first, then one tool
+per allowlisted Cloudflare API read (accounts, zones, Workers scripts and
+their settings and deployments, Workers Builds triggers, builds and build
+logs, Pages projects and deployments). The process that serves the socket
+SHALL read the Vault-stored Cloudflare sign-in itself, refresh it when due,
+and send the request; the forge SHALL only name a tool and its ids.
+
+- Every tool SHALL be one fixed GET path template. No tool SHALL take a
+  method, path or URL, and any method other than GET SHALL be refused before
+  anything is sent.
+- The account SHALL be the one stored with the sign-in (or the only one
+  Cloudflare lists); a call naming another account SHALL be refused
+  `refused:cloudflare-mcp:account-not-bound`.
+- A read Cloudflare refuses for lack of a scope SHALL be refused
+  `refused:cloudflare-mcp:scope-missing:<scope>` with the remedy.
+- The access and refresh tokens SHALL appear in no tool result, log line or
+  error, and an error SHALL never quote Cloudflare's message text.
+
+@trace spec:mcp-tool-socket, order:1772-irs3
+
+#### Scenario: A forge cannot write to the account
+
+- **WHEN** a client asks for a non-GET, a path, or an unlisted tool
+- **THEN** the call is refused with a named reason
+- **AND** no request reaches Cloudflare
+
+#### Scenario: The token never reaches the forge
+
+- **WHEN** Cloudflare's answer, a 401, a transport error or a malformed body
+  carries the token's text
+- **THEN** the tool's result or error shows `<redacted>` in its place
+
+### Requirement: cloud.usage reports used vs free-tier cap per provider, read-only
+<!-- req-id: e8246f2b -->
+
+The socket SHALL also carry `cloud.usage` beside the `cloudflare.*` family
+(order 1966-47vt), under the same rules: the serving process reads the
+Vault-stored Cloudflare sign-in and the Tillandsias GitHub App token itself,
+sends only fixed GET paths, and no token appears in a result, log line or
+error. `tillandsias --cloud-usage` prints the same result on the host.
+
+- Arguments SHALL be only `provider` (github|cloudflare), `year`, `month`.
+- Each metric SHALL carry provider, metric, used, cap, unit, period, source
+  (the API paths read) and as_of: Cloudflare `workers_builds_minutes` (builds
+  summed over the calendar month, cap 3000, concurrent_cap 1); GitHub
+  `actions_cache_bytes` per repo (cap 10 GiB), `actions_run_minutes` per repo
+  (public repos: cap null), `billing_usage`.
+- A 403 or 404 SHALL be reported on that metric as
+  `unavailable: permission-missing:<provider>:<permission>` naming the
+  documented permission for the path, never a zero; the other metrics fill.
+
+@trace spec:mcp-tool-socket, order:1966-47vt
+
+#### Scenario: A missing grant is named, not zeroed
+
+- **WHEN** GitHub answers 403 on the billing usage path
+- **THEN** `billing_usage` is `unavailable: permission-missing:github:Plan: Read` with used null
+- **AND** the cache and run metrics still report numbers

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-lean-mcp-server-times-out-while-its-image-is-built-on-first-use
+    field: status
+    value: ready
+    ts: "2026-12-20T10:54:44Z"
+    host: doris
+
+events:
+  - packet_id: the-lean-mcp-server-times-out-while-its-image-is-built-on-first-use
+    event:
+      type: note
+      ts: "2026-12-20T10:54:44Z"
+      host: doris
+      summary: |-
+        Work done and pushed (PR 2677), waits to land. Released so the claim slot can be used (WIP limit).

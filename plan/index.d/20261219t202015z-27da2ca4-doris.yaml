@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: consent-token-path-mixed-separators
+    field: next_action
+    value: |-
+      Normalise the consent dir once at read time; add the arm.
+
+      Fixed by doris on work/2451-wpth, 2026-12-19: consent_dir rebuilds the folder from its components, and tests/consent_token_path.rs runs the grant. Close it once the PR lands.
+    ts: "2026-12-19T20:20:15Z"
+    host: doris

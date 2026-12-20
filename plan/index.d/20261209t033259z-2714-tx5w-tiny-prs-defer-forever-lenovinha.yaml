@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha at the coordinator's direction (macuahuitl-fedora 2026-12-09T03:32:59Z).
+packets:
+  - packet_id: land-queue-tiny-prs-train-together-and-never-defer-forever
+    order: "2714-tx5w"
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, train, landing-pipeline]
+    estimated_hours: 4
+    title: "Tiny PRs that cannot train are named and gated, tiny-only trains form, and a tiny PR deferred past N runs gates solo"
+    context: |
+      run279: #2139, #2149 and #2154 are each deferred:tiny-awaiting-train on every run and never train. Measured
+      2026-12-09: each one CONFLICTS WITH TRUNK (2139: role_preload_tests.rs + local-models-roles.json; 2149 and 2154:
+      openspec/litmus-bindings.yaml). try_batch drops a member whose merge fails without a word, so the round has
+      fewer than 2 members and returns silently, and trains_due does not retry until trunk moves. The one-at-a-time
+      path defers a tiny PR BEFORE its merge is tried, so the conflict eviction that would tell the author never
+      fires. 2684-gycw (tiny lands by train only) is the ruling this refines, not reverses.
+    exit_criteria:
+      - "A tiny PR whose merge onto trunk conflicts is not deferred: try_batch names it (train:conflict:#n) and the one-at-a-time path takes it, so the existing conflict eviction comment reaches the author."
+      - "Two or more tiny PRs that merge cleanly and share no files form a train of each other even when no larger PR is present, with a fixture arm in test-land-queue-trains.lua."
+      - "A tiny PR deferred on more than TINY_MAX_DEFERS runs (default 6, counted in a file under the queue's log root) gates solo, named tiny-stale, with a fixture arm."
+    unscoreable: "pinned-elsewhere: the arms land in scripts/lua/test-land-queue-trains.lua, which litmus already runs."
+    next_action: "Claimed by lenovinha."
+    provenance: "macuahuitl-fedora 2026-12-09T03:32:59Z (run279)."
+    events:
+      - type: filed
+        ts: "2026-12-09T03:32:59Z"
+        host: lenovinha
+        summary: "filed ready"

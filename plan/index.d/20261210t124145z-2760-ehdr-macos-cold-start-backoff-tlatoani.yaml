@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air: the macOS slice of 2755-8jmx, agreed with doris-windows 2026-12-10.
+packets:
+  - packet_id: macos-cold-start-replies-advise-backoff
+    order: 2760-ehdr
+    status: ready
+    kind: fix
+    priority: p2
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [macos, tray, lemonade, vz, agents]
+    size: M
+    observed_by: tlatoanis-macbook-air
+    related: [2755-8jmx, 2714-v64k, 2456-lrly, 1897-y7j2, 735-2g5i]
+    depends_on_note: builds on preparing_retry_after_s / wait_advice from #2238 (2755-8jmx), not on trunk yet
+    unscoreable: |
+      unpinnable-until-the-guard-exists: the replay arm (a test named a_caller_that_ignores_the_wait_*, one per surface) is written with the fix
+    title: |
+      The cold starts an agent meets on the macOS side (VM boot, relay announce) answer with the shared backoff advice
+    context: |
+      The macOS slice of 2755-8jmx (doris keeps browser.open, toolchain.prepare, Studio, image.generate, model load, the experts index and Cloudflare deploys, and the 503 text in tillandsias-lemonade-relay). Three agent-facing replies on this side carry no wait advice, so a caller that is not told how long to wait retries at its own pace:
+      1. Relay announce wait: crates/tillandsias-headless/src/lemonade_lane.rs arm_queue_timeout answers a forge request that no tray connection paired within QUEUE_TIMEOUT (60 s) with a bare "503 refused:lemonade-relay:queue-timeout". That is the window before the tray announces the relay (#2236). lib-local-models.sh matches the token by glob, so text may be appended after it.
+      2. VM boot through the tray: guest_exec_relay::serve drops the client when the guest stream cannot be opened yet (VM still booting), and --exec-guest (diagnose.rs exec_guest_via_tray) then reports an opaque exec error.
+      3. --diagnose exit 3 (DIAGNOSE_EXIT_CONVERGING, 735-2g5i) says "keep waiting" by code only; its JSON and stderr carry no wait.
+      Not in scope: the menu chip texts (Starting/Connecting), which need the operator's OK.
+    exit_criteria:
+      - 'Each of the three replies names a wait from preparing_retry_after_s and the wait_advice text (the 503 also sends Retry-After); the lane''s wait grows with consecutive timeouts on the same lane'
+      - 'The relay holds an --exec-guest connection across a short boot window on a signal (no polling) before answering, as browser.open holds through a build'
+      - 'Replay arm per surface, shaped like browser_open''s a_caller_that_ignores_the_wait_makes_at_most_six_calls_through_a_build: a caller that ignores the advice through a scaled cold start makes a bounded number of calls, and it reds with the hold or the advice removed'
+    next_action: after #2238 lands, implement surface 1 first (headless already depends on tillandsias-browser-mcp)

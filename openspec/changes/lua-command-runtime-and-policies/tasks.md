@@ -89,12 +89,41 @@ retirement, Lua land rewrite or draft-spec activation is implied.
 ## 4. Migration instruments
 
 - [x] 4.1 `1443-xkwb` bootstrap-shell allowlist; population lines on the
-      three deciders; `check-decider-retirement.sh`. S / sonnet.
+      three deciders; `scripts/lua/check-decider-retirement.lua`. S / sonnet.
 - [ ] 4.2 (existing rows, not re-filed) 1384-bqhy `script run` + verdict
       module; 1384-bxhk shell ratchet; 1384-ddua decider pilot;
       902-5bf9 litmus `steps:`; 1384-j3cv build.sh launcher.
       <!-- Runner/ratchet/narrowed pilot landed; split preflight 1520-z95v,
            litmus steps and build.sh launcher remain open. -->
+      <!-- 2026-10-09 (1570-k5yt, yoga audit): the durable rule the ratchet
+           enforces is now a requirement of openspec/specs/ci-release
+           (req-id: ec267f02, "A new gate decider or gate fixture runs on
+           the Lua runner"); the audit's port candidates are 1570-g4rx,
+           1570-mxcg, 1570-25iq, 1570-k4fx, 1570-qutp. -->
+      <!-- 2026-10-10 (1570-k5yt): the 2026-10-09 ruling "each new lua
+           requires to retroactively update 1+ of old ones" is reworded by
+           the operator as a carried obligation (methodology/convergence.yaml
+           carried_obligations, backlog shell-to-lua, stage gentle): a change
+           touching scripts/{check,test,verify,guard}-*.sh, scripts/lua/ or
+           scripts/gate-steps.d/ carries one port or one
+           `Carried-Waiver: shell-to-lua <reason>` trailer. ENFORCED TODAY:
+           only what check-shell-ratchet.lua already refuses (a new shell
+           decider, a raised floor). NOT ENFORCED: the carried item. Nothing
+           reads the trailer or the due set until 1577-g96z (guard),
+           1577-568c (land tally) and 1577-57u3 (honest counter) land. The
+           earlier plan, an arm comparing the floor's LENGTH to the base,
+           is dropped: 9 floor lines name .sh files already ported and
+           deleted, so a shorter floor can mean no port; paid is measured on
+           the ratchet's sh= count. -->
+      <!-- First carried items, smallest first (wc -l, 2026-10-10):
+           check-no-python-scripts.sh 17, check-no-end-user-brew-instruction.sh
+           27, check-macos-only-sources-verified.sh 32,
+           check-vault-cli-gate-coverage.sh 34, check-ripgrep-available.sh 40.
+           The audit rows 1570-g4rx/mxcg/25iq/k4fx/qutp exceed the 150-line
+           item ceiling and stay packets of their own. -->
+      <!-- Note: the "proc.spawn is unlanded" premise behind the ratchet's
+           fixture arm is stale since 1534-puyz / 1538-pwdr; what remains
+           open is native macOS/Windows conformance (1543-ffhg, 1544-cnae). -->
       (Streaming/lifetime child `1534-puyz` subsequently landed in PR #207
       after independent parent controls and a forced integration gate.
       Runtime parent `1384-aixy` remains open for composition `1538-pwdr`,
@@ -117,3 +146,26 @@ retirement, Lua land rewrite or draft-spec activation is implied.
       `active` after L1 verification (methodology/spec-system.yaml
       `draft_to_active_requires_L1_verification`); do not re-add the draft
       requirements.
+
+## 6. Audit of the managed-process slices (2026-10-04, orders 1551-*)
+
+Independent audit requested by the operator; findings and measurements in
+`plan/issues/lua-runtime-audit-2026-10-04.md`. The `command-runtime` draft
+and its delta here gained three requirements and one addition with these
+fixes; before them the spec had no requirement about script-owned processes.
+
+- [x] 6.1 `1551-nyzb` `sh.run` / `expert.shell` judge and run in one cwd,
+      from the base environment, under the default deadline.
+- [x] 6.2 `1551-n45s` the runner reaps script-owned children on TERM / INT /
+      HUP and exits 128+signal (Unix).
+- [x] 6.3 `1551-mkr9` an abandoned capture is `truncated`.
+- [x] 6.4 `1551-pemw`, `1551-8gkg` no coroutine creation, no `string.dump`,
+      text-only `load`.
+- [x] 6.5 `1551-geib` the Python child programs in `tests/lua_proc.rs` are a
+      Rust helper; the no-Python guard scans Rust integration tests.
+- [ ] 6.6 `1551-sprq` a process deadline that also bounds line delivery (the
+      pump no longer sleeps while events flow; the timer rule is open).
+- [x] 6.7 `1551-af3e` one child's pipe anomaly or the process limit closes
+      the whole scope; `proc.run` raises it.
+- [x] 6.8 `1551-333i` (reproduced) spawn setup bound; `1551-7hyq` (reproduced)
+      a dead worker reported as a timeout.

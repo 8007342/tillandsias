@@ -1,0 +1,17 @@
+packets:
+  - packet_id: linux-npu-router-agreement-measured
+    order: 2941-pm9q
+    title: "Measure whether the NPU candidates label turns like the current router judge, on yoga"
+    status: in_progress
+    priority: p3
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - plan/evidence/linux-npu-experts-yoga-2026-12-17/router
+    unscoreable: "evidence"
+    context: |
+      Asked by memo before qwen3.5-2b may take the ROUTER role in a linux-small-npu
+      profile. The reading rule was committed before any number.
+    exit_criteria:
+      - "the reading rule, the prompt set, every label and the verdict per model are on trunk"

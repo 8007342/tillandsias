@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: pre-push-hook-reads-the-plan-lane-path-set-file
+    field: status
+    value: completed
+    ts: "2026-12-09T04:46:23Z"
+    host: linux
+
+events:
+  - packet_id: pre-push-hook-reads-the-plan-lane-path-set-file
+    event:
+      type: completed
+      ts: "2026-12-09T04:46:23Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 595e626d8 (PR #2158 train merge) + litmus:plan-lane-paths-shared 7 arms; mutants 5/5 killed
+  - packet_id: pre-push-hook-reads-the-plan-lane-path-set-file
+    event:
+      type: note
+      ts: "2026-12-09T04:46:23Z"
+      host: linux
+      summary: |-
+        closed after landing: the hook routes paths plan-lane-paths.txt does not admit off the plan arms; absent file names note:plan-lane:paths-file-absent; fail-closed follow-up is 2716-dqxz

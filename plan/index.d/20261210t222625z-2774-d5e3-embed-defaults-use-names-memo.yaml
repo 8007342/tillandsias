@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: embed-and-inference-defaults-use-names-not-loopback-ip
+    order: 2774-d5e3
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, pretty-addresses, embed]
+    related: [2768-kxhz, 2773-wubi, 2764-kezp]
+    title: "two embed/inference defaults use 127.0.0.1 instead of a name"
+    context: |
+      lenovinha's host session (2026-12-10) reported
+      embed_verdict=unreachable:embed-endpoint:http://127.0.0.1:11434/v1. Located by memo's
+      2768-kxhz agent:
+        - images/default/config-overlay/mcp/lib-dev-env.sh:72: tillandsias_dev_env_hook exports
+          TILLANDSIAS_INFERENCE_ENDPOINT=http://127.0.0.1:${TILLANDSIAS_DEV_INFERENCE_PORT:-11434}
+          (bare-host dev sessions only);
+        - images/default/lib-embed-endpoint.sh:100: resolve_embed_endpoint falls back to
+          http://127.0.0.1:11434 (resolve_embed_pair already defaults to localhost).
+      Rule: pretty addresses, names never 127.0.0.1.
+    next_action: "replace both with names (localhost on a bare host, the enclave name in a forge); add a litmus that refuses a literal 127.0.0.1 in these libs; coordinate with macbookair's #2254, which edits lib-embed-endpoint.sh"
+    exit_criteria:
+      - "No literal 127.0.0.1 in lib-dev-env.sh or lib-embed-endpoint.sh defaults, pinned by a litmus with a negative control."
+    verifiable_closure: "the litmus fails on a reintroduced 127.0.0.1 default"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: XS
+    events:
+    - {type: filed, ts: "2026-12-10T22:26:25Z", host: memo, summary: "filed from lenovinha's inventory; locations found by the 2768-kxhz agent"}
+events:
+  - packet_id: expert-capability-skew-step-flakes-under-concurrent-gates
+    event: {type: note, ts: "2026-12-10T22:26:25Z", host: memo, summary: "CONFIRMED CONTRIBUTOR: a worktree gate (2768-kxhz) found the shared main-clone target/release/tillandsias-plan overwritten at 22:19Z by memo's own plan-lane rebuild, and re-gated pinned to its worktree binary. Gates and the plan lane resolve the main clone's target/release in some steps, so rebuilding it mid-gate makes a gate see a binary from another tree. Fix direction: gates resolve only their own worktree's binary; the plan lane uses its own CARGO_TARGET_DIR."}

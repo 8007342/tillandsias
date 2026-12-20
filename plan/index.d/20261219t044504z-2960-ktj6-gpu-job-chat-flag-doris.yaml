@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris: the flag row of the dark landing of 2918-ciqi's Windows half.
+packets:
+  - packet_id: gpu-job-chat-flag-on-or-removed
+    order: "2960-ktj6"
+    status: ready
+    kind: chore
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [tray, relay, lemonade, gpu]
+    related: [2918-ciqi]
+    title: "TILLANDSIAS_GPU_JOB_CHAT: on by default or removed by 2027-01-15"
+    context: |
+      With TILLANDSIAS_GPU_JOB_CHAT=1 in the Windows tray's environment, an image request that does not fit has the
+      big chat model unloaded for the job while the small NPU one stays loaded (2918-ciqi). It is off by default
+      until the router sends chat to the small model; before that, a turn for the big model is told to try again.
+    exit_criteria:
+      - "With the router half landed, a chat in a Windows forge is answered during an image job and by the big model after it, on a release build."
+      - "The operator has the flag turned on by default, or the flag and its code are removed, by 2027-01-15."
+    unscoreable: "pinned-elsewhere: gpu_jobs_move_no_model_unless_the_host_flag_is_on in tillandsias-windows-tray, in the same PR, proves it is off by default; turning it on is the operator's decision."
+    next_action: "Wait for the router half of 2918-ciqi (memo), then run the release check on doris."
+    provenance: "doris live check 2026-12-18."
+    events:
+      - type: filed
+        ts: "2026-12-19T04:45:04Z"
+        host: doris
+        summary: "filed with the dark landing"

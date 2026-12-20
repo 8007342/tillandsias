@@ -1,0 +1,45 @@
+# @trace spec:podman-image-eviction, spec:disk-usage-detection, order:2616-epjf
+name: litmus:manage-cache-evicts-every-old-image
+spec: podman-image-eviction
+phase: pre-build
+severity: high
+size: instant
+description: >
+  scripts/manage-cache.sh runs at every tillandsias-headless startup
+  (run_disk_usage_check, gap:TR-006) and must evict every old tillandsias
+  image while the disk stays over its threshold. Until 2616-epjf it never
+  evicted one: its jq name filter required a bare "tillandsias-" prefix that
+  real podman ("localhost/tillandsias-…") never emits, and its read loop set
+  IFS empty so each image id carried its timestamp into `podman rmi`. The
+  fixture drives the real script against a fake podman/df/mountpoint that use
+  real podman's name shape.
+
+preconditions:
+  - workspace contains scripts/manage-cache.sh
+  - workspace contains scripts/lua/test-manage-cache-evicts-every-old-image.lua
+  - jq available (the fixture skips by name otherwise)
+
+critical_path:
+  - step: "over threshold every old tillandsias image is evicted with a bare id; eviction stops under threshold; nothing is evicted under threshold"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-manage-cache-evicts-every-old-image.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:manage-cache-evicts-every-old-image:"
+    assert_exit: 0
+    assert_output_contains: "ok:manage-cache-evicts-every-old-image:"
+
+observability:
+  traces:
+    - "@trace spec:podman-image-eviction"
+    - "@trace spec:disk-usage-detection"
+  expected_log: "ok:manage-cache-evicts-every-old-image:3 arms"
+  log_fields:
+    spec: "podman-image-eviction"
+    test: "manage-cache-evicts-every-old-image"
+    artifact: "scripts/manage-cache.sh"
+
+rollback:
+  on_failure: >
+    The startup cache eviction regressed. Check the jq filter in
+    get_old_images matches "localhost/tillandsias-…" names, and that the
+    eviction loop reads `image_id created_epoch` with the default IFS.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-manage-cache-evicts-every-old-image.lua 2>&1"

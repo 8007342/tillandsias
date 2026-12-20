@@ -1,0 +1,33 @@
+# @trace spec:windows-native-tray
+# @trace order:795-tb4a
+#
+# MEASURED on doris 2026-12-19: a connect no guest answers took 30.0 s with
+# SO_SNDTIMEO set to 5 s, and 5.0 s with HVSOCKET_CONNECT_TIMEOUT set to 5 s.
+name: litmus:windows-connect-is-bounded-and-exits
+spec: windows-native-tray
+phase: runtime
+description: On a Windows host with a running guest, a connect nobody answers ends at its 5 s budget, does not hold the process past its last line, and a healthy guest is reached well inside the budget
+severity: medium
+size: quick
+
+preconditions:
+  - a Windows host with the tillandsias guest running and the right to run hcsdiag; any other host skips by name
+
+critical_path:
+  - step: "unanswered connect bounded, runtime released, hcsdiag child bounded, healthy connect works"
+    command: "case \"$(uname -s)\" in *_NT*) cargo test -p tillandsias-vm-layer --lib -- --include-ignored --test-threads=1 a_child_is_bounded nobody_answers a_released_runtime a_healthy_guest 2>&1 ;; *) echo 'skip:windows-connect-is-bounded:not-a-windows-host' ;; esac"
+    timeout_ms: 600000
+    success_pattern: "test result: ok. 4 passed|skip:windows-connect-is-bounded:not-a-windows-host"
+    expected_behavior: "test result: ok. 4 passed"
+
+observability:
+  traces:
+    - "@trace spec:windows-native-tray"
+  expected_log: "four tests pass on Windows; one skip line elsewhere"
+  log_fields:
+    spec: "windows-native-tray"
+    test: "windows-connect-is-bounded-and-exits"
+
+rollback:
+  on_failure: "an elapsed time near 30 s means the option is not in force: see HVSOCKET_CONNECT_TIMEOUT in transport_windows.rs"
+  command: "grep -n 'HVSOCKET_CONNECT_TIMEOUT' crates/tillandsias-vm-layer/src/transport_windows.rs"

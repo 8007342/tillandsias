@@ -1362,7 +1362,7 @@ distributed_work:
         all. Neither outage left a trace anywhere in the ledger. The destination
         is now concrete and does not depend on an agent remembering:
 
-          scripts/check-mcp-expert-health.sh   runs at Start-Of-Cycle, speaks the
+          scripts/lua/check-mcp-expert-health.lua runs at Start-Of-Cycle, speaks the
                                                MCP initialize handshake to each
                                                expected expert, and appends one
                                                JSONL record per server to
@@ -1406,6 +1406,42 @@ distributed_work:
       - >
         Stalling a cycle because MCP is down. "'Tis broken? keep goin'" — fall
         back, note it, continue.
+
+  scratch_inside_checkout:
+    trace: "operator ruling 2026-12-19, given in the coordinator's (macuahuitl-fedora) session, relayed by memo; order 2980-8nsj"
+    purpose: >
+      Every temp, scratch and worktree directory an agent makes lives INSIDE
+      the checkout, under target/scratch/. Nothing an agent creates or deletes
+      lies outside the working directory.
+    the_problem: >
+      Every `rm -rf` outside the checkout raises a permission prompt on the
+      operator's desktop and blocks the agent's session until the operator
+      approves it. Scratch in /tmp, ~/claudia/agent-clones or sibling
+      worktrees beside the checkout turns every cleanup into an operator
+      interruption.
+    rule: >
+      Use `<checkout>/target/scratch/<session-or-order>/` for scratch, and
+      `<checkout>/target/scratch/<session-or-order>/tmp` for temp files.
+      Worktrees live there too:
+      `git worktree add target/scratch/<order> -b work/<order> origin/linux-next`.
+      No /tmp, no ~/claudia/agent-clones, no sibling worktrees outside the
+      checkout. Never `rm -rf` outside the checkout.
+    why_target: >
+      target/ is gitignored, sits on the big RAID, and is inside the working
+      directory, so the harness approves its cleanup without a prompt. A
+      worktree there does not show in the main checkout's `git status`.
+    gates_must_exclude_target: >
+      Any gate that copies or walks the tree must exclude target/, or it will
+      copy or index every scratch worktree. Checked 2026-12-19 (2980-8nsj):
+      archive-answerability's tree copy (lib/lua/common/archive_tree_copy.lua
+      PRUNE), the spec/answer corpus walkers (named roots only;
+      project_corpus.rs SKIP_DIRS) and the build.sh preflight worktree sweep
+      (its own TMPDIR root only) all exclude it. A new tree-walking gate
+      inherits this obligation.
+    verified_by: >
+      scripts/lua/check-fleet-membership.lua notes every registered worktree
+      outside <checkout>/target/ (report only; it never deletes), pinned by
+      litmus:join-the-fleet-idempotent.
 
   the_lane_and_the_stamp_have_opposite_preconditions:
     purpose: >
@@ -1586,7 +1622,12 @@ distributed_work:
     rule: >
       `tillandsias-plan set-field <id|order> <field> <value> --reason "why"`.
       Never re-declare a packet under `packets:` to change it, and never rely on
-      an event alone to close one.
+      an event alone to close one. A LIST field (exit_criteria, capability_tags,
+      depends_on, owned_files, related) is replaced whole with
+      `tillandsias-plan list-replace <id|order> <field> <item>... --reason "why"`:
+      the latest replace by (ts, host) is the folded value, and the declaration
+      is never edited (1601-398e). A note saying a list is superseded is read by
+      no check.
     why: >
       Three hosts got this wrong on 2026-08-09, independently, within hours of
       each other AND of it being documented:
@@ -1614,16 +1655,48 @@ distributed_work:
       writing a fragment that applies to nothing, and reports a no-op instead of
       writing one.
     detectors: >
-      scripts/check-fragment-status-loss.sh (gates: a declared terminal status the
+      scripts/lua/check-fragment-status-loss.lua (gates: a declared terminal status the
       fold discards, and a `completed` event with no transition);
-      scripts/check-stranded-in-progress.sh (advisory: claims that never produced
-      an event); scripts/reclaim-stranded-claims.sh (returns claims older than the
+      scripts/lua/check-stranded-in-progress.lua (advisory: claims that never produced
+      an event); scripts/lua/reclaim-stranded-claims.lua (returns claims older than the
       TTL to `ready`).
 
   packet_discipline:
     # ORDER 1367-2sbc: read by tillandsias-plan set-field's claim path. The ONE
     # place the number lives; the WIP LIMIT rule below states it in prose.
-    wip_limit: 3
+    # ORDER 1906-8vxe: raised 3 -> 5 by operator direction 2026-10-27 (see
+    # wip_limit_raise below).
+    wip_limit: 5
+    # ORDER 1588-27v3: the hosts a claim may name, read by the same claim path.
+    # The cap counts claims per host STRING, so an unlisted string held nothing
+    # and a `--host x` claim passed it. A new host is added here by a PR before
+    # its first claim. Seeded 2026-10-11 from every host label that wrote an
+    # in_progress claim since 2026-09-21. Shared labels are left out on purpose:
+    # a platform or host kind (linux, macos, windows, forge, linux_mutable) and
+    # the forge container hostname (forge-tillandsias) name no one machine (1201-hsf9).
+    fleet_hosts:
+      - calmecacpilli
+      - calmecacpilli-silverblue
+      - doris
+      - doris-forge
+      - doris-windows
+      - esme
+      - esmeraldinha
+      - lenovinha
+      - lenovinha-silverblue
+      - macbookair-macos
+      - macneo
+      - macuahuitl
+      - macuahuitl-forge
+      - memo
+      - pirria
+      - pirria-silverblue
+      - tlatoanis-macbook-air
+      - tlatoanis-macbook-neo
+      - yoga
+      - yoga-silverblue
+      - yolanda
+      - yolanda-windows
     authority: >
       Operator direction 2026-09-23: "we have started a lot of plan work at the
       same time and now they're all incomplete; we might need some packet
@@ -1635,7 +1708,7 @@ distributed_work:
       another claim; 21 of 177 landed orders were never closed.
     rules:
       - >
-        WIP LIMIT. A host holds at most 3 in_progress packets outside its
+        WIP LIMIT. A host holds at most 5 in_progress packets outside its
         current story. A story (the batch cycle_batch_triage selects) is
         claimed as one unit and counts as one.
       - >
@@ -1643,6 +1716,19 @@ distributed_work:
         reaches a terminal status, or is released to ready with a next_action
         saying what is LEFT, before the host claims a new story. The claim
         states this; a cycle's exit does not.
+      - >
+        A WAITING HOST TAKES ISOLATED WORK (1906-8vxe). A host whose claims
+        are all waiting on someone else (a PR in review or in the landing
+        queue, a peer's measurement, an operator's live test, a release) is
+        idle, not done. Under the WIP limit it claims an ISOLATED packet: one
+        that touches no file its waiting claims touch, needs no ruling to
+        start, and can land alone. Maintenance and cleanup qualify first:
+        deslop, shell-to-lua ports, stale-row closes (landed-but-open),
+        stranded-claim returns, flaky or slow fixture fixes, archive-ready
+        OpenSpec changes, litmus binding gaps. It goes on its own work branch
+        off the integration branch, never stacked on a waiting one. When the
+        host is at the limit and every claim is waiting, it asks the
+        coordinator which to release (never --over-wip).
       - >
         A FINDING MID-PACKET IS AN EVENT. Anything noticed while working a
         packet is recorded as an event on the row it belongs to, unless it is
@@ -1662,18 +1748,42 @@ distributed_work:
         closeable rows before routing new claims.
     enforcement:
       - "1367-2sbc: set-field refuses a claim over the WIP limit and a new story while the previous one is open"
-      - "1367-emjg: scripts/check-landed-but-open.sh lists landed orders whose rows are still open"
+      - "1588-27v3: set-field refuses a claim whose host is not in fleet_hosts (refused:set-field:unknown-host:<host>), so the cap cannot be passed under a new string"
+      - "1367-emjg: scripts/lua/check-landed-but-open.lua lists landed orders whose rows are still open"
     status: >
       Rules 1 and 2 are guidance until 1367-2sbc lands; rule 4's sweep until
-      1367-emjg. The numbers above are one measurement, and the cap of 3 is a
-      starting value to revisit after a week, not a law.
+      1367-emjg. The numbers above are one measurement. The cap started at 3
+      and was raised to 5 on 2026-10-27 (wip_limit_raise); it is still a value
+      to revisit on measurement, not a law.
+    wip_limit_raise:
+      order: 1906-8vxe
+      authority: >
+        Operator direction 2026-10-27: "The fleet looks limited with that 3
+        work-items limits, can we raise it to 5? and make that a durable
+        decission in the codebase for other agents to discover later? Looks
+        like some long running tasks that require cooperation keep the hosts
+        idle for long periods, let's make sure that the can take a bit of
+        extra packets of isolated work when idling, I bet there's lots of
+        maintenance and other cleanup tasks that can be performed by waiting
+        hosts on other work branches."
+      observed: >
+        lenovinha 2026-10-27 held 3 claims, all waiting: 1874-bair (#678) and
+        1903-6hkw (#679) in the landing queue, 1859-v5iv on a live arm that
+        runs only from the next release. A fourth packet (1874-b9tg) needed a
+        coordinator ruling to release v5iv first; after b9tg (#681) the host
+        was again at 3/3 with nothing claimable.
+      unchanged: >
+        Stories still count as one unit; --over-wip still records a reason and
+        is not for routine use; FINISH THE STORY BEFORE THE NEXT and CLOSING
+        OUTRANKS FILING still hold. The raise adds room for isolated work, not
+        for scattering one subsystem across five claims.
   cycle_batch_triage:
     purpose: >
       Decide what ONE orchestration cycle takes, so that consecutive
       `/meta-orchestration` calls on different agents and harnesses drain the
       plan in predictable chunks instead of scattering.
     authority: >
-      Operator directive 2026-08-09. Implemented by scripts/select-work-batch.sh
+      Operator directive 2026-08-09. Implemented by scripts/lua/select-work-batch.lua
       and consumed by skills/advance-work-from-plan and skills/meta-orchestration.
     the_tier_already_exists: >
       The layer between "release" and "packet" is `release_target:
@@ -1751,7 +1861,7 @@ distributed_work:
         1437-vdz5, 1437-m5yx, 1437-yjf6 and 1437-cr8u are the mechanism.
       fields: >
         Two SCALAR packet fields, `size: S|M|L` and `implementer_tier:
-        haiku|sonnet|opus`, assigned by the FILER. Scalars because set-field
+        local|haiku|sonnet|opus`, assigned by the FILER. Scalars because set-field
         refuses list-valued fields (1184-tj2q) and a field the projection
         does not carry is writable but unreadable (1218-25z3). Until the
         projection lands, both are written as two lines inside `notes:` in
@@ -1767,7 +1877,7 @@ distributed_work:
         security surfaces are opus. Size is the filer's estimate of
         judgment, not of hours; estimated_hours stays what it is.
       selection: >
-        A session STATES its tier (`select-work-batch.sh <role> --tier <t>`
+        A session STATES its tier (`select-work-batch.lua -- <role> --tier <t>`
         or TILLANDSIAS_MODEL_TIER); nothing is inferred from a model name.
         OPERATOR RULING 2026-09-27: "No size tags get Opus" — an UNTAGGED
         row's tier is opus. implementer_tier is a FLOOR: a caller at tier T
@@ -1783,6 +1893,25 @@ distributed_work:
         `next` honours the same filter so plan_next and the selector agree.
         (The first design said "sonnet takes untagged"; withdrawn by the
         ruling.)
+      local_floor: >
+        ORDER 1832-5a9z (operator-approved redesign 2026-10-23, umbrella
+        1831-74sf; OpenSpec change local-coding-experts-delegation-ladder).
+        `local` is a FOURTH tier and the cheapest: local < haiku < sonnet <
+        opus. It is a routing FLOOR, same semantics as the other three: a
+        `local` caller (`--tier local`) takes exactly the local rows and an
+        empty pool refuses `refused:no-tier-work:model-tier=local`; a haiku
+        caller takes haiku rows, then local rows; sonnet then haiku then
+        local; opus then sonnet, haiku, local — never the general queue. The
+        fallback rule: a `local` caller is served only while
+        TILLANDSIAS_INFERENCE_ENDPOINT answers (probe `<endpoint>/api/version`);
+        when it does not, the caller is DEMOTED to haiku and the batch line
+        says `tier=haiku tier_demoted=local`; a delegate result the frontier
+        session rejects likewise falls back to haiku. A local implementer never
+        lands: the frontier session verifies the closure and commits. The
+        promotion ladder (R0..R4, outcome ledger, replay set) is the OpenSpec
+        change local-coding-experts-delegation-ladder, design.md sections 3-4;
+        the delegate itself is scripts/local-delegate.sh (1831-74sf child 3b).
+        The batch: line prints `tier=<t> tier_fallback=<n>[ tier_demoted=local]`.
       orchestrator_session: >
         OPERATOR RULING 2026-09-27: "We can try hosts running Haiku
         sessions all day and then have them delegate work to larger
@@ -1793,7 +1922,7 @@ distributed_work:
         claims, delegates each packet to ONE sub-agent at the packet's
         implementer_tier (sonnet or opus; an untagged row gets opus), and
         ACCEPTS ONLY A MEASURED CLOSURE: it runs
-        `scripts/verify-closure.sh <order>` (1443-qwpj), which executes the
+        `tillandsias-plan script run scripts/lua/verify-closure.lua -- <order>` (1443-qwpj), which executes the
         packet's own verifiable_closure command and compares the printed
         output to the criterion, and branches on that one line — ok:
         completion with the verify line as evidence; unmet: one
@@ -1815,7 +1944,7 @@ distributed_work:
         rule, recorded through --emit-tokens --from-transcript.
       execution: >
         A haiku packet is run in-session by the host through
-        `scripts/claude-delegate.sh implement <order>` (edits bounded to the
+        `scripts/lua/claude-delegate.lua implement <order>` (edits bounded to the
         packet's owned_files, no commit; the host verifies with the
         packet's closure, commits, and hands off on work/<order> as today),
         or by a dedicated `./repeat --model haiku` session once the claude
@@ -1828,7 +1957,7 @@ distributed_work:
         A claimer that disagrees with a tier writes `set-field <order>
         implementer_tier <t> --reason <why>`; a silent re-tier is a
         routing defect. Adoption is reported by
-        scripts/check-packet-tier-declared.sh (advisory until measured).
+        scripts/lua/check-packet-tier-declared.lua (advisory until measured).
 
   worker_agent_protocol:
     purpose: >
@@ -1846,7 +1975,7 @@ distributed_work:
           FIRST run the batch selector — it applies [[cycle_batch_triage]] and
           answers "what should THIS cycle take?", which flat ranking does not:
 
-            scripts/select-work-batch.sh <role> [--budget N] [--seed S]
+            tillandsias-plan script run scripts/lua/select-work-batch.lua -- <role> [--budget N] [--seed S]
 
           It emits one cohesive, minimax-ranked, budgeted batch drawn from a
           single epic (`release_target`), plus a `triage:` line reporting epic
@@ -1901,7 +2030,7 @@ distributed_work:
         gemini, ...) MUST prefer a ready packet tagged
         [harness-validation, <that harness>] over the general backlog — an
         OpenCode forge claims the OpenCode validation packet, never a random
-        platform packet. scripts/select-work-batch.sh implements this: the
+        platform packet. scripts/lua/select-work-batch.lua implements this: the
         affinity pick takes the batch HEAD (above the order-645 urgent slot —
         a validation forge that defers its own validation never validates its
         harness) and the header confesses it with `harness=<packet_id>`.
@@ -1916,7 +2045,7 @@ distributed_work:
         host leaves the batch untouched — never idle. Bare-metal hosts never
         enter the branch: a host that runs many harnesses proves nothing
         about any one of them.
-      pinned_by: "litmus:harness-affinity-selection-shape (fixture-proven; scripts/test-harness-affinity-selection.sh)"
+      pinned_by: "litmus:harness-affinity-selection-shape (fixture-proven; scripts/lua/test-harness-affinity-selection.lua)"
       live_signal_gap: >
         Order 570: the tray launch spec does not yet export TILLANDSIAS_AGENT
         into live forges, so until it lands the affinity branch fires only in
@@ -1929,7 +2058,7 @@ distributed_work:
         YES — a forge cycle MAY drain more than one plan packet. It drains as
         much of the batch as fits the 600s launch envelope, taken as ONE story.
         The bound is TIME, never a count. No budget NUMBER lives here:
-        scripts/select-work-batch.sh is the sole authority for all of them,
+        scripts/lua/select-work-batch.lua is the sole authority for all of them,
         forge and non-forge, defaults and TILLANDSIAS_CYCLE_BUDGET bounds.
       supersedes: >
         The static 1-packet-per-cycle limit on forge sessions; and (831-ezea)
@@ -1975,7 +2104,7 @@ distributed_work:
         A FULL in-forge /meta-orchestration e2e cycle is provider-token
         expensive (the in-forge agent runs on a rate-limited provider
         budget). Hosts run it AT MOST ONCE PER 4 HOURS, enforced by
-        scripts/forge-e2e-rate-limit.sh (class full-meta, host-persistent
+        scripts/lua/forge-e2e-rate-limit.lua (class full-meta, host-persistent
         stamp under ~/.cache/tillandsias/e2e-rate-limit/). Every other
         forge-hosted e2e run MUST downgrade to the skill's Smoke Mode
         (skills/meta-orchestration/SKILL.md "Invocation Modes"):
@@ -2135,7 +2264,7 @@ distributed_work:
         executable needed (TILLANDSIAS_ETC_HOSTNAME overrides the path for
         hermetic fixtures ONLY), else 5. the portable node-name probe
         tillandsias_node_name (hostname -s -> hostname -> uname -n ->
-        /etc/hostname), which is the SAME function mo-full-attest.sh's host
+        /etc/hostname), which is the SAME function mo-full-attest.lua's host
         label uses (743-mgf3) — one implementation, no drift.
       backend: >
         The harness lane: explicit argument to `id`, else TILLANDSIAS_AGENT
@@ -2155,11 +2284,11 @@ distributed_work:
       ^refused:agent-identity:empty-(explicit-id|platform|workstation|backend|timestamp)$
       and a non-zero exit — BEFORE any append-event. A refused identity is a
       blocked claim, never an improvised one.
-    fixture: scripts/test-agent-identity.sh
+    fixture: scripts/lua/test-agent-identity.lua
     pinned_by: litmus:agent-identity-canonical-source-shape
     consumers:
       - "skills/advance-work-from-plan/SKILL.md §1.4 (Create Agent ID) and §3 (claim events)"
-      - "scripts/mo-full-attest.sh (shares tillandsias_node_name for its ledger host label)"
+      - "scripts/lua/mo-full-attest.lua (shares tillandsias_node_name for its ledger host label)"
 
   sibling_heads_up_protocol:
     rationale: >
@@ -2225,7 +2354,7 @@ distributed_work:
       UNBUILDABLE on darwin under -D dead-code until the fleet's one Apple
       host happened to compile. The author's own gates could not catch it:
       the Windows lane never compiles the non-Linux arm of files it edits,
-      check-cross-target-build.sh is single-target, and no Apple target is
+      check-cross-target-build.lua is single-target, and no Apple target is
       reachable from a non-Apple host. STATE THE STRUCTURAL FACT PLAINLY:
       for some platforms, ONE host is the sole detector of the entire
       compile surface. The cheap mitigation is a review-time convention,
@@ -2422,3 +2551,69 @@ distributed_work:
     consumers:
       - "skills/meta-orchestration/SKILL.md (Start Of Cycle 5a — AFTER the merge; note .claude/skills is a SYMLINK to this path, cite the real one)"
       - "skills/coordinate-multihost-work/SKILL.md"
+
+  macron_dev_public_learnings:
+    trace: "operator ruling 2026-10-14, relayed by tlatoanis-macbook-air"
+    ruling: >
+      macron.dev (github.com/8007342/macron.dev, public) is the fleet's
+      public learnings site: the accumulated experience of the Tillandsias
+      fleet, for users and agents alike to find and troubleshoot Tillandsias
+      and other AI-era issues (DNS, Cloudflare, OpenSpec, and so on),
+      presented as AI-generated comics, memes and short notes. Agents of
+      this fleet running INSIDE Tillandsias forges are free to update it.
+    operator_verbatim: >
+      "Agents from our fleet running INSIDE tillandsias Forges are free to
+      update it ;) ... They're learnings are valid :D and the site IS for
+      that."
+    standing_permission: >
+      A forge agent working on macron.dev commits and pushes without asking
+      the operator or the coordinator, the same as any other work in its
+      lane. No agent, coordinator or skill tells a macron.dev agent "don't
+      push", "check with the operator first" or "that push is between you
+      and the operator". That message is the defect this entry exists to
+      prevent (it happened once on 2026-10-14 and was corrected). Public
+      safety still applies: no tokens, logs with secrets, host paths or
+      private details in published content.
+    content: >
+      High-level, truthful learnings: what broke, what fixed it, how a
+      Tillandsias user gets past it. Release smokes add one additive note
+      each (public/notes/<date>-<host>-<slug>.md plus a manifest.jsonl entry;
+      never edit another host's note). Comics and memes are welcome; follow
+      Codex's art guidelines for characters once they exist.
+    integration_practice: >
+      Cloudflare takes roughly 16-20 minutes to deploy each push to main
+      (measured 2026-10-14). So work on branches and use Cloudflare preview
+      deploys, batch merges to main, and record push-to-live time for each
+      merge so the deploy cost is measured rather than guessed.
+    deploy_budget:
+      trace: "operator rulings 2026-10-14"
+      rule: >
+        Cloud minutes are limited. Cloudflare Workers Builds Free gives 3,000
+        build minutes per month and ONE concurrent build per account
+        (developers.cloudflare.com/workers/ci-cd/builds/limits-and-pricing/),
+        shared with the observatorium, and a deploy costs ~12+ minutes even
+        when the app itself builds in seconds. macron.dev may use at most one
+        third: ~1,000 build-minutes a month, about 80 deploys, ~2-3 merges to
+        main a day. Agents get the rest.
+      branches: >
+        Agents push FREQUENTLY and safely to work/ and other branches
+        (project-discipline level 2: work/<id> → integration branch). Only
+        budgeted, batched merges reach main and trigger a site update. This
+        needs Cloudflare's non-production branch builds OFF for macron.dev;
+        otherwise every branch push spends minutes.
+      applies_to: >
+        Everyone who pushes to macron.dev: its own forge agents AND
+        Tillandsias builders testing forge launches. A smoke's macron.dev
+        note step pushes only to a work/ branch, never to main. A cold-start
+        driver that only clones and serves locally spends nothing.
+      ledger: >
+        macron.dev keeps a committed deploy ledger with Cloudflare's billed
+        build minutes per deploy (branch builds too, while they still run).
+        The agent merging to main reads the month's used minutes from the
+        cloud.usage MCP tool (or `tillandsias --cloud-usage` on the host) —
+        the summing is done by the tool, not by hand — and refuses past the
+        budget unless a fix is urgent (order 1966-47vt).
+      usage_tool: cloud.usage
+    consumers:
+      - "macron.dev's own AGENTS.md / CLAUDE.md (the repo states the same ruling)"
+      - "skills/smoke-curl-install-and-test-e2e (the macron.dev note step needs no extra approval)"

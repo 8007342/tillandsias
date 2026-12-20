@@ -1,5 +1,12 @@
 # Browser Isolation for OpenCode Web
 
+> **RETIRED 2026-12-20 (order 2990-hzcs). History, not the running system.**
+>
+> This describes the first tray, built with Tauri under `src-tauri/`. That folder is gone.
+> Windows are now opened by `crates/tillandsias-headless/src/browser_open.rs`,
+> which explains the isolation at the top of the file. The images are still built
+> from `images/chromium/`. Read `cheatsheets/runtime/browser-isolation.md` instead.
+
 **Provenance**: `@trace spec:browser-isolation-core, spec:browser-isolation-framework`  
 **Spec**: `openspec/specs/opencode-web-session/spec.md`  
 **Change**: `openspec/changes/design-chromium-browser-isolation/`  
@@ -99,7 +106,7 @@ podman images | grep chromium
 podman inspect tillandsias-forge:v0.1.160.203 | grep tray.sock
 
 # Test OpenCode Web session
-tillandsias /path/to/project --opencode
+tillandsias --cloud owner/repo --opencode
 # Then in OpenCode Web, click a link → should open in Chromium container
 ```
 
@@ -150,6 +157,6 @@ If links open in your native browser:
 
 | Mode | Browser | Isolation |
 |------|---------|-----------|
-| `tillandsias <path> --opencode` | Host terminal (TTY) | None (CLI only) |
-| `tillandsias <path> --opencode-web` | Container (Chromium) | Full (browser in container) |
-| `tillandsias <path> --claude` | Host terminal (TTY) | None (CLI only) |
+| `tillandsias --cloud <owner>/<repo> --opencode` | Host terminal (TTY) | None (CLI only) |
+| `tillandsias --cloud <owner>/<repo> --opencode-web` | Container (Chromium) | Full (browser in container) |
+| `tillandsias --cloud <owner>/<repo> --claude` | Host terminal (TTY) | None (CLI only) |

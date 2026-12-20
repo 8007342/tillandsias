@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-05 at macuahuitl-fedora's request (named survivor from 2605-dc5q).
+packets:
+  - packet_id: litmus-diff-scope-has-no-arm-for-a-litmus-whose-own-yaml-changed
+    order: 2606-cizd
+    status: ready
+    kind: chore
+    priority: p2
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: linux
+    capability_tags: [litmus, test-coverage, mutation]
+    depends_on: [run-litmus-test-diff-scope-self-check-lets-sigpipe-skip-a-changed-litmus]
+    title: "test-litmus-diff-scope.lua gains an arm proving --diff-scope still RUNS a litmus whose own yaml changed, even when its declared inputs are untouched"
+    context: |
+      scripts/run-litmus-test.sh --diff-scope skips a test when its declared `inputs:` miss the
+      change set, UNLESS the test's own yaml is itself in the change set (near line 2599, made
+      SIGPIPE-safe by 2605-dc5q / #1913). That exception has no test. Mutant measured on lenovinha
+      2026-12-05: replacing the self-check with `true` (a changed litmus never counts as changed)
+      leaves scripts/lua/test-litmus-diff-scope.lua green at 20/20. A branch nothing tests is the
+      survivor a mutation pass exists to catch.
+    exit_criteria:
+      - "A new arm in scripts/lua/test-litmus-diff-scope.lua: a litmus whose inputs: do not intersect the change set, but whose own yaml IS in it, is run, not reported SKIP Diff-scoped."
+      - "The arm goes red under the 2605 mutant (the self-check replaced with `true`), and all existing arms stay green; the fixture's arm count rises by one in its ok line and in any litmus pinning it."
+    verifiable_closure: "litmus:unreferenced-lane-fixtures-run (the step that runs scripts/lua/test-litmus-diff-scope.lua), plus the mutant recorded in the PR"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+      - type: filed
+        ts: "2026-12-05T18:01:16Z"
+        host: lenovinha
+        summary: "named survivor from 2605-dc5q; coordinator asked for it as a follow-up row"

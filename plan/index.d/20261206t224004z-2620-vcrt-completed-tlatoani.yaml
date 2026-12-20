@@ -1,0 +1,17 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with the 2620-vcrt retirement.
+status:
+  - packet_id: retire-verify-closure-sh-once-a-stable-carries-its-verdict-words
+    field: status
+    value: completed
+    ts: "2026-12-06T22:40:04Z"
+    host: tlatoanis-macbook-air
+
+events:
+  - packet_id: retire-verify-closure-sh-once-a-stable-carries-its-verdict-words
+    event:
+      type: completed
+      ts: "2026-12-06T22:40:04Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        v56.12.6.1 went STABLE carrying ("unmet:", [1]) and ("unscoreable:", [2]) in LEGACY_VERDICT_WORDS (script_run.rs:138-139 at the tag). Deleted scripts/verify-closure.sh and its two floor lines; repointed methodology/distributed-work.yaml and the meta-orchestration skill to scripts/lua/verify-closure.lua; git grep finds no verify-closure.sh reference outside plan/. litmus:verify-closure-shape PASS (ok:verify-closure:8/8) on darwin with a trunk plan binary (3cad29656, a superset of the stable's table).

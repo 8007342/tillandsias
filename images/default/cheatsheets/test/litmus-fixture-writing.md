@@ -293,7 +293,7 @@ still fail just relocates the vacuousness into the guard. Where alternation
 in a quoted regex trips a shell-parsing guard, prefer rewriting the pattern
 (a repeated word-class) over exempting the line.
 
-## `check-litmus-pin-claims.sh` refuses bare litmus names (721-77yu)
+## `scripts/lua/check-litmus-pin-claims.lua` refuses bare litmus names (721-77yu)
 
 That guard greps every `*.sh` for `litmus:<name>` and refuses any name no test
 declares — correctly, because *a script naming a litmus test that does not exist
@@ -842,7 +842,7 @@ trunk clean afterwards). Rules:
 
 1. Anything that can PUSH is exercised only in a scratch clone whose origin
    is a scratch bare repo (`git init --bare "$W/origin.git"`), never in the
-   real checkout, whatever the override. test-land-discipline-probe.sh
+   real checkout, whatever the override. test-land-discipline-probe.lua
    builds exactly that, and it fabricates `refs/remotes/origin/*` with
    `update-ref` when the tool must OBSERVE a remote it never contacts.
 2. No config override "disables" a multi-valued key: `remote.<n>.url`,

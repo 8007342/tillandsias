@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: remove-pi-and-omp-lanes-completely
+    event:
+      type: progress
+      ts: "2026-12-05T02:59:09Z"
+      agent_id: windows-doris-claude-20261205t025909z
+      host: doris-forge
+      summary: |-
+        Draft PR #1850 (work/2572-lmpa): Pi and Oh My Pi lanes removed from every tray, headless, the image, tests and specs. litmus:no-pi-omp-lanes red first (4/4 failed on 7160b02db), now 4 arms ok; failsoft 4 arms, opencode-local-agents 5 arms; host-shell and windows-tray cargo test green. Draft until the coordinator confirms with the operator. Linux musl clippy not run here (no musl C compiler for ring).

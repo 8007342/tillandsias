@@ -111,7 +111,7 @@ The investigation (re-verified against `origin/linux-next` 3e4b7fb58,
   no path to drain first.
 
 **`podman system reset --force` call sites** (executable, not comments):
-`scripts/e2e-step2-linux.sh:7`, `run_smoke.sh:16`, `main.rs:10172-10175`
+`scripts/lua/e2e-step2-linux.lua (step 1)`, `run_smoke.sh:16`, `main.rs:10172-10175`
 (the SOFT body — this change removes it from SOFT), `main.rs:3023-3067`
 (one-shot overlay-corruption self-heal — stays). Prose that instructs it:
 `skills/build-install-and-smoke-test-e2e/SKILL.md:16,49,274,337`,
@@ -176,7 +176,7 @@ volumes, not ours only.
   atomic install), `tillandsias-macos-tray` (handoff; VM out-of-process is a
   prerequisite and is scoped as research), `tillandsias-windows-tray`
   (reconcile without stop), `tillandsias-host-shell` (negotiation).
-- Scripts/skills: `scripts/e2e-step2-linux.sh`, `run_smoke.sh`,
+- Scripts/skills: `scripts/lua/e2e-step2-linux.lua`, `run_smoke.sh`,
   `skills/build-install-and-smoke-test-e2e`, `skills/initialize-bare-metal-host`,
   `skills/meta-orchestration`, `skills/smoke-curl-install-and-test-e2e`,
   `build.sh` install-validation instance.

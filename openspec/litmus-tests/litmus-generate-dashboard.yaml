@@ -1,0 +1,32 @@
+# @trace spec:ci-release
+# @trace order:2708-itkj
+#
+# The forge build-telemetry dashboard generator (Lua port of
+# scripts/generate-dashboard.sh).
+name: litmus:generate-dashboard
+spec: ci-release
+phase: pre-build
+description: generate-dashboard.lua renders the last 20 forge build rows into the Mermaid dashboard exactly as the .sh did, renders one point for an empty series, skips by name with no metrics file, and never overwrites a richer committed dashboard with a poorer one (766-7zqf); the mutant without that refusal is caught.
+severity: low
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary)
+
+critical_path:
+  - step: "the fixture: render, empty series, refusal, missing input, usage, mutant caught, caller names its skip"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-generate-dashboard.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:generate-dashboard-fixture:7 arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "the build-telemetry dashboard renders and keeps committed history"
+  log_fields:
+    spec: "ci-release"
+    test: "generate-dashboard"
+
+rollback:
+  on_failure: "read the FAIL arm of scripts/lua/test-generate-dashboard.lua; the generator is scripts/lua/generate-dashboard.lua"
+  command: "tillandsias-plan script run scripts/lua/test-generate-dashboard.lua"

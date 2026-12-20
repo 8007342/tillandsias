@@ -1,0 +1,20 @@
+packets:
+  - packet_id: port-check-append-vs-origin-fold-to-lua
+    order: 2710-dr38
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, plan-lane]
+    estimated_hours: 3
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:append-vs-origin-fold"
+    owned_files: [scripts/check-append-vs-origin-fold.sh, scripts/lua/check-append-vs-origin-fold.lua, scripts/hooks/pre-push-local-gate.sh, scripts/lua/test-append-vs-origin-fold.lua]
+    title: |
+      Port scripts/check-append-vs-origin-fold.sh (the pre-push origin-fold drop guard) to Lua, with every reader in the same PR
+    context: |
+      Ported 2026-12-08 on tlatoanis-macbook-air. Same verdicts, scopes (fragments, --all, self-narrowing bare run), deadline (could-not-run rc 3) and replace acknowledgement. The plan-only pre-push lane runs it on its own plan binary (--plan "$plan_bin"); the checker requires no library, because that lane runs it from checkouts carrying only the checkers it calls. Origin's plan/ is extracted with git archive -o plus tar -x (no pipe) into runner scratch. Fixtures: test-append-vs-origin-fold 12 arms (new mutant arm 8), test-claims-fleet-visible 27/27; gate step 282 green.
+    exit_criteria:
+      - the .sh is deleted and every caller runs the .lua
+      - the fixture keeps its arms and gains a mutant arm

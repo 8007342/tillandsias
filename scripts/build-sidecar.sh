@@ -76,6 +76,35 @@ if [[ "${1:-}" == "--print-target" ]]; then
     echo "$TARGET"
     exit 0
 fi
+# ORDER 2118-ywk7 (priority:build-speed): BOUND THE BUILD AT THIS ROOT. A
+# (Below --print-target: that seam is a pure query and needs no crate.)
+# scratch project that copies only scripts/ (every litmus-runner fixture) has
+# no sidecar crate; cargo then walked UP to the enclosing checkout's workspace
+# and spent ~20 s there (measured under target/plan-scratch; 0.5 s under /tmp,
+# where nothing encloses it). Refuse at once, by name, instead.
+if [ ! -f "$ROOT/crates/tillandsias-router-sidecar/Cargo.toml" ]; then
+    echo "could-not-run:build-sidecar:no-sidecar-crate:$ROOT — this tree has no crates/tillandsias-router-sidecar, so there is nothing to build here (2118-ywk7)" >&2
+    exit 3
+fi
+# 1750-a4re: the forge image's Bash command-policy decider is staged here too,
+# so every lane that stages the sidecar before compiling stages it as well.
+# It skips an unchanged tree on its own stamp, and stages nothing (with a named
+# warning) on a host with no musl C toolchain.
+# Decoupled from the sidecar (coordinator ruling): the two are independent
+# outputs, so a decider failure must not skip the sidecar. Its status is kept
+# and re-raised when this script exits, so it stays loud.
+plan_rc=0
+[ ! -f "$SCRIPT_DIR/build-forge-plan-bin.sh" ] || bash "$SCRIPT_DIR/build-forge-plan-bin.sh" || plan_rc=$?
+_reraise_plan_rc() {
+    local rc=$?
+    if [ "$rc" -eq 0 ] && [ "$plan_rc" -ne 0 ]; then
+        echo "refused:build-sidecar:forge-plan-bin-failed:rc=${plan_rc} — the router sidecar was still staged" >&2
+        echo "  why: the forge's Bash policy decider was not built, and an image built from this tree would refuse every Claude Bash command" >&2
+        echo "  remedy: fix what the refused:forge-plan-bin line above names, or for a compile-only build set TILLANDSIAS_FORGE_PLAN_OPTIONAL=1" >&2
+        exit "$plan_rc"
+    fi
+}
+trap _reraise_plan_rc EXIT
 SIDECAR_DEST="$ROOT/images/router/tillandsias-router-sidecar"
 # Use a SEPARATE target dir so a nested invocation (e.g. build.rs calling
 # this script while the parent cargo holds target/'s lock) cannot deadlock.
@@ -115,7 +144,7 @@ _sha256() {
 # rebuilds, never fewer, so it cannot introduce a stale artifact.
 #
 # Manifest shape (path, type, mode, content) then sort-then-hash mirrors
-# scripts/hash-image-sources.sh, the repo's existing source-digest idiom, so a
+# lib/lua/common/image_sources.lua, the repo's existing source-digest idiom, so a
 # rename, a mode flip, or an added/removed file all move the digest.
 sidecar_input_digest() {
     local manifest=() f rel mode content musl_installed
@@ -198,6 +227,13 @@ if ! is_stale; then
     exit 0
 fi
 
+# 1804-sccl: these are release + LTO musl cross builds whose bytes are
+# stamp-digested and staged into images. Land run 181 died here with
+# "sccache ... (exit status: 254)" on `-C linker-plugin-lto --target
+# x86_64-unknown-linux-musl`, refusing build-sidecar. A cache wrapper buys little
+# (two small crates, one target dir) and a wrapper failure is not a compile
+# failure, so the ambient wrapper is scoped out. TILLANDSIAS_SIDECAR_SCCACHE=1 opts in.
+[ "${TILLANDSIAS_SIDECAR_SCCACHE:-0}" = 1 ] || unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER CARGO_BUILD_RUSTC_WRAPPER
 # Ensure the rustup target is installed if rustup is present.
 # If rustup is missing or target addition fails (e.g. in containerized forge environments),
 # fall back to compiling for the default host target so cargo build/check/test can proceed.
@@ -224,7 +260,7 @@ if [[ "$USE_TARGET" == true ]]; then
     #       -z --gc-sections --strip-all
     #   clang: error: linker command failed with exit code 1
     # Since 710-w9kc made this sidecar a REQUIRED build asset
-    # (tillandsias-headless/build.rs include_bytes!s it), that link failure
+    # (crates/tillandsias-embed/build.rs include_bytes!s it), that link failure
     # means `cargo build` for the whole workspace fails on macOS — not just
     # this crate. Having a `cc` is not the same as having one that can link
     # for the target.
@@ -266,7 +302,7 @@ strip "$SRC" 2>/dev/null || true
 # ASSERT THE FORMAT BEFORE STAGING (order 723-b9cn).
 #
 # This binary has exactly two consumers and both are Linux: the router
-# Containerfile COPYs it into the image, and tillandsias-headless/build.rs
+# Containerfile COPYs it into the image, and crates/tillandsias-embed/build.rs
 # include_bytes!s it as a runtime asset extracted inside the guest. The
 # host-target fallback above drops --target entirely, so on macOS it produces a
 # Mach-O and stages it under a name that says "Linux musl router sidecar".

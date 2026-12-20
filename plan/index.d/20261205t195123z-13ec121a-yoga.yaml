@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: proxy-cache-never-hits
+    field: status
+    value: completed
+    ts: "2026-12-05T19:51:23Z"
+    host: yoga
+
+events:
+  - packet_id: proxy-cache-never-hits
+    event:
+      type: completed
+      ts: "2026-12-05T19:51:23Z"
+      host: yoga
+      summary: |-
+        status 'completed' with evidence_refs: yoga 2026-12-05T14:50Z live probe event: TCP_MISS then TCP_MEM_HIT on one identical URL at v56.12.5.1
+  - packet_id: proxy-cache-never-hits
+    event:
+      type: note
+      ts: "2026-12-05T19:51:23Z"
+      host: yoga
+      summary: |-
+        closed on standard caching per operator ruling

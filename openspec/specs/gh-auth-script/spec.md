@@ -48,14 +48,13 @@ placed in argv, an environment variable, a project file, or host memory.
 #### Scenario: Piped invocation without opt-in fails loud
 - **WHEN** stdin is not a terminal and the user runs `tillandsias --github-login` without `--with-token`
 - **THEN** the command MUST exit non-zero before starting Podman infrastructure
-- **AND** the error MUST name `--with-token` and the existing git identity prerequisite
+- **AND** the error MUST name `--with-token`
 - **AND** the command MUST NOT attempt to open or read `/dev/tty`
 
 #### Scenario: Explicit stdin token delivery
 - **WHEN** a caller pipes one token line to `tillandsias --github-login --with-token`
-- **AND** git `user.name` and `user.email` already exist in the managed or host configuration
 - **THEN** Podman exec MUST inherit stdin with `--interactive` and MUST NOT allocate `--tty`
-- **AND** identity collection MUST use the existing values without consuming the token stream
+- **AND** nothing but the token MUST be read from the stream: there is no git identity step (order 1668-8jmq)
 - **AND** successful authentication MUST follow the same in-container Vault write and verification path as interactive login
 
 ### Requirement: Interactive login uses an ephemeral git-service-image container
@@ -69,11 +68,10 @@ The login flow MUST run `gh auth login` inside a dedicated, short-lived containe
 - **WHEN** the git service image is not present locally
 - **THEN** the flow MUST build it via `scripts/build-image.sh git` before proceeding
 
-#### Scenario: Identity prompt before launch
-- **WHEN** the flow starts
-- **THEN** the user MUST be prompted for git author name and email
-- **AND** defaults MUST be read from `<cache>/secrets/git/.gitconfig` first, falling back to the host `~/.gitconfig`
-- **AND** the accepted values MUST be written to `<cache>/secrets/git/.gitconfig`
+#### Scenario: No git identity prompt
+- **WHEN** the flow runs, on any platform and in either input mode
+- **THEN** the user MUST NOT be prompted for a git identity (name or email), and no git identity file MUST be read or written by the login
+- **AND** the login MUST cache the signed-in GitHub App user, from which every forge derives its git identity (spec:forge-git-identity-anonymization; order 1668-8jmq, operator direction 2026-10-13)
 
 #### Scenario: Ephemeral keep-alive container
 - **WHEN** the flow needs to run the OAuth flow
@@ -187,12 +185,27 @@ GitHub App user-to-server access tokens expire after 8 hours. The system MUST pe
 - **THEN** that process MUST run the due-check at its start and periodically for its lifetime, so a host with a tray, a host with only CLI lanes, and a guest regime are each covered without the others
 - **AND** a token that expired while NO such process ran MUST be rotated by the next one to start (the "or has expired" branch above), not left expired
 - **AND** a forge MUST NOT rotate (it cannot reach the refresh token and must not try)
-- **AND** removing any one of these entry points MUST fail `scripts/test-github-token-rotation-entry-points.sh`
+- **AND** removing any one of these entry points MUST fail `scripts/lua/test-github-token-rotation-entry-points.lua`
 
 #### Scenario: Explicit refresh is an operator action
 - **WHEN** `tillandsias --refresh-github-token` runs without a desktop session
 - **THEN** it MUST refuse with a non-zero exit and record the audit event
 - **AND** when Vault holds no refresh token (or no token), the command MUST exit non-zero rather than report success
+
+### Requirement: cloud.usage reads with the stored GitHub App token
+<!-- req-id: a0af6b8b -->
+
+The GitHub App token at `secret/github/token` is the token `cloud.usage`
+(spec:mcp-tool-socket, order 1966-47vt) reads, host-side only, never passed
+into a forge. Its reads prove the grants: Actions: Read (cache usage, runs,
+run timing) and the user permission Plan: Read (billing usage); a refused
+path is named as `permission-missing:github:<permission>`.
+
+@trace spec:gh-auth-script, order:1966-47vt
+
+#### Scenario: The billing grant is proven by the tool
+- **WHEN** the token lacks Plan: Read
+- **THEN** cloud.usage names `permission-missing:github:Plan: Read` and no token text
 
 ## Litmus Tests
 

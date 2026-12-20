@@ -11,7 +11,7 @@
 -- `status:` prefix is ignored, and so is an annotation after the word) must
 -- equal the entry's `status:`. A spec with no `## Status` is a mismatch.
 --
--- TILLANDSIAS_SPEC_ROOT is a TEST SEAM (scripts/test-spec-registry-status.sh
+-- TILLANDSIAS_SPEC_ROOT is a TEST SEAM (scripts/lua/test-spec-registry-status.lua
 -- points it at a fake openspec tree, outside the repo); production never sets
 -- it. WHAT THE PORT MAKES SLIGHTLY DIFFERENT: the .sh distinguished `cd`
 -- failing on a wholly missing SPEC_ROOT (`no-root`) from a present root with
@@ -92,10 +92,11 @@ end
 
 local checked, bad, und = 0, 0, 0
 local mismatches = {}
+local function spec_of(e) return path("openspec/specs/" .. e.id .. "/spec.md") end
+local SPECS = require("common.listed_read").read_all("spec-registry-status", entries, spec_of)
 for _, e in ipairs(entries) do
-    local f = path("openspec/specs/" .. e.id .. "/spec.md")
-    local ok_f, _ = pcall(fs.read, f)
-    if ok_f then
+    local f = spec_of(e)
+    if SPECS[f] then
         checked = checked + 1
         local spec = spec_status_of(f)
         if spec ~= e.reg then

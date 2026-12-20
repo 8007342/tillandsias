@@ -1,0 +1,27 @@
+packets:
+  - packet_id: stale-base-revert-guard-reads-a-trunk-deletion-brought-in-by-a-merge-as-a-revert
+    order: 2659-93p6
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [pre-push, guard, landing]
+    estimated_hours: 2
+    observed_by: lenovinha
+    title: |
+      The pre-push stale-base-revert guard refuses a work ref that MERGED trunk: it diffs against the old remote work ref, so a file trunk deleted reads as a revert by this push
+    unscoreable: "no litmus pins the guard's merge case yet; the fix adds a fixture arm for it (named below), which becomes the score"
+    verifiable_closure: |
+      A fixture arm for the reproduction below answers ok (the push is allowed), and a real stale-base revert (HEAD resurrects or deletes F against merge-base(origin/linux-next)) is still refused as blocked:stale-base-revert.
+    context: |
+      Reproduction, lenovinha 2026-12-07 (PR #1179, row 2118-u5b7):
+      - old remote ref origin/work/2118-u5b7 (ef8feec0f, 2026-11-20) has F = openspec/changes/i18n-localization-wave-17/tasks.md
+      - trunk deleted F in 7c9ba9577 (1935-9upa archived the change)
+      - git merge origin/linux-next into the work ref brought the deletion; HEAD f600f2a28 equals trunk for F (absent on both)
+      - origin/work/2118-u5b7 is an ancestor of HEAD
+      - push answers: blocked:stale-base-revert:refs/heads/work/2118-u5b7:1 file(s) ... Files that would be reverted: F
+      The guard compares HEAD to the remote work ref instead of to merge-base(HEAD, origin/linux-next), so a deletion that arrived through the merge from trunk is charged to the push. origin/work/2118-u5b7 is left as evidence (coordinator ruling 2026-12-07).
+    exit_criteria:
+      - 'the merge case above is allowed'
+      - 'HEAD resurrecting or deleting F against merge-base(origin/linux-next) is still refused'

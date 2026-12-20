@@ -1,0 +1,91 @@
+packets:
+  - packet_id: unreferenced-slow-fixtures-runs-a-deleted-shell-script
+    order: 2731-rt75
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [litmus, portability, ci-release]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:unreferenced-slow-and-regime-fixtures-run"
+    owned_files: [openspec/litmus-tests/litmus-unreferenced-slow-and-regime-fixtures-run.yaml]
+    title: |
+      litmus:unreferenced-slow-and-regime-fixtures-run step 3/6 runs scripts/test-headless-env-lock-is-single.sh, which was ported to Lua and deleted (rc 127 on every platform)
+    context: |
+      Darwin triage 2026-12-09 at 2f3e6aec6, bucket (c) item 2. The step "one crate-wide ENV_LOCK in tillandsias-headless" runs `bash scripts/with-tillandsias-builder.sh bash scripts/test-headless-env-lock-is-single.sh`; 727e468b0 (1437-5czv) ported it to scripts/lua/test-headless-env-lock-is-single.lua and removed the .sh. Measured: rc=127 "No such file or directory".
+      Platform: NOT darwin-specific. The command names a file that does not exist on any checkout, so it is red on Linux too wherever the step runs.
+      Fix: repoint the step at the Lua port through the plan binary and keep its ok:headless-env-lock:N assertion.
+    exit_criteria:
+      - step 3 runs the Lua port and passes on Linux and darwin
+  - packet_id: plan-lane-paths-shared-hook-extract-breaks-under-bash-3-2
+    order: 2731-txde
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [litmus, portability, plan-lane]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:plan-lane-paths-shared"
+    owned_files: [scripts/lua/test-plan-lane-paths-shared.lua]
+    title: |
+      test-plan-lane-paths-shared arms 2, 3, 7 are red on bash 3.2: the hook-admit wrapper's nested double-quoted sed program is mis-split, so _plan_lane_path_admitted is never defined
+    context: |
+      Darwin triage 2026-12-09 at 2f3e6aec6, bucket (c) item 3. The fixture writes hook-admit.sh with
+        eval "$(sed -n "/^_plan_lane_path_admitted() {/,/^}/p" "$REPO_ROOT/scripts/hooks/pre-push-local-gate.sh")"
+      Measured on darwin: under /bin/sh and /bin/bash (both bash 3.2) sed receives a mangled program ("invalid command code /", "invalid command code ^"), the eval defines nothing, and every path answers OUT with "_plan_lane_path_admitted: command not found", so FRAGMENT 2, NESTED 3 and CONTROL 7 fail. The same file under /bin/dash prints IN for plan/index.d/x.yaml and plan/issues/a/x.md. The same sed program typed directly works with BSD sed (22 lines), so BSD sed is not the cause; bash 3.2's parse of double quotes nested inside "$( )" is.
+      Platform: bash-3.2-only. Linux (bash 5, or dash as posix_shell) is green; not measured on a bash 5 here (no Homebrew bash on this Mac).
+      Fix: write the sed program single-quoted inside the wrapper (or pass it as an argument), so no nested double quotes reach bash 3.2.
+    exit_criteria:
+      - arms 2, 3, 7 pass on darwin; a mutant arm with the nested-quote wrapper is red under bash 3.2
+  - packet_id: router-meter-dump-mode-arm-uses-gnu-stat
+    order: 2731-zf49
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [litmus, portability, inference-policy-router]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:router-meter-dump"
+    owned_files: [scripts/lua/test-router-meter-dump.lua]
+    title: |
+      test-router-meter-dump arm 4 MODE reads the file mode with GNU `stat -c %a`, which BSD stat refuses, so the arm sees mode=? on darwin
+    context: |
+      Darwin triage 2026-12-09 at 2f3e6aec6, bucket (c) item 4. scripts/lua/test-router-meter-dump.lua:116 lists the dump directory with `stat -c %a "$f" 2>/dev/null || echo ?`; BSD stat has no -c, so every mode is "?" and arm 4 ("the dump is 0600") fails: got mode=?. The product's dump mode is not what is wrong; the probe is.
+      Platform: darwin-only (GNU coreutils stat on Linux).
+      Fix: read the mode portably (fs.stat from the Lua kit if it exposes a mode, else `stat -f %Lp` on Darwin beside `stat -c %a`), and keep a mutant arm where a 0644 dump is refused.
+    exit_criteria:
+      - arm 4 passes on darwin with the real 0600 dump and refuses a planted 0644 one on both OSes
+  - packet_id: darwin-regime-litmus-declare-preconditions
+    order: 2731-sgiu
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [litmus, portability, precondition]
+    estimated_hours: 4
+    observed_by: tlatoanis-macbook-air
+    unscoreable: "spans 17 existing litmus; each listed litmus is scored by its own binding once it declares its precondition, so no single pin covers the row"
+    title: |
+      Litmus that FAIL on darwin for a missing host precondition should declare it and answer could-not-run (the pvj3 pattern)
+    context: |
+      Darwin triage 2026-12-09 at 2f3e6aec6, bucket (b), proposed list (coordinator: one row, after the (c) rows). Each is red on darwin only because a precondition is absent, not because a property failed:
+      - no tillandsias-forge image ("refused: no tillandsias-forge image available"): forge-gitconfig-bidirectional-quarantine 1/2, forge-standard-gitconfig-path 1/4, forge-config-trust-cross-platform-parity 1/1, forge-runtime-ca-trust 1/3
+      - no flock / no podman socket: mirror-sshd-posture-shape 2/2, ssh-lane-sidecar-shape 2/6, mirror-host-cert-and-sshd-shape 1/2, concurrent-forge-shared-stack-safety 1/1
+      - podman pull: studio-custom-nodes-come-only-from-the-manifest 1/3 (already says could-not-run but exits 2)
+      - no installed tray: cache-recovery-fresh-start 1/5 (~/.local/bin/tillandsias absent)
+      - no /cache: codex-safe-state-shape 1/5 (/cache/model-index)
+      - no systemd-run: headless-least-privilege-delegation-shape 3/3
+      - no podman engine: inference-gpu-device-args 8/8 (blocked:no-engine:macos-native)
+      - no /proc: smoke-lock-fd-isolation-shape 1/4 (probes /proc/self/fd; triage first called this (c) item 5, it is a precondition)
+      - no yq: skills-canonical-and-mcp-first-shape 6/9 (rc 127; also a piped one-liner, so a Lua decider)
+      - cfg(linux) tests counted against a floor: no-credentials-at-rest 5/5 ("running 0 tests"), dead-tray-run-is-reaped 2/3 (3 run, floor 5); the floors should be per-OS or answer could-not-run
+      Separate rows already hold: rc 3 could-not-run counted as FAIL by the runner (lenovinha, 2730-zzzk) for forge-trust-refresh-cli, forge-src-room, git-image-ca-bind-styles.
+    exit_criteria:
+      - each listed litmus answers could-not-run naming its precondition on darwin, and still FAILs on a host that has the precondition but breaks the property

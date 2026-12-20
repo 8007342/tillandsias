@@ -6,10 +6,10 @@ Durable, committed record of every de-slop sweep the fleet has run (packet
 the same fragment philosophy as `plan/mo-full-attestations.d` (651-2x5s) and
 `plan/loop_status.d` (582-nqw5).
 
-- **Writer**: `scripts/check-deslop-due.sh record --examined <n> --confirmed <n>`
+- **Writer**: `tillandsias-plan script run scripts/lua/check-deslop-due.lua -- record --examined <n> --confirmed <n>`
   — refused without both numbers, because the sweep's kill rule counts only
   sweeps that examined new rows.
-- **Reader**: `scripts/check-deslop-due.sh check` — the trigger clock. Due when
+- **Reader**: `tillandsias-plan script run scripts/lua/check-deslop-due.lua` — the trigger clock. Due when
   `(current_order - order_at_last_sweep) >= 200`, with a 48h floor and **no**
   calendar ceiling. The full reasoning lives in that script's header; the short
   version is that a ceiling would fire low-yield sweeps on a quiet fortnight and

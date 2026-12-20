@@ -1,0 +1,18 @@
+packets:
+  - packet_id: re-push-the-2118-u5b7-nix-deps-drv-paths-delete-as-one-commit-on-trunk
+    order: 2658-azdi
+    status: ready
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt, retire]
+    estimated_hours: 1
+    observed_by: lenovinha
+    title: |
+      Re-push the 2118-u5b7 delete of scripts/nix-deps-drv-paths.sh as one fresh commit on trunk (PR #1179 stuck since 2026-11-21; its revive was refused by a stale-base guard false positive)
+    unscoreable: "a pure deletion of an unreferenced script; scored by git grep for nix-deps-drv-paths outside plan/ and the refusal-calibration data printing nothing"
+    verifiable_closure: |
+      The delete lands from a new work ref; 2118-u5b7 closes with the merge sha; #1179 is closed pointing at the new PR; origin/work/2118-u5b7 is left untouched as the guard row's reproduction.
+    context: |
+      Coordinator ruling 2026-12-07: never --no-verify; close #1179, re-push the delete fresh on trunk under a new ref, keep the old ref as evidence.

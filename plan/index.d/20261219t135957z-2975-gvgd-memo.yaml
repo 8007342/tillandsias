@@ -1,0 +1,40 @@
+packets:
+  - packet_id: ensure-enclave-missing-inference-is-create
+    order: 2975-gvgd
+    status: ready
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [enclave, inference-container, local-models]
+    unscoreable: "unpinnable-until-the-guard-exists: future litmus ensure-enclave-missing-inference-creates is written with the fix"
+    related: [2862-m7m2]
+    title: "--ensure-enclave with the inference container missing prints ok:inference-ensured:unknown and creates nothing"
+    context: |
+      macuahuitl 2026-12-19 (coordinator measurements): with tillandsias-inference absent, tillandsias --ensure-enclave
+      printed ok:inference-ensured:unknown and created no container. A missing container is classed "unknown" instead
+      of "needs create"; ok: on an unknown state is a silent degrade.
+    next_action: "Classify an absent inference container as needs-create and create it; an unknown state is a named refusal, never ok:."
+    events:
+    - {type: filed, ts: "2026-12-19T13:59:57Z", host: memo, summary: "p2 bug: ensure-enclave treats a missing inference container as unknown/ok"}
+  - packet_id: inference-slot-ca-missing-no-silent-cpu
+    order: 2975-a53i
+    status: ready
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [enclave, inference-container, gpu, local-models]
+    unscoreable: "unpinnable-until-the-guard-exists: future litmus inference-slot-no-silent-cpu-fallback is written with the fix"
+    related: [2975-gvgd]
+    title: "--internal-inference-slot ensure with an empty ca dir silently retries without the GPU"
+    context: |
+      macuahuitl 2026-12-19 (coordinator measurements): --internal-inference-slot ensure ~/.cache/tillandsias/ca failed
+      because the ca dir was empty, then retried WITHOUT the GPU, with no loud note: a CPU fallback nobody asked for.
+    next_action: "An empty or missing ca dir is a named refusal with its remedy (or the ca is created); a GPU-to-CPU fallback, if kept at all, prints a loud note naming the cause."
+    events:
+    - {type: filed, ts: "2026-12-19T13:59:57Z", host: memo, summary: "p2 bug: inference slot silently falls back to CPU when the ca dir is empty"}

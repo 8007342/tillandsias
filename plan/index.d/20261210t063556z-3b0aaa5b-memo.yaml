@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: git-mirror-approle-rotated-before-secretid-ttl
+    field: next_action
+    value: 'Implementation is in PR #2221 (work/2568-yu6q): injected-clock rotation decision, rotation from --ensure-enclave and the launch path, issued-at/accessor labels on every mirror create, fixture-scored by cargo test -p tillandsias-headless mirror_approle_rotation. Remaining: the live arm on a podman host. Back-date a mirror''s material past 24h (tillandsias.approle-issued-at label), run tillandsias --ensure-enclave, see the mirror recreated with the tillandsias-mirror-<project> repo volume kept, relay a push through it, and confirm the OLD SecretID no longer authenticates once its 48h server TTL has passed. Judge the old SecretID by that 48h TTL, NOT by "destroyed on rotate": the accessor destroy runs only after the new Agent''s token is observed, which a single post-recreate check often does not see, so the old material is commonly kept and left to expire.'
+    ts: "2026-12-10T06:35:56Z"
+    host: memo
+    replaces_sha256: "50280920ca4c7041a07474a5f0618bbe6fde131cc977eddbcfa7882a290cbc17"
+
+events:
+  - packet_id: git-mirror-approle-rotated-before-secretid-ttl
+    event:
+      type: note
+      ts: "2026-12-10T06:35:56Z"
+      host: memo
+      summary: |-
+        coordinator: live arm judges the old SecretID by its 48h TTL, not by destroy-on-rotate

@@ -1,0 +1,22 @@
+packets:
+  - packet_id: lib-common-line-picks-to-bash-expansions
+    order: 2738-x9yj
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge-helper-shell, debt]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the forge-helper-shell counter falling by the ported items, with a side-by-side parity fixture and a mutant arm on the branch"
+    owned_files: [images/default/lib-common.sh, scripts/lua/test-lib-common-line-builtins.lua, openspec/litmus-tests/litmus-forge-seed-branch-resolution-shape.yaml]
+    title: |
+      Replace six tail/head/tr line picks in images/default/lib-common.sh with bash-3.2 parameter expansions: start_expert_serve_fail_soft's corpus root, harness_record_last_good's npm version, ensure_openspec_pinned's two --version reads, and populate_hot_paths' override reason
+    context: |
+      Follows 2728-sj4h (#2182) and the 2731-pe98 darwin lesson: fixtures run lib-common.sh functions under /bin/bash 3.2, so only
+      3.2 expansions are used. Each substitution keeps `|| true`, since the pipeline it replaced exited with tail's 0. _require_release_harness,
+      claude_version (its `|| version="?"` reads the pipeline status) and the hook installers are left alone.
+    exit_criteria:
+      - the six forks are gone and the forge-helper-shell counter falls by six
+      - a fixture runs each pipeline beside its expansion on the same outputs, and a no-|| true mutant arm shows set -e would abort

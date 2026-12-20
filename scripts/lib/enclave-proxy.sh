@@ -19,7 +19,7 @@
 # shell copies were still frozen at their pre-801-kqme values, eleven days after
 # the constant changed:
 #
-#   scripts/run-forge-project.sh:149
+#   scripts/run-forge-project.sh:149   (retired since, 2909-c2yp)
 #       localhost,127.0.0.1,proxy,git-service,inference
 #   scripts/orchestrate-enclave.sh:63
 #       localhost,127.0.0.1,0.0.0.0,::1,inference,proxy,git-service,10.0.42.0/24
@@ -36,11 +36,11 @@
 #
 # Reading the value from `tillandsias` at run time would be a truer single
 # source, and it is the wrong trade here: these scripts run in places where the
-# binary is not necessarily built (orchestrate-enclave.sh brings the enclave up;
-# run-forge-project.sh runs against a mounted checkout), so a binary dependency
+# binary is not necessarily built (orchestrate-enclave.sh brings the enclave
+# up), so a binary dependency
 # converts a stale list into a hard failure. One shell definition plus a GATE
 # that fails when it diverges from the Rust constant gets the same protection
-# without the runtime coupling — scripts/test-enclave-proxy-lib.sh is that gate,
+# without the runtime coupling — scripts/lua/test-enclave-proxy-lib.lua is that gate,
 # and it parses main.rs rather than restating the value, so the next change to
 # ENCLAVE_NO_PROXY_BASE breaks the build instead of stranding the fleet.
 #
@@ -50,7 +50,7 @@
 # must be named even though the subnet is listed.
 
 # Keep in step with ENCLAVE_NO_PROXY_BASE (main.rs) — the gate enforces it.
-ENCLAVE_NO_PROXY_BASE="localhost,127.0.0.1,0.0.0.0,::1,vault,tillandsias-vault,inference,proxy,nix-cache"
+ENCLAVE_NO_PROXY_BASE="localhost,127.0.0.1,0.0.0.0,::1,vault,tillandsias-vault,inference,proxy,nix-cache,studio"
 # Mirrors DEFAULT_ENCLAVE_SUBNET and its TILLANDSIAS_ENCLAVE_SUBNET override.
 ENCLAVE_SUBNET_DEFAULT="10.0.42.0/24"
 ENCLAVE_NO_PROXY="${ENCLAVE_NO_PROXY_BASE},${TILLANDSIAS_ENCLAVE_SUBNET:-$ENCLAVE_SUBNET_DEFAULT}"

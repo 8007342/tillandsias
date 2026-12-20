@@ -1,0 +1,53 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-windows-smoke-runbook-reads-what-it-downloads-and-runs
+    order: 2781-9dke
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [windows, smoke, release]
+    size: S
+    title: |
+      The Windows smoke runbook refuses a good release and calls a Ready host not Ready
+    context: |
+      doris 2026-12-11, in-place smoke of v56.12.10.1, pwsh 7 and Windows PowerShell 5.1. Step 1 used
+      Invoke-WebRequest's .Content as text; for a release asset it is a Byte[], so the checksum check refused a good
+      installer. Step 3 captured the tray by a bare assignment; that does not wait for a GUI program, so it read no
+      output and no exit code, and reported not Ready. A piped call waits. The signature block is right, but run from
+      Git Bash its identity regexp is rewritten; the runbook now says to use PowerShell.
+    exit_criteria:
+      - 'no PowerShell block uses a download as text without decoding it'
+      - 'every captured tray call in a PowerShell block is piped'
+    verifiable_closure: 'scripts/lua/test-smoke-windows-captures.lua answers ok'
+    unscoreable: 'the closure is a Lua fixture bound as gate step 1068, not a litmus'
+    next_action: >-
+      Land work/2781-9dke (doris has it).
+  - packet_id: wsl-exe-timed-out-once-under-a-forge-lane
+    order: 2781-hv7p
+    status: ready
+    kind: research
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [windows, wsl, smoke]
+    size: S
+    title: |
+      One wsl.exe call failed with WSAETIMEDOUT while a forge lane ran: is it a pattern?
+    context: |
+      doris 2026-12-11 about 02:59-03:02Z, WSL 3.0.5.0: while the smoke's forge lane ran, one of the wsl.exe calls
+      polling its log answered "Wsl/Service/WSAETIMEDOUT". The next calls worked and the lane ended rc=0. Seen once;
+      the VM has 4 GB and the PC had rebooted 47 minutes before.
+    exit_criteria:
+      - 'it is stated whether the timeout recurs under a forge lane, and with what memory pressure in the VM'
+      - 'if it recurs, whether the smoke poll and the tray retry it is stated'
+    verifiable_closure: 'the finding is recorded on this row; a fix, if any, is its own row'
+    unscoreable: 'one observation: no test defines it until it recurs'
+    next_action: >-
+      Poll wsl.exe during several forge launches on a Windows host and count timeouts against VM memory pressure.
+events:
+  - packet_id: the-windows-smoke-runbook-reads-what-it-downloads-and-runs
+    event: {type: note, ts: "2026-12-11T03:25:09Z", host: doris-forge, summary: "filed and claimed by doris at the coordinator's direction; fix on work/2781-9dke"}
+  - packet_id: wsl-exe-timed-out-once-under-a-forge-lane
+    event: {type: note, ts: "2026-12-11T03:25:09Z", host: doris-forge, summary: "filed by doris at the coordinator's direction"}

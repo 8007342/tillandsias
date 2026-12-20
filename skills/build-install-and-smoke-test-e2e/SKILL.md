@@ -3,6 +3,13 @@ name: build-install-and-smoke-test-e2e
 description: Build, install, and DESTRUCTIVELY smoke-test the current Tillandsias checkout on the host you are running on — Linux (Podman), macOS (Virtualization.framework VM), or Windows (WSL2). Detects the OS, builds + installs the locally built tray, irreversibly destroys the host's runtime substrate (Podman store / macOS VM dir / WSL2 distro), re-provisions from a pristine state, and — on Linux only — launches the forge with `/meta-orchestration`. Every issue observed is filed as a `plan/issues/` work packet.
 ---
 
+> **Disk preflight (order 1878-2cwt, D5).** Before creating a worktree or
+> starting a build, run
+> `tillandsias-plan disk-preflight --repo <checkout> --target <where it writes>`
+> (add `--l0` for the forge's source tmpfs). It removes only clean, pushed
+> worktrees, oldest first. On `refused:disk-low:...` stop and report it;
+> do not delete anything by hand.
+
 # Build, Install, and Smoke Test End-to-End (OS-aware)
 
 Validate the current checkout as a locally built operator workflow on **this
@@ -13,7 +20,7 @@ gate in order and **stop at the first failure**.
 
 | Host    | Branch         | Build               | Runtime substrate destroyed (DESTRUCTIVE)                                  | Cold re-provision        | Forge lane |
 | ------- | -------------- | ------------------- | -------------------------------------------------------------------------- | ------------------------ | ---------- |
-| Linux   | `linux-next`   | `./build.sh --ci-full --install` | `podman system reset --force`                                 | `tillandsias --init`     | yes        |
+| Linux   | `linux-next`   | `./build.sh --ci-full --install` | scoped substrate wipe (`scripts/lua/tillandsias-substrate-reset.lua`)| `tillandsias --init`     | yes        |
 | macOS   | `osx-next`     | `scripts/build-macos-tray.sh`    | `rm -rf ~/Library/Application Support/tillandsias` + `~/Library/Caches/tillandsias` | `…tillandsias-tray --provision` | no (N/A)   |
 | Windows | `windows-next` | `scripts/build-windows-tray.ps1` | `wsl --unregister tillandsias` (+ cached rootfs + `vault-shamir-share-v1` / `vault-root-token-v1` from Credential Manager, keeping `tillandsias-vm-uuid`) | tray cold launch / `--provision` | no (N/A)   |
 
@@ -46,9 +53,12 @@ run the reset. Do not stop,
 skip, or file a blocker because Podman will be wiped. Only refuse the reset when
 the environment explicitly sets `TILLANDSIAS_DESTRUCTIVE_RESET_OK=0`.
 
-- **Linux** — `podman system reset --force` deletes ALL Podman containers,
-  images, volumes, networks, and secrets for the current user (including the
-  Vault sealed store and every project mirror volume).
+- **Linux** — `scripts/lua/tillandsias-substrate-reset.lua --apply` deletes every
+  container, image, volume, network and secret Tillandsias OWNS (name prefix
+  `tillandsias-`, label `tillandsias.*`, image `localhost/tillandsias-*`),
+  including the Vault sealed store and every project mirror volume. It never
+  touches a container labelled `com.github.containers.toolbox` (2679-v7nr: the
+  old `podman system reset --force` took the host's `tillandsias-builder`).
 - **macOS** — deleting `~/Library/Application Support/tillandsias/` removes the
   VM disk (`rootfs.img`, `rootfs.qcow2`), `nvram.bin`, and `cidata.iso`; the
   next `--provision` re-downloads the Fedora cloud rootfs (multi-GB) and
@@ -74,6 +84,19 @@ a documented no-op and the models survive regardless. **macOS** — honoured by
 residue line. **Windows** — a no-op until 1182-2vaz moves the weights out of
 the distro (they live at `/root/.cache/tillandsias/models` inside the vhdx
 that `wsl --unregister` deletes) (operator ruling 2026-09-14; 1181-bkem).
+
+## Credentials: the operator signs in, never you (2028-j4a7)
+
+A reset in this run wipes the Vault, and the run needs credentials again
+afterwards. **Never start a sign-in yourself.** That means no `tillandsias` or
+tray with any `--*-login`/`--*-logout` flag, and no `gh auth login|refresh`. Never
+read a device code or a sign-in URL from a log, and never relay one to the
+operator. Instead, launch the published tray (or leave it running) and tell the
+operator that the credential step is waiting for them. Record that step as
+blocked/UNMEASURED until they have signed in from the tray. Read-only
+`gh auth status` is fine. The Bash-tool hook refuses these flows
+(`refused:bash-policy:no-credential-mutation`), and the rule is
+`methodology/philosophy.yaml` `agents_never_sign_in`.
 
 ## 0. Preflight
 
@@ -129,7 +152,7 @@ Per-OS build-script guard:
 ```bash
 [ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh/fish expand it empty'; exit 2; }
 TILLANDSIAS_SMOKE_LOCK_LOG="$LOG_DIR/00-smoke-lock.log" \
-  scripts/with-smoke-lock.sh --name build-install-smoke-e2e -- \
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name build-install-smoke-e2e -- \
   ./build.sh --ci-full --install 2>&1 | tee "$LOG_DIR/01-build-install.log"
 BUILD_RC=${PIPESTATUS[0]}
 printf 'build_install_exit=%s\n' "$BUILD_RC" | tee "$LOG_DIR/01-build-install-exit.txt"
@@ -255,7 +278,7 @@ push it. Otherwise continue; on Linux the Podman reset is mandatory.
 
 ### 2·Linux — Podman reset
 
-**Prefer `scripts/e2e-step2-linux.sh "$LOG_DIR"`**, which sequences reset →
+**Prefer `"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/e2e-step2-linux.lua -- "$LOG_DIR"`** (2783-xzrz; it ends in `ok:e2e-step2-linux:6-steps` or names the failed step), which sequences reset →
 capture → empty-store assert → clearer → cold-state probe → straggler probe
 correctly. The inline block below had the 727-kmks defect one section after
 naming it: `scripts/clear-vault-host-credentials.sh` used to run between the
@@ -270,31 +293,30 @@ the clearer only after `test "${ps[0]}" -eq 0`; any intervening command,
 ```bash
 [ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh/fish expand it empty'; exit 2; }
 TILLANDSIAS_SMOKE_LOCK_LOG="$LOG_DIR/00-smoke-lock.log" \
-  scripts/with-smoke-lock.sh --name build-install-smoke-e2e -- \
-  podman system reset --force 2>&1 | tee "$LOG_DIR/02-reset.log"
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name build-install-smoke-e2e -- \
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/tillandsias-substrate-reset.lua -- --apply 2>&1 | tee "$LOG_DIR/02-reset.log"
 RESET_RC=${PIPESTATUS[0]}; printf 'reset_exit=%s\n' "$RESET_RC" | tee "$LOG_DIR/02-reset-exit.txt"
 test "$RESET_RC" -eq 0
   # ORDER 900-z3kv: the store is not the whole room. The reset reaches neither
   # the keychain items, the fallback_* files, nor the host vault-data directory,
   # so without this the next --init RECOVERS a months-old share instead of
-  # re-initialising. scripts/e2e-step2-linux.sh calls the clearer for you; if you
+  # re-initialising. scripts/lua/e2e-step2-linux.lua calls the clearer for you; if you
   # run the reset by hand, run the clearer too or the room is not clean.
   scripts/clear-vault-host-credentials.sh
   # An empty Podman store is not a clean room (1149-vgn2): pirria's smoke
   # asserted 0 containers / 0 volumes / 0 images and reported cold while a
   # fallback_vault-shamir-share-v1 had survived every reset since 2026-09-01 —
   # the resync path was never exercised. Metadata only — never the secret.
-  scripts/probe-credential-cold-state.sh 2>&1 | tee "$LOG_DIR/02-credential-state.txt" || true
-CONTAINERS="$(podman ps -aq)"; VOLUMES="$(podman volume ls -q)"; IMAGES="$(podman images -q)"
-printf '[containers]\n%s\n[volumes]\n%s\n[images]\n%s\n' "$CONTAINERS" "$VOLUMES" "$IMAGES" \
-  | tee "$LOG_DIR/02-empty-store.txt"
-test -z "$CONTAINERS"; test -z "$VOLUMES"; test -z "$IMAGES"
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/probe-credential-cold-state.lua 2>&1 | tee "$LOG_DIR/02-credential-state.txt" || true
+# 2679-v7nr: no Tillandsias-owned object remains; toolboxes are kept by design.
+"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/tillandsias-substrate-reset.lua -- --verify 2>&1 | tee "$LOG_DIR/02-empty-store.txt"
+test "${PIPESTATUS[0]}" -eq 0
 # Order 386: teardown must leave zero straggling host processes.
-scripts/container-teardown-straggler-probe.sh 2>&1 | tee "$LOG_DIR/02-straggler-probe.log"
+"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/container-teardown-straggler-probe.lua 2>&1 | tee "$LOG_DIR/02-straggler-probe.log"
 test "${PIPESTATUS[0]}" -eq 0
 ```
 
-(`scripts/e2e-step2-linux.sh` runs this same sequence including the probe.)
+(`scripts/lua/e2e-step2-linux.lua` runs this same sequence including the probe.)
 
 #### Teardown straggler guard (order 386)
 
@@ -310,32 +332,13 @@ child of the spawning process and is reaped by the order-385
 `spawn_terminal_and_reap` helper when the tray spawned it; terminals the
 OPERATOR opened by hand are operator-owned and only flagged if they orphan.
 
-#### Opt-in fast-iteration mode (Linux only): selective reset
+#### Retired: the selective-reset opt-in (order 222)
 
-`podman system reset --force` also wipes the upstream base images pulled from
-public registries (`registry.fedoraproject.org/fedora-minimal:44`,
-`docker.io/library/alpine:3.20`, `docker.io/hashicorp/vault:1.18`,
-`docker.io/library/caddy:2-alpine`), forcing a full re-pull on every iteration
-even though those bases rarely change and the thing actually under test is
-always the `localhost/tillandsias-*` layer
-(`plan/issues/forge-image-creation-vs-firstrun-split-research-2026-07-04.md`,
-order 222). When `TILLANDSIAS_SMOKE_RESET_MODE=selective` is set, use
-`scripts/selective-tillandsias-reset.sh` instead of `podman system reset
---force` for gate 2 — it wipes every container, volume, secret, and
-`localhost/tillandsias-*` image but preserves the allowlisted upstream bases:
-
-```bash
-[ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh/fish expand it empty'; exit 2; }
-TILLANDSIAS_SMOKE_LOCK_LOG="$LOG_DIR/00-smoke-lock.log" \
-  scripts/with-smoke-lock.sh --name build-install-smoke-e2e -- \
-  scripts/selective-tillandsias-reset.sh 2>&1 | tee "$LOG_DIR/02-reset.log"
-RESET_RC=${PIPESTATUS[0]}; printf 'reset_exit=%s\n' "$RESET_RC" | tee "$LOG_DIR/02-reset-exit.txt"
-test "$RESET_RC" -eq 0
-```
-
-This is an **iteration-speed opt-in only** — it does NOT replace the full
-`podman system reset --force` gate for release-acceptance runs. Default
-behavior (no env var set) is unchanged: the full destructive reset above.
+**Retired by 2701-24mz.** Order 222's `TILLANDSIAS_SMOKE_RESET_MODE=selective` ran a
+script that kept upstream base images across a reset. Since 2679-v7nr the default
+§2 wipe is `scripts/lua/tillandsias-substrate-reset.lua`, which removes only what
+Tillandsias owns and so already keeps those bases. The wrapper script was deleted
+because nothing ran it. There is no separate mode to set.
 
 ### 2·macOS — destroy the Virtualization.framework VM
 
@@ -394,7 +397,7 @@ gate**.
 ```bash
 [ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh/fish expand it empty'; exit 2; }
 TILLANDSIAS_SMOKE_LOCK_LOG="$LOG_DIR/00-smoke-lock.log" \
-  scripts/with-smoke-lock.sh --name build-install-smoke-e2e -- \
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name build-install-smoke-e2e -- \
   tillandsias --init --debug 2>&1 | tee "$LOG_DIR/03-init.log"
 INIT_RC=${PIPESTATUS[0]}; printf 'init_exit=%s\n' "$INIT_RC" | tee "$LOG_DIR/03-init-exit.txt"
 test "$INIT_RC" -eq 0
@@ -480,17 +483,23 @@ findings.
 
 ```bash
 [ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh/fish expand it empty'; exit 2; }
+# 1941-smkp: ONE short agent turn, never the /meta-orchestration loop on the
+# shared hosted free tier (a full loop is 100+ requests; 2026-11-01 ended in a
+# 429 with Retry-After 78443). The token is spelled out so the prompt text
+# cannot satisfy the grep.
+SMOKE_PROMPT='Smoke check, one turn only. Run `bash scripts/check-credential-channel.sh` in the checkout and show its last line. Then reply with the word SMOKE-AGENT, a hyphen, and the word OK, as plain text with no spaces, alone on its own line. That word only reports that you answered: print it whatever the check said. Load no skill and do nothing else.'
 TILLANDSIAS_SMOKE_LOCK_LOG="$LOG_DIR/00-smoke-lock.log" \
-  scripts/with-smoke-lock.sh --name build-install-smoke-e2e -- \
-  env TILLANDSIAS_NO_TRAY=1 tillandsias . --opencode \
-  --prompt "Use the /meta-orchestration skill" 2>&1 \
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name build-install-smoke-e2e -- \
+  env TILLANDSIAS_NO_TRAY=1 tillandsias --cloud 8007342/tillandsias --opencode \
+  --prompt "$SMOKE_PROMPT" 2>&1 \
   | tee "$LOG_DIR/04-meta-orchestration.log"
 FORGE_RC=${PIPESTATUS[0]}; printf 'forge_exit=%s\n' "$FORGE_RC" | tee "$LOG_DIR/04-forge-exit.txt"
 test "$FORGE_RC" -eq 0
+grep -Eq '^[[:space:]]*SMOKE-AGENT-OK[[:space:]]*$' "$LOG_DIR/04-meta-orchestration.log"
 ```
 
-Allow the in-forge agent to complete its skill, including filing and pushing
-its plan work packets. Do not terminate it merely because it runs long.
+The agent runs one turn and exits. It no longer runs a cycle, so it files and
+pushes nothing; the smoke's findings are yours to file.
 
 
 ### 4·Linux — choosing the harness (order 404)

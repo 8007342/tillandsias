@@ -3,6 +3,13 @@ name: merge-to-main-and-release
 description: Refresh linux-next, open/update the PR to main, merge once green, bump VERSION, tag, and trigger the workflow_dispatch release. Runs on a daily cadence so the latest linux-next work reaches a downloadable Linux release operators can smoke-test on a Fedora Silverblue host.
 ---
 
+> **Disk preflight (order 1878-2cwt, D5).** Before creating a worktree or
+> starting a build, run
+> `tillandsias-plan disk-preflight --repo <checkout> --target <where it writes>`
+> (add `--l0` for the forge's source tmpfs). It removes only clean, pushed
+> worktrees, oldest first. On `refused:disk-low:...` stop and report it;
+> do not delete anything by hand.
+
 # Merge to Main and Release
 
 This skill closes the loop between the work-loop (`/advance-work-from-plan`) and downloadable releases. It promotes the current `linux-next` HEAD to `main` via PR, bumps the version, tags, and triggers the `workflow_dispatch`-only release workflow that publishes the Linux musl binaries (and the macOS / Windows artifacts) on a GitHub Release.
@@ -40,6 +47,13 @@ test "$(git rev-list --count origin/linux-next..HEAD)" -eq 0
 ```
 
 If the branch is not `linux-next`, log + exit without escalating — the release flow only ships from the Linux integration branch.
+
+### Cloud minutes (order 1966-47vt)
+
+Read `cloud.usage` (MCP; on the host `tillandsias --cloud-usage`) and keep
+the used/cap per provider for step 8. A metric saying
+`unavailable: permission-missing:<provider>:<permission>` is a grant to
+report, never a zero.
 
 ### Tray-parity completeness (release-scoped gate — order 243 semantic split)
 
@@ -84,7 +98,13 @@ during the v56.8.31.3 stable promotion):**
   existing tag, skip tag/dispatch/watch (steps 5-7), and instead flip the
   existing release: `gh release edit vX.Y.Z.N --prerelease=false --latest`.
   Verify `/releases/latest` resolves to it. Stable then serves byte-for-byte
-  what was blessed.
+  what was blessed. Use `scripts/promote-stable.sh <tag>`, which also moves
+  the `stable` tag; that push needs no `./build.sh --check`, because a tag on
+  a commit already on origin/main skips the gate stamp (1768-2k56).
+  **Promote only while the land queue is idle.** A promotion during a land
+  run half-promoted on 2026-10-17: the release flipped, the tag push did not.
+  The script now says `refused:stable-tag-push-refused:<sha>` and prints the
+  push that finishes it.
   **Reading a channel tag in a clone? Sync it first** (1271-ff72):
   `git fetch origin '+refs/tags/stable:refs/tags/stable' '+refs/tags/unstable:refs/tags/unstable'`.
   A plain `git fetch --tags` REFUSES to move these two ("would clobber
@@ -147,7 +167,8 @@ field is ≥56 and ≤65535.
 GitHub has at most one open PR `linux-next → main` at a time. Reuse it if present; open a new one otherwise.
 
 ```bash
-if pr="$(scripts/resolve-open-pr.sh main linux-next)"; then
+plan_bin="$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" || { echo "refused:no-plan-binary"; exit 1; }
+if pr="$("$plan_bin" script run scripts/lua/resolve-open-pr.lua -- main linux-next)"; then
     existing_pr="${pr#ok:open-pr:}"
 else
     case "$pr" in
@@ -156,7 +177,7 @@ else
     gh pr create --base main --head linux-next \
         --title "release: ${new_tag} — daily linux-next promotion" \
         --body "Automated daily promotion of linux-next → main by the \`merge-to-main-and-release\` skill. The follow-on tag + workflow_dispatch trigger publishes ${new_tag} for Linux Silverblue smoke-test."
-    pr="$(scripts/resolve-open-pr.sh main linux-next)" || { echo "$pr"; exit 1; }
+    pr="$("$plan_bin" script run scripts/lua/resolve-open-pr.lua -- main linux-next)" || { echo "$pr"; exit 1; }
     existing_pr="${pr#ok:open-pr:}"
 fi
 echo "PR #${existing_pr}"
@@ -176,8 +197,8 @@ echo "PR #${existing_pr}"
 > pull request that does not exist. The re-query after creation had the same
 > shape, so a creation that silently failed produced `PR #null` too.
 >
-> `scripts/resolve-open-pr.sh` asserts a positive fact and, like its sibling
-> `resolve-release-run.sh`, keeps "gh failed" distinct from "gh has nothing to
+> `scripts/lua/resolve-open-pr.lua` asserts a positive fact and, like its sibling
+> `scripts/lua/resolve-release-run.lua`, keeps "gh failed" distinct from "gh has nothing to
 > say" — here that distinction decides between retrying and creating a PR.
 
 Update the PR body with today's `${new_tag}` even if reusing — the human reviewer should see which version is being shipped.
@@ -256,6 +277,27 @@ scripts/release-freeze.sh set "${release_source_branch:-linux-next}" "cut ${new_
 # -> ok:freeze-set:refs/tillandsias/freeze/<branch>/<host>/<epoch>
 # A `refused:freeze:unreachable:*` here is a STOP: an unreachable origin means
 # the cut cannot publish either. Do not proceed with an undeclared freeze.
+#
+# LANDING A FIX TO THE CUT WHILE FROZEN (order 1265-8qr6). The hook refuses
+# the cut host's own code push like anyone's. Do NOT clear for it: a clear
+# leaves origin with no marker for the whole land, gate included, and every
+# host reads ok:freeze-none. Hand the freeze over instead:
+#   scripts/release-freeze.sh land "${release_source_branch:-linux-next}"
+#   # -> ok:freeze-landing:refs/tillandsias/freeze-landing/<branch>/<host>/<epoch>
+#   #    (written BEFORE the freeze marker goes; status reads
+#   #    frozen-landing:<branch>:by=<host>)
+#   ... land the fix ...
+#   scripts/release-freeze.sh set "${release_source_branch:-linux-next}"
+#   # the re-freeze writes the freeze marker BEFORE the landing marker goes
+# The land queue runs only on the cut host, and the cut host decides when to
+# start it, so hold the queue during a land: while the landing marker is live,
+# land the cut's fix alone and start no queue run until the re-freeze. The
+# queue cannot tell the cut's fix from anyone else's candidate (identity at
+# push time is self-declared), so this is procedure, not a check.
+# For every other host, frozen-landing means HOLD code exactly as frozen:
+# only ok:freeze-none is clear. There is no cut-host exemption in the hook;
+# host identity at push time is self-declared, so the freeze is a
+# coordination signal, not an authentication boundary.
 
 # THE GATE. This is the whole safety net now — there is nothing server-side.
 ./build.sh --ci-full || { echo "gate failed — do NOT merge"; exit 1; }
@@ -293,6 +335,11 @@ Use `--merge` (not `--squash`): the linux-next history is the audit log of the d
 
 ---
 
+**Cloud budget refusal (order 1966-47vt).** Before merging, re-read
+`cloud.usage`: when Cloudflare `workers_builds_minutes` used is ≥ 2,700 of
+3,000 for the month, do NOT merge to main unless the fix is urgent; say so in
+the cycle outcome.
+
 ## 4 — Bump VERSION on main via PR (branch protection, order 476)
 
 `main` has server-side branch protection (enabled 2026-07-28, order 476
@@ -308,7 +355,7 @@ content at all. Step 3's local gate is what stands in for it, and it already ran
 against this tree. **But the bump branch still needs its own `./build.sh
 --check` before the push** (measured on the v56.9.2.1 cut, 2026-09-02): the
 pre-push hook compares the gate STAMP against the tree bytes, and the bump
-changes VERSION plus every crate's `Cargo.toml` — so the push is refused with
+changes VERSION — so the push is refused with
 "the tree changed since ./build.sh --check last passed". Run
 `TILLANDSIAS_CLASS_SELECTOR=off TILLANDSIAS_SKIP_VERSION_BUMP=1 ./build.sh --check`
 on the bump branch. The selector must be OFF here: since 765-xpct a plain
@@ -319,6 +366,10 @@ has no usable local base"). Measured on the v56.9.23.1 cut, one wasted gate.
 The same applies to the step-5 back-merge gate. Then
 `git add Cargo.lock` and `--amend` it into the bump commit if the check
 touched it (still VERSION + Cargo only, 702-eusw), then push.
+**Corrected 2026-10-17 (order 1768-2k56):** the bump changes VERSION ONLY;
+the crates' `Cargo.toml` versions do not move (measured on the v56.10.16.2
+cut). The `git add` below still names them so a future bump that does touch
+them is not silently left out.
 
 ```bash
 git checkout main
@@ -456,7 +507,10 @@ git fetch origin
 git merge origin/main          # back-merge the VERSION bump; merge, never rebase
 TILLANDSIAS_CLASS_SELECTOR=off TILLANDSIAS_SKIP_VERSION_BUMP=1 ./build.sh --check
                                # the merge changed VERSION, so the gate stamp is
-                               # stale and the pushes below would be refused
+                               # stale and the pushes below would be refused.
+                               # MEASURED 2026-10-17 (1768-2k56): this is a ~3 s
+                               # memo hit, not a full gate; the bytes it covers
+                               # already passed step 3's gate
 
 # CLEAR THE FREEZE BEFORE THE BACK-MERGE PUSH, and note WHY it is here rather
 # than at the end of the cut (order 1176-9vqn): the back-merge push below is
@@ -467,13 +521,15 @@ TILLANDSIAS_CLASS_SELECTOR=off TILLANDSIAS_SKIP_VERSION_BUMP=1 ./build.sh --chec
 # declared policy (hold code lands on the release branch from the gate start to
 # the stage-2 back-merge push) expressed as a lifetime rather than a promise.
 scripts/release-freeze.sh clear "${release_source_branch:-linux-next}"
-# -> ok:freeze-cleared:<n>; clearing removes every marker for the branch,
-#    whoever set it, so a coordinator can always clear a freeze another host
+# -> ok:freeze-cleared:<n>; clearing removes every marker for the branch
+#    (freeze and landing markers alike), whoever set it, so a coordinator can always clear a freeze another host
 #    declared. `ok:freeze-cleared:0` means it was already clear — not an error.
 
 # NOW both pushes succeed. Order between them does not matter; both are gated
 # on the back-merge above, not on each other. The tag push is unaffected by a
-# freeze either way: the check only looks at refs/heads/*.
+# freeze either way: the check only looks at refs/heads/*. A tag on a commit
+# already on origin/main skips the gate stamp (1768-2k56); release-preflight and
+# the version guard still run on it, which is the 898-zhf3 ordering above.
 git push origin "${new_tag}"
 git push origin "${release_source_branch:-linux-next}"
 ```
@@ -498,12 +554,25 @@ so this one push unblocks the fleet. No `--no-verify` is ever needed —
 
 ## 6 — Trigger the release workflow
 
-`release.yml` is `workflow_dispatch`-only. The skill explicitly triggers it with the new tag, never via `on: push: tags:` (the workflow is intentionally manual to keep release authorship traceable).
+`release.yml` is `workflow_dispatch`-only. The skill explicitly triggers it, never via `on: push: tags:` (the workflow is intentionally manual to keep release authorship traceable).
+
+**One dispatch, ON MAIN, with the version as input (order 1953-jmvb).**
+Operator ruling 2026-11-01: "let's drop the compiler build, and start the
+release from main". The run's ref is `refs/heads/main`, so the Nix and
+cargo caches it saves are restored by the next release inside the ONE daily
+cloud build — from a tag ref they never were (1950-b4f3: five releases, zero
+restores, 66-min seed run cancelled by the operator). The workflow refuses
+any other ref, reads VERSION from main's tree, and creates `v<VERSION>` at
+its own SHA or verifies the tag step 5 pushed points there. The Sigstore SAN
+is `release.yml@refs/heads/main`. litmus:release-is-one-cloud-build refuses
+a dispatch on any other ref or a seed input. Main's HEAD must be the
+bump-merge SHA the tag names (step 5 asserts that) — do not push anything
+to main between step 5 and this dispatch.
 
 ```bash
-gh workflow run release.yml --ref "${new_tag}"
+gh workflow run release.yml --ref main -f version="${new_version}"
 sleep 5
-gh run list --workflow=release.yml --branch="${new_tag}" --limit 1
+gh run list --workflow=release.yml --branch=main --limit 1
 ```
 
 (The old `recipe-publish.yml` custom-rootfs workflow was removed in the 2026-06 Fedora pivot — Windows/macOS now fetch official Fedora WSL/Cloud images directly, so there is no rootfs CI to coordinate with anymore.)
@@ -513,7 +582,8 @@ gh run list --workflow=release.yml --branch="${new_tag}" --limit 1
 ## 7 — Wait for the release build + surface artifacts
 
 ```bash
-run_id="$(scripts/resolve-release-run.sh "${new_tag}")" || { echo "$run_id"; exit 1; }
+plan_bin="$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" || { echo "refused:no-plan-binary"; exit 1; }
+run_id="$("$plan_bin" script run scripts/lua/resolve-release-run.lua -- "${new_tag}")" || { echo "$run_id"; exit 1; }
 run_id="${run_id#ok:release-run:}"
 gh run watch "${run_id}"                     # blocks until green or red
 assets="$(gh release view "${new_tag}" --json assets --jq '.assets[].name')"
@@ -559,9 +629,9 @@ platform asset.
 > result set `--jq '.[0].databaseId'` prints the literal `null`, so a bare
 > emptiness test is not enough either.
 >
-> `scripts/resolve-release-run.sh` asserts a positive fact and separates "gh
+> `scripts/lua/resolve-release-run.lua` asserts a positive fact and separates "gh
 > failed" from "gh had nothing to say" — they are different faults.
-> Pinned by `scripts/test-resolve-release-run.sh` (6/6, fake `gh`, no network).
+> Pinned by `scripts/lua/test-resolve-release-run.lua` (7 arms, fake `gh`, no network).
 > Found by the 601-462g audit, in this runbook.
 
 The Linux Silverblue smoke-test artifact is the `tillandsias-linux-x86_64` musl binary. Surface its URL to the user.
@@ -585,6 +655,8 @@ Append a one-line entry to `plan/issues/linux-next-work-queue-2026-05-25.md`:
 ```
 - <UTC>  `<merge_sha>`  Release ${new_tag} — merged PR #${existing_pr} to main, tagged, workflow_dispatch triggered. Linux build: <nix_build_duration> (Nix cache: <hit|miss>), total run: <total_run_time>. Linux artifact: <browser_download_url>.
 ```
+
+Add the `cloud.usage` reading to that entry: `cloud: cloudflare <used>/3000 min, github cache <bytes>/10GiB` (order 1966-47vt).
 
 **Also record the release in the README ledger** (operator directive
 2026-07-16; order 380) — **APPEND for a new tag, EDIT for a tag that already
@@ -631,14 +703,40 @@ line per the semantic-distillation policy.
 
 **You are TOLD when that threshold is crossed — you no longer have to notice it
 here** (order 914-nkc4). `scripts/release-preflight.sh` runs
-`scripts/check-ledger-distillation.sh`, which reports
-`due:ledger-distillation:<n>-rows:threshold=<t>` and names the destination line.
+`scripts/lua/check-ledger-distillation.lua` (ported from the .sh by 1879-5jkt), which reports
+`due:ledger-distillation:<n>-rows:threshold=<t> (advisory)` and names the destination line.
 It is ADVISORY and cannot refuse a cut: an over-long table costs a long README,
 never a false verdict. The threshold lives in that script rather than in this
 sentence, so the number cannot drift between the two. This paragraph used to be
 the whole mechanism, and the table reached 19 rows — nearly double — with no row
 ever distilled, because a sentence in a runbook step is something a reader is
 expected to notice while doing something else.
+
+**Append the release's observatorium snapshot** (order 1661-vckd). The
+dashboard at observatorium.tillandsias.org plots one durable observation per
+release, and its durable storage is THIS repository: Cloudflare's deploy only
+reads `observatorium/history/snapshots.jsonl`, it never writes it (it has no
+push credential, and must not). So the cut appends exactly one line, naming
+the tag, in the same ledger push.
+
+This line is the dashboard's HEADLINE CentiColon grade. Workers Builds runs no
+litmus, so a deploy can trace a requirement but never positively test one; only
+a host with recorded litmus results can. So the cut records a pre-build litmus
+run on THIS tree first, then grades. `collect.mjs` refuses to append a
+release snapshot whose grade is unmeasured or graded over no recorded results:
+
+```bash
+scripts/run-litmus-test.sh --phase pre-build --compact   # records per-test results for this tree's bytes
+(cd observatorium && node scripts/build.mjs --release-snapshot "${new_tag}")
+tail -1 observatorium/history/snapshots.jsonl | grep -q "\"release\":\"${new_tag}\"" \
+  || { echo "observatorium snapshot does not name ${new_tag}"; exit 1; }
+git add observatorium/history/snapshots.jsonl
+```
+
+It builds `tillandsias-plan` from this checkout (or uses `TILLANDSIAS_PLAN_BIN`)
+to fold the plan and grade CentiColons; a metric it cannot observe is recorded
+as an explicit gap in the line, never as a zero. A failing litmus test does not
+block the snapshot: it un-earns its requirements, and the grade says so.
 
 Push the ledger update to `linux-next` so other hosts and the next work-loop see the release happened.
 
@@ -668,7 +766,7 @@ branch is not ahead of upstream.
   withhold guard runs whenever the signing account is absent). Step 7's asset
   check should therefore expect the HONEST WITHHOLD on unsigned builds, not
   flag the MSIX missing. The Store channel is unaffected: Microsoft re-signs
-  submitted MSIX at $0 (776-g6r3), and Store submission uses a locally built
+  submitted MSIX free of charge (776-g6r3), and Store submission uses a locally built
   manifest-legal package, not the release asset.
 - **NEVER cancel an in-flight release** — let it complete or fail, then handle in the next cycle.
 - **NEVER end a cut without the step-5 back-merge pushed to the source branch.**
@@ -684,7 +782,7 @@ If any STEP fails:
 - **STEP 3 CI fails**: surface the failing run URL, do NOT merge, do NOT tag. The next 24-hour cycle retries. The work-loop continues to land fixes meanwhile.
 - **STEP 5 tag-push fails (existing tag)**: another run beat us. Skip release; cycle ends successfully (someone else released).
 - **STEP 5 back-merge push fails**: the fleet is blocked until it lands. Fixing and pushing the back-merge takes priority over everything else in the cycle — the refusal siblings are seeing names this exact remedy, so leaving it undone strands every host that reads it (order 800-vk2p).
-- **STEP 6 workflow trigger fails**: the tag is on main; user can manually run `gh workflow run release.yml --ref ${new_tag}`. Surface a clear next-step instruction.
+- **STEP 6 workflow trigger fails**: the tag is on main; user can manually run `gh workflow run release.yml --ref main -f version=${new_version}` (1953-jmvb: on main, never on the tag). Surface a clear next-step instruction.
 - **STEP 7 release build fails**: the tag exists on main but no GitHub Release was published. Next cycle does NOT retry the tag — it bumps to N+1. The orchestrator deals with the failed build separately.
 
 ---

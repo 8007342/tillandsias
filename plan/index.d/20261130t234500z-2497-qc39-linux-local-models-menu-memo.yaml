@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo at the coordinator's request, splitting 2492-tdev (2026-11-30).
+packets:
+  - packet_id: linux-tray-local-models-menu
+    order: 2497-qc39
+    status: blocked
+    blocked_by: [2471-5awp]
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [tray, lemonade, devices, npu, gpu, linux]
+    estimated_hours: 6
+    related: [2492-tdev, 2457-lcat, 2471-5awp]
+    title: |
+      The Linux tray gets the Local models menu, fed by host_devices (sysfs) and the shared local_models catalog
+    context: |
+      2492-tdev moved HostDevices and recommend() into tillandsias-core::local_models, and added the Linux sysfs
+      detector in tillandsias-headless::host_devices. No Linux tray menu consumes it yet. Blocked on 2471-5awp,
+      which decides which Linux backend (Vulkan llama.cpp / sd-cpp, amdxdna) the menu pulls into.
+    verifiable_closure: |
+      A Linux tray unit test over a fixture sysfs tree shows the menu recommending an NPU row on an xdna host and
+      a GPU row sized against floor(carveout + GTT). Red today, because no Linux menu exists.
+    unscoreable: "unpinnable-until-the-guard-exists: cargo unit test in the Linux tray crate, written with the menu"
+    next_action: After 2471-5awp lands its backend choice, mirror the Windows lemonade_models menu on Linux.

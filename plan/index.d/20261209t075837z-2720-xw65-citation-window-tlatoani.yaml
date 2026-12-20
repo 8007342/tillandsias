@@ -1,0 +1,21 @@
+packets:
+  - packet_id: order-citations-resolve-sees-every-order-on-a-trace-line
+    order: 2720-xw65
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [traceability, guard, plan-ledger]
+    estimated_hours: 2
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:order-citations-trace-line-window"
+    owned_files: [scripts/lua/check-order-citations-resolve.lua, scripts/lua/test-order-citations-resolve.lua]
+    title: |
+      check-order-citations-resolve saw only the orders within 60 characters of @trace, so an unfiled order later on a long @trace line passed (#2160)
+    context: |
+      Found 2026-12-09 on tlatoanis-macbook-air, coordinator-assigned. #2160 cited 2717-7v6d, unfiled, in 13 tracked lines and passed. 12 of those were bare prose tokens, which the guard deliberately does not treat as citations: a measured widening to bare NNNN-xxxx tokens in scripts/ crates/ images/ methodology/ hits 293 unresolved tokens, mostly fixture ids and phrases like 100-byte, so it is not a viable gate. The 13th WAS a citation: line 1 of test-fragment-status-loss.lua, `@trace spec:ci-release, order:783-xyk5, ...` with eight orders and 2717-7v6d last. The pattern '@trace[^"]{0,60}order:ID' under grep -o captures only the orders inside the first 60 characters after @trace (three of the eight).
+      Fix: the window now chains per hop, so each further order counts when within 60 non-quote characters of the previous one; a quoted "@trace" still claims nothing after its quote. Measured on the trunk tree: 47 orders become visible, all of which resolve, so the fix reds nothing. The fixed guard immediately refused this packet's own unfiled citation in its header, before this row was filed.
+    exit_criteria:
+      - test-order-citations-resolve arm 10 (an unfiled order at the end of a long @trace line) is refused, and it is RED against the pre-fix guard (measured)
+      - arm 11 (the same line, filed) passes, and arm 12 (a quoted @trace) claims nothing

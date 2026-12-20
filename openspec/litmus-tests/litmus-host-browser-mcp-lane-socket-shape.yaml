@@ -31,7 +31,7 @@ description: >
   refusal of McpFrame on the shared postcard control socket. Replaces the
   retired frame-shape litmus, which pinned the deleted McpFrame transport.
 severity: medium
-size: instant
+size: quick
 
 preconditions:
   - workspace contains crates/tillandsias-headless/src/tray/mod.rs
@@ -39,6 +39,10 @@ preconditions:
   - workspace contains images/default/config-overlay/mcp/host-browser.sh
 
 critical_path:
+  - step: "the passed-count pins are floors with 0 failed, and the retired exact pins refuse growth (1929-gfxy)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-count-floors.lua 2>&1"
+    timeout_ms: 30000
+    expected_behavior: "ok:litmus-count-floors:9/9"
   - step: "LIVE NEGATIVE: McpFrame on the shared control socket is refused as Unsupported"
     # ORDER 925-erjs. Was `grep -A12 … | grep -F 'ErrorCode::Unsupported'`, and
     # the arm's own COMMENT says "refused with ErrorCode::Unsupported" two lines
@@ -56,13 +60,22 @@ critical_path:
     timeout_ms: 5000
     expected_behavior: "ok: refusal is diagnostic"
 
-  - step: "Req: each lane gets its own socket dir, bind-mounted at /run/host/tillandsias-mcp"
-    command: "grep -F 'mcp_socket_host_dir_for_lane' crates/tillandsias-headless/src/tray/mod.rs >/dev/null && grep -F '/run/host/tillandsias-mcp' crates/tillandsias-headless/src/tray/mod.rs >/dev/null && echo 'ok: per-lane socket wiring present'"
-    timeout_ms: 5000
-    expected_behavior: "ok: per-lane socket wiring present"
+  - step: "Req: each lane gets its own socket dir, bind-mounted at /run/host/tillandsias-mcp, with TILLANDSIAS_CONTROL_SOCKET at its mcp.sock"
+    # ORDER 1900-5tmr. Was two greps of tray/mod.rs; order 776-jcf3 moved the
+    # lane launch into main.rs and both went red on linux-next while the
+    # wiring itself was intact. Now the two tests that build the real lane
+    # launch -- the container spec and the CLI forge-args builder, which each
+    # carry their own copy of the mount and env -- and assert both together.
+    # NEGATIVE CONTROL (2026-10-26): pointing EITHER copy of
+    # TILLANDSIAS_CONTROL_SOCKET at /nope fails its test.
+    command: "cargo test -q -p tillandsias-headless --bin tillandsias --features tray,listen-vsock mounts_only_per_lane_mcp_dir 2>&1"
+    timeout_ms: 600000
+    # A FLOOR, not an exact count (1929-gfxy's sweep): the filter is a
+    # substring, so a third mounts_only_per_lane_mcp_dir test must not refuse.
+    success_pattern: "test result: ok\\. ([2-9]|[1-9][0-9]+) passed; 0 failed"
 
-  - step: "Req: the lane's control-socket env points at the per-lane mcp.sock"
-    command: "grep -F '/run/host/tillandsias-mcp/mcp.sock' crates/tillandsias-headless/src/tray/mod.rs >/dev/null && grep -F 'TILLANDSIAS_CONTROL_SOCKET' images/default/config-overlay/mcp/host-browser.sh >/dev/null && echo 'ok: bridge and launcher agree on the lane socket'"
+  - step: "Req: the bridge reads the lane socket from TILLANDSIAS_CONTROL_SOCKET"
+    command: "grep -F 'TILLANDSIAS_CONTROL_SOCKET' images/default/config-overlay/mcp/host-browser.sh >/dev/null && echo 'ok: bridge and launcher agree on the lane socket'"
     timeout_ms: 5000
     expected_behavior: "ok: bridge and launcher agree on the lane socket"
 
@@ -80,19 +93,19 @@ critical_path:
     expected_behavior: "Vsock) => Unsupported"
 
   - step: "BEHAVIOUR: the per-line cap refuses an oversized request and the stream resyncs"
-    command: "cargo test -q -p tillandsias-headless --features tray --bin tillandsias tray::tests::mcp_oversized_request_line_is_refused_and_the_stream_resyncs -- --exact 2>&1 | tail -3"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-headless --cargo-arg --features --cargo-arg tray --cargo-arg --bin --cargo-arg tillandsias --filter tray::tests::mcp_oversized_request_line_is_refused_and_the_stream_resyncs --require-ok tray::tests::mcp_oversized_request_line_is_refused_and_the_stream_resyncs --name oversized-request-resyncs"
     timeout_ms: 300000
-    success_pattern: "test result: ok. 1 passed"
+    success_pattern: "ok:oversized-request-resyncs"
 
   - step: "BEHAVIOUR: an oversized response is replaced by a typed error that keeps the id"
-    command: "cargo test -q -p tillandsias-headless --features tray --bin tillandsias tray::tests::mcp_oversized_response_is_replaced_with_a_typed_error -- --exact 2>&1 | tail -3"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-headless --cargo-arg --features --cargo-arg tray --cargo-arg --bin --cargo-arg tillandsias --filter tray::tests::mcp_oversized_response_is_replaced_with_a_typed_error --require-ok tray::tests::mcp_oversized_response_is_replaced_with_a_typed_error --name oversized-response-typed"
     timeout_ms: 300000
-    success_pattern: "test result: ok. 1 passed"
+    success_pattern: "ok:oversized-response-typed"
 
   - step: "BEHAVIOUR: the lane transport serializes — pipelined requests answer in order"
-    command: "cargo test -q -p tillandsias-headless --features tray --bin tillandsias tray::tests::mcp_lane_transport_serializes_one_call_at_a_time -- --exact 2>&1 | tail -3"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-headless --cargo-arg --features --cargo-arg tray --cargo-arg --bin --cargo-arg tillandsias --filter tray::tests::mcp_lane_transport_serializes_one_call_at_a_time --require-ok tray::tests::mcp_lane_transport_serializes_one_call_at_a_time --name lane-transport-serializes"
     timeout_ms: 300000
-    success_pattern: "test result: ok. 1 passed"
+    success_pattern: "ok:lane-transport-serializes"
 
   - step: "Req: no unbindable concurrency limit was left behind (779-dqsv)"
     # The semaphore could never fire under a sequential transport. If it

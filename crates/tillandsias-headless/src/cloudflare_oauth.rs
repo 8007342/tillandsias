@@ -2,8 +2,11 @@
 // @trace openspec/changes/cloudflare-login-and-fleet-vpn/specs/cloudflare-auth/spec.md
 //! The Cloudflare OAuth core: `begin`, `exchange`, `refresh`, `revoke`.
 //!
-//! Cloudflare offers no device grant (design.md, Decision 1; research §1 of
-//! `plan/issues/cloudflare-login-fleet-vpn-design-2026-09-29.md`), so this is
+//! Cloudflare offered no device grant when this was designed (design.md,
+//! Decision 1; research §1 of
+//! `plan/issues/cloudflare-login-fleet-vpn-design-2026-09-29.md`; its
+//! discovery document lists one as of 2026-10-14, see
+//! [`DEVICE_CODE_GRANT_TYPE`]), so this is
 //! Authorization Code + PKCE (`S256`), implemented as pure functions over an
 //! injected [`HttpClient`] trait object — the same seam
 //! `GitHubTokenStore` gives the GitHub token bundle, so ordering rules are
@@ -13,7 +16,7 @@
 //! constructs no [`ReqwestHttpClient`] at all, only the in-file
 //! `MockHttpClient`; the real client is exercised, over real loopback, by
 //! the `#[ignore]`d tests in `loopback_tests` below, which
-//! `scripts/test-cloudflare-oauth-core.sh` runs explicitly.
+//! `scripts/lua/test-cloudflare-oauth-core.lua` runs explicitly.
 //!
 //! # What is NOT in this module
 //!
@@ -24,12 +27,14 @@
 //! - **Token storage** (Vault paths, rotation scheduler) is 1505-iysn /
 //!   1505-8w1c (Decision 2). [`Bundle`] is handed back in memory; nothing
 //!   here writes to disk.
-//! - **The device grant itself.** Cloudflare does not offer one. The
-//!   "device-flow shape... kept as an adapter" is [`device_grant_note`]: it
-//!   reads the discovery document's `grant_types_supported` the same way
-//!   `parse_device_code_response` reads a device-code reply, and reports
-//!   the absence (or, the day Cloudflare ever lists it, the presence) as a
-//!   `note:` line — never a fabricated device flow.
+//! - **The device grant** is now here too (1758-wdvf): Cloudflare's
+//!   discovery lists it and its endpoint (measured 2026-10-17), so
+//!   [`discover_device_grant`], [`device_authorize`] and [`device_poll`]
+//!   implement RFC 8628 over the same [`HttpClient`]. It is offered only
+//!   when discovery names BOTH the grant and the endpoint, and a client
+//!   Cloudflare refuses it to is a typed [`DeviceStart::Refused`] the login
+//!   falls back from. [`device_grant_note`] remains the one place the
+//!   grant's presence is decided.
 //!
 //! # PKCE and state, concretely
 //!
@@ -41,7 +46,7 @@
 //! returned `state` against the one `begin` minted BEFORE calling
 //! `http.post_form` at all — a state mismatch never reaches the network,
 //! which is exactly what
-//! `scripts/test-cloudflare-oauth-core.sh` and this module's own
+//! `scripts/lua/test-cloudflare-oauth-core.lua` and this module's own
 //! `loopback_state_mismatch_makes_zero_token_requests` prove against the
 //! fake's ledger, not just against the fake's HTTP response.
 //!
@@ -68,19 +73,30 @@ use sha2::{Digest, Sha256};
 pub const CLOUDFLARE_BASE_URL_DEFAULT: &str = "https://dash.cloudflare.com";
 
 /// The public OAuth client id (`token_endpoint_auth_method: none` — no
-/// client secret exists in this binary or in Vault). Cloudflare Apps are
-/// operator-created and irreversible once made public (design.md Risks), so
-/// this compiles in a placeholder until the operator registers the real
-/// App; `TILLANDSIAS_CLOUDFLARE_CLIENT_ID` overrides it everywhere,
-/// including in every fixture.
-pub const CLOUDFLARE_APP_CLIENT_ID: &str = "tillandsias-cloudflare-app-client-id-unregistered";
+/// client secret exists in this binary or in Vault). ORDER 1718-adra: the
+/// "Tillandsias" OAuth client the operator registered on 2026-10-14
+/// (Private: only members of the operator's Cloudflare account can authorize
+/// it; going public needs a logo, a client URL and DNS TXT verification and
+/// cannot be undone, design.md Risks). `TILLANDSIAS_CLOUDFLARE_CLIENT_ID`
+/// overrides it everywhere, including in every fixture.
+pub const CLOUDFLARE_APP_CLIENT_ID: &str = "d9d1303782dfe45c7e2d7bb9ce89c8a8";
 
-/// The device-code grant's URN, as `grant_types_supported` would spell it if
-/// Cloudflare ever listed it (RFC 8628 §1's registered value). Cloudflare
-/// does not support this grant today; this constant exists so
-/// [`device_grant_note`] has something exact to compare against, and so the
-/// fake server's `TILLANDSIAS_FAKE_CLOUDFLARE_GRANT_TYPES` knob can be set
-/// to exactly this string in a fixture.
+/// Every request names Tillandsias. MEASURED 2026-10-14: Cloudflare's
+/// discovery URL answers 403 to Python's default `Python-urllib/3.9`
+/// User-Agent and 200 to reqwest's (none) and curl's. That this client
+/// sends none at all only works by luck.
+/// 1993-cver: the release version comes from VERSION (the crate version is
+/// frozen so a release bump never moves Cargo.lock or the deps derivations).
+fn user_agent() -> String {
+    format!("tillandsias/{}", crate::VERSION.trim())
+}
+
+/// The device-code grant's URN (RFC 8628 §1's registered value). Cloudflare's
+/// discovery document LISTS it as of 2026-10-14 (measured, with a
+/// `device_authorization_endpoint`), which is what [`device_grant_note`]
+/// announces. Whether Cloudflare grants it to a third-party client is not
+/// yet measured. The fake server's `TILLANDSIAS_FAKE_CLOUDFLARE_GRANT_TYPES`
+/// knob can be set to exactly this string in a fixture.
 pub const DEVICE_CODE_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 /// RFC 7636 §4.1: the code verifier is 43..=128 characters. 64 random bytes,
@@ -119,6 +135,9 @@ pub fn client_id() -> String {
 pub struct HttpResponse {
     pub status: u16,
     pub body: String,
+    /// 2013-rlcd: the `Retry-After` header in seconds, when the server sent one
+    /// as an integer. A client honours it before asking again.
+    pub retry_after_s: Option<u64>,
 }
 
 impl std::fmt::Debug for HttpResponse {
@@ -153,13 +172,20 @@ fn transport_error(method: &str, e: &reqwest::Error) -> String {
 /// so `cargo test -p tillandsias-headless cloudflare_oauth` never
 /// constructs a [`ReqwestHttpClient`]; only the `#[ignore]`d
 /// `loopback_tests` (run explicitly by
-/// `scripts/test-cloudflare-oauth-core.sh`) do.
+/// `scripts/lua/test-cloudflare-oauth-core.lua`) do.
 pub trait HttpClient {
     /// `GET url`, no request body.
     fn get(&self, url: &str) -> Result<HttpResponse, String>;
     /// `POST url` with an `application/x-www-form-urlencoded` body built
     /// from `form`, in order.
     fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<HttpResponse, String>;
+    /// `GET url` with `Authorization: Bearer <bearer>`, no request body: the
+    /// read-only Cloudflare tools' only way to the API (1772-irs3). There is
+    /// deliberately no bearer POST/PUT/DELETE on this seam. Clients that never
+    /// call the API keep this default refusal.
+    fn get_with_bearer(&self, _url: &str, _bearer: &str) -> Result<HttpResponse, String> {
+        Err("refused:cloudflare-login:transport-get-unsupported".into())
+    }
 }
 
 /// The real client: `reqwest` behind a short-lived current-thread `tokio`
@@ -201,6 +227,7 @@ impl HttpClient for ReqwestHttpClient {
         run_blocking(async move {
             let client = reqwest::Client::builder()
                 .timeout(timeout)
+                .user_agent(user_agent())
                 .build()
                 .map_err(|_| "refused:cloudflare-login:transport-client".to_string())?;
             let resp = client
@@ -209,8 +236,39 @@ impl HttpClient for ReqwestHttpClient {
                 .await
                 .map_err(|e| transport_error("get", &e))?;
             let status = resp.status().as_u16();
+            let retry_after_s = retry_after_secs(resp.headers());
             let body = resp.text().await.map_err(|e| transport_error("get", &e))?;
-            Ok(HttpResponse { status, body })
+            Ok(HttpResponse {
+                status,
+                body,
+                retry_after_s,
+            })
+        })
+    }
+
+    fn get_with_bearer(&self, url: &str, bearer: &str) -> Result<HttpResponse, String> {
+        let url = url.to_string();
+        let bearer = bearer.to_string();
+        let timeout = self.timeout;
+        run_blocking(async move {
+            let client = reqwest::Client::builder()
+                .timeout(timeout)
+                .user_agent(user_agent())
+                .build()
+                .map_err(|_| "refused:cloudflare-login:transport-client".to_string())?;
+            let resp = client
+                .get(&url)
+                .bearer_auth(&bearer)
+                .send()
+                .await
+                .map_err(|e| transport_error("get", &e))?;
+            let status = resp.status().as_u16();
+            let body = resp.text().await.map_err(|e| transport_error("get", &e))?;
+            Ok(HttpResponse {
+                retry_after_s: None,
+                status,
+                body,
+            })
         })
     }
 
@@ -224,6 +282,7 @@ impl HttpClient for ReqwestHttpClient {
         run_blocking(async move {
             let client = reqwest::Client::builder()
                 .timeout(timeout)
+                .user_agent(user_agent())
                 .build()
                 .map_err(|_| "refused:cloudflare-login:transport-client".to_string())?;
             let resp = client
@@ -233,10 +292,28 @@ impl HttpClient for ReqwestHttpClient {
                 .await
                 .map_err(|e| transport_error("post", &e))?;
             let status = resp.status().as_u16();
+            let retry_after_s = retry_after_secs(resp.headers());
             let body = resp.text().await.map_err(|e| transport_error("post", &e))?;
-            Ok(HttpResponse { status, body })
+            Ok(HttpResponse {
+                status,
+                body,
+                retry_after_s,
+            })
         })
     }
+}
+
+/// 2013-rlcd: `Retry-After` as whole seconds. The HTTP-date form is ignored
+/// (the caller then uses its own backoff), and the value is capped at 10 min
+/// so a hostile header cannot park the client for hours.
+fn retry_after_secs(h: &reqwest::header::HeaderMap) -> Option<u64> {
+    h.get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .map(|s| s.min(600))
 }
 
 /// The OpenID discovery document, narrowed to what this module reads.
@@ -250,6 +327,10 @@ struct Discovery {
     revocation_endpoint: Option<String>,
     #[serde(default)]
     grant_types_supported: Vec<String>,
+    /// RFC 8628 §4 (1758-wdvf). Present in Cloudflare's discovery as of
+    /// 2026-10-17 (measured by the coordinator).
+    #[serde(default)]
+    device_authorization_endpoint: Option<String>,
 }
 
 fn fetch_discovery(http: &dyn HttpClient, base_url: &str) -> Result<Discovery, String> {
@@ -282,8 +363,8 @@ pub fn discover_revocation_endpoint(
 }
 
 /// The device-grant adapter (design.md Decision 1: "The GitHub device-flow
-/// shape is kept as an adapter"). Cloudflare does not support
-/// [`DEVICE_CODE_GRANT_TYPE`] today; this reports whichever is true rather
+/// shape is kept as an adapter"). Cloudflare's discovery has listed
+/// [`DEVICE_CODE_GRANT_TYPE`] since at least 2026-10-14; this reports whichever is true rather
 /// than assuming the absence, so the switch — if Cloudflare ever ships one
 /// — is a discovery-driven note, not a code change nobody remembers to
 /// make. Pure and separately unit-tested so the decision does not depend on
@@ -355,6 +436,18 @@ pub struct Pending {
     /// when this is `Some`.
     pub device_grant_note: Option<&'static str>,
     verifier: String,
+    /// 2013-rlcd: the relay secret `s`. The state carries only `H(s)`, and the
+    /// relay releases the code only to a poll presenting `s`. Like the
+    /// verifier it is not `pub` and is redacted from `Debug`.
+    relay_secret: String,
+}
+
+impl Pending {
+    /// 2013-rlcd: the secret the relay poll presents. Only the poll body ever
+    /// carries it: never a URL, argv, a log or a refusal.
+    pub fn relay_secret_for_poll(&self) -> &str {
+        &self.relay_secret
+    }
 }
 
 impl std::fmt::Debug for Pending {
@@ -368,6 +461,7 @@ impl std::fmt::Debug for Pending {
             .field("revocation_endpoint", &self.revocation_endpoint)
             .field("device_grant_note", &self.device_grant_note)
             .field("verifier", &"<redacted>")
+            .field("relay_secret", &"<redacted>")
             .finish()
     }
 }
@@ -487,7 +581,14 @@ pub fn begin(
         eprintln!("{note}");
     }
 
-    let state = random_urlsafe(STATE_RANDOM_BYTES);
+    // 2013-rlcd: state = nonce . H(s), so whoever sees the state (the QR, the
+    // URL, the browser history) cannot claim the relay's result.
+    let relay_secret = random_urlsafe(STATE_RANDOM_BYTES);
+    let state = format!(
+        "{}.{}",
+        random_urlsafe(STATE_RANDOM_BYTES),
+        s256_challenge(&relay_secret)
+    );
     let verifier = random_urlsafe(VERIFIER_RANDOM_BYTES);
     debug_assert!(
         (43..=128).contains(&verifier.len()),
@@ -523,13 +624,14 @@ pub fn begin(
         revocation_endpoint: discovery.revocation_endpoint,
         device_grant_note,
         verifier,
+        relay_secret,
     })
 }
 
 /// Step 3: check `returned_state` against `pending.state` BEFORE any
 /// network call — a mismatch is `Err` and `http.post_form` is never
 /// invoked, which is what
-/// `scripts/test-cloudflare-oauth-core.sh` and
+/// `scripts/lua/test-cloudflare-oauth-core.lua` and
 /// `loopback_tests::loopback_state_mismatch_makes_zero_token_requests`
 /// assert against the fake's ledger (not just the return value: moving
 /// this check after the request would still return the same `Err` string
@@ -539,6 +641,26 @@ pub fn exchange(
     pending: &Pending,
     returned_state: &str,
     code: &str,
+) -> Result<Bundle, String> {
+    exchange_with_retry(
+        http,
+        pending,
+        returned_state,
+        code,
+        EXCHANGE_CONNECT_BACKOFF,
+    )
+}
+
+/// Token-exchange attempts when the POST fails to connect (1759-3ezn).
+const EXCHANGE_CONNECT_ATTEMPTS: usize = 3;
+const EXCHANGE_CONNECT_BACKOFF: Duration = Duration::from_millis(750);
+
+fn exchange_with_retry(
+    http: &dyn HttpClient,
+    pending: &Pending,
+    returned_state: &str,
+    code: &str,
+    backoff: Duration,
 ) -> Result<Bundle, String> {
     if returned_state != pending.state {
         return Err("refused:cloudflare-login:state-mismatch".to_string());
@@ -550,8 +672,24 @@ pub fn exchange(
         ("code_verifier", pending.verifier.as_str()),
         ("client_id", pending.client_id.as_str()),
     ];
-    let resp = http.post_form(&pending.token_endpoint, &form)?;
-    parse_token_response(&resp)
+    // Only a connect failure is retried: reqwest's is_connect() is hyper's
+    // Kind::Connect, raised when the connector fails, before any request
+    // byte is written, so the single-use code was never sent. A timeout or
+    // body failure may have spent it, so those are returned as they are.
+    let mut attempt = 1;
+    loop {
+        match http.post_form(&pending.token_endpoint, &form) {
+            Ok(resp) => return parse_token_response(&resp),
+            Err(e)
+                if e == "refused:cloudflare-login:transport-post-connect"
+                    && attempt < EXCHANGE_CONNECT_ATTEMPTS =>
+            {
+                attempt += 1;
+                std::thread::sleep(backoff);
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// `grant_type=refresh_token` against `token_endpoint` (the same endpoint
@@ -594,6 +732,179 @@ pub fn revoke(
     }
 }
 
+// ── the device grant (RFC 8628), 1758-wdvf ──────────────────────────────────
+//
+// Cloudflare's discovery lists the grant and its endpoint (measured
+// 2026-10-17), so the login asks for it FIRST: the phone approves on
+// Cloudflare's own page and this host polls Cloudflare's token endpoint, with
+// no callback and nothing stored on our side. Whether Cloudflare grants it to
+// a given client is answered by the device-authorization request itself, so
+// a refusal there is a typed [`DeviceStart::Refused`] the login falls back
+// from, never a dead end.
+
+/// The endpoints the device grant needs, when discovery offers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceEndpoints {
+    pub device_authorization_endpoint: String,
+    pub token_endpoint: String,
+    pub revocation_endpoint: Option<String>,
+}
+
+/// `Some` only when discovery BOTH lists [`DEVICE_CODE_GRANT_TYPE`] and names
+/// a non-empty `device_authorization_endpoint`: one without the other is not
+/// an offer.
+pub fn discover_device_grant(
+    http: &dyn HttpClient,
+    base_url: &str,
+) -> Result<Option<DeviceEndpoints>, String> {
+    let d = fetch_discovery(http, base_url)?;
+    if device_grant_note(&d.grant_types_supported).is_none() {
+        return Ok(None);
+    }
+    Ok(d.device_authorization_endpoint
+        .filter(|e| !e.is_empty())
+        .map(|e| DeviceEndpoints {
+            device_authorization_endpoint: e,
+            token_endpoint: d.token_endpoint,
+            revocation_endpoint: d.revocation_endpoint,
+        }))
+}
+
+/// One device authorization. `device_code` is a bearer-like secret until it
+/// is exchanged, so it is not `pub`, has no accessor outside this module, and
+/// is redacted from `Debug`; only [`device_poll`] reads it. Everything else
+/// is public data the user is shown.
+pub struct DeviceAuthorization {
+    pub user_code: String,
+    pub verification_uri: String,
+    pub verification_uri_complete: Option<String>,
+    pub expires_in: u64,
+    /// Seconds between polls (RFC 8628 §3.2: 5 when absent).
+    pub interval: u64,
+    pub token_endpoint: String,
+    pub revocation_endpoint: Option<String>,
+    device_code: String,
+}
+
+impl std::fmt::Debug for DeviceAuthorization {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceAuthorization")
+            .field("user_code", &self.user_code)
+            .field("verification_uri", &self.verification_uri)
+            .field("verification_uri_complete", &self.verification_uri_complete)
+            .field("expires_in", &self.expires_in)
+            .field("interval", &self.interval)
+            .field("device_code", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Deserialize)]
+struct DeviceAuthorizationResponse {
+    device_code: String,
+    user_code: String,
+    verification_uri: String,
+    #[serde(default)]
+    verification_uri_complete: Option<String>,
+    expires_in: u64,
+    #[serde(default)]
+    interval: Option<u64>,
+}
+
+/// What the device-authorization request answered.
+#[derive(Debug)]
+pub enum DeviceStart {
+    Started(DeviceAuthorization),
+    /// Cloudflare refused to start a device flow for this client (an
+    /// allow-listed OAuth error word, e.g. `unauthorized_client`): the login
+    /// falls back to the code flow.
+    Refused(&'static str),
+}
+
+/// RFC 8628 §3.1: `POST device_authorization_endpoint` with the client id
+/// and the scopes.
+pub fn device_authorize(
+    http: &dyn HttpClient,
+    endpoints: &DeviceEndpoints,
+    client_id: &str,
+    scopes: &[&str],
+) -> Result<DeviceStart, String> {
+    let scope = scopes.join(" ");
+    let mut form: Vec<(&str, &str)> = vec![("client_id", client_id)];
+    if !scope.is_empty() {
+        form.push(("scope", &scope));
+    }
+    let resp = http.post_form(&endpoints.device_authorization_endpoint, &form)?;
+    if resp.status == 400 || resp.status == 401 || resp.status == 403 {
+        let code = oauth_error_code(&resp.body);
+        if code != "no-error-code" && code != "unrecognised-error-code" {
+            return Ok(DeviceStart::Refused(code));
+        }
+    }
+    if resp.status != 200 {
+        return Err(format!(
+            "refused:cloudflare-login:device-auth-http-{}:{}",
+            resp.status,
+            oauth_error_code(&resp.body)
+        ));
+    }
+    let r: DeviceAuthorizationResponse = serde_json::from_str(&resp.body)
+        .map_err(|_| "refused:cloudflare-login:device-auth-unusable".to_string())?;
+    if r.device_code.is_empty() || r.user_code.is_empty() || r.verification_uri.is_empty() {
+        return Err("refused:cloudflare-login:device-auth-unusable".to_string());
+    }
+    Ok(DeviceStart::Started(DeviceAuthorization {
+        user_code: r.user_code,
+        verification_uri: r.verification_uri,
+        verification_uri_complete: r.verification_uri_complete.filter(|u| !u.is_empty()),
+        expires_in: r.expires_in,
+        interval: r.interval.unwrap_or(5),
+        token_endpoint: endpoints.token_endpoint.clone(),
+        revocation_endpoint: endpoints.revocation_endpoint.clone(),
+        device_code: r.device_code,
+    }))
+}
+
+/// One poll of the token endpoint (RFC 8628 §3.4, §3.5).
+#[derive(Debug)]
+pub enum DevicePoll {
+    Pending,
+    SlowDown,
+    Denied,
+    Expired,
+    Token(Bundle),
+}
+
+pub fn device_poll(
+    http: &dyn HttpClient,
+    auth: &DeviceAuthorization,
+    client_id: &str,
+) -> Result<DevicePoll, String> {
+    let form = [
+        ("grant_type", DEVICE_CODE_GRANT_TYPE),
+        ("device_code", auth.device_code.as_str()),
+        ("client_id", client_id),
+    ];
+    let resp = http.post_form(&auth.token_endpoint, &form)?;
+    if resp.status == 200 {
+        return parse_token_response(&resp).map(DevicePoll::Token);
+    }
+    // The four RFC 8628 §3.5 words are matched EXACTLY; anything else is the
+    // allow-listed fixed word of parse_token_response's error, never bytes
+    // from the body.
+    match serde_json::from_str::<ErrorResponse>(&resp.body)
+        .ok()
+        .map(|e| e.error)
+        .as_deref()
+    {
+        Some("authorization_pending") => Ok(DevicePoll::Pending),
+        Some("slow_down") => Ok(DevicePoll::SlowDown),
+        Some("access_denied") => Ok(DevicePoll::Denied),
+        Some("expired_token") => Ok(DevicePoll::Expired),
+        _ => parse_token_response(&resp).map(DevicePoll::Token),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -610,6 +921,9 @@ mod tests {
     struct MockHttpClient {
         get_responses: HashMap<String, HttpResponse>,
         post_responses: HashMap<String, HttpResponse>,
+        /// Transport failures returned, in order, by the next POSTs before
+        /// any stubbed response is served (1759-3ezn).
+        post_failures: RefCell<std::collections::VecDeque<String>>,
         calls: RefCell<Vec<(String, String)>>,
     }
 
@@ -618,6 +932,7 @@ mod tests {
             self.get_responses.insert(
                 url.to_string(),
                 HttpResponse {
+                    retry_after_s: None,
                     status,
                     body: body.to_string(),
                 },
@@ -629,10 +944,18 @@ mod tests {
             self.post_responses.insert(
                 url.to_string(),
                 HttpResponse {
+                    retry_after_s: None,
                     status,
                     body: body.to_string(),
                 },
             );
+            self
+        }
+
+        fn failing_posts(self, failures: &[&str]) -> Self {
+            self.post_failures
+                .borrow_mut()
+                .extend(failures.iter().map(|f| f.to_string()));
             self
         }
 
@@ -660,6 +983,9 @@ mod tests {
             self.calls
                 .borrow_mut()
                 .push(("POST".to_string(), url.to_string()));
+            if let Some(failure) = self.post_failures.borrow_mut().pop_front() {
+                return Err(failure);
+            }
             self.post_responses
                 .get(url)
                 .cloned()
@@ -671,6 +997,165 @@ mod tests {
     const AUTH_ENDPOINT: &str = "https://fake.invalid/oauth2/auth";
     const TOKEN_ENDPOINT: &str = "https://fake.invalid/oauth2/token";
     const REVOKE_ENDPOINT: &str = "https://fake.invalid/oauth2/revoke";
+
+    // ── 1758-wdvf: the device grant ──────────────────────────────────────────
+
+    const DEVICE_ENDPOINT: &str = "https://fake.invalid/oauth2/device/auth";
+
+    fn discovery_with(grant: bool, endpoint: bool) -> String {
+        let grants = if grant {
+            format!(r#"["authorization_code","refresh_token","{DEVICE_CODE_GRANT_TYPE}"]"#)
+        } else {
+            r#"["authorization_code","refresh_token"]"#.to_string()
+        };
+        let dev = if endpoint {
+            format!(r#","device_authorization_endpoint":"{DEVICE_ENDPOINT}""#)
+        } else {
+            String::new()
+        };
+        format!(
+            r#"{{"authorization_endpoint":"{AUTH_ENDPOINT}","token_endpoint":"{TOKEN_ENDPOINT}","revocation_endpoint":"{REVOKE_ENDPOINT}","grant_types_supported":{grants}{dev}}}"#
+        )
+    }
+
+    fn device_endpoints() -> DeviceEndpoints {
+        DeviceEndpoints {
+            device_authorization_endpoint: DEVICE_ENDPOINT.into(),
+            token_endpoint: TOKEN_ENDPOINT.into(),
+            revocation_endpoint: None,
+        }
+    }
+
+    const DEVICE_REPLY: &str = r#"{"device_code":"DEVSECRET123","user_code":"WDJB-MJHT","verification_uri":"https://fake.invalid/device","verification_uri_complete":"https://fake.invalid/device?user_code=WDJB-MJHT","expires_in":900,"interval":7}"#;
+
+    #[test]
+    fn device_grant_is_offered_only_with_both_the_grant_and_its_endpoint() {
+        for (grant, endpoint, offered) in [
+            (true, true, true),
+            (true, false, false),
+            (false, true, false),
+            (false, false, false),
+        ] {
+            let http = MockHttpClient::default().with_get(
+                DISCOVERY_URL,
+                200,
+                &discovery_with(grant, endpoint),
+            );
+            let got = discover_device_grant(&http, "https://fake.invalid").unwrap();
+            assert_eq!(got.is_some(), offered, "grant={grant} endpoint={endpoint}");
+            if let Some(e) = got {
+                assert_eq!(e.device_authorization_endpoint, DEVICE_ENDPOINT);
+                assert_eq!(e.token_endpoint, TOKEN_ENDPOINT);
+            }
+            assert_eq!(http.post_call_count(), 0, "discovery alone posts nothing");
+        }
+    }
+
+    #[test]
+    fn device_authorize_reads_the_reply_and_redacts_the_device_code() {
+        let http = MockHttpClient::default().with_post(DEVICE_ENDPOINT, 200, DEVICE_REPLY);
+        let DeviceStart::Started(a) =
+            device_authorize(&http, &device_endpoints(), "cid", &["zone.read"]).unwrap()
+        else {
+            panic!("expected a started device flow");
+        };
+        assert_eq!(a.user_code, "WDJB-MJHT");
+        assert_eq!(a.verification_uri, "https://fake.invalid/device");
+        assert_eq!(
+            a.verification_uri_complete.as_deref(),
+            Some("https://fake.invalid/device?user_code=WDJB-MJHT")
+        );
+        assert_eq!((a.expires_in, a.interval), (900, 7));
+        let dbg = format!("{a:?}");
+        assert!(
+            !dbg.contains("DEVSECRET123"),
+            "Debug leaks the device_code: {dbg}"
+        );
+    }
+
+    #[test]
+    fn device_authorize_interval_defaults_to_five() {
+        let reply = r#"{"device_code":"D","user_code":"U","verification_uri":"https://fake.invalid/device","expires_in":60}"#;
+        let http = MockHttpClient::default().with_post(DEVICE_ENDPOINT, 200, reply);
+        let DeviceStart::Started(a) =
+            device_authorize(&http, &device_endpoints(), "cid", &[]).unwrap()
+        else {
+            panic!("expected a started device flow");
+        };
+        assert_eq!(a.interval, 5);
+        assert_eq!(a.verification_uri_complete, None);
+    }
+
+    #[test]
+    fn a_client_cloudflare_will_not_give_the_grant_is_a_typed_refusal_not_an_error() {
+        for (status, word) in [
+            (400, "unauthorized_client"),
+            (400, "unsupported_grant_type"),
+            (401, "invalid_client"),
+        ] {
+            let http = MockHttpClient::default().with_post(
+                DEVICE_ENDPOINT,
+                status,
+                &format!(r#"{{"error":"{word}"}}"#),
+            );
+            match device_authorize(&http, &device_endpoints(), "cid", &[]).unwrap() {
+                DeviceStart::Refused(w) => assert_eq!(w, word),
+                other => panic!("expected Refused({word}), got {other:?}"),
+            }
+        }
+        // A server error is an Err (retryable), not a refusal to fall back from.
+        let http = MockHttpClient::default().with_post(DEVICE_ENDPOINT, 500, "oops");
+        assert!(device_authorize(&http, &device_endpoints(), "cid", &[]).is_err());
+    }
+
+    #[test]
+    fn device_poll_maps_each_rfc_8628_word_and_a_token() {
+        let start =
+            |http: &MockHttpClient| match device_authorize(http, &device_endpoints(), "cid", &[])
+                .unwrap()
+            {
+                DeviceStart::Started(a) => a,
+                other => panic!("{other:?}"),
+            };
+        for (word, want) in [
+            ("authorization_pending", "Pending"),
+            ("slow_down", "SlowDown"),
+            ("access_denied", "Denied"),
+            ("expired_token", "Expired"),
+        ] {
+            let http = MockHttpClient::default()
+                .with_post(DEVICE_ENDPOINT, 200, DEVICE_REPLY)
+                .with_post(TOKEN_ENDPOINT, 400, &format!(r#"{{"error":"{word}"}}"#));
+            let a = start(&http);
+            let got = format!("{:?}", device_poll(&http, &a, "cid").unwrap());
+            assert_eq!(got, want, "{word}");
+        }
+        let http = MockHttpClient::default()
+            .with_post(DEVICE_ENDPOINT, 200, DEVICE_REPLY)
+            .with_post(
+                TOKEN_ENDPOINT,
+                200,
+                r#"{"access_token":"AT","refresh_token":"RT","expires_in":3600,"token_type":"bearer"}"#,
+            );
+        let a = start(&http);
+        match device_poll(&http, &a, "cid").unwrap() {
+            DevicePoll::Token(b) => {
+                assert_eq!(b.access_token, "AT");
+                assert_eq!(b.refresh_token.as_deref(), Some("RT"));
+            }
+            other => panic!("{other:?}"),
+        }
+        // Any other error is a fixed word, never body bytes.
+        let http = MockHttpClient::default()
+            .with_post(DEVICE_ENDPOINT, 200, DEVICE_REPLY)
+            .with_post(TOKEN_ENDPOINT, 400, r#"{"error":"invalid_grant"}"#);
+        let a = start(&http);
+        let e = device_poll(&http, &a, "cid").unwrap_err();
+        assert_eq!(
+            e,
+            "refused:cloudflare-login:token-exchange-http-400:invalid_grant"
+        );
+    }
     const REDIRECT_URI: &str = "http://127.0.0.1:48631/tillandsias/cloudflare/callback";
 
     fn discovery_body(grant_types: &[&str]) -> String {
@@ -739,8 +1224,15 @@ mod tests {
         let a = begin(&mock, "https://fake.invalid", "c", REDIRECT_URI, &[]).unwrap();
         let b = begin(&mock, "https://fake.invalid", "c", REDIRECT_URI, &[]).unwrap();
         assert_ne!(a.state, b.state, "state must be freshly random each call");
-        // 32 bytes base64url-no-pad is 43 chars.
-        assert_eq!(a.state.len(), 43);
+        // 2013-rlcd: state = nonce . H(s); each half is 32 bytes base64url-no-pad,
+        // 43 chars, so the state is 87.
+        let (nonce, h) = a.state.split_once('.').expect("nonce.H(s)");
+        assert_eq!((nonce.len(), h.len()), (43, 43), "{}", a.state);
+        assert!(
+            a.state
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        );
     }
 
     #[test]
@@ -799,13 +1291,82 @@ mod tests {
         assert_eq!(bundle.expires_in, Some(3600));
     }
 
+    // ── 1759-3ezn: a connect failure on the exchange is retried ─────────────
+
+    const CONNECT_FAILURE: &str = "refused:cloudflare-login:transport-post-connect";
+
+    fn token_ok_mock() -> MockHttpClient {
+        mock_with_discovery(&["authorization_code", "refresh_token"]).with_post(
+            TOKEN_ENDPOINT,
+            200,
+            &serde_json::json!({"access_token": "at-retry", "expires_in": 3600}).to_string(),
+        )
+    }
+
+    #[test]
+    fn exchange_retries_the_same_code_after_a_connect_failure() {
+        // Operator-observed on yoga 2026-10-17: the first attempt refused
+        // with transport-post-connect, the second (by hand) stored a token.
+        let mock = token_ok_mock().failing_posts(&[CONNECT_FAILURE, CONNECT_FAILURE]);
+        let pending = begin(&mock, "https://fake.invalid", "c", REDIRECT_URI, &[]).unwrap();
+        let bundle = exchange_with_retry(
+            &mock,
+            &pending,
+            &pending.state.clone(),
+            "code",
+            Duration::ZERO,
+        )
+        .expect("a connect failure never sent the code, so the retry completes");
+        assert_eq!(bundle.access_token, "at-retry");
+        assert_eq!(mock.post_call_count(), 3);
+    }
+
+    #[test]
+    fn exchange_gives_up_after_bounded_connect_failures() {
+        let failures = [CONNECT_FAILURE; EXCHANGE_CONNECT_ATTEMPTS];
+        let mock = token_ok_mock().failing_posts(&failures);
+        let pending = begin(&mock, "https://fake.invalid", "c", REDIRECT_URI, &[]).unwrap();
+        let err = exchange_with_retry(
+            &mock,
+            &pending,
+            &pending.state.clone(),
+            "code",
+            Duration::ZERO,
+        )
+        .unwrap_err();
+        assert_eq!(err, CONNECT_FAILURE);
+        assert_eq!(mock.post_call_count(), EXCHANGE_CONNECT_ATTEMPTS);
+    }
+
+    #[test]
+    fn exchange_never_resends_a_code_after_a_post_send_failure() {
+        // NEGATIVE CONTROL: the token endpoint would succeed if reached
+        // again, so only the absence of a retry keeps this an Err. A
+        // timeout or body failure may have spent the single-use code.
+        for kind in ["timeout", "body", "request"] {
+            let failure = format!("refused:cloudflare-login:transport-post-{kind}");
+            let mock = token_ok_mock().failing_posts(&[failure.as_str()]);
+            let pending = begin(&mock, "https://fake.invalid", "c", REDIRECT_URI, &[]).unwrap();
+            let err = exchange_with_retry(
+                &mock,
+                &pending,
+                &pending.state.clone(),
+                "code",
+                Duration::ZERO,
+            )
+            .unwrap_err();
+            assert_eq!(err, failure);
+            assert_eq!(mock.post_call_count(), 1, "{kind} must not resend the code");
+        }
+    }
+
     #[test]
     fn exchange_state_mismatch_is_refused_and_makes_zero_post_calls() {
         // NEGATIVE CONTROL: stub the token endpoint to SUCCEED if reached,
         // so the assertion below only passes if the client-side state
         // check ran BEFORE any request — not because the mock happened to
         // refuse. This is the client-side check the fake's own ledger
-        // proves the same way in scripts/test-cloudflare-oauth-core.sh.
+        // proves the same way in scripts/lua/test-cloudflare-oauth-core.lua.
         let mock = mock_with_discovery(&["authorization_code", "refresh_token"]).with_post(
             TOKEN_ENDPOINT,
             200,
@@ -975,6 +1536,7 @@ mod tests {
     #[test]
     fn http_response_debug_never_prints_the_body() {
         let r = HttpResponse {
+            retry_after_s: None,
             status: 200,
             body: format!(r#"{{"access_token":"{LEAK_ACCESS}","refresh_token":"{LEAK_REFRESH}"}}"#),
         };
@@ -999,13 +1561,19 @@ mod tests {
             (200, format!("not json {LEAK_ACCESS}")),
         ];
         for (status, body) in cases {
-            let err = parse_token_response(&HttpResponse { status, body }).unwrap_err();
+            let err = parse_token_response(&HttpResponse {
+                retry_after_s: None,
+                status,
+                body,
+            })
+            .unwrap_err();
             assert_no_leak(&err, "token-response error");
             assert!(err.starts_with("refused:cloudflare-login:"), "{err}");
         }
         // A plain OAuth error code still survives (the 1505-iysn reduction
         // and the operator both need `invalid_grant`).
         let err = parse_token_response(&HttpResponse {
+            retry_after_s: None,
             status: 400,
             body: r#"{"error":"invalid_grant"}"#.into(),
         })
@@ -1030,7 +1598,7 @@ mod tests {
 /// `tillandsias-fake-cloudflare` (1505-svve). Every test here is
 /// `#[ignore]`d so a plain `cargo test -p tillandsias-headless
 /// cloudflare_oauth` (exit criterion: "no test constructs a network
-/// client") never runs them; `scripts/test-cloudflare-oauth-core.sh` builds
+/// client") never runs them; `scripts/lua/test-cloudflare-oauth-core.lua` builds
 /// the fake, then runs these explicitly with `--ignored --nocapture` so
 /// `begin`'s `eprintln!` note reaches the script's own captured output.
 #[cfg(test)]
@@ -1068,7 +1636,7 @@ mod loopback_tests {
         assert!(
             bin.exists(),
             "cloudflare_oauth loopback test: fake-cloudflare binary not found at {bin:?}; \
-             run scripts/test-cloudflare-oauth-core.sh (it builds this binary first), or set \
+             run scripts/lua/test-cloudflare-oauth-core.lua (it builds this binary first), or set \
              TILLANDSIAS_FAKE_CLOUDFLARE_BIN to an already-built path."
         );
         let dir = std::env::temp_dir().join(format!(
@@ -1183,7 +1751,7 @@ mod loopback_tests {
     }
 
     #[test]
-    #[ignore = "drives the real fake-cloudflare over loopback; run via scripts/test-cloudflare-oauth-core.sh"]
+    #[ignore = "drives the real fake-cloudflare over loopback; run via scripts/lua/test-cloudflare-oauth-core.lua"]
     fn loopback_exchange_succeeds_with_right_state_and_verifier() {
         let server = start_fake("happy", None);
         let http = ReqwestHttpClient::default();
@@ -1204,7 +1772,7 @@ mod loopback_tests {
     }
 
     #[test]
-    #[ignore = "drives the real fake-cloudflare over loopback; run via scripts/test-cloudflare-oauth-core.sh"]
+    #[ignore = "drives the real fake-cloudflare over loopback; run via scripts/lua/test-cloudflare-oauth-core.lua"]
     fn loopback_state_mismatch_makes_zero_token_requests() {
         let server = start_fake("state-mismatch", None);
         let http = ReqwestHttpClient::default();
@@ -1231,7 +1799,7 @@ mod loopback_tests {
     }
 
     #[test]
-    #[ignore = "drives the real fake-cloudflare over loopback; run via scripts/test-cloudflare-oauth-core.sh"]
+    #[ignore = "drives the real fake-cloudflare over loopback; run via scripts/lua/test-cloudflare-oauth-core.lua"]
     fn loopback_refresh_rotates_and_invalidates_old_refresh_token() {
         let server = start_fake("refresh", None);
         let http = ReqwestHttpClient::default();
@@ -1264,7 +1832,7 @@ mod loopback_tests {
     }
 
     #[test]
-    #[ignore = "drives the real fake-cloudflare over loopback; run via scripts/test-cloudflare-oauth-core.sh"]
+    #[ignore = "drives the real fake-cloudflare over loopback; run via scripts/lua/test-cloudflare-oauth-core.lua"]
     fn loopback_revoke_succeeds_against_real_fake() {
         let server = start_fake("revoke", None);
         let http = ReqwestHttpClient::default();
@@ -1287,7 +1855,7 @@ mod loopback_tests {
     }
 
     #[test]
-    #[ignore = "drives the real fake-cloudflare over loopback; run via scripts/test-cloudflare-oauth-core.sh"]
+    #[ignore = "drives the real fake-cloudflare over loopback; run via scripts/lua/test-cloudflare-oauth-core.lua"]
     fn loopback_device_grant_note_printed_when_discovery_lists_it() {
         let server = start_fake(
             "device-grant",
@@ -1296,7 +1864,7 @@ mod loopback_tests {
         let http = ReqwestHttpClient::default();
         // `begin` eprintln!s the note as a side effect here; this test
         // asserts the returned field (deterministic, no stderr capture
-        // needed in-process), while scripts/test-cloudflare-oauth-core.sh
+        // needed in-process), while scripts/lua/test-cloudflare-oauth-core.lua
         // greps the actual stderr this call just wrote for the literal
         // line, since eprintln! writes straight to the real fd 2 even
         // inside a `#[test]`, bypassing libtest's capture under

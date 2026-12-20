@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: guest-vault-never-wiped-without-a-connected-deliverer
+    event: {type: claim, ts: "2026-12-08T17:19:09Z", host: yolanda, agent_id: windows-yolanda-opus5-20261208t171909z, summary: 'claimed at WIP 3 (#1160, 2686-m2v7, this); fix is in the share-wait decision, fixture-scored by cargo test -p tillandsias-headless'}

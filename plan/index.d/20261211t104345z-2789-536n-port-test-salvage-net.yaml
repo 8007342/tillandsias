@@ -1,0 +1,18 @@
+packets:
+  - packet_id: port-test-salvage-net-to-lua
+    order: 2789-536n
+    title: "test-salvage-net.sh ported to scripts/lua/test-salvage-net.lua and retired"
+    status: implemented
+    owner_host: linux
+    pickup_role: linux
+    release_target: shell-to-lua-debt
+    owned_files:
+      - scripts/lua/test-salvage-net.lua
+      - openspec/litmus-tests/litmus-salvage-net-roundtrip.yaml
+    verifiable_closure: "litmus:salvage-net-roundtrip"
+    notes: |
+      44 arms over nine scenarios, every assertion of the .sh carried over. Teeth checked
+      against the .sh itself on yoga 2026-12-11: with deletion protection disabled in the
+      pre-push hook, and with a failed push reported as plain ok:salvaged, the .sh and the
+      Lua failed the same arms (1 and 2). Linux only; a second regime is owed (the symlink
+      scenario's loud skip is the Git-for-Windows path).

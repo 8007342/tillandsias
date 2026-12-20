@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: smoke-record.lua, from refs/attest/smoke/darwin/063122f5b37b365ab06876d32cdac4be394c0d9c 1968e800dda66e831f49fb5b6ec3c594a2647219
+events:
+  - packet_id: smoke-v56-12-6-1
+    event:
+      type: smoke-record
+      ts: "2026-12-06T19:09:13Z"
+      host: tlatoanis-macbook-air
+      summary: "smoke darwin v56.12.6.1 pass regime=darwin:darwin-arm64"
+  - packet_id: smoke-v56-12-6-1
+    event:
+      type: note
+      ts: "2026-12-06T19:09:13Z"
+      host: tlatoanis-macbook-air
+      summary: "evidence for darwin v56.12.6.1 is refs/attest/smoke/darwin/063122f5b37b365ab06876d32cdac4be394c0d9c at 1968e800dda66e831f49fb5b6ec3c594a2647219"

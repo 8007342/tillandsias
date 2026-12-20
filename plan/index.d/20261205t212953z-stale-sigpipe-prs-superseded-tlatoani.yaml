@@ -1,0 +1,7 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air: two stale SIGPIPE PRs audited and superseded at macuahuitl's ruling.
+events:
+  - packet_id: yoga-converts-the-a-m-sigpipe-verdict-pipelines-batch-7-last-four-gate-run-files
+    event: {type: note, ts: "2026-12-05T21:29:53Z", host: tlatoanis-macbook-air, summary: 'Its PR #1215 (stale since 11-20) was audited hunk by hunk against linux-next and CLOSED with a tombstone: 34 removed lines are moot, 3 were still live (check-dead-env-branches.sh:307 and :309, test-groundtruth-corpus-declaration.sh:431) and are fixed in #1933 (2615-sp15), with the same answers before and after. Status left as is for the holder or the coordinator: this row can obsolete once #1933 lands.'}
+  - packet_id: sigpipe-verdict-pipelines-n-z-batch-2-seven-fixtures
+    event: {type: note, ts: "2026-12-05T21:29:53Z", host: tlatoanis-macbook-air, summary: 'Its PR #1196 (stale since 11-20) was audited hunk by hunk against linux-next and CLOSED with a tombstone: 38 removed lines are moot, 3 were still live (test-salvage-net.sh:500, :523, :524) and are fixed in #1934 (2616-sp96), which also fixes two more sites of that shape at :311 and :508. 44 ok both ways. Status left as is for the holder or the coordinator: this row can obsolete once #1934 lands.'}

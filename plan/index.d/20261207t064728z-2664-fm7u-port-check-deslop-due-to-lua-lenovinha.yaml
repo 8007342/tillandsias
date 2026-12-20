@@ -1,0 +1,16 @@
+packets:
+  - packet_id: port-check-deslop-due-sh-to-lua-and-bind-its-fixture
+    order: 2664-fm7u
+    status: ready
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, port]
+    estimated_hours: 2
+    observed_by: lenovinha
+    title: |
+      Port scripts/check-deslop-due.sh (the de-slop sweep trigger clock, 612 lines) to scripts/lua/check-deslop-due.lua; its 14-arm self-fixture becomes scripts/lua/test-check-deslop-due.lua, bound in a litmus step (it ran nowhere before); the two skills that call it switch to the Lua form
+    verifiable_closure: litmus:deslop-due-clock-shape
+    context: |
+      Census row in plan/issues/shell-to-lua-census-2026-12-05.md (tool, unmarked, unclaimed). Same verdict grammar and exit polarity (0 not due, 1 due, 2 cannot compute); same seams TILLANDSIAS_DESLOP_LEDGER_DIR / _CURRENT_ORDER / _NOW / _HOST; the ledger format is unchanged, so check-deslop-sweep-health.lua keeps reading it.

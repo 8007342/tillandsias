@@ -18,8 +18,12 @@ anyhow = "1"
 thiserror = { workspace = true }
 tracing = { workspace = true }
 sysinfo = { version = "0.30", default-features = false }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util", "macros"] }
 tempfile = "3"
 filetime = "0.2"
+
+[lints]
+workspace = true

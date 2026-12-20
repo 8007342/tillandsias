@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt pass, podman-only port (coordinator macuahuitl-fedora; claim acked by lenovinha and macbookair).
+packets:
+  - packet_id: port-test-running-image-freshness-sh-to-lua
+    order: 2607-9ffc
+    status: in_progress
+    kind: chore
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [shell-to-lua, scripts, podman]
+    size: S
+    related: [422, 2272-cuxh]
+    title: |
+      Port scripts/test-running-image-freshness.sh to scripts/lua/test-running-image-freshness.lua; gate step 1010-2272-cuxh and litmus-running-image-freshness run the Lua fixture
+    exit_criteria:
+      - 'scripts/test-running-image-freshness.sh is deleted and off the floors; gate step 1010-2272-cuxh is STEP_LUA, litmus-running-image-freshness runs the Lua fixture, and check-container-bases.lua excludes the .lua by name.'
+      - 'The Lua fixture keeps the six cases (usage exit 2, absent/require-running, stale NC, current only where :latest is this checkout, label-only INDETERMINATE, --strict exit 3) and removes its container and both tags on every exit path; mutants on check-running-image-freshness.sh (drift not flagged, label read as STALE, --strict exit 1, hash-tag branch disabled) are each killed.'
+      - 'STEP_SECOND_REGIME is re-recorded from a darwin or msys run of the Lua fixture.'
+    verifiable_closure: 'litmus:running-image-freshness critical step and gate step 1010-2272-cuxh print ok:running-image-freshness:<n> arms on a Linux host with a git image, on the landed sha.'
+    next_action: Land the PR from work/2607-9ffc; ask macbookair for a darwin regime of the Lua fixture.

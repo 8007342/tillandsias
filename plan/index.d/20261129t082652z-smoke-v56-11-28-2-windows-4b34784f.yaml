@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: smoke-record.lua, from refs/attest/smoke/msys/61f9ca51aad5dd1b8c537c3c7bf7836685303500 4b34784f7e89fc3fe2e4ef5076148648ad89bd0a
+events:
+  - packet_id: smoke-v56-11-28-2
+    event:
+      type: smoke-record
+      ts: "2026-11-29T08:26:52Z"
+      host: doris
+      summary: "smoke windows v56.11.28.2 fail:ca-key-distro-restart-kept-dead-key regime=windows:msys-wsl2"
+  - packet_id: smoke-v56-11-28-2
+    event:
+      type: note
+      ts: "2026-11-29T08:26:52Z"
+      host: doris
+      summary: "evidence for windows v56.11.28.2 is refs/attest/smoke/msys/61f9ca51aad5dd1b8c537c3c7bf7836685303500 at 4b34784f7e89fc3fe2e4ef5076148648ad89bd0a"

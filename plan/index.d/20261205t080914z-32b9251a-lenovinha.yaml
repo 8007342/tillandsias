@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: six-more-shell-tests-move-onto-the-lua-fixture-kit-or-onto-the-fixture-mode-they-wrapped
+    field: next_action
+    value: |-
+      Land the PR for work/2106-dk7q after work/2105-bb2e.
+
+      [2026-12-05T08:09:14Z lenovinha] lenovinha 2026-12-05 (hand-off from macuahuitl family-d): PR #1150 refreshed onto trunk, work/2106-dk7q at 2992b8024. Two of the six are already on trunk in another form and were dropped from this branch: test-forge-localization-staged (macbookair #1865) and test-claude-forge-remote-control-args (2083-rmcn; trunk's port taken). Remaining: ports test-codex-oauth-restore (ok 5 arms) and test-build-image-network-isolation (ok 3 arms); retires wrappers test-mo-full-attest and test-forge-findings-persisted; also carries the 151 SC-01/SC-14 contract-doc commit d8ee28f23. Evidence: --floor ok; litmus --diff-scope 588 pass. Of its 10 failures, 7 also fail on clean trunk, expression-pinning cleared after the re-merge, and build-cache-sweep-trigger times out walking this host's 564G target/ (host state). Close after #1150 lands.
+    ts: "2026-12-05T08:09:14Z"
+    host: lenovinha
+
+events:
+  - packet_id: six-more-shell-tests-move-onto-the-lua-fixture-kit-or-onto-the-fixture-mode-they-wrapped
+    event:
+      type: note
+      ts: "2026-12-05T08:09:14Z"
+      host: lenovinha
+      summary: |-
+        closure evidence for PR #1150

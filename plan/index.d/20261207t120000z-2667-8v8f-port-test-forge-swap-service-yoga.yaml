@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga for the hourly fleet pass's shell-to-lua debt item (macuahuitl-fedora).
+packets:
+  - packet_id: port-test-forge-swap-service-sh-to-lua
+    order: 2667-8v8f
+    status: in_progress
+    kind: cleanup
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [shell-to-lua]
+    size: S
+    title: |
+      Port scripts/test-forge-swap-service.sh (1376-8zdz, 1448-kmyn) to scripts/lua and repoint gate step 440
+    context: |
+      A shell-to-lua item with one gate caller (440-1376-8zdz) and a doc comment in swap_cmd.rs.
+      Passed over this hour: test-opencode-vault-auth-content.sh (it sources lib-common functions
+      and asserts on their in-shell env, so a port would be a bash heredoc in Lua) and
+      check-pickup-role-grammar.sh (a dozen litmus lines assert on it as a shell file).
+    exit_criteria:
+      - 'The Lua fixture gives the .sh result on yoga host (24 arms, skipped=1, node absent) and in the builder toolbox (33 arms, skipped=0), and a polkit rule granting restart fails arm 5.'
+      - 'The .sh is deleted, step 440 runs the Lua fixture via STEP_LUA, and swap_cmd.rs names the Lua file.'
+    unscoreable: 'a port; the fixture is its own proof'
+    related: [1376-8zdz, 1448-kmyn, 2665-gavh]
+    next_action: Land the work ref.

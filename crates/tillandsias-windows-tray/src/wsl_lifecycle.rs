@@ -103,7 +103,8 @@ pub struct GuestWiringRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GuestWiringOutcome {
-    /// Versions matched, so nothing was injected. The guest's binary is
+    /// Version and, when this tray embeds a guest binary, its digest matched,
+    /// so nothing was injected. The guest's binary is
     /// whatever some EARLIER tray put there — this run did not touch it.
     /// Distinguishing this from `Reinjected` is the entire reason the record
     /// exists.
@@ -329,10 +330,89 @@ const EMBEDDED_HEADLESS_AARCH64: &[u8] =
 /// bridge and the tray can never drift to different distros.
 pub const DISTRO_NAME: &str = tillandsias_vm_layer::wsl::DEFAULT_WSL_DISTRO;
 
+/// Order 1719-83po slice 5: where the Cloudflare login wrapper is injected; the
+/// tray's Cloudflare Login console runs this bare path (no shell
+/// metacharacters in the argv), as GitHub Login runs `github-login.sh`.
+pub const CLOUDFLARE_LOGIN_WRAPPER_PATH: &str = "/usr/local/lib/tillandsias/cloudflare-login.sh";
+
+/// The Cloudflare login wrapper: `github-login.sh`'s shape (environment, a
+/// full-output tee to a guest-side log, the login's own exit code, a pause on
+/// failure so the console doesn't vanish), running the login the shared PTY
+/// intent runs: no forced receiver, so a configured relay gives a QR first
+/// (operator ruling 2026-10-16, 1713-3v3f) and otherwise the printed URL plus
+/// paste, since the guest has no desktop and its loopback is not the Windows
+/// host's.
+pub(crate) const CLOUDFLARE_LOGIN_WRAPPER: &str = r#"#!/usr/bin/env bash
+set -u
+export HOME="${HOME:-/root}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+install -d -m 0700 "$XDG_RUNTIME_DIR"
+export TILLANDSIAS_VAULT_API_BASE_URL="${TILLANDSIAS_VAULT_API_BASE_URL:-https://vault:8200}"
+LOG_DIR="$HOME/.cache/tillandsias"
+LOG="$LOG_DIR/cloudflare-login-last.log"
+install -d -m 0700 "$LOG_DIR"
+/usr/local/bin/tillandsias-headless --cloudflare-login 2>&1 | tee "$LOG"
+rc=${PIPESTATUS[0]}
+if [ "$rc" -ne 0 ]; then
+  printf '\n[tillandsias] cloudflare-login exited %s; full output saved to %s\n' "$rc" "$LOG"
+  sleep 10
+fi
+exit "$rc"
+"#;
+
+/// The derived-state wipe a SOFT reset runs inside the guest (order 1437-3iux).
+/// It matches the Linux SOFT reset's destroyed set without its trailing init;
+/// see `WslLifecycle::soft_wipe_guest` for why the init is left to
+/// provisioning. The `podman system reset` exit status decides the result; the
+/// stops, the `reset-failed` and the marker removal are best-effort.
+/// `reset-failed` clears a unit stuck at its start limit: a SOFT reset is what
+/// an operator runs on a crash-looping guest, and the re-injection's
+/// `enable --now` fails against a unit systemd has given up on (measured on
+/// yolanda 2026-10-08: "Start request repeated too quickly", then exit 1).
+///
+/// The failed-build markers go too (1793-wggq): a reset is the operator
+/// starting over, so it is the retry of an image declared failed.
+///
+/// The enclave resolver drop-in goes too, because it is derived state of the
+/// network the podman reset destroys. It sets `DNS=10.0.42.1`, the enclave
+/// network's own DNS, as systemd-resolved's only global upstream. After the
+/// reset that address answers nothing, so every lookup in the guest fails and
+/// the Vault image cannot be pulled to rebuild the enclave: measured on
+/// yolanda 2026-10-08 ("Resolving timed out", `resolvectl dns` showing only
+/// 10.0.42.1). Headless rewrites the drop-in when it re-creates the network.
+pub const SOFT_GUEST_WIPE: &str = "systemctl stop tillandsias-headless-ready.service tillandsias-headless.service 2>/dev/null; \
+     systemctl reset-failed tillandsias-headless-ready.service tillandsias-headless.service 2>/dev/null; \
+     podman system reset --force && \
+     rm -f /root/.cache/tillandsias/init-build-state.json /root/.cache/tillandsias/cache_version \
+           /etc/systemd/resolved.conf.d/tillandsias-enclave.conf && \
+     rm -rf /root/.cache/tillandsias/image-ensure-failures && \
+     { systemctl try-restart systemd-resolved 2>/dev/null; true; }";
+
 /// Attempts for the control-wire connect loop (see `connect_with_backoff`).
 /// With `connect_backoff_delay`'s 1,2,4,8,16,30…30s capped-exponential
 /// schedule this keeps the historical ~3-minute total budget.
 const CONNECT_ATTEMPTS: u32 = 10;
+
+/// The least wait before a startup redial, should a timeout ever come at once.
+const REDIAL_FLOOR: Duration = Duration::from_millis(500);
+
+/// Open the wire for one startup attempt, dialling again while the guest does
+/// not answer (795-tb4a). The attempt's own 30 s timeout ends it, so startup is
+/// as patient as when one unanswered connect took those 30 s, and a guest that
+/// comes up meanwhile is found within 5 s.
+async fn open_until_answered<S, F>(mut open: impl FnMut() -> F) -> std::io::Result<S>
+where
+    F: Future<Output = std::io::Result<S>>,
+{
+    loop {
+        match open().await {
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                tokio::time::sleep(REDIAL_FLOOR).await;
+            }
+            answer => return answer,
+        }
+    }
+}
 
 /// Delay after connect attempt `attempt` (1-based): doubles from 1s and
 /// caps at 30s. Pure so the schedule is unit-testable.
@@ -446,6 +526,8 @@ enum DistroExecProbeResult {
     Healthy,
     DistroFailure(String),
     ServiceFailure(String),
+    /// WSL reports the distro's virtual disk corrupted (order 2887-suki).
+    DiskCorrupted(String),
     Timeout,
     InfrastructureFailure(String),
 }
@@ -456,6 +538,7 @@ impl DistroExecProbeResult {
             Self::Healthy => DistroExecProbeClass::Healthy,
             Self::DistroFailure(_) => DistroExecProbeClass::DistroFailure,
             Self::ServiceFailure(_) => DistroExecProbeClass::ServiceFailure,
+            Self::DiskCorrupted(_) => DistroExecProbeClass::DiskCorrupted,
             Self::Timeout => DistroExecProbeClass::Timeout,
             Self::InfrastructureFailure(_) => DistroExecProbeClass::InfrastructureFailure,
         }
@@ -470,6 +553,13 @@ impl DistroExecProbeResult {
             Self::ServiceFailure(error) => format!(
                 "registered distro exec probe {attempt} hit a WSL-service failure: {error}; \
                  refusing destructive self-heal because the distro result is inconclusive"
+            ),
+            Self::DiskCorrupted(error) => format!(
+                "refused:guest-disk-corrupted \u{2014} WSL cannot start the Tillandsias guest because \
+                 its virtual disk is corrupted ({error}); refusing destructive self-heal \
+                 because the disk may hold work that was never pushed. Free disk space on \
+                 this drive first, then try to recover the guest disk; reset Tillandsias \
+                 only if nothing in the guest is needed"
             ),
             Self::InfrastructureFailure(error) => format!(
                 "registered distro exec probe {attempt} could not run: {error}; \
@@ -562,6 +652,17 @@ impl WslLifecycle {
             .join("tillandsias")
             .join("state")
             .join("guest-wiring.json")
+    }
+
+    /// ORDER 783-eeii: the host tray's start / heartbeat / exit record,
+    /// `%LOCALAPPDATA%\tillandsias\state\tray-lifecycle.state`. A file for the
+    /// same reason as the record above: the reader (`--diagnose`, `--forge`, the
+    /// NEXT tray) is never the process that wrote it.
+    pub fn tray_lifecycle_record_path() -> PathBuf {
+        local_app_data()
+            .join("tillandsias")
+            .join("state")
+            .join("tray-lifecycle.state")
     }
 
     pub fn cache_root() -> PathBuf {
@@ -685,7 +786,27 @@ impl WslLifecycle {
     ///
     /// @trace plan/issues/rootfs-removal-fedora-wsl-pivot-2026-06-02.md (w11 flip),
     /// spec:vm-provisioning-lifecycle.provision.first-run-downloads@v2
+    /// Provision the guest through to Ready, reporting the whole span as the
+    /// `wsl-boot` bring-up step (1915-brst).
     pub async fn provision_via_recipe(
+        &self,
+        progress: Arc<dyn ProvisionProgress>,
+    ) -> Result<(), String> {
+        let started = std::time::Instant::now();
+        let r = self.provision_via_recipe_steps(progress).await;
+        crate::bringup_timer::report(
+            "wsl-boot",
+            started.elapsed().as_millis(),
+            if r.is_ok() { 0 } else { 1 },
+        );
+        // 2581-wmem: Ready at 2 GB confirms it; a failure fails over to 4 GB.
+        let ready = r.is_ok();
+        let _ = tokio::task::spawn_blocking(move || crate::wslconfig_ensure::record_bringup(ready))
+            .await;
+        r
+    }
+
+    async fn provision_via_recipe_steps(
         &self,
         progress: Arc<dyn ProvisionProgress>,
     ) -> Result<(), String> {
@@ -987,15 +1108,43 @@ impl WslLifecycle {
         }
     }
 
+    /// SHA-256 of the adopted guest's installed headless binary, read in the
+    /// guest. `None` when the probe fails or times out.
+    async fn adopted_guest_headless_digest(&self) -> Option<[u8; 32]> {
+        let mut cmd = wsl_cmd();
+        cmd.kill_on_drop(true);
+        let fut = cmd
+            .args([
+                "-d",
+                self.distro_name(),
+                "-u",
+                "root",
+                "--",
+                "sha256sum",
+                "/usr/local/bin/tillandsias-headless",
+            ])
+            .output();
+        match tokio::time::timeout(Duration::from_secs(30), fut).await {
+            Ok(Ok(output)) if output.status.success() => {
+                parse_sha256sum(&String::from_utf8_lossy(&output.stdout))
+            }
+            _ => None,
+        }
+    }
+
     /// Re-run the (idempotent) bootstrap injection when the adopted guest's
-    /// headless version differs from this tray's `WORKSPACE_VERSION` or the
-    /// binary is missing entirely. Heals every stale-wiring lane at once:
+    /// headless version differs from this tray's `WORKSPACE_VERSION`, the
+    /// binary is missing entirely, or its digest is not the embedded one's. Heals every stale-wiring lane at once:
     /// the guest binary (embedded asset or version-pinned fetch script), the
     /// systemd units (retired `NoNewPrivileges` hardening made rootful podman
     /// select rootless mode and fail uid_map writes), and the
     /// `vsock_loopback` modules-load entry the non-elevated socat bridge
-    /// requires. Version-equal guests are left untouched, so the fast path
-    /// stays fast on healthy installs.
+    /// requires. Guests equal in version and digest are left untouched, so the
+    /// fast path stays fast on healthy installs.
+    ///
+    /// Why the digest too (1559-e8m7): the control wire is keyed to the embedded
+    /// binary's digest, so a guest built earlier at the same version can never
+    /// complete the handshake, and the version cannot tell the two apart.
     async fn reconcile_adopted_guest(
         &self,
         progress: &Arc<dyn ProvisionProgress>,
@@ -1015,13 +1164,20 @@ impl WslLifecycle {
                 error,
             });
         };
-        if guest.as_deref() == Some(workspace) {
+        let same_version = guest.as_deref() == Some(workspace);
+        let embedded = crate::hvsocket::EMBEDDED_GUEST_SHA256;
+        let guest_digest = match embedded {
+            Some(_) if same_version => self.adopted_guest_headless_digest().await,
+            _ => None,
+        };
+        if same_version && !is_another_build(embedded, guest_digest) {
             record(GuestWiringOutcome::SkippedVersionMatch, None);
             return Ok(GuestWiringOutcome::SkippedVersionMatch);
         }
         tracing::info!(
             guest_version = guest.as_deref().unwrap_or("<absent>"),
             tray_version = %workspace,
+            another_build_of_this_version = same_version,
             "adopted guest wiring is stale — re-injecting bootstrap logic"
         );
         // Order 648-772y criterion 2: the skew and the rewrite go to the
@@ -1030,7 +1186,10 @@ impl WslLifecycle {
         // the tray at the time saw a generic "updating components" and then a
         // three-minute stall. Naming both versions is what lets "I just rolled
         // back to stable" connect to what they are seeing.
-        progress.report_message(&format!(
+        //
+        // Another build of the same version has no skew to name: log only.
+        if !same_version {
+            progress.report_message(&format!(
             "\u{1F504} Guest wiring is {} (guest {}, this build {}) \u{2014} re-injecting\u{2026}",
             if guest.is_some() {
                 "version-skewed"
@@ -1040,6 +1199,7 @@ impl WslLifecycle {
             guest.as_deref().unwrap_or("<absent>"),
             workspace
         ));
+        }
         let injected = self.inject_stale_guest_wiring(progress).await;
         match &injected {
             Ok(()) => record(GuestWiringOutcome::Reinjected, None),
@@ -1196,7 +1356,7 @@ impl WslLifecycle {
     /// exec may boot the utility VM). A partial/corrupt import returns an
     /// explicit non-zero exit; a healthy distro exits 0. A non-zero result is
     /// damage evidence only when a separate service-sanity probe passes and
-    /// stderr carries no WSL-service failure marker. Timeout, service failure,
+    /// neither stream carries a WSL-service failure marker. Timeout, service failure,
     /// and spawn/wait errors remain distinct, inconclusive outcomes.
     async fn distro_exec_probe(&self) -> DistroExecProbeResult {
         let mut cmd = wsl_cmd();
@@ -1210,11 +1370,26 @@ impl WslLifecycle {
                 // No NUL scrub: `wsl_cmd()` sets WSL_UTF8=1 (2026-08-17), so
                 // wsl.exe's own stderr arrives as UTF-8.
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                // wsl.exe prints its own errors on stdout (2887-suki).
+                let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
                 let service_sane = WslRuntime::is_wsl_service_sane().await;
-                match classify_nonzero_distro_exec(&stderr, service_sane) {
+                match classify_nonzero_distro_exec(&stdout, &stderr, service_sane) {
+                    DistroExecProbeClass::DiskCorrupted => {
+                        tracing::error!(
+                            status = %output.status,
+                            stdout = %stdout,
+                            stderr = %stderr,
+                            "guest virtual disk is corrupted; leaving the distro registered"
+                        );
+                        DistroExecProbeResult::DiskCorrupted(format!(
+                            "{}: WSL_E_DISK_CORRUPTED",
+                            output.status
+                        ))
+                    }
                     DistroExecProbeClass::DistroFailure => {
                         tracing::warn!(
                             status = %output.status,
+                            stdout = %stdout,
                             stderr = %stderr,
                             "distro exec probe failed while WSL service was independently sane"
                         );
@@ -1223,12 +1398,13 @@ impl WslLifecycle {
                     DistroExecProbeClass::ServiceFailure => {
                         tracing::warn!(
                             status = %output.status,
+                            stdout = %stdout,
                             stderr = %stderr,
                             service_sane,
                             "distro exec probe hit a WSL-service failure; distro damage is unproven"
                         );
                         DistroExecProbeResult::ServiceFailure(format!(
-                            "{}: {stderr}",
+                            "{}: {stdout} {stderr}",
                             output.status
                         ))
                     }
@@ -1278,6 +1454,38 @@ impl WslLifecycle {
         }
         let _ = tokio::fs::remove_file(Self::import_complete_marker_path()).await;
         Ok(())
+    }
+
+    /// The SOFT reset's guest half (order 1437-3iux, host-state-lifecycle
+    /// "Windows SOFT reset keeps the distro, the store and the downloads").
+    /// DERIVED state only: stop the daemon and its readiness unit, `podman
+    /// system reset --force`, and remove the build markers. The distro, its
+    /// VHDX and the Vault store (a host directory bind-mounted at /vault/data,
+    /// which the podman reset cannot reach) are kept.
+    ///
+    /// It deliberately does NOT run the guest's own `--reset-state`. That one
+    /// ends in an init, and an init that runs before the tray has delivered
+    /// the Credential Manager share meets the "store without its share is
+    /// rebuilt" guard, which would destroy the very store SOFT keeps. The
+    /// caller re-provisions instead: the daemon restarts, the tray delivers the
+    /// share, and only then does the vault bootstrap.
+    /// @trace spec:host-state-lifecycle, order:1437-3iux
+    pub async fn soft_wipe_guest(&self) -> Result<(), String> {
+        if !self.runtime.is_registered().await {
+            tracing::info!(
+                distro = self.distro_name(),
+                "soft reset: no registered distro — nothing to reset; provisioning imports one"
+            );
+            return Ok(());
+        }
+        self.wsl_root_sh(SOFT_GUEST_WIPE).await?;
+        // "Inject the tray's current headless binary" is part of SOFT, and it
+        // is UNCONDITIONAL. The provisioning reconcile leaves a version-EQUAL
+        // guest untouched, so a same-version rebuild kept a stale guest binary:
+        // measured on yolanda 2026-10-08, a guest daemon built 2026-10-07 and a
+        // tray built from trunk, both 56.9.27.2, refused each other's secure
+        // handshake ("early eof" / "peer sent no readable Noise frame").
+        self.inject_bootstrap_logic().await
     }
 
     /// Discard the damaged guest: `wsl --shutdown`-free targeted unregister
@@ -1684,6 +1892,15 @@ exit "$rc"
         )
         .await?;
 
+        // 1c. cloudflare-login.sh (1719-83po slice 5): the same shape for the
+        // tray's Cloudflare Login console. See CLOUDFLARE_LOGIN_WRAPPER.
+        self.wsl_root_write(
+            CLOUDFLARE_LOGIN_WRAPPER_PATH,
+            CLOUDFLARE_LOGIN_WRAPPER,
+            true,
+        )
+        .await?;
+
         // 2. headless-preflight.sh
         let preflight_script = r#"#!/usr/bin/env bash
 set -euo pipefail
@@ -1837,58 +2054,21 @@ WantedBy=multi-user.target
         // on "securing vault" forever. Confining the vsock listener is a
         // separate packet (split units / socket delegation); see
         // plan/issues/headless-podman-events-watcher-rootless-wedge-2026-07-12.md.
-        // Low-end-host kill switch (N100 field host, 2026-08-08): when the
-        // TRAY's environment carries TILLANDSIAS_NO_LOCAL_INFERENCE, forward
-        // it into the guest service so lane launches skip the
-        // tillandsias-inference container (~2.1GB ollama self-install +
-        // resident serve). The guest-side gate lives in tillandsias-headless
-        // main.rs (local_inference_disabled).
-        let low_power_env = if std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
-            .map(|v| {
-                let v = v.trim();
-                !v.is_empty() && v != "0"
-            })
-            .unwrap_or(false)
-        {
-            "Environment=TILLANDSIAS_NO_LOCAL_INFERENCE=1\n"
-        } else {
-            ""
-        };
-        let headless_unit = format!(
-            r#"[Unit]
-Description=Tillandsias headless (in-VM vsock control wire)
-After=network-online.target podman.socket tillandsias-headless-fetch.service
-Wants=network-online.target podman.socket
-Requires=tillandsias-headless-fetch.service
-# Bound the restart loop (order 735-ewzp). A daemon that can never start
-# should end in `failed`, loudly and once, not restart every two seconds
-# forever. This used to say "the restart loop the ExecStartPost readiness
-# probe can create"; that probe is no longer on this unit (757-4hdt) and the
-# stale wording briefly made a `grep -c ExecStartPost` on the generated file
-# report 1 during verification -- a comment answering a check about
-# directives, which is the shape 601-462g names. These are [Unit] directives on
-# modern systemd -- placing them under [Service], where they read more
-# naturally, gets them silently ignored, which would be the same
-# looks-configured-does-nothing shape this packet exists to remove.
-StartLimitIntervalSec=120
-StartLimitBurst=3
-[Service]
-Type=exec
-ExecStartPre=/usr/bin/mkdir -p /run/user/0
-ExecStartPre=/usr/bin/chmod 0700 /run/user/0
-ExecStartPre=/usr/local/lib/tillandsias/headless-preflight.sh
-Environment=HOME=/root
-Environment=XDG_RUNTIME_DIR=/run/user/0
-Environment=TILLANDSIAS_VAULT_API_BASE_URL=https://vault:8200
-{low_power_env}ExecStart=/usr/local/bin/tillandsias-headless --listen-vsock 42420
-Restart=on-failure
-RestartSec=2s
-StandardOutput=journal+console
-StandardError=journal+console
-[Install]
-WantedBy=multi-user.target
-"#
-        );
+        // ORDER 2580-wnol (operator, 2026-12-05): the Windows guest never runs
+        // the tillandsias-inference (ollama) container; inference goes to the
+        // host's Lemonade server. Was opt-in (N100 field host, 2026-08-08);
+        // now unconditional. The guest-side gate lives in tillandsias-headless
+        // main.rs (local_inference_disabled), which a --listen-vsock guest
+        // also sets for itself.
+        // ORDER 793-a8e7: the WSL2 Vulkan opt-in reaches the guest the same
+        // way. The guest-side gate is wsl2_vulkan_opt_in_tier in
+        // tillandsias-headless main.rs.
+        let gpu_env =
+            inference_gpu_unit_line(std::env::var("TILLANDSIAS_INFERENCE_GPU").ok().as_deref());
+        // 2869-gbh4: the vsock daemon launches lanes opened over the control
+        // wire, so it carries this host's name and OS as launcher inputs.
+        let identity_env = crate::host_identity::unit_env_lines(&crate::host_identity::env_pairs());
+        let headless_unit = headless_unit_text(&format!("{gpu_env}{identity_env}"));
         self.wsl_root_write(
             "/etc/systemd/system/tillandsias-headless.service",
             &headless_unit,
@@ -2213,9 +2393,10 @@ fi"#,
             // Open the HvSocket transport, then drive the standard host-shell Client
             // (same Hello/HelloAck + request path the macOS tray uses over its
             // VZVirtioSocketConnection stream — slice 4 `80d9196e`).
-            let stream = crate::hvsocket::open_and_wrap_hvsocket_stream(port)
-                .await
-                .map_err(|e| format!("hvsocket open: {e}"))?;
+            let stream =
+                open_until_answered(|| crate::hvsocket::open_and_wrap_hvsocket_stream(port))
+                    .await
+                    .map_err(|e| format!("hvsocket open: {e}"))?;
             let mut client = Client::from_stream(stream, Transport::Vsock { cid: 0, port });
             let (wire_version, _guest_version) = client
                 .handshake()
@@ -2301,8 +2482,151 @@ fn parse_headless_version(stdout: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
+/// The digest in `sha256sum <one file>` output. GNU prefixes the line with a
+/// backslash when it escaped the file name.
+fn parse_sha256sum(stdout: &str) -> Option<[u8; 32]> {
+    let hex = stdout.split_whitespace().next()?.trim_start_matches('\\');
+    if !is_sha256_hex(hex) {
+        return None;
+    }
+    let mut digest = [0u8; 32];
+    for (byte, pair) in digest.iter_mut().zip(hex.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(digest)
+}
+
+/// Whether a guest of this tray's version holds another build's binary. Only
+/// two known digests can say so: a tray that embeds no guest has none, and a
+/// failed probe is no evidence against a healthy guest.
+fn is_another_build(embedded: Option<[u8; 32]>, guest: Option<[u8; 32]>) -> bool {
+    matches!((embedded, guest), (Some(e), Some(g)) if e != g)
+}
+
+/// ORDER 2580-wnol: the guest-unit line that keeps ollama out of the WSL VM.
+const WINDOWS_GUEST_NO_LOCAL_INFERENCE_LINE: &str = "Environment=TILLANDSIAS_NO_LOCAL_INFERENCE=1
+";
+
+/// ORDER 2580-wnol: the guest's tillandsias-headless.service. Always carries
+/// the no-local-inference switch, so the Windows guest never runs ollama.
+fn headless_unit_text(gpu_env: &str) -> String {
+    let low_power_env = WINDOWS_GUEST_NO_LOCAL_INFERENCE_LINE;
+    format!(
+        r#"[Unit]
+Description=Tillandsias headless (in-VM vsock control wire)
+After=network-online.target podman.socket tillandsias-headless-fetch.service
+Wants=network-online.target podman.socket
+Requires=tillandsias-headless-fetch.service
+# /run/user/0 is logind's own tmpfs: mounted after this service starts, it hides
+# every socket the service already bound there (2953-e8fk).
+After=user-runtime-dir@0.service
+Wants=user-runtime-dir@0.service
+# Bound the restart loop (order 735-ewzp). A daemon that can never start
+# should end in `failed`, loudly and once, not restart every two seconds
+# forever. This used to say "the restart loop the ExecStartPost readiness
+# probe can create"; that probe is no longer on this unit (757-4hdt) and the
+# stale wording briefly made a `grep -c ExecStartPost` on the generated file
+# report 1 during verification -- a comment answering a check about
+# directives, which is the shape 601-462g names. These are [Unit] directives on
+# modern systemd -- placing them under [Service], where they read more
+# naturally, gets them silently ignored, which would be the same
+# looks-configured-does-nothing shape this packet exists to remove.
+StartLimitIntervalSec=120
+StartLimitBurst=3
+[Service]
+Type=exec
+ExecStartPre=/usr/bin/mkdir -p /run/user/0
+ExecStartPre=/usr/bin/chmod 0700 /run/user/0
+ExecStartPre=/usr/local/lib/tillandsias/headless-preflight.sh
+Environment=HOME=/root
+Environment=XDG_RUNTIME_DIR=/run/user/0
+Environment=TILLANDSIAS_VAULT_API_BASE_URL=https://vault:8200
+{low_power_env}{gpu_env}ExecStart=/usr/local/bin/tillandsias-headless --listen-vsock 42420
+Restart=on-failure
+RestartSec=2s
+StandardOutput=journal+console
+StandardError=journal+console
+[Install]
+WantedBy=multi-user.target
+"#
+    )
+}
+
+/// ORDER 793-a8e7: the guest-unit line that forwards the WSL2 Vulkan opt-in.
+/// Only the exact opt-in value is forwarded, so an unset or mistyped variable
+/// writes the same unit as before this order (byte-identical default).
+fn inference_gpu_unit_line(value: Option<&str>) -> &'static str {
+    if value.is_some_and(|v| v.trim().eq_ignore_ascii_case("vulkan")) {
+        "Environment=TILLANDSIAS_INFERENCE_GPU=vulkan\n"
+    } else {
+        ""
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// ORDER 2580-wnol: the Windows guest unit always disables local inference,
+    /// whatever the tray's own environment says.
+    #[test]
+    fn windows_guest_unit_always_disables_local_inference_2580() {
+        // Behaviour, not source text: the unit the tray writes, with and
+        // without the Vulkan opt-in, sets the switch before ExecStart.
+        for gpu in [
+            "",
+            "Environment=TILLANDSIAS_INFERENCE_GPU=vulkan
+",
+        ] {
+            let unit = super::headless_unit_text(gpu);
+            let line = unit
+                .find(
+                    "Environment=TILLANDSIAS_NO_LOCAL_INFERENCE=1
+",
+                )
+                .expect("the switch must be in the unit");
+            let exec = unit
+                .find("ExecStart=/usr/local/bin/tillandsias-headless")
+                .unwrap();
+            assert!(line < exec, "{unit}");
+            assert_eq!(unit.matches("TILLANDSIAS_NO_LOCAL_INFERENCE").count(), 1);
+        }
+    }
+
+    /// 2953-e8fk, measured on doris 2026-12-19: logind mounted /run/user/0 a
+    /// quarter second after the service bound its curated socket there, and hid
+    /// it. The unit waits for that mount, and keeps it.
+    #[test]
+    fn the_guest_service_starts_after_the_runtime_dir_is_mounted() {
+        let unit = super::headless_unit_text("");
+        let (head, _) = unit.split_once("[Service]").expect("a [Service] section");
+        for key in ["After=", "Wants="] {
+            assert!(
+                head.lines().any(|l| l
+                    .strip_prefix(key)
+                    .is_some_and(|v| v.split(' ').any(|u| u == "user-runtime-dir@0.service"))),
+                "{key} in [Unit]: {head}"
+            );
+        }
+    }
+
+    /// ORDER 793-a8e7: the opt-in reaches the guest unit only when it says
+    /// vulkan; anything else leaves the unit exactly as it was.
+    #[test]
+    fn inference_gpu_opt_in_is_forwarded_only_when_it_says_vulkan() {
+        use super::inference_gpu_unit_line;
+        assert_eq!(inference_gpu_unit_line(None), "");
+        for other in ["", " ", "0", "1", "true", "cuda"] {
+            assert_eq!(inference_gpu_unit_line(Some(other)), "", "{other:?}");
+        }
+        assert_eq!(
+            inference_gpu_unit_line(Some("vulkan")),
+            "Environment=TILLANDSIAS_INFERENCE_GPU=vulkan\n"
+        );
+        assert_eq!(
+            inference_gpu_unit_line(Some(" Vulkan ")),
+            "Environment=TILLANDSIAS_INFERENCE_GPU=vulkan\n"
+        );
+    }
 
     /// ORDER 1004-5f7p: the ready record must separate "came up, then idled"
     /// from "never came up", and must answer NO when it cannot tell.
@@ -2376,6 +2700,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
     use super::*;
+
+    /// 1793-wggq: the soft reset clears the failed-build markers after the
+    /// podman reset succeeded, so a reset retries an image declared failed.
+    #[test]
+    fn the_soft_guest_wipe_clears_the_failed_build_markers() {
+        let reset = SOFT_GUEST_WIPE.find("podman system reset --force").unwrap();
+        let markers = SOFT_GUEST_WIPE
+            .find("rm -rf /root/.cache/tillandsias/image-ensure-failures &&")
+            .expect("the wipe removes the marker directory");
+        assert!(reset < markers, "{SOFT_GUEST_WIPE}");
+    }
 
     /// ORDER 997-e4v2, slice 2. The host `~/src` drvfs mount is GONE from
     /// provisioning, and this asserts it about the CODE rather than the file.
@@ -2526,6 +2861,39 @@ mod tests {
         );
     }
 
+    /// Order 1719-83po slice 5: the Cloudflare wrapper keeps github-login.sh's
+    /// diagnosable shape, and the tray's console argv is its bare path.
+    #[test]
+    fn cloudflare_login_wrapper_lets_the_login_choose_qr_first_and_keeps_its_output() {
+        let launch = CLOUDFLARE_LOGIN_WRAPPER
+            .lines()
+            .find(|l| l.contains("--cloudflare-login"))
+            .expect("the wrapper must launch the Cloudflare login");
+        assert!(
+            launch.starts_with("/usr/local/bin/tillandsias-headless --cloudflare-login 2>&1"),
+            "absolute guest binary, no forced receiver: {launch}"
+        );
+        assert!(
+            !launch.contains("--via"),
+            "a forced receiver would override QR first (operator ruling 2026-10-16): {launch}"
+        );
+        assert!(
+            launch.contains("2>&1 | tee"),
+            "both streams reach the log: {launch}"
+        );
+        assert!(
+            CLOUDFLARE_LOGIN_WRAPPER.contains("rc=${PIPESTATUS[0]}")
+                && CLOUDFLARE_LOGIN_WRAPPER.contains("exit \"$rc\""),
+            "the login's own exit code must survive the pipeline"
+        );
+        assert!(
+            CLOUDFLARE_LOGIN_WRAPPER_PATH
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "/-._".contains(c)),
+            "the console argv is one bare path with no shell metacharacters"
+        );
+    }
+
     #[test]
     fn parse_headless_version_extracts_bare_version() {
         assert_eq!(
@@ -2544,16 +2912,46 @@ mod tests {
         assert_eq!(parse_headless_version("   \n \n"), None);
     }
 
+    /// 1559-e8m7: a same-version rebuild is another build; an equal digest, an
+    /// unknown one, or a tray without an embedded guest is not.
+    #[test]
+    fn only_two_known_and_different_digests_are_another_build() {
+        let (a, b) = ([0x5a; 32], [0xa5; 32]);
+        assert!(is_another_build(Some(a), Some(b)));
+        assert!(!is_another_build(Some(a), Some(a)));
+        assert!(!is_another_build(Some(a), None));
+        assert!(!is_another_build(None, Some(b)));
+    }
+
+    #[test]
+    fn parse_sha256sum_reads_one_digest_or_nothing() {
+        let hex = "00ff".to_string() + &"5a".repeat(30);
+        let mut want = [0x5a; 32];
+        (want[0], want[1]) = (0x00, 0xff);
+        let path = "/usr/local/bin/tillandsias-headless";
+        assert_eq!(parse_sha256sum(&format!("{hex}  {path}\n")), Some(want));
+        assert_eq!(parse_sha256sum(&format!("\\{hex}  {path}\n")), Some(want));
+        assert_eq!(parse_sha256sum(""), None);
+        assert_eq!(parse_sha256sum(&format!("{}  {path}\n", &hex[2..])), None);
+        assert_eq!(parse_sha256sum(&"z".repeat(64)), None);
+    }
+
     #[test]
     fn inconclusive_probe_errors_refuse_destructive_self_heal() {
         for result in [
             DistroExecProbeResult::Timeout,
             DistroExecProbeResult::ServiceFailure("E_UNEXPECTED".into()),
             DistroExecProbeResult::InfrastructureFailure("spawn denied".into()),
+            DistroExecProbeResult::DiskCorrupted("exit code: 127".into()),
         ] {
             let error = result.inconclusive_error("test attempt");
             assert!(error.contains("refusing destructive self-heal"));
         }
+
+        let disk = DistroExecProbeResult::DiskCorrupted("exit code: 127".into())
+            .inconclusive_error("test attempt");
+        assert!(disk.starts_with("refused:guest-disk-corrupted"));
+        assert!(disk.contains("Free disk space"));
 
         let damage = DistroExecProbeResult::DistroFailure("exit code 1".into());
         assert_eq!(damage.class(), DistroExecProbeClass::DistroFailure);
@@ -2868,6 +3266,33 @@ mod tests {
         );
     }
 
+    /// 795-tb4a: an unanswered connect now ends after 5 s, not 30. The startup
+    /// attempt dials again in the time it has; any other failure ends it.
+    #[tokio::test(start_paused = true)]
+    async fn a_startup_attempt_redials_only_an_unanswered_connect() {
+        use std::io::{Error, ErrorKind};
+        let dials = std::cell::Cell::new(0);
+        let open = |last: Result<u8, ErrorKind>| {
+            let dials = &dials;
+            move || {
+                dials.set(dials.get() + 1);
+                let answer = if dials.get() < 3 {
+                    Err(ErrorKind::TimedOut)
+                } else {
+                    last
+                };
+                async move { answer.map_err(Error::from) }
+            }
+        };
+        let began = tokio::time::Instant::now();
+        assert_eq!(open_until_answered(open(Ok(7))).await.unwrap(), 7);
+        assert_eq!(began.elapsed(), 2 * REDIAL_FLOOR, "never a hot loop");
+        assert_eq!(dials.replace(0), 3);
+        let refused = open_until_answered(open(Err(ErrorKind::Other))).await;
+        assert_eq!(refused.unwrap_err().kind(), ErrorKind::Other);
+        assert_eq!(dials.get(), 3);
+    }
+
     #[test]
     fn connect_backoff_schedule_is_capped_exponential() {
         let secs: Vec<u64> = (1..=CONNECT_ATTEMPTS)
@@ -2961,11 +3386,9 @@ mod tests {
     #[test]
     fn wsl_headless_service_prepares_runtime_env() {
         let source = include_str!("wsl_lifecycle.rs");
-        let headless_unit = source
-            .split("// 4. tillandsias-headless.service")
-            .nth(1)
-            .and_then(|tail| tail.split("// Enable AND start the units now.").next())
-            .expect("headless unit window");
+        // 2580-wnol: the unit is the VALUE headless_unit_text builds, not a
+        // source window (the definition moved out of the provisioner).
+        let headless_unit = &super::headless_unit_text("");
 
         assert!(source.contains("cat > {path}"));
         assert!(source.contains("/usr/local/lib/tillandsias/headless-preflight.sh"));

@@ -1,0 +1,20 @@
+packets:
+  - packet_id: startup-context-render-arm5-judges-callouts-against-spec
+    order: 2735-82jh
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [fixture, darwin]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "a fixture correction; the closure is litmus:startup-context-render green on darwin with the arm still red under a want2 mutant"
+    owned_files: [scripts/lua/test-startup-context-render.lua]
+    title: |
+      litmus:startup-context-render arm 5 judged the port's override callouts against the PRE-PORT shell, which on darwin (BSD awk/sed) never inserts the callout, so the arm pinned the old shell's darwin bug and was red there while the port was right: judge the callouts against want1/want2 and keep old-vs-new parity for fields and INDEX
+    context: |
+      macbookair-macos's diagnostic 2026-12-09 (detail added in #2187): fields=true index=true fm_want=true fm=false nofm=false on darwin;
+      old.fm had no callout. Coordinator macuahuitl-fedora: compare both sides against want1, not each other. The pre-port mismatch is now a note line.
+    exit_criteria:
+      - arm 5 fails when new.fm or new.nofm misses want1/want2 (checked with a want2 mutant) and no longer compares the callouts to the pre-port shell

@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: experts-static-first-synthesis-prompt
+    field: status
+    value: in_progress
+    ts: "2026-12-11T01:54:11Z"
+    host: memo
+events:
+  - packet_id: experts-static-first-synthesis-prompt
+    event: {type: claimed, ts: "2026-12-11T01:54:11Z", host: memo, summary: "claimed by memo on work/2778-224q: static-first synthesis prompt layout, excerpts in deterministic order, per-query items last (change local-experts-router-pipeline task 1.2, R13)"}

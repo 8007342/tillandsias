@@ -1,0 +1,33 @@
+# @trace spec:git-mirror-service, spec:tillandsias-vault
+# @trace order:2893-rhv7, order:1313-prin
+#
+# A workstation mints its own 30-minute ssh push certificate. The fixture's stub
+# curl plays Vault and signs with a scratch CA through the real ssh-keygen: no
+# Vault, no network, and nothing under the real HOME is read.
+name: litmus:host-push-cert
+spec: git-mirror-service
+phase: pre-build
+description: The host push certificate mint keeps its secrets off every command line and installs only a user certificate for exactly one principal
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary), bash, ssh-keygen; offline
+
+critical_path:
+  - step: "mint, secrets, key, refused, hosts and inputs arms"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-host-push-cert.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:host-push-cert-fixture:16 arms"
+
+observability:
+  traces:
+    - "@trace order:2893-rhv7"
+  expected_log: "sixteen arms: mint, secrets, key, refused, hosts, inputs"
+  log_fields:
+    spec: "git-mirror-service"
+    test: "host-push-cert"
+
+rollback:
+  on_failure: "read the FAIL lines; the mint is scripts/lua/host-push-cert.lua"
+  command: "tillandsias-plan script run scripts/lua/test-host-push-cert.lua"

@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: fragments-to-trunk-strict-fold-wedges-on-a-pending-capability-row
+    event:
+      type: note
+      ts: "2026-12-01T03:50:00Z"
+      host: memo
+      summary: >-
+        Second gap (reported by macuahuitl while landing #1806). The land queue classed #1806 as plan-only, but the
+        pre-push hook refused its push twice with "the tree changed since ./build.sh --check last passed —
+        modified plan/index.yaml". The queue's lane classifier and the hook disagree about plan/index.yaml:
+        the plan lane's exemption does not cover a base-ledger edit. So the one sanctioned way to unwedge a
+        first-ever host (moving its capability row into the base) needs a hand-pushed full --check.
+        Closure gains a second arm: a plan-only PR that edits plan/index.yaml lands through the queue without a hand push,
+        or the classifier stops calling it plan-only. Either arm fails on today's code.

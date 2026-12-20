@@ -1,0 +1,90 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: land-queue-fetches-attest-refs-before-gating
+    order: "2471-8ifv"
+    status: ready
+    kind: defect
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, attest, gate]
+    estimated_hours: 2
+    owned_files: [scripts/land-queue.sh]
+    title: "land-queue.sh never fetches refs/attest/native-lint/* or refs/attest/smoke/* before gating, so a candidate is evicted on an attestation already on origin"
+    context: |
+      Coordinator 2026-11-29: #1740 and #1741 were evicted three times on native-lint attestations that were on origin.
+      scripts/check-native-lint-attested.sh's ref_host (:100) reads refs/attest/native-lint/<tree> LOCALLY only.
+      land-queue.sh fetches only its trunk and the daily namespaces (:618 refs/attest/daily-full|daily-red); nothing
+      fetches native-lint or smoke. A lander whose clone never fetched another host's attestation judges it absent.
+    exit_criteria:
+      - "At the start of a run (before any candidate is gated) the queue fetches +refs/attest/native-lint/*:refs/attest/native-lint/* and +refs/attest/smoke/*:refs/attest/smoke/* from its remote; a failed fetch says so by name and does not pass as 'attested'."
+      - "Red first: a fixture where the attest ref exists only on the remote evicts the candidate on trunk's land-queue.sh and lands it after the fix."
+    unscoreable: "fixture-scored"
+    provenance: "coordinator macuahuitl-fedora 2026-11-29; yoga read the source"
+    related: [2112-nlrf, 2252-ck7h, 2443-r9sm]
+    events:
+      - {type: filed, ts: "2026-11-29T09:57:05Z", host: yoga, summary: "filed at the coordinator's request"}
+  - packet_id: land-and-cycle-locks-do-not-leak-into-children
+    order: "2471-kdkr"
+    status: ready
+    kind: defect
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, locks, flock]
+    estimated_hours: 3
+    owned_files: [scripts/tillandsias-cycle-driver.sh, scripts/land-queue.sh]
+    title: "a flock taken on an inherited fd is held by every child the run starts, so a toolbox p11-kit-server outlives the run holding the lock and the next runs wait 600 s and exit with an EMPTY log"
+    context: |
+      Coordinator 2026-11-29 (macuahuitl): toolbox's p11-kit-server, started during a gate, inherited the flock fd and
+      held $XDG_RUNTIME_DIR/tillandsias-land.lock after the run; the next two runs waited 600 s and exited silently with
+      an empty log. That lock file is NOT named anywhere in the tree (git grep, 2026-11-29): it is macuahuitl's own
+      launcher, which this row must locate and fix or hand back. The SAME pattern is in the tree:
+      scripts/tillandsias-cycle-driver.sh:74-76 `exec 9>"$LOCK"` then `flock -n 9`, so every child of a cycle inherits
+      fd 9 and keeps the cycle lock. land-queue.sh's own lock is a mkdir dir (:509), which children cannot hold; its
+      lock-wait paths are the second half of this row. yoga has no holder of either today (scanned /proc fds).
+    exit_criteria:
+      - "The cycle driver's lock fd is not inherited by children (flock -o / close-on-exec, or the lock is held by a process that execs nothing); a fixture starts a long-lived child under the lock, ends the run, and a second run takes the lock at once."
+      - "Every lock-wait timeout (cycle driver, land queue, and the macuahuitl land launcher once located) prints one refusal line naming the lock and its holder pid/comm; an empty log on a timed-out wait is refused by the fixture."
+      - "The macuahuitl land launcher is found and fixed the same way, or the row states where it lives and hands it to its host."
+    unscoreable: "fixture-scored"
+    provenance: "coordinator macuahuitl-fedora 2026-11-29; yoga read the source"
+    related: [873-zcim, 2209-dfix]
+    events:
+      - {type: filed, ts: "2026-11-29T09:57:05Z", host: yoga, summary: "filed at the coordinator's request"}
+  - packet_id: lemonade-lanes-linux-parity-design
+    order: "2471-5awp"
+    status: ready
+    kind: design
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-inference, lemonade, design, parity]
+    estimated_hours: 3
+    owned_files: [plan/issues/local-harnesses-pi-omp-lemonade-2026-11-28.md]
+    title: "Linux parity for the Lemonade lanes (2454-lhar/2455-lomp/2456-lrly): which upstream serves forges' 127.0.0.1:13305/api/v1 on Fedora, behind the same dark flag. DESIGN ONLY."
+    context: |
+      SURVEY, yoga (Fedora Silverblue, 2026-11-29), read-only:
+      - No host Lemonade: lemonade-server/lemonade absent; nothing on 127.0.0.1:13305. Silverblue cannot layer the
+        Lemonade RPM without rpm-ostree (operator rule: the host stays bare); ghcr.io/lemonade-sdk/lemonade-server as a
+        rootless container is the only host-side form (the design doc keeps it for CPU smoke; yoga's gfx1152 Vulkan
+        places from a container, per the yoga accelerator note).
+      - Ollama is present twice: the operator's own `ollama` container (127.0.0.1:11434, 0.40.19) and the enclave's
+        tillandsias-inference. Both serve OpenAI-shaped /v1/models (measured: nomic-embed-text, qwen2.5:0.5b). The
+        lanes expect Lemonade's /api/v1/* (entrypoint-forge-pi.sh/-omp.sh default http://127.0.0.1:13305/api/v1).
+      - The forge half already exists and is platform-neutral: crates/tillandsias-headless/src/lemonade_lane.rs starts
+        a per-forge socat on the forge's own 127.0.0.1:13305 to a 0700 unix socket, with a per-lane credential. It
+        arms only when a tray dials over vsock ("Linux and macOS never dial"). On Linux headless runs ON the host, so
+        there is no VM boundary to cross: the missing piece is a host-side dialer/upstream, not a transport.
+      - The dark flag is TILLANDSIAS_LEMONADE_RELAY=1 (windows-tray lemonade_relay.rs:1201); Linux would read the same.
+      OPEN QUESTIONS for the design: (a) upstream = rootless Lemonade container vs the enclave Ollama with a
+      /api/v1 -> /v1 rewrite and a model-name map (Lemonade ids differ from Ollama tags); (b) the allowlist (no pull/
+      delete/load) enforced in headless, since there is no tray process on a headless Linux host; (c) whether the
+      operator's own ollama container may ever be an upstream (it is not Tillandsias-managed; default: never).
+    exit_criteria:
+      - "A design section in the doc names the Linux upstream, where the allowlist and credential check run, the flag, and the fixture that proves a forge reaches /api/v1/models and is refused /api/v1/pull, with a recommendation; parity build rows filed from it. No code."
+    unscoreable: "design: the filed build rows carry the fixtures"
+    provenance: "coordinator macuahuitl-fedora 2026-11-29; yoga survey"
+    related: [2454-lhar, 2455-lomp, 2456-lrly]
+    events:
+      - {type: filed, ts: "2026-11-29T09:57:05Z", host: yoga, summary: "filed with the yoga survey"}

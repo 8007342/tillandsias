@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: benchmark-selected-models-for-router-experts-and-embeddings
+    field: status
+    value: in_progress
+    ts: "2026-12-01T23:04:51Z"
+    host: doris-forge
+
+events:
+  - packet_id: benchmark-selected-models-for-router-experts-and-embeddings
+    event:
+      type: note
+      ts: "2026-12-01T23:04:51Z"
+      host: doris-forge
+      summary: |-
+        claimed for cycle 20261201T230351Z by doris-windows agent

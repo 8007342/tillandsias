@@ -28,7 +28,11 @@ use tillandsias_podman::{PodmanClient, podman_cmd_sync};
 use tillandsias_vault_client::{HealthStatus, Policy, VaultClient, VaultError, auto_unseal};
 use zeroize::Zeroize;
 
-const VAULT_CONTAINER_NAME: &str = "tillandsias-vault";
+// ORDER 1488-m96k: the vault-free helpers live in vault_shared; callers keep
+// addressing them as vault_bootstrap::*.
+pub(crate) use crate::vault_shared::*;
+
+pub(crate) const VAULT_CONTAINER_NAME: &str = "tillandsias-vault";
 
 const VAULT_UNSEAL_SECRET: &str = "tillandsias-vault-unseal";
 const VAULT_TLS_CERT_SECRET: &str = "tillandsias-vault-tls-cert";
@@ -45,8 +49,118 @@ pub const VAULT_HOST_PORT: u16 = 8201;
 const KEYCHAIN_SERVICE: &str = "tillandsias";
 /// Keychain user for the versioned Shamir unseal share.
 const VAULT_SHAMIR_SHARE_V1: &str = "vault-shamir-share-v1";
-/// Keychain user for the installation anchor (UUID).
-const INSTALL_ANCHOR_V1: &str = "installation-uuid-v1";
+
+/// 1642-cc54 (criterion 2). Written by the macOS guest's provisioning when
+/// the VM has an identity disk: one line, the disk's mount point. The disk
+/// outlives every fresh rootfs, so the Vault store kept on it survives a
+/// rebuild and the next VM unseals it with the share the host keychain kept.
+pub(crate) const IDENTITY_DISK_CONFIG: &str = "/etc/tillandsias/identity-disk";
+/// Created on the identity disk when it is formatted. Its presence is the
+/// proof the disk is MOUNTED, not merely its empty mount-point directory.
+pub(crate) const IDENTITY_DISK_MARKER: &str = ".tillandsias-identity";
+
+/// Where the Vault store (`vault-data`) and its audit log (`vault-audit`)
+/// live. Without an identity disk (Linux; a guest provisioned before
+/// 1642-cc54) that is the cache dir, as it always was.
+///
+/// With one, it is the disk — and a disk that is recorded but NOT mounted is
+/// an error, never a fallback to the cache dir. Falling back would start an
+/// empty Vault on the rootfs, whose init writes a new share over the one the
+/// keychain kept, and the identity on the disk becomes unsealable.
+pub(crate) fn vault_store_root() -> Result<PathBuf, String> {
+    vault_store_root_from(Path::new(IDENTITY_DISK_CONFIG), crate::init_cache_dir)
+}
+
+pub(crate) fn vault_store_root_from(
+    config: &Path,
+    cache_dir: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
+    let recorded = match fs::read_to_string(config) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return cache_dir(),
+        Err(e) => return Err(format!("read {}: {e}", config.display())),
+    };
+    let root = PathBuf::from(recorded.trim());
+    if !root.is_absolute() {
+        return Err(format!(
+            "{} names {:?}, not an absolute mount point",
+            config.display(),
+            recorded.trim()
+        ));
+    }
+    if !root.join(IDENTITY_DISK_MARKER).exists() {
+        return Err(format!(
+            "the identity disk is not mounted at {} ({} is missing); refusing to keep the Vault \
+             store anywhere else, which would start an empty Vault over the kept sign-ins \
+             (1642-cc54)",
+            root.display(),
+            IDENTITY_DISK_MARKER
+        ));
+    }
+    Ok(root)
+}
+
+/// 1909-aryk. The plaintext credential files a guest used to keep beside its
+/// store (1642-cc54) and on its rootfs. Operator ruling 2026-10-28: "Yes sign
+/// in the unsecure files wipe that causes a re-login". Nothing writes or reads
+/// them now; these names exist only so the purge can delete what an older
+/// build left behind.
+const CREDENTIAL_FALLBACKS: [&str; 3] = [
+    "fallback_vault-shamir-share-v1",
+    "fallback_vault-root-token-v1",
+    "installation_anchor",
+];
+
+/// The directories an older guest wrote credential files into: the store root
+/// (the persistent identity disk) and the init cache dir (the rootfs).
+fn credential_purge_dirs_from(
+    store_root: Result<PathBuf, String>,
+    cache_dir: Result<PathBuf, String>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for d in [store_root, cache_dir].into_iter().flatten() {
+        if !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    dirs
+}
+
+/// 1909-aryk. Zero-fill and unlink every [`CREDENTIAL_FALLBACKS`] file in
+/// `dirs`, without reading it. Idempotent, so it runs at every start and needs
+/// no marker. Returns the paths it removed. The one-time re-login that follows
+/// on an existing guest is accepted by the operator.
+pub(crate) fn purge_credential_fallbacks_in(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut removed = Vec::new();
+    for dir in dirs {
+        for name in CREDENTIAL_FALLBACKS {
+            let path = dir.join(name);
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_file() {
+                let _ = fs::write(&path, vec![0u8; meta.len() as usize]);
+            }
+            let gone = if meta.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            if gone.is_ok() {
+                removed.push(path);
+            }
+        }
+    }
+    removed
+}
+
+/// The live purge: both directories an older guest wrote into.
+pub(crate) fn purge_credential_fallbacks() -> Vec<PathBuf> {
+    purge_credential_fallbacks_in(&credential_purge_dirs_from(
+        vault_store_root(),
+        crate::init_cache_dir(),
+    ))
+}
 
 #[cfg(feature = "vault")]
 #[derive(Debug, Clone)]
@@ -71,6 +185,56 @@ pub static IN_VM_CREDENTIALS: OnceLock<Mutex<Option<InVmCredentials>>> = OnceLoc
 #[allow(dead_code)]
 pub static PENDING_HANDOVER: OnceLock<Mutex<Option<PendingHandover>>> = OnceLock::new();
 
+/// Order 2878-rh2t (156, SC-01). Woken each time a handover is staged, so a
+/// first-boot `GetVaultHandover` parks instead of polling on a 1 s sleep.
+static HANDOVER_STAGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// The pending handover, waiting up to `budget` for one to be staged.
+#[cfg_attr(not(feature = "listen-vsock"), allow(dead_code))]
+pub(crate) async fn wait_for_pending_handover(
+    budget: Duration,
+) -> (Option<String>, Option<String>) {
+    wait_for_staged(&HANDOVER_STAGED, budget, get_pending_handover).await
+}
+
+/// Returns at once when `read` already yields a share; otherwise wakes on
+/// `staged`, never on a timer. The `Notified` future is enabled BEFORE the
+/// re-check, so a stage landing between the check and the wait is not missed.
+#[cfg_attr(not(feature = "listen-vsock"), allow(dead_code))]
+async fn wait_for_staged(
+    staged: &tokio::sync::Notify,
+    budget: Duration,
+    read: impl Fn() -> (Option<String>, Option<String>),
+) -> (Option<String>, Option<String>) {
+    let deadline = tokio::time::Instant::now() + budget;
+    loop {
+        let woken = staged.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        let result = read();
+        if result.0.is_some() {
+            return result;
+        }
+        if tokio::time::timeout_at(deadline, woken).await.is_err() {
+            return read();
+        }
+    }
+}
+
+/// Put `handover` in `cell`, then wake every waiter. The one way a handover is
+/// staged, so a stage that wakes nobody cannot be written by accident.
+#[cfg(feature = "vault")]
+fn stage_and_wake(
+    cell: &Mutex<Option<PendingHandover>>,
+    staged: &tokio::sync::Notify,
+    handover: PendingHandover,
+) {
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some(handover);
+    }
+    staged.notify_waiters();
+}
+
 /// ORDER 1200-ih38. What can be known about a delivered share WITHOUT a live
 /// vault, decided before anything is stored or persisted.
 #[derive(Debug, PartialEq, Eq)]
@@ -78,16 +242,16 @@ pub(crate) enum DeliveredShareCheck {
     /// The delivery carried no share (token-only): nothing to check.
     NoShare,
     /// Not base64, or not exactly 32 key bytes. `ensure_unseal_key` would
-    /// silently skip it and fall through to the fallback file or a derived
-    /// dummy key, so adopting it only puts a useless share on disk.
+    /// silently skip it and fall through to a derived dummy key, so adopting
+    /// it only stores a useless share.
     Malformed(String),
     /// Well-formed, but different from this guest's own
     /// `tillandsias-vault-unseal` podman secret. NOT A REJECTION (1200-ih38
     /// review): the podman secret is a STAND-IN for the vault, and in the
     /// documented dummy-key state it is the wrong one, so refusing on it would
-    /// manufacture a rejection (888-miiy); and refusing skipped the fallback
-    /// write that keeps has_shamir_share_in_keyring true, so a guest with a
-    /// missing share file would WIPE vault-data on its next launch. The share is
+    /// manufacture a rejection (888-miiy); and refusing it would leave the
+    /// partial-init guard with no delivered share, so it would WIPE
+    /// vault-data. The share is
     /// therefore stored exactly as before; rejecting on LIVE evidence (the vault
     /// observed unsealed with the own secret) is a follow-up row.
     DiffersFromOwnSecret,
@@ -160,12 +324,10 @@ fn own_unseal_secret_for_delivery_check() -> Option<Vec<u8>> {
 /// The unit return was the whole defect at this end: every path through this
 /// function looked identical to its caller, so `vsock_server` had nothing to
 /// build a reply from and hardcoded `success: true`. Two of those paths are
-/// not success. The early return below drops the delivery on the floor, and a
-/// failed fallback write leaves the guest without the share it was just told
-/// it had.
+/// not success. The early return below drops the delivery on the floor.
 ///
-/// `Accepted` here means STORED AND PERSISTED — in memory, and to the fallback
-/// file when a cache dir exists — AND (1200-ih38) the share is a well-formed
+/// `Accepted` here means STORED IN MEMORY, and nowhere else (1909-aryk: no
+/// file holds a delivered credential) — AND (1200-ih38) the share is a well-formed
 /// 32-byte key; a malformed share is REJECTED BEFORE anything is stored. A
 /// well-formed share that differs from this guest's own unseal secret is still
 /// stored (see DiffersFromOwnSecret: refusing it could wipe vault-data), so
@@ -178,7 +340,7 @@ pub fn set_in_vm_credentials(
 ) -> DeliverCredentialsOutcome {
     // If we have a pending fresh handover, the VM's state is strictly newer than
     // whatever the host tray just delivered. Ignore the stale delivery to prevent
-    // clobbering the fresh token in memory and the fallback file.
+    // clobbering the fresh token in memory.
     //
     // 890-y72v: this return is CORRECT and was SILENT. The host was told
     // success=true for a delivery this guest deliberately discarded, so a tray
@@ -222,55 +384,16 @@ pub fn set_in_vm_credentials(
         | DeliveredShareCheck::Unverifiable => {}
     }
 
-    let share_for_disk = unseal_share_b64.clone();
     let cell = IN_VM_CREDENTIALS.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = cell.lock() {
         *guard = Some(InVmCredentials {
             unseal_share_b64,
             installation_uuid,
-            root_token: root_token.clone(),
+            root_token,
         });
     }
-
-    // 701-se6x: persist BOTH, not just the token. This function used to write
-    // `fallback_vault-root-token-v1` and drop the delivered share on the floor —
-    // the identical asymmetry 694-mhz8 fixed at the fresh-init site, surviving
-    // here. It matters because `has_shamir_share_in_keyring` (the predicate the
-    // partial-init WIPE turns on) consults an OS keychain, absent in this guest,
-    // and then this file. So a guest that had lost only its share file would be
-    // handed a perfectly good share by the host, use it in memory, still fail
-    // the predicate, and have its intact Vault wiped on the next launch — the
-    // host had the evidence and the guest threw it away.
-    // 701-se6x criterion 2: surface a failed write instead of discarding it.
-    // The `Err` arm of init_cache_dir was silent too — same consequence, since
-    // no cache dir means no share file either.
-    match crate::init_cache_dir() {
-        Ok(cache_dir) => {
-            if let Err(e) = write_vm_credential_fallbacks(
-                &cache_dir,
-                root_token.as_deref(),
-                share_for_disk.as_deref(),
-            ) {
-                report_fallback_write_failure("host delivery into the guest", &e.to_string());
-                // 890-y72v: the in-memory copy survives this process and the
-                // file does not, so the next launch has nothing. Reporting
-                // success here is how a guest tells the host it holds a
-                // credential it will have forgotten by morning.
-                return DeliverCredentialsOutcome::Rejected {
-                    reason: format!("fallback write failed: {e}"),
-                };
-            }
-        }
-        Err(e) => {
-            report_fallback_write_failure(
-                "host delivery into the guest",
-                &format!("cache dir unavailable: {e}"),
-            );
-            return DeliverCredentialsOutcome::Rejected {
-                reason: format!("cache dir unavailable: {e}"),
-            };
-        }
-    }
+    // 1909-aryk: memory only. The host's secure storage is the durable copy and
+    // it delivers again on every connection.
     DeliverCredentialsOutcome::Accepted
 }
 
@@ -287,6 +410,111 @@ pub fn get_pending_handover() -> (Option<String>, Option<String>) {
         );
     }
     (None, None)
+}
+
+/// Order 1927-q6fk. What the resident agent serves to lane processes on the
+/// guest-local credential socket: the host's delivery, as held in memory.
+#[cfg(feature = "vault")]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn delivered_credentials_snapshot() -> Option<InVmCredentials> {
+    IN_VM_CREDENTIALS
+        .get()
+        .and_then(|cell| cell.lock().ok().and_then(|g| g.clone()))
+}
+
+/// Order 1927-q6fk. A lane initialised or healed Vault and pushed the new pair:
+/// stage it for the host's next `GetVaultHandover` and adopt it as this
+/// agent's delivery, exactly as an in-process init would.
+#[cfg(feature = "vault")]
+#[cfg_attr(
+    any(not(target_os = "linux"), not(feature = "listen-vsock")),
+    allow(dead_code)
+)]
+pub(crate) fn stage_handover_from_lane(share_b64: String, token: String) {
+    store_handover_in_memory(&share_b64, &token);
+}
+
+/// The in-memory half of a guest handover, shared by an in-process init, a
+/// heal, and a lane's push (order 1927-q6fk).
+#[cfg(feature = "vault")]
+fn store_handover_in_memory(share_b64: &str, token: &str) {
+    stage_and_wake(
+        PENDING_HANDOVER.get_or_init(|| Mutex::new(None)),
+        &HANDOVER_STAGED,
+        PendingHandover {
+            unseal_share_b64: Some(share_b64.to_string()),
+            root_token: Some(token.to_string()),
+        },
+    );
+    let creds_cell = IN_VM_CREDENTIALS.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = creds_cell.lock() {
+        if let Some(creds) = guard.as_mut() {
+            creds.root_token = Some(token.to_string());
+            creds.unseal_share_b64 = Some(share_b64.to_string());
+        } else {
+            *guard = Some(InVmCredentials {
+                unseal_share_b64: Some(share_b64.to_string()),
+                installation_uuid: String::new(),
+                root_token: Some(token.to_string()),
+            });
+        }
+    }
+}
+
+/// A guest handover from THIS process: held in memory and, in a lane process,
+/// pushed to the resident agent so the host collects it (order 1927-q6fk).
+/// Before this a lane's fresh init lived only in the lane's memory and died
+/// with it, so the next boot found an initialized store and no share.
+#[cfg(feature = "vault")]
+fn stage_guest_handover(share_b64: &str, token: &str) {
+    store_handover_in_memory(share_b64, token);
+    #[cfg(target_os = "linux")]
+    if !crate::guest_credentials::is_serving()
+        && let Err(e) = crate::guest_credentials::push_handover(share_b64, token)
+    {
+        eprintln!(
+            "[tillandsias-vault] could not hand the new unseal share to the resident agent ({e}); \
+             the host cannot collect it from this process"
+        );
+    }
+}
+
+/// Order 1927-q6fk. A lane process in a guest holds no delivery of its own: the
+/// host delivered into the resident agent's memory. Ask the agent over the
+/// guest-local socket and adopt its answer. Cheap and repeatable: it does
+/// nothing once this process holds a delivery, or in the agent itself.
+/// Returns a one-clause description of what the agent said, for messages.
+#[cfg(feature = "vault")]
+fn adopt_agent_delivery() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        if delivered_credentials_snapshot().is_some() || crate::guest_credentials::is_serving() {
+            return None;
+        }
+        if !is_running_in_vm() {
+            return None;
+        }
+        use crate::guest_credentials::AgentAnswer;
+        match crate::guest_credentials::fetch() {
+            AgentAnswer::Delivered(c) => {
+                let cell = IN_VM_CREDENTIALS.get_or_init(|| Mutex::new(None));
+                if let Ok(mut guard) = cell.lock()
+                    && guard.is_none()
+                {
+                    *guard = Some(c.into_in_vm());
+                }
+                None
+            }
+            AgentAnswer::NotDelivered => {
+                Some("the resident agent is up but the host has not delivered yet".to_string())
+            }
+            AgentAnswer::NoAgent(e) => Some(format!("the resident agent did not answer ({e})")),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
 
 /// Set once a GetVaultHandover reply actually carries the first-boot Shamir
@@ -391,13 +619,6 @@ pub fn is_running_in_vm() -> bool {
 pub const APPROLE_TOKEN_TTL_SECS: u64 = 3_600;
 /// Hard upper bound on a renewed AppRole token (24h).
 pub const APPROLE_TOKEN_MAX_TTL_SECS: u64 = 86_400;
-/// Dedicated bounded-reuse AppRole for the long-running git-mirror Vault Agent.
-///
-/// Ordinary roles keep one-use, 30-second SecretIDs. This role is the narrow
-/// exception that can log in again after its client token reaches max_ttl;
-/// the host destroys each issued SecretID by accessor on shutdown, while the
-/// role's 48h server TTL bounds credentials orphaned by an uncatchable crash.
-pub const GIT_MIRROR_AGENT_ROLE: &str = "git-mirror-agent";
 
 /// Process-wide registry of per-container vault tokens that should be
 /// revoked on shutdown. The tray installs entries here when minting a token
@@ -668,7 +889,15 @@ fn vault_tls_leaf_needs_refresh(
         return true;
     }
     match Command::new("openssl")
-        .args(["x509", "-checkend", "86400", "-noout", "-in"])
+        .args([
+            "x509",
+            "-checkend",
+            // 1762-bano: the same 60-day launch margin as the CA, so the leaf
+            // never expires inside a session that the CA outlives.
+            &crate::CERT_MIN_REMAINING_SECS.to_string(),
+            "-noout",
+            "-in",
+        ])
         .arg(cert)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -679,39 +908,26 @@ fn vault_tls_leaf_needs_refresh(
     }
 }
 
-fn ensure_vault_tls_leaf(certs_dir: &std::path::Path, debug: bool) -> Result<(), String> {
+pub(crate) fn ensure_vault_tls_leaf(
+    certs_dir: &std::path::Path,
+    debug: bool,
+) -> Result<(), String> {
     let ca_cert = certs_dir.join("intermediate.crt");
     let ca_key = certs_dir.join("intermediate.key");
     let cert = vault_tls_cert(certs_dir);
     let key = vault_tls_key(certs_dir);
+    // 1118-fqfk slice 2b: the leaf key lives on tmpfs only, with no keyring
+    // copy; after a reboot (or over a legacy plaintext key) it is minted again.
+    crate::ca_key_store::materialize(&key, &cert, false);
     if !vault_tls_leaf_needs_refresh(&ca_cert, &cert, &key) {
         return Ok(());
     }
 
-    let lock_dir = certs_dir.join(".vault-tls-generation.lock");
-    let mut acquired_lock = false;
-    for _ in 0..50 {
-        match fs::create_dir(&lock_dir) {
-            Ok(()) => {
-                acquired_lock = true;
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Err(e) => return Err(format!("acquire Vault TLS generation lock: {e}")),
-        }
-    }
-    if !acquired_lock {
-        return Err("timed out waiting for Vault TLS generation lock".to_string());
-    }
-    struct LockDir(PathBuf);
-    impl Drop for LockDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir(&self.0);
-        }
-    }
-    let _lock = LockDir(lock_dir);
+    // 2258-sr65: the CA mint's own wait; this copy had the same 5 s limit.
+    let _lock = crate::acquire_generation_lock(
+        &certs_dir.join(".vault-tls-generation.lock"),
+        "Vault TLS generation lock",
+    )?;
     if !vault_tls_leaf_needs_refresh(&ca_cert, &cert, &key) {
         return Ok(());
     }
@@ -723,7 +939,7 @@ fn ensure_vault_tls_leaf(certs_dir: &std::path::Path, debug: bool) -> Result<(),
     );
     let csr = certs_dir.join(format!("vault.csr.{unique}.tmp"));
     let tmp_cert = certs_dir.join(format!("vault.crt.{unique}.tmp"));
-    let tmp_key = certs_dir.join(format!("vault.key.{unique}.tmp"));
+    let tmp_key = crate::ca_key_store::staging_path(&key, &unique);
     let vault_san = "subjectAltName=DNS:vault,DNS:localhost,IP:127.0.0.1";
     if debug {
         eprintln!(
@@ -733,7 +949,11 @@ fn ensure_vault_tls_leaf(certs_dir: &std::path::Path, debug: bool) -> Result<(),
     }
 
     let req_status = Command::new("openssl")
-        .args(["req", "-newkey", "rsa:2048", "-nodes", "-keyout"])
+        .args(["req", "-newkey", "rsa:2048"])
+        // 1898-hyhf: `-nodes` only onto the tmpfs store; elsewhere encrypted.
+        .args(crate::ca_key_store::key_out_args())
+        .envs(crate::ca_key_store::pass_env())
+        .arg("-keyout")
         .arg(&tmp_key)
         .arg("-out")
         .arg(&csr)
@@ -752,27 +972,30 @@ fn ensure_vault_tls_leaf(certs_dir: &std::path::Path, debug: bool) -> Result<(),
         ));
     }
 
+    // 2058-xduu: the SANs go in through -extfile, not -copy_extensions, which
+    // LibreSSL (macOS's /usr/bin/openssl) rejects as an unknown option.
+    let ext = certs_dir.join(format!("vault.ext.{unique}.tmp"));
+    if let Err(e) = fs::write(&ext, vault_leaf_extfile(vault_san)) {
+        let _ = fs::remove_file(&csr);
+        let _ = fs::remove_file(&tmp_key);
+        return Err(format!("write Vault TLS leaf extensions: {e}"));
+    }
     let sign_status = Command::new("openssl")
-        .args(["x509", "-req", "-in"])
-        .arg(&csr)
-        .arg("-CA")
-        .arg(&ca_cert)
-        .arg("-CAkey")
-        .arg(&ca_key)
-        .args([
-            "-CAcreateserial",
-            "-days",
-            "30",
-            "-sha256",
-            "-copy_extensions",
-            "copy",
-            "-out",
-        ])
-        .arg(&tmp_cert)
+        .args(vault_leaf_sign_args(
+            &csr,
+            &ca_cert,
+            &ca_key,
+            &ext,
+            &tmp_cert,
+            crate::ca_key_store::key_in_args(),
+        ))
+        .envs(crate::ca_key_store::pass_env())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map_err(|e| format!("spawn openssl x509 for Vault TLS leaf: {e}"))?;
+        .map_err(|e| format!("spawn openssl x509 for Vault TLS leaf: {e}"));
+    let _ = fs::remove_file(&ext);
+    let sign_status = sign_status?;
     let _ = fs::remove_file(&csr);
     if !sign_status.success() {
         let _ = fs::remove_file(&tmp_cert);
@@ -790,15 +1013,66 @@ fn ensure_vault_tls_leaf(certs_dir: &std::path::Path, debug: bool) -> Result<(),
         fs::set_permissions(&tmp_key, fs::Permissions::from_mode(0o600))
             .map_err(|e| format!("set Vault TLS key permissions: {e}"))?;
     }
-    fs::rename(&tmp_key, &key).map_err(|e| format!("publish Vault TLS key: {e}"))?;
+    crate::ca_key_store::seal(&tmp_key, &key, &[], false)
+        .map_err(|e| format!("publish Vault TLS key: {e}"))?;
     fs::rename(&tmp_cert, &cert).map_err(|e| format!("publish Vault TLS cert: {e}"))?;
     Ok(())
 }
 
+/// The extension file for the Vault leaf, read by `openssl x509 -extfile`
+/// (2058-xduu). An extfile REPLACES openssl's default extensions, so the key
+/// identifiers are named here: without authorityKeyIdentifier a leaf cannot
+/// say which of two same-subject CAs signed it, and a trust bundle holding the
+/// replaced and the current CA (2000-camv) fails to verify the old leaf.
+fn vault_leaf_extfile(san: &str) -> String {
+    format!(
+        "{san}\nbasicConstraints=CA:FALSE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n"
+    )
+}
+
+/// `openssl x509 -req` arguments that sign the Vault leaf. Every flag here is
+/// accepted by LibreSSL 3.x and OpenSSL 1.1 to 4.x (2058-xduu).
+fn vault_leaf_sign_args(
+    csr: &std::path::Path,
+    ca_cert: &std::path::Path,
+    ca_key: &std::path::Path,
+    extfile: &std::path::Path,
+    out: &std::path::Path,
+    key_in: Vec<String>,
+) -> Vec<std::ffi::OsString> {
+    let mut a: Vec<std::ffi::OsString> = vec!["x509".into(), "-req".into(), "-in".into()];
+    a.push(csr.into());
+    a.push("-CA".into());
+    a.push(ca_cert.into());
+    a.push("-CAkey".into());
+    a.push(ca_key.into());
+    a.extend(key_in.into_iter().map(Into::into));
+    // 1762-bano: the CA's lifetime. It is re-issued whenever the CA is newer,
+    // so it never outlives the CA that signed it.
+    for f in [
+        "-CAcreateserial",
+        "-days",
+        crate::CA_VALIDITY_DAYS,
+        "-sha256",
+        "-extfile",
+    ] {
+        a.push(f.into());
+    }
+    a.push(extfile.into());
+    a.push("-out".into());
+    a.push(out.into());
+    a
+}
+
+fn end_previous_ca_window(certs_dir: &std::path::Path) {
+    let _ = fs::remove_file(certs_dir.join(crate::PREVIOUS_CA_FILE));
+}
+
 fn vault_client(base_url: &str, token: &str, debug: bool) -> Result<VaultClient, String> {
-    let certs_dir = tls_material_dir(debug)?;
-    let ca_pem = fs::read(certs_dir.join("intermediate.crt"))
-        .map_err(|e| format!("read Vault CA certificate: {e}"))?;
+    // 1999-grot: a reader takes the trust as it is and never re-mints it.
+    let certs_dir = crate::ca_trust_dir(debug)?;
+    // 2000-camv: the current CA plus the one a mint replaced (one generation).
+    let ca_pem = crate::host_vault_trust_pem(&certs_dir)?;
     VaultClient::new_with_ca_certificate(base_url, token, &ca_pem)
         .map_err(|e| format!("build Vault TLS client: {e}"))
 }
@@ -809,6 +1083,12 @@ fn vault_client(base_url: &str, token: &str, debug: bool) -> Result<VaultClient,
 /// healthy. Called automatically from `run_init`; the previous `--with-vault`
 /// opt-in is now a no-op.
 pub fn ensure_vault_running(debug: bool) -> Result<(), String> {
+    // 2000-camv: a read-only process (`--cloud-usage`) never starts Vault.
+    if crate::read_only_process() {
+        return Err(
+            "refused:vault:read-only-process: a read-only command does not start Vault".into(),
+        );
+    }
     // Order 234 (R6): refuse before waiting on the lock during drain/stop.
     if !crate::runtime_phase::container_mutations_allowed() {
         return Err(crate::runtime_phase::refusal("ensure tillandsias-vault"));
@@ -872,6 +1152,9 @@ pub fn ensure_vault_running(debug: bool) -> Result<(), String> {
                     rt.block_on(load_policies(&client, debug))?;
                     rt.block_on(provision_approle_roles(&client, debug))?;
                 }
+                // 1922-gate: accepted as running and unsealed; no new READY=1
+                // will come, so the forge's readiness gate is told here.
+                tillandsias_podman::readiness::mark_reused(VAULT_CONTAINER_NAME);
                 return Ok(());
             }
             Err(e) => {
@@ -892,50 +1175,36 @@ pub fn ensure_vault_running(debug: bool) -> Result<(), String> {
     let vault_image_tag = build_vault_image(debug)?;
     refresh_vault_tls_secrets(&certs_dir, debug)?;
 
-    // Verify-before-persist (restart self-wedge, 2026-07-17): NEVER
-    // speculatively `--replace` an existing unseal secret. A routine headless
-    // restart re-ensured here, `ensure_unseal_key()` recovered a share that
-    // did NOT match the initialized storage, and the unconditional
-    // `create_unseal_secret` overwrote the WORKING podman secret with it —
-    // the container then crash-looped on unseal, and because vault stayed
-    // down, every liveness cycle regenerated the secret again (self-
-    // sustaining wedge on real operator secrets). An existing secret is
-    // reused unchanged — sitting ABOVE both the VM-handover and native-
-    // keychain key sources — and the launch itself proves whether it still
-    // unseals; only a PROVEN key rejection may enter the one-shot recovery
-    // seam below. Creating from `ensure_unseal_key` remains correct ONLY
-    // when no secret exists at all (true first boot — nothing working can
-    // be destroyed).
-    // @trace plan/issues/vault-unseal-secret-regenerated-on-reensure-2026-07-17.md
-    let reusing_existing_secret = cfg!(feature = "vault") && unseal_secret_exists();
-    if reusing_existing_secret {
-        if debug {
-            eprintln!(
-                "[tillandsias-vault] podman secret {VAULT_UNSEAL_SECRET} already exists; \
-                 reusing it unchanged (verify-before-persist)"
-            );
-        }
-    } else {
-        let mut unseal_key = ensure_unseal_key(debug)?;
-        create_unseal_secret(&unseal_key, debug)?;
-        unseal_key.zeroize();
-    }
-    launch_vault_container(&vault_image_tag, debug)?;
-
+    // 1118-fqfk (operator ruling 2026-10-19: losing credentials beats keeping
+    // them unencrypted). The unseal key is read from the OS keyring (or the
+    // host's in-memory delivery in a guest) on EVERY launch, written to a tmpfs
+    // file for the container to read once, and scrubbed as soon as the launch
+    // settles. There is no podman secret to reuse or repair any more, and no
+    // salvage seam: a key the initialized store rejects means the store is
+    // unopenable, so it is wiped once and Vault starts afresh, and the person
+    // signs in again.
+    #[cfg(feature = "vault")]
+    remove_legacy_plaintext_credentials(debug);
     let rt = tokio_runtime()?;
     let base_url = vault_api_base_url();
-    let root_token = match wait_for_vault_ready(&rt, &base_url, debug) {
+    let root_token = match launch_with_unseal_key(&rt, &base_url, &vault_image_tag, debug) {
         Ok(token) => token,
-        // Only a launch that REUSED a pre-existing secret may enter the
-        // recovery seam. When this process just created the secret itself,
-        // the key already came from the recovery stores, so there is no
-        // second candidate to offer — the failure propagates unchanged.
-        Err(wait_err) if reusing_existing_secret => {
-            recover_rejected_unseal_secret_once(&rt, &base_url, &vault_image_tag, &wait_err, debug)?
+        Err(wait_err) => {
+            let logs = vault_container_logs_tail();
+            if !unseal_failure_is_key_rejection(&logs, container_running(VAULT_CONTAINER_NAME)) {
+                return Err(wait_err);
+            }
+            wipe_unopenable_store(debug)?;
+            launch_with_unseal_key(&rt, &base_url, &vault_image_tag, debug)?
         }
-        Err(e) => return Err(e),
     };
     let client = vault_client(&base_url, &root_token, debug)?;
+    // 2000-camv: Vault now SERVES a leaf from the current CA (it was just
+    // launched with it), so the replaced CA has nothing left to verify and
+    // its one-generation window ends. Not at leaf issuance: the on-disk leaf
+    // is reissued before the running check, while a running Vault still
+    // serves its old copy.
+    end_previous_ca_window(&certs_dir);
 
     rt.block_on(load_policies(&client, debug))?;
     rt.block_on(provision_approle_roles(&client, debug))?;
@@ -947,6 +1216,86 @@ pub fn ensure_vault_running(debug: bool) -> Result<(), String> {
     eprintln!("[tillandsias-vault]   policies : {:?}", Policy::all());
     eprintln!("[tillandsias-vault]   base_url : {base_url}");
     Ok(())
+}
+
+/// One launch with the unseal key on tmpfs: write it, start the container,
+/// wait for Vault to be ready, and scrub the file whatever happened.
+fn launch_with_unseal_key(
+    rt: &crate::RuntimeOrHandle,
+    base_url: &str,
+    image_tag: &str,
+    debug: bool,
+) -> Result<String, String> {
+    let mut key = ensure_unseal_key(debug)?;
+    let written = write_unseal_key_file(&key);
+    key.zeroize();
+    written?;
+    let result = launch_vault_container(image_tag, debug)
+        .and_then(|()| wait_for_vault_ready(rt, base_url, debug));
+    scrub_unseal_key_file();
+    result
+}
+
+/// The named line printed when an initialized store rejects the stored key.
+const SIGN_IN_AGAIN_LINE: &str = "[tillandsias-vault] sign-in-again: the stored unseal share \
+     does not open the Vault store, so the store was wiped and Vault starts empty \
+     (1118-fqfk). Sign in to GitHub and your AI providers again from the tray.";
+
+/// 1118-fqfk: the store rejected the only key it can be given. Under the
+/// operator's ruling that store is unopenable: wipe it (once; the relaunch
+/// that follows initializes afresh and captures a new share) and say so by
+/// name instead of attempting a salvage.
+fn wipe_unopenable_store(debug: bool) -> Result<(), String> {
+    let _ = podman_cmd_sync()
+        .args(["rm", "-f", VAULT_CONTAINER_NAME])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .output_bounded(tillandsias_podman::OperationKind::Container.default_budget());
+    let vault_dir = vault_store_root()?.join("vault-data");
+    if debug {
+        eprintln!("[tillandsias-vault] wiping {}", vault_dir.display());
+    }
+    remove_store_dir(&vault_dir).map_err(|e| {
+        format!(
+            "could not wipe the unopenable store {}: {e}",
+            vault_dir.display()
+        )
+    })?;
+    eprintln!("{SIGN_IN_AGAIN_LINE}");
+    Ok(())
+}
+
+/// Remove a Vault store directory. On a rootless host its files belong to the
+/// container's mapped uid (`:U` on the volume), so the host user's own
+/// `remove_dir_all` is refused with EACCES; the removal then runs inside
+/// podman's user namespace, where that uid is the caller's. Measured on
+/// lenovinha 2026-10-20 (1118-fqfk live wipe arm): "Permission denied (os
+/// error 13)" on the store's `audit` and `core` directories.
+fn remove_store_dir(dir: &std::path::Path) -> Result<(), String> {
+    match fs::remove_dir_all(dir) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() != std::io::ErrorKind::PermissionDenied => return Err(e.to_string()),
+        Err(_) => {}
+    }
+    let out = podman_cmd_sync()
+        .arg("unshare")
+        .arg("rm")
+        .arg("-rf")
+        .arg(dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output_bounded(tillandsias_podman::OperationKind::Container.default_budget())
+        .map_err(|e| format!("podman unshare rm: {e}"))?;
+    if out.status.success() && !dir.exists() {
+        Ok(())
+    } else {
+        Err(format!(
+            "podman unshare rm -rf exited {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
 }
 
 fn wait_for_vault_api_ready(
@@ -1125,6 +1474,55 @@ pub fn store_github_token_bundle(
         .map_err(|e| format!("could not store the rotated access token: {e}"))
 }
 
+/// 1742-zg7r: the Vault container must be running for a read to mean anything.
+///
+/// 1999-grot: the refusal names WHICH answer it got. `None` is an inspect
+/// that did not answer (a wedged or unreachable podman), `Some(false)` a
+/// container podman says is stopped; both used to read `vault-unavailable`,
+/// as did a TLS failure, so 45 journal lines could not say which it was.
+fn github_store_reachable(vault_running: Option<bool>) -> Result<(), String> {
+    match vault_running {
+        Some(true) => Ok(()),
+        Some(false) => Err("vault-unavailable:not-running".into()),
+        None => Err("vault-unavailable:inspect-failed".into()),
+    }
+}
+
+/// 1999-grot: a transport failure reduced to a fixed class. The payload is a
+/// reqwest error string (it can carry the URL, never a body or a token), so
+/// only the class leaves this function.
+fn vault_network_reason(detail: &str) -> &'static str {
+    let d = detail.to_ascii_lowercase();
+    if d.contains("certificate")
+        || d.contains("tls")
+        || d.contains("handshake")
+        || d.contains("ssl")
+    {
+        "vault-unavailable:network-tls"
+    } else if d.contains("refused") {
+        "vault-unavailable:network-refused"
+    } else if d.contains("timed out") || d.contains("timeout") {
+        "vault-unavailable:network-timeout"
+    } else if d.contains("reset") || d.contains("broken pipe") || d.contains("closed") {
+        "vault-unavailable:network-reset"
+    } else {
+        "vault-unavailable:network-other"
+    }
+}
+
+/// 1742-zg7r: what one GitHub record read means for the rotation. Only
+/// NotFound is "absent"; every other failure is a reason, so the scheduler
+/// retries on the error backoff instead of believing there is no token.
+fn github_vault_read(
+    res: Result<serde_json::Value, VaultError>,
+) -> Result<Option<serde_json::Value>, String> {
+    match res {
+        Ok(v) => Ok(Some(v)),
+        Err(VaultError::NotFound(_)) => Ok(None),
+        Err(e) => Err(cloudflare_vault_reason(&e).into()),
+    }
+}
+
 /// The live store: Vault through the root token, the same client the rest of
 /// this module uses.
 pub struct VaultGitHubTokenStore {
@@ -1134,20 +1532,21 @@ pub struct VaultGitHubTokenStore {
 impl GitHubTokenStore for VaultGitHubTokenStore {
     fn read_bundle(&self) -> Result<Option<GitHubTokenBundle>, String> {
         let debug = self.debug;
-        if !container_running(VAULT_CONTAINER_NAME) {
-            return Ok(None);
-        }
+        // 1742-zg7r: a Vault that is not up yet is UNREACHABLE, not empty.
+        // Answering Ok(None) made the scheduler report `no-token` and wait the
+        // full check interval at every tray start, because the tray starts the
+        // rotation before it starts Vault; Err takes the 60 s error backoff.
+        // The Cloudflare store already fails closed the same way.
+        github_store_reachable(container_running_answer(VAULT_CONTAINER_NAME))?;
         let _stability = vault_stability_lease(debug)?;
         let rt = tokio_runtime()?;
         let base_url = vault_api_base_url();
-        let root_token = match read_and_handover_root_token(debug) {
-            Ok(t) => t,
-            Err(_) => return Ok(None),
-        };
+        let root_token = read_and_handover_root_token(debug)
+            .map_err(|_| "vault-root-token-unavailable".to_string())?;
         let client = vault_client(&base_url, &root_token, debug)?;
-        let secret = match rt.block_on(client.read_secret(GITHUB_TOKEN_PATH)) {
-            Ok(s) => s,
-            Err(_) => return Ok(None),
+        let Some(secret) = github_vault_read(rt.block_on(client.read_secret(GITHUB_TOKEN_PATH)))?
+        else {
+            return Ok(None);
         };
         let token = match secret["token"].as_str() {
             Some(t) if !t.is_empty() => t.to_string(),
@@ -1155,7 +1554,8 @@ impl GitHubTokenStore for VaultGitHubTokenStore {
         };
         // An absent refresh record is a legitimate state (a token-only login);
         // a read error is not the same thing and is reported as one.
-        let refresh = rt.block_on(client.read_secret(GITHUB_REFRESH_PATH)).ok();
+        let refresh = github_vault_read(rt.block_on(client.read_secret(GITHUB_REFRESH_PATH)))
+            .map_err(|e| format!("refresh-{e}"))?;
         let refresh_token = refresh
             .as_ref()
             .and_then(|r| r["refresh_token"].as_str())
@@ -1508,7 +1908,7 @@ pub fn github_token_due_check_live(debug: bool) -> Result<DueCheck, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_secs();
-    let forge = std::env::var("TILLANDSIAS_HOST_KIND").as_deref() == Ok("forge");
+    let forge = tillandsias_core::forge_marker::refuse_as_forge();
     let store = VaultGitHubTokenStore { debug };
     rotate_github_token_if_due(
         &store,
@@ -1519,6 +1919,40 @@ pub fn github_token_due_check_live(debug: bool) -> Result<DueCheck, String> {
         std::time::Duration::from_secs(60),
         debug,
     )
+}
+
+/// The due-check a GitHub caller runs before it reads the token (1776-74hj).
+///
+/// The scheduler's first check runs at tray start, before Vault is up, so it
+/// fails, and until its 60 s retry an expired token sat in Vault for anything
+/// that read it (HTTP 401 from the username probe and the cloud refresh in the
+/// v56.10.17.1 smoke). A caller that has just ensured Vault asks here first,
+/// under the same rotation lock, so it reads a rotated token.
+///
+/// It never blocks the call: a failed check is logged, and gh then fails with
+/// its own named error. Returns the line it logged, for the tests.
+#[cfg_attr(not(any(feature = "tray", feature = "listen-vsock")), allow(dead_code))]
+pub fn github_token_check_before_use(
+    check: impl FnOnce() -> Result<DueCheck, String>,
+    debug: bool,
+) -> Option<String> {
+    let line = match check() {
+        Ok(DueCheck::RefusedInForge) => None,
+        Ok(v @ DueCheck::Rotated { .. }) => {
+            audit_github_token_auto_rotation("rotated");
+            Some(v.verdict())
+        }
+        Ok(v) if debug => Some(v.verdict()),
+        Ok(_) => None,
+        Err(e) => {
+            audit_github_token_auto_rotation("failed");
+            Some(format!("warn:{e}"))
+        }
+    };
+    if let Some(line) = &line {
+        eprintln!("[tillandsias] {line}");
+    }
+    line
 }
 
 /// The delay before the next check: the regular interval after a verdict, and
@@ -1580,6 +2014,91 @@ fn should_warn_today(last_warned_day: &mut Option<u64>, now: u64) -> bool {
     true
 }
 
+/// Order 2006-rotw: alert the operator this long before the last known expiry
+/// when rotation is failing. Two hours leaves time to act on a failure that a
+/// 15-minute schedule (and its retry backoff) cannot fix by itself.
+pub const GITHUB_ROTATION_FAILING_MARGIN_SECS: u64 = 2 * 3600;
+
+/// What the operator should be told, at most once per failure episode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RotationWatchEvent {
+    /// Rotation is failing and the token is near or past expiry: one plain action.
+    Alert(String),
+    /// A later check succeeded after an alert: the alert no longer applies.
+    Cleared,
+}
+
+/// Order 2006-rotw: turn the scheduler's verdicts into at most one operator
+/// alert per failure episode.
+///
+/// A failing check cannot read the bundle (read:vault-unavailable is exactly
+/// that), so the deadline is the LAST expiry a successful check saw. With no
+/// expiry seen yet, nothing is alerted: there is no deadline to warn about,
+/// and the tray-start check fails before Vault is up on every healthy host.
+#[derive(Debug, Default)]
+pub struct GitHubRotationWatch {
+    last_expires_at: Option<u64>,
+    alerted: bool,
+}
+
+#[cfg_attr(not(any(feature = "tray", feature = "listen-vsock")), allow(dead_code))]
+impl GitHubRotationWatch {
+    pub fn observe(
+        &mut self,
+        out: &Result<DueCheck, String>,
+        now: u64,
+    ) -> Option<RotationWatchEvent> {
+        match out {
+            Ok(DueCheck::Rotated { expires_at, .. } | DueCheck::NotDue { expires_at, .. }) => {
+                self.last_expires_at = Some(*expires_at);
+                self.clear()
+            }
+            Ok(DueCheck::NoExpiry | DueCheck::NoToken | DueCheck::NoRefreshToken) => {
+                self.last_expires_at = None;
+                self.clear()
+            }
+            Ok(DueCheck::RefusedInForge) => None,
+            Err(e) => {
+                let exp = self.last_expires_at?;
+                if self.alerted || exp.saturating_sub(now) > GITHUB_ROTATION_FAILING_MARGIN_SECS {
+                    return None;
+                }
+                self.alerted = true;
+                Some(RotationWatchEvent::Alert(github_rotation_failing_message(
+                    e, exp, now,
+                )))
+            }
+        }
+    }
+
+    fn clear(&mut self) -> Option<RotationWatchEvent> {
+        std::mem::take(&mut self.alerted).then_some(RotationWatchEvent::Cleared)
+    }
+}
+
+/// The one plain action for a failing rotation. The error strings carry no
+/// token bytes (see rotate_github_token_if_due), and only a fixed phrase is
+/// chosen from them here, so none reach the desktop.
+#[cfg_attr(not(any(feature = "tray", feature = "listen-vsock")), allow(dead_code))]
+pub fn github_rotation_failing_message(err: &str, expires_at: u64, now: u64) -> String {
+    let when = match expires_at.saturating_sub(now) {
+        0 => "has expired".to_string(),
+        left if left < 3600 => format!("expires in {} min", left.div_ceil(60)),
+        left => format!("expires in about {} h", left / 3600),
+    };
+    // The Vault case names --github-login (it relaunches Vault): a tray
+    // restart alone was never shown to restore it. On macuahuitl 2026-11-05 a
+    // running mirror stayed unauthorized after the relaunch until it was
+    // restarted, which 1998-mvrs has not yet made automatic.
+    let fix = if err.contains(":read:") || err.contains(":lock:") || err.contains("vault") {
+        "Tillandsias cannot read the token from Vault. Run `tillandsias --github-login`; \
+         if pushes still fail after that, restart the project's git mirror"
+    } else {
+        "GitHub did not renew the token. Run `tillandsias --github-login`"
+    };
+    format!("GitHub sign-in {when} and could not be renewed. {fix} to keep pushes working.")
+}
+
 /// The accountability event the spec requires for every rotation
 /// (gh-auth-script "Token Rotation and Expiration Management" ->
 /// spec:gh-auth-script; secret-rotation is tombstoned, 1397-eppt). Its own
@@ -1636,8 +2155,30 @@ pub fn spawn_github_token_rotation_scheduler(
         .spawn(move || {
             let mut backoff = std::time::Duration::ZERO;
             let mut last_warned_day: Option<u64> = None;
+            let mut watch = GitHubRotationWatch::default();
             loop {
                 let out = github_token_due_check_live(debug);
+                // Order 2006-rotw: a failing rotation near expiry is told, not only logged.
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                match watch.observe(&out, now) {
+                    Some(RotationWatchEvent::Alert(msg)) => {
+                        eprintln!("[tillandsias] warn:github-token-rotation-failing: {msg}");
+                        if let Some(cb) = &on_refresh_expiring {
+                            cb(msg);
+                        }
+                    }
+                    Some(RotationWatchEvent::Cleared) => {
+                        let msg = "GitHub sign-in renewed again; no action needed.".to_string();
+                        eprintln!("[tillandsias] ok:github-token-rotation-recovered");
+                        if let Some(cb) = &on_refresh_expiring {
+                            cb(msg);
+                        }
+                    }
+                    None => {}
+                }
                 // The 14-day refresh-expiry warning, at most once a day.
                 if let Ok(
                     DueCheck::Rotated {
@@ -1814,6 +2355,26 @@ pub trait CloudflareTokenStore {
     fn delete_record(&self, path: &str) -> Result<(), String>;
 }
 
+/// Order 1719-83po: is a Cloudflare login stored? `Ok(true)`/`Ok(false)` only
+/// when Vault answered, `Err` when it could not be read. The bundle is
+/// dropped here: only the boolean leaves this function, and only that crosses
+/// the control wire (`CloudflareLoginStatusReply`).
+// Called by the vsock handler; the Linux tray joins in 1719-83po slice 4.
+#[cfg_attr(not(feature = "listen-vsock"), allow(dead_code))]
+pub fn cloudflare_login_stored_in(store: &dyn CloudflareTokenStore) -> Result<bool, String> {
+    store.read_bundle().map(|bundle| bundle.is_some())
+}
+
+/// [`cloudflare_login_stored_in`] against the live Vault.
+// Called by the vsock handler; the Linux tray joins in 1719-83po slice 4.
+#[cfg_attr(not(feature = "listen-vsock"), allow(dead_code))]
+pub fn cloudflare_login_stored_live(debug: bool) -> Result<bool, String> {
+    cloudflare_login_stored_in(&VaultCloudflareTokenStore {
+        debug,
+        may_start_vault: true,
+    })
+}
+
 /// Delete the Cloudflare bundle (1505-kc5f `--cloudflare-logout`): the
 /// long-lived REFRESH record first, then the token record, and NOTHING else —
 /// `secret/cloudflare/mesh` (the host's fleet-vpn service token) is not this
@@ -1894,7 +2455,7 @@ pub fn store_cloudflare_token_bundle(
 #[cfg_attr(not(any(feature = "tray", feature = "listen-vsock")), allow(dead_code))]
 fn cloudflare_vault_reason(e: &VaultError) -> &'static str {
     match e {
-        VaultError::Network(_) => "vault-unavailable",
+        VaultError::Network(detail) => vault_network_reason(detail),
         VaultError::Unauthorized(_) => "vault-unauthorized",
         VaultError::Sealed(_) => "vault-sealed",
         VaultError::NotFound(_) => "vault-not-found",
@@ -1907,6 +2468,10 @@ fn cloudflare_vault_reason(e: &VaultError) -> &'static str {
 #[cfg_attr(not(any(feature = "tray", feature = "listen-vsock")), allow(dead_code))]
 pub struct VaultCloudflareTokenStore {
     pub debug: bool,
+    /// 2007-rtmt: an interactive caller (login, logout, cloud usage) may start
+    /// a stopped Vault; a background timer may not, because the start runs
+    /// the full CA path and a timer must never be able to change the CA.
+    pub may_start_vault: bool,
 }
 
 #[cfg_attr(not(any(feature = "tray", feature = "listen-vsock")), allow(dead_code))]
@@ -1934,9 +2499,14 @@ impl VaultCloudflareTokenStore {
 
 impl CloudflareTokenStore for VaultCloudflareTokenStore {
     fn read_bundle(&self) -> Result<Option<CloudflareTokenBundle>, String> {
-        if !container_running(VAULT_CONTAINER_NAME) {
-            return Err("vault-unavailable".into());
-        }
+        // Start Vault alone when it is stopped (1770-z575); the login reads
+        // here BEFORE anything single-use is spent, so a start that fails
+        // still refuses before the browser step.
+        vault_up_or_start_unless(
+            crate::read_only_process() || !self.may_start_vault,
+            || container_running(VAULT_CONTAINER_NAME),
+            || ensure_vault_running(self.debug),
+        )?;
         let (_stability, rt, client) = self.client()?;
         let token_rec = match rt.block_on(client.read_secret(CLOUDFLARE_TOKEN_PATH)) {
             Ok(v) => v,
@@ -1977,11 +2547,14 @@ impl CloudflareTokenStore for VaultCloudflareTokenStore {
     }
 
     fn write_record(&self, path: &str, value: serde_json::Value) -> Result<(), String> {
-        if !container_running(VAULT_CONTAINER_NAME) {
-            // Bring Vault itself up (the same idempotent path `--init` uses);
-            // if that fails the write is REFUSED. There is no other store.
-            ensure_vault_running(self.debug).map_err(|_| "vault-unavailable".to_string())?;
-        }
+        // Bring Vault itself up (the same idempotent path `--init` uses, for
+        // Vault alone); if that fails the write is REFUSED. There is no other
+        // store.
+        vault_up_or_start_unless(
+            crate::read_only_process() || !self.may_start_vault,
+            || container_running(VAULT_CONTAINER_NAME),
+            || ensure_vault_running(self.debug),
+        )?;
         let (_stability, rt, client) = self.client()?;
         rt.block_on(client.write_secret(path, value.clone()))
             .map_err(|e| cloudflare_vault_reason(&e).to_string())?;
@@ -2084,6 +2657,148 @@ fn cloudflare_refresh_failure_reason(err: &str) -> String {
         return "refresh-response-unusable".into();
     }
     "refresh-transport".into()
+}
+
+// ── Hugging Face (order 2080-dhzf) ────────────────────────────────────────
+// @trace order:2080-dhzf
+
+/// Where the Hugging Face sign-in lives: ONE record (access token, optional
+/// refresh token and expiry, how it was obtained). Only the host binary reads
+/// it, through the root token, for huggingface.co downloads; no Vault policy
+/// grants it to a service and no forge is ever handed it (HF_TOKEN is a
+/// scrubbed credential in tillandsias-plan child_env). Operator ruling
+/// 2026-10-19: no plaintext at rest, so there is no file fallback.
+pub const HUGGINGFACE_TOKEN_PATH: &str = "secret/huggingface/token";
+
+/// The stored Hugging Face sign-in. No derived `Debug`: the hand-written one
+/// redacts both tokens.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HuggingFaceToken {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    /// Unix seconds; `None` for a pasted user access token (no expiry).
+    pub expires_at: Option<u64>,
+    /// `device` or `paste`.
+    pub source: String,
+}
+
+impl std::fmt::Debug for HuggingFaceToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HuggingFaceToken")
+            .field("access_token", &"<redacted>")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("expires_at", &self.expires_at)
+            .field("source", &self.source)
+            .finish()
+    }
+}
+
+impl HuggingFaceToken {
+    /// The Vault record.
+    pub fn record(&self) -> serde_json::Value {
+        let mut m = serde_json::Map::new();
+        m.insert("access_token".into(), self.access_token.clone().into());
+        if let Some(r) = &self.refresh_token {
+            m.insert("refresh_token".into(), r.clone().into());
+        }
+        if let Some(e) = self.expires_at {
+            m.insert("expires_at".into(), e.into());
+        }
+        m.insert("source".into(), self.source.clone().into());
+        serde_json::Value::Object(m)
+    }
+
+    /// Parse a record; `None` when it holds no usable access token.
+    pub fn from_record(v: &serde_json::Value) -> Option<Self> {
+        let access_token = v["access_token"]
+            .as_str()
+            .filter(|s| !s.is_empty())?
+            .to_string();
+        Some(Self {
+            access_token,
+            refresh_token: v["refresh_token"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            expires_at: v["expires_at"].as_u64(),
+            source: v["source"].as_str().unwrap_or("unknown").to_string(),
+        })
+    }
+
+    /// Usable for a request at `now`: no expiry, or at least a minute left.
+    pub fn usable_at(&self, now: u64) -> bool {
+        self.expires_at.is_none_or(|e| e > now.saturating_add(60))
+    }
+}
+
+/// Vault as the Hugging Face login sees it; errors are reason tokens.
+pub trait HuggingFaceTokenStore {
+    /// `Ok(None)` ONLY when Vault answered that the record does not exist.
+    fn read_token(&self) -> Result<Option<HuggingFaceToken>, String>;
+    /// Write and confirm (read back and compare).
+    fn write_record(&self, path: &str, value: serde_json::Value) -> Result<(), String>;
+    /// Destroy every version and confirm; an absent record is `Ok`.
+    fn delete_record(&self, path: &str) -> Result<(), String>;
+}
+
+pub fn store_huggingface_token(
+    store: &dyn HuggingFaceTokenStore,
+    token: &HuggingFaceToken,
+) -> Result<(), String> {
+    if token.access_token.is_empty() {
+        return Err("token-empty".into());
+    }
+    store.write_record(HUGGINGFACE_TOKEN_PATH, token.record())
+}
+
+pub fn delete_huggingface_token(store: &dyn HuggingFaceTokenStore) -> Result<(), String> {
+    store.delete_record(HUGGINGFACE_TOKEN_PATH)
+}
+
+/// The live store: the same Vault, root token, lease and confirm-after-write
+/// rules as [`VaultCloudflareTokenStore`] (whose path-generic write and delete
+/// it reuses), reading its own record.
+pub struct VaultHuggingFaceTokenStore {
+    pub debug: bool,
+    /// A fetch never starts Vault (it reads only if Vault is up); the login
+    /// and logout may.
+    pub may_start_vault: bool,
+}
+
+impl VaultHuggingFaceTokenStore {
+    fn inner(&self) -> VaultCloudflareTokenStore {
+        VaultCloudflareTokenStore {
+            debug: self.debug,
+            may_start_vault: self.may_start_vault,
+        }
+    }
+}
+
+impl HuggingFaceTokenStore for VaultHuggingFaceTokenStore {
+    fn read_token(&self) -> Result<Option<HuggingFaceToken>, String> {
+        vault_up_or_start_unless(
+            crate::read_only_process() || !self.may_start_vault,
+            || container_running(VAULT_CONTAINER_NAME),
+            || ensure_vault_running(self.debug),
+        )?;
+        let (_stability, rt, client) = self.inner().client()?;
+        match rt.block_on(client.read_secret(HUGGINGFACE_TOKEN_PATH)) {
+            Ok(v) => Ok(HuggingFaceToken::from_record(&v)),
+            Err(VaultError::NotFound(_)) => Ok(None),
+            Err(e) => Err(cloudflare_vault_reason(&e).into()),
+        }
+    }
+
+    fn write_record(&self, path: &str, value: serde_json::Value) -> Result<(), String> {
+        CloudflareTokenStore::write_record(&self.inner(), path, value)
+    }
+
+    fn delete_record(&self, path: &str) -> Result<(), String> {
+        CloudflareTokenStore::delete_record(&self.inner(), path)
+    }
 }
 
 /// May a refresh token be POSTed to this endpoint? https anywhere; plain http
@@ -2215,6 +2930,10 @@ pub enum CloudflareDueCheck {
     /// A forge never rotates: no forge policy can read either path, and a
     /// second rotating process would race the host's.
     RefusedInForge,
+    /// 2007-rtmt: a background tick found Vault stopped and checked nothing.
+    /// A timer never starts Vault (that path can reach the CA), so with Vault
+    /// down there is nothing it can rotate; the next tick looks again.
+    VaultNotRunning,
 }
 
 #[cfg_attr(not(any(feature = "tray", feature = "listen-vsock")), allow(dead_code))]
@@ -2234,6 +2953,9 @@ impl CloudflareDueCheck {
                 "ok:cloudflare-token-rotation:expiry-unknown".into()
             }
             CloudflareDueCheck::NoToken => "ok:cloudflare-token-rotation:no-token".into(),
+            CloudflareDueCheck::VaultNotRunning => {
+                "skip:cloudflare-token-rotation:vault-not-running".into()
+            }
             CloudflareDueCheck::NoRefreshToken => {
                 "ok:cloudflare-token-rotation:no-refresh-token".into()
             }
@@ -2252,13 +2974,13 @@ pub fn cloudflare_token_rotation_due(expires_at: u64, now: u64) -> bool {
 #[cfg_attr(not(any(feature = "tray", feature = "listen-vsock")), allow(dead_code))]
 fn cloudflare_rotation_remedy(reason: &str) -> &'static str {
     if reason.starts_with("refresh-record-write-failed") {
-        "the new sign-in could not be stored in Vault and the old refresh token is spent: bring Vault up with `tillandsias --init`, then run `tillandsias --cloudflare-login`"
+        "the new sign-in could not be stored in Vault and the old refresh token is spent: start Tillandsias (the tray) so its Vault is up, then run `tillandsias --cloudflare-login`"
     } else if reason.starts_with("token-record-write-failed") {
         "the new refresh token IS stored; the access-token write is retried automatically"
     } else if reason.starts_with("refresh-refused:") && reason.ends_with(":invalid_grant") {
         "Cloudflare no longer accepts the stored sign-in: run `tillandsias --cloudflare-login`; both stored records were left untouched"
     } else if reason.starts_with("read:") {
-        "Vault is unreachable, sealed or refused the host's token: run `tillandsias --init`; retried automatically"
+        "Vault is unreachable, sealed or refused the host's token: start Tillandsias (the tray) so its Vault is up; retried automatically"
     } else if reason == "lock" {
         "another rotation holds the host lock; retried automatically"
     } else {
@@ -2353,21 +3075,59 @@ pub fn cloudflare_token_due_check_live(debug: bool) -> Result<CloudflareDueCheck
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| cloudflare_rotation_failure("clock"))?
         .as_secs();
-    let forge = host_kind_is_forge(std::env::var("TILLANDSIAS_HOST_KIND").ok().as_deref());
-    let store = VaultCloudflareTokenStore { debug };
+    let forge = host_kind_is_forge(std::env::var("TILLANDSIAS_HOST_KIND").ok().as_deref())
+        || tillandsias_core::forge_marker::marker_is_valid(std::path::Path::new(
+            tillandsias_core::forge_marker::FORGE_MARKER_PATH,
+        ));
+    if forge {
+        return Ok(CloudflareDueCheck::RefusedInForge);
+    }
+    // 2007-rtmt: a timer never starts Vault; with Vault stopped it checks nothing.
+    let store = background_cloudflare_store(debug);
     let http = crate::cloudflare_oauth::ReqwestHttpClient::default();
     let base_url = crate::cloudflare_oauth::base_url();
-    rotate_cloudflare_token_if_due(
-        &store,
-        &|client_id, refresh_token| {
-            perform_cloudflare_token_refresh(&http, &base_url, client_id, refresh_token)
+    cloudflare_background_tick(
+        || container_running(VAULT_CONTAINER_NAME),
+        || {
+            rotate_cloudflare_token_if_due(
+                &store,
+                &|client_id, refresh_token| {
+                    perform_cloudflare_token_refresh(&http, &base_url, client_id, refresh_token)
+                },
+                now,
+                forge,
+                CLOUDFLARE_ROTATION_LOCK,
+                std::time::Duration::from_secs(60),
+                debug,
+            )
         },
-        now,
-        forge,
-        CLOUDFLARE_ROTATION_LOCK,
-        std::time::Duration::from_secs(60),
-        debug,
     )
+}
+
+/// ORDER 2007-rtmt: the store a background rotation tick reads through. It
+/// never starts Vault (that path can reach the CA).
+#[cfg_attr(not(any(feature = "tray", feature = "listen-vsock")), allow(dead_code))]
+pub(crate) fn background_cloudflare_store(debug: bool) -> VaultCloudflareTokenStore {
+    VaultCloudflareTokenStore {
+        debug,
+        may_start_vault: false,
+    }
+}
+
+/// ORDER 2007-rtmt: a background rotation tick. With Vault stopped it runs
+/// nothing (no store read, so no Vault start and no CA path) and reports
+/// [`CloudflareDueCheck::VaultNotRunning`]; with Vault up it runs `check`.
+/// The store refuses to start Vault too, for the race where Vault stops
+/// between the two.
+#[cfg_attr(not(any(feature = "tray", feature = "listen-vsock")), allow(dead_code))]
+pub(crate) fn cloudflare_background_tick(
+    vault_running: impl FnOnce() -> bool,
+    check: impl FnOnce() -> Result<CloudflareDueCheck, String>,
+) -> Result<CloudflareDueCheck, String> {
+    if !vault_running() {
+        return Ok(CloudflareDueCheck::VaultNotRunning);
+    }
+    check()
 }
 
 /// The regular interval after a verdict; after a failure, 1 min doubling,
@@ -2417,7 +3177,7 @@ fn claim_cloudflare_rotation_scheduler_slot() -> bool {
 /// [`spawn_github_token_rotation_scheduler`] — the Linux tray at start, every
 /// lane launch (`ensure_enclave_for_project`) and the guest listener
 /// (`maybe_spawn_vsock_listener`) — pinned by
-/// scripts/test-cloudflare-token-rotation.sh arm 6. Never effective in a
+/// scripts/lua/test-cloudflare-token-rotation.lua arm 6. Never effective in a
 /// forge (the check refuses and the thread ends).
 ///
 /// A failure prints `blocked:cloudflare-token-rotation-failed:<reason> (remedy:
@@ -2698,61 +3458,6 @@ pub(crate) fn opencode_auth_content_available(debug: bool) -> Result<bool, Strin
 // Supported providers: anthropic, openai, gemini
 // @trace plan/issues/forge-harness-auth-vault-proxy-2026-06-27.md
 
-/// LLM provider identifier for Vault key storage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProviderId {
-    Anthropic,
-    Openai,
-    Gemini,
-}
-
-impl ProviderId {
-    /// Stable Vault path segment (`secret/<segment>/api-key`).
-    pub fn vault_segment(self) -> &'static str {
-        match self {
-            ProviderId::Anthropic => "anthropic",
-            ProviderId::Openai => "openai",
-            ProviderId::Gemini => "gemini",
-        }
-    }
-
-    /// Human-readable name for log messages.
-    pub fn display_name(self) -> &'static str {
-        match self {
-            ProviderId::Anthropic => "Anthropic",
-            ProviderId::Openai => "OpenAI",
-            ProviderId::Gemini => "Gemini",
-        }
-    }
-
-    /// The environment variable name that the provider's CLI reads.
-    ///
-    /// NOTE (order 430): OpenAI maps to `CODEX_API_KEY`, not `OPENAI_API_KEY`.
-    /// The CLI we run for the OpenAI provider is Codex, and Codex **ignores**
-    /// `OPENAI_API_KEY` entirely. Verified empirically against codex-cli
-    /// 0.144.4 with bogus keys and an empty `CODEX_HOME`:
-    ///
-    ///   OPENAI_API_KEY -> "Missing bearer or basic authentication in header"
-    ///                     (the key is never sent — no auth header at all)
-    ///   CODEX_API_KEY  -> "Incorrect API key provided: sk-bogus*****-111"
-    ///                     (the key is used)
-    ///
-    /// Injecting `OPENAI_API_KEY` was worse than a no-op: the Codex entrypoint
-    /// gated its Vault OAuth restore on that variable being empty, so setting
-    /// it ALSO suppressed the restore, leaving the lane with no credential at
-    /// all. Do not "fix" this back without re-running that experiment.
-    ///
-    /// `CODEX_API_KEY` is honoured only by `codex exec` — it is deliberately
-    /// disabled in the TUI upstream.
-    pub fn env_var(self) -> &'static str {
-        match self {
-            ProviderId::Anthropic => "ANTHROPIC_API_KEY",
-            ProviderId::Openai => "CODEX_API_KEY",
-            ProviderId::Gemini => "GEMINI_API_KEY",
-        }
-    }
-}
-
 fn provider_vault_path(provider: ProviderId) -> String {
     format!("secret/{}/api-key", provider.vault_segment())
 }
@@ -2879,126 +3584,18 @@ pub(crate) fn is_provider_logged_in(provider: ProviderId, debug: bool) -> bool {
 /// expensive on-demand launch in `is_github_key_present` and `ensure_vault_running`.
 #[allow(dead_code)]
 fn vault_data_volume_exists() -> bool {
-    let dir = crate::init_cache_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join("vault-data");
-    dir.exists()
+    // 1642-cc54: an identity disk that is recorded but not mounted answers
+    // "no store", so nothing is initialised or wiped in its place.
+    vault_store_root().is_ok_and(|root| root.join("vault-data").exists())
 }
 
-/// Persist the in-VM credential fallback files.
-///
-/// Inside the VM there is no OS keychain, so these files are the only durable
-/// record that `operator init` completed and the host-visible handover was
-/// produced. Each value is written only when present: a caller that has the
-/// token but not the share writes only the token, which keeps a genuine
-/// partial init detectable (694-mhz8).
-///
-/// Best-effort by design — a failure here must not abort a successful init;
-/// the worst case is the pre-694 behavior.
-/// 701-se6x criterion 2. Both writes used to be `let _ = fs::write(...)`.
-///
-/// That is a credential-destroying silence, not a cosmetic one. The share file
-/// is the ONLY evidence inside the guest that `operator init` ever completed —
-/// `has_shamir_share_in_keyring` consults an OS keychain the guest does not
-/// have, then this file — and its answer is what the partial-init WIPE turns
-/// on. So a single failed 30-byte write (ENOSPC, a non-writable cache dir, a
-/// write lost to an unclean VM stop) leaves the predicate false with a healthy
-/// Vault on disk, and the next launch wipes it, taking the stored GitHub token
-/// with it. That is exactly the 694-mhz8 failure, re-armed by an error nobody
-/// looked at. 694 removed the PERMANENT failure; it did not make the remaining
-/// single point of evidence robust or loud.
-///
-/// Returns Err naming every artifact that failed, so callers can surface it.
-/// BOTH writes are always ATTEMPTED — a token failure must never skip the
-/// share, because the share is the half that arms the wipe.
-fn write_vm_credential_fallbacks(
-    cache_dir: &std::path::Path,
-    token: Option<&str>,
-    share_b64: Option<&str>,
-) -> std::io::Result<()> {
-    let mut failures: Vec<String> = Vec::new();
+// 1909-aryk: the in-VM credential files and their writer are gone. A guest
+// holds the share and root token in memory only, as the host delivered them.
 
-    if let Some(token) = token
-        && let Err(e) = fs::write(cache_dir.join("fallback_vault-root-token-v1"), token)
-    {
-        failures.push(format!("fallback_vault-root-token-v1: {e}"));
-    }
-
-    // Deliberately NOT an early return above: see the doc comment.
-    if let Some(share_b64) = share_b64
-        && let Err(e) = fs::write(
-            cache_dir.join(format!("fallback_{VAULT_SHAMIR_SHARE_V1}")),
-            share_b64,
-        )
-    {
-        failures.push(format!("fallback_{VAULT_SHAMIR_SHARE_V1}: {e}"));
-    }
-
-    if failures.is_empty() {
-        return Ok(());
-    }
-    Err(std::io::Error::other(failures.join("; ")))
-}
-
-/// The one place that turns a failed fallback write into something a human or a
-/// log scraper can act on. Kept as a helper so the two call sites cannot drift
-/// into reporting it differently — which is how the original asymmetry between
-/// them arose in the first place (694-mhz8 fixed one site, 701-se6x the other).
-#[cfg(feature = "vault")]
-fn report_fallback_write_failure(context: &str, detail: &str) {
-    eprintln!("[tillandsias-vault] CREDENTIAL FALLBACK WRITE FAILED ({context}): {detail}");
-    eprintln!(
-        "[tillandsias-vault]   the Shamir share may not be on disk. \
-         has_shamir_share_in_keyring() will then read false, and the NEXT launch \
-         can classify this initialized Vault as a crashed partial init and WIPE it \
-         (694-mhz8 / 701-se6x). Free space / fix permissions on the cache dir before relaunching."
-    );
-}
-
-/// True iff the host keychain holds a valid (32-byte, base64-encoded) Shamir
-/// unseal share. Used to distinguish a subsequent-boot launch (data volume
-/// contains a fully-initialized Vault the host can re-unseal) from a
-/// partial-init failure (init started, process crashed before the host
-/// captured the handover, so the volume and the keyring are out of sync).
-#[cfg(feature = "vault")]
-fn has_shamir_share_in_keyring() -> bool {
-    use base64::Engine;
-    let try_decode = |encoded: &str| {
-        !encoded.is_empty()
-            && base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .map(|v| v.len() == 32)
-                .unwrap_or(false)
-    };
-
-    // Primary: OS keychain
-    if let Ok(entry) = Entry::new(KEYCHAIN_SERVICE, VAULT_SHAMIR_SHARE_V1)
-        && let Ok(encoded) = with_keyring_timeout(move || entry.get_password())
-        && try_decode(&encoded)
-    {
-        return true;
-    }
-
-    // Fallback: file (populated by keychain_set_blocking when keyring unavailable,
-    // e.g. in a VM guest or headless environment without D-Bus)
-    if let Ok(cache_dir) = crate::init_cache_dir() {
-        return fallback_share_counts(&cache_dir);
-    }
-    false
-}
-
-/// What the OS keychain can say about the unseal share (order 1437-qza3).
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyringShare {
-    /// The keychain answered and holds a valid 32-byte share.
-    Present,
-    /// The keychain answered and has no valid share.
-    Absent,
-    /// The keychain could not be asked: no secret service, a locked keyring,
-    /// or a timeout. These cannot be told apart from here (1265-8qr6).
-    Unreachable,
-}
+// 1658-6ca6: `has_shamir_share_in_keyring()` (keychain, then fallback file) was
+// the partial-init guard's only predicate. It is replaced by share_check_now(),
+// which also counts the share the host DELIVERED, inside decide_partial_init(),
+// which waits for that delivery before concluding "absent".
 
 /// Ask the keychain, and ONLY the keychain, for the unseal share. Unlike
 /// [`has_shamir_share_in_keyring`] this never consults the fallback file and
@@ -3010,7 +3607,7 @@ pub fn probe_keyring_share() -> KeyringShare {
     use base64::Engine;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let answer = match Entry::new(KEYCHAIN_SERVICE, VAULT_SHAMIR_SHARE_V1) {
+        let answer = match keyring_entry(VAULT_SHAMIR_SHARE_V1) {
             Err(_) => KeyringShare::Unreachable,
             Ok(entry) => match entry.get_password() {
                 Ok(encoded) => {
@@ -3032,89 +3629,6 @@ pub fn probe_keyring_share() -> KeyringShare {
     });
     rx.recv_timeout(Duration::from_secs(2))
         .unwrap_or(KeyringShare::Unreachable)
-}
-
-/// The reset's Vault disposition, one of the three named tokens in
-/// host-state-lifecycle (order 1437-qza3, aligned to 1443-bs9z). The tokens
-/// are an INTERFACE: fixtures and the tray read them, so do not respell them.
-///
-/// A SOFT reset never deletes the store under ANY disposition. The
-/// disposition only decides what the reset ANNOUNCES; for
-/// `AbsentReinitAtInit` the next `--init`'s partial-init guard is what
-/// re-initialises the store, with its own loud line.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResetVaultDisposition {
-    /// `Verified:KEEP` — the keyring answered and holds a 32-byte share.
-    VerifiedKeep,
-    /// `Unverified:KEEP` — the keyring could not be asked. Not evidence of an
-    /// absent share, so the store is kept unverified (operator 2026-09-27:
-    /// "Unverified:KEEP is ok for a soft reset").
-    UnverifiedKeep,
-    /// `Absent:REINIT-AT-INIT` — the keyring answered and holds no share, so
-    /// the store cannot be unsealed and is re-initialised at the next init.
-    AbsentReinitAtInit,
-}
-
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-impl ResetVaultDisposition {
-    /// The token, exactly as the spec spells it.
-    pub fn token(self) -> &'static str {
-        match self {
-            Self::VerifiedKeep => "Verified:KEEP",
-            Self::UnverifiedKeep => "Unverified:KEEP",
-            Self::AbsentReinitAtInit => "Absent:REINIT-AT-INIT",
-        }
-    }
-
-    /// The announcement line, verbatim from the host-state-lifecycle table.
-    pub fn announcement(self) -> &'static str {
-        match self {
-            Self::VerifiedKeep => {
-                "reset: Vault store kept (Verified:KEEP) — share vault-shamir-share-v1 present"
-            }
-            Self::UnverifiedKeep => {
-                "reset: keyring unreachable — Vault store kept unverified (Unverified:KEEP); it \
-                 unseals at next init if the share is there, else init re-initialises it and \
-                 says so"
-            }
-            Self::AbsentReinitAtInit => {
-                "reset: no unlocking keyring holds vault-shamir-share-v1 — the Vault store cannot \
-                 survive this reset and will be re-initialised at next init"
-            }
-        }
-    }
-}
-
-/// Operator ruling 2026-09-27: "the presence of an unlocking keyring should be
-/// a requirement to survive the vault store." Decided by asking the keyring
-/// alone: an unreachable keyring is not evidence of an absent share.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn reset_vault_disposition(keyring: KeyringShare) -> ResetVaultDisposition {
-    match keyring {
-        KeyringShare::Present => ResetVaultDisposition::VerifiedKeep,
-        KeyringShare::Unreachable => ResetVaultDisposition::UnverifiedKeep,
-        KeyringShare::Absent => ResetVaultDisposition::AbsentReinitAtInit,
-    }
-}
-
-/// The FALLBACK half of has_shamir_share_in_keyring: the whole predicate inside
-/// a guest, which has no keychain. Split out (1200-ih38 review) so a test can
-/// assert it hermetically: on a host whose own keyring holds a share, the full
-/// predicate is already true and a test through it proves nothing.
-#[cfg(feature = "vault")]
-fn fallback_share_counts(cache_dir: &Path) -> bool {
-    use base64::Engine;
-    fs::read_to_string(cache_dir.join(format!("fallback_{}", VAULT_SHAMIR_SHARE_V1)))
-        .map(|encoded| {
-            let encoded = encoded.trim();
-            !encoded.is_empty()
-                && base64::engine::general_purpose::STANDARD
-                    .decode(encoded)
-                    .map(|v| v.len() == 32)
-                    .unwrap_or(false)
-        })
-        .unwrap_or(false)
 }
 
 /// UNREACHABLE BY CONSTRUCTION — and this comment is the point (701-iu9b).
@@ -3174,7 +3688,7 @@ pub async fn mint_approle_token_for_container(
         .map_err(|e| format!("vault issue_approle_token failed: {e}"))?;
 
     let secret_name = format!("tillandsias-vault-token-{role}-{container_instance}");
-    create_token_podman_secret(&secret_name, &token, debug)?;
+    create_token_runtime_secret(&secret_name, &token, debug)?;
     if let Ok(mut reg) = revocation_registry().lock() {
         reg.insert(secret_name.clone(), token.clone());
     }
@@ -3220,7 +3734,7 @@ pub async fn mint_approle_auto_auth_for_container(
     })
     .map_err(|e| format!("serialize AppRole auto-auth material: {e}"))?;
 
-    let create_result = create_token_podman_secret(&secret_name, &payload, debug);
+    let create_result = create_token_runtime_secret(&secret_name, &payload, debug);
     payload.zeroize();
     if let Err(error) = create_result {
         let _ = client
@@ -3245,15 +3759,64 @@ pub async fn mint_approle_auto_auth_for_container(
                     &registration.secret_id_accessor,
                 )
                 .await;
-            let _ = podman_cmd_sync()
-                .args(["secret", "rm", &secret_name])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status_bounded(tillandsias_podman::OperationKind::Secret.default_budget());
+            remove_runtime_secret(&secret_name);
             return Err("AppRole auto-auth revocation registry is poisoned".into());
         }
     }
     Ok(secret_name)
+}
+
+/// ORDER 2568-ut8k. Clear Vault's user lockout on the git-mirror Agent's
+/// AppRole with the tray's own root credential, before a repaired mirror is
+/// recreated with fresh SecretID material. Errors are returned as text for
+/// `mirror_auth_repair::classify_failure`; they carry no secret (the client
+/// keeps the role_id and accessor out of its errors).
+///
+/// @trace order:2568-ut8k
+#[cfg(feature = "vault")]
+pub async fn clear_git_mirror_agent_lockout(debug: bool) -> Result<(), String> {
+    if !container_running(VAULT_CONTAINER_NAME) {
+        return Err("Vault container is not running".into());
+    }
+    let base_url = vault_api_base_url();
+    let root_token = read_and_handover_root_token(debug)?;
+    let client = vault_client(&base_url, &root_token, debug)?;
+    client
+        .unlock_approle_role(GIT_MIRROR_AGENT_ROLE)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Order 2568-yu6q. The NON-secret `(role, accessor)` of AppRole material this
+/// process minted under `secret_name`, so the mirror create path can record it
+/// on the container and a later rotation (possibly in another process) can
+/// destroy it once the replacement Agent holds a token.
+pub fn auto_auth_accessor_for(secret_name: &str) -> Option<(String, String)> {
+    let registry = approle_auto_auth_registry().lock().ok()?;
+    registry
+        .get(secret_name)
+        .map(|r| (r.role.clone(), r.secret_id_accessor.clone()))
+}
+
+/// Order 2568-yu6q. Destroy one superseded SecretID by accessor, and drop any
+/// in-process registration for it so the shutdown drain does not try twice.
+/// Errors name the role only; the accessor is not echoed.
+pub async fn destroy_superseded_auto_auth_accessor(
+    role: &str,
+    secret_id_accessor: &str,
+    debug: bool,
+) -> Result<(), String> {
+    let base_url = vault_api_base_url();
+    let root_token = read_and_handover_root_token(debug)?;
+    let client = vault_client(&base_url, &root_token, debug)?;
+    client
+        .destroy_approle_secret_id_accessor(role, secret_id_accessor)
+        .await
+        .map_err(|e| format!("destroy superseded AppRole accessor for role {role} failed: {e}"))?;
+    if let Ok(mut registry) = approle_auto_auth_registry().lock() {
+        registry.retain(|_, r| r.secret_id_accessor != secret_id_accessor);
+    }
+    Ok(())
 }
 
 /// ORDER 1313-prin. Mint a host's AppRole document to a PLAIN FILE, 0600.
@@ -3349,11 +3912,7 @@ impl AppRoleSecretLease {
 
 impl Drop for AppRoleSecretLease {
     fn drop(&mut self) {
-        let _ = podman_cmd_sync()
-            .args(["secret", "rm", &self.secret_name])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status_bounded(tillandsias_podman::OperationKind::Secret.default_budget());
+        remove_runtime_secret(&self.secret_name);
     }
 }
 
@@ -3431,11 +3990,7 @@ pub async fn revoke_pending_container_tokens(debug: bool) {
         {
             eprintln!("[tillandsias-vault] revoke token for {secret_name} failed: {e}");
         }
-        let _ = podman_cmd_sync()
-            .args(["secret", "rm", &secret_name])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status_bounded(tillandsias_podman::OperationKind::Secret.default_budget());
+        remove_runtime_secret(&secret_name);
     }
 
     // Order 828-k3mq: REFCOUNT THE CREDENTIAL THE WAY THE CONTAINER IS ALREADY
@@ -3485,56 +4040,55 @@ pub async fn revoke_pending_container_tokens(debug: bool) {
         {
             eprintln!("[tillandsias-vault] destroy AppRole accessor for {secret_name} failed: {e}");
         }
-        let _ = podman_cmd_sync()
-            .args(["secret", "rm", &secret_name])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status_bounded(tillandsias_podman::OperationKind::Secret.default_budget());
+        remove_runtime_secret(&secret_name);
     }
 }
 
 fn build_vault_image(debug: bool) -> Result<String, String> {
     let version = crate::VERSION.trim();
     let root = crate::resolve_runtime_asset_root(version, debug)?;
-    let build_args = std::collections::BTreeMap::new();
-    let dependency_digests = std::collections::BTreeMap::new();
+    // Order 1776-v1t4: through the one seam, so a Vault build has the per-image
+    // lock (a --cloudflare-login racing the tray no longer builds twice), the
+    // detached helper, the failure marker and the verdict line. Order 253
+    // holds: vault has no image_dependency, so the seam builds only vault; and
+    // an image --init already built is a Skip there, not a rebuild.
+    let tag = crate::versioned_image_tag("vault", version);
+    crate::ensure_image_exists(&root, "vault", &tag, debug).map_err(|e| {
+        let marker = crate::image_ensure_marker_dir()
+            .and_then(|d| crate::image_ensure_marker::load(&d, "vault"));
+        vault_image_refusal(&e, marker.as_ref(), crate::unix_now_secs())
+    })?;
     let identity = crate::runtime_assets::image_identity(
         &root,
         "vault",
         version,
-        build_args.clone(),
-        dependency_digests,
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
     )?;
-
-    // Order 253: --init pre-builds vault into this same identity tag, so the
-    // login path is zero-build on an initialized runtime. Skipping here also
-    // stops every login from re-invoking `podman build` (the repeated-login
-    // rebuild observed in the order-245 audit). The build below stays as the
-    // fail-soft fallback for runtimes that skipped --init.
-    if tillandsias_podman::image_exists_sync(&identity.canonical_tag) {
-        if debug {
-            eprintln!(
-                "[tillandsias-vault] image {} already built; skipping build",
-                identity.canonical_tag
-            );
-        }
-        return Ok(identity.canonical_tag);
-    }
-    eprintln!(
-        "[tillandsias-vault] vault image missing — building on demand; run `tillandsias --init` to pre-build it (order 253)"
-    );
-
-    let cache_dir = crate::init_cache_dir()?;
-    let log_file = if debug {
-        Some(cache_dir.join("tillandsias-init-vault.log"))
-    } else {
-        None
-    };
-
-    crate::build_image_with_logging(&root, "vault", &identity, &build_args, &log_file, debug)?;
-
     Ok(identity.canonical_tag)
 }
+
+/// What a sign-in path says when the Vault image cannot be built
+/// (1776-v1t4): the seam's named refusal, never a bare build error, and never
+/// `tillandsias --init`, which a macOS or Windows tray user cannot run
+/// (1774-8j9v). A failed build has just left its marker, whose refusal names
+/// the cause, the log and the retry.
+fn vault_image_refusal(
+    error: &str,
+    marker: Option<&crate::image_ensure_marker::FailureMarker>,
+    now: u64,
+) -> String {
+    if error.starts_with("refused:") {
+        return error.to_string();
+    }
+    if let Some(m) = marker {
+        return crate::image_ensure_marker::refusal(m, now);
+    }
+    error.replace(crate::IMAGE_BUILD_REMEDY, VAULT_IMAGE_REMEDY)
+}
+
+/// The Vault image's remedy, for an error the marker does not cover.
+const VAULT_IMAGE_REMEDY: &str = "The lines above name the step that failed. On Linux retry with      `tillandsias --retry-image vault`; from the macOS or Windows tray, sign in again in a few      minutes.";
 
 #[cfg(feature = "vault")]
 /// ORDER 1286-4437. Clear the HOST-HELD vault credentials, preserving the
@@ -3565,7 +4119,7 @@ fn build_vault_image(debug: bool) -> Result<String, String> {
 /// survive every destructive reset (tillandsias-vault, host-state-lifecycle).
 /// Its caller is `--uninstall`, which lands with 1437-evzi; until then it has
 /// none, which is why dead code is allowed here rather than the function being
-/// deleted and rewritten. `scripts/test-reset-state-contract.sh` ARM 8 fails if
+/// deleted and rewritten. `scripts/lua/test-reset-state-contract.lua` ARM 8 fails if
 /// a reset body calls it.
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
@@ -3582,9 +4136,7 @@ pub fn clear_host_vault_credentials(debug: bool) -> (Vec<String>, Vec<String>) {
         // stringifies the error, and keyring::Error::NoEntry displays as "No
         // matching entry found in secure storage", which a text match missed.
         let res = with_keyring_timeout(move || {
-            classify_keyring_delete(
-                Entry::new(KEYCHAIN_SERVICE, &a).and_then(|e| e.delete_credential()),
-            )
+            classify_keyring_delete(keyring_entry(&a).and_then(|e| e.delete_credential()))
         });
         match res {
             Ok(true) => cleared.push(format!("keychain:{attr}")),
@@ -3674,6 +4226,23 @@ pub fn clear_vault_store_and_fallbacks() -> (Vec<String>, Vec<String>) {
     (cleared, failed)
 }
 
+/// The ONE place a keyring entry is made (1118-fqfk). Under `cargo test` the
+/// process uses the keyring crate's in-memory mock, so no test can read,
+/// write or delete the operator's real credential store: a first run of slice
+/// 2b sealed a test CA into the real keyring through a production path. The
+/// source scan `no_keyring_entry_is_made_outside_keyring_entry` keeps every
+/// other call site out.
+fn keyring_entry(user: &str) -> keyring::Result<Entry> {
+    #[cfg(test)]
+    {
+        static MOCK: std::sync::Once = std::sync::Once::new();
+        MOCK.call_once(|| {
+            keyring::set_default_credential_builder(keyring::mock::default_credential_builder())
+        });
+    }
+    Entry::new(KEYCHAIN_SERVICE, user)
+}
+
 /// A missing entry is CLEARED, not failed — the post-condition is absence, and
 /// an already-absent item satisfies it. `Ok(true)` = deleted, `Ok(false)` =
 /// already absent; any other error is a real failure and passes through.
@@ -3703,102 +4272,221 @@ where
     }
 }
 
+/// What the host keychain answered for `vault-shamir-share-v1` (1796-ukey).
+/// `NoEntry` and `Unreachable` must stay apart: a locked or timed-out keyring
+/// says nothing about whether a share exists, so it is not a first boot.
+#[cfg_attr(not(feature = "vault"), allow(dead_code))]
+#[derive(Debug)]
+enum KeyringAnswer {
+    Share(String),
+    NoEntry,
+    Unreachable(String),
+}
+
+/// Where the host-side unseal key comes from.
+#[cfg_attr(not(feature = "vault"), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+enum KeySource {
+    Share([u8; 32]),
+    /// True first boot: the machine-id dummy, replaced after `operator init`.
+    Derive,
+}
+
+/// Pure choice of the host-side unseal key source (1796-ukey).
+///
+/// The machine-id dummy only unseals nothing: it is right before the vault is
+/// initialized and wrong after. On 2026-10-19 lenovinha's install wiped the
+/// podman secrets, a launch found the keyring locked, derived the dummy and
+/// wrote it over an initialized vault-data, which then stayed sealed.
+#[cfg_attr(not(feature = "vault"), allow(dead_code))]
+fn unseal_key_source(
+    keyring: KeyringAnswer,
+    vault_data_initialized: bool,
+) -> Result<KeySource, String> {
+    use base64::Engine;
+    let decode = |encoded: &str| -> Option<[u8; 32]> {
+        let v = base64::engine::general_purpose::STANDARD
+            .decode(encoded.trim())
+            .ok()?;
+        <[u8; 32]>::try_from(v.as_slice()).ok()
+    };
+    if let KeyringAnswer::Share(encoded) = &keyring
+        && let Some(key) = decode(encoded)
+    {
+        return Ok(KeySource::Share(key));
+    }
+    match keyring {
+        // 1927-q6fk: "the name is not activatable" is not a locked keyring —
+        // no Secret Service exists at all, and unlocking cannot help.
+        KeyringAnswer::Unreachable(reason)
+            if vault_data_initialized && keyring_service_absent(&reason) =>
+        {
+            Err(format!(
+                "no keyring service: no Secret Service answers on this machine's D-Bus for \
+                 {VAULT_SHAMIR_SHARE_V1} ({reason}), and the vault store is already \
+                 initialized; nothing was written\n  \
+                 why: only the stored Shamir share unseals initialized storage, and there is no \
+                 keyring here that could hold it\n  \
+                 remedy: start a Secret Service (gnome-keyring or KeePassXC) and relaunch \
+                 tillandsias; if the share is gone with the keyring, the store cannot be \
+                 opened: remove `<cache>/tillandsias/vault-data` (this loses every stored \
+                 sign-in), run `tillandsias --init`, and sign in again"
+            ))
+        }
+        KeyringAnswer::Unreachable(reason) if vault_data_initialized => Err(format!(
+            "keyring locked: the OS keyring did not answer for {VAULT_SHAMIR_SHARE_V1} ({reason}), \
+             and the vault store is already initialized; nothing was written\n  \
+             why: only the stored Shamir share unseals initialized storage; a derived key \
+             would be saved as {VAULT_UNSEAL_SECRET} and leave the vault sealed\n  \
+             remedy: unlock the OS keyring (the login keyring), then relaunch tillandsias"
+        )),
+        _ => Ok(KeySource::Derive),
+    }
+}
+
+/// 1927-q6fk. True when the keyring error says no Secret Service exists, as
+/// opposed to one that is locked or slow: D-Bus `ServiceUnknown` ("The name is
+/// not activatable"), or no session bus at all.
+fn keyring_service_absent(reason: &str) -> bool {
+    [
+        "ServiceUnknown",
+        "not activatable",
+        "was not provided by any .service files",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "Couldn't connect to a D-Bus",
+    ]
+    .iter()
+    .any(|needle| reason.contains(needle))
+}
+
+/// 1927-q6fk. The key a GUEST may use. A guest has no keyring of its own: its
+/// only source is the host's delivery, read from this process's memory or the
+/// resident agent's. It never falls through to D-Bus.
+#[cfg_attr(not(feature = "vault"), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+enum GuestKey {
+    /// The host delivered a well-formed share.
+    Share([u8; 32]),
+    /// The host delivered WITHOUT a share: the first-boot dummy derived from
+    /// the installation uuid. On an initialized store the partial-init guard
+    /// then wipes it and the person signs in again, as ruled.
+    DeriveFromUuid(String),
+    /// Nothing delivered and nothing to open: a first boot, any key will do.
+    FirstBoot,
+}
+
+#[cfg_attr(not(feature = "vault"), allow(dead_code))]
+fn guest_unseal_key_source(
+    delivery: Option<&InVmCredentials>,
+    vault_data_initialized: bool,
+    agent: Option<&str>,
+) -> Result<GuestKey, String> {
+    use base64::Engine;
+    if let Some(creds) = delivery {
+        if let Some(encoded) = &creds.unseal_share_b64
+            && let Ok(v) = base64::engine::general_purpose::STANDARD.decode(encoded.trim())
+            && let Ok(key) = <[u8; 32]>::try_from(v.as_slice())
+        {
+            return Ok(GuestKey::Share(key));
+        }
+        return Ok(GuestKey::DeriveFromUuid(creds.installation_uuid.clone()));
+    }
+    if !vault_data_initialized {
+        return Ok(GuestKey::FirstBoot);
+    }
+    Err(format!(
+        "{WAITING_FOR_HOST}: this guest has no keyring of its own (no Secret Service runs \
+         here) and the host has not delivered {VAULT_SHAMIR_SHARE_V1} for the already \
+         initialized store; nothing was written ({})\n  \
+         remedy: start the Tillandsias tray on the host and wait until it shows ready (on \
+         Windows it delivers the share from Windows Credential Manager, on macOS from the \
+         keychain), then relaunch. If the host no longer holds the share, the store cannot \
+         be opened: the guest wipes it when the tray next connects, and you sign in to \
+         GitHub and your AI providers again",
+        agent.unwrap_or("no delivery in this process")
+    ))
+}
+
+/// True when the vault store holds anything. A store that exists but cannot be
+/// listed counts as initialized: refusing is recoverable, a wrong key is not.
+#[cfg(feature = "vault")]
+fn vault_data_initialized() -> bool {
+    let Ok(root) = vault_store_root() else {
+        return false;
+    };
+    let dir = root.join("vault-data");
+    dir.exists() && fs::read_dir(&dir).map_or(true, |mut it| it.next().is_some())
+}
+
 /// Retrieve the versioned unseal key from the host OS keychain, or derive
 /// and store it if missing.
 ///
 /// @trace spec:tillandsias-vault
 #[cfg(feature = "vault")]
 fn ensure_unseal_key(debug: bool) -> Result<[u8; 32], String> {
-    use base64::Engine;
-
-    if is_running_in_vm()
-        && let Some(cell) = IN_VM_CREDENTIALS.get()
-        && let Ok(guard) = cell.lock()
-        && let Some(creds) = &*guard
-    {
-        if let Some(encoded) = &creds.unseal_share_b64
-            && let Ok(key_vec) = base64::engine::general_purpose::STANDARD.decode(encoded)
-            && key_vec.len() == 32
-        {
-            if debug {
-                eprintln!(
-                    "[tillandsias-vault] recovered Shamir unseal share from host-delivered credentials (v1, base64)"
-                );
+    // 1927-q6fk: a guest asks only the host's delivery — this process's, or
+    // the resident agent's for a lane process — and never the D-Bus keyring,
+    // which does not exist in a guest.
+    if is_running_in_vm() {
+        let agent = adopt_agent_delivery();
+        let delivery = delivered_credentials_snapshot();
+        match guest_unseal_key_source(
+            delivery.as_ref(),
+            vault_data_initialized(),
+            agent.as_deref(),
+        )? {
+            GuestKey::Share(key) => {
+                if debug {
+                    eprintln!(
+                        "[tillandsias-vault] recovered Shamir unseal share from host-delivered credentials (v1, base64)"
+                    );
+                }
+                return Ok(key);
             }
-            let mut key = [0u8; 32];
-            key.copy_from_slice(&key_vec);
-            return Ok(key);
-        }
-        // Host didn't deliver a Shamir share. Try the local fallback file before
-        // deriving the dummy key — the fallback was written during the initial
-        // vault-init run and lets the headless self-recover when the Windows tray
-        // hasn't received the GetVaultHandover handover yet.
-        let cache_dir = crate::init_cache_dir().map_err(|err| format!("init cache dir: {err}"))?;
-        let fallback_file = cache_dir.join(format!("fallback_{VAULT_SHAMIR_SHARE_V1}"));
-        if fallback_file.is_file()
-            && let Ok(encoded) = fs::read_to_string(&fallback_file).map(|s| s.trim().to_string())
-            && let Ok(key_vec) = base64::engine::general_purpose::STANDARD.decode(&encoded)
-            && key_vec.len() == 32
-        {
-            if debug {
-                eprintln!("[tillandsias-vault] recovered Shamir share from VM fallback file");
+            GuestKey::DeriveFromUuid(uuid) => {
+                // The host delivered no share (1909-aryk: no file is
+                // consulted). On an empty store the vault container generates
+                // the real share during init; on an initialized store the
+                // partial-init guard wipes it, which forces the re-login.
+                if debug {
+                    eprintln!(
+                        "[tillandsias-vault] Shamir share not present in host credentials; deriving first-boot dummy key K"
+                    );
+                }
+                let machine_id = read_machine_id()?;
+                return Ok(auto_unseal::derive_unseal_key(
+                    machine_id.as_bytes(),
+                    uuid.as_bytes(),
+                ));
             }
-            let mut key = [0u8; 32];
-            key.copy_from_slice(&key_vec);
-            return Ok(key);
+            GuestKey::FirstBoot => return Ok(random_first_boot_key()),
         }
-        // No fallback share found — derive a first-boot dummy key. The vault
-        // container will generate the real share during init.
-        if debug {
-            eprintln!(
-                "[tillandsias-vault] Shamir share not present in host credentials; deriving first-boot dummy key K"
-            );
-        }
-        let machine_id = read_machine_id()?;
-        let dummy_key = auto_unseal::derive_unseal_key(
-            machine_id.as_bytes(),
-            creds.installation_uuid.as_bytes(),
-        );
-        return Ok(dummy_key);
     }
 
     // 1. Try to get the Shamir share from the keychain
-    let entry = Entry::new(KEYCHAIN_SERVICE, VAULT_SHAMIR_SHARE_V1)
+    let entry = keyring_entry(VAULT_SHAMIR_SHARE_V1)
         .map_err(|e| format!("keyring entry for shamir share: {e}"))?;
 
-    let encoded_res = with_keyring_timeout(move || entry.get_password());
-    let encoded = match encoded_res {
-        Ok(encoded) => encoded,
+    let keyring = match with_keyring_timeout(move || match entry.get_password() {
+        Ok(p) => Ok(Some(p)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(e),
+    }) {
+        Ok(Some(p)) => KeyringAnswer::Share(p),
+        Ok(None) => KeyringAnswer::NoEntry,
         Err(e) => {
             if debug {
-                eprintln!(
-                    "[tillandsias-vault] keyring Shamir share get failed/timed out ({e}); checking file fallback"
-                );
+                eprintln!("[tillandsias-vault] keyring Shamir share get failed/timed out ({e})");
             }
-            let cache_dir =
-                crate::init_cache_dir().map_err(|err| format!("init cache dir: {err}"))?;
-            let fallback_file = cache_dir.join(format!("fallback_{}", VAULT_SHAMIR_SHARE_V1));
-            if fallback_file.is_file() {
-                fs::read_to_string(&fallback_file)
-                    .map(|s| s.trim().to_string())
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            }
+            KeyringAnswer::Unreachable(e)
         }
     };
-
-    if !encoded.is_empty()
-        && let Ok(key_vec) = base64::engine::general_purpose::STANDARD.decode(&encoded)
-        && key_vec.len() == 32
-    {
+    if let KeySource::Share(key) = unseal_key_source(keyring, vault_data_initialized())? {
         if debug {
             eprintln!(
-                "[tillandsias-vault] recovered Shamir unseal share from host keychain or fallback (v1, base64)"
+                "[tillandsias-vault] recovered Shamir unseal share from host keychain (v1, base64)"
             );
         }
-        let mut key = [0u8; 32];
-        key.copy_from_slice(&key_vec);
         return Ok(key);
     }
 
@@ -3808,74 +4496,19 @@ fn ensure_unseal_key(debug: bool) -> Result<[u8; 32], String> {
         eprintln!("[tillandsias-vault] Shamir share not found; deriving first-boot dummy key K");
     }
 
-    let machine_id = read_machine_id()?;
+    // 1118-fqfk: the first-boot key only satisfies the entrypoint's
+    // 32-byte read; `operator init` ignores it and generates the real share.
+    // It is random, so no installation anchor has to be kept anywhere for
+    // it, least of all in a plaintext fallback file.
+    Ok(random_first_boot_key())
+}
 
-    // Get or generate the installation anchor (UUID) from the keychain
-    let anchor_entry = Entry::new(KEYCHAIN_SERVICE, INSTALL_ANCHOR_V1)
-        .map_err(|e| format!("keyring anchor entry: {e}"))?;
-
-    let anchor = match with_keyring_timeout(move || anchor_entry.get_password()) {
-        Ok(a) => a,
-        Err(e) => {
-            if debug {
-                eprintln!(
-                    "[tillandsias-vault] keyring anchor get failed/timed out ({e}); checking file fallback"
-                );
-            }
-            let cache_dir =
-                crate::init_cache_dir().map_err(|err| format!("init cache dir: {err}"))?;
-            let fallback_file = cache_dir.join("installation_anchor");
-            let mut loaded = None;
-            if fallback_file.is_file()
-                && let Ok(a) = fs::read_to_string(&fallback_file)
-            {
-                let trimmed = a.trim().to_string();
-                if !trimmed.is_empty() {
-                    if debug {
-                        eprintln!(
-                            "[tillandsias-vault] loaded installation anchor from file fallback"
-                        );
-                    }
-                    loaded = Some(trimmed);
-                }
-            }
-            match loaded {
-                Some(a) => a,
-                None => {
-                    // Generate a new one
-                    let new_anchor = uuid::Uuid::new_v4().to_string();
-                    if let Err(write_err) = fs::write(&fallback_file, &new_anchor) {
-                        if debug {
-                            eprintln!(
-                                "[tillandsias-vault] failed to write installation anchor fallback: {write_err}"
-                            );
-                        }
-                    } else {
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::PermissionsExt;
-                            let _ = fs::set_permissions(
-                                &fallback_file,
-                                fs::Permissions::from_mode(0o600),
-                            );
-                        }
-                    }
-                    // Try to set in keyring asynchronously (best effort, don't hang if it blocks)
-                    if let Ok(anchor_entry_clone) = Entry::new(KEYCHAIN_SERVICE, INSTALL_ANCHOR_V1)
-                    {
-                        let new_anchor_clone = new_anchor.clone();
-                        let _ = std::thread::spawn(move || {
-                            let _ = anchor_entry_clone.set_password(&new_anchor_clone);
-                        });
-                    }
-                    new_anchor
-                }
-            }
-        }
-    };
-
-    let dummy_key = auto_unseal::derive_unseal_key(machine_id.as_bytes(), anchor.as_bytes());
-    Ok(dummy_key)
+#[cfg(feature = "vault")]
+fn random_first_boot_key() -> [u8; 32] {
+    let mut dummy_key = [0u8; 32];
+    dummy_key[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    dummy_key[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    dummy_key
 }
 
 /// Fallback for non-vault builds.
@@ -3889,7 +4522,7 @@ fn ensure_unseal_key(_debug: bool) -> Result<[u8; 32], String> {
 #[cfg(feature = "vault")]
 fn sanitize_keychain(debug: bool) {
     // Delete the legacy unseal key v1 (which held the derived HKDF key rather than the Shamir share)
-    if let Ok(entry) = Entry::new(KEYCHAIN_SERVICE, "vault-unseal-v1") {
+    if let Ok(entry) = keyring_entry("vault-unseal-v1") {
         let delete_res = with_keyring_timeout(move || entry.delete_credential());
         match delete_res {
             Err(e) => {
@@ -3924,58 +4557,116 @@ fn read_machine_id() -> Result<String, String> {
     Ok(trimmed)
 }
 
-fn create_unseal_secret(key: &[u8; 32], debug: bool) -> Result<(), String> {
-    // Atomic replace, NOT rm+create. A separate `secret rm` then `secret create`
-    // races when two vault bootstraps run concurrently (e.g. `--init` while a
-    // forge launch also calls ensure_vault_running): process B's rm can land
-    // between A's rm and A's create, then A's create fails "secret name in use"
-    // — a spurious bootstrap failure observed on Silverblue under concurrent
-    // forge activity. `--replace` is server-side atomic + idempotent.
-    // @trace spec:ephemeral-secret-refresh
-    // @trace plan/issues/vault-secret-refresh-concurrent-race-2026-07-04.md
-    if debug {
-        eprintln!(
-            "[tillandsias-vault] creating podman secret {VAULT_UNSEAL_SECRET} (32 bytes from HKDF)"
-        );
-    }
-    let out = podman_cmd_sync()
-        .args([
-            "secret",
-            "create",
-            "--replace",
-            "--driver=file",
-            VAULT_UNSEAL_SECRET,
-            "-",
-        ])
-        .output_bounded_with_stdin(
-            key,
-            tillandsias_podman::OperationKind::Secret.default_budget(),
-        )
-        .map_err(|e| format!("wait podman secret create: {e}"))?;
-    if !out.status.success() {
+/// Where the vault container reads its unseal key (images/vault/entrypoint.sh).
+const UNSEAL_KEY_MOUNT: &str = "/run/secrets/tillandsias-vault-unseal";
+
+/// Write the unseal key for one launch: a 0700 directory on tmpfs holding a
+/// 0444 file. The file is world-readable so the container's `vault` user can
+/// read it through `--userns keep-id`, as it read the 0444 podman secret; the
+/// 0700 directory keeps it from every other host user. Refuses rather than
+/// write the key to a runtime dir that is not tmpfs.
+#[cfg(unix)]
+fn write_unseal_key_file(key: &[u8; 32]) -> Result<PathBuf, String> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    let path = unseal_key_file_path();
+    let dir = path.parent().expect("the key file has a directory");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| format!("create {}: {e}", dir.display()))?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+        .map_err(|e| format!("chmod {}: {e}", dir.display()))?;
+    if !path_is_tmpfs(dir) {
         return Err(format!(
-            "podman secret create failed: {}",
-            String::from_utf8_lossy(&out.stderr)
+            "refused:vault-unseal-key-not-tmpfs: {} is not on tmpfs, and the unseal key \
+             may not be written to durable disk (1118-fqfk)\n  \
+             why: a plaintext unseal share on disk outlives the session that needed it\n  \
+             remedy: run tillandsias in a login session whose XDG_RUNTIME_DIR is the \
+             per-user tmpfs (/run/user/<uid>)",
+            dir.display()
         ));
     }
-    Ok(())
+    scrub_unseal_key_file();
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o400)
+        .open(&path)
+        .map_err(|e| format!("create {}: {e}", path.display()))?;
+    file.write_all(key)
+        .map_err(|e| format!("write {}: {e}", path.display()))?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444))
+        .map_err(|e| format!("chmod {}: {e}", path.display()))?;
+    Ok(path)
 }
 
-/// True iff the podman secret holding the vault unseal key already exists.
-///
-/// Presence — not content — gates the verify-before-persist reuse path in
-/// `ensure_vault_running`: an existing secret is NEVER speculatively
-/// replaced, because it may be the only key that unseals the existing
-/// storage (the 2026-07-17 restart self-wedge).
-/// @trace plan/issues/vault-unseal-secret-regenerated-on-reensure-2026-07-17.md
-fn unseal_secret_exists() -> bool {
-    podman_cmd_sync()
-        .args(["secret", "inspect", VAULT_UNSEAL_SECRET])
-        .stdout(Stdio::null())
+#[cfg(not(unix))]
+fn write_unseal_key_file(_key: &[u8; 32]) -> Result<PathBuf, String> {
+    Err("the vault unseal key file needs a unix tmpfs runtime dir".to_string())
+}
+
+/// Overwrite the key file with zeros and remove it. The entrypoint read it at
+/// start, and the next launch writes it again from the keyring.
+fn scrub_unseal_key_file() {
+    let path = unseal_key_file_path();
+    if let Ok(meta) = fs::metadata(&path) {
+        let len = meta.len() as usize;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
+        let _ = fs::write(&path, vec![0u8; len]);
+        let _ = fs::remove_file(&path);
+    }
+}
+
+/// The `tillandsias-*` file-driver secrets in a `podman secret ls --format
+/// "{{.Name}} {{.Driver}}"` listing.
+fn legacy_secret_names(listing: &str) -> Vec<String> {
+    listing
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(name, driver)| name.starts_with("tillandsias-") && driver.trim() == "file")
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
+/// 1118-fqfk: remove the plaintext credentials earlier releases left at rest
+/// on a host: the file-driver podman secret, and the cache dir's fallback and
+/// anchor files. Contents are never read. 1909-aryk: a guest's go too, from
+/// the store root and the cache dir alike.
+#[cfg(feature = "vault")]
+fn remove_legacy_plaintext_credentials(debug: bool) {
+    // 1118-fqfk 2a: no tillandsias credential is a podman secret any more, so
+    // every file-driver `tillandsias-*` secret left by an earlier release is
+    // plaintext at rest and goes. A running container keeps its own copy until
+    // it is recreated.
+    let listed = podman_cmd_sync()
+        .args(["secret", "ls", "--format", "{{.Name}} {{.Driver}}"])
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .status_bounded(tillandsias_podman::OperationKind::Secret.default_budget())
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .output_bounded(tillandsias_podman::OperationKind::Secret.default_budget());
+    if let Ok(out) = listed {
+        for name in legacy_secret_names(&String::from_utf8_lossy(&out.stdout)) {
+            let _ = podman_cmd_sync()
+                .args(["secret", "rm", &name])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .output_bounded(tillandsias_podman::OperationKind::Secret.default_budget());
+            if debug {
+                eprintln!("[tillandsias-vault] removed legacy podman secret {name} (1118-fqfk)");
+            }
+        }
+    }
+    for path in purge_credential_fallbacks() {
+        eprintln!(
+            "[tillandsias-vault] removed plaintext credential file {} (1118-fqfk, 1909-aryk)",
+            path.display()
+        );
+    }
 }
 
 /// Read the raw bytes of the existing unseal podman secret (file driver).
@@ -4010,69 +4701,44 @@ fn read_unseal_secret_bytes() -> Option<Vec<u8>> {
     if data.len() == 32 { Some(data) } else { None }
 }
 
-/// Create (or replace) a podman secret holding the supplied token bytes.
-/// Mode `0400`, file driver. Used for per-container AppRole tokens.
-fn create_token_podman_secret(name: &str, token: &str, debug: bool) -> Result<(), String> {
-    // Atomic replace, not the racy rm+create (see create_unseal_secret).
+/// Write (or replace) a runtime secret holding the supplied token bytes, for
+/// a per-container AppRole token or auto-auth document (1118-fqfk 2a: a tmpfs
+/// file, never a podman file-driver secret).
+fn create_token_runtime_secret(name: &str, token: &str, debug: bool) -> Result<(), String> {
     // @trace spec:ephemeral-secret-refresh
-    // @trace plan/issues/vault-secret-refresh-concurrent-race-2026-07-04.md
     if debug {
         eprintln!(
-            "[tillandsias-vault] creating podman secret {name} ({} chars)",
+            "[tillandsias-vault] writing runtime secret {name} ({} chars)",
             token.len()
         );
     }
-    let out = podman_cmd_sync()
-        .args(["secret", "create", "--replace", "--driver=file", name, "-"])
-        .output_bounded_with_stdin(
-            token.as_bytes(),
-            tillandsias_podman::OperationKind::Secret.default_budget(),
-        )
-        .map_err(|e| format!("wait podman secret create: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "podman secret create {name} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
-    Ok(())
+    write_runtime_secret(name, token.as_bytes()).map(|_| ())
 }
 
-pub(crate) fn create_file_podman_secret(
+/// Write (or replace) a runtime secret from a file's contents.
+pub(crate) fn create_file_runtime_secret(
     name: &str,
     path: &std::path::Path,
     debug: bool,
 ) -> Result<(), String> {
-    let contents =
-        fs::read(path).map_err(|e| format!("read podman secret source {}: {e}", path.display()))?;
-    // Atomic replace, not the racy rm+create (see create_unseal_secret).
-    // @trace plan/issues/vault-secret-refresh-concurrent-race-2026-07-04.md
+    // 1898-hyhf: a key resting encrypted is decrypted in memory only.
+    let mut contents = crate::ca_key_store::read_key(path)
+        .map_err(|e| format!("read secret source {}: {e}", path.display()))?;
     if debug {
         eprintln!(
-            "[tillandsias-vault] refreshing podman secret {name} from {}",
+            "[tillandsias-vault] writing runtime secret {name} from {}",
             path.display()
         );
     }
-    let out = podman_cmd_sync()
-        .args(["secret", "create", "--replace", "--driver=file", name, "-"])
-        .output_bounded_with_stdin(
-            &contents,
-            tillandsias_podman::OperationKind::Secret.default_budget(),
-        )
-        .map_err(|e| format!("wait podman secret create {name}: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "podman secret create {name} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
-    Ok(())
+    let written = write_runtime_secret(name, &contents);
+    contents.zeroize();
+    written.map(|_| ())
 }
 
 fn refresh_vault_tls_secrets(certs_dir: &std::path::Path, debug: bool) -> Result<(), String> {
-    create_file_podman_secret(VAULT_TLS_CERT_SECRET, &vault_tls_cert(certs_dir), debug)?;
-    create_file_podman_secret(VAULT_TLS_KEY_SECRET, &vault_tls_key(certs_dir), debug)?;
-    create_file_podman_secret(
+    create_file_runtime_secret(VAULT_TLS_CERT_SECRET, &vault_tls_cert(certs_dir), debug)?;
+    create_file_runtime_secret(VAULT_TLS_KEY_SECRET, &vault_tls_key(certs_dir), debug)?;
+    create_file_runtime_secret(
         VAULT_TLS_CA_SECRET,
         &certs_dir.join("intermediate.crt"),
         debug,
@@ -4285,15 +4951,212 @@ fn vault_selinux_label_opt(_debug: bool) -> Option<String> {
     None
 }
 
+/// 1658-6ca6. How long the partial-init guard waits for the host's credential
+/// delivery before it concludes the share is ABSENT. The guard runs when
+/// headless starts Vault, which on a booting guest is BEFORE the host has
+/// connected and delivered: measured twice on 2026-10-13 (1642-cc54 live
+/// proof), the guard decided at boot, found no share, and wiped a valid store
+/// whose share the host keychain was holding. On macOS the tray delivers within
+/// seconds of Ready; the deadline is a generous bound on that, not a target.
+pub(crate) const SHARE_WAIT_DEADLINE: Duration = Duration::from_secs(90);
+const SHARE_WAIT_POLL: Duration = Duration::from_millis(500);
+
+/// Every source the partial-init guard consults, and what each said.
+///
+/// 1909-aryk: there is no file source any more. A guest's only source is the
+/// host's delivery, held in memory, so "not delivered yet" is its own state:
+/// `delivered: None`. A locked host keyring sends nothing (the tray's read
+/// fails and the delivery is not sent), so it stays `None` and can never read
+/// as a delivery without a share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShareCheck {
+    pub keychain: bool,
+    /// 2520-vwip. True only when the keychain ANSWERED (an entry, or a
+    /// definite no-entry). A locked, absent or timed-out keychain is not an
+    /// answer, so its `keychain: false` is not evidence that the share is gone.
+    pub keychain_answered: bool,
+    /// `None`: no delivery has arrived. `Some(ok)`: the host delivered, and
+    /// `ok` says whether that delivery carried a well-formed share.
+    pub delivered: Option<bool>,
+    /// True inside a guest VM, where only the host's delivery can settle the
+    /// question and an undelivered state must never become a wipe.
+    pub in_vm: bool,
+}
+
+impl ShareCheck {
+    fn found(&self) -> bool {
+        self.keychain || self.delivered == Some(true)
+    }
+
+    /// A guest without a delivery does not know yet, however long it waits:
+    /// the host may be asleep, or its keyring locked (1909-aryk).
+    fn must_wait_for_host(&self) -> bool {
+        self.in_vm && self.delivered.is_none()
+    }
+
+    /// 2520-vwip, the credentials_at_rest ruling: a store is wiped only on
+    /// POSITIVE evidence that the share is gone: a host delivery that came
+    /// without one, or (native host only) a keychain that answered no-entry.
+    /// A deadline passing with no deliverer is absence of a deliverer, not
+    /// evidence, so it keeps the store sealed and waiting.
+    fn absence_is_proven(&self) -> bool {
+        self.delivered == Some(false) || (!self.in_vm && self.keychain_answered && !self.keychain)
+    }
+
+    /// One clause per source, so a wipe explains which places were empty.
+    fn describe(&self) -> String {
+        let yn = |b: bool| if b { "present" } else { "absent" };
+        let delivery = match self.delivered {
+            None => "none received",
+            Some(true) => "received with a share",
+            Some(false) => "received without a share",
+        };
+        format!("keychain: {}; host delivery: {delivery}", yn(self.keychain))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PartialInitVerdict {
+    /// No store on disk: nothing to keep or wipe.
+    NoStore,
+    /// A share was found: the store is kept.
+    Keep(ShareCheck),
+    /// No source produced a share before the deadline: the store is unopenable.
+    Wipe { last: ShareCheck, waited: Duration },
+    /// 1909-aryk. A guest whose host has not delivered yet: keep the store and
+    /// do not start Vault; the delivery starts it.
+    WaitForHost(ShareCheck),
+}
+
+/// 1658-6ca6. The partial-init decision, with the clock, the sleep and the
+/// share check passed in so a test can deliver a share late. "Not delivered
+/// YET" is not "absent": with a store present and no share, it re-checks every
+/// [`SHARE_WAIT_POLL`] until `deadline`, keeps the store the moment ANY source
+/// produces a share, and wipes only when the deadline passes with none.
+pub(crate) fn decide_partial_init(
+    store_exists: bool,
+    mut check: impl FnMut() -> ShareCheck,
+    deadline: Duration,
+    mut now: impl FnMut() -> std::time::Instant,
+    mut sleep: impl FnMut(Duration),
+    mut on_wait: impl FnMut(),
+) -> PartialInitVerdict {
+    if !store_exists {
+        return PartialInitVerdict::NoStore;
+    }
+    let start = now();
+    let mut announced = false;
+    loop {
+        let c = check();
+        if c.found() {
+            return PartialInitVerdict::Keep(c);
+        }
+        let waited = now().saturating_duration_since(start);
+        if waited >= deadline {
+            if c.must_wait_for_host() || !c.absence_is_proven() {
+                return PartialInitVerdict::WaitForHost(c);
+            }
+            return PartialInitVerdict::Wipe { last: c, waited };
+        }
+        if !announced {
+            on_wait();
+            announced = true;
+        }
+        sleep(SHARE_WAIT_POLL.min(deadline - waited));
+    }
+}
+
+/// The real sources: the OS keychain and the share the host delivered into
+/// memory over the control wire. No file is consulted (1909-aryk).
+fn share_check_now() -> ShareCheck {
+    use base64::Engine;
+    let valid = |encoded: &str| {
+        let e = encoded.trim();
+        !e.is_empty()
+            && base64::engine::general_purpose::STANDARD
+                .decode(e)
+                .map(|v| v.len() == 32)
+                .unwrap_or(false)
+    };
+    let in_vm = is_running_in_vm();
+    // 1927-q6fk: a lane process asks the resident agent on every poll, so the
+    // wait ends the moment the host delivers; a guest never asks D-Bus.
+    if in_vm {
+        let _ = adopt_agent_delivery();
+    }
+    // 2520-vwip: keep "answered no-entry" apart from "could not ask".
+    let (keychain, keychain_answered) = if in_vm {
+        (false, false)
+    } else {
+        match keyring_entry(VAULT_SHAMIR_SHARE_V1) {
+            Err(_) => (false, false),
+            Ok(entry) => match with_keyring_timeout(move || match entry.get_password() {
+                Ok(s) => Ok(Some(s)),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(e) => Err(e),
+            }) {
+                Ok(Some(s)) => (valid(&s), true),
+                Ok(None) => (false, true),
+                Err(_) => (false, false),
+            },
+        }
+    };
+    let delivered = IN_VM_CREDENTIALS.get().and_then(|cell| {
+        let guard = cell.lock().ok()?;
+        let creds = guard.as_ref()?;
+        Some(creds.unseal_share_b64.as_deref().is_some_and(valid))
+    });
+    ShareCheck {
+        keychain,
+        keychain_answered,
+        delivered,
+        in_vm,
+    }
+}
+
+/// The line printed before a wipe: every source checked and how long the
+/// guard waited, so the next occurrence explains itself (1658-6ca6).
+fn partial_init_wipe_reason(last: &ShareCheck, waited: Duration) -> String {
+    format!(
+        "no source produced it after waiting {}s for the host's delivery (checked at {}: {})",
+        waited.as_secs(),
+        chrono_like_utc_now(),
+        last.describe()
+    )
+}
+
+/// UTC timestamp without a date-time dependency: seconds since the epoch,
+/// which journald lines can be matched against.
+fn chrono_like_utc_now() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| format!("unix {}", d.as_secs()))
+        .unwrap_or_else(|_| "unix ?".to_string())
+}
+
 /// The one line printed before the partial-init guard wipes the store
 /// (order 1437-qza3): the store path, the missing share's name, and that every
 /// credential in it is lost.
 fn partial_init_wipe_line(vault_dir: &std::path::Path) -> String {
     format!(
         "[tillandsias-vault] WIPING {}: the unseal share {VAULT_SHAMIR_SHARE_V1} is in neither \
-         the keyring nor its fallback file, so this store cannot be opened; every credential \
+         the keyring nor the host's delivery, so this store cannot be opened; every credential \
          stored in it is lost and Vault will be initialised afresh",
         vault_dir.display()
+    )
+}
+
+/// 1909-aryk. The error a guest's Vault start returns while it waits for the
+/// host's delivery. Not a failure of the store: nothing was wiped.
+pub(crate) const WAITING_FOR_HOST: &str = "waiting for the host to unlock the vault";
+
+/// The one status line a waiting guest prints: what it waits for, that the
+/// store is kept, and the usual cause, so a wait is never a silent hang.
+fn wait_for_host_line(last: &ShareCheck) -> String {
+    format!(
+        "[tillandsias-vault] {WAITING_FOR_HOST}: the store is kept and Vault starts when the \
+         host delivers its unseal share (if the host keyring is locked, unlock it) — {}",
+        last.describe()
     )
 }
 
@@ -4320,17 +5183,56 @@ fn launch_vault_container(image_tag: &str, debug: bool) -> Result<(), String> {
     // Wiping it would destroy the stored GitHub token and all other secrets,
     // forcing the operator to re-authenticate — which is exactly the bug this
     // guard fixes. @trace spec:tillandsias-vault
-    let is_partial_init = vault_data_volume_exists() && !has_shamir_share_in_keyring();
+    //
+    // 1658-6ca6: "no share YET" is not "no share". The decision now also
+    // counts the share the host DELIVERED into memory, and waits up to
+    // SHARE_WAIT_DEADLINE for that delivery before concluding it is absent.
+    let verdict = decide_partial_init(
+        vault_data_volume_exists(),
+        share_check_now,
+        SHARE_WAIT_DEADLINE,
+        std::time::Instant::now,
+        std::thread::sleep,
+        || {
+            eprintln!(
+                "[tillandsias-vault] the Vault store exists but no unseal share is visible yet; \
+                 waiting up to {}s for the host's credential delivery before deciding \
+                 (1658-6ca6)",
+                SHARE_WAIT_DEADLINE.as_secs()
+            )
+        },
+    );
+    // 1909-aryk: a guest with no delivery keeps its store and does not start
+    // Vault; the host's delivery starts it. Said once, never a silent hang.
+    if let PartialInitVerdict::WaitForHost(last) = &verdict {
+        eprintln!("{}", wait_for_host_line(last));
+        return Err(WAITING_FOR_HOST.to_string());
+    }
+    let is_partial_init = matches!(verdict, PartialInitVerdict::Wipe { .. });
     if is_partial_init {
-        let vault_dir = crate::init_cache_dir()
+        let vault_dir = vault_store_root()
             .unwrap_or_else(|_| PathBuf::from("."))
             .join("vault-data");
         // Order 1437-qza3: ALWAYS say this, not only under --debug. Since no
         // reset clears the share any more, reaching this branch means the
         // share went missing some other way, and the wipe below destroys every
         // stored sign-in. The operator must be able to see that it happened.
-        eprintln!("{}", partial_init_wipe_line(&vault_dir));
-        let _ = std::fs::remove_dir_all(vault_dir);
+        // 1658-6ca6: and say which sources were empty, and for how long.
+        if let PartialInitVerdict::Wipe { last, waited } = &verdict {
+            eprintln!(
+                "{} — {}",
+                partial_init_wipe_line(&vault_dir),
+                partial_init_wipe_reason(last, *waited)
+            );
+        }
+        // 1118-fqfk: the store's files belong to the container's mapped uid on
+        // a rootless host; a plain remove_dir_all was refused and ignored here.
+        if let Err(e) = remove_store_dir(&vault_dir) {
+            eprintln!(
+                "[tillandsias-vault] could not wipe {}: {e}",
+                vault_dir.display()
+            );
+        }
     } else if debug && vault_data_volume_exists() {
         eprintln!(
             "[tillandsias-vault] preserving existing data volume (Shamir share present in keychain)"
@@ -4365,10 +5267,19 @@ fn launch_vault_container(image_tag: &str, debug: bool) -> Result<(), String> {
         }
     }
 
-    let secret_arg = VAULT_UNSEAL_SECRET.to_string();
-    let tls_cert_arg = VAULT_TLS_CERT_SECRET.to_string();
-    let tls_key_arg = VAULT_TLS_KEY_SECRET.to_string();
-    let tls_ca_arg = VAULT_TLS_CA_SECRET.to_string();
+    // 1118-fqfk: the unseal key is a tmpfs file written for this launch, not a
+    // podman secret (whose file driver, and every container copy, is on disk).
+    let key_file = unseal_key_file_path();
+    if !key_file.is_file() {
+        return Err(format!(
+            "the vault unseal key file {} was not written before the launch",
+            key_file.display()
+        ));
+    }
+    let key_mount_arg = format!("{}:{UNSEAL_KEY_MOUNT}:ro", key_file.display());
+    let tls_cert_arg = runtime_secret_volume(VAULT_TLS_CERT_SECRET, "");
+    let tls_key_arg = runtime_secret_volume(VAULT_TLS_KEY_SECRET, "");
+    let tls_ca_arg = runtime_secret_volume(VAULT_TLS_CA_SECRET, "");
     // `:U` makes podman recursively chown the named volume to the container
     // process's mapped uid/gid (the image's `vault` user) on every launch.
     // Without it, a userns mapping shift between launches — which Fedora
@@ -4378,9 +5289,7 @@ fn launch_vault_container(image_tag: &str, debug: bool) -> Result<(), String> {
     // /vault/data/core/_migration and `--github-login` then reports Vault as
     // not running. `:U` re-asserts ownership and self-repairs that drift.
     // @trace spec:tillandsias-vault
-    let vault_dir = crate::init_cache_dir()
-        .map_err(|e| e.to_string())?
-        .join("vault-data");
+    let vault_dir = vault_store_root()?.join("vault-data");
     std::fs::create_dir_all(&vault_dir)
         .map_err(|e| format!("failed to create vault data dir: {}", e))?;
     let volume_arg = format!("{}:/vault/data:U", vault_dir.display());
@@ -4400,9 +5309,7 @@ fn launch_vault_container(image_tag: &str, debug: bool) -> Result<(), String> {
     // between launches would otherwise leave the directory owned by a uid the
     // `vault` user cannot write, and an audit device that cannot write is FATAL
     // to Vault — every request fails once no audit device can record it.
-    let vault_audit_dir = crate::init_cache_dir()
-        .map_err(|e| e.to_string())?
-        .join("vault-audit");
+    let vault_audit_dir = vault_store_root()?.join("vault-audit");
     std::fs::create_dir_all(&vault_audit_dir)
         .map_err(|e| format!("failed to create vault audit dir: {}", e))?;
     let audit_volume_arg = vault_audit_volume_arg(&vault_audit_dir);
@@ -4423,13 +5330,13 @@ fn launch_vault_container(image_tag: &str, debug: bool) -> Result<(), String> {
         crate::ENCLAVE_NET.into(),
         "--network-alias".into(),
         VAULT_NETWORK_ALIAS.into(),
-        "--secret".into(),
-        secret_arg,
-        "--secret".into(),
+        "--volume".into(),
+        key_mount_arg,
+        "--volume".into(),
         tls_cert_arg,
-        "--secret".into(),
+        "--volume".into(),
         tls_key_arg,
-        "--secret".into(),
+        "--volume".into(),
         tls_ca_arg,
         "--volume".into(),
         volume_arg,
@@ -4460,15 +5367,31 @@ fn launch_vault_container(image_tag: &str, debug: bool) -> Result<(), String> {
     if let Some(publish) = host_publish_arg {
         run_args.extend(["-p".into(), publish]);
     }
+    // 1922-rann: vault announces readiness (READY=1 once unsealed). Bound
+    // before the run so a fast READY is queued, not lost.
+    run_args.push(tillandsias_podman::readiness::SDNOTIFY_FLAG.into());
+    #[cfg(unix)]
+    let ready = tillandsias_podman::readiness::bind_for_launch(VAULT_CONTAINER_NAME, &run_args);
     run_args.push(image_tag.to_string());
-    let status = podman_cmd_sync()
-        .args(&run_args)
+    let mut cmd = podman_cmd_sync();
+    cmd.args(&run_args);
+    #[cfg(unix)]
+    if let Some(l) = &ready {
+        for (k, v) in l.podman_env() {
+            cmd.env(k, v);
+        }
+    }
+    let status = cmd
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .status_bounded(tillandsias_podman::OperationKind::Container.default_budget())
         .map_err(|e| format!("spawn podman run: {e}"))?;
     if !status.success() {
         return Err(format!("podman run vault failed: {}", status));
+    }
+    #[cfg(unix)]
+    if let Some(l) = ready {
+        tillandsias_podman::readiness::announce_launch(l, VAULT_CONTAINER_NAME);
     }
     Ok(())
 }
@@ -4640,204 +5563,6 @@ fn unseal_failure_is_key_rejection(entrypoint_logs: &str, container_still_runnin
         && !entrypoint_logs.contains(UNSEAL_LOG_ALREADY)
 }
 
-/// Pure gate for the one-shot recovery WRITE. A candidate key may be offered
-/// to existing storage only when (a) the current (just-rejected) secret bytes
-/// were read back, so a failed candidate can be restored away, and (b) the
-/// candidate actually differs from those rejected bytes — a byte-identical
-/// candidate PROVABLY fails to unseal and must never be written (exit
-/// criterion: a unseal secret that fails to unseal existing storage is never
-/// written/kept).
-#[cfg_attr(not(feature = "vault"), allow(dead_code))]
-fn unseal_recovery_write_decision(
-    candidate: &[u8; 32],
-    rejected_existing: Option<&[u8]>,
-) -> Result<(), &'static str> {
-    match rejected_existing {
-        None => Err(
-            "the current unseal secret's bytes could not be read back for a safe \
-             compare-and-restore (podman secret inspect --showsecret failed)",
-        ),
-        Some(prev) if prev == &candidate[..] => {
-            Err("the only recoverable share is byte-identical to the secret vault just rejected")
-        }
-        Some(_) => Ok(()),
-    }
-}
-
-/// One-shot guard for the unseal recovery seam (the order-281 `healed`-flag
-/// pattern): set the moment an attempt is consumed, cleared only by a
-/// verified successful unseal. While set, the seam re-states a compact
-/// verdict and never writes the secret again, so a liveness re-ensure cycle
-/// cannot become the 2026-07-17 self-sustaining regeneration wedge.
-#[cfg(feature = "vault")]
-static UNSEAL_RECOVERY_ATTEMPTED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Build (and loudly print, exactly once per process — every caller sits
-/// behind the one-shot guard) the attended-recovery verdict for an unseal
-/// secret that cannot be self-healed. Mirrors the order-383
-/// `heal_stale_root_token` messaging: actionable, and explicit that storage
-/// was preserved.
-#[cfg(feature = "vault")]
-fn attended_unseal_verdict(reason: &str) -> String {
-    let cache_hint = crate::init_cache_dir()
-        .map(|d| d.display().to_string())
-        .unwrap_or_else(|_| "<tillandsias cache dir>".to_string());
-    let msg = format!(
-        "OPERATOR ACTION REQUIRED: the vault unseal secret does not unseal the existing \
-         vault storage and self-recovery is not possible ({reason}). Vault storage was left \
-         untouched — it may hold real operator secrets. Recover the correct 32-byte Shamir \
-         share (OS keychain entry '{VAULT_SHAMIR_SHARE_V1}', or \
-         {cache_hint}/fallback_{VAULT_SHAMIR_SHARE_V1}; the matching share's mtime equals \
-         the vault-data init time), restore it with `base64 -d share.b64 | podman secret \
-         create --replace --driver=file {VAULT_UNSEAL_SECRET} -`, then restart tillandsias. \
-         Do NOT wipe the vault-data volume."
-    );
-    eprintln!("[tillandsias-vault] {msg}");
-    msg
-}
-
-/// One-shot recovery for a pre-existing unseal secret that failed the launch.
-///
-/// Entered from `ensure_vault_running` ONLY when the launch reused an
-/// already-existing podman secret and `wait_for_vault_ready` failed. The
-/// seam: (1) requires the positive key-rejection signal from the container's
-/// own entrypoint logs — every other failure class propagates unchanged;
-/// (2) consumes the process-wide one-shot guard; (3) sources a candidate
-/// exclusively from the fail-loud share readers (`read_shamir_share_b64` —
-/// never the machine-id dummy derivation); (4) writes it only when the pure
-/// decision proves it differs from the rejected bytes AND those bytes were
-/// captured for restore; (5) on a second unseal failure restores the prior
-/// bytes and emits the attended verdict. Storage is never touched on any
-/// path.
-#[cfg(feature = "vault")]
-fn recover_rejected_unseal_secret_once(
-    rt: &crate::RuntimeOrHandle,
-    base_url: &str,
-    image_tag: &str,
-    wait_err: &str,
-    debug: bool,
-) -> Result<String, String> {
-    use base64::Engine;
-    use std::sync::atomic::Ordering;
-
-    // (1) Positive signal only. The order-235 bounded retry inside
-    // wait_for_vault_ready already absorbed genuine recreate-window
-    // transients before we got here; anything that is not a proven key
-    // rejection keeps its original error.
-    let logs = vault_container_logs_tail();
-    if !unseal_failure_is_key_rejection(&logs, container_running(VAULT_CONTAINER_NAME)) {
-        return Err(wait_err.to_string());
-    }
-
-    eprintln!(
-        "[tillandsias-vault] existing unseal secret was REJECTED by the initialized vault \
-         storage (the entrypoint reached the unseal step and failed it)"
-    );
-
-    // (2) One shot per process.
-    if UNSEAL_RECOVERY_ATTEMPTED.swap(true, Ordering::SeqCst) {
-        return Err(
-            "vault unseal secret still fails to unseal the existing storage; attended \
-             recovery required (the one-shot recovery attempt and its OPERATOR ACTION \
-             REQUIRED verdict were already emitted — this process will not regenerate \
-             the unseal secret again)"
-                .to_string(),
-        );
-    }
-
-    // (3) Candidate from the fail-loud share stores only.
-    let share_b64 = match read_shamir_share_b64(debug) {
-        Ok(s) => s,
-        Err(e) => {
-            return Err(attended_unseal_verdict(&format!(
-                "no recoverable Shamir share is available ({e})"
-            )));
-        }
-    };
-    let mut candidate_vec = base64::engine::general_purpose::STANDARD
-        .decode(share_b64.trim())
-        .map_err(|e| format!("recovered Shamir share is not valid base64: {e}"))?;
-    if candidate_vec.len() != 32 {
-        let n = candidate_vec.len();
-        candidate_vec.zeroize();
-        return Err(attended_unseal_verdict(&format!(
-            "recovered Shamir share decodes to {n} bytes, want 32"
-        )));
-    }
-    let mut candidate = [0u8; 32];
-    candidate.copy_from_slice(&candidate_vec);
-    candidate_vec.zeroize();
-
-    // (4) Write only what can still be undone and is not proven-failing.
-    let mut existing = read_unseal_secret_bytes();
-    if let Err(reason) = unseal_recovery_write_decision(&candidate, existing.as_deref()) {
-        candidate.zeroize();
-        if let Some(prev) = existing.as_mut() {
-            prev.zeroize();
-        }
-        return Err(attended_unseal_verdict(reason));
-    }
-
-    eprintln!(
-        "[tillandsias-vault] one-shot recovery: offering the keychain/fallback share to \
-         the existing storage (the rejected bytes are held for restore)"
-    );
-    let write_res = create_unseal_secret(&candidate, debug);
-    candidate.zeroize();
-    write_res?;
-    launch_vault_container(image_tag, debug)?;
-    match wait_for_vault_ready(rt, base_url, debug) {
-        Ok(token) => {
-            if let Some(prev) = existing.as_mut() {
-                prev.zeroize();
-            }
-            eprintln!(
-                "[tillandsias-vault] recovery succeeded: the recovered share unseals the \
-                 existing storage; podman secret {VAULT_UNSEAL_SECRET} repaired"
-            );
-            // Verified healed — re-arm so a future, distinct wedge (after
-            // this proven-working state) gets its own single attempt.
-            UNSEAL_RECOVERY_ATTEMPTED.store(false, Ordering::SeqCst);
-            Ok(token)
-        }
-        Err(second_err) => {
-            // (5) The candidate did not unseal either — it must not be KEPT.
-            // Restore the prior bytes so the secret is not left in an
-            // unknown mutated state, then fail loud exactly once.
-            if let Some(prev) = existing.as_mut() {
-                let mut prev_key = [0u8; 32];
-                prev_key.copy_from_slice(prev);
-                prev.zeroize();
-                if let Err(e) = create_unseal_secret(&prev_key, debug) {
-                    eprintln!(
-                        "[tillandsias-vault] WARN: could not restore the prior unseal \
-                         secret bytes after the failed recovery attempt: {e}"
-                    );
-                }
-                prev_key.zeroize();
-            }
-            Err(attended_unseal_verdict(&format!(
-                "the recovered share also failed to unseal ({second_err})"
-            )))
-        }
-    }
-}
-
-/// Stub for builds without the `vault` feature: those builds never reuse an
-/// existing secret (the gate is `cfg!(feature = "vault")`-qualified), so the
-/// original wait error simply propagates.
-#[cfg(not(feature = "vault"))]
-fn recover_rejected_unseal_secret_once(
-    _rt: &crate::RuntimeOrHandle,
-    _base_url: &str,
-    _image_tag: &str,
-    wait_err: &str,
-    _debug: bool,
-) -> Result<String, String> {
-    Err(wait_err.to_string())
-}
-
 /// Resolve the current vault container IP and update /etc/hosts so the
 /// process-local hostname `vault` always points to it. The headless process
 /// is not inside any podman network so aardvark-dns doesn't reach it; only
@@ -4930,33 +5655,35 @@ fn read_handover_file(name: &str) -> Option<String> {
     if value.is_empty() { None } else { Some(value) }
 }
 
+/// Read a host keychain entry on its own thread, bounded like every keyring
+/// call. `Ok(None)` is an answered "no entry"; `Err` is a keyring that could
+/// not be asked (locked, absent, timed out).
+#[cfg(feature = "vault")]
+#[cfg_attr(any(test, not(unix)), allow(dead_code))]
+pub(crate) fn keyring_get_blocking(user: &str) -> Result<Option<String>, String> {
+    let entry = keyring_entry(user).map_err(|e| format!("keyring entry {user}: {e}"))?;
+    with_keyring_timeout(move || match entry.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(e),
+    })
+}
+
 /// Write (or overwrite) a host keychain entry, isolating the (potentially
 /// blocking, runtime-using) secret-service call on its own thread.
 #[cfg(feature = "vault")]
-fn keychain_set_blocking(user: &str, value: &str) -> Result<(), String> {
-    let entry =
-        Entry::new(KEYCHAIN_SERVICE, user).map_err(|e| format!("keyring entry {user}: {e}"))?;
+pub(crate) fn keychain_set_blocking(user: &str, value: &str) -> Result<(), String> {
+    let entry = keyring_entry(user).map_err(|e| format!("keyring entry {user}: {e}"))?;
     let value = value.to_string();
     let value_clone = value.clone();
     match with_keyring_timeout(move || entry.set_password(&value_clone)) {
         Ok(()) => Ok(()),
-        Err(e) => {
-            eprintln!(
-                "[tillandsias-vault] note: OS keyring unavailable for {user} ({e}); \
-                 using fallback file (expected in VM guest and headless environments)"
-            );
-            let cache_dir =
-                crate::init_cache_dir().map_err(|err| format!("init cache dir: {err}"))?;
-            let fallback_file = cache_dir.join(format!("fallback_{}", user));
-            fs::write(&fallback_file, &value)
-                .map_err(|err| format!("write fallback file: {err}"))?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&fallback_file, fs::Permissions::from_mode(0o600));
-            }
-            Ok(())
-        }
+        Err(e) => Err(format!(
+            "refused:keyring-unavailable:{user}: the OS keyring did not take {user} ({e}), \
+             and it is not written anywhere else (1118-fqfk, 1909-aryk)\n  \
+             why: a credential outside the encrypted keyring would be plaintext on disk\n  \
+             remedy: unlock the OS keyring (the login keyring), then relaunch tillandsias"
+        )),
     }
 }
 
@@ -5035,27 +5762,6 @@ fn handover_pair_is_persistable(token: &str, share_b64: &str) -> bool {
     token_ok && share_ok
 }
 
-/// Read the stored Shamir unseal share (base64, 32 bytes decoded) from
-/// host-delivered VM credentials, the OS keychain, or the fallback file —
-/// the same precedence `ensure_unseal_key` uses, but failing loud instead
-/// of deriving a machine-id dummy: the heal path must never feed a
-/// fabricated share into `generate-root`.
-#[cfg(feature = "vault")]
-fn read_shamir_share_b64(debug: bool) -> Result<String, String> {
-    let mut candidates = shamir_share_candidates();
-    if candidates.is_empty() {
-        return Err(
-            "no valid 32-byte base64 Shamir share in VM credentials, host keychain, or fallback file"
-                .to_string(),
-        );
-    }
-    let (source, share) = candidates.remove(0);
-    if debug {
-        eprintln!("[tillandsias-vault] heal: using Shamir share from {source}");
-    }
-    Ok(share)
-}
-
 /// Append `encoded` to `list` iff it is a valid 32-byte base64 share not
 /// already present under another source label.
 #[cfg(feature = "vault")]
@@ -5077,10 +5783,10 @@ fn push_share_candidate(
 
 /// Ordered, validated, deduplicated Shamir-share candidates for the
 /// generate-root self-heal: the guest's OWN podman secret first, then
-/// host-delivered credentials, host keychain, and the guest-local fallback
-/// file. The sources can legitimately disagree after a storage re-init — e.g.
-/// the host keychain pinned to a previous vault-data epoch while the guest
-/// fallback file tracks the current one (the 2026-07-28 Windows login wedge) —
+/// host-delivered credentials, then the host keychain (1909-aryk: no file).
+/// The sources can legitimately disagree after a storage re-init — e.g.
+/// the host keychain pinned to a previous vault-data epoch while the guest's
+/// own secret tracks the current one (the 2026-07-28 Windows login wedge) —
 /// so the heal must be able to fall through to the next source when
 /// generate-root rejects one.
 ///
@@ -5113,14 +5819,12 @@ fn assemble_share_candidates(
     guest_podman_secret: Option<String>,
     host_delivered: Option<String>,
     host_keychain: Option<String>,
-    fallback_file: Option<String>,
 ) -> Vec<(&'static str, String)> {
     let mut candidates: Vec<(&'static str, String)> = Vec::new();
     for (label, value) in [
         ("guest podman secret", guest_podman_secret),
         ("host-delivered credentials", host_delivered),
         ("host keychain", host_keychain),
-        ("fallback file", fallback_file),
     ] {
         if let Some(v) = value {
             push_share_candidate(&mut candidates, label, v.trim().to_string());
@@ -5142,6 +5846,7 @@ fn shamir_share_candidates() -> Vec<(&'static str, String)> {
     });
 
     let host_delivered = if is_running_in_vm() {
+        let _ = adopt_agent_delivery();
         IN_VM_CREDENTIALS.get().and_then(|cell| {
             cell.lock()
                 .ok()
@@ -5151,20 +5856,17 @@ fn shamir_share_candidates() -> Vec<(&'static str, String)> {
         None
     };
 
-    let host_keychain = Entry::new(KEYCHAIN_SERVICE, VAULT_SHAMIR_SHARE_V1)
-        .ok()
-        .and_then(|entry| with_keyring_timeout(move || entry.get_password()).ok());
+    // 1927-q6fk: a guest has no Secret Service; asking it only costs a D-Bus
+    // round trip that fails.
+    let host_keychain = if is_running_in_vm() {
+        None
+    } else {
+        keyring_entry(VAULT_SHAMIR_SHARE_V1)
+            .ok()
+            .and_then(|entry| with_keyring_timeout(move || entry.get_password()).ok())
+    };
 
-    let fallback_file = crate::init_cache_dir().ok().and_then(|dir| {
-        fs::read_to_string(dir.join(format!("fallback_{VAULT_SHAMIR_SHARE_V1}"))).ok()
-    });
-
-    assemble_share_candidates(
-        guest_podman_secret,
-        host_delivered,
-        host_keychain,
-        fallback_file,
-    )
+    assemble_share_candidates(guest_podman_secret, host_delivered, host_keychain)
 }
 
 /// Persist a freshly minted (healed) root token to the same stores the
@@ -5172,51 +5874,18 @@ fn shamir_share_candidates() -> Vec<(&'static str, String)> {
 /// sees the healed value.
 #[cfg(feature = "vault")]
 fn persist_healed_root_token(token: &str, share_b64: &str, debug: bool) -> Result<(), String> {
+    // Order 1919-keyc: the memoized token is the stale one being replaced.
+    root_token_memo_clear();
     if is_running_in_vm() {
-        let cell = PENDING_HANDOVER.get_or_init(|| Mutex::new(None));
-        if let Ok(mut guard) = cell.lock() {
-            *guard = Some(PendingHandover {
-                unseal_share_b64: Some(share_b64.to_string()),
-                root_token: Some(token.to_string()),
-            });
-        }
-        let creds_cell = IN_VM_CREDENTIALS.get_or_init(|| Mutex::new(None));
-        if let Ok(mut guard) = creds_cell.lock() {
-            if let Some(creds) = guard.as_mut() {
-                creds.root_token = Some(token.to_string());
-                // The winning share just authenticated generate-root against
-                // the current storage epoch; replace any stale delivered
-                // share so later heals in this process start from it.
-                creds.unseal_share_b64 = Some(share_b64.to_string());
-            } else {
-                *guard = Some(InVmCredentials {
-                    unseal_share_b64: Some(share_b64.to_string()),
-                    installation_uuid: String::new(),
-                    root_token: Some(token.to_string()),
-                });
-            }
-        }
-        let cache_dir = crate::init_cache_dir().map_err(|err| format!("init cache dir: {err}"))?;
-        let fallback_file = cache_dir.join("fallback_vault-root-token-v1");
-        fs::write(&fallback_file, token).map_err(|err| format!("write fallback file: {err}"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&fallback_file, fs::Permissions::from_mode(0o600));
-        }
-        // Persist the winning share alongside the token so the next boot's
-        // partial-init check and self-heal read the storage-matching share
-        // even if it originally came from a host-delivered source.
-        let share_file = cache_dir.join(format!("fallback_{VAULT_SHAMIR_SHARE_V1}"));
-        fs::write(&share_file, share_b64)
-            .map_err(|err| format!("write share fallback file: {err}"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&share_file, fs::Permissions::from_mode(0o600));
-        }
+        // The winning share just authenticated generate-root against the
+        // current storage epoch; it replaces any stale delivered share.
+        stage_guest_handover(share_b64, token);
+        // 1909-aryk: memory only; the host collects it with GetVaultHandover
+        // and keeps it in its own secure storage.
         if debug {
-            eprintln!("[tillandsias-vault] heal: persisted fresh root token to VM stores");
+            eprintln!(
+                "[tillandsias-vault] heal: fresh root token held in memory for the host's handover"
+            );
         }
         return Ok(());
     }
@@ -5243,12 +5912,14 @@ fn heal_stale_root_token(
     base_url: &str,
     debug: bool,
 ) -> Result<String, String> {
+    // Order 1919-keyc: the vault rejected the token; never serve it again.
+    root_token_memo_clear();
     let candidates = shamir_share_candidates();
     if candidates.is_empty() {
         return Err(
             "OPERATOR ACTION REQUIRED: vault rejects the cached root token and no valid \
              Shamir share is available to self-heal (no valid 32-byte base64 Shamir share in \
-             the guest podman secret, VM credentials, host keychain, or fallback file). Vault \
+             the guest podman secret, VM credentials, or host keychain). Vault \
              storage was left untouched — it may hold real secrets. Recover the share, or \
              perform an attended storage-preserving re-init. Do NOT wipe the vault-data volume."
                 .to_string(),
@@ -5260,7 +5931,7 @@ fn heal_stale_root_token(
     );
     let anon = vault_client(base_url, "", debug)?;
     // The share sources can disagree after a storage re-init (stale host
-    // keychain vs current guest fallback file); try each candidate until
+    // keychain vs the guest's current secret); try each candidate until
     // one authenticates generate-root against the current storage epoch.
     let mut rejections: Vec<String> = Vec::new();
     for (source, share_b64) in &candidates {
@@ -5409,6 +6080,48 @@ fn validated_root_token(
 /// unseal the NEW volume ("cipher: message authentication failed", HTTP 400) —
 /// an unrecoverable brick. Capturing handover-first makes a fresh init always
 /// re-pair the keychain with the live volume.
+/// Order 1919-keyc: the root token read from the host keychain, kept for the
+/// life of this process so the up-to-18 Vault operations of one launch do not
+/// each spawn a keychain read (50 ms to several seconds each). Memory only:
+/// `Zeroizing` wipes the buffer when it is replaced or cleared, and nothing
+/// here writes it anywhere. Cleared whenever a heal mints a new token.
+#[cfg(feature = "vault")]
+static ROOT_TOKEN_MEMO: OnceLock<Mutex<Option<zeroize::Zeroizing<String>>>> = OnceLock::new();
+
+/// One "recovered root token" line per process, not one per Vault operation.
+#[cfg(feature = "vault")]
+static ROOT_TOKEN_RECOVERY_LOGGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "vault")]
+fn root_token_memo_get() -> Option<String> {
+    let guard = ROOT_TOKEN_MEMO.get()?.lock().ok()?;
+    guard.as_ref().map(|t| t.as_str().to_string())
+}
+
+#[cfg(feature = "vault")]
+fn root_token_memo_set(token: &str) {
+    if let Ok(mut guard) = ROOT_TOKEN_MEMO.get_or_init(|| Mutex::new(None)).lock() {
+        *guard = Some(zeroize::Zeroizing::new(token.to_string()));
+    }
+}
+
+#[cfg(feature = "vault")]
+fn root_token_memo_clear() {
+    if let Some(cell) = ROOT_TOKEN_MEMO.get()
+        && let Ok(mut guard) = cell.lock()
+    {
+        *guard = None;
+    }
+}
+
+#[cfg(feature = "vault")]
+fn log_root_token_recovery(debug: bool, source: &str) {
+    if debug && !ROOT_TOKEN_RECOVERY_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("[tillandsias-vault] recovered root token from {source}");
+    }
+}
+
 #[cfg(feature = "vault")]
 fn read_and_handover_root_token(debug: bool) -> Result<String, String> {
     // 1. Fresh-init handover takes precedence over any stale keychain state.
@@ -5436,104 +6149,20 @@ fn read_and_handover_root_token(debug: bool) -> Result<String, String> {
                 "[tillandsias-vault] fresh-init handover present; capturing root token + Shamir share into keychain (overwriting any stale entries)"
             );
         }
-        // Restart self-wedge fix: at this moment the podman secret still holds
-        // the FIRST-BOOT dummy key — the entrypoint ignored it when it ran the
-        // fresh init and generated the real share itself. Re-pair the podman
-        // secret with that just-generated share NOW, while it is correct for
-        // this storage by construction, so the next restart reuses a matching
-        // secret instead of crashing into the one-shot unseal recovery seam.
-        // Best-effort-loud: on failure that seam self-heals at the next launch.
-        // @trace plan/issues/vault-unseal-secret-regenerated-on-reensure-2026-07-17.md
-        {
-            use base64::Engine;
-            if let Ok(mut key_vec) =
-                base64::engine::general_purpose::STANDARD.decode(share_b64.trim())
-                && key_vec.len() == 32
-            {
-                let mut key = [0u8; 32];
-                key.copy_from_slice(&key_vec);
-                key_vec.zeroize();
-                if let Err(e) = create_unseal_secret(&key, debug) {
-                    eprintln!(
-                        "[tillandsias-vault] WARN: could not re-pair podman secret \
-                         {VAULT_UNSEAL_SECRET} with the fresh-init share ({e}); the next \
-                         restart will go through the one-shot unseal recovery seam"
-                    );
-                }
-                key.zeroize();
-            }
-        }
         if is_running_in_vm() {
             if debug {
                 eprintln!(
                     "[tillandsias-vault] running in VM; storing fresh-init handover in memory for host query"
                 );
             }
-            let cell = PENDING_HANDOVER.get_or_init(|| Mutex::new(None));
-            if let Ok(mut guard) = cell.lock() {
-                *guard = Some(PendingHandover {
-                    unseal_share_b64: Some(share_b64.clone()),
-                    root_token: Some(token.clone()),
-                });
-            }
-
-            // Also proactively update the fallback files so child processes (like
-            // GithubLogin) running right after init can use the fresh credentials
-            // before the host re-delivers them.
-            //
-            // 694-mhz8: the SHARE write is not a convenience — it is what keeps the
-            // next bootstrap from destroying this Vault. `has_shamir_share_in_keyring`
-            // decides `is_partial_init` (see the wipe branch below) by looking for an
-            // OS keychain entry and then this file. Inside the VM there is no OS
-            // keychain, so this file is the ONLY evidence that the share was ever
-            // captured. Writing only the token — as this block did until now — left
-            // the predicate permanently false, so every subsequent bootstrap
-            // classified a healthy initialized Vault as a crashed partial init and
-            // wiped it, taking the stored GitHub token with it. Observed live on
-            // macOS 2026-08-11: `--github-login` succeeded and verified its own
-            // Vault write, and the secret was 404 on the next boot.
-            //
-            // Writing it here (rather than relaxing the predicate) preserves the
-            // genuine partial-init case: if init crashes before reaching this line,
-            // the file is absent, the predicate is false, and the wipe still fires —
-            // which is exactly what it is for.
-            // 701-se6x criterion 2: this site had the same discarded error. It
-            // is the MORE dangerous of the two, because it runs immediately
-            // after `operator init` — the moment the share exists and nothing
-            // else on the host has a copy.
-            match crate::init_cache_dir() {
-                Ok(cache_dir) => {
-                    if let Err(e) =
-                        write_vm_credential_fallbacks(&cache_dir, Some(&token), Some(&share_b64))
-                    {
-                        report_fallback_write_failure("in-VM fresh init", &e.to_string());
-                    }
-                }
-                Err(e) => {
-                    report_fallback_write_failure(
-                        "in-VM fresh init",
-                        &format!("cache dir unavailable: {e}"),
-                    );
-                }
-            }
-
-            // Update in-memory credentials so the current process has the new token.
-            let creds_cell = IN_VM_CREDENTIALS.get_or_init(|| Mutex::new(None));
-            if let Ok(mut guard) = creds_cell.lock() {
-                if let Some(creds) = guard.as_mut() {
-                    creds.root_token = Some(token.clone());
-                    creds.unseal_share_b64 = Some(share_b64.clone());
-                } else {
-                    *guard = Some(InVmCredentials {
-                        unseal_share_b64: Some(share_b64.clone()),
-                        installation_uuid: String::new(),
-                        root_token: Some(token.clone()),
-                    });
-                }
-            }
+            // 1909-aryk: nothing is written to disk. The host collects the
+            // token and share with GetVaultHandover into its secure storage;
+            // a lane process pushes them to the resident agent (1927-q6fk).
+            stage_guest_handover(&share_b64, &token);
         } else {
             keychain_set_blocking("vault-root-token-v1", &token)?;
             keychain_set_blocking(VAULT_SHAMIR_SHARE_V1, &share_b64)?;
+            root_token_memo_set(&token);
         }
 
         // @trace spec:tillandsias-vault — Secure Artifact Cleanup
@@ -5568,71 +6197,50 @@ fn read_and_handover_root_token(debug: bool) -> Result<String, String> {
     }
 
     // 2. Subsequent boot (no fresh handover): use the keychain root token.
+    // Order 1919-keyc: once per process on the keychain path; the in-VM path
+    // below already reads memory, and a host re-delivery must win there.
+    if !is_running_in_vm()
+        && let Some(token) = root_token_memo_get()
+    {
+        return Ok(token);
+    }
     if is_running_in_vm() {
+        let agent = adopt_agent_delivery();
         if let Some(cell) = IN_VM_CREDENTIALS.get()
             && let Ok(guard) = cell.lock()
             && let Some(creds) = &*guard
             && let Some(token) = &creds.root_token
         {
-            if debug {
-                eprintln!(
-                    "[tillandsias-vault] recovered root token from host-delivered credentials"
-                );
-            }
+            log_root_token_recovery(debug, "host-delivered credentials");
             return Ok(token.clone());
         }
-        // Host didn't deliver a root token. Try the local fallback file
-        // (written by the vault-init bootstrap on first run and by any
-        // explicit `--store-vault-root-token` path). This keeps the headless
-        // self-sufficient when the Windows tray's Credential Manager hasn't
-        // received the handover yet (e.g. after a GetVaultHandover failure).
-        let cache_dir = crate::init_cache_dir().map_err(|err| format!("init cache dir: {err}"))?;
-        let fallback_file = cache_dir.join("fallback_vault-root-token-v1");
-        if fallback_file.is_file()
-            && let Ok(t) = fs::read_to_string(&fallback_file).map(|s| s.trim().to_string())
-            && !t.is_empty()
-        {
-            if debug {
-                eprintln!("[tillandsias-vault] recovered root token from VM fallback file");
-            }
-            return Ok(t);
-        }
-        return Err("running in VM but no root token delivered from host".to_string());
+        return Err(format!(
+            "running in VM but no root token delivered from host{}",
+            agent.map(|a| format!(" ({a})")).unwrap_or_default()
+        ));
     }
 
-    let entry_token = Entry::new(KEYCHAIN_SERVICE, "vault-root-token-v1")
+    let entry_token = keyring_entry("vault-root-token-v1")
         .map_err(|e| format!("keyring entry for root token: {e}"))?;
     let token_res = with_keyring_timeout(move || entry_token.get_password());
     let token = match token_res {
         Ok(t) => t,
         Err(e) => {
             if debug {
-                eprintln!(
-                    "[tillandsias-vault] keyring root token get failed/timed out ({e}); checking file fallback"
-                );
+                eprintln!("[tillandsias-vault] keyring root token get failed/timed out ({e})");
             }
-            let cache_dir =
-                crate::init_cache_dir().map_err(|err| format!("init cache dir: {err}"))?;
-            let fallback_file = cache_dir.join("fallback_vault-root-token-v1");
-            if fallback_file.is_file() {
-                fs::read_to_string(&fallback_file)
-                    .map(|s| s.trim().to_string())
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            }
+            String::new()
         }
     };
     if !token.is_empty() {
-        if debug {
-            eprintln!("[tillandsias-vault] recovered root token from host keychain or fallback");
-        }
+        log_root_token_recovery(debug, "host keychain");
+        root_token_memo_set(&token);
         return Ok(token);
     }
 
     Err(
         "vault is initialized but no first-boot handover is present and the host \
-         keychain has no root token or fallback — the keychain and the data directory are out of \
+         keychain has no root token — the keychain and the data directory are out of \
          sync. Reset by removing the `<cache>/vault-data` directory (this loses every credential) \
          and re-run `tillandsias --init` to re-bootstrap."
             .to_string(),
@@ -5642,36 +6250,6 @@ fn read_and_handover_root_token(debug: bool) -> Result<String, String> {
 #[cfg(not(feature = "vault"))]
 fn read_and_handover_root_token(_debug: bool) -> Result<String, String> {
     Err("vault feature not compiled".into())
-}
-
-pub(crate) fn container_exit_state(name: &str) -> Option<(String, i64)> {
-    let out = podman_cmd_sync()
-        .args([
-            "inspect",
-            "--format",
-            "{{.State.Status}} {{.State.ExitCode}}",
-            name,
-        ])
-        .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let mut parts = raw.split_whitespace();
-    let status = parts.next()?.to_string();
-    let code = parts.next()?.parse::<i64>().ok()?;
-    Some((status, code))
-}
-
-pub(crate) fn container_running(name: &str) -> bool {
-    let out = podman_cmd_sync()
-        .args(["inspect", "--format", "{{.State.Running}}", name])
-        .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget());
-    match out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim() == "true",
-        _ => false,
-    }
 }
 
 /// Runtime seam for the sync bootstrap entry points.
@@ -5772,6 +6350,8 @@ pub fn policy_role_name(policy: &Policy) -> &'static str {
         Policy::ClaudeForge => "claude-forge",
         Policy::AntigravityForge => "antigravity-forge",
         Policy::AntigravityLogin => "antigravity-login",
+        Policy::CopilotForge => "copilot-forge",
+        Policy::CopilotLogin => "copilot-login",
         Policy::OpenCodeForge => "opencode-forge",
     }
 }
@@ -5875,18 +6455,6 @@ pub fn host_push_principal(host: &str) -> String {
     format!("til:host-push:{host}")
 }
 
-/// Minted per-host push policy: `update` on the exact
-/// `ssh-client-signer/sign/host-<host>` path and nothing else (D12 shape).
-pub fn host_push_policy_name(host: &str) -> String {
-    format!("ssh-host-push-{host}")
-}
-
-/// The per-host client-signer ROLE name, deliberately the same string as its
-/// policy, for the same one-role-one-policy visibility the lane side uses.
-pub fn host_push_role_name(host: &str) -> String {
-    host_push_policy_name(host)
-}
-
 /// Render the per-host push policy for ONE host.
 pub fn render_host_push_policy_hcl(host: &str) -> String {
     format!(
@@ -5934,16 +6502,6 @@ pub fn build_host_push_signer_role_config(host: &str, enclave_subnet: &str) -> s
     })
 }
 
-/// Opaque per-project mirror hostname `git-<mirror-id>` (24 chars, a single
-/// valid DNS label). The DNS swap point itself is
-/// `git_mirror_service_identity` (main.rs, order 659-8faj); this derivation
-/// exists so the Vault-side artifacts (host role `allowed_domains`, host-cert
-/// principal) name exactly the hostname that function will emit once the
-/// opaque identity is wired through it.
-pub fn mirror_service_hostname(mirror_id: &str) -> String {
-    format!("git-{mirror_id}")
-}
-
 /// Client-signer role name on [`SSH_CLIENT_SIGNER_MOUNT`]: the bare
 /// mirror-id (§2.3 — `roles/<mirror-id>`).
 pub fn mirror_client_signer_role(mirror_id: &str) -> String {
@@ -5954,11 +6512,6 @@ pub fn mirror_client_signer_role(mirror_id: &str) -> String {
 /// (§2.3 — the shared `roles/mirror-host` with alias domains is withdrawn).
 pub fn mirror_host_signer_role(mirror_id: &str) -> String {
     format!("host-{mirror_id}")
-}
-
-/// Name of the minted per-project lane-signer policy (D12).
-pub fn mirror_lane_signer_policy_name(mirror_id: &str) -> String {
-    format!("ssh-lane-signer-{mirror_id}")
 }
 
 /// Name of the minted per-project host-signer policy (D12).
@@ -6126,14 +6679,6 @@ pub async fn provision_mirror_ssh_roles(
             .map_err(|e| format!("mint policy {name}: {e}"))?;
     }
     Ok(())
-}
-
-/// AppRole name for one lane's ssh-agent sidecar (D6). Deliberately the SAME
-/// string as [`mirror_lane_signer_policy_name`]: the design names both the
-/// auth binding and the policy `ssh-lane-signer-<mirror-id>`, and a shared
-/// name makes the one-role-one-policy pairing visible in every Vault listing.
-pub fn mirror_lane_signer_role_name(mirror_id: &str) -> String {
-    mirror_lane_signer_policy_name(mirror_id)
 }
 
 /// Provision the per-lane sidecar AppRole (design T8/D6, order 749-6uby):
@@ -6478,7 +7023,436 @@ pub async fn ensure_mirror_identity_provisioned(
 
 #[cfg(test)]
 mod tests {
+
+    // 2058-xduu: the Vault leaf's sign arguments work under EVERY openssl this
+    // host has: LibreSSL (macOS /usr/bin) and OpenSSL 3+ (Homebrew, Linux).
+    // Before the fix, -copy_extensions made LibreSSL refuse the sign.
+    #[test]
+    fn the_vault_leaf_sign_args_work_under_libressl_and_openssl() {
+        use std::process::Command;
+        let mut bins: Vec<String> = Vec::new();
+        for b in [
+            "/usr/bin/openssl",
+            "/opt/homebrew/bin/openssl",
+            "/usr/local/bin/openssl",
+        ] {
+            if std::path::Path::new(b).exists() {
+                bins.push(b.to_string());
+            }
+        }
+        if bins.is_empty() {
+            bins.push("openssl".to_string());
+        }
+        let mut flavours = Vec::new();
+        for bin in &bins {
+            let ver = Command::new(bin)
+                .arg("version")
+                .output()
+                .expect("openssl version");
+            let ver = String::from_utf8_lossy(&ver.stdout).trim().to_string();
+            let dir = tempfile::tempdir().unwrap();
+            let p = |n: &str| dir.path().join(n);
+            let ok = |c: &mut Command| c.output().map(|o| o.status.success()).unwrap_or(false);
+            assert!(
+                ok(Command::new(bin)
+                    .args([
+                        "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj",
+                        "/CN=ca", "-keyout"
+                    ])
+                    .arg(p("ca.key"))
+                    .arg("-out")
+                    .arg(p("ca.crt"))),
+                "{ver}: CA"
+            );
+            assert!(
+                ok(Command::new(bin)
+                    .args([
+                        "req",
+                        "-newkey",
+                        "rsa:2048",
+                        "-nodes",
+                        "-subj",
+                        "/CN=vault",
+                        "-keyout"
+                    ])
+                    .arg(p("l.key"))
+                    .arg("-out")
+                    .arg(p("l.csr"))),
+                "{ver}: CSR"
+            );
+            std::fs::write(
+                p("l.ext"),
+                super::vault_leaf_extfile("subjectAltName=DNS:vault,DNS:localhost,IP:127.0.0.1"),
+            )
+            .unwrap();
+            let args = super::vault_leaf_sign_args(
+                &p("l.csr"),
+                &p("ca.crt"),
+                &p("ca.key"),
+                &p("l.ext"),
+                &p("l.crt"),
+                Vec::new(),
+            );
+            let out = Command::new(bin).args(&args).output().expect("spawn sign");
+            assert!(
+                out.status.success(),
+                "{ver} refused the Vault leaf sign: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let text = Command::new(bin)
+                .args(["x509", "-noout", "-text", "-in"])
+                .arg(p("l.crt"))
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&text.stdout);
+            assert!(
+                text.contains("DNS:vault") && text.contains("IP Address:127.0.0.1"),
+                "{ver}: leaf lacks its SANs"
+            );
+            assert!(
+                text.contains("Authority Key Identifier"),
+                "{ver}: leaf names no issuing key, so a two-CA trust cannot verify it"
+            );
+            flavours.push(ver);
+        }
+        eprintln!("vault leaf signed under: {flavours:?}");
+    }
+
+    /// Order 1919-keyc: the root-token memo lives in memory only, wipes its
+    /// buffer when dropped, and a heal clears it.
+    #[cfg(feature = "vault")]
+    #[test]
+    fn root_token_memo_is_memory_only_and_zeroized_on_drop() {
+        // Compiles only while the memo holds `Zeroizing<String>`, whose Drop
+        // overwrites the buffer: replacing or clearing it wipes the token.
+        fn holds_zeroizing(_: &OnceLock<Mutex<Option<zeroize::Zeroizing<String>>>>) {}
+        holds_zeroizing(&ROOT_TOKEN_MEMO);
+
+        root_token_memo_set("shape-root-token");
+        assert_eq!(root_token_memo_get().as_deref(), Some("shape-root-token"));
+        root_token_memo_clear();
+        assert_eq!(root_token_memo_get(), None, "a heal must clear the memo");
+
+        // Never written to disk: the memo's own functions touch no file API.
+        // source-pin-ok: asserts the absence of persistence in the memo helpers
+        let source = std::fs::read_to_string(
+            std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
+                .join("src/vault_bootstrap.rs"),
+        )
+        .unwrap();
+        let start = source.find("fn root_token_memo_get()").unwrap();
+        let end = source[start..].find("fn log_root_token_recovery(").unwrap() + start;
+        let helpers = &source[start..end];
+        for api in [
+            "fs::",
+            "File",
+            "write_vm_credential",
+            "keychain_set",
+            "fallback",
+        ] {
+            assert!(
+                !helpers.contains(api),
+                "the root-token memo must stay in memory; its helpers use {api}"
+            );
+        }
+    }
+
+    /// 1118-fqfk: a test must never reach the operator's real keyring.
+    #[test]
+    fn a_keyring_entry_under_test_is_the_in_memory_mock() {
+        let entry = keyring_entry("test-probe-never-real").expect("mock entry");
+        assert!(
+            entry
+                .get_credential()
+                .downcast_ref::<keyring::mock::MockCredential>()
+                .is_some(),
+            "under cfg(test) keyring_entry must build a mock credential"
+        );
+        entry.set_password("x").expect("the mock takes a write");
+    }
+
+    /// 1118-fqfk: every keyring entry goes through keyring_entry, so the mock
+    /// above covers every read, write and delete. Any other entry constructor
+    /// anywhere in this crate's sources would bypass it.
+    #[test]
+    fn no_keyring_entry_is_made_outside_keyring_entry() {
+        // cargo test runs from the package root; a runtime path, not the
+        // compile-time manifest dir (the shared-target hazard).
+        let src = std::path::PathBuf::from("src");
+        assert!(
+            src.join("vault_bootstrap.rs").is_file(),
+            "run from the package root"
+        );
+        let mut offenders = Vec::new();
+        let mut stack = vec![src];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let needle = ["Entry", "::new("].concat();
+                    let n = text.matches(needle.as_str()).count();
+                    let allowed = usize::from(path.ends_with("vault_bootstrap.rs"));
+                    if n > allowed {
+                        offenders.push(format!("{}: {n}", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "keyring entries made outside keyring_entry: {offenders:?}"
+        );
+    }
+
     use super::*;
+
+    // ---- 1776-v1t4: the Vault image goes through the one seam -----------------
+
+    /// `build_vault_image` builds through `ensure_image_exists`, so it waits
+    /// on the per-image lock another process holds instead of building
+    /// alongside it, and its refusal never names `tillandsias --init`.
+    #[test]
+    fn vault_image_goes_through_ensure_image_exists() {
+        // Source arm: no build of its own.
+        let src = include_str!("vault_bootstrap.rs");
+        let body = &src[src.find("fn build_vault_image(").expect("fn")..];
+        let body = &body[..body.find("\n}\n").expect("end")];
+        // source-pin-ok: "no second build path" is a property of the text.
+        assert!(!body.contains("build_image_with_logging("), "{body}");
+        assert!(body.contains("crate::ensure_image_exists("), "{body}");
+
+        // Lock arm (unix: the fake podman is a symlink to /bin/false).
+        #[cfg(unix)]
+        {
+            // Lock arm. Everything the seam touches is scratch: runtime dir (the
+            // lock), cache (a failure marker must never reach the real cache),
+            // the checkout as the runtime root, and a podman that always fails.
+            let _seam = crate::runtime_assets::podman_seam_lock();
+            let _env = crate::test_support::env_lock();
+            let scratch = identity_scratch("v1t4-lock");
+            // A podman that fails every call: first on PATH, a link to /bin/false.
+            let bin = scratch.join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::os::unix::fs::symlink("/bin/false", bin.join("podman")).unwrap();
+            let saved: Vec<(&str, Option<std::ffi::OsString>)> = [
+                "XDG_RUNTIME_DIR",
+                "XDG_CACHE_HOME",
+                "TILLANDSIAS_ROOT",
+                "PATH",
+                "TILLANDSIAS_PODMAN_REFUSE_REAL",
+                crate::image_ensure_marker::RETRY_BASE_ENV,
+            ]
+            .into_iter()
+            .map(|k| (k, std::env::var_os(k)))
+            .collect();
+            let checkout = PathBuf::from(
+                std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+            )
+            .join("../..");
+            // SAFETY: env_lock serialises every env-mutating test.
+            unsafe {
+                std::env::set_var("XDG_RUNTIME_DIR", scratch.join("run"));
+                std::env::set_var("XDG_CACHE_HOME", scratch.join("cache"));
+                std::env::set_var("TILLANDSIAS_ROOT", &checkout);
+                std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+                // The PATH podman is the fake; the tripwire would refuse it.
+                std::env::remove_var("TILLANDSIAS_PODMAN_REFUSE_REAL");
+                // 1776-brk3's background retries run in milliseconds, not minutes.
+                std::env::set_var(crate::image_ensure_marker::RETRY_BASE_ENV, "10");
+            }
+            std::fs::create_dir_all(scratch.join("run")).unwrap();
+            let held = crate::resource_lock::acquire("image-vault", Duration::from_secs(5), false)
+                .expect("take the vault image lock");
+            let (tx, rx) = std::sync::mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                let _ = tx.send(build_vault_image(false));
+            });
+            std::thread::sleep(Duration::from_millis(1500));
+            let waited = rx.try_recv().is_err();
+            drop(held);
+            let after = rx.recv_timeout(Duration::from_secs(120));
+            let _ = worker.join();
+            for (k, v) in saved {
+                // SAFETY: as above.
+                unsafe {
+                    match v {
+                        Some(v) => std::env::set_var(k, v),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(&scratch);
+            assert!(
+                waited,
+                "build_vault_image must wait while another holds image-vault"
+            );
+            assert!(
+                after.is_ok(),
+                "once the lock is free it proceeds and answers"
+            );
+        }
+
+        // Refusal arm: never `tillandsias --init` (1774-8j9v).
+        let build_error = format!(
+            "Required image 'x' failed: boom.\n{}",
+            crate::IMAGE_BUILD_REMEDY
+        );
+        assert!(
+            crate::IMAGE_BUILD_REMEDY.contains("tillandsias --init"),
+            "precondition"
+        );
+        let plain = vault_image_refusal(&build_error, None, 0);
+        assert!(!plain.contains("--init"), "{plain}");
+        assert!(plain.contains("tillandsias --retry-image vault"), "{plain}");
+        let m = crate::image_ensure_marker::FailureMarker {
+            image: "vault".into(),
+            source_digest: "sha256:aa".into(),
+            attempts: 1,
+            first_failed_at: 100,
+            last_failed_at: 100,
+            next_retry_at: Some(700),
+            cause: "Build exited with status 1".into(),
+            log: "/l".into(),
+            tillandsias_version: crate::image_ensure_marker::current_version().into(),
+        };
+        let named = vault_image_refusal(&build_error, Some(&m), 200);
+        assert!(
+            named.starts_with("refused:image-ensure:vault:build-failed-previously"),
+            "{named}"
+        );
+        assert!(!named.contains("--init"), "{named}");
+        let disk = "refused:image-ensure:vault:disk:1MiB/2048MiB — …";
+        assert_eq!(vault_image_refusal(disk, None, 0), disk);
+    }
+
+    // ---- 1642-cc54: the Vault store lives on the identity disk ---------------
+
+    /// A scratch dir inside the checkout (operator rule: development work
+    /// never leaves it), fresh per test.
+    fn identity_scratch(tag: &str) -> PathBuf {
+        let d = PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        )
+        .join("../../target/work/vault-store-root")
+        .join(format!("{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn vault_store_root_is_the_cache_dir_without_an_identity_disk() {
+        let s = identity_scratch("none");
+        let cache = s.join("cache");
+        let got = vault_store_root_from(&s.join("no-such-config"), || Ok(cache.clone()));
+        assert_eq!(got, Ok(cache));
+    }
+
+    #[test]
+    fn vault_store_root_is_the_identity_disk_once_it_is_mounted() {
+        let s = identity_scratch("mounted");
+        let disk = s.join("identity");
+        fs::create_dir_all(&disk).unwrap();
+        fs::write(disk.join(IDENTITY_DISK_MARKER), b"").unwrap();
+        let config = s.join("identity-disk");
+        fs::write(&config, format!("{}\n", disk.display())).unwrap();
+        let got = vault_store_root_from(&config, || panic!("must not fall back to the cache dir"));
+        assert_eq!(got, Ok(disk));
+    }
+
+    /// The case the resolver exists for: the disk is recorded but its mount
+    /// point is an empty directory. Answering the cache dir would start an
+    /// empty Vault whose init overwrites the kept share.
+    #[test]
+    fn an_unmounted_identity_disk_is_refused_never_replaced_by_the_cache_dir() {
+        let s = identity_scratch("unmounted");
+        let disk = s.join("identity");
+        fs::create_dir_all(&disk).unwrap();
+        let config = s.join("identity-disk");
+        fs::write(&config, disk.display().to_string()).unwrap();
+        let got = vault_store_root_from(&config, || panic!("must not fall back to the cache dir"));
+        let err = got.expect_err("an unmounted identity disk must refuse");
+        assert!(err.contains("not mounted"), "{err}");
+        assert!(err.contains(IDENTITY_DISK_MARKER), "{err}");
+    }
+
+    /// 1909-aryk migration arm. An older guest left the token and share in
+    /// plaintext beside the store AND on the rootfs; the purge removes every
+    /// one from both, a directory squatting a name included, and is a no-op
+    /// the second time. Shape-only values: nothing here is a real credential.
+    #[test]
+    fn the_purge_removes_every_plaintext_credential_file_from_both_dirs() {
+        let s = identity_scratch("fallback-purge");
+        let (disk, cache) = (s.join("identity"), s.join("cache"));
+        fs::create_dir_all(&disk).unwrap();
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(
+            disk.join("fallback_vault-root-token-v1"),
+            b"planted-root-token-shape",
+        )
+        .unwrap();
+        fs::write(
+            disk.join("fallback_vault-shamir-share-v1"),
+            b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+        .unwrap();
+        fs::write(disk.join("installation_anchor"), b"anchor").unwrap();
+        fs::write(
+            cache.join("fallback_vault-shamir-share-v1"),
+            b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+        .unwrap();
+        fs::create_dir_all(cache.join("fallback_vault-root-token-v1")).unwrap();
+        fs::write(disk.join("vault-data-keep"), b"not a credential").unwrap();
+
+        let dirs = credential_purge_dirs_from(Ok(disk.clone()), Ok(cache.clone()));
+        let removed = purge_credential_fallbacks_in(&dirs);
+        assert_eq!(removed.len(), 5, "{removed:?}");
+        for dir in [&disk, &cache] {
+            for name in CREDENTIAL_FALLBACKS {
+                assert!(
+                    !dir.join(name).exists(),
+                    "{} survived",
+                    dir.join(name).display()
+                );
+            }
+        }
+        assert!(
+            disk.join("vault-data-keep").exists(),
+            "only the named files go"
+        );
+        assert!(
+            purge_credential_fallbacks_in(&dirs).is_empty(),
+            "idempotent"
+        );
+    }
+
+    /// Linux, or a guest without an identity disk: one directory, purged once.
+    /// An unmounted identity disk (Err) still lets the rootfs copy be purged.
+    #[test]
+    fn credential_purge_dirs_dedupe_and_skip_an_unavailable_root() {
+        let p = PathBuf::from("/c");
+        assert_eq!(
+            credential_purge_dirs_from(Ok(p.clone()), Ok(p.clone())),
+            vec![p.clone()]
+        );
+        assert_eq!(
+            credential_purge_dirs_from(Err("not mounted".into()), Ok(p.clone())),
+            vec![p]
+        );
+    }
+
+    #[test]
+    fn a_relative_identity_disk_path_is_refused() {
+        let s = identity_scratch("relative");
+        let config = s.join("identity-disk");
+        fs::write(&config, "var/lib/tillandsias/identity").unwrap();
+        let got = vault_store_root_from(&config, || panic!("must not fall back to the cache dir"));
+        assert!(got.is_err());
+    }
 
     // ---- 1383-5hpk: GitHub App token rotation ------------------------------
 
@@ -6805,6 +7779,10 @@ mod tests {
     /// ONCE — the decision is made under the lock, so the loser sees the
     /// winner's new expiry.
     #[test]
+    #[cfg_attr(
+        not(unix),
+        ignore = "1635-hbvw: resource_lock is a no-op off unix (rotation runs only in the Linux guest; on a Windows host the Vault store reads None before any exchange); resource_lock::tests::try_lock_is_a_no_op_off_unix flags the day that changes"
+    )]
     fn github_token_auto_rotation_concurrent_checks_exchange_once() {
         let store = std::sync::Arc::new(SharedStore::with(&bundle_expiring_at(NOW + 60)));
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -6879,6 +7857,76 @@ mod tests {
         // The window boundary itself: exactly 30 min left is due, 30 min + 1 s is not.
         assert!(github_token_rotation_due(NOW + 30 * 60, NOW));
         assert!(!github_token_rotation_due(NOW + 30 * 60 + 1, NOW));
+    }
+
+    /// Order 2006-rotw: rotation failing while the token runs out reaches the
+    /// operator before it expires; recovery clears it; health is silent.
+    /// Red before 2006-rotw: read:vault-unavailable was only logged until
+    /// the token died (macuahuitl, 2026-11-05 17:10 PST).
+    #[test]
+    fn a_failing_rotation_alerts_before_expiry_and_recovery_clears_it() {
+        let exp = NOW + 8 * 3600;
+        let fail = || {
+            Err::<DueCheck, String>("github-token-rotation-failed:read:vault-unavailable".into())
+        };
+        let not_due = || {
+            Ok::<DueCheck, String>(DueCheck::NotDue {
+                expires_at: exp,
+                refresh_expires_at: None,
+            })
+        };
+
+        // Healthy: nothing, ever.
+        let mut w = GitHubRotationWatch::default();
+        assert_eq!(w.observe(&not_due(), NOW), None);
+        assert_eq!(w.observe(&not_due(), exp - 60), None);
+
+        // Failing far from expiry: logged only, no alert yet.
+        let mut w = GitHubRotationWatch::default();
+        assert_eq!(w.observe(&not_due(), NOW), None);
+        assert_eq!(w.observe(&fail(), NOW + 3600), None);
+        // Failing inside the margin: exactly one alert, naming the fix,
+        // carrying no token bytes.
+        let at = exp - GITHUB_ROTATION_FAILING_MARGIN_SECS;
+        let Some(RotationWatchEvent::Alert(msg)) = w.observe(&fail(), at) else {
+            panic!("no alert inside the margin");
+        };
+        assert!(msg.contains("Vault"), "{msg}");
+        assert!(msg.contains("tillandsias --github-login"), "{msg}");
+        assert!(
+            msg.contains("git mirror") && !msg.contains("restart the Tillandsias tray"),
+            "{msg}"
+        );
+        assert!(!msg.contains("ghu_") && !msg.contains("ghr_"), "{msg}");
+        assert_eq!(
+            w.observe(&fail(), at + 60),
+            None,
+            "one alert, not one per retry"
+        );
+        // Recovery clears it once.
+        assert_eq!(
+            w.observe(&not_due(), at + 120),
+            Some(RotationWatchEvent::Cleared)
+        );
+        assert_eq!(w.observe(&not_due(), at + 180), None);
+
+        // A refused exchange names the login as the fix.
+        let mut w = GitHubRotationWatch::default();
+        w.observe(&not_due(), NOW);
+        let Some(RotationWatchEvent::Alert(msg)) = w.observe(
+            &Err(
+                "github-token-rotation-failed:GitHub refused the token refresh (bad_refresh_token)"
+                    .into(),
+            ),
+            at,
+        ) else {
+            panic!("no alert for a refused exchange");
+        };
+        assert!(msg.contains("tillandsias --github-login"), "{msg}");
+
+        // Never seen an expiry (Vault never answered): no invented deadline.
+        let mut w = GitHubRotationWatch::default();
+        assert_eq!(w.observe(&fail(), at), None);
     }
 
     /// Arm 4: GitHub rejects the refresh token -> the old records are intact
@@ -7028,6 +8076,158 @@ mod tests {
         );
     }
 
+    /// ORDER 1999-grot: a failed GitHub read names WHICH step failed, so a
+    /// journal line can tell a stopped Vault from a podman that did not answer
+    /// from a TLS failure. Pre-fix: FAILS, all three were `vault-unavailable`.
+    #[test]
+    fn a_failed_vault_read_names_the_step_that_failed() {
+        assert_eq!(
+            github_store_reachable(None),
+            Err("vault-unavailable:inspect-failed".to_string())
+        );
+        for (detail, reason) in [
+            (
+                "error sending request: invalid peer certificate: UnknownIssuer",
+                "network-tls",
+            ),
+            (
+                "tcp connect error: Connection refused (os error 111)",
+                "network-refused",
+            ),
+            ("operation timed out", "network-timeout"),
+            ("connection reset by peer", "network-reset"),
+            ("dispatch task is gone", "network-other"),
+        ] {
+            let got = github_vault_read(Err(VaultError::Network(format!(
+                "https://127.0.0.1:8201/v1/secret/data/github/token: {detail}"
+            ))))
+            .unwrap_err();
+            assert_eq!(got, format!("vault-unavailable:{reason}"), "{detail}");
+            assert!(!got.contains("127.0.0.1"), "only the class leaves");
+        }
+    }
+
+    /// 1742-zg7r: the live store's two decisions, each a pure function so the
+    /// gate can run them. A Vault that is not up is a REASON, not an absence.
+    #[test]
+    fn github_rotation_store_reports_an_unreachable_vault_as_a_reason() {
+        assert_eq!(
+            github_store_reachable(Some(false)),
+            Err("vault-unavailable:not-running".to_string())
+        );
+        assert_eq!(github_store_reachable(Some(true)), Ok(()));
+        let absent = github_vault_read(Err(VaultError::NotFound("secret/github/token".into())));
+        assert_eq!(absent, Ok(None), "only NotFound means there is no token");
+        for (err, reason) in [
+            (
+                VaultError::Network("connection refused".into()),
+                "vault-unavailable:network-refused",
+            ),
+            (VaultError::Sealed("sealed".into()), "vault-sealed"),
+            (VaultError::Unauthorized("403".into()), "vault-unauthorized"),
+        ] {
+            assert_eq!(github_vault_read(Err(err)), Err(reason.to_string()));
+        }
+    }
+
+    /// 1742-zg7r, the field shape: the tray starts the rotation before Vault.
+    /// A store that is not up yet, then up with an EXPIRED token, must rotate
+    /// on the 60 s error backoff, not after the 15 min check interval. Before
+    /// the fix the first read was Ok(None) -> NoToken -> a 15 min wait.
+    #[test]
+    fn github_rotation_retries_on_the_error_backoff_until_vault_is_up() {
+        struct NotUpYet {
+            up: std::cell::Cell<bool>,
+            inner: SharedStore,
+        }
+        impl GitHubTokenStore for NotUpYet {
+            fn read_bundle(&self) -> Result<Option<GitHubTokenBundle>, String> {
+                github_store_reachable(Some(self.up.get()))?;
+                self.inner.read_bundle()
+            }
+            fn write_record(&self, path: &str, value: serde_json::Value) -> Result<(), String> {
+                self.inner.write_record(path, value)
+            }
+        }
+        let store = NotUpYet {
+            up: std::cell::Cell::new(false),
+            inner: SharedStore::with(&bundle_expiring_at(NOW - 60)),
+        };
+        let lock = test_lock("zg7r");
+        let check = || {
+            rotate_github_token_if_due(
+                &store,
+                &fresh_pair,
+                NOW,
+                false,
+                &lock,
+                std::time::Duration::from_secs(5),
+                false,
+            )
+        };
+        let first = check();
+        assert!(
+            matches!(&first, Err(e) if e.contains("vault-unavailable")),
+            "Vault not up must be an error, got {first:?}"
+        );
+        assert_eq!(
+            github_rotation_next_delay(&first, Duration::ZERO),
+            Duration::from_secs(60),
+            "an unreachable Vault is retried on the error backoff"
+        );
+        store.up.set(true);
+        assert!(
+            matches!(check(), Ok(DueCheck::Rotated { .. })),
+            "once Vault is up the expired token rotates on the next check"
+        );
+    }
+
+    /// 1776-74hj, the launch: the scheduler's first check fails because Vault
+    /// is not up, and a gh caller that runs once Vault is up must read a
+    /// rotated token, not the expired one. A failed check returns a line and
+    /// lets the call go on; it never panics or blocks.
+    #[test]
+    fn a_gh_caller_after_vault_is_up_reads_a_rotated_token() {
+        let store = SharedStore::with(&bundle_expiring_at(NOW - 60));
+        let lock = test_lock("74hj");
+        let check = |up: bool| {
+            github_store_reachable(Some(up))?;
+            rotate_github_token_if_due(
+                &store,
+                &fresh_pair,
+                NOW,
+                false,
+                &lock,
+                std::time::Duration::from_secs(5),
+                false,
+            )
+        };
+
+        let launch = github_token_check_before_use(|| check(false), false);
+        assert!(
+            launch
+                .as_deref()
+                .is_some_and(|l| l.contains("vault-unavailable")),
+            "{launch:?}"
+        );
+        let stale = store.read_bundle().unwrap().unwrap();
+        assert_eq!(stale.expires_at, Some(NOW - 60), "nothing rotated yet");
+
+        let before_gh = github_token_check_before_use(|| check(true), false);
+        assert!(
+            before_gh
+                .as_deref()
+                .is_some_and(|l| l.starts_with("ok:github-token-rotation:rotated")),
+            "{before_gh:?}"
+        );
+        let read = store.read_bundle().unwrap().unwrap();
+        assert_eq!(read.token, "ghu_NEWACCESS", "gh reads the new token");
+        assert_eq!(read.expires_at, Some(NOW + 28_800));
+
+        // Quiet when there is nothing to say, outside debug.
+        assert_eq!(github_token_check_before_use(|| check(true), false), None);
+    }
+
     /// Criterion 7, the other half: the token record the git-mirror service can
     /// read never carries the refresh token.
     #[test]
@@ -7097,7 +8297,7 @@ mod tests {
         // Drives the REAL assembly function, so the order asserted below is the
         // order production uses. A hand-built list would pin only intent.
         let list =
-            assemble_share_candidates(Some(b64(&live)), Some(b64(&stale)), None, Some(b64(&stale)));
+            assemble_share_candidates(Some(b64(&live)), Some(b64(&stale)), Some(b64(&stale)));
 
         assert_eq!(
             list.first().map(|(label, _)| *label),
@@ -7113,7 +8313,7 @@ mod tests {
         // A podman secret identical to the host copy must not produce two
         // entries — the heal would otherwise burn a generate-root attempt
         // proving the same key twice.
-        let same = assemble_share_candidates(Some(b64(&live)), None, Some(b64(&live)), None);
+        let same = assemble_share_candidates(Some(b64(&live)), None, Some(b64(&live)));
         assert_eq!(same.len(), 1, "one key must yield one candidate: {same:?}");
 
         // A podman that is absent, errors, or short-reads contributes NOTHING
@@ -7123,10 +8323,9 @@ mod tests {
             Some(b64(&[1u8; 16])), // short read: not 32 key bytes
             None,
             Some(b64(&stale)),
-            None,
         );
         assert!(
-            assemble_share_candidates(Some(String::new()), None, None, None).is_empty(),
+            assemble_share_candidates(Some(String::new()), None, None).is_empty(),
             "an empty podman read must contribute no candidate"
         );
         assert_eq!(
@@ -7324,7 +8523,9 @@ mod tests {
     }
 
     /// Runs `set_in_vm_credentials` against a scratch cache with the given own
-    /// secret, and returns (outcome, whether the share file was written).
+    /// secret, and returns (outcome, whether the share is HELD in memory).
+    /// 1909-aryk: it also asserts that the delivery wrote no file at all under
+    /// the scratch cache, so every delivery test is a plaintext-at-rest arm.
     fn deliver_with_own_secret(
         share: &str,
         own: Option<Vec<u8>>,
@@ -7343,56 +8544,52 @@ mod tests {
             "test-installation".to_string(),
             Some("s.token".to_string()),
         );
-        let written = cache_root
-            .join("tillandsias")
-            .join(format!("fallback_{VAULT_SHAMIR_SHARE_V1}"))
-            .is_file();
+        let held = held_share_is(share);
+        let files = files_under(&cache_root);
         TEST_OWN_UNSEAL_SECRET.with(|s| *s.borrow_mut() = None);
         unsafe { std::env::remove_var("XDG_CACHE_HOME") };
         let _ = std::fs::remove_dir_all(&cache_root);
-        (outcome, written)
+        assert!(files.is_empty(), "a delivery wrote files: {files:?}");
+        (outcome, held)
     }
 
-    /// 1200-ih38 REVIEW (data-loss path). A share that differs from the own
-    /// secret must still be STORED: the guest's wipe predicate counts only the
-    /// fallback share file, so refusing to write it made a guest with a missing
-    /// share file WIPE vault-data on its next launch; in the 2026-08-17 shape a
-    /// healthy vault. PRE-FIX RESULT (756e30a90): FAILS: Rejected, not written,
-    /// predicate false.
+    /// Whether the in-memory delivery now holds exactly `share`.
+    fn held_share_is(share: &str) -> bool {
+        IN_VM_CREDENTIALS
+            .get()
+            .and_then(|c| c.lock().ok()?.as_ref()?.unseal_share_b64.clone())
+            .as_deref()
+            == Some(share)
+    }
+
+    /// Every regular file below `root`, recursively (names only, never contents).
+    fn files_under(root: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
+    /// 1200-ih38 REVIEW (data-loss path), restated for 1909-aryk. A share that
+    /// differs from the own secret must still be HELD: the guest's wipe
+    /// predicate counts the delivered share, so refusing it would WIPE
+    /// vault-data on the next launch. Held in memory, and written nowhere.
     #[test]
     fn a_mismatched_share_keeps_the_wipe_predicate_true() {
-        let _serialized = crate::test_support::env_lock();
-        let cache_root = std::env::temp_dir().join(format!(
-            "tillandsias-1200-wipe-{}-{}",
-            std::process::id(),
-            line!()
-        ));
-        let _ = std::fs::remove_dir_all(&cache_root);
-        std::fs::create_dir_all(&cache_root).expect("temp cache root");
-        // SAFETY: env mutation is serialized by crate::test_support::env_lock() for the whole test.
-        unsafe { std::env::set_var("XDG_CACHE_HOME", &cache_root) };
-        // The GUEST's predicate is the fallback half alone (no keychain in a
-        // guest); asserting through the full predicate was vacuous on a host
-        // whose own keyring holds a share. PREMISE: no share file yet.
-        let dir = cache_root.join("tillandsias");
-        let before = fallback_share_counts(&dir);
-        TEST_OWN_UNSEAL_SECRET.with(|s| *s.borrow_mut() = Some((2..=33).collect()));
-        let outcome = set_in_vm_credentials(
-            Some(VALID_TEST_SHARE_B64.to_string()),
-            "test-installation".to_string(),
-            Some("s.token".to_string()),
-        );
-        let after = fallback_share_counts(&dir);
-        TEST_OWN_UNSEAL_SECRET.with(|s| *s.borrow_mut() = None);
-        unsafe { std::env::remove_var("XDG_CACHE_HOME") };
-        let _ = std::fs::remove_dir_all(&cache_root);
-        assert!(
-            !before,
-            "premise: the wipe predicate was already true; this test proves nothing here"
-        );
+        let (outcome, held) =
+            deliver_with_own_secret(VALID_TEST_SHARE_B64, Some((2..=33).collect()), line!());
         assert_eq!(outcome, DeliverCredentialsOutcome::Accepted);
         assert!(
-            after,
+            held,
             "a mismatched share must not re-arm the vault-data wipe"
         );
     }
@@ -7438,269 +8635,68 @@ mod tests {
         assert!(uw);
     }
 
-    /// `set_in_vm_credentials` is the tray's delivery path into a running guest.
-    /// It wrote `fallback_vault-root-token-v1` and dropped the share — the exact
-    /// asymmetry 694-mhz8 fixed at the fresh-init site, surviving at this one.
-    /// The consequence is not cosmetic: a guest that has lost only its share
-    /// file gets handed a good share by the host, uses it in memory, still fails
-    /// `has_shamir_share_in_keyring`, and has its intact Vault WIPED on the next
-    /// launch. The host held the evidence and the guest discarded it.
-    ///
-    /// Exercised through `set_in_vm_credentials` ITSELF, not through the shared
-    /// writer. An earlier version of this test called the writer directly and
-    /// was VACUOUS: reverting the call site to pass `None` for the share left it
-    /// passing, because it never touched the code being fixed. That is this
-    /// project's named recurring failure — "verified where it was written is not
-    /// verified where it runs" — reproduced in the test for the fix against it.
+    /// 1909-aryk, the order's own fixture. PRE-FIX RESULT (origin/linux-next
+    /// 4855f1afe): FAILS — the delivery wrote `fallback_vault-root-token-v1`
+    /// and `fallback_vault-shamir-share-v1` in plaintext under the store root.
+    /// Now a delivery of a token-shaped and a share-shaped value leaves no file
+    /// at all under the guest's cache and store, and both values are held in
+    /// memory for this process. Shape-only values; nothing real.
     #[test]
-    fn host_delivered_share_is_persisted_not_only_the_token() {
+    fn a_delivery_writes_no_credential_shaped_file_anywhere() {
         let _serialized = crate::test_support::env_lock();
-
         let cache_root = std::env::temp_dir().join(format!(
-            "tillandsias-701-delivered-{}-{}",
+            "tillandsias-1909-delivery-{}-{}",
             std::process::id(),
             line!()
         ));
-        std::fs::create_dir_all(&cache_root).expect("temp cache root");
+        let _ = std::fs::remove_dir_all(&cache_root);
+        std::fs::create_dir_all(cache_root.join("tillandsias")).expect("temp cache root");
         // SAFETY: env mutation is serialized by crate::test_support::env_lock() for the whole test.
         unsafe { std::env::set_var("XDG_CACHE_HOME", &cache_root) };
-
-        set_in_vm_credentials(
-            // 1200-ih38: a delivered share must now be a well-formed 32-byte
-            // key, so the placeholder ("delivered", 9 bytes) became one.
+        let token = "planted-root-token-shape";
+        let outcome = set_in_vm_credentials(
             Some(VALID_TEST_SHARE_B64.to_string()),
             "test-installation".to_string(),
-            Some("s.delivered-token".to_string()),
+            Some(token.to_string()),
         );
-
-        let dir = cache_root.join("tillandsias");
-        let share = dir.join(format!("fallback_{VAULT_SHAMIR_SHARE_V1}"));
-        assert!(
-            dir.join("fallback_vault-root-token-v1").is_file(),
-            "the token half must still be delivered (pre-701 behavior preserved)"
-        );
-        assert!(
-            share.is_file(),
-            "the DELIVERED share must be recorded where the wipe predicate reads, or \
-             the next launch destroys an intact Vault the host could have saved. \
-             This assertion must fail if set_in_vm_credentials stops passing the share."
-        );
-        assert_eq!(
-            std::fs::read_to_string(&share)
-                .expect("share readable")
-                .trim(),
-            VALID_TEST_SHARE_B64,
-            "a corrupted share cannot unseal, so it must round-trip verbatim"
-        );
-
+        let files = files_under(&cache_root);
+        let held_token = IN_VM_CREDENTIALS
+            .get()
+            .and_then(|c| c.lock().ok()?.as_ref()?.root_token.clone());
+        let held_share = held_share_is(VALID_TEST_SHARE_B64);
         unsafe { std::env::remove_var("XDG_CACHE_HOME") };
         let _ = std::fs::remove_dir_all(&cache_root);
-    }
-
-    /// NEGATIVE CONTROL (bar-raise 634-39ik) for the test above, and the reason
-    /// this fix is not "always write a share file". The partial-init wipe must
-    /// still fire when NO share was ever captured — a Vault initialized with an
-    /// unknown key can never unseal, and preserving it strands the guest
-    /// permanently. A delivery carrying only a token must therefore leave the
-    /// share file absent.
-    /// 701-se6x criterion 2. A FAILED share write must be SURFACED, not
-    /// discarded. This is the assertion that makes the difference observable:
-    /// before the fix the helper returned `()`, so there was no value a test
-    /// could look at and no way for a caller to know the wipe had been re-armed.
-    ///
-    /// The failure is induced portably by making the destination an existing
-    /// DIRECTORY — `fs::write` cannot clobber one on any platform — rather than
-    /// by chmod games, which root ignores and which behave differently across
-    /// the fleet's three host kinds.
-    #[test]
-    fn a_failed_share_fallback_write_is_reported_not_discarded() {
-        let dir = std::env::temp_dir().join(format!(
-            "tillandsias-701se6x-loud-{}-{}",
-            std::process::id(),
-            line!()
-        ));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        // Occupy the share path with a directory so the write must fail.
-        std::fs::create_dir_all(dir.join(format!("fallback_{VAULT_SHAMIR_SHARE_V1}")))
-            .expect("occupy the share path");
-
-        let res = write_vm_credential_fallbacks(&dir, Some("s.roottoken"), Some("c2hhcmU="));
-
+        assert_eq!(outcome, DeliverCredentialsOutcome::Accepted);
         assert!(
-            res.is_err(),
-            "a share-fallback write that FAILED must be reported. Discarding it leaves \
-             has_shamir_share_in_keyring() false with a healthy Vault on disk, and the next \
-             launch wipes it (694-mhz8 re-armed)."
-        );
-        let msg = res.unwrap_err().to_string();
-        assert!(
-            msg.contains(VAULT_SHAMIR_SHARE_V1),
-            "the report must NAME the artifact that failed so an operator knows the wipe is \
-             armed; got: {msg}"
-        );
-
-        // The token half must still have been ATTEMPTED and succeeded — a
-        // failure on one artifact must not skip the other.
-        assert!(
-            dir.join("fallback_vault-root-token-v1").is_file(),
-            "the token write must still happen when the share write fails"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// NEGATIVE CONTROL for the test above. Without this, a helper that simply
-    /// returned `Err` unconditionally would satisfy every assertion there while
-    /// making the loud path fire on every healthy boot — an alarm that is always
-    /// on is one nobody reads, and it would push operators to ignore the one
-    /// message that means their Vault is about to be wiped.
-    #[test]
-    fn a_successful_fallback_write_reports_success() {
-        let dir = std::env::temp_dir().join(format!(
-            "tillandsias-701se6x-quiet-{}-{}",
-            std::process::id(),
-            line!()
-        ));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-
-        let res = write_vm_credential_fallbacks(&dir, Some("s.roottoken"), Some("c2hhcmU="));
-
-        assert!(
-            res.is_ok(),
-            "the healthy path must stay silent — an always-firing alarm trains operators to \
-             ignore the wipe warning; got: {res:?}"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// 701-se6x criterion 2, the ORDERING property. The share is the half that
-    /// arms the wipe, so a token write that fails must not prevent it from being
-    /// attempted. An early return after the token — the obvious way to write
-    /// this with `?` — would pass both tests above and silently reintroduce the
-    /// bug for the exact host whose disk is already misbehaving.
-    #[test]
-    fn a_failed_token_write_still_attempts_the_share() {
-        let dir = std::env::temp_dir().join(format!(
-            "tillandsias-701se6x-order-{}-{}",
-            std::process::id(),
-            line!()
-        ));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        // Occupy the TOKEN path so its write fails first.
-        std::fs::create_dir_all(dir.join("fallback_vault-root-token-v1"))
-            .expect("occupy the token path");
-
-        let res = write_vm_credential_fallbacks(&dir, Some("s.roottoken"), Some("c2hhcmU="));
-
-        assert!(res.is_err(), "the token failure must still be reported");
-        assert!(
-            dir.join(format!("fallback_{VAULT_SHAMIR_SHARE_V1}"))
-                .is_file(),
-            "the SHARE must be written even though the token write failed — it is the half \
-             that decides whether the next launch wipes an initialized Vault"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn delivery_without_a_share_leaves_the_wipe_predicate_able_to_fire() {
-        let dir = std::env::temp_dir().join(format!(
-            "tillandsias-701-tokenonly-{}-{}",
-            std::process::id(),
-            line!()
-        ));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-
-        // 701-se6x: assert the write succeeded rather than discarding the
-        // Result. Silencing it with `let _ =` here would reintroduce, in the
-        // tests, precisely the habit this packet removed from the product.
-        write_vm_credential_fallbacks(&dir, Some("s.delivered-token"), None)
-            .expect("fallback write must succeed on a writable temp dir");
-
-        assert!(
-            dir.join("fallback_vault-root-token-v1").is_file(),
-            "the token half of the delivery is still recorded"
-        );
-        assert!(
-            !dir.join(format!("fallback_{VAULT_SHAMIR_SHARE_V1}"))
-                .is_file(),
-            "a share that was never delivered must NOT be recorded as captured — \
-             otherwise a genuine partial init is preserved and Vault can never unseal"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// 694-mhz8. In-VM init must persist BOTH credential fallbacks. The share
-    /// file is the only evidence, inside a VM, that `operator init` completed:
-    /// `has_shamir_share_in_keyring` consults an OS keychain (absent in the
-    /// guest) and then this file, and its answer decides whether the next
-    /// bootstrap treats the data volume as a crashed partial init and WIPES it.
-    /// Writing only the token — the pre-694 behavior — made that predicate
-    /// permanently false in the guest, so every boot destroyed a healthy Vault
-    /// and the stored GitHub token with it.
-    #[test]
-    fn in_vm_init_persists_both_credential_fallbacks() {
-        let dir = std::env::temp_dir().join(format!(
-            "tillandsias-694-both-{}-{}",
-            std::process::id(),
-            line!()
-        ));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-
-        write_vm_credential_fallbacks(&dir, Some("s.roottoken"), Some("c2hhcmU="))
-            .expect("fallback write must succeed on a writable temp dir");
-
-        let share = dir.join(format!("fallback_{VAULT_SHAMIR_SHARE_V1}"));
-        let token = dir.join("fallback_vault-root-token-v1");
-        assert!(
-            token.is_file(),
-            "root-token fallback must still be written (pre-694 behavior preserved)"
-        );
-        assert!(
-            share.is_file(),
-            "SHAMIR SHARE fallback must be written — without it the next bootstrap \
-             classifies this initialized Vault as a partial init and wipes it (694-mhz8)"
+            files.is_empty(),
+            "no credential may be written outside the host's secure storage: {files:?}"
         );
         assert_eq!(
-            std::fs::read_to_string(&share)
-                .expect("share readable")
-                .trim(),
-            "c2hhcmU=",
-            "the share must round-trip verbatim; a corrupted share cannot unseal"
+            held_token.as_deref(),
+            Some(token),
+            "the token is held in memory"
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(held_share, "the share is held in memory");
     }
 
-    /// NEGATIVE CONTROL (bar-raise 634-39ik) for the test above. The wipe branch
-    /// this fix protects must still fire on a GENUINE partial init — an init that
-    /// crashed before the share was ever captured. If the fix had instead relaxed
-    /// the predicate (or if this helper wrote a share unconditionally), a Vault
-    /// initialized with an unknown key would be preserved and could never unseal.
-    /// So: no share in hand => no share file => partial init stays detectable.
+    /// NEGATIVE CONTROL (bar-raise 634-39ik), restated for 1909-aryk. The
+    /// partial-init wipe must still fire when the host's delivery carries NO
+    /// share: a Vault initialized with an unknown key can never unseal. With
+    /// the delivery the only guest source, a token-only delivery reads as
+    /// "delivered, without a share" — never as "not delivered yet".
     #[test]
-    fn absent_share_writes_no_share_file_so_partial_init_stays_detectable() {
-        let dir = std::env::temp_dir().join(format!(
-            "tillandsias-694-partial-{}-{}",
-            std::process::id(),
-            line!()
-        ));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-
-        // Init got far enough to mint a root token, then crashed before the
-        // Shamir handover — exactly the case the wipe exists to recover.
-        write_vm_credential_fallbacks(&dir, Some("s.roottoken"), None)
-            .expect("fallback write must succeed on a writable temp dir");
-
+    fn delivery_without_a_share_leaves_the_wipe_predicate_able_to_fire() {
+        let c = ShareCheck {
+            keychain: false,
+            keychain_answered: false,
+            delivered: Some(false),
+            in_vm: true,
+        };
+        assert!(!c.found());
         assert!(
-            dir.join("fallback_vault-root-token-v1").is_file(),
-            "token was captured in this scenario"
+            !c.must_wait_for_host(),
+            "a delivery has arrived; waiting would strand the guest"
         );
-        assert!(
-            !dir.join(format!("fallback_{VAULT_SHAMIR_SHARE_V1}"))
-                .is_file(),
-            "a share that was never captured must NOT be recorded as captured — \
-             otherwise a genuine partial init is preserved and Vault can never unseal"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -7944,22 +8940,24 @@ mod tests {
             "/src/vault_bootstrap.rs"
         ));
         for func in [
-            "fn create_unseal_secret(",
-            "fn create_token_podman_secret(",
-            "fn create_file_podman_secret(",
+            "fn create_token_runtime_secret(",
+            "fn create_file_runtime_secret(",
         ] {
             let after = source.split(func).nth(1).unwrap_or_else(|| {
                 panic!("{func} must exist");
             });
             // Window = this function body up to the next top-level `fn `.
             let window = after.split("\nfn ").next().unwrap_or(after);
+            // 1118-fqfk 2a: a runtime secret is a tmpfs file, replaced
+            // atomically by write_runtime_secret (sibling write, then rename),
+            // never a podman file-driver secret.
             assert!(
-                window.contains("\"--replace\""),
-                "{func} must create its podman secret with --replace (atomic idempotent)"
+                window.contains("write_runtime_secret("),
+                "{func} must write through write_runtime_secret"
             );
             assert!(
-                !window.contains("[\"secret\", \"rm\""),
-                "{func} must NOT do a racy `secret rm` before `secret create` — use --replace"
+                !window.contains("\"secret\", \"create\""),
+                "{func} must not create a podman secret"
             );
         }
     }
@@ -8195,19 +9193,179 @@ mod tests {
         );
     }
 
-    /// Restart self-wedge (2026-07-17): `ensure_vault_running` must NEVER
-    /// speculatively `--replace` an existing unseal secret. The live Windows
-    /// repro wedged a previously-healthy vault exactly there — a routine
-    /// restart re-ensured, recovered a NON-matching share, and the
-    /// unconditional `create_unseal_secret` overwrote the working podman
-    /// secret; the container then crash-looped on unseal and every liveness
-    /// cycle regenerated the secret again. The create call must be gated on
-    /// `unseal_secret_exists()` (create only when NO secret exists — true
-    /// first boot), and a reused secret's launch failure must route through
-    /// the one-shot recovery seam instead of a blind regenerate.
-    /// @trace plan/issues/vault-unseal-secret-regenerated-on-reensure-2026-07-17.md
+    /// 1118-fqfk (operator ruling 2026-10-19). The unseal key is never a podman
+    /// secret: ensure_vault_running hands it over through the tmpfs launch
+    /// helper, and the store is wiped ONLY after the container's own logs prove
+    /// the key was rejected (the positive signal; any other launch failure
+    /// propagates unchanged). The wipe runs once and is followed by exactly one
+    /// relaunch, so there is no salvage loop.
+    /// 1118-fqfk: the key file lives on tmpfs in a 0700 directory, is
+    /// readable by the container's mapped user, holds exactly the key, and is
+    /// gone after the scrub. On a runtime dir that is not tmpfs, nothing is
+    /// written and the refusal is named.
+    #[cfg(target_os = "linux")]
     #[test]
-    fn ensure_never_speculatively_replaces_existing_unseal_secret() {
+    fn the_unseal_key_file_is_tmpfs_only_and_scrubbed() {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = crate::test_support::env_lock();
+        let saved = std::env::var_os("XDG_RUNTIME_DIR");
+        let real_runtime = saved.clone().map(PathBuf::from);
+        let key = [9u8; 32];
+
+        let tmpfs_arm = real_runtime.filter(|d| path_is_tmpfs(d)).map(|base| {
+            let scratch = base.join(format!("fqfk-{}", std::process::id()));
+            fs::create_dir_all(&scratch).unwrap();
+            // SAFETY: env_lock serialises every env-mutating test.
+            unsafe { std::env::set_var("XDG_RUNTIME_DIR", &scratch) };
+            let written = write_unseal_key_file(&key);
+            let dir_mode = fs::metadata(unseal_key_file_path().parent().unwrap())
+                .map(|m| m.permissions().mode() & 0o777);
+            let file_mode =
+                fs::metadata(unseal_key_file_path()).map(|m| m.permissions().mode() & 0o777);
+            let content = fs::read(unseal_key_file_path());
+            scrub_unseal_key_file();
+            let gone = !unseal_key_file_path().exists();
+            let _ = fs::remove_dir_all(&scratch);
+            (written, dir_mode, file_mode, content, gone)
+        });
+
+        let disk = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join("fqfk-disk");
+        fs::create_dir_all(&disk).unwrap();
+        let disk_arm = (!path_is_tmpfs(&disk)).then(|| {
+            // SAFETY: as above.
+            unsafe { std::env::set_var("XDG_RUNTIME_DIR", &disk) };
+            let refused = write_unseal_key_file(&key);
+            let written = unseal_key_file_path().exists();
+            (refused, written)
+        });
+        let _ = fs::remove_dir_all(&disk);
+        // SAFETY: as above.
+        unsafe {
+            match saved {
+                Some(v) => std::env::set_var("XDG_RUNTIME_DIR", v),
+                None => std::env::remove_var("XDG_RUNTIME_DIR"),
+            }
+        }
+
+        if let Some((written, dir_mode, file_mode, content, gone)) = tmpfs_arm {
+            assert!(written.is_ok(), "{written:?}");
+            assert_eq!(dir_mode.unwrap(), 0o700);
+            assert_eq!(file_mode.unwrap(), 0o444);
+            assert_eq!(content.unwrap(), key.to_vec());
+            assert!(gone, "the scrub removes the key file");
+        } else {
+            eprintln!("note: XDG_RUNTIME_DIR is not tmpfs here; the tmpfs arm did not run");
+        }
+        if let Some((refused, written)) = disk_arm {
+            let msg = refused.expect_err("a non-tmpfs runtime dir must be refused");
+            assert!(
+                msg.starts_with("refused:vault-unseal-key-not-tmpfs:"),
+                "{msg}"
+            );
+            assert!(msg.contains("remedy:"), "{msg}");
+            assert!(!written, "nothing is written to durable disk");
+        }
+    }
+
+    /// 1118-fqfk 2a: a runtime secret mounts where its podman `--secret` used
+    /// to (`target=` from the opts, else its name), read-only and relabelled.
+    #[test]
+    fn a_runtime_secret_mounts_at_its_old_secret_target() {
+        let vol = runtime_secret_volume(
+            "tillandsias-vault-approle-x",
+            "target=vault-approle,uid=1000,gid=1000,mode=0400",
+        );
+        assert!(vol.ends_with(":/run/secrets/vault-approle:ro,z"), "{vol}");
+        assert!(
+            vol.contains("/tillandsias/secrets/tillandsias-vault-approle-x:"),
+            "{vol}"
+        );
+        let plain = runtime_secret_volume("tillandsias-ca-key", "uid=1000,gid=1000,mode=0400");
+        assert!(
+            plain.ends_with(":/run/secrets/tillandsias-ca-key:ro,z"),
+            "{plain}"
+        );
+        let (source, target) = runtime_secret_bind("lease", "target=vault-token");
+        assert!(source.ends_with("/tillandsias/secrets/lease"), "{source}");
+        assert_eq!(target, "/run/secrets/vault-token");
+    }
+
+    /// 1118-fqfk 2a: only `tillandsias-*` FILE-driver secrets are legacy
+    /// plaintext to remove; another tool's secret, or another driver, is left.
+    #[test]
+    fn legacy_secret_names_are_tillandsias_file_driver_secrets_only() {
+        let listing = "tillandsias-ca-key file\ntillandsias-vault-unseal file\n\
+                       someone-elses file\ntillandsias-gpg pass\n";
+        assert_eq!(
+            legacy_secret_names(listing),
+            vec![
+                "tillandsias-ca-key".to_string(),
+                "tillandsias-vault-unseal".to_string()
+            ]
+        );
+        assert!(legacy_secret_names("").is_empty());
+    }
+
+    /// 1118-fqfk 2a: a runtime secret is a 0444 file in the 0700 tmpfs
+    /// directory, replaced in place (no leftover sibling), refused for a name
+    /// that could escape the directory, and gone after removal.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_runtime_secret_is_written_replaced_and_removed_on_tmpfs() {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = crate::test_support::env_lock();
+        let saved = std::env::var_os("XDG_RUNTIME_DIR");
+        let Some(base) = saved
+            .clone()
+            .map(PathBuf::from)
+            .filter(|d| path_is_tmpfs(d))
+        else {
+            eprintln!("note: XDG_RUNTIME_DIR is not tmpfs here; the arm did not run");
+            return;
+        };
+        let scratch = base.join(format!("fqf2-{}", std::process::id()));
+        fs::create_dir_all(&scratch).unwrap();
+        // SAFETY: env_lock serialises every env-mutating test.
+        unsafe { std::env::set_var("XDG_RUNTIME_DIR", &scratch) };
+        let first = write_runtime_secret("lease-a", b"one");
+        let second = write_runtime_secret("lease-a", b"two");
+        let path = runtime_secret_path("lease-a");
+        let content = fs::read(&path);
+        let mode = fs::metadata(&path).map(|m| m.permissions().mode() & 0o777);
+        let dir_mode = fs::metadata(path.parent().unwrap()).map(|m| m.permissions().mode() & 0o777);
+        let siblings: Vec<_> = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect();
+        let escape = write_runtime_secret("../escape", b"x");
+        remove_runtime_secret("lease-a");
+        let gone = !path.exists();
+        // SAFETY: as above.
+        unsafe {
+            match saved {
+                Some(v) => std::env::set_var("XDG_RUNTIME_DIR", v),
+                None => std::env::remove_var("XDG_RUNTIME_DIR"),
+            }
+        }
+        let _ = fs::remove_dir_all(&scratch);
+        assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
+        assert_eq!(content.unwrap(), b"two".to_vec());
+        assert_eq!(mode.unwrap(), 0o444);
+        assert_eq!(dir_mode.unwrap(), 0o700);
+        assert_eq!(
+            siblings,
+            vec!["lease-a".to_string()],
+            "no half-written sibling is left"
+        );
+        assert!(escape.is_err(), "a name with a slash is refused");
+        assert!(gone);
+    }
+
+    #[test]
+    fn the_unseal_key_is_never_a_podman_secret_and_a_rejection_wipes_once() {
         let source = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/src/vault_bootstrap.rs"
@@ -8217,22 +9375,41 @@ mod tests {
             .nth(1)
             .expect("ensure_vault_running source");
         let window = after.split("\nfn ").next().unwrap_or(after);
-        let exists_at = window.find("unseal_secret_exists()").expect(
-            "ensure_vault_running must gate unseal-secret creation on prior secret \
-             existence (verify-before-persist; 2026-07-17 restart self-wedge)",
+        for forbidden in [
+            "create_unseal_secret(",
+            "recover_rejected_unseal_secret_once(",
+            "unseal_secret_presence(",
+        ] {
+            assert!(!window.contains(forbidden), "found {forbidden:?}");
+        }
+        assert_eq!(
+            window.matches("launch_with_unseal_key(").count(),
+            2,
+            "{window}"
         );
-        let create_at = window
-            .find("create_unseal_secret(")
-            .expect("first-boot secret creation must still exist");
+        assert_eq!(
+            window.matches("wipe_unopenable_store(").count(),
+            1,
+            "{window}"
+        );
+        let gate = window
+            .find("unseal_failure_is_key_rejection(")
+            .expect("the wipe is gated on the positive key-rejection signal");
+        let wipe = window.find("wipe_unopenable_store(").unwrap();
+        assert!(gate < wipe, "the rejection check must precede the wipe");
+
+        let launch = source
+            .split("fn launch_vault_container(")
+            .nth(1)
+            .expect("launch_vault_container source");
+        let launch = launch.split("\nfn ").next().unwrap_or(launch);
         assert!(
-            exists_at < create_at,
-            "the existence gate must precede the create call so an existing secret \
-             is never speculatively replaced"
+            launch.contains("key_mount_arg"),
+            "the key goes in as a bind mount"
         );
         assert!(
-            window.contains("recover_rejected_unseal_secret_once("),
-            "a reused secret's launch failure must route through the one-shot \
-             unseal recovery seam, never a blind regenerate"
+            !launch.contains("VAULT_UNSEAL_SECRET.to_string()"),
+            "the unseal key must not be passed as a podman --secret"
         );
     }
 
@@ -8323,85 +9500,107 @@ mod tests {
         );
     }
 
-    /// Exit-criterion litmus: a unseal secret that fails to unseal existing
-    /// storage is never written/kept. The pure write-decision forbids the
-    /// one-shot recovery write when the candidate is byte-identical to the
-    /// just-rejected secret (it PROVABLY fails) and when the rejected bytes
-    /// could not be read back (a failed candidate could not be restored
-    /// away, leaving the secret in an unknown mutated state).
+    /// 1796-ukey (lenovinha 2026-10-19): install wiped the podman secrets, the
+    /// keyring was locked, and the launch wrote the machine-id dummy over an
+    /// initialized vault-data. An unreachable keyring on initialized storage
+    /// must refuse by name, and the refusal's remedy (unlock, relaunch) must
+    /// clear it.
     #[test]
-    fn unseal_recovery_write_decision_never_writes_a_proven_failing_key() {
-        let candidate = [7u8; 32];
-        // Identical to the just-rejected secret → provably fails → no write.
-        let identical = [7u8; 32];
-        assert!(unseal_recovery_write_decision(&candidate, Some(&identical[..])).is_err());
-        // Unreadable current secret → no restore possible → no write.
-        assert!(unseal_recovery_write_decision(&candidate, None).is_err());
-        // A genuinely different candidate gets the single verify attempt.
-        let different = [9u8; 32];
-        assert!(unseal_recovery_write_decision(&candidate, Some(&different[..])).is_ok());
+    fn unreachable_keyring_on_initialized_vault_refuses_and_unlock_clears_it() {
+        use base64::Engine;
+        let share = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
+        let locked = || KeyringAnswer::Unreachable("keyring operation timed out after 2s".into());
+
+        let refusal = unseal_key_source(locked(), true)
+            .expect_err("a locked keyring on initialized storage must not derive a key");
+        assert!(
+            refusal.contains("keyring locked"),
+            "names the cause: {refusal}"
+        );
+        assert!(
+            refusal.contains("why:") && refusal.contains("remedy:"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("unlock"),
+            "the remedy says to unlock: {refusal}"
+        );
+
+        // The remedy, executed: the unlocked keyring hands over the share.
+        assert_eq!(
+            unseal_key_source(KeyringAnswer::Share(share), true),
+            Ok(KeySource::Share([7u8; 32]))
+        );
+        // True first boot keeps working, locked keyring or not.
+        assert_eq!(
+            unseal_key_source(KeyringAnswer::NoEntry, false),
+            Ok(KeySource::Derive)
+        );
+        assert_eq!(unseal_key_source(locked(), false), Ok(KeySource::Derive));
     }
 
-    /// The unseal recovery seam must never touch vault storage, never derive
-    /// a machine-id dummy key for real storage, and must stay a guarded
-    /// one-shot (no regeneration loop). Same window technique as
-    /// `root_token_heal_never_wipes_storage`.
+    /// 1927-q6fk (yolanda 2026-10-30, every Windows lane): a missing Secret
+    /// Service is not a locked keyring. PRE-FIX this reads "keyring locked ...
+    /// unlock the OS keyring", a remedy that cannot work.
     #[test]
-    fn unseal_recovery_seam_is_one_shot_and_never_touches_storage() {
-        let source = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/vault_bootstrap.rs"
-        ));
-        let after = source
-            .split("fn recover_rejected_unseal_secret_once(")
-            .nth(1)
-            .expect("recovery seam must exist");
-        let window = after.split("\nfn ").next().unwrap_or(after);
-        let window = window.split("\n///").next().unwrap_or(window);
-        for forbidden in [
-            "volume\", \"rm",
-            "volume rm",
-            "system reset",
-            "operator init",
-            "remove_dir_all",
-            "ensure_unseal_key(",
-        ] {
-            assert!(
-                !window.contains(forbidden),
-                "the recovery seam must never touch storage or derive a dummy key \
-                 (found {forbidden:?})"
-            );
+    fn a_missing_secret_service_is_not_reported_as_locked() {
+        let reason = "Platform secure storage failure: zbus error: \
+                      org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable";
+        let refusal = unseal_key_source(KeyringAnswer::Unreachable(reason.into()), true)
+            .expect_err("no keyring on initialized storage must not derive a key");
+        assert!(!refusal.contains("keyring locked"), "{refusal}");
+        assert!(!refusal.contains("unlock the OS keyring"), "{refusal}");
+        assert!(refusal.starts_with("no keyring service"), "{refusal}");
+        assert!(
+            refusal.contains("sign in again"),
+            "the wipe path is named: {refusal}"
+        );
+        // A real timeout is still a locked keyring.
+        let timeout = unseal_key_source(
+            KeyringAnswer::Unreachable("keyring operation timed out after 2s".into()),
+            true,
+        )
+        .unwrap_err();
+        assert!(timeout.contains("keyring locked"), "{timeout}");
+    }
+
+    fn guest_creds(share: Option<String>) -> InVmCredentials {
+        InVmCredentials {
+            unseal_share_b64: share,
+            installation_uuid: "inst-1".into(),
+            root_token: None,
         }
-        assert!(
-            window.contains("unseal_failure_is_key_rejection("),
-            "recovery may run only on the positive key-rejection signal"
+    }
+
+    /// 1927-q6fk. A guest decides from the host's delivery alone: the share
+    /// when delivered; the derived dummy when delivered WITHOUT a share (the
+    /// guard then wipes and the person signs in again); a first boot when
+    /// nothing is stored; and a named wait, never a D-Bus keyring error, when
+    /// an initialized store has no delivery yet.
+    #[test]
+    fn a_guest_decides_from_the_delivery_and_never_from_dbus() {
+        use base64::Engine;
+        let share = base64::engine::general_purpose::STANDARD.encode([9u8; 32]);
+        assert_eq!(
+            guest_unseal_key_source(Some(&guest_creds(Some(share))), true, None),
+            Ok(GuestKey::Share([9u8; 32]))
         );
-        assert!(
-            window.contains("UNSEAL_RECOVERY_ATTEMPTED"),
-            "recovery must consume the one-shot guard (no regeneration loop)"
+        assert_eq!(
+            guest_unseal_key_source(Some(&guest_creds(None)), true, None),
+            Ok(GuestKey::DeriveFromUuid("inst-1".into()))
         );
-        assert!(
-            window.contains("read_shamir_share_b64("),
-            "the candidate must come from the fail-loud share readers"
+        assert_eq!(
+            guest_unseal_key_source(None, false, None),
+            Ok(GuestKey::FirstBoot)
         );
+        let wait = guest_unseal_key_source(None, true, Some("the resident agent did not answer"))
+            .unwrap_err();
+        assert!(wait.starts_with(WAITING_FOR_HOST), "{wait}");
+        assert!(wait.contains("Windows Credential Manager"), "{wait}");
+        assert!(wait.contains("resident agent did not answer"), "{wait}");
         assert!(
-            window.contains("unseal_recovery_write_decision("),
-            "the secret write must be gated by the pure never-write-a-failing-key decision"
-        );
-        assert!(
-            window.contains("attended_unseal_verdict("),
-            "dead ends must surface the attended-recovery verdict"
-        );
-        // The verdict itself is loud and storage-preserving.
-        assert!(
-            source.contains(
-                "OPERATOR ACTION REQUIRED: the vault unseal secret does not unseal the existing"
-            ),
-            "the attended verdict must carry the loud OPERATOR ACTION REQUIRED grammar"
-        );
-        assert!(
-            source.contains("Do NOT wipe the vault-data volume"),
-            "the attended verdict must forbid wiping storage"
+            !wait.contains("keyring locked") && !wait.contains("zbus"),
+            "{wait}"
         );
     }
 
@@ -9097,6 +10296,320 @@ mod tests {
         );
     }
 
+    // ---- 1658-6ca6: the guard waits for the host's delivery -----------------
+
+    /// A fake clock: `sleep` advances it, `now` reads it.
+    struct FakeClock {
+        base: std::time::Instant,
+        elapsed: std::cell::Cell<Duration>,
+        sleeps: std::cell::Cell<u32>,
+    }
+    impl FakeClock {
+        fn new() -> Self {
+            Self {
+                base: std::time::Instant::now(),
+                elapsed: std::cell::Cell::new(Duration::ZERO),
+                sleeps: std::cell::Cell::new(0),
+            }
+        }
+        fn now(&self) -> std::time::Instant {
+            self.base + self.elapsed.get()
+        }
+        fn sleep(&self, d: Duration) {
+            self.elapsed.set(self.elapsed.get() + d);
+            self.sleeps.set(self.sleeps.get() + 1);
+        }
+    }
+
+    fn nothing() -> ShareCheck {
+        ShareCheck {
+            keychain: false,
+            keychain_answered: true,
+            delivered: None,
+            in_vm: false,
+        }
+    }
+
+    /// Delivery arrives `after` into the run, the shape of both live wipes:
+    /// the guard runs at boot, the tray delivers once it has connected.
+    fn decide_with_delivery_at(
+        after: Duration,
+        deadline: Duration,
+    ) -> (PartialInitVerdict, FakeClock, u32) {
+        let clock = FakeClock::new();
+        let waits = std::cell::Cell::new(0u32);
+        let v = decide_partial_init(
+            true,
+            || ShareCheck {
+                delivered: (clock.elapsed.get() >= after).then_some(true),
+                in_vm: true,
+                ..nothing()
+            },
+            deadline,
+            || clock.now(),
+            |d| clock.sleep(d),
+            || waits.set(waits.get() + 1),
+        );
+        let w = waits.get();
+        (v, clock, w)
+    }
+
+    /// Exit criterion 2: a late but valid delivery never triggers a wipe.
+    #[test]
+    fn a_late_but_valid_delivery_keeps_the_store() {
+        let (v, clock, waits) =
+            decide_with_delivery_at(Duration::from_secs(12), SHARE_WAIT_DEADLINE);
+        assert!(
+            matches!(&v, PartialInitVerdict::Keep(c) if c.delivered == Some(true)),
+            "{v:?}"
+        );
+        assert!(
+            clock.elapsed.get() >= Duration::from_secs(12),
+            "it waited for the delivery"
+        );
+        assert_eq!(waits, 1, "the wait is announced once");
+    }
+
+    /// 1909-aryk. The same late delivery with no wait at all: a guest still
+    /// does not wipe. Before 1909 this WIPED (the 1658 measurement); with no
+    /// file to fall back on, "not delivered yet" must never become a wipe.
+    #[test]
+    fn a_guest_without_a_delivery_waits_for_the_host_and_never_wipes() {
+        let (v, _, _) = decide_with_delivery_at(Duration::from_secs(12), Duration::ZERO);
+        assert!(matches!(v, PartialInitVerdict::WaitForHost(_)), "{v:?}");
+        let (v, _, _) = decide_with_delivery_at(Duration::from_secs(3600), SHARE_WAIT_DEADLINE);
+        assert!(
+            matches!(v, PartialInitVerdict::WaitForHost(_)),
+            "past the deadline, still no wipe: {v:?}"
+        );
+    }
+
+    /// 1909-aryk, the coordinator's arm. A LOCKED host keyring is the common
+    /// case: the tray's read fails and it sends no delivery, so the guest sees
+    /// exactly "nothing delivered". That must wait, say so in one line, and
+    /// never wipe; and it must not read like a delivery without a share.
+    #[test]
+    fn a_locked_host_keyring_waits_with_a_status_line_and_never_wipes() {
+        let locked_host = ShareCheck {
+            keychain: false,
+            keychain_answered: false,
+            delivered: None,
+            in_vm: true,
+        };
+        let clock = FakeClock::new();
+        let waits = std::cell::Cell::new(0u32);
+        let v = decide_partial_init(
+            true,
+            || locked_host.clone(),
+            SHARE_WAIT_DEADLINE,
+            || clock.now(),
+            |d| clock.sleep(d),
+            || waits.set(waits.get() + 1),
+        );
+        assert_eq!(v, PartialInitVerdict::WaitForHost(locked_host.clone()));
+        assert_eq!(waits.get(), 1, "the wait is announced once");
+        let line = wait_for_host_line(&locked_host);
+        assert!(
+            line.contains("waiting for the host to unlock the vault"),
+            "{line}"
+        );
+        assert!(line.contains("store is kept"), "{line}");
+        assert!(line.contains("host keyring is locked"), "{line}");
+        assert!(line.contains("host delivery: none received"), "{line}");
+
+        // Against the one state that may wipe: a delivery WITHOUT a share.
+        let delivered_empty = ShareCheck {
+            delivered: Some(false),
+            ..locked_host
+        };
+        let clock = FakeClock::new();
+        let v = decide_partial_init(
+            true,
+            || delivered_empty.clone(),
+            SHARE_WAIT_DEADLINE,
+            || clock.now(),
+            |d| clock.sleep(d),
+            || {},
+        );
+        assert!(matches!(v, PartialInitVerdict::Wipe { .. }), "{v:?}");
+    }
+
+    /// Exit criterion 3, the negative control: a genuinely absent share (no
+    /// keychain, no fallback, no delivery) still wipes once the deadline has
+    /// passed, so the guard is bounded, not disabled.
+    #[test]
+    fn a_genuinely_absent_share_still_wipes_after_the_deadline() {
+        let clock = FakeClock::new();
+        let v = decide_partial_init(
+            true,
+            nothing,
+            SHARE_WAIT_DEADLINE,
+            || clock.now(),
+            |d| clock.sleep(d),
+            || {},
+        );
+        match v {
+            PartialInitVerdict::Wipe { last, waited } => {
+                assert_eq!(last, nothing());
+                assert!(waited >= SHARE_WAIT_DEADLINE, "{waited:?}");
+                assert!(
+                    waited < SHARE_WAIT_DEADLINE + SHARE_WAIT_POLL,
+                    "bounded: {waited:?}"
+                );
+            }
+            other => panic!("expected a wipe, got {other:?}"),
+        }
+        assert!(
+            clock.sleeps.get() > 1,
+            "it polled rather than deciding once"
+        );
+    }
+
+    /// 2520-vwip. The macOS `--exec-guest` wipe: a boot with no tray, so no
+    /// deliverer, and a keychain that cannot answer (no Secret Service in the
+    /// guest, or a misclassified guest reading as native). Before the fix the
+    /// deadline was the decision and this WIPED. A passing deadline is the
+    /// absence of a deliverer, not evidence: the store stays sealed and waits,
+    /// and the verdict names it.
+    #[test]
+    fn no_deliverer_and_an_unanswered_keychain_never_wipes_past_the_deadline() {
+        for in_vm in [false, true] {
+            let unanswered = ShareCheck {
+                keychain: false,
+                keychain_answered: false,
+                delivered: None,
+                in_vm,
+            };
+            let clock = FakeClock::new();
+            let v = decide_partial_init(
+                true,
+                || unanswered.clone(),
+                SHARE_WAIT_DEADLINE,
+                || clock.now(),
+                |d| clock.sleep(d),
+                || {},
+            );
+            assert_eq!(
+                v,
+                PartialInitVerdict::WaitForHost(unanswered.clone()),
+                "in_vm={in_vm}"
+            );
+            assert!(
+                clock.elapsed.get() >= SHARE_WAIT_DEADLINE,
+                "it still waited the deadline out first"
+            );
+            // A late delivery after the wait finds the store intact.
+            let late = ShareCheck {
+                delivered: Some(true),
+                ..unanswered
+            };
+            let v = decide_partial_init(
+                true,
+                || late.clone(),
+                SHARE_WAIT_DEADLINE,
+                || clock.now(),
+                |d| clock.sleep(d),
+                || {},
+            );
+            assert!(matches!(v, PartialInitVerdict::Keep(_)), "{v:?}");
+        }
+    }
+
+    /// 2520-vwip, the positive evidence still wipes: a delivery without a
+    /// share (guest or native), and a native keychain that ANSWERED no-entry.
+    #[test]
+    fn positive_evidence_of_absence_still_wipes() {
+        let cases = [
+            ShareCheck {
+                keychain: false,
+                keychain_answered: false,
+                delivered: Some(false),
+                in_vm: true,
+            },
+            ShareCheck {
+                keychain: false,
+                keychain_answered: false,
+                delivered: Some(false),
+                in_vm: false,
+            },
+            nothing(),
+        ];
+        for c in cases {
+            let clock = FakeClock::new();
+            let v = decide_partial_init(
+                true,
+                || c.clone(),
+                SHARE_WAIT_DEADLINE,
+                || clock.now(),
+                |d| clock.sleep(d),
+                || {},
+            );
+            assert!(
+                matches!(v, PartialInitVerdict::Wipe { .. }),
+                "{c:?} -> {v:?}"
+            );
+        }
+    }
+
+    /// A share already present is kept at once, and no store means no decision.
+    #[test]
+    fn a_present_share_keeps_at_once_and_no_store_decides_nothing() {
+        let clock = FakeClock::new();
+        let any = [
+            ShareCheck {
+                keychain: true,
+                ..nothing()
+            },
+            ShareCheck {
+                delivered: Some(true),
+                in_vm: true,
+                ..nothing()
+            },
+        ];
+        for c in any {
+            let v = decide_partial_init(
+                true,
+                || c.clone(),
+                SHARE_WAIT_DEADLINE,
+                || clock.now(),
+                |d| clock.sleep(d),
+                || panic!("no wait"),
+            );
+            assert!(matches!(v, PartialInitVerdict::Keep(_)), "{v:?}");
+        }
+        assert_eq!(clock.sleeps.get(), 0);
+        let v = decide_partial_init(
+            false,
+            || panic!("no check without a store"),
+            SHARE_WAIT_DEADLINE,
+            || clock.now(),
+            |d| clock.sleep(d),
+            || {},
+        );
+        assert_eq!(v, PartialInitVerdict::NoStore);
+    }
+
+    /// Exit criterion 4: the wipe names every source it checked and how long
+    /// it waited, so the next occurrence explains itself.
+    #[test]
+    fn the_wipe_reason_names_every_source_and_the_wait() {
+        let last = ShareCheck {
+            keychain: false,
+            keychain_answered: false,
+            delivered: Some(false),
+            in_vm: true,
+        };
+        let r = partial_init_wipe_reason(&last, Duration::from_secs(90));
+        for needle in [
+            "90s",
+            "keychain: absent",
+            "host delivery: received without a share",
+            "checked at unix ",
+        ] {
+            assert!(r.contains(needle), "missing {needle:?} in {r}");
+        }
+    }
+
     /// Order 1437-qza3: the partial-init wipe names the store, the missing
     /// share and the loss, so the one path that still destroys credentials is
     /// never silent.
@@ -9117,11 +10630,13 @@ mod tests {
             "/src/vault_bootstrap.rs"
         ));
         let start = src.find("if is_partial_init {").expect("guard");
-        let guard = &src[start..start + 900];
+        let guard = &src[start..start + 1500];
         let print = guard
             .find("partial_init_wipe_line(&vault_dir)")
             .expect("the guard prints the line");
-        let wipe = guard.find("remove_dir_all(vault_dir)").expect("the wipe");
+        let wipe = guard
+            .find("remove_store_dir(&vault_dir)")
+            .expect("the wipe");
         assert!(print < wipe, "announce before wiping");
         assert!(
             !guard[..print].contains("if debug"),
@@ -9175,8 +10690,47 @@ mod tests {
 // Every test here uses an in-memory store (no Vault) and either an injected
 // refresh closure or the real `tillandsias-fake-cloudflare` over loopback (no
 // real Cloudflare). The fake-driven tests are `#[ignore]`d so a plain
-// `cargo test` needs no fake binary; scripts/test-cloudflare-token-rotation.sh
+// `cargo test` needs no fake binary; scripts/lua/test-cloudflare-token-rotation.lua
 // builds the fake and runs them by name.
+/// Order 1719-83po: the presence check is three-valued, and an unreadable
+/// Vault is never reported as "no login" (the tray would offer a login that
+/// may already exist).
+#[cfg(test)]
+mod cloudflare_login_presence_tests {
+    use super::*;
+
+    struct Fixed(Result<Option<CloudflareTokenBundle>, String>);
+    impl CloudflareTokenStore for Fixed {
+        fn read_bundle(&self) -> Result<Option<CloudflareTokenBundle>, String> {
+            self.0.clone()
+        }
+        fn write_record(&self, _: &str, _: serde_json::Value) -> Result<(), String> {
+            unreachable!("a presence check never writes")
+        }
+        fn delete_record(&self, _: &str) -> Result<(), String> {
+            unreachable!("a presence check never deletes")
+        }
+    }
+
+    #[test]
+    fn presence_is_stored_absent_or_unknown() {
+        let bundle = CloudflareTokenBundle {
+            access_token: "at".into(),
+            expires_at: None,
+            account_id: None,
+            client_id: "c".into(),
+            refresh_token: None,
+            refresh_token_expires_at: None,
+        };
+        assert_eq!(
+            cloudflare_login_stored_in(&Fixed(Ok(Some(bundle)))),
+            Ok(true)
+        );
+        assert_eq!(cloudflare_login_stored_in(&Fixed(Ok(None))), Ok(false));
+        assert!(cloudflare_login_stored_in(&Fixed(Err("vault sealed".into()))).is_err());
+    }
+}
+
 #[cfg(test)]
 mod cloudflare_token_rotation_tests {
     use super::*;
@@ -9330,7 +10884,7 @@ mod cloudflare_token_rotation_tests {
             });
         assert!(
             bin.exists(),
-            "fake-cloudflare binary not found at {bin:?}; run scripts/test-cloudflare-token-rotation.sh"
+            "fake-cloudflare binary not found at {bin:?}; run scripts/lua/test-cloudflare-token-rotation.lua"
         );
         let dir =
             std::env::temp_dir().join(format!("cf-token-rotation-{name}-{}", std::process::id()));
@@ -9475,7 +11029,7 @@ mod cloudflare_token_rotation_tests {
 
     // ── ARM 1: 20 min left -> exactly one exchange, refresh record first ──
     #[test]
-    #[ignore = "drives tillandsias-fake-cloudflare; run via scripts/test-cloudflare-token-rotation.sh"]
+    #[ignore = "drives tillandsias-fake-cloudflare; run via scripts/lua/test-cloudflare-token-rotation.lua"]
     fn cloudflare_token_rotation_fake_due_token_rotates_once_refresh_first() {
         let server = start_fake("arm1");
         let old = logged_in_bundle(&server, NOW + 20 * 60);
@@ -9556,7 +11110,7 @@ mod cloudflare_token_rotation_tests {
     }
 
     #[test]
-    #[ignore = "drives tillandsias-fake-cloudflare; run via scripts/test-cloudflare-token-rotation.sh"]
+    #[ignore = "drives tillandsias-fake-cloudflare; run via scripts/lua/test-cloudflare-token-rotation.lua"]
     fn cloudflare_token_rotation_fake_concurrent_checks_exchange_once() {
         let (n, outs) = concurrent_run("arm2", true);
         assert_eq!(n, 1, "one lock -> exactly one exchange: {outs:?}");
@@ -9581,7 +11135,7 @@ mod cloudflare_token_rotation_tests {
 
     // ── ARM 3: 2 h left -> no exchange, no write ─────────────────────────
     #[test]
-    #[ignore = "drives tillandsias-fake-cloudflare; run via scripts/test-cloudflare-token-rotation.sh"]
+    #[ignore = "drives tillandsias-fake-cloudflare; run via scripts/lua/test-cloudflare-token-rotation.lua"]
     fn cloudflare_token_rotation_fake_not_due_makes_no_exchange() {
         let server = start_fake("arm3");
         let store = MemStore::with(&logged_in_bundle(&server, NOW + 2 * 3600));
@@ -9616,7 +11170,7 @@ mod cloudflare_token_rotation_tests {
 
     // ── ARM 4: the fake refuses the refresh -> both old records intact ────
     #[test]
-    #[ignore = "drives tillandsias-fake-cloudflare; run via scripts/test-cloudflare-token-rotation.sh"]
+    #[ignore = "drives tillandsias-fake-cloudflare; run via scripts/lua/test-cloudflare-token-rotation.lua"]
     fn cloudflare_token_rotation_fake_refused_refresh_keeps_both_records() {
         let server = start_fake("arm4");
         // A refresh token the fake never issued: it answers 400 invalid_grant.
@@ -9666,7 +11220,7 @@ mod cloudflare_token_rotation_tests {
 
     // ── ARM 5: a forge never rotates (and never touches store or fake) ───
     #[test]
-    #[ignore = "drives tillandsias-fake-cloudflare; run via scripts/test-cloudflare-token-rotation.sh"]
+    #[ignore = "drives tillandsias-fake-cloudflare; run via scripts/lua/test-cloudflare-token-rotation.lua"]
     fn cloudflare_token_rotation_fake_forge_never_rotates() {
         let server = start_fake("arm5");
         let store = MemStore::with(&logged_in_bundle(&server, NOW + 60));
@@ -9724,7 +11278,7 @@ mod cloudflare_token_rotation_tests {
 
     // ── Crash between the two writes: nothing is lost ────────────────────
     #[test]
-    #[ignore = "drives tillandsias-fake-cloudflare; run via scripts/test-cloudflare-token-rotation.sh"]
+    #[ignore = "drives tillandsias-fake-cloudflare; run via scripts/lua/test-cloudflare-token-rotation.lua"]
     fn cloudflare_token_rotation_fake_crash_between_writes_loses_nothing() {
         let server = start_fake("crash");
         let old = logged_in_bundle(&server, NOW + 60);
@@ -9778,6 +11332,27 @@ mod cloudflare_token_rotation_tests {
     /// the core `cloudflare_oauth::Bundle`'s DERIVED Debug, which printed the
     /// token; 1505-kc5f's prerequisite replaced it with a redacting impl, and
     /// the core Bundle is now asserted leak-free here too.)
+    /// Order 1774-8j9v: no rotation remedy sends the operator to `--init`,
+    /// which rebuilds every image and froze the operator's desktop (1770-z575).
+    #[test]
+    fn cloudflare_rotation_remedies_never_name_init() {
+        for reason in [
+            "refresh-record-write-failed:vault-sealed",
+            "token-record-write-failed:vault-sealed",
+            "refresh-refused:http-400:invalid_grant",
+            "read:vault-unavailable",
+            "lock",
+            "refresh-transport",
+        ] {
+            let remedy = cloudflare_rotation_remedy(reason);
+            assert!(
+                !remedy.contains(concat!("--", "init")),
+                "{reason}: {remedy}"
+            );
+        }
+        assert!(cloudflare_rotation_remedy("read:vault-unavailable").contains("start Tillandsias"));
+    }
+
     #[test]
     fn cloudflare_token_rotation_never_prints_a_token() {
         const A: &str = "cf-access-SECRET-abcdef012345";
@@ -9945,6 +11520,7 @@ mod cloudflare_token_rotation_tests {
         impl crate::cloudflare_oauth::HttpClient for Http {
             fn get(&self, _: &str) -> Result<crate::cloudflare_oauth::HttpResponse, String> {
                 Ok(crate::cloudflare_oauth::HttpResponse {
+                    retry_after_s: None,
                     status: 200,
                     body: serde_json::json!({
                         "authorization_endpoint": "https://a/auth",
@@ -9960,6 +11536,7 @@ mod cloudflare_token_rotation_tests {
             ) -> Result<crate::cloudflare_oauth::HttpResponse, String> {
                 self.posts.fetch_add(1, Ordering::SeqCst);
                 Ok(crate::cloudflare_oauth::HttpResponse {
+                    retry_after_s: None,
                     status: 200,
                     body: r#"{"access_token":"n","expires_in":10}"#.into(),
                 })
@@ -10227,5 +11804,293 @@ mod cloudflare_token_rotation_tests {
             v.iter().any(|l| l.starts_with("forge.hcl grants")),
             "the control did not reach: {v:?}"
         );
+    }
+
+    /// ORDER 1751-ipuw: every unseal failure logs what VAULT said, never key
+    /// material. "HTTP 400: wrong key" was the entrypoint's assumption, with
+    /// Vault's own reason discarded, so two field failures could not say what
+    /// Vault refused. This runs the entrypoint's REAL function text in bash.
+    #[test]
+    fn unseal_failures_log_vaults_own_errors_and_never_key_material() {
+        let entrypoint = include_str!("../../../images/vault/entrypoint.sh");
+        let func: String = entrypoint
+            .split("# BEGIN unseal_error_detail")
+            .nth(1)
+            .and_then(|rest| rest.split_once('\n').map(|(_, body)| body))
+            .and_then(|rest| rest.split("# END unseal_error_detail").next())
+            .expect("entrypoint defines unseal_error_detail between its markers")
+            .to_string();
+        let run = |body: &str| -> String {
+            let out = std::process::Command::new("bash")
+                .arg("-c")
+                .arg(format!("{func}\nunseal_error_detail \"$1\""))
+                .arg("bash")
+                .arg(body)
+                .output()
+                .expect("run bash");
+            assert!(out.status.success(), "{:?}", out);
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(
+            run(r#"{"errors":["Vault is sealed","invalid key"]}"#),
+            "Vault is sealed; invalid key"
+        );
+        let hex_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let b64_key = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcQ==";
+        let leaked = run(&format!(
+            r#"{{"errors":["key {hex_key}","b64 {b64_key}"]}}"#
+        ));
+        assert!(
+            !leaked.contains(hex_key) && !leaked.contains(b64_key),
+            "{leaked}"
+        );
+        assert!(leaked.contains("<redacted:hex>") && leaked.contains("<redacted:b64>"));
+        assert_eq!(run("not json"), "(no errors array in Vault's response)");
+        // Every FATAL unseal branch logs it.
+        let unseal = entrypoint
+            .split("# Step 4: Unseal.")
+            .nth(1)
+            .expect("the unseal step");
+        assert_eq!(
+            unseal
+                .matches(r#"log "vault said: $(unseal_error_detail "$RESPONSE")""#)
+                .count(),
+            3,
+            "the 400, other-status and still-sealed branches each log Vault's reason"
+        );
+    }
+
+    /// Order 1770-z575: with no tray running, `--cloudflare-login` read the
+    /// stored bundle, found the Vault container stopped and refused
+    /// vault-unavailable, sending the operator to `--init` (every image). The
+    /// read must start Vault alone, as the write already did.
+    #[test]
+    fn cloudflare_store_starts_only_vault_on_read_and_write() {
+        let source = std::fs::read_to_string(
+            std::path::PathBuf::from(
+                std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+            )
+            .join("src/vault_bootstrap.rs"),
+        )
+        .expect("vault_bootstrap.rs readable");
+        let store = source
+            .split("impl CloudflareTokenStore for VaultCloudflareTokenStore {")
+            .nth(1)
+            .expect("the Vault-backed Cloudflare store");
+        let read = store
+            .split("fn read_bundle(&self)")
+            .nth(1)
+            .and_then(|rest| rest.split("fn write_record(").next())
+            .expect("read_bundle body");
+        let write = store
+            .split("fn write_record(")
+            .nth(1)
+            .and_then(|rest| rest.split("fn delete_record(").next())
+            .expect("write_record body");
+        // Needle split so this test's own text cannot match it. 2007-rtmt:
+        // the store starts Vault through the gated form, which a background
+        // store (may_start_vault: false) refuses.
+        let needle = concat!("vault_up_or", "_start_unless(");
+        let mut misses = Vec::new();
+        if !read.contains(needle) {
+            misses.push("read_bundle does not start Vault when it is stopped");
+        }
+        if !write.contains(needle) {
+            misses.push("write_record does not use the same start");
+        }
+        assert!(misses.is_empty(), "{}", misses.join("; "));
+    }
+
+    /// 2007-rtmt: a background rotation tick never starts Vault and never
+    /// reaches the CA path. With Vault stopped it reports vault-not-running by
+    /// name, without running the check at all, so nothing reads or mints the
+    /// CA and no login is needed to know there is nothing to do. With Vault
+    /// running, the check runs as before (a missing login is no-token).
+    /// Pre-fix: FAILS, the tick's store started Vault through
+    /// ensure_vault_running, the full ensure_ca_bundle path.
+    #[test]
+    fn a_rotation_tick_with_vault_stopped_starts_nothing_and_touches_no_ca() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ca = tmp.path().join("intermediate.crt");
+        std::fs::write(
+            &ca,
+            b"-----BEGIN CERTIFICATE-----\nca\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        let before = std::fs::read(&ca).unwrap();
+        let checks = std::cell::Cell::new(0u32);
+        let out = cloudflare_background_tick(
+            || false,
+            || {
+                checks.set(checks.get() + 1);
+                Ok(CloudflareDueCheck::NoToken)
+            },
+        );
+        assert_eq!(out, Ok(CloudflareDueCheck::VaultNotRunning));
+        assert_eq!(
+            out.as_ref().unwrap().verdict(),
+            "skip:cloudflare-token-rotation:vault-not-running"
+        );
+        assert_eq!(
+            checks.get(),
+            0,
+            "no store read, so no Vault start and no CA path"
+        );
+        assert_eq!(
+            std::fs::read(&ca).unwrap(),
+            before,
+            "the CA is byte-identical"
+        );
+        // Vault running: the check runs once; no stored login is no-token.
+        let out = cloudflare_background_tick(
+            || true,
+            || {
+                checks.set(checks.get() + 1);
+                Ok(CloudflareDueCheck::NoToken)
+            },
+        );
+        assert_eq!(out, Ok(CloudflareDueCheck::NoToken));
+        assert_eq!(checks.get(), 1);
+    }
+
+    /// 2007-rtmt: the store the scheduler's tick reads through may not start
+    /// Vault, and that refusal is enforced: with Vault stopped its start
+    /// closure is never called and the error names vault-not-running.
+    #[test]
+    fn the_background_store_never_starts_vault() {
+        let store = background_cloudflare_store(false);
+        assert!(!store.may_start_vault);
+        let starts = std::cell::Cell::new(0u32);
+        let out = vault_up_or_start_unless(
+            !store.may_start_vault,
+            || false,
+            || {
+                starts.set(starts.get() + 1);
+                Ok(())
+            },
+        );
+        assert_eq!(out, Err("vault-unavailable:not-running".to_string()));
+        assert_eq!(starts.get(), 0);
+        // Negative control: an interactive store does start a stopped Vault.
+        let out = vault_up_or_start_unless(
+            false,
+            || false,
+            || {
+                starts.set(starts.get() + 1);
+                Ok(())
+            },
+        );
+        assert_eq!(out, Ok(()));
+        assert_eq!(starts.get(), 1);
+    }
+
+    #[test]
+    fn cloudflare_store_starts_only_vault_when_it_is_stopped() {
+        let mut starts = 0;
+        assert_eq!(
+            super::vault_up_or_start_unless(
+                false,
+                || false,
+                || {
+                    starts += 1;
+                    Ok(())
+                }
+            ),
+            Ok(())
+        );
+        assert_eq!(starts, 1, "a stopped Vault is started exactly once");
+        // A failed start refuses by a fixed word; the caller never proceeds.
+        assert_eq!(
+            super::vault_up_or_start_unless(
+                false,
+                || false,
+                || Err("podman: no such image".into())
+            ),
+            Err("vault-start-failed".to_string())
+        );
+        // NEGATIVE CONTROL: a running Vault is never started again.
+        let mut started = false;
+        assert_eq!(
+            super::vault_up_or_start_unless(
+                false,
+                || true,
+                || {
+                    started = true;
+                    Ok(())
+                }
+            ),
+            Ok(())
+        );
+        assert!(!started);
+    }
+}
+
+/// Order 2878-rh2t: the waiter wakes on the stage, not on a timer. Local state
+/// only: the process-wide handover and credentials also steer
+/// `is_running_in_vm`, so writing them here would leak into other tests.
+#[cfg(all(test, feature = "vault"))]
+mod handover_wait_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    type Cell = Mutex<Option<PendingHandover>>;
+
+    fn read(cell: &Cell) -> (Option<String>, Option<String>) {
+        match &*cell.lock().unwrap() {
+            Some(h) => (h.unseal_share_b64.clone(), h.root_token.clone()),
+            None => (None, None),
+        }
+    }
+
+    fn handover() -> PendingHandover {
+        PendingHandover {
+            unseal_share_b64: Some("c2hhcmU=".to_string()),
+            root_token: Some("tok-2878".to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_staged_handover_wakes_the_waiter_before_its_budget() {
+        let cell: Arc<Cell> = Arc::new(Mutex::new(None));
+        let staged = Arc::new(tokio::sync::Notify::new());
+        let waiter = {
+            let (cell, staged) = (cell.clone(), staged.clone());
+            tokio::spawn(async move {
+                let t0 = std::time::Instant::now();
+                let got = wait_for_staged(&staged, Duration::from_secs(5), || read(&cell)).await;
+                (got, t0.elapsed())
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiter.is_finished(), "nothing was staged yet");
+        stage_and_wake(&cell, &staged, handover());
+        let ((share, token), waited) = waiter.await.unwrap();
+        assert_eq!(share.as_deref(), Some("c2hhcmU="));
+        assert_eq!(token.as_deref(), Some("tok-2878"));
+        assert!(
+            waited < Duration::from_secs(2),
+            "waited {waited:?}: slept toward the 5 s budget instead of waking on the stage"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_handover_returns_empty_when_the_budget_ends() {
+        let cell: Cell = Mutex::new(None);
+        let staged = tokio::sync::Notify::new();
+        let budget = Duration::from_millis(200);
+        let t0 = std::time::Instant::now();
+        let got = wait_for_staged(&staged, budget, || read(&cell)).await;
+        assert_eq!(got, (None, None));
+        assert!(t0.elapsed() >= budget, "returned before the budget ended");
+    }
+
+    #[tokio::test]
+    async fn a_handover_already_held_is_returned_at_once() {
+        let cell: Cell = Mutex::new(Some(handover()));
+        let staged = tokio::sync::Notify::new();
+        let t0 = std::time::Instant::now();
+        let got = wait_for_staged(&staged, Duration::from_secs(5), || read(&cell)).await;
+        assert_eq!(got.0.as_deref(), Some("c2hhcmU="));
+        assert!(t0.elapsed() < Duration::from_secs(1));
     }
 }

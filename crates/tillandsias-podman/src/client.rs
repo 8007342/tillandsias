@@ -129,6 +129,13 @@ fn build_kill_args(name: &str, signal: Option<&str>) -> Vec<String> {
 #[derive(Clone)]
 pub struct PodmanClient {
     backend: BackendRef,
+    /// Extra environment for every podman process this client spawns
+    /// (1922-rann: `NOTIFY_SOCKET` for a `--sdnotify=container` launch).
+    process_env: Arc<Vec<(String, String)>>,
+    /// 1922-rann: only a client on the real podman binds a notify socket for an
+    /// opted-in launch. A fake or replay backend never runs a container, so a
+    /// test must not create sockets under the host's runtime dir.
+    announces_readiness: bool,
 }
 
 impl std::fmt::Debug for PodmanClient {
@@ -141,11 +148,27 @@ impl PodmanClient {
     pub fn new() -> Self {
         Self {
             backend: Arc::new(RealBackend),
+            process_env: Arc::default(),
+            announces_readiness: true,
         }
     }
 
     pub fn with_backend(backend: BackendRef) -> Self {
-        Self { backend }
+        Self {
+            backend,
+            process_env: Arc::default(),
+            announces_readiness: false,
+        }
+    }
+
+    /// This client with `env` set on the podman processes it spawns. Used for
+    /// one launch: [`crate::readiness::ReadyListener::podman_env`].
+    pub fn with_process_env(&self, env: Vec<(String, String)>) -> Self {
+        Self {
+            backend: self.backend.clone(),
+            process_env: Arc::new(env),
+            announces_readiness: self.announces_readiness,
+        }
     }
 
     /// Run one podman command under the operation class's DECLARED budget
@@ -157,7 +180,12 @@ impl PodmanClient {
         argv: &[String],
     ) -> Result<crate::CommandOutput, CommandFailure> {
         self.backend
-            .execute(operation, argv, operation.default_budget())
+            .execute_with_env(
+                operation,
+                argv,
+                &self.process_env,
+                operation.default_budget(),
+            )
             .await
     }
 
@@ -171,7 +199,9 @@ impl PodmanClient {
         argv: &[String],
         budget: std::time::Duration,
     ) -> Result<crate::CommandOutput, CommandFailure> {
-        self.backend.execute(operation, argv, budget).await
+        self.backend
+            .execute_with_env(operation, argv, &self.process_env, budget)
+            .await
     }
 
     /// Check if podman is available in PATH.
@@ -762,6 +792,10 @@ impl PodmanClient {
         let mut args = vec![
             "build".into(),
             "--http-proxy=false".into(),
+            // 1955-hq7k: an explicit build network so RUN steps get the user's
+            // containers.conf pasta_options (a default build ignored
+            // --ipv4-only on a host with dead IPv6, macuahuitl 2026-11-02).
+            "--network=private".into(),
             "--squash".into(),
             "--label".into(),
             format!("{IMAGE_LAYER_POLICY_LABEL}={IMAGE_LAYER_POLICY}"),
@@ -987,9 +1021,9 @@ impl PodmanClient {
 
     /// Start a container with the given arguments.
     pub async fn run_container(&self, args: &[String]) -> Result<String, PodmanError> {
-        debug!(?args, "Running container");
+        debug!(args = ?redact_argv(args), "Running container");
 
-        // @trace spec:cross-platform, spec:windows-wsl-runtime, spec:browser-isolation-tray-integration
+        // @trace spec:cross-platform, spec:wsl-runtime, spec:browser-isolation-tray-integration
         // Windows: detached forge launches go through wsl.exe. We translate
         // the podman-shaped args (--name, -e, -p, --entrypoint, image, ...)
         // into WSL semantics: distro = image name (without :tag), env vars
@@ -1021,6 +1055,15 @@ impl PodmanClient {
     /// diagnostics on failure.
     ///
     /// @trace spec:podman-idiomatic-patterns, spec:runtime-diagnostics-stream
+    ///
+    /// The argv (with the `run` this client prepends) must pass
+    /// [`crate::policy::validate_launch_argv`] or no podman process is spawned
+    /// (order 1118-zzs4): the stack launches (proxy, git mirror, router,
+    /// inference, observatorium, browser, status/web forge, ssh-lane sidecar)
+    /// built raw argvs, so the envelope held only while every builder happened
+    /// to keep it. A launch that cannot carry the envelope goes through
+    /// [`Self::run_container_observed_exempt`] and names why.
+    // @trace order:1118-zzs4, spec:podman-orchestration, spec:security-privacy-isolation
     pub async fn run_container_observed(
         &self,
         stage: &str,
@@ -1028,10 +1071,63 @@ impl PodmanClient {
         args: &[String],
         debug_enabled: bool,
     ) -> Result<String, String> {
+        let mut full = Vec::with_capacity(args.len() + 1);
+        full.push("run".to_string());
+        full.extend_from_slice(args);
+        if let Err(err) = crate::policy::validate_launch_argv(&full) {
+            let detail = format!(
+                "[security] refusing to launch {container_name}: {err}; the launch argv \
+                 lost part of the immutable hardening envelope \
+                 (crates/tillandsias-podman/src/policy.rs MANDATORY_HARDENING_FLAGS)"
+            );
+            emit_launch_event(
+                debug_enabled,
+                stage,
+                container_name,
+                "failed",
+                Some(summary_line(&detail)),
+            );
+            return Err(detail);
+        }
+        self.run_container_observed_exempt(stage, container_name, args, debug_enabled, "")
+            .await
+    }
+
+    /// [`Self::run_container_observed`] WITHOUT the hardening-envelope check.
+    /// `exemption` is the caller's stated reason; it exists so every exempt
+    /// site is greppable and reviewed, not to be read at runtime.
+    pub async fn run_container_observed_exempt(
+        &self,
+        stage: &str,
+        container_name: &str,
+        args: &[String],
+        debug_enabled: bool,
+        exemption: &str,
+    ) -> Result<String, String> {
+        let _ = exemption;
         emit_launch_event(debug_enabled, stage, container_name, "starting", None);
-        match self.run_container(args).await {
+        // 1922-rann: a launch that opts in with `--sdnotify=container` gets its
+        // own notify socket bound BEFORE podman runs, so a READY sent at once is
+        // queued, not lost; the one outcome is announced after the run returns.
+        #[cfg(unix)]
+        let ready = self
+            .announces_readiness
+            .then(|| crate::readiness::bind_for_launch(container_name, args))
+            .flatten();
+        #[cfg(unix)]
+        let launcher = match &ready {
+            Some(l) => self.with_process_env(l.podman_env()),
+            None => self.clone(),
+        };
+        #[cfg(not(unix))]
+        let launcher = self.clone();
+        match launcher.run_container(args).await {
             Ok(output) => {
                 emit_launch_event(debug_enabled, stage, container_name, "running", None);
+                #[cfg(unix)]
+                if let Some(l) = ready {
+                    crate::readiness::announce_launch(l, container_name);
+                }
                 Ok(output)
             }
             Err(err) => {
@@ -1065,7 +1161,22 @@ impl PodmanClient {
         let status = self
             .run_container_attached_status(stage, container_name, args, debug_enabled)
             .await?;
+        observe_attached_status(stage, container_name, status, debug_enabled)
+    }
+}
 
+/// The reporting half of [`PodmanClient::run_container_attached_observed`]:
+/// emit the launch event and log/format a non-zero status into the same error
+/// text. Public so a caller that needs the raw status (2985-5hq4: the
+/// `--prompt` lane passes the container's exit code through) keeps the
+/// identical report.
+pub fn observe_attached_status(
+    stage: &str,
+    container_name: &str,
+    status: std::process::ExitStatus,
+    debug_enabled: bool,
+) -> Result<(), String> {
+    {
         if status.success() {
             emit_launch_event(
                 debug_enabled,
@@ -1096,7 +1207,9 @@ impl PodmanClient {
         );
         Err(detail)
     }
+}
 
+impl PodmanClient {
     /// Run an attached container and hand back its REAL exit status.
     ///
     /// This is the spawn-and-wait half of
@@ -1143,7 +1256,24 @@ impl PodmanClient {
             cmd.as_std(),
             debug_enabled,
         );
-        cmd.status().await.map_err(|err| {
+        // 1741-xq7d: spawn first so the agent inherits the terminal, then
+        // divert this process's own terminal output until it exits. The
+        // launcher keeps serving the lane's MCP socket meanwhile, and its
+        // writers would otherwise draw over the agent's TUI.
+        let waited = match cmd.spawn() {
+            Ok(mut child) => {
+                let handoff = crate::terminal_handoff::TerminalHandoff::divert(
+                    &crate::terminal_handoff::attached_session_log_path(container_name),
+                );
+                let waited = child.wait().await;
+                if let Some(handoff) = handoff {
+                    handoff.restore();
+                }
+                waited
+            }
+            Err(err) => Err(err),
+        };
+        waited.map_err(|err| {
             let message = format!(
                 "stage '{stage}' could not spawn attached container {container_name}: {err}\nnext: verify podman is available in this desktop session\nredacted argv: podman {}",
                 redact_argv(&full_args).join(" ")
@@ -1723,7 +1853,7 @@ pub fn stop_container_sync(name: &str, timeout_secs: u32) -> Result<(), PodmanEr
 /// Extract the host port from a podman `-p` publish spec.
 /// Accepts: "HOST:CONT", "HOST:CONT/proto", "IP:HOST:CONT", "IP:HOST:CONT/proto", or "RANGE:RANGE".
 /// For ranges like "3000-3019:3000-3019" returns the lower bound (3000).
-/// @trace spec:cross-platform, spec:windows-wsl-runtime, spec:browser-isolation-tray-integration
+/// @trace spec:cross-platform, spec:wsl-runtime, spec:browser-isolation-tray-integration
 #[cfg(target_os = "windows")]
 fn parse_host_port_from_publish(spec: &str) -> Option<u16> {
     let spec = spec.split('/').next().unwrap_or(spec); // strip /tcp /udp
@@ -1754,7 +1884,7 @@ fn parse_host_port_from_publish(spec: &str) -> Option<u16> {
 /// to /tmp/forge-detached.log inside the distro. The forge-lifecycle.log is
 /// the canonical observability surface for runtime-diagnostics-stream.
 ///
-/// @trace spec:cross-platform, spec:windows-wsl-runtime, spec:browser-isolation-tray-integration
+/// @trace spec:cross-platform, spec:wsl-runtime, spec:browser-isolation-tray-integration
 #[cfg(target_os = "windows")]
 async fn run_container_wsl_detached(args: &[String]) -> Result<String, PodmanError> {
     let mut name: Option<String> = None;
@@ -1763,7 +1893,7 @@ async fn run_container_wsl_detached(args: &[String]) -> Result<String, PodmanErr
     let mut env_vars: Vec<String> = Vec::new();
     let mut command_args: Vec<String> = Vec::new();
     let mut consume_image_done = false;
-    // @trace spec:cross-platform, spec:windows-wsl-runtime, spec:browser-isolation-tray-integration
+    // @trace spec:cross-platform, spec:wsl-runtime, spec:browser-isolation-tray-integration
     // Capture port-publish like "127.0.0.1:HOSTPORT:4096" — we drop the
     // -p flag itself (no podman) but extract HOSTPORT and inject it as
     // OC_EXPOSED_PORT so the forge entrypoint binds it directly. WSL2's
@@ -3007,6 +3137,12 @@ mod tests {
             let seen = backend.seen();
             assert_eq!(seen.len(), 3, "exists, inspect, then build");
             assert_eq!(seen[2].1.first().map(String::as_str), Some("build"));
+            assert!(
+                seen[2].1.iter().any(|arg| arg == "--network=private"),
+                "image builds must name their network so RUN steps get the user's \
+                 pasta_options (1955-hq7k): {:?}",
+                seen[2].1
+            );
         }
     }
 

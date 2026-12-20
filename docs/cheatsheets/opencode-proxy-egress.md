@@ -24,7 +24,7 @@ through Squid. Keep the table below in sync and OpenCode sessions stay quiet.
 | `HTTP_PROXY` / `HTTPS_PROXY` | Upstream proxy URL (`http://proxy:3128`) | Forge + inference profiles in `container_profile.rs` |
 | `http_proxy` / `https_proxy` | Lowercase duplicate — some libs (Go, libcurl, Python) only read these | Same |
 | `NO_PROXY` / `no_proxy` | Comma-separated destinations that bypass the proxy | Same |
-| `NODE_EXTRA_CA_CERTS` | PEM file added to Bun's trust store so MITM certs verify | `inject_ca_chain_mounts()` in `handlers.rs` |
+| `NODE_EXTRA_CA_CERTS` | PEM file added to Bun's trust store so enclave-CA-signed local services verify (the proxy mints no certificates since 2026-12-05, order 2609-gt7x) | `inject_ca_chain_mounts()` in `handlers.rs` |
 | `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` | Combined (system + enclave CA) bundle for curl, pip, python | `entrypoint-forge-opencode-web.sh` writes `/tmp/tillandsias-combined-ca.crt` |
 | `NODE_TLS_REJECT_UNAUTHORIZED=0` | DO NOT USE — disables verification, gap in sandbox | — |
 

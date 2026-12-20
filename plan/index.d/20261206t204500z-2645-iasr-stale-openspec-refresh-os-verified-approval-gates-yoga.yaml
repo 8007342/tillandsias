@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga under the coordinator's stale-OpenSpec pool direction (macuahuitl-fedora 2026-12-06).
+packets:
+  - packet_id: openspec-change-os-verified-approval-gates-tasks-lag-landed-work
+    order: 2645-iasr
+    status: in_progress
+    kind: docs
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [openspec]
+    size: S
+    title: |
+      openspec change os-verified-approval-gates leaves task 5.1 open although its sentence table and lint test landed (14f5fe1bf); refresh tasks.md, keep the change open for its 15 live rows
+    context: |
+      Stale notice at 42 days. 1883-c8xr landed approval_sentences.rs with the calm-lint tests (5.1) while
+      its row stays ready for 5.2 and 5.3; 1886-hf9j landed the Secure Enclave key and SSHSIG envelope (part
+      of 8.1). Rows 1880-9wpd..1890-zbmt are ready, and 1890-hjk5 is blocked.
+    exit_criteria:
+      - 'tasks.md ticks only tasks whose code landed, each citing its land commit, and names the row state of every open group.'
+    unscoreable: 'a ledger-to-reality refresh of a planning document'
+    related: [1935-w558, 2642-hcq9, 2639-ztq3]
+    next_action: Refresh tasks.md on the work ref and land it.

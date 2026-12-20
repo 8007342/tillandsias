@@ -5,10 +5,12 @@ phase: pre-build
 description: >
   Order 1443-we89, THE TEMPORARY BRIDGE. scripts/hooks/claude-pretooluse-command-policy.sh
   hands a Bash-tool command to `tillandsias-plan policy classify-bash --hook`,
-  which classifies it against the seven measured shapes (unquoted heredoc
+  which classifies it against the eight measured shapes (unquoted heredoc
   executing prose, SIGPIPE verdict pipeline, verdict through tail -1,
   credential mutation, destructive classes from the policy floor, a shell
-  string crossing a boundary, a token literal) and answers deny / ask / allow
+  string crossing a boundary, a token literal, and since 1724-kcj4 a
+  whole-command-line kill such as pkill -f, pinned by the classifier unit test
+  self_matching_kill_is_refused_and_pgrep_is_not) and answers deny / ask / allow
   in Claude Code's hook contract. Unknown shapes allow; the kill switch is
   logged; --status prints the three-part retirement condition. Driven with hook
   JSON directly, so the hook need not be installed.
@@ -17,23 +19,23 @@ size: instant
 
 preconditions:
   - workspace contains scripts/hooks/claude-pretooluse-command-policy.sh
-  - workspace contains scripts/test-pretooluse-command-policy.sh
+  - workspace contains scripts/lua/test-pretooluse-command-policy.lua
 
 critical_path:
   - step: "stub and fixture parse"
-    command: "bash -n scripts/hooks/claude-pretooluse-command-policy.sh scripts/test-pretooluse-command-policy.sh && test -x scripts/test-pretooluse-command-policy.sh && echo 'ok: parse'"
+    command: "bash -n scripts/hooks/claude-pretooluse-command-policy.sh && test -f scripts/lua/test-pretooluse-command-policy.lua && echo 'ok: parse'"
     timeout_ms: 2000
     expected_behavior: "ok: parse"
 
   - step: "every shape decides as the row requires, with the ordinary-command NEGATIVE CONTROL allowing silently"
-    command: "bash scripts/test-pretooluse-command-policy.sh 2>&1 | tail -n 1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-pretooluse-command-policy.lua"
     timeout_ms: 120000
-    expected_behavior: "PASS: pretooluse-command-policy"
+    expected_behavior: "ok:pretooluse-command-policy:40 arms"
 
 observability:
   traces:
     - "@trace spec:command-policies"
-  expected_log: "PASS: pretooluse-command-policy"
+  expected_log: "ok:pretooluse-command-policy:40 arms"
   log_fields:
     spec: "command-policies"
     test: "pretooluse-command-policy-shape"
@@ -43,4 +45,4 @@ rollback:
   on_failure: >
     A bridge that refuses an ordinary command stops the fleet: restore
     unknown-shapes-allow first; TILLANDSIAS_PRETOOLUSE_HOOK=off is the kill switch.
-  command: "bash scripts/test-pretooluse-command-policy.sh"
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-pretooluse-command-policy.lua"

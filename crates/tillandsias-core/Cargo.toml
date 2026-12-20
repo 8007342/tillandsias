@@ -1,6 +1,6 @@
 [package]
 name = "tillandsias-core"
-version = "56.9.27"
+version = "0.0.0"  # 1993-cver: frozen; the release version is VERSION
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -28,3 +28,6 @@ tempfile = "3"
 [build-dependencies]
 resvg = "0.45"
 tiny-skia = "0.11"
+
+[lints]
+workspace = true

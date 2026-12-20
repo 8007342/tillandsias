@@ -165,6 +165,13 @@ fn main() {
     println!("cargo:rustc-env=TILLANDSIAS_GUEST_DIGEST_AARCH64_MUSL={guest_digest_aarch64}");
     println!("cargo:rustc-env=TILLANDSIAS_GUEST_DIGEST_X86_64_MUSL={guest_digest_x86_64}");
 
+    // ORDER 1886-hf9j: the Secure Enclave signer is CryptoKit, which only
+    // Swift can call. Compiled here into a static library for macOS targets
+    // only; the Linux and Windows stub builds never see it.
+    if target_os == "macos" {
+        build_approval_signer();
+    }
+
     // Re-run when HEAD moves so the embedded SHA stays accurate across
     // commits/branch switches. 765-uti9 quick win (velocity audit F6.1):
     // .git/index is deliberately NOT tracked — its mtime moves on every
@@ -175,7 +182,118 @@ fn main() {
     //
     // 765-evbt: suppress .git rerun directives in override mode — the SHA is
     // fixed by the caller and git activity must not bust the fingerprint.
+    //
+    // 1603-iwh2: HEAD AND the ref it names (a commit on the same branch moves
+    // only the ref, so HEAD alone left the embedded SHA behind), plus
+    // packed-refs, at the paths git reports — a linked worktree has no
+    // ../../.git directory — and existing ones only. See git_rerun_paths.
     if override_mode.is_none() {
-        println!("cargo:rerun-if-changed=../../.git/HEAD");
+        let manifest_dir =
+            std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+        for path in git_rerun_paths(&manifest_dir) {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
+}
+
+/// ORDER 1603-iwh2. The git files that decide `git rev-parse HEAD`, at the
+/// paths git itself uses, and only those that EXIST. `../../.git/HEAD` is
+/// wrong in a linked worktree, where `.git` is a FILE: cargo saw a tracked
+/// path that is missing and re-ran this build script on every invocation,
+/// rebuilding the tray crate each time (10-15 s per tray-building command in
+/// every wt-* gate and preflight, measured with the fingerprint trace
+/// "the file `…/../../.git/HEAD` is missing"). `git rev-parse --git-path`
+/// answers for both layouts: HEAD is per-worktree (.git/worktrees/<name>/HEAD),
+/// the ref it names and packed-refs live in the common dir.
+fn git_rerun_paths(manifest_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let git_path = |p: &str| -> Option<std::path::PathBuf> {
+        let out = std::process::Command::new("git")
+            .args(["rev-parse", "--git-path", p])
+            .current_dir(manifest_dir)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let s = String::from_utf8(out.stdout).ok()?;
+        let path = std::path::PathBuf::from(s.trim());
+        let path = if path.is_absolute() {
+            path
+        } else {
+            manifest_dir.join(path)
+        };
+        path.exists().then_some(path)
+    };
+    let mut paths = Vec::new();
+    if let Some(head) = git_path("HEAD") {
+        if let Ok(text) = std::fs::read_to_string(&head)
+            && let Some(r) = text.trim().strip_prefix("ref: ")
+            && let Some(ref_file) = git_path(r)
+        {
+            paths.push(ref_file);
+        }
+        paths.push(head);
+    }
+    // Refs can also live packed (git gc/pack-refs); tracked only when present,
+    // because cargo re-runs unconditionally for a tracked-but-missing path.
+    if let Some(packed) = git_path("packed-refs") {
+        paths.push(packed);
+    }
+    paths
+}
+
+/// ORDER 1886-hf9j. `swift/approval_signer.swift` → `libtla_approval_signer.a`
+/// in OUT_DIR, linked with the frameworks it uses and the Swift runtime paths
+/// `swiftc -print-target-info` reports (the OS copy in /usr/lib/swift, and the
+/// toolchain's compatibility shims). A missing swiftc fails the build naming
+/// it, rather than producing a tray whose approval command cannot link.
+fn build_approval_signer() {
+    let src = "swift/approval_signer.swift";
+    println!("cargo:rerun-if-changed={src}");
+    let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86_64") => "x86_64",
+        other => panic!("approval signer: unsupported macOS arch {other:?}"),
+    };
+    // LSMinimumSystemVersion (Info.plist.template) is 14.0.
+    let target = format!("{arch}-apple-macosx14.0");
+    let lib = out_dir.join("libtla_approval_signer.a");
+    let status = Command::new("swiftc")
+        .args([
+            "-emit-library",
+            "-static",
+            "-parse-as-library",
+            "-O",
+            "-module-name",
+            "TlaApprovalSigner",
+            "-target",
+            &target,
+            src,
+            "-o",
+        ])
+        .arg(&lib)
+        .status()
+        .unwrap_or_else(|e| {
+            panic!("approval signer: swiftc is required to build the macOS tray: {e}")
+        });
+    assert!(status.success(), "approval signer: swiftc failed on {src}");
+    println!("cargo:rustc-link-search=native={}", out_dir.display());
+    println!("cargo:rustc-link-lib=static=tla_approval_signer");
+    for fw in ["CryptoKit", "LocalAuthentication", "Security", "Foundation"] {
+        println!("cargo:rustc-link-lib=framework={fw}");
+    }
+    let info = Command::new("swiftc")
+        .args(["-print-target-info", "-target", &target])
+        .output()
+        .expect("approval signer: swiftc -print-target-info");
+    let info = String::from_utf8_lossy(&info.stdout);
+    // The paths are the quoted strings inside "runtimeLibraryPaths": [ ... ].
+    if let Some(start) = info.find("\"runtimeLibraryPaths\"") {
+        let rest = &info[start..];
+        let block = &rest[rest.find('[').unwrap_or(0)..rest.find(']').unwrap_or(rest.len())];
+        for path in block.split('"').skip(1).step_by(2) {
+            println!("cargo:rustc-link-search=native={path}");
+        }
     }
 }

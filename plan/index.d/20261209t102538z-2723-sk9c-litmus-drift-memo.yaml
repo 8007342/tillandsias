@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-models-release-litmus-drift-v56-12-9-1
+    order: 2723-sk9c
+    status: ready
+    kind: bug
+    priority: p0
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, litmus, local-models]
+    size: S
+    related: [2690-4e6h, 2710-q7tg, 2677-iicq, 2656-qc8s]
+    title: |
+      v56.12.9.1 release-tier pre-build: three Local Models litmus pins lagged deliberate code changes
+    context: |
+      local-models-role-map pinned "13 arms" after 3f633b6b7 (2690-4e6h) added arm 14 DOWNSIZED; inference-model-preload-policy
+      step 19 grep'd the inference_state machine line in lib-common.sh after 3ec045d83 (2710-q7tg) moved it into
+      images/default/lua/startup-context.md.tmpl; expert-serve-endpoint-shape step 2 pinned five model ids after cf6d44424
+      (2677-iicq) added "retrieve". None was caused by #2164 (2656-qc8s). The litmus follow the code; contracts unchanged.
+    exit_criteria:
+      - 'the three litmus pass at --phase pre-build on linux-next (role-map needs node on PATH; without it the verdict stays could-not-run)'
+    verifiable_closure: 'scripts/run-litmus-test.sh --test litmus:local-models-role-map --phase pre-build --compact (and the two siblings)'
+    next_action: memo lands the litmus updates on work/2723-sk9c into linux-next before the cut.
+status:
+  - packet_id: local-models-release-litmus-drift-v56-12-9-1
+    field: status
+    value: in_progress
+    ts: "2026-12-09T10:25:38Z"
+    host: memo
+events:
+  - packet_id: local-models-release-litmus-drift-v56-12-9-1
+    event: {type: note, ts: "2026-12-09T10:25:38Z", host: memo, summary: "filed and claimed by memo on work/2723-sk9c; release-cut blocker"}

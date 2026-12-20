@@ -1,0 +1,41 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: every-forge-image-ships-tillandsias-plan-or-its-build-fails-loudly
+    order: 2690-3msj
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, macos, forge-image, policy, build]
+    size: M
+    related: [2683-3q5h, 2657-393q, 1750-a4re, 1788-qlwq]
+    title: |
+      Every forge image ships tillandsias-plan, or its build fails loudly (one staging contract for every platform)
+    context: |
+      images/default/Containerfile linked /usr/local/bin/tillandsias-plan only if policy-bin/tillandsias-plan was
+      staged, and built silently without it; crates/tillandsias-embed/build.rs only warned. doris measured
+      `command -v tillandsias-plan` failing in a forge: the bash-policy hook refused every command, every
+      `tillandsias-plan script run --helper` caller in lib-local-models.sh did nothing, and 2683-3q5h fell back
+      to a build. #2077 (21f29e89c, 2657-393q) embedded Lua in tillandsias-plan and made lib-common fall back to
+      /usr/local/bin/tillandsias-plan, but staged nothing: it ASSUMED the binary.
+      THE CONTRACT (doris's Windows sibling row follows it):
+        staged path   images/default/policy-bin/tillandsias-plan (static musl ELF), before any forge image build
+        refusal       refused:forge-image:no-plan-binary (the Containerfile RUN, and a tillandsias-embed build.rs
+                      panic for every linux target: the Linux host, and the macOS/Windows guest musl headless)
+        opt-out       TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 (env; forwarded as a build arg by build-image.sh and the
+                      headless forge build); when honoured a WARNING line names the variable and the consequence
+        release       refused:forge-image:plan-optional-in-release when the opt-out meets build.sh --release,
+                      --ci-full or TILLANDSIAS_RELEASE_BUILD=1 (the release.yml / lib-build-version.sh signal)
+        helpers       refused:no-plan-binary:<caller> on stderr and in the forge lifecycle log
+        probe         tillandsias-plan --version (new; the same identity as build-id)
+      Windows staging (the tray's guest image build) is doris's sibling row; crates/tillandsias-windows-tray is
+      not touched here.
+    exit_criteria:
+      - 'litmus:forge-plan-bin-staged passes (18 arms, negative controls included; every images/default plan-helper caller found by git grep)'
+      - 'litmus:forge-image-ships-plan-bin passes on a freshly built forge image (--version, negative control, embed gate)'
+    verifiable_closure: 'scripts/run-litmus-test.sh default-image --test litmus:forge-plan-bin-staged --phase pre-build --compact'
+    next_action: Build (cargo + forge image) once the benchmark frees the host, run the post-build litmus, then land.
+events:
+  - packet_id: every-forge-image-ships-tillandsias-plan-or-its-build-fails-loudly
+    event: {type: note, ts: "2026-12-08T01:53:35Z", host: memo, summary: "claimed at filing by memo"}

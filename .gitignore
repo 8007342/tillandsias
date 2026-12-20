@@ -46,6 +46,7 @@ images/default/.cheatsheets-meta/
 # build-image.sh staging class as the dot-prefixed entries above; these are the
 # un-prefixed destinations it populates.
 images/default/skills/
+images/default/research/
 images/default/cheatsheets/
 images/default/cheatsheet-sources/
 
@@ -59,6 +60,13 @@ images/router/tillandsias-router-sidecar
 # Content-addressed staleness stamp for the sidecar, replacing the mtime probe
 # (765-5efu, e2a421b40). A build artifact of the same class as the binary above.
 images/router/.sidecar.stamp
+
+# 1750-a4re: the forge image's static musl tillandsias-plan (the Bash command
+# policy decider), staged by scripts/build-sidecar.sh beside the sidecar, plus
+# its evaluation stamp. Build artifacts of the same class.
+images/default/policy-bin/tillandsias-plan
+images/default/policy-bin/.stamp
+images/default/policy-bin/source-commit
 
 # cheatsheet-sources: TOMBSTONED by cheatsheets-license-tiered (replaced by
 # image-baked /opt/cheatsheet-sources/ + per-project pull cache). The whole
@@ -123,6 +131,7 @@ mock-release/
 *.tmp
 *.temp
 .forge-startup-context.md
+.forge-expert-context.md
 # Generated per-image build logs (build-image.sh writes build-<IMAGE>.log)
 build-*.log
 
@@ -158,7 +167,7 @@ crates/tillandsias-windows-tray/assets/tillandsias-headless-*
 # catch Rust/obj artifacts and node_modules even if they ever land OUTSIDE a target*/ dir.
 # 723-ydmk: extended to the executable/linkable extensions actually seen in the
 # leaked history (.so was among them; *.o/*.rlib alone missed every one of the
-# three known leaks). Tracked-file enforcement is scripts/check-no-tracked-binaries.sh —
+# three known leaks). Tracked-file enforcement is scripts/lua/check-no-tracked-binaries.lua —
 # an ignore rule is inert for anything already tracked.
 node_modules/
 *.rlib
@@ -171,3 +180,7 @@ node_modules/
 *.wasm
 *.pdb
 .claude/settings.local.json
+
+# 1964-ppid: tempfile dirs a test leaves in a crate (an isolated podman store
+# swept pause.pid onto trunk in 8440f948f).
+/crates/*/.tmp*/

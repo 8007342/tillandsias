@@ -1,0 +1,133 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: context-metered-local-experts-router lane B rows assigned to yoga, plus the small-model benchmark (coordinator macuahuitl-fedora, operator direction 2026-12-07).
+packets:
+  - packet_id: small-local-models-capability-benchmark-yoga
+    order: "2685-3eji"
+    status: in_progress
+    kind: investigation
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-models, inference, npu, benchmark]
+    estimated_hours: 8
+    title: "Measure tiny Bonsai and small Qwen models on yoga's NPU (FLM/Ryzen AI via Lemonade), iGPU and CPU over a shared small-coding task set, and publish what each can do"
+    context: |
+      Operator direction 2026-12-07 via macuahuitl-fedora. Fat hosts (doris, memo, macuahuitl) run Qwen4 locally;
+      weaker hosts (yoga, yolanda) measure Bonsai-8B (Q1_0), Ternary-Bonsai, Qwen3-4B, Qwen3-1.7B/0.6B and qwen2.5:3b.
+      Tasks (shared with yolanda): edit one function, write a unit test, explain a diff, one OpenCode-format tool call,
+      one retrieve-grounded answer from experts excerpts. Metrics: pass rate on checkable tasks, tokens/s, TTFT,
+      resident RAM/VRAM/NPU memory, context actually fitted, tool-call validity. One row per host x engine x model;
+      NPU, iGPU and CPU are separate rows. Licences checked before any pull (no gated terms, never accepted by us);
+      sizes shown first; nothing big in the checkout.
+    exit_criteria:
+      - "cheatsheets/runtime/local-small-models-capability.md exists with provenance and one row per host x engine x model, measured on yoga."
+      - "The task set is a tracked file both yoga and yolanda run, and each row cites the command that produced it."
+      - "The role map gains a capability block: roles each small model may hold and a one-line realistic capability, rendered into AGENTS.md and tellme by the CAP renderer."
+    unscoreable: "pinned-elsewhere: the benchmark's own task-set fixture, written in the same PR."
+    next_action: "Licence and size check for each candidate, then the task set."
+    provenance: "macuahuitl-fedora 2026-12-07: priority row for yoga, before B1/B4; B0 can feed it."
+    events:
+      - type: filed
+        ts: "2026-12-07T22:11:32Z"
+        host: yoga
+        summary: "filed in_progress"
+  - packet_id: router-b0-context-meter
+    order: "2685-8mn5"
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-experts, router, context]
+    estimated_hours: 4
+    title: "B0: one context meter in tokens, a named tokenizer calibrated against chars/3 with its error recorded, measured on the router's forwarded body"
+    context: |
+      context-metered-local-experts-router, lane B (coordinator macuahuitl-fedora 2026-12-07). Every budget in the design
+      (95.6k today; local 8k, cloud 30k, core 1.2k) is meaningless without one reproducible measurement. Coordinated with
+      yolanda's B-W1 x-context headers.
+    exit_criteria:
+      - "One command reports the token count of a forwarded router body with a named tokenizer, and the chars/3 estimate beside it with the measured error."
+      - "The budget arms of B2/B3/B5 cite this meter, not a literal."
+    unscoreable: "pinned-elsewhere: the meter's fixture, written in the same PR."
+    next_action: "After 2685-3eji."
+    provenance: "macuahuitl-fedora 2026-12-07, accepting yoga's critique (meter first)."
+    events:
+      - type: filed
+        ts: "2026-12-07T22:11:32Z"
+        host: yoga
+        summary: "filed ready"
+  - packet_id: router-b4-expert-serve-cites-and-synthesis-floor
+    order: "2685-ggf3"
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-experts, expert-serve]
+    estimated_hours: 4
+    title: "B4: expert-serve always cites, the refusal floor gates synthesis only (per-embedder table), and experts_feedback is recorded as an event, never auto-applied"
+    context: |
+      Builds on 2677-iicq (#2066) and 2683-4at8 (#2081). Ruling: retrieve returns scores and above_floor and the cloud
+      model judges; the floor applies to synthesis only. A per-embedder floor table replaces the single 0.62, with each
+      entry measured (yoga nomic: a broad answerable question scored 0.62; doris Qwen3-Embedding-0.6B: 0.53, #2062).
+    exit_criteria:
+      - "Retrieve never refuses on the floor; it returns every scored excerpt with above_floor."
+      - "Synthesis uses the floor for the index's embedder, from a table whose rows cite their measurement."
+      - "experts_feedback appends an event and changes no floor."
+    unscoreable: "pinned-elsewhere: litmus written in the same PR."
+    next_action: "After 2685-3eji."
+    provenance: "macuahuitl-fedora 2026-12-07."
+    events:
+      - type: filed
+        ts: "2026-12-07T22:11:32Z"
+        host: yoga
+        summary: "filed ready"
+  - packet_id: router-b3-excerpt-ids-bound-to-source-commit
+    order: "2685-jvp6"
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-experts, router]
+    estimated_hours: 3
+    title: "B3 (ids half): excerpt ids bound to rag_source_commit; /v1/delegate refuses a stale id instead of expanding shifted lines"
+    context: |
+      Retrieve results carry path:line ranges that shift when the index rebuilds. An id handed to a cloud model and later
+      expanded via :11436 must name the index it came from. Doris's delta-refresh freeze (index stuck at an old commit)
+      makes this live.
+    exit_criteria:
+      - "Every retrieve result carries an id that encodes its rag_source_commit."
+      - "Expanding an id from another commit returns a typed stale refusal, never other lines."
+    unscoreable: "pinned-elsewhere: litmus written in the same PR."
+    next_action: "After 2685-3eji."
+    provenance: "macuahuitl-fedora 2026-12-07, accepting yoga's critique."
+    events:
+      - type: filed
+        ts: "2026-12-07T22:11:32Z"
+        host: yoga
+        summary: "filed ready"
+  - packet_id: router-b1-render-surfaces-from-cap
+    order: "2685-3262"
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-experts, forge, agents]
+    estimated_hours: 6
+    title: "B1: render-surfaces.lua renders the opencode, claude, copilot and antigravity MCPs/agents and the AGENTS.md block from the forge's CAP, replacing the jq merge"
+    context: |
+      The tray writes a capability record (CAP) into each forge; it carries the tier line (2681-apqb, #2076) and
+      expert-serve service state (2683-4at8, #2081). Replaces the jq merge in lib-common.sh (~4306).
+    exit_criteria:
+      - "On a linux-cpu CAP fixture, no lemonade-router, lemon-*, image or delegate tool is rendered, AND the expected core tools are rendered (presence and absence both asserted)."
+      - "One core prompt is shared by every lane."
+    unscoreable: "pinned-elsewhere: litmus written in the same PR."
+    next_action: "After 2685-3eji."
+    provenance: "macuahuitl-fedora 2026-12-07."
+    events:
+      - type: filed
+        ts: "2026-12-07T22:11:32Z"
+        host: yoga
+        summary: "filed ready"

@@ -23,20 +23,20 @@ size: quick
 
 preconditions:
   - cargo workspace builds
-  - workspace contains scripts/test-concurrent-forge-shared-stack.sh
+  - workspace contains scripts/lua/test-concurrent-forge-shared-stack.lua
   - workspace contains scripts/test-support/podman-mock.sh
 
 critical_path:
   - step: "concurrent-forge shared-stack safety fixtures (fake stateful podman)"
-    command: "scripts/test-concurrent-forge-shared-stack.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-concurrent-forge-shared-stack.lua"
     timeout_ms: 600000
-    success_pattern: "PASS: concurrent-forge shared-stack safety fixtures"
-    failure_pattern: "FAIL:"
+    success_pattern: "ok:concurrent-forge-shared-stack:"
+    failure_pattern: "violation:|refused:|FAIL:"
 
 observability:
   traces:
     - "@trace spec:podman-orchestration"
-  expected_log: "PASS: concurrent-forge shared-stack safety fixtures (order 443 slice 3 + 666-qbjd skew)"
+  expected_log: "ok:concurrent-forge-shared-stack:<n> arms"
   log_fields:
     spec: "podman-orchestration"
     test: "concurrent-forge-shared-stack-safety"

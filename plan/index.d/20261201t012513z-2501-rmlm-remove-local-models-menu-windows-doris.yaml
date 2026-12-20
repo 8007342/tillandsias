@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-12-01, by the operator's order.
+packets:
+- packet_id: the-tray-shows-no-local-models-submenu-until-the-operator-approves-one
+  order: 2501-rmlm
+  status: in_progress
+  kind: bug
+  priority: p0
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [tray, ux, windows, local-models]
+  size: S
+  implementer_tier: sonnet
+  estimated_hours: 1
+  title: 'Remove the unapproved "Local models" tray submenu (2478-lcal) from the next release. Tray menu changes need the operator''s approval'
+  context: >-
+    The operator, 2026-12-01, on v56.11.30.1 with TILLANDSIAS_LEMONADE_RELAY=1: "There's a ginormous Local Models in our tray that does not belong. I never authorized it. Any menu and UX updates require my approval. Remove that menu from the tray for the next release."
+    - 2478-lcal shipped the submenu dark behind the relay flag with the coordinator's agreement, which is not the operator's approval.
+    - This row removes the paint and the click routing in notify_icon.rs and the Win32 glue.
+    - The pure model (local_models_menu, click_role, ConsentBook, PERMISSIVE_SPDX) stays, unwired, for a future approved surface.
+    - The 2493-lcal live check (the submenu dialog) is withdrawn.
+    - A new model-download surface needs a spec row approved by the operator first.
+  exit_criteria:
+  - 'RED: the_tray_paints_no_local_models_submenu fails against linux-next notify_icon.rs.'
+  - 'GREEN: it passes, and the tray suite, clippy -D warnings and fmt are clean on Windows.'
+  - 'Live, on the next release: no Local models item with the relay flag on.'
+  verifiable_closure: 'cargo test -p tillandsias-windows-tray the_tray_paints_no_local_models_submenu'
+  next_action: 'Land, then live-check on the next Windows release.'
+  provenance: 'doris-windows 2026-12-01, by the operator''s order.'
+  events:
+  - {type: filed, ts: '2026-12-01T01:25:13Z', host: doris-windows, summary: 'filed with its fix by the operator''s order'}

@@ -25,8 +25,8 @@ size: quick
 
 preconditions:
   - workspace contains scripts/test-support/litmus-fake-podman-guard.sh
-  - workspace contains scripts/test-litmus-fake-podman-hermetic.sh
-  - workspace contains scripts/test-image-build-convergence.sh
+  - workspace contains scripts/lua/test-litmus-fake-podman-hermetic.lua
+  - workspace contains scripts/lua/test-image-build-convergence.lua
   - shell utilities (bash, grep, find) are available in PATH
 
 critical_path:
@@ -35,12 +35,12 @@ critical_path:
     timeout_ms: 5000
     expected_behavior: "ok: guard-noop-outside-fake"
 
-  - step: "the incident fixture sources the guard with a fixture-owned, trap-cleaned shim dir"
-    command: "grep -q 'litmus-fake-podman-guard.sh' scripts/test-image-build-convergence.sh && grep -q 'LITMUS_FAKE_PODMAN_BIN_DIR=\"$tmp/fake-podman\"' scripts/test-image-build-convergence.sh && echo 'ok: fixture-sources-guard'"
+  - step: "the incident fixture sources the guard with a fixture-owned shim dir inside its own scratch (removed by its cleanup)"
+    command: "grep -q 'litmus-fake-podman-guard.sh' scripts/lua/test-image-build-convergence.lua && grep -q 'LITMUS_FAKE_PODMAN_BIN_DIR = TMP .. \"/fake-podman\"' scripts/lua/test-image-build-convergence.lua && echo 'ok: fixture-sources-guard'"
     timeout_ms: 3000
     expected_behavior: "ok: fixture-sources-guard"
 
   - step: "hermetic suite: spy-zero, injected-failure residue-freedom, verdict parity"
-    command: "bash scripts/test-litmus-fake-podman-hermetic.sh 2>&1 | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-fake-podman-hermetic.lua"
     timeout_ms: 120000
-    expected_behavior: "ok: all fake-podman-hermetic scenarios passed"
+    expected_behavior: "ok:litmus-fake-podman-hermetic:7 arms"

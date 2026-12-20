@@ -1,0 +1,38 @@
+# @trace order:2679-v7nr, spec:ci-release
+name: litmus:smoke-reset-spares-toolbox
+spec: ci-release
+description: >
+  ORDER 2679-v7nr. Step 2 of the destructive smoke skills ran
+  `podman system reset --force`, which empties the user's whole rootless store.
+  On v56.12.6.1 that took the host's cargo toolbox `tillandsias-builder` with it.
+  The operator ruled that the smoke wipes Tillandsias' own substrate only.
+  scripts/lua/tillandsias-substrate-reset.lua is that scoped wipe. It never
+  plans a container labelled com.github.containers.toolbox, nor the image such
+  a container runs, even when the container's name has the tillandsias- prefix.
+
+  The arms run against a fake podman (TILLANDSIAS_PODMAN_BIN), so no real
+  store is read or changed. A toolbox-labelled tillandsias-builder is missing
+  from the dry-run plan, and a tillandsias.lane-labelled container is listed.
+  Negative controls: an unrelated container, volume and image are never
+  planned, and --verify must FAIL (exit 1) while owned objects are present,
+  so the plan really is present. A mutant store without the toolbox label
+  DOES plan tillandsias-builder, which shows the label is what spares it.
+severity: critical
+size: instant
+phase: pre-build
+preconditions:
+  - workspace contains scripts/lua/tillandsias-substrate-reset.lua
+  - workspace contains scripts/lua/test-tillandsias-substrate-reset.lua
+critical_path:
+  - step: "toolbox kept, owned containers listed, negative controls hold (6/6)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-tillandsias-substrate-reset.lua 2>&1"
+    expected_behavior: "ok:tillandsias-substrate-reset:6 arms"
+    assert_exit: 0
+    assert_output_contains: "ok:tillandsias-substrate-reset:6 arms"
+    timeout_ms: 120000
+  - step: "negative control: no mode is refused, never read as a wipe"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/tillandsias-substrate-reset.lua 2>&1; echo rc=$?"
+    expected_behavior: "could-not-run usage line, exit 3"
+    assert_exit: 0
+    assert_output_contains: "rc=3"
+    timeout_ms: 30000

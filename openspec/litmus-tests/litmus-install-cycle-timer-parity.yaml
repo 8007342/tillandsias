@@ -1,0 +1,30 @@
+# @trace order:2743-hqkg, order:856-s56y
+name: litmus:install-cycle-timer-parity
+spec: ci-release
+phase: pre-build
+description: scripts/lua/install-cycle-timer.lua, the Lua port of the retired scripts/install-cycle-timer.sh, agrees with the shell original (read from git history at a pinned sha) on seven arms — install with linger already on, enabled now, or refused; no user session; enable refused; template missing; uninstall — in verdict, exit code, rendered unit bytes and the systemctl/loginctl call log, against stub commands and a scratch XDG_CONFIG_HOME, never the live session; three mutants each redden an arm
+severity: medium
+size: quick
+
+preconditions:
+  - workspace contains scripts/lua/install-cycle-timer.lua and scripts/lua/test-install-cycle-timer.lua
+  - git history contains ceda9cc7e (the shell original)
+
+critical_path:
+  - step: "seven parity arms against the shell original, plus three mutants that must each redden an arm"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/test-install-cycle-timer.lua"
+    timeout_ms: 300000
+    expected_behavior: "ok:install-cycle-timer-parity:7-arms:3-mutants"
+
+observability:
+  traces:
+    - "@trace order:2743-hqkg"
+  expected_log: "ok:install-cycle-timer-parity:7-arms:3-mutants"
+  log_fields:
+    spec: "ci-release"
+    test: "install-cycle-timer-parity"
+    artifact: "scripts/lua/install-cycle-timer.lua + scripts/lua/test-install-cycle-timer.lua"
+
+rollback:
+  on_failure: "read the arm named in the violation line; the arm table is at the top of scripts/lua/test-install-cycle-timer.lua"
+  command: "cat scripts/lua/test-install-cycle-timer.lua"

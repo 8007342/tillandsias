@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: opencode-harness-install-fails-on-fresh-reset-windows
+    field: status
+    value: completed
+    ts: "2026-12-05T19:56:40Z"
+    host: yolanda
+
+events:
+  - packet_id: opencode-harness-install-fails-on-fresh-reset-windows
+    event:
+      type: completed
+      ts: "2026-12-05T19:56:40Z"
+      host: yolanda
+      summary: |-
+        status 'completed' with evidence_refs: v56.12.5.1 in-place Windows smoke on yolanda: §4 lane printed SMOKE-AGENT-OK alone on a line, rc=0; attest ref refs/attest/smoke/msys/9fc9a96099abd14c425ded72d7a154e1ec169e9e = pass; fix #1848 (5bc49649a)
+  - packet_id: opencode-harness-install-fails-on-fresh-reset-windows
+    event:
+      type: note
+      ts: "2026-12-05T19:56:40Z"
+      host: yolanda
+      summary: |-
+        exit criterion met on the cut carrying #1848

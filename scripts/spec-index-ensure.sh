@@ -80,7 +80,7 @@
 # refusal is typed and this would not be. The dev/runtime model split those
 # variables encode is already settled (lib-dev-env.sh, checked by
 # check-dev-embed-model-agreement.sh); the ROOT/serving-dir resolution is kept
-# in step by check-spec-index-resolution-agreement.sh for the same reason.
+# in step by check-spec-index-resolution-agreement.lua for the same reason.
 #
 # ORDER ALIGNMENT IS THE CORRECTNESS PROPERTY. vectors.jsonl line N must be the
 # embedding of chunks.jsonl line N; spec-retrieve pairs them by position and
@@ -101,6 +101,10 @@
 #   scripts/spec-index-ensure.sh
 #   scripts/spec-index-ensure.sh --where     # print the resolved tier, no build
 set -uo pipefail
+
+# 1247-amcu: every refusal says why it refused and what would clear it, on
+# stderr, so the verdict token on stdout stays what callers parse.
+_afford() { printf '  why: %s\n  remedy: %s\n' "$1" "$2" >&2; }
 
 # Portable SHA-256 (851-28b5): coreutils sha256sum on Linux/forge/WSL; stock
 # macOS before 13 ships only `shasum`. Identical "<hex>  <name>" output.
@@ -137,7 +141,7 @@ fi
 #     is silently ABSENT rather than loudly missing, which is how the embedding
 #     step stayed unwritten on every host for weeks. Agreement is proven
 #     BEHAVIOURALLY — the block is extracted from each file and executed under
-#     one env — by scripts/check-spec-index-resolution-agreement.sh. Edit all
+#     one env — by scripts/lua/check-spec-index-resolution-agreement.lua. Edit all
 #     three together or that guard goes red.
 #
 #     Precedence, highest first:
@@ -367,7 +371,17 @@ else
     _sie_verdict="skip:embed-endpoint:helper-absent:$_sie_embed_lib"
 fi
 EMBED_EP="${TILLANDSIAS_EMBED_ENDPOINT:-}"
-EMBED_MODEL="${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}"
+# ORDER 2844-7aax: the default follows the backend, and an ollama name is
+# never sent to (or keyed in the chunk store for) a Lemonade endpoint.
+if declare -F embed_model_for_backend >/dev/null 2>&1; then
+    EMBED_MODEL="${TILLANDSIAS_EMBED_MODEL:-$(embed_model_for_backend "$EMBED_EP")}"
+    if ! _sie_guard="$(embed_model_guard "$EMBED_EP" "$EMBED_MODEL")"; then
+        _afford "the embed model is an ollama name but the endpoint is Lemonade, so every embed would 404 and the chunk store would be keyed under the wrong model" "unset TILLANDSIAS_EMBED_MODEL (the Lemonade id is derived) or set a Lemonade id such as Qwen3-Embedding-0.6B-GGUF"; echo "blocked:spec-index:$_sie_guard"
+        exit 1
+    fi
+else
+    EMBED_MODEL="${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}"
+fi
 BATCH="${TILLANDSIAS_SPEC_INDEX_BATCH:-64}"
 # nomic-embed-text truncates past its context anyway; cutting here keeps one
 # oversized chunk from failing a whole batch and stalling the build.
@@ -395,7 +409,30 @@ done
 # recurring, and CARGO_TARGET_DIR moves it (783-jdeh).
 # shellcheck source=scripts/plan-binary-probe.sh
 . "$ROOT/scripts/plan-binary-probe.sh"
-PLAN_BIN="$(resolve_plan_binary)" || { echo "skip:spec-index:no-plan-binary"; exit 0; }
+# ORDER 2683-3q5h: the image's tillandsias-plan first, unless this checkout's
+# crates/tillandsias-plan is newer than the commit the image was built from.
+# The rule is ONE module, lua/plan-image-bin.lua, which lib-common.sh's
+# forge_experts_use_image_binary also runs; this never re-derives it. An
+# explicit TILLANDSIAS_PLAN_BIN still wins, and off-image (no image binary or
+# no module) this is exactly resolve_plan_binary.
+_sie_plan_binary() {
+    local img lua="" c verdict
+    if [ -z "${TILLANDSIAS_PLAN_BIN:-}" ]; then
+        img="${FORGE_IMAGE_PLAN_BIN:-/usr/local/bin/tillandsias-plan}"
+        for c in "${FORGE_PLAN_IMAGE_BIN_LUA:-}" /usr/local/lib/tillandsias/lua/plan-image-bin.lua "$ROOT/images/default/lua/plan-image-bin.lua"; do
+            if [ -n "$c" ] && [ -r "$c" ]; then lua="$c"; break; fi
+        done
+        if [ -x "$img" ] && [ -n "$lua" ]; then
+            verdict="$("$img" script run --helper "$lua" -- \
+                "${FORGE_IMAGE_PLAN_COMMIT_FILE:-/usr/local/lib/tillandsias/policy-bin/source-commit}" "$ROOT" 2>/dev/null)" || verdict=""
+            case "$verdict" in
+                "image "*) printf '%s\n' "$img"; return 0 ;;
+            esac
+        fi
+    fi
+    resolve_plan_binary
+}
+PLAN_BIN="$(_sie_plan_binary)" || { echo "skip:spec-index:no-plan-binary"; exit 0; }
 
 # PROVE THE DESTINATION IS WRITABLE BEFORE DOING TWELVE MINUTES OF WORK.
 # Learned the expensive way on 2026-08-17: this script embedded all 9909 chunks
@@ -417,6 +454,7 @@ if ! mkdir -p "$INDEX_ROOT" 2>/dev/null || [ ! -w "$INDEX_ROOT" ]; then
 fi
 
 _refuse_unwritable() {
+    # affordance-ok: the stderr block right after this verdict says why it refused and what to do
     echo "blocked:spec-index:destination-unwritable:$INDEX_ROOT"
     {
         echo "Cannot write the spec index to '$INDEX_ROOT'."
@@ -457,28 +495,74 @@ _refuse_unwritable() {
 # derivation applies to an explicit endpoint (967-xq5e).
 _stage_parent="${TILLANDSIAS_SPEC_INDEX_TMPDIR:-$INDEX_ROOT}"
 mkdir -p "$_stage_parent" 2>/dev/null || true
+
+# ── OWNERSHIP OF LOCK AND STAGING (order 2828-f77a) ─────────────────────────
+# The root lives on the per-project cache VOLUME, which outlives the forge. A
+# forge removed mid-build (podman rm -f: SIGKILL, no EXIT trap) leaves its
+# .build.lock and its staging dir behind, and the pid inside names a process in
+# a pid namespace that no longer exists. `kill -0` from the next forge then
+# asks about an unrelated pid — often alive (small container pids repeat) — so
+# the dead lock read `already-building` forever, no batch ever ran, and the
+# chunk store never grew (lenovinha 2026-12-12: reused=0 on every launch, four
+# leaked staging dirs). So each owner records host (uname -n: the container) +
+# pid, and the live builder touches its pid file after every batch. An owner is
+# stale when it is on THIS host and its pid is dead, or on another host and its
+# heartbeat is older than TILLANDSIAS_SPEC_INDEX_STALE_S (a live foreign builder
+# on a shared volume heartbeats well inside that; the default 900 s exceeds
+# the 300 s ceiling on one embed request).
+_SI_HOST="$(uname -n 2>/dev/null || echo unknown)"
+_si_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
+_si_owner_stale() {
+    local d="$1" pid host ref age
+    pid="$(tr -d '[:space:]' < "$d/pid" 2>/dev/null)" || pid=""
+    host="$(tr -d '[:space:]' < "$d/host" 2>/dev/null)" || host=""
+    if [ -n "$pid" ] && [ "$host" = "$_SI_HOST" ]; then
+        kill -0 "$pid" 2>/dev/null && return 1
+        return 0
+    fi
+    ref="$d/pid"; [ -e "$ref" ] || ref="$d"
+    age=$(( $(date +%s) - $(_si_mtime "$ref") ))
+    [ "$age" -gt "${TILLANDSIAS_SPEC_INDEX_STALE_S:-900}" ]
+}
+_si_claim() { printf '%s\n' "$$" > "$1/pid"; printf '%s\n' "$_SI_HOST" > "$1/host"; }
+for _si_d in "$_stage_parent"/.spec-index-ensure.*; do
+    [ -d "$_si_d" ] || continue
+    if _si_owner_stale "$_si_d"; then
+        rm -rf "$_si_d" && echo "spec-index: removed stale staging dir $_si_d (2828-f77a)" >&2
+    fi
+done
 work="$(mktemp -d "$_stage_parent/.spec-index-ensure.XXXXXX" 2>/dev/null)" || {
     # Fall back to the ambient TMPDIR rather than refusing: a host whose index
     # root is momentarily unwritable is worse off with no build at all than
     # with the pre-964-zedm behaviour.
     work="$(mktemp -d "${TMPDIR:-/tmp}/spec-index-ensure.XXXXXX")" || {
-        echo "blocked:spec-index:no-tmpdir"; exit 1; }
+        _afford "no staging directory could be made under the index root or under TMPDIR, so nothing can be built" "free space or fix permissions on TMPDIR (or point TMPDIR at a writable directory), then re-run scripts/spec-index-ensure.sh"; echo "blocked:spec-index:no-tmpdir"; exit 1; }
     echo "spec-index: staging in ${TMPDIR:-/tmp} — could not create a staging dir under $_stage_parent (964-zedm)" >&2
 }
+_si_claim "$work"
 LOCK_DIR=""
 _cleanup() {
     rm -rf "$work"
-    [ -n "$LOCK_DIR" ] && rm -rf "$LOCK_DIR"
+    [ -n "$LOCK_DIR" ] && rm -rf "$LOCK_DIR" "$INDEX_ROOT/.build.progress"
     return 0
 }
 trap _cleanup EXIT
+# 2810-m76n: stop on the forge closing. Kill the in-flight embed request so
+# the embedder is released, then exit through _cleanup (lock and staging go).
+_curl_pid=""
+_on_stop() {
+    [ -n "$_curl_pid" ] && kill "$_curl_pid" 2>/dev/null
+    _afford "the build was stopped by a signal (the forge closing); finished batches are already in the chunk store" "nothing to clear: the next run of scripts/spec-index-ensure.sh embeds only the chunks this one had not"; echo "blocked:spec-index:stopped"
+    exit 143
+}
+trap _on_stop TERM HUP INT
 
 # ── CHUNK AND FINGERPRINT FIRST, LOCK ONLY IF WE MUST BUILD ──────────────────
 # 25ms of chunking buys the ability to answer "already published?" without
 # serialising behind a twelve-minute builder. This ordering IS the packet.
 "$PLAN_BIN" spec-index --root "$ROOT" --out "$work" >/dev/null 2>&1 || {
-    echo "blocked:spec-index:chunker-failed"; exit 1; }
-[ -s "$work/chunks.jsonl" ] || { echo "blocked:spec-index:no-chunks"; exit 1; }
+    _afford "tillandsias-plan spec-index (the chunker) failed on this checkout, so there is nothing to embed" "run tillandsias-plan spec-index --root <checkout> --out <dir> by hand to see its error; rebuild the binary if it is stale (cargo build --release -p tillandsias-plan)"; echo "blocked:spec-index:chunker-failed"; exit 1; }
+[ -s "$work/chunks.jsonl" ] || { _afford "the chunker ran but wrote no chunks, which means it found no specs under this root" "check that openspec/specs/ exists in the checkout this script resolved, and set TILLANDSIAS_SPEC_INDEX_CHECKOUT if it picked the wrong one"; echo "blocked:spec-index:no-chunks"; exit 1; }
 
 n_chunks="$(wc -l < "$work/chunks.jsonl" | tr -d '[:space:]')"
 
@@ -591,9 +675,11 @@ fi
 # builders on one endpoint, which is exactly what this exists to prevent.
 LOCK_DIR="$INDEX_ROOT/.build.lock"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-    # A stale lock from a killed builder must not wedge the index forever.
-    if [ -f "$LOCK_DIR/pid" ] && ! kill -0 "$(cat "$LOCK_DIR/pid" 2>/dev/null)" 2>/dev/null; then
-        rm -rf "$LOCK_DIR"
+    # A stale lock from a killed builder must not wedge the index forever
+    # (2828-f77a: dead here, or a foreign owner whose heartbeat stopped).
+    if _si_owner_stale "$LOCK_DIR"; then
+        echo "spec-index: reclaimed stale build lock (pid $(cat "$LOCK_DIR/pid" 2>/dev/null) on $(cat "$LOCK_DIR/host" 2>/dev/null || echo unknown-host)) (2828-f77a)" >&2
+        rm -rf "$LOCK_DIR" "$INDEX_ROOT/.build.progress"
         mkdir "$LOCK_DIR" 2>/dev/null || { LOCK_DIR=""; echo "skip:spec-index:locked"; exit 0; }
     else
         LOCK_DIR=""
@@ -601,7 +687,11 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
         exit 0
     fi
 fi
-printf '%s\n' "$$" > "$LOCK_DIR/pid"
+_si_claim "$LOCK_DIR"
+# 2828-f77a: progress from the moment the lock is held, so a reader in this
+# window answers not-ready:spec-index:building, never unsupported. The todo is
+# the whole corpus until the delta below narrows it.
+printf '0 %s %s %s\n' "$n_chunks" "$n_chunks" "$(date +%s)" > "$INDEX_ROOT/.build.progress" 2>/dev/null || true
 
 # DOUBLE-CHECK UNDER THE LOCK. Another builder may have published this exact
 # fingerprint between our miss above and our acquisition here; re-embedding it
@@ -617,7 +707,7 @@ fi
 jq -c --argjson max "$MAX_CHARS" \
     '((.text // "") | .[0:$max]) | if (. | length) == 0 then " " else . end' \
     "$work/chunks.jsonl" > "$work/texts.jsonl" || {
-    echo "blocked:spec-index:text-extract-failed"; exit 1; }
+    _afford "jq could not extract chunk text from chunks.jsonl, so the chunk file is malformed or jq is missing" "check that jq runs here and that chunks.jsonl is one JSON object per line with a text field; re-run after fixing the chunker output"; echo "blocked:spec-index:text-extract-failed"; exit 1; }
 
 # ── DELTA RE-EMBED (order 552) ──────────────────────────────────────────────
 #
@@ -686,6 +776,54 @@ if [ "$DELTA" = "1" ]; then
     fi
 fi
 
+# ── ORDER 2810-m76n: THE CHUNK STORE OUTLIVES THE FORGE AND THE RUN ─────────
+#
+# MEASURED on yolanda-windows 2026-12-11: every cold forge launch logged
+#     spec-index:delta reused=0 embed=32850 of 32850
+# at ~16 chunks/s, about 34 minutes. The generation loop above can only reuse
+# a PUBLISHED generation, and nothing is published until the LAST batch lands:
+# a forge closed at minute 30 threw away 30 minutes of vectors (the staging
+# dir is removed by the EXIT trap, or orphaned under a SIGKILL and never
+# read), so the next forge started from zero again, and again.
+#
+# The store is a per-chunk, append-as-you-go cache:
+#   <store>/<key>/vectors.tsv   content_hash <TAB> vector, appended per batch
+#   <store>/<key>/.key          what the key was hashed from (human-readable)
+#   <store>/<key>/.dims         vector length, written by the first batch
+# <key> = sha256(model, doc prefix, TILLANDSIAS_EMBED_DIMS or "native",
+# MAX_CHARS). A different embedder id, prefix, requested dims or truncation
+# lands in a DIFFERENT directory, so vectors are never reused across them; a
+# server that changes its native dims under the same id is caught by .dims
+# (lines of another length are ignored, and a mismatching batch refuses and
+# retires the store). A torn last line from a kill fails the `[...]` shape
+# test and is ignored.
+#
+# Location: TILLANDSIAS_SPEC_INDEX_STORE, else <index root>/.chunk-store. The
+# forge exports the former under its per-project cache volume
+# (tillandsias-forge-cache-<project> at /home/forge/.cache/tillandsias-project),
+# which survives --rm. Dot-prefixed, so the generation glob and pruning skip it.
+STORE_DIR=""
+if [ "$DELTA" = "1" ]; then
+    _st_key_text="$(printf 'model=%s\nprefix=%s\ndims=%s\nmax_chars=%s\n' \
+        "$EMBED_MODEL" "${TILLANDSIAS_EMBED_DOC_PREFIX:-}" "${TILLANDSIAS_EMBED_DIMS:-native}" "$MAX_CHARS")"
+    _st_key="$(printf '%s' "$_st_key_text" | "${PORTABLE_SHA256[@]}" | cut -c1-16)"
+    STORE_DIR="${TILLANDSIAS_SPEC_INDEX_STORE:-$INDEX_ROOT/.chunk-store}/$_st_key"
+    if mkdir -p "$STORE_DIR" 2>/dev/null && [ -w "$STORE_DIR" ]; then
+        [ -f "$STORE_DIR/.key" ] || printf '%s' "$_st_key_text" > "$STORE_DIR/.key"
+        touch "$STORE_DIR/vectors.tsv"
+        _st_dims="$(cat "$STORE_DIR/.dims" 2>/dev/null | tr -d '[:space:]')"
+        awk -F'\t' -v d="$_st_dims" '
+            $1 != "" && $2 ~ /^\[.*\]$/ { v = $2; if (d != "" && gsub(/,/, ",", v) + 1 != d + 0) next; print }
+        ' "$STORE_DIR/vectors.tsv" >> "$work/reuse.tsv"
+        awk -F'\t' '!seen[$1]++ && $1 != "" && $2 != ""' "$work/reuse.tsv" > "$work/reuse-uniq.tsv"
+        mv "$work/reuse-uniq.tsv" "$work/reuse.tsv"
+        echo "spec-index:store=$STORE_DIR" >&2
+    else
+        echo "spec-index: chunk store $STORE_DIR is not writable; progress will not persist (2810-m76n)" >&2
+        STORE_DIR=""
+    fi
+fi
+
 # Per-chunk decision, in chunk order: REUSE <vector> or EMBED.
 jq -r '.content_hash // ""' "$work/chunks.jsonl" > "$work/hashes.txt"
 paste -d '\t' "$work/hashes.txt" "$work/texts.jsonl" > "$work/plan.tsv"
@@ -695,19 +833,59 @@ BEGIN { while ((getline l < reuse) > 0) { i = index(l, "\t"); if (i) v[substr(l,
 ' "$work/plan.tsv" > "$work/decisions.tsv"
 
 awk -F'\t' '$1=="E"{print $2}' "$work/decisions.tsv" > "$work/todo-texts.jsonl"
+# The hashes of the chunks to embed, aligned line-for-line with todo-texts, so
+# each finished batch can be appended to the chunk store (2810-m76n).
+paste -d '\t' "$work/hashes.txt" "$work/decisions.tsv" | awk -F'\t' '$2=="E"{print $1}' > "$work/todo-hashes.txt"
 n_reused="$(awk -F'\t' '$1=="R"' "$work/decisions.tsv" | wc -l | tr -d '[:space:]')"
 n_todo="$(wc -l < "$work/todo-texts.jsonl" | tr -d '[:space:]')"
 printf 'spec-index:delta reused=%s embed=%s of %s\n' "$n_reused" "$n_todo" "$n_chunks" >&2
 
 mkdir -p "$work/b"
 if [ "$n_todo" -gt 0 ]; then
+    split -l "$BATCH" -a 5 -d "$work/todo-hashes.txt" "$work/b/hash-" || {
+        _afford "split could not cut the chunk hashes into batches" "check free space in the staging directory, then re-run"; echo "blocked:spec-index:split-failed"; exit 1; }
     split -l "$BATCH" -a 5 -d "$work/todo-texts.jsonl" "$work/b/part-" || {
-        echo "blocked:spec-index:split-failed"; exit 1; }
+        _afford "split could not cut the texts to embed into batches of TILLANDSIAS_SPEC_INDEX_BATCH lines" "check free space in the staging directory and that the batch size is a positive integer, then re-run"; echo "blocked:spec-index:split-failed"; exit 1; }
 fi
 
+# ORDER 2286-5agy. A HOOK-STARTED REBUILD YIELDS. On lenovinha a cold CPU build
+# held ~8 cores for over an hour beside gates and preflights, and cost a judged
+# door (contention foreign:55 %). The load is the embedder's, in its container,
+# so a nice on this script cannot reach it: the build waits BETWEEN batches while
+# a build.sh gate or preflight runs on this host. Opt-in (the hook sets
+# TILLANDSIAS_SPEC_INDEX_YIELD=1): a forge launch that needs the index never
+# waits. Bounded: after TILLANDSIAS_SPEC_INDEX_YIELD_MAX seconds in all it stops
+# yielding, so a host that always gates still gets an index.
+_gate_running() {
+    # argv position, not a substring: a shell whose TEXT names build.sh (an
+    # agent's command, an editor) is not a gate. Reads every line; never `exit`s
+    # early on a pipe from ps (SIGPIPE).
+    ps -eo args= 2>/dev/null | awk '
+        { s = ($1 ~ /(^|\/)(ba)?sh$/) ? 2 : 1
+          if ($s ~ /(^|\/)build\.sh$/) for (i = s + 1; i <= NF; i++) if ($i ~ /^--(preflight|check|test|ci-full|ci|install)$/) hit = 1
+          if ($s ~ /(^|\/)land-queue\.sh$/) hit = 1 }
+        END { exit !hit }'
+}
+_yielded=0
+_yield_to_gates() {
+    local _max="${TILLANDSIAS_SPEC_INDEX_YIELD_MAX:-7200}"
+    [ "${TILLANDSIAS_SPEC_INDEX_YIELD:-0}" = 1 ] || return 0
+    case "$_max" in ''|*[!0-9]*) _max=7200 ;; esac
+    while [ "$_yielded" -lt "$_max" ] && _gate_running; do
+        [ "$_yielded" -gt 0 ] || echo "note:spec-index:yielding — a gate or preflight is running; the rebuild continues after it (at most ${_max}s in all)" >&2
+        sleep 15; _yielded=$((_yielded + 15))
+    done
+    return 0
+}
+
 : > "$work/new-vecs.jsonl"
+# 2812-hm9s: the embed start, recorded as the 4th progress field so a reader
+# can estimate retry_after_s from the measured rate (done / elapsed).
+_embed_started="$(date +%s)"
+printf '0 %s %s %s\n' "$n_todo" "$n_chunks" "$_embed_started" > "$INDEX_ROOT/.build.progress" 2>/dev/null || true
 for part in "$work"/b/part-*; do
     [ -e "$part" ] || break
+    _yield_to_gates
     want="$(wc -l < "$part" | tr -d '[:space:]')"
     # DOCUMENT PREFIX (864-p2rk). Several embedders are trained with an
     # asymmetric query/passage convention and are documented as REQUIRING it —
@@ -726,6 +904,7 @@ for part in "$work"/b/part-*; do
         # verdict named the step; the cause was a filesystem two layers away.
         # Same lesson as 965-sxec's refusal: a diagnosis that cannot be acted
         # on is one nobody acts on.
+        # affordance-ok: the stderr block right after this verdict says why it refused and what to do
         echo "blocked:spec-index:payload-failed"
         {
             echo "  staging dir: $work"
@@ -756,10 +935,18 @@ for part in "$work"/b/part-*; do
     # down: it replaced a wrong generic cause with a wrong specific one. An
     # error may only assert what it measured (797-5kqe). Print the server's own
     # words FIRST, and offer residency only as a hint clearly marked as a hint.
-    _http="$(curl -sS --max-time 300 -o "$work/resp.json" -w '%{http_code}' \
+    # 2810-m76n: curl runs in the background and is WAITED on, so a SIGTERM or
+    # SIGHUP (the forge closing) interrupts the wait at once, aborts the
+    # in-flight request and sends no further batch. Finished batches are
+    # already in the chunk store.
+    curl -sS --max-time 300 -o "$work/resp.json" -w '%{http_code}' \
             "$EMBED_EP/embeddings" -H 'Content-Type: application/json' \
-            -d @"$work/payload.json" 2>"$work/curl.err")"
+            -d @"$work/payload.json" >"$work/http.code" 2>"$work/curl.err" &
+    _curl_pid=$!
+    wait "$_curl_pid"
     _curl_rc=$?
+    _curl_pid=""
+    _http="$(cat "$work/http.code" 2>/dev/null)"
     if [ "$_curl_rc" -ne 0 ] || [ "${_http:-000}" -ge 400 ] 2>/dev/null; then
         # ORDER 811-28eh — NAME THE RIGHT SUBJECT.
         #
@@ -799,6 +986,7 @@ for part in "$work"/b/part-*; do
             0)  _subject="embed-endpoint-refused" ;;     # it ANSWERED, with >=400
             *)  _subject="embed-endpoint-unreachable" ;;
         esac
+        # affordance-ok: the stderr block right after this verdict says why it refused and what to do
         echo "blocked:spec-index:${_subject}"
         if [ "$_subject" = "embed-endpoint-absent" ]; then
             echo "  NOTHING IS LISTENING on ${EMBED_EP} — this is an absent endpoint," >&2
@@ -832,7 +1020,7 @@ for part in "$work"/b/part-*; do
         exit 1
     fi
     if ! jq -c '.data[].embedding' "$work/resp.json" > "$work/batch-vecs.jsonl" 2>/dev/null; then
-        echo "blocked:spec-index:embed-response-unparseable"
+        _afford "the embedding endpoint answered with a body that has no .data[].embedding, so it is not an OpenAI-style /v1/embeddings server" "check TILLANDSIAS_EMBED_ENDPOINT points at an /v1 embeddings API and the model serves embeddings; POST one input to ${EMBED_EP}/embeddings by hand to see what it returns"; echo "blocked:spec-index:embed-response-unparseable"
         exit 1
     fi
     got="$(wc -l < "$work/batch-vecs.jsonl" | tr -d '[:space:]')"
@@ -840,10 +1028,27 @@ for part in "$work"/b/part-*; do
     # input shifts every subsequent pairing, and a shifted index answers
     # plausibly and wrongly. Catch it where it happens.
     if [ "$got" != "$want" ]; then
-        echo "blocked:spec-index:batch-arity-$got-of-$want"
+        _afford "the endpoint returned a different number of vectors than inputs, which would shift every later chunk-to-vector pairing" "use an embeddings server that returns one vector per input, or lower TILLANDSIAS_SPEC_INDEX_BATCH, then re-run"; echo "blocked:spec-index:batch-arity-$got-of-$want"
         exit 1
     fi
     cat "$work/batch-vecs.jsonl" >> "$work/new-vecs.jsonl"
+    # Progress for readers (2810-m76n): "<done> <todo> <chunks> <started-epoch>" (2812-hm9s).
+    _embed_done=$(( ${_embed_done:-0} + got ))
+    printf '%s %s %s %s\n' "$_embed_done" "$n_todo" "$n_chunks" "$_embed_started" > "$INDEX_ROOT/.build.progress" 2>/dev/null || true
+    touch "$LOCK_DIR/pid" "$work/pid" 2>/dev/null || true   # heartbeat (2828-f77a)
+    # 2810-m76n: persist this batch NOW, so a killed run keeps it.
+    if [ -n "$STORE_DIR" ]; then
+        _bdims="$(head -1 "$work/batch-vecs.jsonl" | awk '{ print gsub(/,/, ",") + 1 }')"
+        _sdims="$(cat "$STORE_DIR/.dims" 2>/dev/null | tr -d '[:space:]')"
+        if [ -z "$_sdims" ]; then
+            printf '%s\n' "$_bdims" > "$STORE_DIR/.dims"
+        elif [ "$_sdims" != "$_bdims" ]; then
+            mv "$STORE_DIR" "$STORE_DIR.retired.$$" 2>/dev/null || rm -rf "$STORE_DIR"
+            _afford "the embedder returned ${_bdims}-dim vectors under a key whose store holds ${_sdims}-dim ones, so the model changed behind the same id and reused vectors would be mixed" "re-run: the store was retired and the next build embeds in full; pin TILLANDSIAS_EMBED_DIMS to make dims part of the key"; echo "blocked:spec-index:store-dims-changed-$_sdims-to-$_bdims"
+            exit 1
+        fi
+        paste -d '\t' "$work/b/hash-${part##*/part-}" "$work/batch-vecs.jsonl" >> "$STORE_DIR/vectors.tsv"
+    fi
     # ORDER 811-28eh. Counts batches the endpoint actually COMPLETED, so a later
     # torn-down connection can be reported as a mid-workload death rather than
     # as an unreachable endpoint. This is the one fact that separates "it served
@@ -861,14 +1066,14 @@ $1 == "R" { print $2; next }
 $1 == "E" { if ((getline nv < newf) > 0) print nv; else { print "MISSING" > "/dev/stderr"; bad=1 } }
 END { if (bad) exit 1 }
 ' "$work/decisions.tsv" > "$work/vectors.jsonl" || {
-    echo "blocked:spec-index:delta-assembly-underran"; exit 1; }
+    _afford "the delta assembly ran out of new vectors before every embed decision was filled, so the index would be misaligned" "re-run for a clean build; if it repeats, the decision list and the embed list disagree and the cached index should be removed so it rebuilds in full"; echo "blocked:spec-index:delta-assembly-underran"; exit 1; }
 
 # EVERY new vector must have been consumed. A leftover means the decision list
 # and the embed list disagreed, which is the shift this design exists to avoid.
 _new_emitted="$(wc -l < "$work/new-vecs.jsonl" | tr -d '[:space:]')"
 _new_wanted="$(awk -F'\t' '$1=="E"' "$work/decisions.tsv" | wc -l | tr -d '[:space:]')"
 if [ "$_new_emitted" != "$_new_wanted" ]; then
-    echo "blocked:spec-index:delta-embedded-$_new_emitted-for-$_new_wanted-misses"
+    _afford "more or fewer new vectors were embedded than the delta asked for, the shift this build refuses to publish" "re-run for a clean build; if it repeats, remove the cached index so it rebuilds in full"; echo "blocked:spec-index:delta-embedded-$_new_emitted-for-$_new_wanted-misses"
     exit 1
 fi
 
@@ -888,11 +1093,26 @@ if [ "$n_reused" -gt 0 ] && [ "$_sample" -gt 0 ]; then
         case "$dec" in R*) ;; *) continue ;; esac
         _cached="${dec#R	}"
         _text="$(sed -n "${_line}p" "$work/texts.jsonl")"
-        _probe="$(jq -nc --arg m "$EMBED_MODEL" --argjson t "$_text" '{model:$m, input:[$t]}')"
+        # 2685-wtgt: embed the sample EXACTLY as the build did, document prefix
+        # included; a bare-text probe can never match a prefixed vector.
+        _probe="$(jq -nc --arg m "$EMBED_MODEL" --arg p "${TILLANDSIAS_EMBED_DOC_PREFIX:-}" --argjson t "$_text" '{model:$m, input:[$p + $t]}')"
         _got="$(curl -fsS --max-time 120 "$EMBED_EP/embeddings" -H 'Content-Type: application/json' \
             -d "$_probe" 2>/dev/null | jq -c '.data[0].embedding' 2>/dev/null)"
         [ -n "$_got" ] && [ "$_got" != null ] || continue   # endpoint hiccup: not a mis-join
-        if [ "$_got" != "$_cached" ]; then
+        # 2869-6ken: SAME VECTOR, NOT SAME BYTES. A GPU embedder can return the
+        # same chunk's vector differing in the last bits from how it was built
+        # (macuahuitl 2026-12-14, nomic-embed-text on CUDA: published vs re-embed
+        # cosine 0.999991), and the byte compare refused every delta there, so
+        # the index went stale. A mis-join sits far lower (0.17-0.55 measured on
+        # both hosts), so cosine >= 0.999 with equal length keeps the net.
+        if ! awk -v a="$_got" -v b="$_cached" -v min="${TILLANDSIAS_SPEC_INDEX_IDENTITY_MIN_COS:-0.999}" 'BEGIN {
+                gsub(/[][ ]/, "", a); gsub(/[][ ]/, "", b)
+                n = split(a, x, ","); m = split(b, y, ",")
+                if (n != m || n == 0) exit 1
+                for (i = 1; i <= n; i++) { d += x[i] * y[i]; p += x[i] * x[i]; q += y[i] * y[i] }
+                if (p <= 0 || q <= 0) exit 1
+                exit !(d / sqrt(p * q) >= min + 0) }'; then
+            # affordance-ok: the stderr block right after this verdict says why it refused and what to do
             echo "blocked:spec-index:delta-identity-mismatch-at-chunk-$_line"
             echo "  a REUSED vector is not the embedding of the chunk it was paired with;" >&2
             echo "  the delta cache is mis-joined and this index would answer plausibly and wrongly" >&2
@@ -905,7 +1125,7 @@ fi
 
 n_vecs="$(wc -l < "$work/vectors.jsonl" | tr -d '[:space:]')"
 if [ "$n_vecs" != "$n_chunks" ]; then
-    echo "blocked:spec-index:arity-$n_vecs-vectors-for-$n_chunks-chunks"
+    _afford "the final vector count does not match the chunk count, so vectors and chunks would not line up" "re-run; if it repeats, remove the cached index so it rebuilds in full, and check the endpoint returns one vector per input"; echo "blocked:spec-index:arity-$n_vecs-vectors-for-$n_chunks-chunks"
     exit 1
 fi
 
@@ -914,9 +1134,9 @@ fi
 # reader resolving that name sees either nothing or a complete entry — never a
 # partial one, and never a directory being rewritten under it.
 stage="$INDEX_ROOT/.staging.$$"
-rm -rf "$stage"; mkdir -p "$stage" || { echo "blocked:spec-index:cannot-stage"; exit 1; }
-cp "$work/chunks.jsonl" "$stage/chunks.jsonl" || { echo "blocked:spec-index:copy-failed"; exit 1; }
-cp "$work/vectors.jsonl" "$stage/vectors.jsonl" || { echo "blocked:spec-index:copy-failed"; exit 1; }
+rm -rf "$stage"; mkdir -p "$stage" || { _afford "the staging directory for the new index could not be created" "check free space and permissions under the index root, then re-run"; echo "blocked:spec-index:cannot-stage"; exit 1; }
+cp "$work/chunks.jsonl" "$stage/chunks.jsonl" || { _afford "chunks.jsonl could not be copied into the staging directory" "check free space and permissions under the index root, then re-run"; echo "blocked:spec-index:copy-failed"; exit 1; }
+cp "$work/vectors.jsonl" "$stage/vectors.jsonl" || { _afford "vectors.jsonl could not be copied into the staging directory" "check free space and permissions under the index root, then re-run"; echo "blocked:spec-index:copy-failed"; exit 1; }
 printf '%s\n' "$fingerprint" > "$stage/.fingerprint"
 # The embedding model that produced these vectors. Read by the delta cache
 # loop: a generation is reusable only by a build using the SAME model, because
@@ -958,10 +1178,17 @@ if [ -d "$INDEX_DIR" ]; then
     # `mv` onto an existing directory: that NESTS the staging dir inside it.
     rm -rf "$stage"
 else
-    mv "$stage" "$INDEX_DIR" || { rm -rf "$stage"; echo "blocked:spec-index:publish-failed"; exit 1; }
+    mv "$stage" "$INDEX_DIR" || { rm -rf "$stage"; _afford "the finished index could not be moved into place, so the published index is unchanged" "check permissions on the index root and that nothing else holds the index directory, then re-run"; echo "blocked:spec-index:publish-failed"; exit 1; }
 fi
 _publish_current
 _prune_entries
+# 2810-m76n: compact the chunk store once it holds well over the corpus, keeping
+# this corpus's vectors (the next delta needs exactly those).
+if [ -n "$STORE_DIR" ] && [ "$(wc -l < "$STORE_DIR/vectors.tsv" | tr -d '[:space:]')" -gt $((n_chunks * 3)) ]; then
+    awk -F'\t' 'NR==FNR { keep[$1]=1; next } ($1 in keep) && !seen[$1]++' \
+        "$work/hashes.txt" "$STORE_DIR/vectors.tsv" > "$STORE_DIR/.vectors.tsv.$$" \
+        && mv -f "$STORE_DIR/.vectors.tsv.$$" "$STORE_DIR/vectors.tsv"
+fi
 
 echo "ok:spec-index:built:$n_chunks"
 exit 0

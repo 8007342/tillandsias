@@ -1,0 +1,37 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air: the retirement half of the verify-closure port (2619-vcls), at macuahuitl's ruling.
+packets:
+- packet_id: retire-verify-closure-sh-once-a-stable-carries-its-verdict-words
+  order: 2620-vcrt
+  status: blocked
+  kind: debt
+  priority: p3
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: any
+  capability_tags: [lua, shell-to-lua, release]
+  related: [2619-vcls, 1443-qwpj, 2193-vtbl]
+  title: "Delete scripts/verify-closure.sh once a STABLE release carries unmet:/unscoreable: in LEGACY_VERDICT_WORDS"
+  context: |
+    2619-vcls ports scripts/verify-closure.sh to scripts/lua/verify-closure.lua and adds unmet: [1] and
+    unscoreable: [2] to the runner's LEGACY_VERDICT_WORDS (script_run.rs). A plan binary built before that change
+    refuses those verdicts as a script error. resolve_plan_binary prefers release builds and PATH and never rebuilds,
+    and a forge runs its INSTALLED /usr/local/bin/tillandsias-plan, so the callers (the meta-orchestration skill,
+    and any forge or host on an older binary) would break fleet-wide. Measured on tlatoanis-macbook-air: a Nov 30
+    target/release binary turned every unmet/unscoreable arm into refused:script-error. The .sh therefore stays,
+    with a header naming this row, until a stable carries the table.
+  next_action: >-
+    When a stable release whose tillandsias-plan carries unmet:/unscoreable: is published, repoint the
+    meta-orchestration skill (and its forge image copy) and methodology/distributed-work.yaml to
+    `tillandsias-plan script run scripts/lua/verify-closure.lua -- <order>`, delete scripts/verify-closure.sh, and
+    drop its floor lines.
+  exit_criteria:
+    - "scripts/verify-closure.sh is deleted, and no skill, methodology or script names it."
+    - "litmus:verify-closure-shape stays green, still driving the Lua verifier."
+  verifiable_closure: "litmus:verify-closure-shape green after the deletion, on a host running the stable's plan binary."
+  notes: |
+    size: S
+    implementer_tier: sonnet
+    blocked on: the next stable release that carries the 2619-vcls runner change.
+  events:
+  - {type: filed, ts: "2026-12-05T21:48:27Z", host: tlatoanis-macbook-air, summary: 'filed with 2619-vcls: the .sh stays until a stable carries the runner change (macuahuitl ruling)'}

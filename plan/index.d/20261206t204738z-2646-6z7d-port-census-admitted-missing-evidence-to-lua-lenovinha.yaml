@@ -1,0 +1,22 @@
+packets:
+  - packet_id: port-scripts-census-admitted-missing-evidence-sh-to-lua-with-identical-output
+    order: 2646-6z7d
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, port]
+    estimated_hours: 2
+    observed_by: lenovinha
+    title: |
+      Port scripts/census-admitted-missing-evidence.sh (236 lines, the 1349-tdpg evidence-debt census) to scripts/lua/census-admitted-missing-evidence.lua
+    unscoreable: pinned-by-gate-step-424-1349-tdpg-not-a-litmus
+    verifiable_closure: |
+      gate step 424-1349-tdpg (scripts/lua/test-census-admitted-missing-evidence.lua, 8 arms) passes against the Lua tool; on this checkout the Lua tool's full output equals the retired shell tool's; it runs under a plan binary that predates the port (no new verdict word).
+    context: |
+      Census-top free pure pool (plan/issues/shell-to-lua-census-2026-12-05.md), after archiver-check-memo (2644-5mi4). The only caller is the
+      fixture (ported to Lua by 2320-b5vv, which left the tool itself in shell). Report, never a gate: exit is always 0.
+    exit_criteria:
+      - 'scripts/lua/census-admitted-missing-evidence.lua prints the same listing and final ok:admitted-missing-evidence line'
+      - 'fixture switched; scripts/census-admitted-missing-evidence.sh deleted; census row and pipe-site floor updated'

@@ -1,0 +1,14 @@
+# Gate step — data, not code (order 1072-b7eq). Moved from an inline build.sh
+# --check block by the .step series (batch 3, 2266: the slowest blocks first,
+# measured one at a time on lenovinha). As a .step it is no build.sh edit, so it
+# never makes intake HEAVY; it runs in the pool (it writes only its own scratch).
+STEP_DESC="Checking this host has the tools the gate needs (989-ykks)"
+# 2855-d4w3: ported to Lua. STEP_LUA is a LITERAL path on purpose (1063-nraf).
+STEP_LUA="scripts/lua/test-host-tools.lua"
+STEP_ERROR="a required host tool is missing, or a required-tool claim is unfalsifiable (989-ykks) — see the verdict above"
+STEP_OK="Host-tools check passed"
+# 2855-d4w3: both records below were re-taken on the Lua port (darwin after the
+# msys path fix b0e9ba7bf), not carried over from the .sh.
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-13 darwin PASS host-tools 26/26 at 678c79081 (lua, fleet-run)"
+STEP_READS="scripts/check-host-tools.sh scripts/host-tools-spec.txt scripts/lua/test-host-tools.lua"
+STEP_SECOND_REGIME="doris 2026-12-13 msys PASS host-tools 23 arms at b0e9ba7bf (fleet-run)"

@@ -1,0 +1,23 @@
+packets:
+  - packet_id: lua-conn-recv-line-einval-after-peer-close-on-darwin
+    order: 2730-3iif
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [portability, plan-engine, lua-runner]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "cargo test -p tillandsias-plan --test forge_plan_resources_relay"
+    owned_files: [crates/tillandsias-plan/src/lua_predicate.rs]
+    title: |
+      Lua conn:recv_line failed with EINVAL on darwin after the peer closed, which redded 8 litmus through the shared cargo-test pin
+    context: |
+      Found 2026-12-09 on tlatoanis-macbook-air in the coordinator-requested darwin pre-build sweep and its one-by-one re-run at 2f3e6aec6 (triage bucket c, item 1).
+      recv_line calls set_read_timeout before every read. macOS answers setsockopt(SO_RCVTIMEO) with EINVAL once the peer has shut the connection, and recv_line turned that into a runtime error, so a helper that reads the last lines a lane wrote and then closed died with "recv_line: Invalid argument (os error 22)" instead of reading them and reporting eof. Linux accepts the call, so only darwin was red.
+      Red on darwin pre-fix (measured): tests/forge_plan_resources_relay.rs read_relays_the_cap_verbatim_and_skips_unrelated_lines and subscribe_relays_exactly_the_updated_notification. Through the shared cargo-test pin the same two failures red 8 litmus: plan-answer-envelope-citability 20/21, citation-frame-and-caller-relation 8/8, methodology-path-query-citability 21/21, expert-groundtruth-harness 32/34, plan-engine-invariants-shape 1/4, experts-retrieve-only-envelope 1/3, experts-excerpt-ids-bound-to-commit 1/2, experts-project-docs-rank-first 1/2.
+      Fix: an EINVAL from set_read_timeout is tolerated; the read then drains what is buffered and reports eof. Every other error still fails the call. The code is cfg(unix), where libc is a dependency.
+    exit_criteria:
+      - the two relay tests pass on darwin (measured 8/8 after the fix) and were red before it (measured)
+      - the 8 litmus above pass on darwin

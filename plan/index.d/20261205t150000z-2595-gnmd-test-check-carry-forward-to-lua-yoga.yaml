@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt pass (coordinator macuahuitl-fedora queue item 5; claim acked by lenovinha).
+packets:
+  - packet_id: port-test-check-carry-forward-sh-to-lua
+    order: 2595-gnmd
+    status: in_progress
+    kind: chore
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, plan]
+    size: S
+    related: [831-ezea]
+    title: |
+      Port scripts/test-check-carry-forward.sh to scripts/lua/test-check-carry-forward.lua, adding the two-gaps-in-one-fragment arm the shell fixture lacked
+    exit_criteria:
+      - 'scripts/test-check-carry-forward.sh is deleted and off the floors; litmus:unreferenced-guard-fixtures-run runs the Lua fixture.'
+      - 'The Lua fixture keeps the nine scenarios and adds a tenth: two open packets in one fragment count one fragment. That mutant (every gap counted as a fragment) survived the shell fixture and is killed here, with the stale-skip, unreadable-counted-clean and advisory-reads-ok mutants.'
+    verifiable_closure: 'litmus:unreferenced-guard-fixtures-run step "carry-forward guard names an open touch and exempts closures" prints ok:carry-forward-fixture:10 arms on the landed sha.'
+    next_action: Land the PR from work/2595-gnmd.

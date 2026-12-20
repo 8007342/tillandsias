@@ -3,11 +3,40 @@ name: advance-work-from-plan
 description: Discover, claim, implement, checkpoint, and complete units of work from the shared plan ledger based on host capabilities and lease rules, complementary to multihost-orchestration.
 ---
 
+> **Disk preflight (order 1878-2cwt, D5).** Before creating a worktree or
+> starting a build, run
+> `tillandsias-plan disk-preflight --repo <checkout> --target <where it writes>`
+> (add `--l0` for the forge's source tmpfs). It removes only clean, pushed
+> worktrees, oldest first. On `refused:disk-low:...` stop and report it;
+> do not delete anything by hand.
+
 # Advance Work From Plan
 
 This skill is the recurring scheduled execution loop for worker agents. It allows any agent on any host to autonomously select, claim, implement, checkpoint, and complete shaped work from the shared `plan/` ledger — sustaining development velocity and enforcing finite-time convergence.
 
 ---
+
+## Remote unreachable: STOP — check FIRST, and on the first GitHub failure (order 2239-rmun)
+
+The user's direction (2026-11-22): a host that cannot push code to the remote
+must stop work entirely, not retry with exponential backoff, and not keep
+doing local work. A host whose gh token went bad kept merging and porting for
+~25 minutes because every symptom ("Failed to connect to github.com:443",
+"graphql: i/o timeout") read as a flaky network.
+
+1. At the start of every loop, AND the moment any GitHub operation fails (a
+   push, `gh pr ...`, `git fetch`/`ls-remote`, an API timeout), run the probe
+   once:
+   `tillandsias-plan script run scripts/lua/probe-remote-reachable.lua`
+2. `ok:remote-reachable` → continue. Anything that is neither `ok:` nor
+   `blocked:remote-unreachable:` (a script error, a stale plan binary) judged
+   nothing: rebuild the plan binary and re-run it; never suspend on it.
+3. `blocked:remote-unreachable:<cause>` → **SUSPEND**: tell the user and the
+   coordinator (by name, with the cause and the probe's why/remedy), push and
+   claim nothing, start no further local work, and do not retry or back off.
+   Wait for a human to restore access, then run the probe again.
+4. Never run `gh auth login` or `gh auth refresh` yourself; restoring access
+   is the human's step on that host.
 
 ## 1 — Orient & Discover Environment
 
@@ -16,14 +45,14 @@ This skill is the recurring scheduled execution loop for worker agents. It allow
     git fetch origin
     git checkout <active-branch>  # linux-next, windows-next, or osx-next per host table
     git pull --ff-only origin <active-branch>
-    scripts/check-committable-branch.sh
+    tillandsias-plan script run scripts/lua/check-committable-branch.lua
     git merge --no-edit origin/linux-next   # platform branches: BEFORE §2.0, not only before push
     ```
     `<active-branch>` is where you START and where the plan-only lane writes
     (claims, events, handoffs). Your CODE goes to a work ref, `work/<order>`,
     created after the claim (§3) and pushed as often as you like without a
     gate (§6; methodology `work_ref_lane`, 1315-4a7j / 1317-9ugn).
-    The `scripts/check-committable-branch.sh` line is the executable Committable Branch Guard (order 476,
+    The `scripts/lua/check-committable-branch.lua` line is the executable Committable Branch Guard (order 476,
     pinned by `litmus:committable-branch-guard-shape`): it prints one verdict
     line and exits `0` only when HEAD is on a committable branch (any named
     branch except `main`). On `blocked:committable-cycle-on-main` (or any
@@ -127,10 +156,9 @@ This skill is the recurring scheduled execution loop for worker agents. It allow
     the daily-maintenance body, the capability-row republish, or any edit:
     ```bash
     boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
-    scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
+    tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua snapshot "$boundary_dir"
     ```
-    `scripts/finalize-cycle.sh` (§7) refuses without it, and the fleet
-    heartbeat reads a host that commits without attesting as WEDGED. The
+    `scripts/finalize-cycle.sh` (§7) refuses without it. The
     order is the whole rule, learned three times on 2026-09-04: yoga landed a
     cycle unattested because no snapshot was taken; lenovinha and yolanda
     snapshotted AFTER a preamble guard had already written a fragment (a
@@ -151,7 +179,7 @@ This skill is the recurring scheduled execution loop for worker agents. It allow
     **PASS YOUR PRECISE ROLE TO THE SELECTOR, not just the platform** (order
     1115-yvrq). On Linux, say `linux-immutable` or `linux-mutable` — a
     read-only `/usr` (Fedora Silverblue, bootc) is immutable; anything you can
-    `dnf install` into is mutable. `scripts/host-capability-probe.sh` reports
+    `dnf install` into is mutable. `scripts/lua/host-capability-probe.lua` reports
     it if you are unsure.
 
     `pickup_role` on a packet means **REQUIRES**, not authored-on (coordinator
@@ -232,7 +260,7 @@ This skill is the recurring scheduled execution loop for worker agents. It allow
 ### 2.0 — Run the batch selector FIRST (cycle triage)
 
 ```bash
-scripts/select-work-batch.sh <linux|macos|windows|any> [--budget N] [--seed S]
+tillandsias-plan script run scripts/lua/select-work-batch.lua -- <linux|macos|windows|any> [--budget N] [--seed S]
 # <role> is the PICKUP ROLE, not the host kind: a Silverblue host passes `linux`,
 # not `linux-immutable` (which the selector refuses as bad-role; pirria 2026-09-23).
 ```
@@ -285,7 +313,7 @@ caller takes opus and untagged rows first, then sonnet, then haiku.
 Until 1437-khnx projects the field, the tier is two lines inside the packet's
 `notes:` (`size: S|M|L`, `implementer_tier: …`) and the selector cannot see
 it — read them by eye. A cheaper packet runs in-session through
-`scripts/claude-delegate.sh implement <order>` (1437-yjf6, edits bounded to
+`scripts/lua/claude-delegate.lua implement <order>` (1437-yjf6, edits bounded to
 `owned_files`, no commit) with this session verifying and committing, or in
 a dedicated `./repeat --model haiku` session (1437-m5yx). Canonical:
 `methodology/distributed-work.yaml` → `cycle_batch_triage.model_tier_routing`.
@@ -311,7 +339,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
     -   **Release-targeted packets FIRST**: packets carrying `release_target: <milestone-packet-id>` outrank the general backlog (canonical: `methodology/distributed-work.yaml` → `release_aware_packets`). A host with no eligible targeted work falls back to the priorities below — targeting concentrates effort, it never idles a host. Never claim a `kind: milestone` packet for implementation — milestones hold criteria; claim their children (`ambitious_milestone_reduction.milestone_packet_semantics`).
     -   **Active Release Packets (`desired_release: v0.5`)**: Prioritize open work targeting the active release minor (`v0.5`) over future releases (`v0.6+`) to concentrate effort on shipping current milestones (e.g. `harness-mcp-expert-validation` order 554, `forge-local-experts-milestone` order 391).
     -   **If running on `forge` host**: Prioritize forge diagnostics, toolchain improvements, and onboarding tasks (e.g. `forge-improvements/proposals/` and `smoke-finding/forge-*` packets) to unblock other builders.
-    -   **Diagnostics-driven container-start verification** (USER PRIORITY, linux runtime-host today): work that strengthens the `--diagnostics` → annex → distill → litmus chain. See `scripts/forge-diagnostics-annex.sh`, `scripts/distill-forge-diagnostics.sh`, `openspec/litmus-tests/litmus-forge-diagnostics-e2e.yaml`, `methodology/forge-diagnostics.yaml` piggyback_protocol.
+    -   **Diagnostics-driven container-start verification** (USER PRIORITY, linux runtime-host today): work that strengthens the `--diagnostics` → annex → distill → litmus chain. See `scripts/lua/forge-diagnostics-annex.lua`, `scripts/lua/distill-forge-diagnostics.lua`, `openspec/litmus-tests/litmus-forge-diagnostics-e2e.yaml`, `methodology/forge-diagnostics.yaml` piggyback_protocol.
     -   **Spec gap fills**: `openspec/specs/<spec>/spec.md` requirements without implementation coverage. Focus on `headless-mode`, `podman-idiomatic-patterns`, `runtime-diagnostics-stream`, `logging-accountability`, `observability-metrics`.
     -   **Drift-protection litmus**: instant-phase tests pinning surfaces that recent work added (formatter literals, env-var contracts, public API names, unit-test names).
     -   **Clippy / idiomatic-podman hardening**.
@@ -334,9 +362,15 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
         wrong number.
     -   **In-forge self-service** (canonical: `methodology/distributed-work.yaml` → `in_forge_agent_self_service`): if you are running INSIDE the forge and hit a missing tool/capability/fix, unblock your FUTURE launches by filing in the SHARED CHECKOUT (the forge is rebuilt from sources each launch): a capability/tool proposal → `plan/forge-improvements/proposals/<date>-<slug>.md`; a forge bug → a `plan/issues/` packet `capability_tags: [forge, …]` `owner_host: linux|any`. If the packet is `forge`-tagged/`any` and fits the forge budget, just do it. Always shaped + verifiable + pushed (a finding that dies with the container is lost).
     -   **A LARGE packet is ELIGIBLE — size is not a skip reason** (The Tlatoāni 2026-07-17; canonical: `methodology/distributed-work.yaml` → `large_packet_is_eligible_work`). Do NOT scan a queue of big packets, judge them all "too large", and reach for an old, small, near-obsolete task instead — that inverts the queue's value order and churns work that later specs will supersede. Rank by VALUE and RELEVANCE, never by smallness: a large, fresh, release-targeted packet OUTRANKS a small, stale one. When you claim a packet you cannot finish this cycle, end in ONE of three valid outcomes, each a complete successful cycle: **(a) partial slice** — smallest vertical slice under a verifiable constraint + a `progress` event with `partial_artifact_refs` and an updated `next_action`; **(b) split** — decompose into smaller `ready` child packets at ownership/dependency/evidence boundaries (`split_into`), the shaping commit IS the cycle's output (this generalizes the forge-only order-264 split rule to every host); **(c) audit-dispose** — if it is stale/superseded, retire it (obsolete/tombstone) per the freshness class. A near-obsolete-looking packet is a signal to AUDIT it, not to implement it as busywork.
+    -   **Shell-to-Lua port size** (operator 2026-11-25; canonical: `methodology/convergence.yaml` → `shell-to-lua` → `batching`):
+        -   **Fixtures:** a PR porting `scripts/test-*.sh` fixtures carries **8–10 ports**. Run mutants on each fixture's main assertions only (2–3 per fixture), and name every survivor in the PR.
+        -   **Libraries, hooks, tools and gate deciders:** stay at 3–4 ports with full mutants.
+        -   **Tests that never run:** retire them, with the reason in the file, rather than porting them.
+        -   **`images/**`:** its own track, verified in a container on a podman host.
+        -   **Before taking a 30-port row:** count which fixtures in your range are free.
 4.  **Long-running packets** (`multi_cycle: true`): claims are CYCLE-SCOPED — you claim one session's slice, not the packet. A `ready` multi_cycle packet with prior progress events is claimable (that's the design, not a stale lease). Canonical rules: `methodology/distributed-work.yaml` → `long_running_packets`.
 5.  **Constraint**: ONE logical commit per batch/cycle. If an individual slice estimates >2h, split it and ship the first half. (Unattended litmus-hosted sessions (`TILLANDSIAS_LITMUS_STEP`) drain **at most ONE packet per session** to fit the 600s timeout; autonomous/pairing forge cycles execute **adaptive batches of 3–6 packets** to maximize the work-to-orchestration ratio. Decided by The Tlatoāni, order 707-3x9d; canonical: `methodology/distributed-work.yaml` `worker_agent_protocol.forge_cycle_budget`.)
-6.  **Standing FRESHNESS audit class** (order 372, methodology `component_freshness`): each cycle, after worker drain, pick ONE component the `freshness-advisory` CI phase flagged as stale (or any unstamped component) and re-validate it against the audit question — *last properly looked at and confirmed still meaningful, useful, efficient, sound, and complete?* End in exactly one disposition: **refreshed** (re-validated, update its `# freshness:` stamp), **updated** (fixed/tuned, update stamp), or **obsoleted** (delete/tombstone with a same-commit removal of dependents). Apply the **discard-over-repair bias**: discard a stale component rather than repair it when a fresh implementation would be better. Record a `# freshness: auditor=<id> date=<ISO> verdict=<...> scope=<one-line>` stamp (grammar in methodology.yaml). `scripts/freshness-inventory.sh` emits the coverage report + the top stale components each `./build.sh --ci` run.
+6.  **Standing FRESHNESS audit class** (order 372, methodology `component_freshness`): each cycle, after worker drain, pick ONE component the `freshness-advisory` CI phase flagged as stale (or any unstamped component) and re-validate it against the audit question — *last properly looked at and confirmed still meaningful, useful, efficient, sound, and complete?* End in exactly one disposition: **refreshed** (re-validated, update its `# freshness:` stamp), **updated** (fixed/tuned, update stamp), or **obsoleted** (delete/tombstone with a same-commit removal of dependents). Apply the **discard-over-repair bias**: discard a stale component rather than repair it when a fresh implementation would be better. Record a `# freshness: auditor=<id> date=<ISO> verdict=<...> scope=<one-line>` stamp (grammar in methodology.yaml). `tillandsias-plan script run scripts/lua/freshness-inventory.lua` emits the coverage report + the top stale components each `./build.sh --ci` run.
 6.  **Delegate Parallelizable Research — inside the sub-agent budget** (operator directive 2026-09-11; packet 1119-6wn6; canonical rules in `skills/meta-orchestration/SKILL.md` → "Sub-agent and token budget"): Use sub-agents for file inventories, grep searches, ancestry checks and diff summaries, but keep ownership of specs, verification, and commits — and pass `model` and `effort` explicitly: haiku/low for lookups, sonnet/medium for summaries and prose, opus/medium for judgment; at most 8 per cycle and 3 concurrent; never the main model's tier for fan-out or refuters; never an agent for a read the plan experts answer. Measured 2026-09-11: a 42-agent sweep at the main tier cost 4.48M tokens in 21 minutes. Report the spend in the handoff's `tokens:` line.
 
 ---
@@ -346,7 +380,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
 1.  **Claim by flipping status, and push it BEFORE the work.**
 
     ```bash
-    scripts/check-claims-across-branches.sh <packet-id>   # FIRST. see below
+    tillandsias-plan script run scripts/lua/check-claims-across-branches.lua -- <packet-id>   # FIRST. see below
     tillandsias-plan set-field <packet-id> status in_progress \
         --host "$(hostname -s)" --reason "claimed for cycle <UTC ts> by $agent_id"
     git add plan/index.d/
@@ -366,7 +400,8 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
     through the plan-only lane. The order of the whole flow, from
     join-the-fleet §3: claim by order → `git switch -c work/<order>` from
     `origin/linux-next` → commit and push to `work/<order>` freely → open the
-    PR (draft until the closure evidence is on the row) → the landing queue
+    PR (label `land:hold` until the closure evidence is on the row; a draft
+    is never landed either, but the label is the named hold, 2143-z5uj) → the landing queue
     integrates once → close by order after the landing proves.
 
     `push-plan-fragments-to-trunk.sh` builds one commit parented on
@@ -377,7 +412,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
     clean. `refused:fragments-to-trunk:trunk-fold:…` means a fragment names a
     packet trunk has never seen (you filed it on this branch): run it without
     arguments so the filing rides along. The control, from any trunk checkout
-    after `git pull`: `scripts/check-claim-confirmed.sh <order> --host <host>`
+    after `git pull`: `tillandsias-plan script run scripts/lua/check-claim-confirmed.lua -- <order> --host <host>`
     → `ok:claim-confirmed` (1370-tjme; `refused:claim-lost` names the earlier
     claimant, and you yield).
 
@@ -399,7 +434,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
     reading a state that can be hours stale, and 814-iyu7 (two hosts, 1009-gccx,
     claims 5m14s apart) is what that costs.
 
-    So `check-claims-across-branches.sh` folds every sibling branch's ledger and
+    So `check-claims-across-branches.lua` folds every sibling branch's ledger and
     exits 1 with `claimed-elsewhere:<packet>:<branch>`. **One fetch, ~1s.** It is
     NOT a lock: two hosts claiming inside the same fetch still collide, and the
     timestamp rule below still arbitrates. It turns an hours-wide race into a
@@ -418,7 +453,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
     nothing may be appended or pushed.
 
     **This is the whole separation mechanism, and it is the ONLY one.**
-    `plan_next` / `plan_ready` / `select-work-batch.sh` filter to `unleased`,
+    `plan_next` / `plan_ready` / `select-work-batch.lua` filter to `unleased`,
     and *leased* means exactly `status: in_progress`. Nothing else — not a
     `claim` event, not a lease ID, not a work-queue line — hides a packet from
     another host.
@@ -589,7 +624,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
 5.  **The reaper is a backstop for a dead host, not your return path.**
 
     A claim with no event by cycle end is *reclaimable* after **24h** by
-    `scripts/reclaim-stranded-claims.sh` — read the verb: reclaim**able**, not
+    `scripts/lua/reclaim-stranded-claims.lua` — read the verb: reclaim**able**, not
     reclaimed. The TTL is 24h (`TTL_HOURS=24`, "the fleet claim TTL";
     `expire-claims` reports `ttl_hours=24`). **No automation runs either tool:**
     the reaper has no caller outside its own source and fixture, and `build.sh`
@@ -620,7 +655,7 @@ skipped it on direct knowledge, which does not scale.
 After the flip is PUSHED, run the control:
 
 ```bash
-git pull && scripts/check-claim-confirmed.sh <order> --host <your-host>   # ok:claim-confirmed:<order>:<host>@<ts>
+git pull && tillandsias-plan script run scripts/lua/check-claim-confirmed.lua -- <order> --host <your-host>   # ok:claim-confirmed:<order>:<host>@<ts>
 ```
 
 `refused:no-live-claim` means the claim did not take (unpushed, wrong field,
@@ -638,7 +673,7 @@ Each host has a primary write scope. You can READ everything; you should normall
 | Host    | Primary write scope |
 |---------|---------------------|
 | Linux   | `crates/tillandsias-{headless,podman,control-wire,core,metrics,logging,vault-client}/`, `scripts/forge-diagnostics-*`, `scripts/distill-*`, `images/`, `openspec/litmus-tests/`, most `plan/issues/` |
-| macOS   | `crates/tillandsias-macos-tray/`, `crates/tillandsias-vm-layer/src/{vz,transport_macos,materialize/macos}.rs`, `scripts/install-macos*`, `scripts/build-macos*` |
+| macOS   | `crates/tillandsias-macos-tray/`, `crates/tillandsias-vm-layer/src/{vz,transport_macos}.rs`, `scripts/install-macos*`, `scripts/build-macos*` |
 | Windows | `crates/tillandsias-windows-tray/`, `crates/tillandsias-vm-layer/src/{wsl,materialize/windows}.rs`, `scripts/install-windows*`, `scripts/tray-diagnose.ps1`, host-shell pty windows files |
 
 Cross-host shared scope (any host may write, but COORDINATE via the ledger first): `crates/tillandsias-control-wire/` (wire format — WIRE_VERSION must not break), `crates/tillandsias-host-shell/`, `methodology/`, `openspec/specs/`, top-level docs.
@@ -663,12 +698,19 @@ Cite the unblock in your commit body (`unblock-noop: <path>:<line>`) so the sibl
 
 ```bash
 cargo fmt --all
-./build.sh --check
+./build.sh --floor                      # REQUIRED before a work/* push: ok:floor (2130-fl0r)
+./build.sh --check                      # where memory allows; the landing queue gates anyway
 cargo test -p <crate-you-touched>      # targeted, fast
 ./build.sh --test                       # cross-cutting changes only
 ```
 
 Hard rules:
+- **`./build.sh --floor` is the required local check before a work/* push
+  (operator 2026-11-20, order 2130-fl0r).** It replaces the worker-side
+  `--preflight` requirement: the landing queue runs the full preflight and
+  gate on arrival and evicts with the log. Push only on `ok:floor:…`; a
+  `violation:floor:<what>` names the fix. Run `--preflight` or `--check` too
+  where memory allows, to catch a red before the queue does.
 - **Detach any gate longer than a couple of minutes from the harness, and
   never launch one by hand inside a WSL distro.** The harness reaps its own
   `run_in_background` waiters under memory pressure: on macuahuitl two
@@ -730,7 +772,7 @@ Hard rules:
 - **Develop THROUGH the idiomatic layers — no ssh/root/side channels into the guest.** The control wire / `--diagnose` / ExecOneShot / PTY-attach (+`TILLANDSIAS_PTY_DEBUG` tee) surfaces are the ONLY sanctioned guest access, for forensics and debugging exactly as for runtime. A task the layer cannot do is a product gap: file a packet extending the layer instead of side-stepping. Root exec anywhere in guest/forge is a finding, not a tool. Canonical: `methodology/multi-host-development.yaml` `idiomatic_layers_for_agents` (The Tlatoāni, 2026-07-10, order 271).
 - **Container security flags are non-negotiable**: `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--userns=keep-id`, `--rm`.
 - **Pre-commit hooks and release signing** are not optional.
-- **Acquire the smoke lock for source-mutating migrations**: Destructive, file-moving, or source-mutating directory migrations (e.g., file-restructuring tasks) MUST run under the shared smoke lock `build-install-smoke-e2e` (using `scripts/with-smoke-lock.sh`) or a corresponding lease, so that concurrent E2E gates do not read or execute from a half-migrated or half-restructured tree.
+- **Acquire the smoke lock for source-mutating migrations**: Destructive, file-moving, or source-mutating directory migrations (e.g., file-restructuring tasks) MUST run under the shared smoke lock `build-install-smoke-e2e` (using `tillandsias-plan lock run`, order 2115-jkdv) or a corresponding lease, so that concurrent E2E gates do not read or execute from a half-migrated or half-restructured tree.
 
 - **Check and test with the gate's feature set, and quote the set beside the
   count.** `cargo check -p tillandsias-headless --features tray` does NOT
@@ -861,7 +903,7 @@ Hard rules:
     MIGRATION, NOT ENFORCEMENT (operator, 2026-09-20): a gated push straight to
     `<active-branch>` still lands today, and the hook's refusals carry the same
     affordance join-the-fleet §3 teaches; it will be refused later, once
-    `scripts/check-landing-provenance.sh` measures that most landings arrive
+    `scripts/lua/check-landing-provenance.lua` measures that most landings arrive
     through the queue, and that flip is the operator's decision on a number.
 
 ### Integration Verification Gate (run ONCE per unit of work, BEFORE the PR leaves draft)
@@ -900,13 +942,13 @@ git grep -nE '^(<<<<<<<|=======|>>>>>>>)( |$)' && { echo "CONFLICT MARKER PRESEN
 #    shared probe, because the binary is usually not on PATH.
 _yc_plan="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _yc_plan=""
 if command -v tillandsias-policy >/dev/null 2>&1; then
-  yamlcheck() { tillandsias-policy validate-yaml "$1"; }
+  yamlcheck() { tillandsias-policy validate-yaml "${1}"; }
 elif [ -n "$_yc_plan" ]; then
-  yamlcheck() { "$_yc_plan" validate-yaml "$1" >/dev/null; }
+  yamlcheck() { "$_yc_plan" validate-yaml "${1}" >/dev/null; }
 elif command -v yq >/dev/null 2>&1; then
-  yamlcheck() { yq . "$1" >/dev/null; }
+  yamlcheck() { yq . "${1}" >/dev/null; }
 elif command -v ruby >/dev/null 2>&1; then
-  yamlcheck() { ruby -ryaml -e "YAML.load_file('$1')"; }
+  yamlcheck() { ruby -ryaml -e "YAML.load_file('${1}')"; }
 else
   echo "no sanctioned YAML validator available — do NOT substitute python3"; exit 1
 fi
@@ -933,6 +975,27 @@ fine-grained token lacks "Pull requests: write" as of 2026-09-20 — an operator
 ask), push the work ref and send the coordinator its SHA: the relay lane lands
 it exactly as the queue would. Close by order only after the merge is on
 `origin/linux-next`.
+
+**MAKE THE PR GREEDY (operator ruling 2026-12-07, 2684-gycw).** The gate is
+the cost: the queue measured about 4.5 landings an hour, mostly solo gates.
+So:
+
+- **Bundle by shared readers, domain or gate step.** Items that touch the
+  same callers, subsystem or gate step go in ONE PR.
+- **One commit per item, with its own fixture arm.** Add a mutant where the
+  item is a decider.
+- **The PR title names every item**, e.g. `port(2681-k2gh): a + b to Lua
+  (bundle of 2)`.
+- **A tiny PR lands by train only.** Tiny means under 150 changed lines
+  outside `plan/`, or a single-script port. Alone, the queue prints
+  `deferred:tiny-awaiting-train` and never gates it. That is a wait, not a
+  red, and not a reason to close it.
+- **p0/p1 fixes go solo.** Put `p0` or `p1` in the title; the queue exempts
+  them from the tiny rule.
+- **After an eviction, split out only the failing commit.** Keep the rest of
+  the bundle queued.
+
+Canonical: `methodology/multi-host-development.yaml` → `landing_queue.greedy_prs`.
 
 3.  **Durable Ledger Update**: Write a one-line outcome to your host's work-queue ledger (`plan/issues/<host>-next-work-queue-*.md`):
     ```
@@ -971,7 +1034,7 @@ status `ready`. The packet closes only when every agent named in
 0b. **Emit this cycle's flow record — EVERY cycle, on EVERY host.** Right after
     the metrics run above and before Finalization commits:
     ```bash
-    scripts/cycle-metrics.sh --emit-flow \
+    tillandsias-plan metrics-emit flow \
       host=<this-host> \
       batch_epic=<from select-work-batch `batch: epic=`> \
       batch_seed=<from `batch: seed=`> \
@@ -997,7 +1060,7 @@ status `ready`. The packet closes only when every agent named in
     gated on a metric nothing feeds either never lifts or lifts because the
     absence reads as calm.
 
-    `scripts/check-cycle-flow-log-fresh.sh` refuses a log that no cycle has fed
+    `scripts/lua/check-cycle-flow-log-fresh.lua` refuses a log that no cycle has fed
     while commits kept landing. It is bound to `litmus:cycle-flow-telemetry-shape`
     rather than to `./build.sh --check`, because every host's log is stale today
     and a blocking gate step would refuse the whole fleet's landings at once.

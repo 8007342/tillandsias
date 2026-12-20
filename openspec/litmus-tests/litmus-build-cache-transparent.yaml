@@ -87,4 +87,4 @@ observability:
 
 rollback:
   on_failure: "verify build.sh logic for context detection and path selection"
-  command: "grep -n 'Using cached forge image' scripts/build.sh && grep -n 'Full clean build' scripts/build.sh"
+  command: "grep -n 'Using cached forge image' build.sh && grep -n 'Full clean build' build.sh"

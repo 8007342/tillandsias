@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: the v56.11.29.1 cut-gate fix the coordinator asked for (2026-11-29).
+packets:
+  - packet_id: pi-omp-release-tier-litmus
+    order: 2476-pifx
+    status: in_progress
+    kind: bug
+    priority: p0
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [litmus, tray, forge, secrets]
+    estimated_hours: 1
+    owned_files:
+      - openspec/litmus-tests/litmus-forge-secret-capability-contract.yaml
+      - openspec/litmus-tests/litmus-simplified-tray-ux-leaf-action-shape.yaml
+      - openspec/specs/simplified-tray-ux/spec.md
+    related: [2454-lhar, 2455-lomp]
+    title: |
+      The release-tier litmus tests read Pi and Omp: the API-key opt-out moved to lane_api_provider, and LeafAction has 10 variants
+    context: |
+      The v56.11.29.1 cut gate was red on two release-tier pre-build litmus tests that the --check tier never runs. Both
+      came from #1751. (1) forge-secret-capability-contract step 6 grepped the forge builder for a one-line
+      `OpenCode | ... | Maintenance => None,` arm; #1751 moved that arm into lane_api_provider, where rustfmt splits it
+      across lines. Pi and Omp were already opted out; the guard read the old location. (2) The
+      simplified-tray-ux-leaf-action-shape test pinned 8 variants, and there are now 10.
+    verifiable_closure: |
+      litmus:forge-secret-capability-contract (podman-idiomatic-patterns) and
+      litmus:simplified-tray-ux-leaf-action-shape (simplified-tray-ux) pass. Removing Pi from lane_api_provider's None
+      arm fails step 6 with "(Pi)".
+    unscoreable: "the closure is the two named litmus tests, which already exist"
+    next_action: Land as the cut's fix.

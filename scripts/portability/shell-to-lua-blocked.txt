@@ -1,0 +1,5 @@
+# shell-to-lua items whose port an OPEN plan row blocks (order 2470-jqnv).
+# One `<path> <order>` per line. scripts/lua/check-carried-obligations.lua skips
+# the item while the plan answers the order with an open status, and offers it
+# again once the row is implemented/verified/completed/done/obsoleted. Remove a
+# line when its port lands (the item is gone either way).

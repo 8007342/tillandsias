@@ -9,6 +9,49 @@ on:
         required: false
         type: string
 
+# ORDER 1953-jmvb — THE RELEASE IS DISPATCHED ON main, NOT ON A TAG.
+# Operator ruling 2026-11-01 (verbatim): "let's drop the compiler build, and
+# start the release from main, those two look like low hanging fruit, we
+# could probably do those easily."
+#   * `gh workflow run release.yml --ref main -f version=<v>`. The workflow
+#     resolves VERSION from main's tree, refuses any other ref, and creates
+#     the tag v<VERSION> at GITHUB_SHA (or verifies an existing one points
+#     there). Still ONE dispatch, ONE cloud build (litmus:release-is-one-
+#     cloud-build) and no automatic trigger (litmus:github-actions-budget).
+#   * Because the run's ref is refs/heads/main, the Actions caches below are
+#     saved AND restored inside the same daily run — the 1950-b4f3 history
+#     under the next header is why that was impossible from a tag.
+#   * The Sigstore SAN is therefore release.yml@refs/heads/main;
+#     RELEASE_VERIFY_COSIGN_IDENTITY_REGEXP pins exactly that.
+#   * The aarch64 cross GCC (41 min/release) is gone from flake.nix: zig +
+#     cargo-zigbuild, both substituted from cache.nixos.org.
+#
+# ORDER 1950-b4f3 — WHY NO CACHE EVER HIT FROM A TAG. READ BEFORE MOVING THE
+# DISPATCH BACK TO A TAG.
+#
+# Measured on five releases (runs 39495753986 41137103161 41212733409
+# 41249590255 41283100284; per-step timings via the jobs API):
+#   * cache-nix-action's restore found nothing in 5/5 runs ("Could not find a
+#     cache", 0-1 s). GitHub scopes a cache to the ref that saved it, and a
+#     release is dispatched on a fresh tag, so no tag can restore another's.
+#   * each tag run then SAVED a 3.3 GB Nix store (49-87 s) and the two
+#     rust-caches (618 MB + 468 MB, 23-40 s each) that nothing could read;
+#     three releases' worth filled the 10 GB quota and evicted each other.
+#   * the aarch64-unknown-linux-musl cross GCC is built from source every
+#     release (two stages, 07:04->07:44 on v56.11.1.1: 41 of the Nix step's
+#     67 min); the seven crane deps derivations and the six crate builds are
+#     the other ~24 min. The 2 h 10 min wall clock of that run was 71 min of
+#     steps plus a 60 min stall AFTER "Complete job" (runner infrastructure;
+#     the log ends at 08:11:54Z, the job closed at 09:11:56Z).
+#   * the only main-scoped producer, the 1942-mijg cache_seed dispatch on
+#     main, is a second full build (run 41352565247: 66 min before the
+#     operator cancelled it). It costs more than it saves and breaks the
+#     one-cloud-build-per-day rule.
+# A cache that pays off needs a producer INSIDE the one daily run; 1953-jmvb
+# (header above) dispatches the release on main, so the saves below are
+# restorable by the next release. litmus:release-is-one-cloud-build refuses a
+# seed input or a dispatch on any ref but main.
+
 permissions:
   contents: write
   id-token: write
@@ -24,16 +67,18 @@ concurrency:
 # 15 bundles, all with SAN .../workflows/release.yml@refs/tags/v56.9.25.2):
 # cosign v3.0.5 (what the pinned cosign-installer v4.1.1 installs) passes
 # 15/15 with this regexp; ci.yml and a foreign-owner regexp fail 15/15 on
-# SAN mismatch; a tampered asset fails on its signature. The refs/heads
-# alternative (a workflow_dispatch run) is an ASSUMPTION until a dispatched
-# release exists to measure.
+# SAN mismatch; a tampered asset fails on its signature.
+# ORDER 1953-jmvb: the release is dispatched on main (operator ruling
+# 2026-11-01, header above), so the SAN is release.yml@refs/heads/main and
+# the regexp pins THAT, anchored — a tag-ref or any other branch's run fails
+# SAN mismatch. The first main-dispatched release measures it.
 # `[.]`, never `\.`: the Windows job runs this through Git Bash, whose MSYS
 # argument conversion rewrote every `\.` to `/.` before cosign.exe saw it, so
 # all five freshly signed Windows assets of v56.9.27.1 failed on SAN mismatch
 # (measured by yolanda, cosign v3.0.5: `\.` rc=1 "github/.com", `[.]` rc=0
 # plain and through an env var; Linux and macOS are unaffected either way).
 env:
-  RELEASE_VERIFY_COSIGN_IDENTITY_REGEXP: '^https://github[.]com/8007342/tillandsias/[.]github/workflows/release[.]yml@refs/(tags|heads)/'
+  RELEASE_VERIFY_COSIGN_IDENTITY_REGEXP: '^https://github[.]com/8007342/tillandsias/[.]github/workflows/release[.]yml@refs/heads/main$'
 
 jobs:
   release:
@@ -46,9 +91,14 @@ jobs:
           fetch-depth: 0
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        # Order 1933-ysbq chose cachix/install-nix-action for cache-nix-action
+        # compatibility; the cache step is gone (1950-b4f3, header) and the
+        # installer stays because it works (5 s, run 41283100284).
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
         with:
-          flakehub: false
+          # cache-nix-action's compatible-installer list is why this is the
+          # cachix installer (1933-ysbq; checked by
+          # scripts/lua/check-nix-cache-installer-compatible.lua).
           # v56.9.25.1's Linux job failed three times on ONE NAR: the CDN edge
           # serving the runners dropped cache.nixos.org's cargo-package-winapi-
           # i686 NAR at exactly 2 MiB ("Stream error in the HTTP/2 framing
@@ -58,22 +108,29 @@ jobs:
           # framing layer; fallback=true builds a path whose substitution
           # failed instead of failing the release (a cargo-package-* path is a
           # fixed-output crates.io fetch, so building it is cheap and exact).
-          extra-conf: |
+          extra_nix_config: |
+            experimental-features = nix-command flakes
             http2 = false
             fallback = true
 
       - name: Nix Cache
-        id: nix-cache
-        # Caches the nix store across runs via the GitHub Actions cache backend.
-        # Critical for cost: the aarch64 cross-GCC is built from source by
-        # pkgsCross (not in cache.nixos.org), so without this every release run
-        # rebuilds GCC. With it, that's a one-time cost.
+        # 1953-jmvb: this run's ref is refs/heads/main (enforced above), so
+        # what this saves is restored by the next release — the property every
+        # tag-dispatched release lacked (1950-b4f3 header). The key covers both
+        # locks; the prefix restore hands a lock-bumped run the nearest older
+        # store, which still carries the toolchain and most crates.
+        # gc-max-store-size keeps the saved store under the 10 GB repo quota
+        # (the v56.11.1.1 store was 8.3 GB uncompressed, 3.3 GB saved).
         uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock') }}
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock', 'Cargo.lock') }}
           restore-prefixes-first-match: |
             nix-${{ runner.os }}-
-          save: false
+          gc-max-store-size-linux: 6G
+          purge: true
+          purge-prefixes: nix-${{ runner.os }}-
+          purge-created: 0
+          purge-primary-key: never
 
       # ── Gates that used to live here now run on local hardware ───────────────
       #
@@ -115,6 +172,31 @@ jobs:
           echo "VERSION=${FILE_VERSION}" >> "$GITHUB_ENV"
           echo "Version validated: v${FILE_VERSION}"
 
+      - name: Require main and create or verify the release tag (1953-jmvb)
+        run: |
+          # The release runs on main so its caches and its Sigstore SAN are
+          # main's (header). Any other ref is refused before a minute is spent.
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::release.yml must be dispatched on main (got ${GITHUB_REF}); see the 1953-jmvb header"
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          git fetch --quiet origin "refs/tags/${TAG}:refs/tags/${TAG}" 2>/dev/null || true
+          if git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}" >/dev/null; then
+            TAG_SHA="$(git rev-parse "refs/tags/${TAG}^{commit}")"
+            if [ "${TAG_SHA}" != "${GITHUB_SHA}" ]; then
+              echo "::error::${TAG} already points at ${TAG_SHA}, not at this run's ${GITHUB_SHA}; releases are fixed forward — bump VERSION"
+              exit 1
+            fi
+            echo "Tag ${TAG} exists at ${GITHUB_SHA}; using it"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git tag -a "${TAG}" -m "Release ${TAG}" "${GITHUB_SHA}"
+            git push origin "refs/tags/${TAG}"
+            echo "Created ${TAG} at ${GITHUB_SHA}"
+          fi
+
 
       - name: Record Nix Build Start Time
         run: echo "NIX_BUILD_START_TIME=$(date +%s)" >> "$GITHUB_ENV"
@@ -138,7 +220,7 @@ jobs:
           # to read "the router sidecar + runtime assets are git-tracked, so nix
           # embeds them from the checked-out tree". That sentence stopped being
           # true the moment the blob was removed, and nothing here noticed:
-          # crates/tillandsias-headless/build.rs:93 still lists the file among
+          # crates/tillandsias-embed/build.rs still lists the file among
           # its REQUIRED runtime assets and panics at build.rs:104 without it,
           # so the two headless builds below would fail on a clean CI checkout.
           # It has never been exercised — the last release predates the removal.
@@ -160,8 +242,17 @@ jobs:
           # reads the working tree, not the flake source. It is no longer what
           # the binaries depend on.
           nix build -L .#tillandsias-router-sidecar-x86_64-musl --out-link result-sidecar
+          # ORDER 1756-z3kz: the aarch64 sidecar, which the aarch64 headless embeds
+          # (flake.nix preBuild) and this release publishes for ARM64 consumers.
+          nix build -L .#tillandsias-router-sidecar-aarch64-musl --out-link result-sidecar-aarch64
           install -Dm0755 result-sidecar/bin/tillandsias-router-sidecar \
             images/router/tillandsias-router-sidecar
+          # ORDER 1750-a4re: the forge's fail-closed Bash command-policy decider,
+          # for the same reason: the binaries below get it through flake.nix's
+          # preBuild, and any image built later from this working tree reads it here.
+          nix build -L .#tillandsias-plan-x86_64-musl --out-link result-plan
+          install -Dm0755 result-plan/bin/tillandsias-plan \
+            images/default/policy-bin/tillandsias-plan
 
           nix build -L .#tillandsias-x86_64-musl              --out-link result-host
           nix build -L .#tillandsias-headless-x86_64-musl   --out-link result-hx
@@ -214,43 +305,17 @@ jobs:
             fi
           done
 
-      - name: Record Nix Build Duration and Assert Cache Performance
+      - name: Record Nix Build Duration
         if: always()
+        # 1950-b4f3: the duration only. The cache-hit column this step used to
+        # print was always "false" (no cache can hit here, see the header), and
+        # the build-timings artifact it uploaded had no reader in the repo.
         run: |
-          NIX_BUILD_END_TIME=$(date +%s)
-          DURATION=$((NIX_BUILD_END_TIME - NIX_BUILD_START_TIME))
-          echo "NIX_BUILD_DURATION_SECS=$DURATION" >> "$GITHUB_ENV"
-
-          MINUTES=$((DURATION / 60))
-          SECONDS=$((DURATION % 60))
-          DURATION_STR="${MINUTES}m ${SECONDS}s"
-
-          CACHE_HIT="${{ steps.nix-cache.outputs.hit }}"
-
+          DURATION=$(( $(date +%s) - NIX_BUILD_START_TIME ))
           echo "### Release Nix Build Performance" >> "$GITHUB_STEP_SUMMARY"
           echo "| Metric | Value |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Nix Cache Hit | ${CACHE_HIT:-false} |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Nix Build Duration | ${DURATION_STR} (${DURATION}s) |" >> "$GITHUB_STEP_SUMMARY"
-
-          echo "{\"cache_hit\": \"${CACHE_HIT:-false}\", \"nix_build_duration_seconds\": $DURATION}" > build-timings.json
-
-          if [ "${CACHE_HIT}" != "true" ]; then
-            echo "::warning::Nix Cache Miss: rebuild took ${DURATION_STR}. If flake.lock is unchanged, this is a cache regression!"
-            if [ $DURATION -gt 1200 ]; then # > 20 minutes
-              echo "::warning::Nix Build exceeded 20 minutes ($DURATION_STR) with a cache miss."
-            fi
-          else
-            echo "Nix Cache Hit verified. Build completed in ${DURATION_STR}."
-          fi
-
-      - name: Upload Build Timings Artifact
-        if: always()
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4
-        with:
-          name: build-timings
-          path: build-timings.json
-          retention-days: 14
+          echo "| Nix Build Duration | $((DURATION / 60))m $((DURATION % 60))s (${DURATION}s) |" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Collect + validate release artifacts
         run: |
@@ -259,6 +324,7 @@ jobs:
           install -m 0755 result-hx/bin/tillandsias             release-artifacts/tillandsias-headless-x86_64-unknown-linux-musl
           install -m 0755 result-ha/bin/tillandsias             release-artifacts/tillandsias-headless-aarch64-unknown-linux-musl
           install -m 0755 result-sidecar/bin/tillandsias-router-sidecar release-artifacts/tillandsias-router-sidecar-x86_64-unknown-linux-musl
+          install -m 0755 result-sidecar-aarch64/bin/tillandsias-router-sidecar release-artifacts/tillandsias-router-sidecar-aarch64-unknown-linux-musl
           install -m 0755 scripts/install.sh   release-artifacts/install.sh
           install -m 0755 scripts/uninstall.sh release-artifacts/uninstall.sh
           install -m 0755 scripts/verify.sh    release-artifacts/verify.sh
@@ -270,6 +336,21 @@ jobs:
           file release-artifacts/tillandsias-headless-x86_64-unknown-linux-musl | grep -F "x86-64"
           file release-artifacts/tillandsias-headless-aarch64-unknown-linux-musl | grep -F "aarch64"
           file release-artifacts/tillandsias-router-sidecar-x86_64-unknown-linux-musl | grep -F "x86-64"
+          file release-artifacts/tillandsias-router-sidecar-aarch64-unknown-linux-musl | grep -F "aarch64"
+          # ORDER 1756-z3kz: `file` above reads only the OUTER binary. The router
+          # sidecar (and the forge's policy decider, 1750-a4re) are EMBEDDED, and
+          # v56.10.16.2's aarch64 headless embedded an x86-64 sidecar while its
+          # outer header said aarch64. Assert every embedded ELF image matches the
+          # binary's own machine (at least 2: the sidecar and the decider).
+          for bin in tillandsias-linux-x86_64 \
+              tillandsias-headless-x86_64-unknown-linux-musl \
+              tillandsias-headless-aarch64-unknown-linux-musl; do
+            result-plan/bin/tillandsias-plan script run scripts/lua/check-embedded-elf-arch.lua -- "release-artifacts/$bin" 2
+          done
+          # ORDER 2055-grzz: rubberband and sox are GPL tools approved for the
+          # audio studio CONTAINER only; no release artefact may carry either,
+          # by name or embedded (the tray embeds its assets raw).
+          result-plan/bin/tillandsias-plan script run scripts/lua/check-audio-studio-bundle.lua -- release-artifacts
 
           # Smoke the host binary's headless mode (runs on this x86_64 runner).
           release-artifacts/tillandsias-linux-x86_64 --version
@@ -291,6 +372,22 @@ jobs:
 
       - name: Sign artifacts with Cosign bundles
         run: |
+          # 2787-j53e: one transient Rekor/Fulcio error must not cost the day's
+          # build (run 48747881571 died on a failed POST to rekor). Bounded
+          # retry, 5 attempts over 195 s of backoff; fails closed, never unsigned.
+          # Every copy of this function in this file is byte-identical
+          # (litmus:release-cosign-sign-retry).
+          cosign_sign_retry() { # <bundle> <artifact>
+            local d n=1
+            for d in ${COSIGN_RETRY_DELAYS:-15 30 60 90} stop; do
+              cosign sign-blob --yes --bundle "$1" "$2" </dev/null && return 0
+              [ "$d" = stop ] && break
+              echo "::warning::cosign sign-blob $2 failed (attempt $n), retrying in ${d}s"
+              sleep "$d"; n=$((n + 1))
+            done
+            echo "::error::cosign sign-blob $2 failed after $n attempts; refusing to publish it unsigned"
+            return 1
+          }
           cd release-artifacts
           for artifact in *; do
             case "${artifact}" in
@@ -298,10 +395,7 @@ jobs:
             esac
 
             echo "::group::Signing ${artifact}"
-            cosign sign-blob \
-              --yes \
-              --bundle "${artifact}.cosign.bundle" \
-              "${artifact}"
+            cosign_sign_retry "${artifact}.cosign.bundle" "${artifact}" || exit 1
             test -f "${artifact}.cosign.bundle"
             echo "::endgroup::"
           done
@@ -409,6 +503,22 @@ jobs:
 
       - name: Stage the unstable channel copy (installers default to unstable)
         run: |
+          # 2787-j53e: one transient Rekor/Fulcio error must not cost the day's
+          # build (run 48747881571 died on a failed POST to rekor). Bounded
+          # retry, 5 attempts over 195 s of backoff; fails closed, never unsigned.
+          # Every copy of this function in this file is byte-identical
+          # (litmus:release-cosign-sign-retry).
+          cosign_sign_retry() { # <bundle> <artifact>
+            local d n=1
+            for d in ${COSIGN_RETRY_DELAYS:-15 30 60 90} stop; do
+              cosign sign-blob --yes --bundle "$1" "$2" </dev/null && return 0
+              [ "$d" = stop ] && break
+              echo "::warning::cosign sign-blob $2 failed (attempt $n), retrying in ${d}s"
+              sleep "$d"; n=$((n + 1))
+            done
+            echo "::error::cosign sign-blob $2 failed after $n attempts; refusing to publish it unsigned"
+            return 1
+          }
           # Order 1369-sjbc. The same bytes went to v${VERSION} and to
           # `unstable`, so an installer fetched from /releases/download/unstable/
           # defaulted to STABLE and installed the promoted build. v${VERSION} is
@@ -420,7 +530,7 @@ jobs:
           sed -n 's/^resign://p' /tmp/stage-unstable.out > /tmp/stage-unstable.resign
           cd unstable-artifacts
           while IFS= read -r artifact; do
-            cosign sign-blob --yes --bundle "${artifact}.cosign.bundle" "${artifact}"
+            cosign_sign_retry "${artifact}.cosign.bundle" "${artifact}" || exit 1
             test -f "${artifact}.cosign.bundle"
           done < /tmp/stage-unstable.resign
           bash ../scripts/check-release-asset-integrity.sh .
@@ -486,15 +596,31 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+      # ORDER 1562-tc7p: the toolchain is PINNED in rust-toolchain.toml, the one
+      # source every build reads. `toolchain: stable` floated this job to rustc
+      # 1.99.0 under v56.10.8.1 and broke a cut every local gate had passed.
+      - name: Read the pinned Rust toolchain
+        id: rust-pin
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          if [[ ! "$channel" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::rust-toolchain.toml channel '${channel}' is not an exact X.Y.Z pin (1562-tc7p)"
+            exit 1
+          fi
+          echo "channel=${channel}" >> "$GITHUB_OUTPUT"
+
+      - name: Install the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
         with:
-          toolchain: stable
+          toolchain: ${{ steps.rust-pin.outputs.channel }}
 
       - name: Rust cache
+        # 1953-jmvb: saved and restored under refs/heads/main, the run's own ref.
         uses: swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2
         with:
           workspaces: . -> target
+          shared-key: release-${{ runner.os }}
 
       - name: Install guest cross-build tools
         run: |
@@ -551,6 +677,10 @@ jobs:
           # The macOS SHA256SUMS uses a distinct filename so it doesn't
           # collide with the Linux job's SHA256SUMS in the GitHub release.
           mv dist/SHA256SUMS release-artifacts/SHA256SUMS-macos
+          # Order 1360-34uw: name the installer in the macOS manifest, as the
+          # Linux (install.sh) and Windows (install-windows.ps1) lanes do.
+          (cd release-artifacts && shasum -a 256 install-macos.sh >> SHA256SUMS-macos)
+          grep -q ' install-macos.sh$' release-artifacts/SHA256SUMS-macos
           ls -la release-artifacts/
 
       - name: Install Cosign
@@ -558,13 +688,26 @@ jobs:
 
       - name: Sign macOS artifacts with Cosign bundles
         run: |
+          # 2787-j53e: one transient Rekor/Fulcio error must not cost the day's
+          # build (run 48747881571 died on a failed POST to rekor). Bounded
+          # retry, 5 attempts over 195 s of backoff; fails closed, never unsigned.
+          # Every copy of this function in this file is byte-identical
+          # (litmus:release-cosign-sign-retry).
+          cosign_sign_retry() { # <bundle> <artifact>
+            local d n=1
+            for d in ${COSIGN_RETRY_DELAYS:-15 30 60 90} stop; do
+              cosign sign-blob --yes --bundle "$1" "$2" </dev/null && return 0
+              [ "$d" = stop ] && break
+              echo "::warning::cosign sign-blob $2 failed (attempt $n), retrying in ${d}s"
+              sleep "$d"; n=$((n + 1))
+            done
+            echo "::error::cosign sign-blob $2 failed after $n attempts; refusing to publish it unsigned"
+            return 1
+          }
           cd release-artifacts
           for artifact in tillandsias-tray-*-macos-arm64.tar.gz Tillandsias.dmg install-macos.sh; do
             echo "::group::Signing ${artifact}"
-            cosign sign-blob \
-              --yes \
-              --bundle "${artifact}.cosign.bundle" \
-              "${artifact}"
+            cosign_sign_retry "${artifact}.cosign.bundle" "${artifact}" || exit 1
             test -f "${artifact}.cosign.bundle"
             echo "::endgroup::"
           done
@@ -573,6 +716,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # 2787-j53e: one transient Rekor/Fulcio error must not cost the day's
+          # build (run 48747881571 died on a failed POST to rekor). Bounded
+          # retry, 5 attempts over 195 s of backoff; fails closed, never unsigned.
+          # Every copy of this function in this file is byte-identical
+          # (litmus:release-cosign-sign-retry).
+          cosign_sign_retry() { # <bundle> <artifact>
+            local d n=1
+            for d in ${COSIGN_RETRY_DELAYS:-15 30 60 90} stop; do
+              cosign sign-blob --yes --bundle "$1" "$2" </dev/null && return 0
+              [ "$d" = stop ] && break
+              echo "::warning::cosign sign-blob $2 failed (attempt $n), retrying in ${d}s"
+              sleep "$d"; n=$((n + 1))
+            done
+            echo "::error::cosign sign-blob $2 failed after $n attempts; refusing to publish it unsigned"
+            return 1
+          }
           VERSION="${{ steps.version.outputs.version }}"
           # Release was created by the Linux `release` job (needs:); we just
           # add the macOS assets via --clobber so a re-run is idempotent.
@@ -590,8 +749,7 @@ jobs:
           grep -q '^ok:stage-unstable-installers:' /tmp/stage-unstable.out
           sed -n 's/^resign://p' /tmp/stage-unstable.out > /tmp/stage-unstable.resign
           while IFS= read -r artifact; do
-            cosign sign-blob --yes --bundle "unstable-artifacts/${artifact}.cosign.bundle" \
-              "unstable-artifacts/${artifact}"
+            cosign_sign_retry "unstable-artifacts/${artifact}.cosign.bundle" "unstable-artifacts/${artifact}" || exit 1
             test -f "unstable-artifacts/${artifact}.cosign.bundle"
           done < /tmp/stage-unstable.resign
           grep -qx 'DEFAULT_CHANNEL="unstable"' unstable-artifacts/install-macos.sh
@@ -612,15 +770,31 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+      # ORDER 1562-tc7p: the toolchain is PINNED in rust-toolchain.toml, the one
+      # source every build reads. `toolchain: stable` floated this job to rustc
+      # 1.99.0 under v56.10.8.1 and broke a cut every local gate had passed.
+      - name: Read the pinned Rust toolchain
+        id: rust-pin
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          if [[ ! "$channel" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::rust-toolchain.toml channel '${channel}' is not an exact X.Y.Z pin (1562-tc7p)"
+            exit 1
+          fi
+          echo "channel=${channel}" >> "$GITHUB_OUTPUT"
+
+      - name: Install the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
         with:
-          toolchain: stable
+          toolchain: ${{ steps.rust-pin.outputs.channel }}
 
       - name: Rust cache
+        # 1953-jmvb: saved and restored under refs/heads/main, the run's own ref.
         uses: swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2
         with:
           workspaces: . -> target
+          shared-key: release-${{ runner.os }}
 
       - name: Resolve version (same as Linux job)
         id: version
@@ -695,7 +869,7 @@ jobs:
       # thing that must never be long-lived, and it comes from federated OIDC
       # below (id-token: write is already granted on this job).
       - name: Azure login (federated OIDC — no stored signing credential)
-        if: vars.TILLANDSIAS_SIGNING_ACCOUNT != ''
+        if: ${{ vars.TILLANDSIAS_SIGNING_ACCOUNT != '' }}
         uses: azure/login@a65d910e8af852a8061c627c456678983e180302 # v2
         with:
           client-id: ${{ vars.TILLANDSIAS_SIGNING_CLIENT_ID }}
@@ -703,7 +877,7 @@ jobs:
           subscription-id: ${{ vars.TILLANDSIAS_SIGNING_SUBSCRIPTION_ID }}
 
       - name: Install Artifact Signing Client Tools
-        if: vars.TILLANDSIAS_SIGNING_ACCOUNT != ''
+        if: ${{ vars.TILLANDSIAS_SIGNING_ACCOUNT != '' }}
         shell: pwsh
         run: |
           # The documented MSI install. Preferred over winget on a runner
@@ -788,7 +962,12 @@ jobs:
           cp "${ZIP}" tillandsias-windows-x64.zip
           # Also publish the bare tray exe for operators who want a single
           # portable file with no unzip step.
-          unzip -o -j "${ZIP}" 'tillandsias-tray.exe' -d .
+          # Not unzip: the windows runner image dropped it (v56.12.12.1, run
+          # 48952128698, exit 127). The helper uses .NET's ZipFile via pwsh,
+          # flattens like unzip -j, and refuses an absent or ambiguous entry
+          # (2828-wdvt; fixture scripts/test-extract-zip-entry.ps1).
+          command -v pwsh >/dev/null 2>&1 || { echo "pwsh not found: it is needed to extract tillandsias-tray.exe from ${ZIP} (scripts/extract-zip-entry.ps1)"; exit 127; }
+          pwsh -NoProfile -File ../scripts/extract-zip-entry.ps1 -Zip "${ZIP}" -Name 'tillandsias-tray.exe' -Dest .
           test -s tillandsias-tray.exe || { echo "zip carried no tillandsias-tray.exe"; exit 1; }
           # The packaging script writes SHA256SUMS-windows WITHOUT a trailing
           # newline. Appending straight onto that concatenates the first new
@@ -833,6 +1012,22 @@ jobs:
       - name: Sign Windows artifacts with Cosign bundles
         shell: bash
         run: |
+          # 2787-j53e: one transient Rekor/Fulcio error must not cost the day's
+          # build (run 48747881571 died on a failed POST to rekor). Bounded
+          # retry, 5 attempts over 195 s of backoff; fails closed, never unsigned.
+          # Every copy of this function in this file is byte-identical
+          # (litmus:release-cosign-sign-retry).
+          cosign_sign_retry() { # <bundle> <artifact>
+            local d n=1
+            for d in ${COSIGN_RETRY_DELAYS:-15 30 60 90} stop; do
+              cosign sign-blob --yes --bundle "$1" "$2" </dev/null && return 0
+              [ "$d" = stop ] && break
+              echo "::warning::cosign sign-blob $2 failed (attempt $n), retrying in ${d}s"
+              sleep "$d"; n=$((n + 1))
+            done
+            echo "::error::cosign sign-blob $2 failed after $n attempts; refusing to publish it unsigned"
+            return 1
+          }
           cd release-artifacts
           # `*`, not an allow-list. The old loop named
           # `tillandsias-tray-*-windows-x64.zip SHA256SUMS-windows` explicitly,
@@ -844,10 +1039,7 @@ jobs:
               *.cosign.bundle) continue ;;
             esac
             echo "::group::Signing ${artifact}"
-            cosign sign-blob \
-              --yes \
-              --bundle "${artifact}.cosign.bundle" \
-              "${artifact}"
+            cosign_sign_retry "${artifact}.cosign.bundle" "${artifact}" || exit 1
             test -f "${artifact}.cosign.bundle"
             echo "::endgroup::"
           done
@@ -871,6 +1063,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # 2787-j53e: one transient Rekor/Fulcio error must not cost the day's
+          # build (run 48747881571 died on a failed POST to rekor). Bounded
+          # retry, 5 attempts over 195 s of backoff; fails closed, never unsigned.
+          # Every copy of this function in this file is byte-identical
+          # (litmus:release-cosign-sign-retry).
+          cosign_sign_retry() { # <bundle> <artifact>
+            local d n=1
+            for d in ${COSIGN_RETRY_DELAYS:-15 30 60 90} stop; do
+              cosign sign-blob --yes --bundle "$1" "$2" </dev/null && return 0
+              [ "$d" = stop ] && break
+              echo "::warning::cosign sign-blob $2 failed (attempt $n), retrying in ${d}s"
+              sleep "$d"; n=$((n + 1))
+            done
+            echo "::error::cosign sign-blob $2 failed after $n attempts; refusing to publish it unsigned"
+            return 1
+          }
           VERSION="${{ steps.version.outputs.version }}"
           # Release created by the Linux `release` job (needs:); add Windows
           # assets via --clobber so re-runs are idempotent.
@@ -886,8 +1094,7 @@ jobs:
           grep -q '^ok:stage-unstable-installers:' /tmp/stage-unstable.out
           sed -n 's/^resign://p' /tmp/stage-unstable.out > /tmp/stage-unstable.resign
           while IFS= read -r artifact; do
-            cosign sign-blob --yes --bundle "unstable-artifacts/${artifact}.cosign.bundle" \
-              "unstable-artifacts/${artifact}"
+            cosign_sign_retry "unstable-artifacts/${artifact}.cosign.bundle" "unstable-artifacts/${artifact}" || exit 1
             test -f "unstable-artifacts/${artifact}.cosign.bundle"
           done < /tmp/stage-unstable.resign
           bash scripts/check-release-asset-integrity.sh unstable-artifacts

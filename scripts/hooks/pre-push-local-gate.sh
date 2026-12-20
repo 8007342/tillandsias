@@ -42,11 +42,11 @@
 #
 # ATTESTATION-LEDGER APPENDS (order 767-iukh): one carve-out to "new files
 # only" — per-host ledgers under plan/mo-full-attestations.d/ grow by APPEND
-# (mo-full-attest.sh record), so the Finalization bookkeeping commit arrives
+# (mo-full-attest.lua record), so the Finalization bookkeeping commit arrives
 # as a modification. It qualifies only when the pushed blob is a byte-exact
 # append-only extension of the remote blob, every added line satisfies the
 # attestation grammar with LOCAL_SHA == REMOTE_SHA, and
-# check-mo-full-attestations.sh accepts the whole ledger. Anything else
+# scripts/lua/check-mo-full-attestations.lua accepts the whole ledger. Anything else
 # (rewrites, truncations, README.md, nested paths) falls to the full gate.
 #
 # BYPASS
@@ -61,6 +61,45 @@ set -uo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 cd "$REPO_ROOT" || exit 0
+
+# ORDER 2871-k7rd: the PUSH-side spec-index trigger. This gate runs last in the
+# composed pre-push, so its exit 0 is the push going ahead; only then, and only
+# on a host that opted into host experts (the same resolver the post-commit
+# body is gated by), the spec-index section of the post-commit body runs in the
+# background with --on-push. Never blocks or fails the push.
+_si_on_push() {
+    [ "$1" = 0 ] || return 0
+    ( [ -f "$REPO_ROOT/scripts/dev-host-experts.sh" ] && . "$REPO_ROOT/scripts/dev-host-experts.sh"
+      [ -n "${TILLANDSIAS_HOST_EXPERTS:-}" ] || exit 0
+      bash "$REPO_ROOT/scripts/hooks/post-commit-expert-refresh.sh" --on-push ) </dev/null >/dev/null 2>&1 &
+    return 0
+}
+trap '_si_on_push $?' EXIT
+
+# ORDER 1592-idmu: freeze the diff-scoped guards' base before anything here can
+# fetch. A fetch moves origin/linux-next for every worktree, and a guard that
+# then diffs against it reads trunk's newer fixes as this push removing them.
+# build.sh keeps a base it inherits, so the gate this hook may run agrees. An
+# inherited base must be an ancestor of HEAD, as in build.sh: one frozen for
+# another branch is refused by name, never silently replaced. One frozen for
+# ANOTHER CHECKOUT (TILLANDSIAS_GATE_DIFF_BASE_ROOT, e.g. a gate whose fixture
+# runs this hook in a scratch repo) does not apply here; this repo freezes its own.
+if [ -n "${TILLANDSIAS_GATE_DIFF_BASE:-}" ] && [ -n "${TILLANDSIAS_GATE_DIFF_BASE_ROOT:-}" ] \
+   && [ "$TILLANDSIAS_GATE_DIFF_BASE_ROOT" != "$REPO_ROOT" ]; then
+    echo "note:gate-diff-base:other-checkout:$TILLANDSIAS_GATE_DIFF_BASE_ROOT (freezing $REPO_ROOT's own)" >&2
+    unset TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_GATE_DIFF_BASE_ROOT
+fi
+if [ -n "${TILLANDSIAS_GATE_DIFF_BASE:-}" ]; then
+    if ! git merge-base --is-ancestor "$TILLANDSIAS_GATE_DIFF_BASE" HEAD 2>/dev/null; then
+        echo "refused:gate-diff-base:inherited-not-ancestor:$TILLANDSIAS_GATE_DIFF_BASE" >&2
+        echo "  why: TILLANDSIAS_GATE_DIFF_BASE came from the environment and is not an ancestor of HEAD (1592-idmu)" >&2
+        echo "  remedy: unset TILLANDSIAS_GATE_DIFF_BASE and push again" >&2
+        exit 1
+    fi
+else
+    TILLANDSIAS_GATE_DIFF_BASE="$(git merge-base HEAD origin/linux-next 2>/dev/null)" || TILLANDSIAS_GATE_DIFF_BASE=""
+    if [ -n "$TILLANDSIAS_GATE_DIFF_BASE" ]; then export TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_GATE_DIFF_BASE_ROOT="$REPO_ROOT"; else unset TILLANDSIAS_GATE_DIFF_BASE; fi
+fi
 
 # Git supplies "<local ref> <local sha> <remote ref> <remote sha>" per pushed
 # ref on stdin; the installed composed hook captures it once and replays it to
@@ -86,7 +125,7 @@ RED=$'\033[0;31m'; YLW=$'\033[0;33m'; GRN=$'\033[0;32m'; RST=$'\033[0m'
 # because nobody had decoded what an empty list MEANS.
 #
 # MEASURED, hermetically, against a scratch repo with a bare remote (the
-# fixture is scripts/test-pre-push-empty-ref-list.sh):
+# fixture is scripts/lua/test-pre-push-empty-ref-list.lua):
 #
 #   fast-forward push .................... 125 bytes, one ref
 #   git push --dry-run origin HEAD ....... 108 bytes, one ref
@@ -114,6 +153,26 @@ if [[ -z "${REFS//[[:space:]]/}" ]]; then
     echo "${GRN}✓ local gate: no refs on stdin — git is pushing nothing (already up to date, or a non-fast-forward it has already declined). Nothing to gate; if you expected a push, fetch and rebase.${RST}" >&2
     exit 0
 fi
+# ── ORDER 2239-rmun: A HOST THAT CANNOT REACH THE REMOTE STOPS, NAMED ────────
+# Before any gating: a push that cannot land must not first spend minutes of
+# gate (the user's direction 2026-11-22: stop work, do not retry with backoff).
+# The probe only reads; it never runs gh auth login/refresh.
+# TILLANDSIAS_SKIP_REMOTE_PROBE=1 is the fixture's (and an offline mirror's) way out.
+if [ "${TILLANDSIAS_SKIP_REMOTE_PROBE:-0}" != 1 ] && [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ] \
+   && [ -f scripts/lua/probe-remote-reachable.lua ]; then
+    _rr_bin="$(. scripts/plan-binary-probe.sh && resolve_plan_binary 2>/dev/null || true)"
+    if [ -n "$_rr_bin" ]; then
+        _rr_rc=0; ( . scripts/plan-binary-probe.sh && . scripts/remote-probe-judge.sh && remote_probe_judge "$_rr_bin" ) || _rr_rc=$?
+        if [ "$_rr_rc" -ne 0 ] && [ "$_rr_rc" -ne 10 ]; then echo "could-not-run:remote-probe:judge-error:rc=$_rr_rc — the remote was not judged (2256-tt3v)" >&2; fi
+        if [ "$_rr_rc" -eq 10 ]; then
+            echo "${RED:-}✗ pre-push: refused:pre-push:remote-unreachable — this host cannot reach the remote (2239-rmun)${RST:-}" >&2
+            echo "  why: a push that cannot land must not spend the gate first, and a loop must not retry it" >&2
+            echo "  remedy: a human restores this host's access (the probe's remedy is above); SUSPEND work on this host until \`tillandsias-plan script run scripts/lua/probe-remote-reachable.lua\` answers ok" >&2
+            exit 1
+        fi
+    fi
+fi
+
 # ORDER 1315-4a7j. THE AFFORDANCE, in one place so every refusal carries the
 # COMPLETE preferred workflow rather than a fragment of it. A warning that names
 # a better lane without saying how to use it leaves the reader exactly where the
@@ -137,6 +196,22 @@ WORK_REF_LANE="${WORK_REF_LANE:-0}"
 # of the hook can say what it saw instead of claiming a clean gate.
 _PREPUSH_WARNED=0
 _PREPUSH_WARNED_NAMES=""
+
+# 2007-vy3p: a grep that FAILS (exit 2: a pattern this grep cannot compile, or
+# a file it cannot read) must refuse, never pass. `if grep -q BAD file` reads
+# exit 2 as "no bad line" and lets the push through: on macOS the
+# attestation-grammar ERE '^(|...' was rejected by BSD grep and the lane
+# admitted every line (2006-wahn). _grep_refuses is true on a match AND on an
+# error, false only on a clean miss (exit 1), so a future bad pattern fails
+# closed. Usage: if _grep_refuses <grep args...>; then refuse...; fi
+_grep_refuses() {
+    local _rc=0
+    LC_ALL=C grep "$@" || _rc=$?
+    if [[ "$_rc" -ge 2 ]]; then
+        echo "plan-only lane: grep exited $_rc on its own check (unreadable input or a pattern this grep rejects); refusing rather than passing (2007-vy3p)" >&2
+    fi
+    [[ "$_rc" -ne 1 ]]
+}
 
 refuse() {
     if [[ "$WORK_REF_LANE" == "1" ]]; then
@@ -243,6 +318,66 @@ while read -r _l _ls _remote_ref _rs; do
             # passing the gate it exists to protect is not a mechanism.
             _all_salvage=0; _all_work=0
             ;;
+        refs/attest/daily-full/*|refs/attest/daily-red/*)
+            # ORDER 2209-dfix. The daily full-gate verdict that
+            # `land-queue.sh --daily-full` publishes: a name for a trunk commit
+            # the remote already has, minted AFTER a full gate of that commit
+            # ran, so it uploads nothing and the local tree's stamp measures the
+            # wrong subject. Without this the hook refused the first live run's
+            # publish as "the tree changed since ./build.sh --check last passed"
+            # (macuahuitl 2026-11-22). Only <epoch> leaves, only creation: a
+            # deletion or a non-numeric name falls through to the gate.
+            _e="${_remote_ref##*/}"
+            if [[ "$_ls" =~ ^0+$ || -z "$_e" || "$_e" == *[!0-9]* ]]; then
+                _all_marker=0
+            fi
+            _all_salvage=0; _all_work=0
+            ;;
+        refs/attest/native-lint/*)
+            # NATIVE-LINT ATTESTATION REFS (order 2112-nlrf). Written by
+            # scripts/lua/attest-native-lint.lua --ref after its clippy run passes: a
+            # PARENTLESS commit whose tree IS the linted crate subtree, named for
+            # that subtree's sha. It is not a branch and moves no branch, so the
+            # tree stamp measures the wrong subject. Exempt ONLY when the pushed
+            # object proves that shape; anything else under this name is gated.
+            _att_name="${_remote_ref##*/}"
+            _att_tree="$(git rev-parse --verify --quiet "$_ls^{tree}" 2>/dev/null)" || _att_tree=""
+            _att_parents="$(git rev-list --parents -n 1 "$_ls" 2>/dev/null)" || _att_parents=""
+            if [[ -n "$_att_tree" && "$_att_tree" == "$_att_name" && "$_att_parents" == "$_ls" ]]; then
+                _all_salvage=0; _all_work=0
+            else
+                _all_salvage=0; _all_marker=0; _all_work=0
+            fi
+            ;;
+        refs/attest/smoke/*)
+            # SMOKE ATTESTATION REFS (order 2443-r9sm). Written by
+            # scripts/lua/attest-smoke.lua --push after a published-release smoke:
+            # a commit whose tree is DIGESTS ONLY (2299-atdg), read back from
+            # origin by smoke-record.lua for check-promote-gate.lua. It moves no
+            # branch, so the tree stamp measures the wrong subject, and until this
+            # arm the hook refused every one: origin held zero on 2026-11-28 and no
+            # tag could pass the promote gate. Exempt ONLY the proven shape:
+            #   name   refs/attest/smoke/<darwin|msys|linux>/<40 hex>
+            #   tree   exactly SHA256SUMS, regime.txt, verdict.txt, all blobs
+            #   update a creation, or a fast-forward of what origin holds
+            # Anything else under this name (a fourth file, a subtree, a deletion,
+            # a rewrite) takes the gate like any branch.
+            _sm_ok=1
+            [[ "$_remote_ref" =~ ^refs/attest/smoke/(darwin|msys|linux)/[0-9a-f]{40}$ ]] || _sm_ok=0
+            [[ "$_ls" =~ ^0+$ ]] && _sm_ok=0
+            if [[ "$_sm_ok" -eq 1 ]]; then
+                _sm_tree="$(git ls-tree "$_ls" 2>/dev/null | awk '{ print $2 " " $4 }' | LC_ALL=C sort | tr '\n' ';')"
+                [[ "$_sm_tree" == "blob SHA256SUMS;blob regime.txt;blob verdict.txt;" ]] || _sm_ok=0
+            fi
+            if [[ "$_sm_ok" -eq 1 && ! "$_rs" =~ ^0+$ ]]; then
+                git merge-base --is-ancestor "$_rs" "$_ls" 2>/dev/null || _sm_ok=0
+            fi
+            if [[ "$_sm_ok" -eq 1 ]]; then
+                _all_salvage=0; _all_work=0
+            else
+                _all_salvage=0; _all_marker=0; _all_work=0
+            fi
+            ;;
         refs/heads/salvage/*)
             _all_marker=0; _all_work=0   # a salvage ref is not the work lane (1315-4a7j regression caught by litmus:salvage-net-roundtrip, 2026-09-21)
             # DELETION PROTECTION (874-w2gc). The exemption used to wave
@@ -274,14 +409,14 @@ if [[ "$_any_ref" -eq 1 && "$_all_work" -eq 1 ]]; then
     WORK_REF_LANE=1
 fi
 if [[ "$_any_ref" -eq 1 && "$_all_marker" -eq 1 ]]; then
-    echo "${GRN}✓ local gate: coordination marker ref under refs/tillandsias/ — exempt by design (1176-9vqn); it is not a branch, no gate reads it and no release ships it${RST}" >&2
+    echo "${GRN}✓ local gate: coordination marker ref (refs/tillandsias/*, refs/attest/daily-*/<epoch>; 1176-9vqn, 2209-dfix) or self-verifying attestation (refs/attest/native-lint/, 2112-nlrf; refs/attest/smoke/, 2443-r9sm) — exempt by design; it is not a branch and moves none${RST}" >&2
     exit 0
 fi
 if [[ "$_any_ref" -eq 1 && "$_all_salvage" -eq 1 ]]; then
     if [[ -n "$_salvage_delete" && "${TILLANDSIAS_SALVAGE_DELETE_OK:-0}" != "1" ]]; then
         refuse "deleting salvage ref $_salvage_delete — a salvage ref may be the ONLY copy of rescued work (874-w2gc)" \
                "Confirm the rescued content is merged or consciously abandoned (check the" \
-               "ledger event scripts/sweep-salvage-refs.sh filed for it), then re-run with:" \
+               "ledger line scripts/lua/sweep-salvage-refs.lua filed for it), then re-run with:" \
                "  TILLANDSIAS_SALVAGE_DELETE_OK=1 git push ..." \
                "Mixed pushes: delete salvage refs in their own push, separate from rescues."
     fi
@@ -353,6 +488,83 @@ if [[ -f scripts/stage-image-cheatsheets.sh ]]; then
                "" \
                "Fix: scripts/stage-image-cheatsheets.sh --stage && git add -f images/default/cheatsheets"
     fi
+fi
+
+# ── 1c. A tag on a commit ALREADY ON MAIN uploads no new tree (1768-2k56) ────
+# MEASURED (coordinator's gate review, 2026-10-17): promoting v56.10.16.2 cost
+# a full ~21-min ./build.sh --check only to push refs/tags/stable. The stamp
+# section below treats a tag like a branch: enforce_stamp_scope diffs old
+# stable..new stable (three releases of change), so ANY scoped stamp refuses
+# every promotion, and the tree the stamp hashes is this worktree, not the
+# tag's. A commit already on main passed the gate that landed it there.
+#
+# Exempt ONLY when every ref is a tag UPDATE (a tag deletion keeps the gate:
+# 1427-r2d2 protects tags) and every <sha>^{commit} is an ancestor of main as
+# FRESHLY fetched from this push's remote. A failed fetch, a mixed push, or one
+# tag off main falls through to the full gate. release-preflight (section 1,
+# above) and pre-push-version-guard.sh (run before this hook) are NOT skipped:
+# 898-zhf3's tag-before-back-merge check lives there.
+#
+# ORDER 1798-khw6: refs/heads/deploy/* rides the same exemption. Cloudflare
+# builds the observatorium from refs/heads/deploy/observatorium, and only
+# scripts/promote-stable.sh moves it, right after the stable tag. Its tip is
+# either the release commit itself (on main), or a RESTORE commit
+# (scripts/advance-deploy-ref.sh) whose tree is byte-identical to its first
+# parent and whose first parent is on main. Both upload no tree the gate has
+# not passed. Any other deploy-ref commit keeps the full gate.
+_tag_remote="origin"
+if [[ -n "${1:-}" ]] && git remote 2>/dev/null | grep -qxF -- "$1"; then
+    _tag_remote="$1"
+fi
+_all_tag_on_main=0
+_tag_off_main=""
+if [[ "$_any_ref" -eq 1 ]]; then
+    _all_tag_on_main=1
+    while read -r _l _ls _remote_ref _rs; do
+        [[ -z "${_remote_ref:-}" ]] && continue
+        case "$_remote_ref" in
+            refs/tags/*|refs/heads/deploy/?*) ;;
+            *) _all_tag_on_main=0; break ;;
+        esac
+        if [[ "$_ls" =~ ^0+$ ]]; then _all_tag_on_main=0; break; fi
+    done < <(printf '%s\n' "$REFS")
+fi
+if [[ "$_all_tag_on_main" -eq 1 ]]; then
+    _tag_fetch_rc=0
+    git fetch -q "$_tag_remote" "+refs/heads/main:refs/remotes/$_tag_remote/main" 2>/dev/null || _tag_fetch_rc=$?
+    _tag_main="$(git rev-parse -q --verify "refs/remotes/$_tag_remote/main^{commit}" 2>/dev/null)" || _tag_main=""
+    if [[ "$_tag_fetch_rc" -ne 0 || -z "$_tag_main" ]]; then
+        echo "note:pre-push:tag-on-main:fetch-failed:rc=$_tag_fetch_rc — could not read $_tag_remote/main fresh, so the tag keeps the full gate" >&2
+        _all_tag_on_main=0
+    else
+        while read -r _l _ls _remote_ref _rs; do
+            [[ -z "${_remote_ref:-}" ]] && continue
+            _tag_commit="$(git rev-parse -q --verify "$_ls^{commit}" 2>/dev/null)" || _tag_commit=""
+            # A deploy ref's restore commit is judged by its first parent, and
+            # only when the trees are identical (1798-khw6).
+            if [[ "$_remote_ref" == refs/heads/deploy/* && -n "$_tag_commit" ]] \
+                && ! git merge-base --is-ancestor "$_tag_commit" "$_tag_main" 2>/dev/null; then
+                _tag_p1="$(git rev-parse -q --verify "$_tag_commit^1^{commit}" 2>/dev/null)" || _tag_p1=""
+                if [[ -n "$_tag_p1" && "$(git rev-parse "$_tag_commit^{tree}")" == "$(git rev-parse "$_tag_p1^{tree}")" ]]; then
+                    _tag_commit="$_tag_p1"
+                fi
+            fi
+            _tag_anc_rc=1
+            [[ -n "$_tag_commit" ]] && { git merge-base --is-ancestor "$_tag_commit" "$_tag_main" 2>/dev/null; _tag_anc_rc=$?; }
+            if [[ "$_tag_anc_rc" -ne 0 ]]; then
+                _all_tag_on_main=0
+                _tag_off_main="$_remote_ref"
+                break
+            fi
+        done < <(printf '%s\n' "$REFS")
+    fi
+fi
+if [[ "$_all_tag_on_main" -eq 1 ]]; then
+    echo "${GRN}✓ local gate: tag-on-main — every tag (or deploy ref, 1798-khw6) in this push names a commit already on $_tag_remote/main (fetched now), which passed the gate that landed it; the stamp does not apply (1768-2k56). release-preflight and the version guard still ran.${RST}" >&2
+    exit 0
+fi
+if [[ -n "$_tag_off_main" ]]; then
+    echo "note:pre-push:tag-on-main:not-on-main:$_tag_off_main — its commit is not on $_tag_remote/main, so it keeps the full gate" >&2
 fi
 
 # ── Plan-only fast lane (order 668-2xeh) ───────────────────────────────────────
@@ -465,7 +677,7 @@ _lane_scoped_diff() { # remote_sha local_sha -> "<status>\t<path>" lines
 # defined here (the READER, consulted at push time) and in
 # scripts/check-plan-binary-current.sh (the WRITER, which mints the stamp
 # once it has independently confirmed — via the OLD, broader mtime check —
-# that the binary is current). scripts/test-plan-only-lane-structural.sh pins
+# that the binary is current). scripts/lua/test-plan-only-lane-structural.lua pins
 # that the two copies agree on the same input, so a drift between them fails
 # loudly instead of silently mis-scoring one side.
 _validator_surface_files() {
@@ -549,6 +761,25 @@ _validator_surface_verdict() { # $1 = binary path
 # judged it, which is the whole point: a change elsewhere in the crate or
 # workspace lock must reach the mtime fallback only when no surface stamp
 # exists yet — never override an actual surface-hash verdict.
+# ORDER 2705-s9pv: the REMEDY a host holding a STALE plan binary can run, when
+# no fresher build exists. A bare cargo build fails on a Silverblue host with
+# no linker (yoga), whose build path is the builder toolbox;
+# scripts/lua/plan-rebuild-remedy.lua picks wsl, toolbox or cargo and names the
+# binary to push with. The stale binary still runs a script; if it cannot, the
+# two fixed lines below stand. Pinned by scripts/lua/test-plan-rebuild-remedy.lua,
+# which runs THIS function body against a stale copy of the binary.
+_lane_stale_remedy() { # $1 = the stale plan binary, $2 = the target dir it should come from
+    local _rr
+    _rr="$("$1" script run scripts/lua/plan-rebuild-remedy.lua -- --target "$2" 2>/dev/null | grep -E '^(REMEDY: |  then: )')"
+    if [[ -n "$_rr" ]]; then
+        printf '  %s\n' "${_rr//$'\n'/$'\n'  }" >&2
+    elif [[ -f scripts/with-wsl2-builder.sh ]] && grep -qi microsoft /proc/version 2>/dev/null; then
+        echo "  REMEDY: bash scripts/with-wsl2-builder.sh cargo build --release -p tillandsias-plan && bash scripts/check-plan-binary-current.sh" >&2
+    else
+        echo "  REMEDY: cargo build --release -p tillandsias-plan && bash scripts/check-plan-binary-current.sh" >&2
+    fi
+}
+
 _lane_staleness_check() { # $1 = binary path
     local _bin="$1" _rc
 
@@ -609,6 +840,87 @@ _lane_staleness_check() { # $1 = binary path
     esac
 }
 
+# ORDER 1261-bn7v / 2710-dr38. The plan lane's origin-fold drop guard, as a
+# function so test-append-vs-origin-fold.lua can drive it alone. Same guard as
+# the base64 check: an EMPTY plan_bin, or one that predates `script run`, is a
+# named could-not-run with the full gate required, never `"" script run` (rc
+# 127, "command not found") read as a drop (macuahuitl review of #2147).
+# Usage: _append_fold_guard <plan_bin> <fragment>...   rc 0 = admitted
+_append_fold_guard() {
+    local _pb="$1" out _rc=0
+    shift
+    if [[ -z "$_pb" ]]; then
+        echo "plan-only lane: validation COULD-NOT-RUN — check-append-vs-origin-fold: no tillandsias-plan with \`script run\` resolves (full gate required)" >&2
+        return 1
+    fi
+    if ! grep -qx script <<<"$("$_pb" capabilities 2>/dev/null)"; then
+        echo "plan-only lane: validation COULD-NOT-RUN — check-append-vs-origin-fold: $_pb predates \`script run\`, so the check was not asked (full gate required)" >&2
+        echo "  remedy: cargo build --release -p tillandsias-plan (or scripts/cycle-preflight.sh), then push again" >&2
+        return 1
+    fi
+    out="$("$_pb" script run scripts/lua/check-append-vs-origin-fold.lua -- --plan "$_pb" "$@" 2>&1)" || _rc=$?
+    if [[ "$_rc" -eq 3 ]]; then
+        echo "plan-only lane: validation COULD NOT RUN — the fold comparison outlived its deadline (1310-7apk); this is not a verdict on the push:" >&2
+        echo "$out" | head -6 | sed 's/^/  /' >&2
+        return 1
+    elif [[ "$_rc" -ne 0 ]]; then
+        echo "plan-only lane: validation FAILED — this push drops a line origin's fold carries (1261-bn7v):" >&2
+        echo "$out" | head -12 | sed 's/^/  /' >&2
+        return 1
+    fi
+    return 0
+}
+
+# ORDER 2715-4i3k: the plan-only lane's PATH SET is data, scripts/plan-lane-paths.txt
+# (<dir> <suffix> <nest> per arm), the one land-queue.sh reads too (2712-eqbm). A
+# path the file does not admit never reaches a plan arm below; the arms keep only
+# their per-path STATUS rules. With NO file the lane admits nothing (2716-dqxz):
+# a hook running without its set says so once and takes the full gate.
+# Same predicate as land-queue.sh's; litmus:plan-lane-paths-shared drives both.
+_plan_lane_path_admitted() {
+    local p="$1" dir suf nest rest f="${PLAN_LANE_PATHS_FILE:-$REPO_ROOT/scripts/plan-lane-paths.txt}"
+    if [ ! -f "$f" ]; then
+        # 2716-dqxz: fail closed, named once per push
+        [ -n "${_PLAN_LANE_ABSENT_NOTED:-}" ] || { echo "plan-only lane: not applicable — paths-file-absent: $f is missing, so no path is plan-only (full gate required)" >&2; _PLAN_LANE_ABSENT_NOTED=1; }
+        return 1
+    fi
+    while read -r dir suf nest; do
+        case "$dir" in ''|'#'*) continue ;; esac
+        case "$p" in "$dir"*) ;; *) continue ;; esac
+        rest="${p#"$dir"}"
+        case "$rest" in *"$suf") ;; *) continue ;; esac
+        [ "${rest##*/}" != "$suf" ] || continue
+        case "$nest" in
+            0) case "$rest" in */*) continue ;; esac ;;
+            1) case "$rest" in */*/*) continue ;; esac ;;
+            *) continue ;;
+        esac
+        return 0
+    done < "$f"
+    return 1
+}
+
+# ORDER 2790-nnae (stage 2 of the check-scorable-obligation-added port): the
+# checker is Lua, run by the plan binary this host resolves. Sets _sc_out to
+# the checker's combined output and returns its exit code. A host with no
+# binary that knows `script run` cannot ask, and the check is a HARD refusal
+# (977-448j), so it fails CLOSED when this push adds a plan fragment and is a
+# no-op (skip:no-new-packets, the checker's own answer) when it adds none.
+_scorable_obligation_run() {
+    local _sc_pb=""
+    _sc_pb="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _sc_pb=""
+    if [[ -n "$_sc_pb" ]] && grep -qx script <<<"$("$_sc_pb" capabilities 2>/dev/null)"; then
+        _sc_out="$("$_sc_pb" script run scripts/lua/check-scorable-obligation-added.lua 2>&1)"
+        return $?
+    fi
+    if [[ -n "$(git diff --name-only --diff-filter=A "${TILLANDSIAS_GATE_DIFF_BASE:-origin/linux-next}...HEAD" -- plan/index.d/ 2>/dev/null)" ]]; then
+        _sc_out="could-not-run:scorable-obligation:no-plan-binary-with-script-run — this push adds plan fragments and the checker is Lua; rebuild: cargo build --release -p tillandsias-plan"
+        return 3
+    fi
+    _sc_out="skip:no-new-packets"
+    return 0
+}
+
 attempt_plan_only_lane() {
     local -a files=() srcs=() bases=() issue_bases=()
     local att_seen=0
@@ -652,15 +964,18 @@ attempt_plan_only_lane() {
         local status path issue_base=""
         while IFS=$'\t' read -r status path; do
             [[ -n "$status" ]] || continue
-            case "$path" in
+            # 2715-4i3k: outside the shared path set, no plan arm is consulted.
+            local _lane_arm_path="$path"
+            _plan_lane_path_admitted "$path" || _lane_arm_path="outside-plan-lane:$path"
+            case "$_lane_arm_path" in
                 plan/mo-full-attestations.d/?*.md)
                     # Order 767-iukh: the Finalization bookkeeping commit
-                    # (mo-full-attest.sh record) APPENDS to an existing
+                    # (mo-full-attest.lua record) APPENDS to an existing
                     # per-host attestation ledger, so it arrives as status
                     # 'M' — the one modification with a build-free
                     # verifiable closure: append-only extension of the
                     # remote blob, marker grammar over the added lines, and
-                    # check-mo-full-attestations.sh (all below). Before this
+                    # check-mo-full-attestations.lua (all below). Before this
                     # branch, every full-mode cycle paid a full-gate re-run
                     # (~2.5 min measured) to push a 3-line bookkeeping
                     # commit whose content the dedicated checker already
@@ -710,7 +1025,7 @@ attempt_plan_only_lane() {
                     # ORDER 1141-f5nk (filed by pirria). THE SAME DEFECT AS THE
                     # plan/issues ARM BELOW, one directory over, and with the
                     # same perverse incentive. 829-dkuc makes recording a
-                    # de-slop sweep a REQUIRED step — `check-deslop-due.sh
+                    # de-slop sweep a REQUIRED step — `check-deslop-due.lua
                     # record` refuses without its counts, and the sweep's kill
                     # rule counts only sweeps that examined new rows — but this
                     # lane never listed plan/deslop-sweeps.d/, so the mandatory
@@ -852,7 +1167,7 @@ attempt_plan_only_lane() {
                     #
                     # THE BLAST RADIUS IS UNCHANGED, which is the whole argument.
                     # An M here is still validated per-file by
-                    # check-issue-citation-convention against the PUSHED bytes,
+                    # check-issue-citation-convention.lua against the PUSHED bytes,
                     # the same gate the A path runs; the diff it reads is
                     # base..head, so a modification is checked exactly as an
                     # addition is. Prose under plan/issues/ cannot reach the
@@ -1066,7 +1381,7 @@ attempt_plan_only_lane() {
     # RESOLVED IS NOT THE SAME AS CURRENT, and this lane was the one consumer
     # that never asked. It calls resolve_plan_binary and nothing on this path
     # called plan_binary_is_stale — while SIX other consumers
-    # (check-fragment-events-land.sh, check-mo-full-attestations.sh,
+    # (build.sh's fragment-events-land call site, check-mo-full-attestations.lua,
     # check-resumable-claim-dirt.sh, archive-plan-packets.sh and two fixtures)
     # call ensure_fresh_plan_binary. The lane standing in front of the trunk
     # skipped the freshness check that the scripts behind it all run.
@@ -1201,16 +1516,17 @@ attempt_plan_only_lane() {
             # advice — and only because it has been DIAGNOSED rather than
             # guessed. The reason travels with the verb, or it reads like the
             # rm-the-ledger advice this fleet refused twice today.
-            if [[ -n "$_ctd" && "${_fresher#$_ctd}" != "$_fresher" ]]; then
+            # 2068-9789: only when the RESOLVED copy lies OUTSIDE the redirected
+            # target dir. On yolanda both sat under $CARGO_TARGET_DIR, and the
+            # hint called a copy orphaned that every build still writes.
+            if [[ -n "$_ctd" && "${_fresher#$_ctd}" != "$_fresher" && "${plan_bin#$_ctd}" == "$plan_bin" ]]; then
                 echo "  The resolved copy is ORPHANED: CARGO_TARGET_DIR is redirected to" >&2
                 echo "  $_ctd, so no build writes $plan_bin any more and rebuilding cannot" >&2
                 echo "  refresh it in place. Removing it is safe for that reason, not merely to" >&2
                 echo "  quiet this message." >&2
             fi
-        elif [[ -f scripts/with-wsl2-builder.sh ]] && grep -qi microsoft /proc/version 2>/dev/null; then
-            echo "  REMEDY: bash scripts/with-wsl2-builder.sh cargo build --release -p tillandsias-plan && bash scripts/check-plan-binary-current.sh" >&2
         else
-            echo "  REMEDY: cargo build --release -p tillandsias-plan && bash scripts/check-plan-binary-current.sh" >&2
+            _lane_stale_remedy "$plan_bin" "${_ctd:-./target}"
         fi
         # ORDER 1152-y3bv: the second command above is not decoration. It
         # rebuilds the ONE crate this lane needs and, being mtime-fresh right
@@ -1237,6 +1553,7 @@ attempt_plan_only_lane() {
     # Per-file validation runs against the PUSHED blob (git show <sha>:<path>),
     # not the worktree — the lane vouches for the bytes the remote receives.
     local tmp i blob added oldblob oldsz newsz _tag _disp _lsha _branch _rsha
+    local -a wip_files=()
     tmp="$(mktemp -d)" || {
         echo "plan-only lane: not applicable — mktemp failed (full gate required)" >&2
         return 1
@@ -1272,6 +1589,8 @@ attempt_plan_only_lane() {
                         echo "plan-only lane: validation FAILED — ${files[$i]} does not parse to a YAML mapping (full gate required)" >&2
                         rm -rf "$tmp"; return 1
                     fi
+                    # 2806-gfdp: kept for the WIP check after the loop.
+                    cp "$blob" "$tmp/wip-$i.yaml" && wip_files+=("$tmp/wip-$i.yaml")
                 elif [[ $have_yq -eq 1 ]]; then
                     # Retained only as a transitional tier for a host that has yq
                     # but no built binary. It enforces the SAME two checks, so
@@ -1289,7 +1608,7 @@ attempt_plan_only_lane() {
             plan/issues/*)
                 # Order 889-twhe, coordinator condition (b): the lane may only
                 # accept what it VALIDATES. plan/issues is not gate-free —
-                # check-issue-citation-convention.sh (881-29me) is the one gate
+                # check-issue-citation-convention (881-29me; Lua since 2800-fxsm) is the one gate
                 # that reads newly-added issue files, and it must run here and
                 # pass, per file, the way fragments are parsed above.
                 #
@@ -1298,14 +1617,24 @@ attempt_plan_only_lane() {
                 # diff base..head instead of base..worktree, so the lane vouches
                 # for the bytes the remote receives. Scoped to the single file
                 # via _DIR, so one document's violation names that document.
-                if [[ ! -x "$REPO_ROOT/scripts/check-issue-citation-convention.sh" && ! -r "$REPO_ROOT/scripts/check-issue-citation-convention.sh" ]]; then
-                    echo "plan-only lane: not applicable — scripts/check-issue-citation-convention.sh is unavailable to validate ${files[$i]} (fail closed; full gate required)" >&2
+                #
+                # ORDER 2800-fxsm (coordinator ruling (a), 2026-12-11): the check is
+                # Lua now, so an issues-only push needs a runnable plan binary like
+                # a fragment push does, and with none it FAILS CLOSED, naming the
+                # remedy. No shell fallback: every host already needs the binary
+                # for fragments, so a shell twin here would never be exercised.
+                if [[ ! -r "$REPO_ROOT/scripts/lua/check-issue-citation-convention.lua" ]]; then
+                    echo "plan-only lane: not applicable — scripts/lua/check-issue-citation-convention.lua is unavailable to validate ${files[$i]} (fail closed; full gate required)" >&2
+                    rm -rf "$tmp"; return 1
+                fi
+                if [[ $have_plan -ne 1 ]]; then
+                    echo "plan-only lane: not applicable — no runnable tillandsias-plan to run check-issue-citation-convention on ${files[$i]} (fail closed; full gate required). remedy: build it with scripts/cycle-preflight.sh" >&2
                     rm -rf "$tmp"; return 1
                 fi
                 if ! TILLANDSIAS_ISSUE_CITATION_DIR="${files[$i]}" \
                      TILLANDSIAS_ISSUE_CITATION_BASE="${issue_bases[$i]}" \
                      TILLANDSIAS_ISSUE_CITATION_HEAD="${srcs[$i]}" \
-                     bash "$REPO_ROOT/scripts/check-issue-citation-convention.sh" >/dev/null 2>&1; then
+                     "$plan_bin" script run "$REPO_ROOT/scripts/lua/check-issue-citation-convention.lua" >/dev/null 2>&1; then
                     echo "plan-only lane: validation FAILED — ${files[$i]} does not pass check-issue-citation-convention (881-29me); full gate required" >&2
                     rm -rf "$tmp"; return 1
                 fi
@@ -1318,7 +1647,11 @@ attempt_plan_only_lane() {
                     echo "plan-only lane: validation FAILED — ${files[$i]} has no '## Cycle' heading (full gate required)" >&2
                     rm -rf "$tmp"; return 1
                 fi
-                if grep -E '^## ' "$blob" | grep -v '^## Cycle ' | grep -q .; then
+                # 2007-vy3p: read the headings first, so an unreadable blob
+                # refuses here instead of reading as "no other section".
+                _hdr_rc=0
+                _hdrs="$(LC_ALL=C grep -E '^## ' "$blob")" || _hdr_rc=$?
+                if [[ "$_hdr_rc" -ge 2 ]] || printf '%s\n' "$_hdrs" | grep -v '^## Cycle ' | grep -q .; then
                     echo "plan-only lane: validation FAILED — ${files[$i]} carries a section other than '## Cycle' (loop-status fragments are Cycle-only; full gate required)" >&2
                     rm -rf "$tmp"; return 1
                 fi
@@ -1347,7 +1680,7 @@ attempt_plan_only_lane() {
                     tail -c +"$((oldsz + 1))" "$blob" > "$added"
                 else
                     # Order 848-bx2q: a NEW per-host ledger begins with the
-                    # fixed '# '-comment header mo-full-attest.sh record
+                    # fixed '# '-comment header mo-full-attest.lua record
                     # writes, and the grammar below has no comment form — so a
                     # joining host's FIRST attestation always failed here and
                     # paid a full gate for the tool's own output (measured on
@@ -1357,7 +1690,11 @@ attempt_plan_only_lane() {
                     # content still refuses.
                     awk '!started && /^# / { next } { started=1; print }' "$blob" > "$added"
                 fi
-                if LC_ALL=C grep -qvE '^(|## [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z [A-Za-z0-9._-]+|MO-FULL: (COMPLETE|BLOCKED) [0-9a-f]{40} [A-Za-z0-9][A-Za-z0-9._/-]* [0-9a-f]{40})$' "$added"; then
+                # An OPTIONAL group, not an empty alternative: BSD grep (macOS)
+                # rejects '(|' as an empty subexpression and exits 2, which this
+                # `if` read as "no bad line" and let every line through
+                # (2006-wahn).
+                if _grep_refuses -qvE '^(## [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z [A-Za-z0-9._-]+|MO-FULL: (COMPLETE|BLOCKED) [0-9a-f]{40} [A-Za-z0-9][A-Za-z0-9._/-]* [0-9a-f]{40})?$' "$added"; then
                     echo "plan-only lane: validation FAILED — ${files[$i]} added lines break the attestation-ledger grammar (full gate required)" >&2
                     rm -rf "$tmp"; return 1
                 fi
@@ -1374,6 +1711,20 @@ attempt_plan_only_lane() {
                 ;;
         esac
     done
+    # ORDER 2806-gfdp: a row FILED at in_progress is a claim, so it meets the
+    # same WIP limit set-field enforces (1367-2sbc). Measured on yoga
+    # 2026-12-11: a fragment filed a sixth in_progress row past the limit of 5
+    # and this lane accepted it. A could-not-run fails closed like the checks
+    # above.
+    if [[ ${#wip_files[@]} -gt 0 ]]; then
+        local wip_out wip_rc=0
+        wip_out="$("$plan_bin" wip-check-added "${wip_files[@]}" 2>&1)" || wip_rc=$?
+        if [[ $wip_rc -ne 0 ]]; then
+            printf '%s\n' "$wip_out" >&2
+            echo "plan-only lane: validation FAILED — an added fragment files a claim past the WIP limit (2806-gfdp)" >&2
+            rm -rf "$tmp"; return 1
+        fi
+    fi
     rm -rf "$tmp"
 
     # Fragment schema over the folded ledger, plus the fold-discard trap check.
@@ -1418,7 +1769,7 @@ attempt_plan_only_lane() {
         # implement would REMOVE this gate on exactly the hosts it was written
         # for. A current binary can never reach this line with a skipped
         # fragment, so this only ever catches an old one.
-        if printf '%s' "$out" | grep -q 'does not parse and was SKIPPED'; then
+        if grep -q 'does not parse and was SKIPPED' <<<"$out"; then
             echo "plan-only lane: validation FAILED — tillandsias-plan check could not PARSE a pushed fragment and skipped it, and this binary predates --strict-fragments (full gate required):" >&2
             printf '%s' "$out" | grep 'does not parse and was SKIPPED' | head -6 | sed 's/^/  /' >&2
             return 1
@@ -1435,20 +1786,36 @@ attempt_plan_only_lane() {
         # PAST ts is accepted and its skew printed — a delayed push is real and
         # common, and requiring a declaration for it would turn every relay fold
         # into a refusal or a ritual.
-        if [[ -f scripts/check-fragment-ts-skew.sh ]]; then
-            if ! out="$(bash scripts/check-fragment-ts-skew.sh 2>&1)"; then
+        if [[ -f scripts/lua/check-fragment-ts-skew.lua ]]; then
+            # ORDER 2124-mwzr: the guard is Lua on `script run` (ported from the
+            # .sh), asked of the plan_bin this lane already resolved, like
+            # check-fragment-status-loss below: a binary with no `script run`
+            # cannot run it, and a guard that cannot run refuses here, never skips.
+            if ! grep -qx script <<<"$("$plan_bin" capabilities 2>/dev/null)"; then
+                echo "plan-only lane: validation FAILED — $plan_bin has no \`script run\`, so check-fragment-ts-skew cannot run (rebuild: cargo build --release -p tillandsias-plan; full gate required)" >&2
+                return 1
+            fi
+            if ! out="$("$plan_bin" script run scripts/lua/check-fragment-ts-skew.lua 2>&1)"; then
                 echo "plan-only lane: validation FAILED — a fragment carries a FUTURE timestamp (1313-w78k):" >&2
                 echo "$out" | head -12 | sed 's/^/  /' >&2
                 return 1
             fi
             # The past-skew notes are information, not a verdict: print them.
-            printf '%s\n' "$out" | grep -E '^note:fragment-ts-past:' >&2 || true
+            grep -E '^note:fragment-ts-past:' <<<"$out" >&2 || true
         else
-            LANE_NOTES+=("scripts/check-fragment-ts-skew.sh absent — skipped")
+            LANE_NOTES+=("scripts/lua/check-fragment-ts-skew.lua absent — skipped")
         fi
 
-        if [[ -f scripts/check-fragment-status-loss.sh ]]; then
-            if ! out="$(bash scripts/check-fragment-status-loss.sh 2>&1)"; then
+        if [[ -f scripts/lua/check-fragment-status-loss.lua ]]; then
+            # ORDER 1570-mxcg: the guard is Lua on `script run`, asking the same
+            # plan_bin this lane already resolved and ran above. A binary too
+            # old to carry `script` cannot run it, and a guard that cannot run
+            # is a refusal here, never a skip (787-f7dh).
+            if ! grep -qx script <<<"$("$plan_bin" capabilities 2>/dev/null)"; then
+                echo "plan-only lane: validation FAILED — $plan_bin has no \`script run\`, so check-fragment-status-loss cannot run (rebuild: cargo build --release -p tillandsias-plan; full gate required)" >&2
+                return 1
+            fi
+            if ! out="$("$plan_bin" script run scripts/lua/check-fragment-status-loss.lua -- --plan "$plan_bin" 2>&1)"; then
                 echo "plan-only lane: validation FAILED — check-fragment-status-loss refused (full gate required):" >&2
                 echo "$out" | head -6 | sed 's/^/  /' >&2
                 return 1
@@ -1469,10 +1836,10 @@ attempt_plan_only_lane() {
             # It is not free, either: it would oblige every fixture that drives
             # this lane with a fragment-bearing push to provision this script in
             # its scratch tree. Measured — an earlier revision of this fix did
-            # refuse here, and broke test-gate-stamp-scope.sh case 7, whose tree
+            # refuse here, and broke test-gate-stamp-scope.lua case 7, whose tree
             # legitimately provisions a minimal set. Scope kept to the binary,
             # which is what 1124-7f3u is about.
-            LANE_NOTES+=("scripts/check-fragment-status-loss.sh absent — skipped")
+            LANE_NOTES+=("scripts/lua/check-fragment-status-loss.lua absent — skipped")
         fi
     else
         # ORDER 1124-7f3u: A SKIP HERE IS A REFUSAL, because yq cannot stand in
@@ -1483,7 +1850,7 @@ attempt_plan_only_lane() {
         # above, which asks "is this YAML, and is it a map" — yq answers that.
         # It is wrong here. The two checks below are the FOLD: `check
         # --strict-fragments` reads every fragment together, and
-        # check-fragment-status-loss.sh asks whether a status transition a
+        # check-fragment-status-loss.lua asks whether a status transition a
         # fragment declares actually survives folding. Neither is a property of
         # any single blob, and no YAML parser can compute either. So a host with
         # yq and no plan binary passed the fail-closed test and then skipped the
@@ -1492,8 +1859,8 @@ attempt_plan_only_lane() {
         # MEASURED 2026-09-12: yoga's honest reopen of 1115-yvrq reached
         # origin/linux-next carrying a 'completed' event beside a status that
         # folds as in_progress. build.sh --check refuses that shape
-        # (check-fragment-status-loss.sh exits 2 unbuilt, and build.sh runs it
-        # through _run, which honours the rc) — but a fragment-only push never
+        # (check-fragment-status-loss.lua exits 2 unbuilt, and build.sh runs it
+        # through _run_lua_decider, which honours the rc) — but a fragment-only push never
         # runs build.sh, and a ledger reopen is EXACTLY a fragment-only push.
         # Every host that then obeyed the pre-push merge rule was refused at its
         # own gate for about an hour, for a shape this lane let through.
@@ -1525,21 +1892,24 @@ attempt_plan_only_lane() {
     # fragment at its author was bypassed by the only path that skips the build,
     # which is the path fragments actually take. Measured windows 2026-08-15:
     # `packets: [unclosed` pushed clean through this lane.
-    if [[ -f scripts/check-added-fragments-parse.sh ]]; then
-        if ! out="$(bash scripts/check-added-fragments-parse.sh 2>&1)"; then
+    # ORDER 2223-afpl: the gate is Lua on `script run`, on the plan_bin this
+    # lane resolved above; its capability was checked before the status-loss
+    # guard, and a guard that cannot run is a refusal (787-f7dh).
+    if [[ -f scripts/lua/check-added-fragments-parse.lua ]]; then
+        if ! out="$(TILLANDSIAS_REPO_ROOT="$REPO_ROOT" TILLANDSIAS_SCRIPT_RUNNER_BIN="$plan_bin" "$plan_bin" script run scripts/lua/check-added-fragments-parse.lua 2>&1)"; then
             echo "plan-only lane: validation FAILED — check-added-fragments-parse refused (full gate required):" >&2
             echo "$out" | head -6 | sed 's/^/  /' >&2
             return 1
         fi
     else
-        LANE_NOTES+=("scripts/check-added-fragments-parse.sh absent — skipped")
+        LANE_NOTES+=("scripts/lua/check-added-fragments-parse.lua absent — skipped")
     fi
 
     # ORDER 1069-5sp4: THE SCORABLE-OBLIGATION GUARD CANNOT RUN
     # ANYWHERE ELSE FOR A PLAN-ONLY PUSH, and that is structural rather than an
     # authoring mistake.
     #
-    # check-scorable-obligation-added.sh reads ONE input: newly added
+    # check-scorable-obligation-added.lua reads ONE input: newly added
     # plan/index.d/*.yaml. It lives in build.sh's fast-refusal block (line ~1699).
     # But gate-stamp.sh:343 deliberately EXCLUDES plan/index.d/*.yaml from the
     # stamp hash (930-i6x4, "append-only ledger traffic the plan fast lane
@@ -1570,7 +1940,7 @@ attempt_plan_only_lane() {
     # it directly and the full gate fails there. So fail-closed bought nothing in
     # production and broke the instruments.
     #
-    # test-gate-stamp-scope.sh's own case-7 note records this exact substitution
+    # test-gate-stamp-scope.lua's own case-7 note records this exact substitution
     # one dependency over: without yq on macOS that arm "stopped testing the
     # lane's stamp handling and started testing tool availability". A fixture
     # that fails for want of a copied script is measuring the fixture.
@@ -1578,15 +1948,24 @@ attempt_plan_only_lane() {
     # The skip is NOTED, not silent: LANE_NOTES is printed in the push record
     # below, so "the guard did not run" is visible rather than absent — which is
     # the distinction this whole packet is about.
-    if [[ -f scripts/check-scorable-obligation-added.sh ]]; then
-        if ! out="$(bash scripts/check-scorable-obligation-added.sh 2>&1)"; then
+    if [[ -f scripts/lua/check-scorable-obligation-added.lua ]]; then
+        _sc_rc=0; _scorable_obligation_run || _sc_rc=$?
+        if [[ "$_sc_rc" -eq 3 ]]; then
+            # The CHECKER could not run; the fragments were not judged. A heading about a
+            # missing obligation here sent readers to edit a good fragment (doris, msys).
+            echo "plan-only lane: the scorable-obligation check COULD NOT RUN — nothing in this push was judged:" >&2
+            echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
+            echo "  Your fragments may be fine: build a plan binary with \`script run\`, then push again." >&2
+            return 1
+        fi
+        if [[ "$_sc_rc" -ne 0 ]]; then
             echo "plan-only lane: validation FAILED — check-scorable-obligation-added refused (977-448j):" >&2
-            echo "$out" | head -8 | sed 's/^/  /' >&2
+            echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
             echo "  A new packet must name a litmus in verifiable_closure, or say 'unscoreable: <reason>'." >&2
             return 1
         fi
     else
-        LANE_NOTES+=("scripts/check-scorable-obligation-added.sh absent — scorable-obligation check skipped")
+        LANE_NOTES+=("scripts/lua/check-scorable-obligation-added.lua absent — scorable-obligation check skipped")
     fi
 
     # Order 767-iukh: when the push touches the attestation ledger, the
@@ -1594,15 +1973,31 @@ attempt_plan_only_lane() {
     # (grammar on every file, commit reachability for this host's own file),
     # exactly as ./build.sh --check would have. Fail closed when it is
     # absent; fragment-only pushes are unaffected.
+    #
+    # PORTED to Lua (2764-phiz/2764-sbrf): scripts/lua/check-mo-full-attestations.lua
+    # through the one runner (`plan_bin`, resolved above). EVERY way the
+    # checker cannot be asked refuses with its own named reason, never a
+    # silent pass (coordinator ruling): the checker absent, no runner, a
+    # runner that resolved but does not run here, and a runner that predates
+    # `script run`. Pinned by scripts/lua/test-pre-push-mo-full-lane.lua.
     if [[ $att_seen -eq 1 ]]; then
-        if [[ -f scripts/check-mo-full-attestations.sh ]]; then
-            if ! out="$(bash scripts/check-mo-full-attestations.sh 2>&1)"; then
-                echo "plan-only lane: validation FAILED — check-mo-full-attestations refused (full gate required):" >&2
-                echo "$out" | head -6 | sed 's/^/  /' >&2
-                return 1
-            fi
-        else
-            echo "plan-only lane: not applicable — scripts/check-mo-full-attestations.sh absent while the push touches plan/mo-full-attestations.d/ (fail closed; full gate required)" >&2
+        if [[ ! -f scripts/lua/check-mo-full-attestations.lua ]]; then
+            echo "plan-only lane: not applicable — scripts/lua/check-mo-full-attestations.lua absent while the push touches plan/mo-full-attestations.d/ (fail closed; full gate required)" >&2
+            return 1
+        elif [[ -z "$plan_bin" && -n "$plan_not_runnable" ]]; then
+            echo "plan-only lane: validation COULD-NOT-RUN — check-mo-full-attestations: $plan_not_runnable resolved but does not run here (full gate required)" >&2
+            return 1
+        elif [[ -z "$plan_bin" ]]; then
+            echo "plan-only lane: validation COULD-NOT-RUN — check-mo-full-attestations: no tillandsias-plan resolves to run it (full gate required)" >&2
+            echo "  remedy: cargo build --release -p tillandsias-plan (or scripts/cycle-preflight.sh), then push again" >&2
+            return 1
+        elif ! grep -qx script <<<"$("$plan_bin" capabilities 2>/dev/null)"; then
+            echo "plan-only lane: validation COULD-NOT-RUN — check-mo-full-attestations: $plan_bin predates \`script run\`, so the check was not asked (full gate required)" >&2
+            echo "  remedy: cargo build --release -p tillandsias-plan (or scripts/cycle-preflight.sh), then push again" >&2
+            return 1
+        elif ! out="$("$plan_bin" script run scripts/lua/check-mo-full-attestations.lua 2>&1)"; then
+            echo "plan-only lane: validation FAILED — check-mo-full-attestations refused (full gate required):" >&2
+            echo "$out" | head -6 | sed 's/^/  /' >&2
             return 1
         fi
     fi
@@ -1639,7 +2034,7 @@ attempt_plan_only_lane() {
     # against the fold the WRITING HOST HOLDS, and a peer's append this host has
     # not fetched is invisible to it. The lane already fetches, so the lane is
     # where the comparison can be made.
-    if [[ -f scripts/check-append-vs-origin-fold.sh ]]; then
+    if [[ -f scripts/lua/check-append-vs-origin-fold.lua ]]; then
         # ORDER 1310-7apk: fold only the pairs THIS PUSH's fragments write. The
         # whole-corpus scope cost 116 s on pirria and ~2 min on yolanda for a
         # one-line push. A push with no index.d fragment has nothing to fold.
@@ -1648,23 +2043,11 @@ attempt_plan_only_lane() {
         for _af in "${files[@]}"; do
             case "$_af" in plan/index.d/*.yaml) _afold+=("$_af") ;; esac
         done
-        local _afold_rc=0
-        if [[ ${#_afold[@]} -eq 0 ]]; then
-            out="ok:append-vs-origin:checked:0"
-        else
-            out="$(bash scripts/check-append-vs-origin-fold.sh "${_afold[@]}" 2>&1)" || _afold_rc=$?
-        fi
-        if [[ "$_afold_rc" -eq 3 ]]; then
-            echo "plan-only lane: validation COULD NOT RUN — the fold comparison outlived its deadline (1310-7apk); this is not a verdict on the push:" >&2
-            echo "$out" | head -6 | sed 's/^/  /' >&2
-            return 1
-        elif [[ "$_afold_rc" -ne 0 ]]; then
-            echo "plan-only lane: validation FAILED — this push drops a line origin's fold carries (1261-bn7v):" >&2
-            echo "$out" | head -12 | sed 's/^/  /' >&2
-            return 1
+        if [[ ${#_afold[@]} -gt 0 ]]; then
+            _append_fold_guard "$plan_bin" "${_afold[@]}" || return 1
         fi
     else
-        LANE_NOTES+=("scripts/check-append-vs-origin-fold.sh absent — skipped")
+        LANE_NOTES+=("scripts/lua/check-append-vs-origin-fold.lua absent — skipped")
     fi
 
     # ── Accept ────────────────────────────────────────────────────────────────
@@ -1802,7 +2185,7 @@ enforce_stamp_scope() {
         # coordinator closure after a scoped land was refused here. The lane
         # validates the whole outgoing diff and declines anything that is not
         # plan-only, so a code class outside the scope still reaches the refusal
-        # below (test-gate-stamp-scope.sh case 9).
+        # below (test-gate-stamp-scope.lua case 9).
         if attempt_plan_only_lane; then
             exit 0
         fi
@@ -1906,7 +2289,7 @@ if [[ -f scripts/gate-stamp.sh ]]; then
                     # measured at 132 s here against this form's 2.3 s.
                     #
                     # WHY NOT `stat -c`: GNU-only.
-                    # scripts/check-portability-idioms.sh flags it, and this hook
+                    # scripts/lua/check-portability-idioms.lua flags it, and this hook
                     # runs on every platform. `find -newer` is POSIX.
                     _movers="$(
                         git ls-files -z --cached --others --exclude-standard 2>/dev/null \
@@ -2025,19 +2408,19 @@ fi
 # on a host that cannot push at all, which is the failure that cost four hours
 # in 872-c9nd. The warning names the check so a host that sees it knows the
 # freeze was not consulted.
-_freeze_t() { # bounded, so a hung network cannot hang every push
-    local s="$1"; shift
-    if command -v timeout >/dev/null 2>&1; then timeout "$s" "$@"
-    elif command -v gtimeout >/dev/null 2>&1; then gtimeout "$s" "$@"
-    else "$@"; fi
-}
-
-_freeze_path_is_exempt() { # <path> -> 0 when a freeze does not hold it
-    case "$1" in
-        plan/*|docs/*|skills/*|cheatsheets/*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
+# _freeze_t and _freeze_path_is_exempt come from the ONE shared definition
+# (1255-s4im): release-freeze.sh audit, release-preflight and land-queue read
+# the same predicate, so the hook and the server-visible audit cannot disagree.
+# A tree without the lib (a hermetic fixture copy of this hook) fails STRICT:
+# every path is held, so a missing predicate can only tighten a freeze, never
+# loosen one. Fixtures that never freeze are unaffected either way.
+if [[ -f "$REPO_ROOT/scripts/lib-freeze-paths.sh" ]]; then
+    # shellcheck source=../lib-freeze-paths.sh
+    . "$REPO_ROOT/scripts/lib-freeze-paths.sh"
+else
+    _freeze_path_is_exempt() { return 1; }
+    _freeze_t() { shift; "$@"; }
+fi
 
 enforce_release_freeze() {
     local remote="$1"
@@ -2123,17 +2506,25 @@ enforce_release_freeze "$_freeze_remote"
 # costs a fork on every push and refuses only what it should. Absence is a NOTED
 # skip, not a refusal, for the reason recorded in the lane: the branch fires only
 # in synthetic repos, and build.sh's fast refusal invokes the checker directly.
-if [[ -f scripts/check-scorable-obligation-added.sh ]]; then
-    if ! _scorable_out="$(bash scripts/check-scorable-obligation-added.sh 2>&1)"; then
+if [[ -f scripts/lua/check-scorable-obligation-added.lua ]]; then
+    _sc_rc=0; _scorable_obligation_run || _sc_rc=$?
+    if [[ "$_sc_rc" -eq 3 ]]; then
+        # The CHECKER could not run; the fragments were not judged (doris, msys 2026-12-11).
+        echo "${RED}✗ the scorable-obligation check COULD NOT RUN — nothing in this push was judged${RST}" >&2
+        echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
+        echo "  Your fragments may be fine: build a plan binary with \`script run\`, then push again." >&2
+        exit 1
+    fi
+    if [[ "$_sc_rc" -ne 0 ]]; then
         echo "${RED}✗ a packet in this push has no scorable obligation (977-448j)${RST}" >&2
-        echo "$_scorable_out" | head -8 | sed 's/^/  /' >&2
+        echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
         echo "  Name a litmus in verifiable_closure, or say 'unscoreable: <reason>'." >&2
         echo "  NOTE: a valid gate stamp does not cover this — the stamp excludes" >&2
         echo "  plan/index.d/*.yaml by design (930-i6x4), so it never re-ran the check." >&2
         exit 1
     fi
 else
-    echo "${YLW}note: scripts/check-scorable-obligation-added.sh absent — scorable-obligation check skipped${RST}" >&2
+    echo "${YLW}note: scripts/lua/check-scorable-obligation-added.lua absent — scorable-obligation check skipped${RST}" >&2
 fi
 
 
@@ -2147,21 +2538,47 @@ fi
 # warning rendered as a pass, in the hook half of the guard whose whole subject
 # is a thing that cannot fail reading exactly like a thing that guards.
 # A verdict channel is only a channel if nothing else is mixed into it.
-if [[ -f scripts/check-added-test-is-referenced.sh ]]; then
-    _addedtest_err="$(mktemp)"
-    _addedtest_out="$(bash scripts/check-added-test-is-referenced.sh 2>"$_addedtest_err")"
-    _addedtest_rc=$?
-    _addedtest_detail="$(cat "$_addedtest_err" 2>/dev/null)"
-    rm -f "$_addedtest_err"
+# ORDER 2632-fmvu: the guard is Lua since its port, run by the plan binary
+# this host resolves. It uses only runner APIs v56.11.30.1 stable carries
+# (fs.read/list/exists, proc.run, env.get, log.raw, verdict.emit), so the
+# stable binary runs it unchanged — test-added-test-is-referenced.lua's ten
+# arms pass with TILLANDSIAS_ADDED_TEST_RUNNER pointed at it. A host with NO
+# binary that knows `script run` gets a could-not-run NOTE, never a green
+# check: the guard is advisory in its migration phase, so the note costs one
+# advisory, and it names itself instead of passing silently.
+if [[ -f scripts/lua/check-added-test-is-referenced.lua ]]; then
+    _addedtest_plan="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _addedtest_plan=""
+    if [[ -n "$_addedtest_plan" ]] && grep -qx script <<<"$("$_addedtest_plan" capabilities 2>/dev/null)"; then
+        _addedtest_err="$(mktemp)"
+        _addedtest_out="$(TILLANDSIAS_REPO_ROOT="$REPO_ROOT" "$_addedtest_plan" script run scripts/lua/check-added-test-is-referenced.lua 2>"$_addedtest_err")"
+        _addedtest_rc=$?
+        _addedtest_detail="$(cat "$_addedtest_err" 2>/dev/null)"
+        rm -f "$_addedtest_err"
+    else
+        _addedtest_out="could-not-run:added-test-referenced:no-plan-binary-with-script-run"
+        _addedtest_rc=3
+        _addedtest_detail=""
+    fi
     case "$_addedtest_rc:$_addedtest_out" in
         0:ok:added-test-referenced:*)
             echo "${GRN}✓ ${_addedtest_out}${RST}" >&2
             ;;
-        0:warn:added-test-unreferenced:*)
+        0:advisory:added-test-unreferenced:*)
             echo "${YLW}⚠ this push adds a test nothing can fail because of (1325-ygq5)${RST}" >&2
             echo "${YLW}  ${_addedtest_out}${RST}" >&2
             printf '%s\n' "$_addedtest_detail" | head -8 | sed 's/^/  /' >&2
             echo "  Run it by hand and it will pass. That pass means nothing." >&2
+            ;;
+        1:refused:added-test-referenced:git-could-not-run)
+            # 2768-ys8s: git did not run (missing, timed out, killed), so the
+            # guard has NO answer. Before common.proc this printed ok.
+            TILLANDSIAS_HOOK_DECIDER="added-test-is-referenced" \
+            refuse "the added-test reference check could not run git, so it has no answer (2768-ys8s): ${_addedtest_out}" \
+                   "$(printf '%s' "$_addedtest_detail" | head -6)" \
+                   "Make git runnable for the hook (PATH, timeout), then push again."
+            ;;
+        3:could-not-run:*)
+            echo "${YLW}note: ${_addedtest_out} — added-test reference check not asked (rebuild: cargo build --release -p tillandsias-plan)${RST}" >&2
             ;;
         *)
             TILLANDSIAS_HOOK_DECIDER="added-test-is-referenced" \
@@ -2171,7 +2588,7 @@ if [[ -f scripts/check-added-test-is-referenced.sh ]]; then
             ;;
     esac
 else
-    echo "${YLW}note: scripts/check-added-test-is-referenced.sh absent — added-test reference check skipped${RST}" >&2
+    echo "${YLW}note: scripts/lua/check-added-test-is-referenced.lua absent — added-test reference check skipped${RST}" >&2
 fi
 
 # ORDER 1434-vm7g. Native clippy -D warnings on the Windows tray. It lives HERE
@@ -2181,9 +2598,17 @@ fi
 # by name off Windows and when the change does not touch the crate. A
 # could-not-run (no cargo) is noted, not refused: a host without a toolchain
 # cannot have built the change it is pushing either.
-if [[ -f scripts/check-windows-tray-clippy.sh ]]; then
-    _wtc_out="$(bash scripts/check-windows-tray-clippy.sh 2>&1)"
-    _wtc_rc=$?
+if [[ -f scripts/lua/check-windows-tray-clippy.lua ]]; then
+    # ORDER 2203-wclp: the checker is the Lua port, run by the plan binary. No
+    # runnable plan binary is a could-not-run (rc 3), noted like a missing cargo.
+    _wtc_plan="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _wtc_plan=""
+    if [[ -n "$_wtc_plan" ]]; then
+        _wtc_out="$("$_wtc_plan" script run scripts/lua/check-windows-tray-clippy.lua 2>&1)"
+        _wtc_rc=$?
+    else
+        _wtc_out="could-not-run:windows-tray-clippy:no-plan-binary"
+        _wtc_rc=3
+    fi
     _wtc_verdict="$(printf '%s\n' "$_wtc_out" | tail -1)"
     case "$_wtc_rc:$_wtc_verdict" in
         0:ok:*) echo "${GRN}✓ ${_wtc_verdict}${RST}" >&2 ;;
@@ -2196,6 +2621,38 @@ if [[ -f scripts/check-windows-tray-clippy.sh ]]; then
                    "Fix each site; cargo clippy -p tillandsias-windows-tray --all-targets -- -D warnings reproduces it."
             ;;
     esac
+fi
+# ORDER 1577-g96z — A WORK PUSH IS TOLD WHAT IT OWES. On a work/<order> push,
+# a change that is DUE to a carried obligation (methodology/convergence.yaml
+# carried_obligations) and neither pays an item nor carries a Carried-Waiver
+# trailer is REFUSED here (2194-cspr; it was one warn line until 2026-11-22), naming the offered
+# item and the waiver line, because the land queue refuses the same silence at
+# landing an hour later. Outside the work lane it is not run at all.
+if [[ "$WORK_REF_LANE" == "1" && -f scripts/lua/check-carried-obligations.lua ]]; then
+    _co_plan="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _co_plan=""
+    if [[ -n "$_co_plan" ]] && grep -qx script <<<"$("$_co_plan" capabilities 2>/dev/null)"; then
+        _co_out="$("$_co_plan" script run scripts/lua/check-carried-obligations.lua 2>"${TMPDIR:-/tmp}/carried-obligations.$$.err")" || true
+        _co_err="$(cat "${TMPDIR:-/tmp}/carried-obligations.$$.err" 2>/dev/null)"; rm -f "${TMPDIR:-/tmp}/carried-obligations.$$.err"
+        while IFS= read -r _co_line; do
+            case "$_co_line" in
+                carried:*:due:*)
+                    # ORDER 2194-cspr (coordinator 2026-11-22): REFUSED HERE, not
+                    # warned. `refuse` degrades to a warning on the work lane, so a
+                    # carried-silent change was pushed, queued, and evicted by the
+                    # land queue's --landing check an hour later: about 8 gate
+                    # slots in one day. The remedy costs one commit, so the author
+                    # gets it now. `due:` is printed only when the change neither
+                    # pays an item nor carries a waiver git can read.
+                    echo "" >&2
+                    echo "${RED}✗ pre-push refused: ${_co_line} — this change touches the backlog's area and neither pays an item nor waives (1577-g96z, 2194-cspr)${RST}" >&2
+                    grep -E '^    |^Carried-Waiver:' <<<"$_co_err" | sed 's/^/  /' >&2
+                    echo "  why: the land queue evicts a carried-silent change at --landing, after it has waited its turn" >&2
+                    echo "  remedy: port the offered item, or add the Carried-Waiver line above to the LAST paragraph of a commit message (git reads trailers only there), then push again" >&2
+                    echo "" >&2
+                    exit 1 ;;
+            esac
+        done <<<"$_co_out"
+    fi
 fi
 # ORDER 1352-qbrd — THE TRAILER STATES WHAT THE HOOK SAW. It used to be an
 # UNCONDITIONAL "preflight clean, ./build.sh --check current for this tree",

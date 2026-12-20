@@ -1,0 +1,43 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: imagegen-consent-global-state-reset-races-unlocked-tests
+    order: 2719-rwu6
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, rust, tests]
+    size: S
+    related: [2656-qc8s, 1957-5m8g]
+    title: |
+      Flaky headless tests: imagegen_consent's process-global token state is reset by tests that do not hold imagegen_tool::SEAM_TEST_LOCK
+    context: |
+      Seen once on memo 2026-12-09 during #2164: a full `cargo test -p tillandsias-headless --features host-services`
+      failed in the imagegen_consent area, then passed alone and on rerun. The module's tests are
+      imagegen_consent::tests::grant_at_approved_tier_admits_a_direct_call_without_a_token and
+      imagegen_consent::tests::a_download_grant_survives_a_restart_and_is_not_asked_again; both hold SEAM_TEST_LOCK.
+      Shared state: imagegen_consent::state() (static OnceLock<Mutex<State>>: tokens + downloads) and
+      GRANTS_PATH_FOR_TEST (static Mutex). Unlocked users of it:
+        - imagegen_tiers::tests::an_installable_offer_states_download_gb_and_minutes calls reset_for_test() + offer()
+          WITHOUT SEAM_TEST_LOCK, so it can wipe a token or download grant mid-test in a locked test.
+        - restricted_fetch::tests::a_restricted_row_is_fetched_only_with_its_acknowledgement_and_a_live_token
+          (offer_restricted/redeem_restricted) holds no lock either, so any reset_for_test() wipes its token.
+      Reproduced on memo (fresh worktree at linux-next c58997065, toolbox tillandsias-builder, CPU only):
+        - full suite --bins: default threads x2 and 32 threads: 1584 passed, 0 failed.
+        - full suite at --test-threads=64: local_web_preview::tests::the_probe_client_verifies_the_preview_leaf_at_the_dialed_address
+          FAILED (a separate flake, not this row).
+        - filtered to imagegen_consent imagegen_tiers imagegen_tool restricted_fetch gpu_queue studio_tool at
+          --test-threads=32, 10 runs: 4/10 FAILED in restricted_fetch::tests::a_restricted_row_is_fetched_only_with_its_acknowledgement_and_a_live_token
+          at restricted_fetch.rs:586 (assert out is ConsentRequired whose reason contains "different"): a concurrent
+          reset_for_test() dropped the minted token, so redeem returns Unknown, not Mismatch.
+        - imagegen_consent's own tests did not fail in these runs; the 2026-12-09 failure fits the same race (a
+          reset between offer and redeem gives Err(Unknown); a reset after redeem makes download_granted false).
+    exit_criteria:
+      - 'every test that touches imagegen_consent state (reset_for_test, offer, redeem, offer_restricted, redeem_restricted, download_granted) holds imagegen_tool::SEAM_TEST_LOCK, or the state is made per-test'
+      - 'the filtered run above at --test-threads=32 passes 20/20'
+    verifiable_closure: 'cargo test -p tillandsias-headless --features host-services --bins -- imagegen_consent imagegen_tiers restricted_fetch --test-threads=32 (20 runs green)'
+    next_action: unclaimed; a linux host adds the lock to imagegen_tiers and restricted_fetch tests on work/2719-rwu6.
+events:
+  - packet_id: imagegen-consent-global-state-reset-races-unlocked-tests
+    event: {type: note, ts: "2026-12-09T06:46:26Z", host: memo, summary: "filed by memo; race reproduced 4/10 in restricted_fetch at 32 threads; the imagegen_consent failure itself did not recur in 4 full runs."}

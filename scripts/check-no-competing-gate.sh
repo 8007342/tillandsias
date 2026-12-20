@@ -13,7 +13,7 @@
 #
 # THREE STATES, NOT TWO. This is the whole design and it was measured rather
 # than reasoned (yoga, 2026-09-13). Every process of a dispatch carries
-# TILLANDSIAS_WRAPPER_TOKEN. Grouped by that token, live processes fall into:
+# TILLANDSIAS_WRAPPER_MARK (2031-z4rm; the retired TILLANDSIAS_WRAPPER_TOKEN is still matched). Grouped by that token, live processes fall into:
 #
 #   LIVE   a live host-side `toolbox run` in the group      -> a healthy gate
 #   idle   host side gone, ONLY conmon left                 -> normal residue
@@ -38,7 +38,7 @@
 # measurement caught it. A refusing check on the path every Linux build takes
 # stops the FLEET when it is wrong, not one host. So it reports, is exercised
 # every gate, and is promoted to refusing once it has run clean across hosts.
-# Same argument check-portability-idioms.sh makes for staying advisory, and the
+# Same argument check-portability-idioms.lua makes for staying advisory, and the
 # same evidence standard: promote on measurements, not on confidence.
 #
 # Exit: 0 no competing gate  |  1 a surviving gate is holding this checkout
@@ -116,7 +116,7 @@ PROC_ROOT="${TILLANDSIAS_PROC_ROOT:-/proc}"
 #
 # AND IT DELIBERATELY DOES NOT ANSWER. The tempting move is to let an
 # undispatched caller assert --host-side and get a verdict. It cannot: the
-# classifier groups by TILLANDSIAS_WRAPPER_TOKEN and needs a host side AND a
+# classifier groups by TILLANDSIAS_WRAPPER_MARK and needs a host side AND a
 # container side to tell LIVE from STRAY. With no dispatch the group is one
 # process and the only reachable verdict is `ok:no-competing-gate` — the clean
 # run that asserts nothing this header warns about twice, and which
@@ -134,10 +134,16 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# 1247-amcu: every caller-contract refusal says why and what clears it, on
+# stderr, so the verdict line on stdout stays what consumers match.
+_afford() { printf '  why: %s\n  remedy: %s\n' "$1" "$2" >&2; }
+
 case "$CALLER_CONTEXT" in
     ""|dispatched|undispatched) ;;
     *)
         echo "refused:competing-gate:caller-contract (--caller-context '$CALLER_CONTEXT' is not one of dispatched|undispatched; FIX THE CALL SITE, this is not a substrate limit)"
+        _afford "the detector only knows two caller contexts, so it cannot say what '$CALLER_CONTEXT' asserts about competing gates" \
+            "pass --caller-context dispatched or --caller-context undispatched, or drop the flag"
         exit 2 ;;
 esac
 
@@ -145,6 +151,8 @@ esac
 # alongside --host-side and must not silently outrank it.
 if [ -n "$HOST_SIDE_PID" ] && [ -n "$CALLER_CONTEXT" ]; then
     echo "refused:competing-gate:caller-contract (a caller asserting --host-side must not also assert --caller-context; FIX THE CALL SITE, this is not a substrate limit)"
+    _afford "--host-side already says where the caller stands, so a second assertion could only contradict it" \
+        "drop --caller-context from the call that passes --host-side $HOST_SIDE_PID"
     exit 2
 fi
 
@@ -193,13 +201,15 @@ if [ ! -e "$_hs" ] || [ ! -r "$_hs" ]; then
 fi
 _hs_tok=""
 if ! { while IFS= read -r -d '' e; do
-           case "$e" in TILLANDSIAS_WRAPPER_TOKEN=*) _hs_tok="${e#*=}"; break ;; esac
+           case "$e" in TILLANDSIAS_WRAPPER_MARK=*|TILLANDSIAS_WRAPPER_TOKEN=*) _hs_tok="${e#*=}"; break ;; esac
        done < "$_hs"; } 2>/dev/null; then
     echo "could-not-run:competing-gate:blind (our own environ at $_hs could not be read through)"
     exit 3
 fi
 if [ -z "$_hs_tok" ]; then
-    echo "refused:competing-gate:caller-contract (caller asserted --host-side $HOST_SIDE_PID but did not export TILLANDSIAS_WRAPPER_TOKEN into this process; FIX THE CALL SITE, this is not a substrate limit)"
+    echo "refused:competing-gate:caller-contract (caller asserted --host-side $HOST_SIDE_PID but did not export TILLANDSIAS_WRAPPER_MARK into this process; FIX THE CALL SITE, this is not a substrate limit)"
+    _afford "the detector recognises the live host-side wrapper by the token in its own environment; with none, every gate would look headless" \
+        "export TILLANDSIAS_WRAPPER_MARK (the wrapper's token) in the caller before it runs scripts/check-no-competing-gate.sh --host-side $HOST_SIDE_PID"
     exit 2
 fi
 
@@ -260,7 +270,7 @@ for d in "$PROC_ROOT"/[0-9]*; do
     fi
     tok=""
     if ! { while IFS= read -r -d '' e; do
-               case "$e" in TILLANDSIAS_WRAPPER_TOKEN=*) tok="${e#*=}"; break ;; esac
+               case "$e" in TILLANDSIAS_WRAPPER_MARK=*|TILLANDSIAS_WRAPPER_TOKEN=*) tok="${e#*=}"; break ;; esac
            done < "$d/environ"; } 2>/dev/null; then
         # THE SAME RULE AS ABOVE, via the same function (1141-vf9w, yoga
         # 2026-09-26). An environ can pass `-r` (0400, ours) and still refuse

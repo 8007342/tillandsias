@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: inference-image-retires-ollama-serve-lemonade-is-the-main-process
+    order: 2719-psdf
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, rust, local-models, inference-image]
+    size: M
+    related: [2656-qc8s]
+    title: |
+      Retire `ollama serve` from the inference image: Lemonade becomes the supervised main process, one server not two
+    context: |
+      From PR #2164 (work/2656-qc8s): images/inference/entrypoint.sh still starts `ollama serve` as the supervised
+      main process, with Lemonade running beside it. Readers that depend on it: TILLANDSIAS_INFERENCE_ENGINE
+      (exported by engine_slots::llama_server_run_args, read by entrypoint.sh for the ollama/llama-server choice),
+      scripts/inference-engine-parity-smoke.sh, litmus-inference-llama-server-lane-shape,
+      litmus-inference-engine-parity-shape, OLLAMA_DEBUG in build_inference_run_args, scripts/lua/test-inference.lua
+      and scripts/orchestrate-enclave.sh.
+      Measured by the coordinator on macuahuitl inside tillandsias-inference (v56.12.7.4, Lemonade 2026.50.5 CUDA,
+      three models resident, idle): `ollama serve` VmRSS 22.9 MB; lemond 30.9 MB; llama-server x3 1.00 / 1.34 /
+      7.58 GB (the last is Qwen4 with its experts in RAM). Memory is NOT the case: ollama's ~23 MB is negligible.
+      The case is diagnosis clarity (two supervised servers confuse which one answered or died) and one fewer
+      supervised process.
+    exit_criteria:
+      - 'no ollama process or binary in the inference image'
+      - 'Lemonade (lemond) is the supervised main process of entrypoint.sh'
+      - 'every reader is migrated or removed: TILLANDSIAS_INFERENCE_ENGINE (engine_slots::llama_server_run_args + entrypoint.sh), scripts/inference-engine-parity-smoke.sh, litmus-inference-llama-server-lane-shape, litmus-inference-engine-parity-shape, OLLAMA_DEBUG in build_inference_run_args, scripts/lua/test-inference.lua, scripts/orchestrate-enclave.sh'
+      - 'the litmus tests above are updated to the Lemonade-only shape and green'
+    verifiable_closure: 'litmus:inference-engine-parity-shape (updated to the Lemonade-only shape); grep for "ollama serve" and OLLAMA_DEBUG under images/inference, crates and scripts returns nothing'
+    next_action: unclaimed; a linux host picks it up on work/2719-psdf.
+events:
+  - packet_id: inference-image-retires-ollama-serve-lemonade-is-the-main-process
+    event: {type: note, ts: "2026-12-09T06:46:26Z", host: memo, summary: "filed by memo from #2164 (2656-qc8s). RSS measured on macuahuitl by the coordinator: ollama 22.9 MB, lemond 30.9 MB; case is diagnosis clarity, not memory."}

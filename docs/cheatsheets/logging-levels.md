@@ -7,10 +7,17 @@ sources:
   - https://docs.rs/tracing/latest/tracing/
   - https://docs.rs/tracing-subscriber/latest/tracing_subscriber/
 authority: high
-status: current
+status: retired
 ---
 
 # Logging Levels
+
+> **RETIRED 2026-12-20 (order 2990-hzcs). History, not the running system.**
+>
+> This describes the first tray, built with Tauri under `src-tauri/`. That folder is gone.
+> The `--log` and `--log-*` flags went with it. Logging is now
+> `crates/tillandsias-logging/`: see its `INTEGRATION.md` and
+> `openspec/specs/runtime-logging/spec.md`. `TILLANDSIAS_LOG` still exists.
 
 ## Overview
 
@@ -155,7 +162,7 @@ tail -f ~/Library/Logs/tillandsias/tillandsias.log          # macOS
 | Project not appearing in tray menu | `tillandsias --log=scanner:debug` |
 | Tray menu items wrong / missing | `tillandsias --log=menu:debug` |
 | Self-update failed | `tillandsias --log-update-cycle --update` |
-| Proxy not caching / offline failures | `tillandsias --log-proxy /path/to/project` |
+| Proxy denies or resets / offline failures (the proxy has no cache) | `tillandsias --log-proxy /path/to/project` |
 | Enclave network issues | `tillandsias --log-enclave /path/to/project` |
 | Git mirror clone or push fails | `tillandsias --log-git /path/to/project` |
 | Full enclave audit | `tillandsias --log-enclave --log-proxy --log-git /path/to/project` |

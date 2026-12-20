@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows at the coordinator's request, from the operator's words relayed on 2026-11-30.
+packets:
+  - packet_id: fleet-shared-resource-pool-behind-the-forge-local-inference-url
+    order: 2491-flet
+    status: ready
+    kind: milestone
+    priority: p4
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [fleet, inference, gpu, npu, storage, router]
+    estimated_hours: 40
+    related: [2490-dalc, 2456-lrly]
+    title: |
+      FLEET milestone: a shared pool of GPU, NPU, CPU and storage, reached transparently behind the same forge-local inference URL
+    context: |
+      Operator's words as relayed by doris-windows on 2026-11-30 (the coordinator confirms them with the operator directly):
+      the ultimate long-term goal, beyond the current release and triaged much lower, is a pool of shared resources
+      for the fleet. For example, a model that needs a super-fast GPU could load on macuahuitl-fedora's GPU as a shared
+      fleet resource. The target is LOCAL (GPU/NPU/CPU) + FLEET (GPU/NPU/CPU/STORAGE). A shared pool is the next
+      milestone after local resources, and the same APIs, endpoints and mechanics should work transparently for
+      off-host resources and for the ephemeral cloud.
+      Seam (agreed with the coordinator): the forge-local OpenAI-compatible base URL of 2490-dalc. A fleet upstream
+      sits behind it, chosen by inference-policy-router policy, and forges never change.
+    verifiable_closure: |
+      A forge on one host sends a /chat/completions or /images/generations request to its unchanged forge-local URL.
+      Policy routes it to another fleet host's device, and the answer and the chosen upstream are recorded on the
+      event stream. With the fleet host gone, the same request falls back to the local device.
+    unscoreable: "milestone; decomposed into packets when it is picked up"
+    next_action: Add depends_on forge-local-inference-contract-on-host-lemonade once 2490-dalc has landed (unresolved until then). Decompose after 2490-dalc closes. First questions are fleet transport, auth between hosts, and router policy inputs.

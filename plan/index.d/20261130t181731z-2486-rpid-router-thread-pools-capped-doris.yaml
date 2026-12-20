@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: Demon Attack failed to launch with router_not_ready on v56.11.29.1 (2026-11-30).
+packets:
+  - packet_id: router-thread-pools-capped-under-its-pids-limit
+    order: 2486-rpid
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [headless, router, podman, limits]
+    estimated_hours: 1
+    owned_files:
+      - crates/tillandsias-headless/src/main.rs
+    related: [2482-pevt]
+    title: |
+      The router caps Go and tokio thread pools, so caddy reload fits under --pids-limit=64 on many-core hosts
+    context: |
+      On doris (24 cores), a forge launch failed with "router_not_ready: Caddy rejected or could not reload configuration".
+      Inside tillandsias-router, caddy held 30 threads and the sidecar 25, so 56 of 64 pids were in use. `caddy validate`
+      and `caddy reload` died with "failed to create new OS thread (errno=11) ... newosproc". Both runtimes size their
+      thread pools by host cores. Restarting the router (with the operator's OK) recovered it at 40 pids.
+    verifiable_closure: |
+      tests::router_thread_pools_are_capped_under_its_pids_limit pins GOMAXPROCS=2 and TOKIO_WORKER_THREADS=2 in the router's
+      run args. It was red on the old args (left None). Live: on a many-core host, the router stays well under 64 pids and
+      reloads succeed.
+    unscoreable: "closure is a cargo unit test in tillandsias-headless plus a live run, not a litmus"
+    next_action: Land. Prevention across every container comes as a follow-up research row.

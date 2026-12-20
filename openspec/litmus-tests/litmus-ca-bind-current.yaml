@@ -1,0 +1,34 @@
+# @trace spec:reverse-proxy-internal, order:2752-8ci7, order:998-3z6g
+#
+# The one live step of the retired litmus:ca-ephemeral, re-homed (2752-8ci7).
+# ca-ephemeral asserted CA files under /tmp that the shutdown deleted; 975-rsgm
+# and 998-qrwu made the CA DURABLE on purpose (images/default/ca-path.txt), so
+# its premise steps could never pass, and as an unbound litmus it never ran, which
+# left check-ca-bind-migration.lua with no executing caller. The guard reports any
+# container binding a CA directory that is no longer the declared one; it answers
+# skip: when podman has nothing to inspect, so it is safe on a host with no enclave.
+name: litmus:ca-bind-current
+spec: reverse-proxy-internal
+phase: pre-build
+description: >
+  No existing container binds a CA directory other than the one
+  images/default/ca-path.txt declares (998-3z6g), or the check says
+  skip: because podman has nothing to inspect.
+severity: medium
+size: quick
+
+preconditions:
+  - workspace contains scripts/lua/check-ca-bind-migration.lua
+  - workspace contains images/default/ca-path.txt
+
+critical_path:
+  - step: "the CA bind source is the declared path, not a migrated-away one (998-3z6g)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-ca-bind-migration.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:ca-bind-current:<n>, or an explicit skip: when podman has nothing to inspect"
+    assert_output_matches: "(ok:ca-bind-current:[0-9]+|skip:)"
+
+observability:
+  traces:
+    - "@trace spec:reverse-proxy-internal"
+  expected_log: "ok:ca-bind-current"

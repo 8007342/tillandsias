@@ -1,0 +1,21 @@
+# Gate step 1843-dex5 — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. with-tillandsias-builder.sh decides whether to `toolbox
+# create` from _toolbox_exists. When `toolbox list` failed once, it answered
+# "absent" for a builder that had been up 43 h, ran create, and died "already
+# exists" — evicting #612 from the land queue (macuahuitl 2026-10-23). The
+# fixture extracts the function and drives it with stub toolbox/podman.
+#
+# STEP_LUA is a LITERAL path on purpose (1063-nraf); ported to Lua (2080-zcur).
+STEP_DESC="Checking the builder does not mistake a failed toolbox list for an absent container (1843-dex5)"
+STEP_LUA="scripts/lua/test-builder-toolbox-exists.lua"
+STEP_ERROR="with-tillandsias-builder.sh can again read a transient toolbox-list failure as an absent builder and try to recreate it (1843-dex5); see which arm failed above"
+STEP_OK="builder existence check survives a failed toolbox list"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:builder-toolbox-exists:4 arms at cdd4bf303"
+# ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
+STEP_SERIAL="drives podman"
+STEP_LANES="podman"
+# ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
+# consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
+# cut: the step's own script plus every repo path it names literally.
+STEP_READS="scripts/lua/test-builder-toolbox-exists.lua scripts/with-tillandsias-builder.sh"

@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha: the follow-up 2712-eqbm (#2152) named, unblocked now that 2710-dr38 closed.
+packets:
+  - packet_id: pre-push-hook-reads-the-plan-lane-path-set-file
+    order: "2715-4i3k"
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, gate, plan-ledger]
+    estimated_hours: 2
+    depends_on: [land-queue-and-pre-push-hook-share-one-plan-lane-path-set]
+    title: "The pre-push hook's plan-only lane admits a path only if scripts/plan-lane-paths.txt does, so the file is the one source the queue and the hook both read"
+    context: |
+      2712-eqbm (#2152, 39a1ce8a7) put the plan-only lane's path set in scripts/plan-lane-paths.txt, read by
+      land-queue.sh; the hook kept its own case arms, pinned equal by litmus:plan-lane-paths-shared arm 4, because
+      2710-dr38 held pre-push-local-gate.sh. That row is completed. The hook's arms keep their per-path status rules
+      (new-only fragments, append-only ledgers and mailboxes); what changes is that a path the file does not admit
+      never reaches an arm.
+    exit_criteria:
+      - "attempt_plan_only_lane routes a path scripts/plan-lane-paths.txt does not admit to the non-plan arm; removing a line from the file makes the hook refuse that directory with no hook edit."
+      - "litmus:plan-lane-paths-shared gains an arm driving the hook's predicate (extracted from the hook) over the same path cases as the queue's, and a control that deleting the file refuses everything plan-only."
+    unscoreable: "pinned-elsewhere: litmus:plan-lane-paths-shared gains the arms."
+    next_action: "Claimed by lenovinha."
+    provenance: "lenovinha 2026-12-09T03:46:28Z: the follow-up named in #2152 and to macuahuitl-fedora."
+    events:
+      - type: filed
+        ts: "2026-12-09T03:46:28Z"
+        host: lenovinha
+        summary: "filed ready"

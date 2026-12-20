@@ -1,0 +1,22 @@
+packets:
+  - packet_id: port-scripts-check-stranded-in-progress-sh-to-lua-json-not-jq
+    order: 2653-5uka
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, port]
+    estimated_hours: 2
+    observed_by: lenovinha
+    title: |
+      Port scripts/check-stranded-in-progress.sh (the 946-pdpi stranded-claim sweep, jq-based) to scripts/lua/check-stranded-in-progress.lua
+    unscoreable: pinned-by-two-lua-fixtures-no-litmus
+    verifiable_closure: |
+      scripts/lua/test-check-stranded-in-progress.lua and scripts/lua/test-reclaim-stranded-claims.lua pass against the Lua sweep; on this checkout its stranded rows, hint and summary lines equal the retired shell sweep's; it needs no jq and no verdict word an installed plan binary lacks.
+    context: |
+      Census free pure pool. Callers: scripts/reclaim-stranded-claims.sh (runs it by path, keeps the stranded rows), the two Lua fixtures,
+      skills/meta-orchestration/SKILL.md (coordinator sweep), test-tool-dispatch-lib.lua (bare-jq list), methodology/distributed-work.yaml text.
+    exit_criteria:
+      - 'scripts/lua/check-stranded-in-progress.lua prints the same report lines; json replaces jq'
+      - 'callers switched; .sh deleted; shell-decider, jq-callsite and pipe-site floors and census row updated'

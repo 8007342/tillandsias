@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga under the coordinator's stale-OpenSpec pool direction (macuahuitl-fedora 2026-12-06).
+packets:
+  - packet_id: openspec-change-forge-storage-single-root-tasks-lag-the-landed-disk-preflight
+    order: 2647-kxci
+    status: in_progress
+    kind: docs
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [openspec]
+    size: S
+    title: |
+      openspec change forge-storage-single-root-and-disk-discipline leaves 5.1 and 5.2 open although disk-preflight landed (212a0b499); refresh tasks.md, keep it open for its live rows
+    context: |
+      Stale notice at 42 days. 1878-2cwt landed the tillandsias-plan disk-preflight subcommand
+      (f50450313, crates/tillandsias-plan/src/disk_preflight.rs) with the fixture
+      only_the_pushed_clean_worktree_is_evicted. Rows 1874-yix9 (only its spec landed), 1875-rebn, 1876-ajcs,
+      1877-maph, 1891-dlmf and 1892-mtau are ready; groups 6-8 are peer research with no row.
+    exit_criteria:
+      - 'tasks.md ticks only tasks whose code landed, each citing its land commit, and names the row state of every open group.'
+    unscoreable: 'a ledger-to-reality refresh of a planning document'
+    related: [2645-iasr, 2642-hcq9, 2639-ztq3]
+    next_action: Refresh tasks.md on the work ref and land it.

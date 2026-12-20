@@ -66,7 +66,7 @@
 #   blocked:nix-store-gc:<unresolved-deps|nix-unusable|collection-failed>
 #
 # The `ensure` line is UNCHANGED and stays byte-identical — callers and
-# scripts/test-nix-toolbox.sh match it anchored. Cold/warm is reported by
+# scripts/lua/test-nix-toolbox.lua match it anchored. Cold/warm is reported by
 # `store-status --deps` rather than bolted onto `ensure`, because deciding it
 # honestly costs a flake evaluation and `ensure` must stay cheap.
 #
@@ -151,7 +151,7 @@ daemon_live() {
 }
 
 # ORDER 934-7jd4: the probes CAPTURE why they failed instead of discarding it.
-# The blocked:* verdict grammar is pinned (test-nix-toolbox.sh) and unchanged;
+# The blocked:* verdict grammar is pinned (lua/test-nix-toolbox.lua) and unchanged;
 # the cause travels as a `detail:` line on STDERR beside it. Diagnosing a
 # swallowed cause cost an evening on 2026-08-29: the real reason was
 # "nix: command not found" inside the builder toolbox, and every verdict said
@@ -218,7 +218,7 @@ ensure_toolbox() {
     # could be. It reads as a transient, repairable fault and sends the reader
     # to podman logs that do not exist.
     #
-    # The pinned verdict grammar (test-nix-toolbox.sh) is deliberately
+    # The pinned verdict grammar (lua/test-nix-toolbox.lua) is deliberately
     # untouched; the cause travels beside it on stderr, which is exactly what
     # the `detail:` channel was built for.
     if ! command -v toolbox >/dev/null 2>&1; then
@@ -267,6 +267,34 @@ ensure_toolbox_nix() {
     toolbox_nix_works && return 0
     _toolbox run -c "$TOOLBOX_NAME" sudo dnf install -y nix >/dev/null 2>&1 || return 1
     toolbox_nix_works
+}
+
+# 1247-amcu: the why and remedy for a blocked rung, on stderr beside the pinned
+# blocked:nix-toolbox:<reason> verdict (lua/test-nix-toolbox.lua pins stdout only).
+# The detail:nix-toolbox:* lines resolve_rung already printed carry the cause.
+_rung_afford() { # <reason>
+    case "$1" in
+        no-nix-and-no-toolbox)
+            printf '  why: no nix daemon answers, the chroot store at %s does not work, and no %s toolbox with nix could be made, so this host has no nix lane\n' "$CHROOT_STORE" "$TOOLBOX_NAME" >&2
+            printf '  remedy: install nix, or install toolbox and re-run scripts/nix-toolbox.sh ensure (it creates %s and installs nix in it); inside a forge there is no nix lane by design, so build on the host\n' "$TOOLBOX_NAME" >&2 ;;
+        image-pull-failed)
+            printf '  why: pulling the toolbox image %s failed (the detail:nix-toolbox:pull line above is podman'"'"'s reason)\n' "$TOOLBOX_IMAGE" >&2
+            printf '  remedy: check the network or proxy (with the enclave down, unset http_proxy and https_proxy), run podman pull %s, then re-run scripts/nix-toolbox.sh ensure\n' "$TOOLBOX_IMAGE" >&2 ;;
+        create-failed)
+            # ensure_toolbox lands here both when toolbox is absent (nothing
+            # was ever created) and when `toolbox create` failed; the remedy
+            # differs, and "run toolbox create by hand" is wrong for the first.
+            if ! command -v toolbox >/dev/null 2>&1; then
+                printf '  why: the chroot rung did not work (the detail:nix-toolbox:chroot line above says why) and toolbox is not installed, so there is no toolbox rung either; nothing was created and nothing failed to create\n' >&2
+                printf '  remedy: fix what the chroot detail names (usually: install nix), or install toolbox (Fedora: dnf install toolbox), then re-run scripts/nix-toolbox.sh ensure\n' >&2
+            else
+                printf '  why: the %s toolbox could not be created (a detail:nix-toolbox:create line above, when present, says why)\n' "$TOOLBOX_NAME" >&2
+                printf '  remedy: run toolbox create -y %s by hand to see its error, fix that, then re-run scripts/nix-toolbox.sh ensure\n' "$TOOLBOX_NAME" >&2
+            fi ;;
+        *)
+            printf '  why: no nix rung resolved (%s)\n' "$1" >&2
+            printf '  remedy: run scripts/nix-toolbox.sh ensure and read its detail:nix-toolbox:* lines\n' >&2 ;;
+    esac
 }
 
 resolve_rung() {
@@ -436,11 +464,12 @@ deps_out_path() { # <flake-output>
 store_pin() {
     PIN_RESOLVED=0
     PIN_PINNED=0
+    PIN_UNRESOLVED=()
     store_present || return 0
     mkdir -p "$CHROOT_STORE/$PIN_SUBDIR" 2>/dev/null || return 1
     local out p
     for out in "${FLAKE_OUTPUTS[@]}"; do
-        p="$(deps_out_path "$out")" || continue
+        p="$(deps_out_path "$out")" || { PIN_UNRESOLVED+=("$out"); continue; }
         PIN_RESOLVED=$((PIN_RESOLVED + 1))
         _store_nix path-info "$p" >/dev/null 2>&1 || continue
         # ln -sfn, so re-pinning REPLACES the root for that output rather than
@@ -454,7 +483,13 @@ store_pin() {
 store_gc() {
     local dry="${1:-}"
     store_present || { echo "skip:nix-store:no-store"; return 0; }
-    _store_nix store ping >/dev/null 2>&1 || { echo "blocked:nix-store-gc:nix-unusable"; return 1; }
+    # 1247-ngc5: each blocked:nix-store-gc:* verdict is preceded on stderr by
+    # its why: and remedy:, so the verdict stays the last line (arm 17 pins it).
+    if ! _store_nix store ping >/dev/null 2>&1; then
+        printf '  why: neither the host nix nor an existing %s toolbox with nix can address the store at %s, so nothing can be measured or collected\n' "$TOOLBOX_NAME" "$CHROOT_STORE" >&2
+        printf '  remedy: run scripts/nix-toolbox.sh ensure (it sets up a nix lane: the chroot store with host nix, or the %s toolbox with nix installed), then re-run scripts/nix-toolbox.sh gc\n' "$TOOLBOX_NAME" >&2
+        echo "blocked:nix-store-gc:nix-unusable"; return 1
+    fi
 
     store_pin
     # THE SAFETY INTERLOCK. If evaluation could not tell us what is current, we
@@ -462,10 +497,10 @@ store_gc() {
     # closure along with the stale ones. Refuse rather than guess. A resolved
     # closure that is merely ABSENT is fine — there is nothing to lose.
     if [ "$PIN_RESOLVED" -lt "${#FLAKE_OUTPUTS[@]}" ]; then
+        echo "  resolved ${PIN_RESOLVED}/${#FLAKE_OUTPUTS[@]} deps closures by evaluation; unresolved: ${PIN_UNRESOLVED[*]}" >&2
+        echo "  why: an unresolved deps closure cannot be pinned, so collecting would delete it as garbage along with the stale ones" >&2
+        echo "  remedy: from $REPO_ROOT run nix derivation show .#${PIN_UNRESOLVED[0]} (scripts/nix-toolbox.sh run -- nix ... on a toolbox host) to see why it does not evaluate, fix flake.nix or flake.lock, then re-run scripts/nix-toolbox.sh gc" >&2
         echo "blocked:nix-store-gc:unresolved-deps"
-        echo "  resolved ${PIN_RESOLVED}/${#FLAKE_OUTPUTS[@]} deps closures by evaluation;" >&2
-        echo "  refusing to collect because the unresolved ones cannot be pinned" >&2
-        echo "  and would be deleted as garbage. Fix the flake evaluation first." >&2
         return 1
     fi
 
@@ -488,10 +523,16 @@ store_gc() {
     # Do NOT swallow the collection's exit code. A failed gc that still
     # reported `ok:...freed=0G` would read as "the cache is within policy"
     # every single day while it grew past the ceiling unchecked.
-    if ! _store_nix store gc --max "${excess_gib}G" >/dev/null 2>&1; then
-        echo "blocked:nix-store-gc:collection-failed"
+    # 1247-ngc5: nix's own error used to go to /dev/null with the rest, so the
+    # refusal named the failure and not its cause.
+    local gc_err
+    if ! gc_err="$(_store_nix store gc --max "${excess_gib}G" 2>&1 >/dev/null)"; then
         echo "  nix store gc --max ${excess_gib}G failed against $CHROOT_STORE;" >&2
         echo "  the store is ${size}G against a ${ceiling}G ceiling and was NOT pruned." >&2
+        printf 'detail:nix-store-gc:%s\n' "$(grep -m1 . <<<"$gc_err")" >&2
+        echo "  why: the store stays over its ceiling until a collection succeeds, and the detail line above is nix's own reason" >&2
+        echo "  remedy: fix what the detail line names (a store lock held by a running build clears when it finishes), then re-run scripts/nix-toolbox.sh gc" >&2
+        echo "blocked:nix-store-gc:collection-failed"
         return 1
     fi
     local after
@@ -507,7 +548,7 @@ case "$cmd" in
     ensure)
         rung="$(resolve_rung)"
         case "$rung" in
-            blocked:*) echo "blocked:nix-toolbox:${rung#blocked:}"; exit 1 ;;
+            blocked:*) echo "blocked:nix-toolbox:${rung#blocked:}"; _rung_afford "${rung#blocked:}"; exit 1 ;;
             *) echo "ok:nix-toolbox:$rung"; exit 0 ;;
         esac
         ;;
@@ -531,7 +572,7 @@ case "$cmd" in
             # through `run` invoked nix against the container's root-owned
             # /nix and failed at the first store write (914-ahsy follow-on).
             toolbox) printf '%s\n' "${NIX_FEATURES[@]}" --store "$CHROOT_STORE" ;;
-            *)       echo "blocked:nix-toolbox:${rung#blocked:}" >&2; exit 1 ;;
+            *)       echo "blocked:nix-toolbox:${rung#blocked:}" >&2; _rung_afford "${rung#blocked:}"; exit 1 ;;
         esac
         ;;
     run)
@@ -564,7 +605,7 @@ case "$cmd" in
             toolbox)       exec env http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= \
                                 toolbox run -c "$TOOLBOX_NAME" \
                                 env NIX_REMOTE="$CHROOT_STORE" NIX_CONFIG="$RUN_NIX_CONFIG" "$@" ;;
-            *)             echo "blocked:nix-toolbox:${rung#blocked:}" >&2; exit 1 ;;
+            *)             echo "blocked:nix-toolbox:${rung#blocked:}" >&2; _rung_afford "${rung#blocked:}"; exit 1 ;;
         esac
         ;;
     store-path)

@@ -89,7 +89,7 @@ pub(crate) const LWW_CHANNELS: &[&str] = &["fields", "status"];
 /// the one that looks for an omission, which reported a missing next_action on
 /// a packet whose next_action had been set. The canonical list existed and was
 /// not canonical, because nothing forced a consumer to use it.
-/// `scripts/test-lww-channel-consumers.sh` now refuses a fragment-channel read
+/// `scripts/lua/test-lww-channel-consumers.lua` now refuses a fragment-channel read
 /// written anywhere but here, so a fourth consumer cannot reintroduce it.
 ///
 /// The const above and this `pub` are two halves of one guarantee and arrived
@@ -102,6 +102,79 @@ pub fn lww_entries(doc: &Value) -> Vec<&Value> {
         if let Some(seq) = doc.get(channel).and_then(Value::as_sequence) {
             out.extend(seq.iter());
         }
+    }
+    out
+}
+
+/// ORDER 1601-398e — the list fields a `list-replace` event may replace.
+///
+/// A declaration is immutable once on trunk, set-field refuses lists
+/// (1184-tj2q), and re-declaring is a G-Set no-op, so before this event a
+/// list field could only be "superseded" by a note no reader folds. Named
+/// rather than open-ended: `events`, `packet_id` and every scalar stay out of
+/// reach of a channel that writes sequences.
+pub const LIST_REPLACE_FIELDS: &[&str] = &[
+    "exit_criteria",
+    "capability_tags",
+    "depends_on",
+    "owned_files",
+    "related",
+];
+
+/// One `list-replace` event, ready to contend for its field.
+pub struct ListReplace<'a> {
+    pub packet_id: &'a str,
+    pub field: &'a str,
+    pub ts: &'a str,
+    pub host: &'a str,
+    pub items: &'a Value,
+}
+
+/// ORDER 1601-398e. The `list-replace` events a fragment carries, each the
+/// WHOLE new list for one field of one packet. The fold and `compact_text`
+/// both read through here, so the two cannot disagree about which events
+/// count. An event naming a field outside [`LIST_REPLACE_FIELDS`], or whose
+/// `items` is not a sequence of scalars, is not a contender.
+///
+/// Each one is an LWW register write for `packet_id`/`field`, decided by
+/// `(ts, host)` exactly as the `fields:` channel is: the later ts wins, and on
+/// an equal ts the greater host id wins. The declaration's own list is the
+/// value until a replace exists, and is never edited.
+pub fn list_replace_entries(doc: &Value) -> Vec<ListReplace<'_>> {
+    let mut out = Vec::new();
+    let Some(evs) = doc.get("events").and_then(Value::as_sequence) else {
+        return out;
+    };
+    for entry in evs {
+        let (Some(packet_id), Some(event)) = (
+            entry.get("packet_id").and_then(Value::as_str),
+            entry.get("event"),
+        ) else {
+            continue;
+        };
+        if event.get("type").and_then(Value::as_str) != Some("list-replace") {
+            continue;
+        }
+        let (Some(field), Some(items)) = (
+            event.get("field").and_then(Value::as_str),
+            event.get("items"),
+        ) else {
+            continue;
+        };
+        let scalars = items.as_sequence().is_some_and(|s| {
+            s.iter()
+                .all(|v| !matches!(v, Value::Mapping(_) | Value::Sequence(_)))
+        });
+        if !LIST_REPLACE_FIELDS.contains(&field) || !scalars {
+            continue;
+        }
+        out.push(ListReplace {
+            packet_id,
+            field,
+            ts: event.get("ts").and_then(Value::as_str).unwrap_or(""),
+            host: event.get("host").and_then(Value::as_str).unwrap_or(""),
+            items,
+        });
     }
     out
 }
@@ -188,6 +261,48 @@ pub fn load_all(index: &Path) -> Vec<Fragment> {
     // UTC stamp first precisely so a lexical sort is a chronological one.
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// ORDER 2971-4pq2. The folded ledger of `rev` as one YAML document, read out
+/// of git. Extracting it instead costs a first read of every fragment, over a
+/// minute on a Windows host. A file git cannot hand over is an error: a fold
+/// that silently misses one reads as "that line was never there".
+pub fn fold_at(root: &Path, rev: &str) -> Result<String, String> {
+    let view = crate::gitref::GitView::new(root);
+    let sha = view
+        .resolve_commit(rev)
+        .ok_or_else(|| format!("{rev} is not a commit here"))?;
+    let list = |path: &str| {
+        view.entries_at(&sha, path)
+            .ok_or_else(|| format!("git cannot list {path} at {rev}"))
+    };
+    let mut entries = list("plan/index.yaml")?;
+    if entries.is_empty() {
+        return Err(format!("no plan/index.yaml at {rev}"));
+    }
+    let mut listed = list("plan/index.d/")?;
+    listed.retain(|(_, p)| p.ends_with(".yaml"));
+    listed.sort_by(|a, b| a.1.cmp(&b.1));
+    entries.extend(listed);
+    let (ids, paths): (Vec<String>, Vec<String>) = entries.into_iter().unzip();
+    let mut base = Value::Null;
+    let mut fragments = Vec::new();
+    for (path, raw) in paths.iter().zip(view.blobs(&ids)) {
+        let raw = raw.ok_or_else(|| format!("git cannot read {path} at {rev}"))?;
+        // A malformed fragment is skipped, as load_all skips it.
+        match serde_yaml::from_str(&raw) {
+            Ok(doc) if path == "plan/index.yaml" => base = doc,
+            Err(e) if path == "plan/index.yaml" => return Err(format!("{path}: parse: {e}")),
+            Ok(doc) => fragments.push(Fragment {
+                name: path.rsplit('/').next().unwrap_or(path).to_string(),
+                path: PathBuf::from(path),
+                doc,
+                raw,
+            }),
+            Err(_) => {}
+        }
+    }
+    serde_yaml::to_string(&fold(&base, &fragments)).map_err(|e| e.to_string())
 }
 
 /// Fragment paths that exist but could not be parsed.
@@ -295,7 +410,11 @@ pub fn fragment_item_span(
             continue;
         }
         let indent = line.len() - trimmed.len();
-        if indent == 0 {
+        // A column-0 `- ` is an item of a sequence written at the key's own
+        // column (valid YAML); any other column-0 line is the next key.
+        let column_zero_item =
+            indent == 0 && trimmed.starts_with("- ") && item_indent.is_none_or(|w| w == 0);
+        if indent == 0 && !column_zero_item {
             section_end = i;
             break;
         }
@@ -617,6 +736,30 @@ pub fn fold_with_sources(base: &Value, fragments: &[Fragment]) -> (Value, FoldPr
                 }
             }
         }
+
+        // ORDER 1601-398e. A `list-replace` event contends for its list field
+        // in the SAME register as a `fields:` entry, by the same (ts, host)
+        // rule, so a replace has one winner however the fragments are ordered.
+        for r in list_replace_entries(&frag.doc) {
+            let key = format!("{}\u{1}{}", r.packet_id, r.field);
+            let better = match lww.get(&key) {
+                None => true,
+                Some((prev_ts, prev_host, _, _)) => {
+                    (r.ts, r.host) > (prev_ts.as_str(), prev_host.as_str())
+                }
+            };
+            if better {
+                lww.insert(
+                    key,
+                    (
+                        r.ts.to_string(),
+                        r.host.to_string(),
+                        r.items.clone(),
+                        frag_idx,
+                    ),
+                );
+            }
+        }
     }
 
     for (key, (ts, host, _, frag_idx)) in &lww {
@@ -905,9 +1048,30 @@ pub fn with_claim_story(body: &str, story: &str) -> String {
     out
 }
 
+/// ORDER 2525-prow — name the writing agent after each entry's `host:` line. The
+/// fold ignores the key on a status entry; an event carries it as append-event's does.
+pub fn with_agent(body: &str, agent: Option<&str>) -> String {
+    let Some(agent) = agent else {
+        return body.to_string();
+    };
+    let mut out = String::with_capacity(body.len() + 120);
+    // A value's own lines sit deeper than its entry's keys, so the indent decides.
+    let mut key = "    host: ";
+    for line in body.split_inclusive('\n') {
+        out.push_str(line);
+        if line.starts_with("events:") {
+            key = "      host: ";
+        } else if line.starts_with(key) {
+            let indent = &key[..key.len() - "host: ".len()];
+            out.push_str(&format!("{indent}agent_id: {agent}\n"));
+        }
+    }
+    out
+}
+
 /// ORDER 1458-8y85 — insert `replaces_sha256: "<hex>"` into the FIRST status
 /// entry of a set-field body (the one row set-field writes), right after its
-/// `host:` line. The fold ignores the key; check-append-vs-origin-fold.sh reads it.
+/// `host:` line. The fold ignores the key; check-append-vs-origin-fold.lua reads it.
 pub fn with_replace_acknowledgement(body: &str, sha256: &str) -> String {
     if sha256.is_empty() {
         return body.to_string();
@@ -1205,13 +1369,22 @@ fn fragment_coverage_gaps_in(
                 );
             } else if !present.contains(&(host_id.to_string(), locus.to_string())) {
                 gaps.push(format!(
-                    "a `capabilities:` row for {host_id}/{locus} — the compacted base carries no row for that host and locus, so consuming this fragment would lose it"
+                    "a `capabilities:` row for {host_id}/{locus} — {PENDING_CAPABILITY}, so consuming this fragment would lose it"
                 ));
             }
         }
     }
 
     gaps
+}
+
+const PENDING_CAPABILITY: &str = "the compacted base carries no row for that host and locus";
+
+/// ORDER 2509-qibr. A gap that is not a loss: a well-formed capability row whose
+/// host the compacted base does not carry yet. The fragment stays in the overlay
+/// until a compaction takes it, so a ledger holding one is whole (1128-4ffr).
+pub fn gap_is_pending(gap: &str) -> bool {
+    gap.starts_with("a `capabilities:` row for ") && gap.contains(PENDING_CAPABILITY)
 }
 
 /// ORDER 866-pvsx. The same coverage question [`compact`] asks, asked at READ
@@ -1519,6 +1692,20 @@ pub fn compact_text(index: &Path) -> Result<CompactionText, String> {
                 if !incoming.is_empty() && incoming != retained {
                     discarded_status.push((pid.to_string(), incoming, retained, host.clone()));
                 }
+            }
+        }
+        // ORDER 1601-398e — the fold's list-replace contention, mirrored, or
+        // compaction would delete the fragment and keep the declared list.
+        for r in list_replace_entries(&frag.doc) {
+            let key = format!("{}\u{1}{}", r.packet_id, r.field);
+            let better = match lww.get(&key) {
+                None => true,
+                Some((prev_ts, prev_host, _)) => {
+                    (r.ts, r.host) > (prev_ts.as_str(), prev_host.as_str())
+                }
+            };
+            if better {
+                lww.insert(key, (r.ts.to_string(), r.host.to_string(), r.items.clone()));
             }
         }
     }
@@ -3334,7 +3521,7 @@ packets:
         // It must delete BY NAME, never by glob: a fragment written by another
         // host mid-compaction has not been folded, and globbing it away would
         // silently destroy filed work.
-        let dir = std::env::temp_dir().join(format!("tilland-frag-{}", std::process::id()));
+        let dir = crate::test_scratch::path(format!("tilland-frag-{}", std::process::id()));
         let d = dir.join("plan");
         std::fs::create_dir_all(d.join("index.d")).expect("mkdir");
         let index = d.join("index.yaml");
@@ -3365,7 +3552,7 @@ packets:
     /// got `ok:` twice and a ledger that had ignored them.
     #[test]
     fn compaction_refuses_a_rung_lowering_status_write_and_says_so() {
-        let dir = std::env::temp_dir().join(format!("tilland-k3mq-{}", std::process::id()));
+        let dir = crate::test_scratch::path(format!("tilland-k3mq-{}", std::process::id()));
         let d = dir.join("plan");
         std::fs::create_dir_all(d.join("index.d")).expect("mkdir");
         let index = d.join("index.yaml");
@@ -3427,7 +3614,7 @@ packets:
     /// (650-dq6u). So the ladder must keep its teeth in BOTH directions.
     #[test]
     fn compaction_keeps_the_ladder_teeth_an_older_higher_rung_still_wins() {
-        let dir = std::env::temp_dir().join(format!("tilland-k3mq-neg-{}", std::process::id()));
+        let dir = crate::test_scratch::path(format!("tilland-k3mq-neg-{}", std::process::id()));
         let d = dir.join("plan");
         std::fs::create_dir_all(d.join("index.d")).expect("mkdir");
         let index = d.join("index.yaml");
@@ -3472,7 +3659,7 @@ packets:
     /// the warning that matters.
     #[test]
     fn compaction_does_not_report_a_status_write_that_changes_nothing() {
-        let dir = std::env::temp_dir().join(format!("tilland-k3mq-noop-{}", std::process::id()));
+        let dir = crate::test_scratch::path(format!("tilland-k3mq-noop-{}", std::process::id()));
         let d = dir.join("plan");
         std::fs::create_dir_all(d.join("index.d")).expect("mkdir");
         let index = d.join("index.yaml");
@@ -3509,7 +3696,7 @@ packets:
 
     #[test]
     fn a_malformed_fragment_is_skipped_but_reported_never_silently_dropped() {
-        let dir = std::env::temp_dir().join(format!("tilland-bad-{}", std::process::id()));
+        let dir = crate::test_scratch::path(format!("tilland-bad-{}", std::process::id()));
         let d = dir.join("plan");
         std::fs::create_dir_all(d.join("index.d")).expect("mkdir");
         let index = d.join("index.yaml");
@@ -3713,7 +3900,7 @@ plan_index:
 ";
 
     fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tilland-overlay-{tag}-{}", std::process::id()));
+        let d = crate::test_scratch::path(format!("tilland-overlay-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("plan/index.d")).expect("mkdir");
         std::fs::write(d.join("plan/index.yaml"), BASE_FILE).expect("write base");
@@ -3942,6 +4129,42 @@ packets:
             None,
             "an absent packet must locate nothing rather than a nearby block"
         );
+    }
+
+    /// YAML allows a block sequence at the parent key's own column
+    /// (`packets:` then `- packet_id:` at column 0), and three calmecacpilli
+    /// fragments (1935, 1956, 1957) are written that way. Pre-fix: FAILS — the
+    /// first column-0 item ended the section, so every row in such a fragment
+    /// was uncitable and `plan next` answered unsupported when one ranked top.
+    #[test]
+    fn fragment_item_span_reads_items_at_the_section_column() {
+        let raw = "\
+# fragment header comment
+packets:
+- packet_id: gamma
+  order: 102
+  status: ready
+- packet_id: delta
+  order: 103
+  status: ready
+events:
+- packet_id: gamma
+  event: {type: note}
+";
+        let block: Vec<&str> = raw.lines().collect();
+        let (s, e) = fragment_item_span(raw, "packets", "delta", &[]).expect("column-0 item");
+        let span = block[s - 1..e].join("\n");
+        assert!(span.starts_with("- packet_id: delta"), "{span}");
+        assert!(
+            span.contains("order: 103") && !span.contains("gamma"),
+            "{span}"
+        );
+        assert!(
+            !span.contains("event:"),
+            "the next top-level key ends the section: {span}"
+        );
+        let (s, e) = fragment_item_span(raw, "events", "gamma", &[]).expect("events item");
+        assert!(block[s - 1..e].join("\n").contains("type: note"));
     }
 
     #[test]
@@ -4277,7 +4500,7 @@ plan_index:
 ";
 
     fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tilland-ctext-{tag}-{}", std::process::id()));
+        let d = crate::test_scratch::path(format!("tilland-ctext-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("plan/index.d")).expect("mkdir");
         std::fs::write(d.join("plan/index.yaml"), COMMITTED).expect("write base");
@@ -4757,7 +4980,12 @@ plan_index:
         // is deliberately LIVE — a compaction that quietly destroys a comment or
         // re-indents an item on the real ledger is the bug this feature exists
         // to prevent, and it must not pass CI.
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plan/index.yaml");
+        // Runtime read (1590-j20f, 1609-nay5): a compile-time env! path would read
+        // the ledger of whichever checkout compiled this binary.
+        let repo = Path::new(
+            &std::env::var("CARGO_MANIFEST_DIR").expect("cargo test sets CARGO_MANIFEST_DIR"),
+        )
+        .join("../../plan/index.yaml");
         let raw = std::fs::read_to_string(&repo).expect("live base loads");
         let d = scratch("live");
         let index = d.join("plan/index.yaml");
@@ -5730,7 +5958,7 @@ plan_index:
 ";
 
     fn scratch(tag: &str, fragment: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tilland-ocg-{tag}-{}", std::process::id()));
+        let d = crate::test_scratch::path(format!("tilland-ocg-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("plan/index.d")).expect("mkdir");
         std::fs::write(d.join("plan/index.yaml"), BASE).expect("write base");
@@ -5900,7 +6128,7 @@ events:
 ";
 
     fn scratch(tag: &str, fragment: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tilland-ladder-{tag}-{}", std::process::id()));
+        let d = crate::test_scratch::path(format!("tilland-ladder-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("plan/index.d")).expect("mkdir");
         std::fs::write(d.join("plan/index.yaml"), BASE).expect("base");
@@ -5970,5 +6198,161 @@ events:
         let index = d.join("plan/index.yaml");
         assert_eq!(folded_status(&index), "implemented");
         assert_eq!(candidate_status(&index), "implemented");
+    }
+}
+
+/// ORDER 1601-398e — a `list-replace` event is an LWW register write for one
+/// list field: the latest (ts, host) wins, the declaration is never edited, and
+/// compaction carries the winner into the base instead of dropping it.
+#[cfg(test)]
+mod list_replace_tests {
+    use super::*;
+
+    const BASE: &str = "plan_index:\n  steps:\n    - packet_id: subject\n      order: 9990-aaaa\n      status: ready\n      title: t\n      exit_criteria:\n        - 'declared one'\n        - 'declared two'\n";
+
+    fn replace(ts: &str, host: &str, field: &str, items: &[&str]) -> String {
+        let mut s = format!(
+            "events:\n  - packet_id: subject\n    event:\n      type: list-replace\n      ts: \"{ts}\"\n      agent_id: a\n      host: {host}\n      field: {field}\n      items:\n"
+        );
+        for i in items {
+            s.push_str(&format!("        - \"{i}\"\n"));
+        }
+        s.push_str("      summary: why\n");
+        s
+    }
+
+    fn scratch(tag: &str, frags: &[(&str, String)]) -> std::path::PathBuf {
+        let d = crate::test_scratch::path(format!("tilland-398e-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("plan/index.d")).expect("mkdir");
+        std::fs::write(d.join("plan/index.yaml"), BASE).expect("base");
+        for (name, body) in frags {
+            std::fs::write(d.join("plan/index.d").join(name), body).expect("frag");
+        }
+        d.join("plan/index.yaml")
+    }
+
+    fn folded(index: &Path, field: &str) -> Value {
+        let base: Value = serde_yaml::from_str(&std::fs::read_to_string(index).unwrap()).unwrap();
+        let merged = fold(&base, &load_all(index));
+        let mut ps = Vec::new();
+        crate::collect_packets(&merged, &mut ps);
+        ps[0].get(field).cloned().unwrap_or(Value::Null)
+    }
+
+    fn list(items: &[&str]) -> Value {
+        Value::Sequence(items.iter().map(|s| Value::String(s.to_string())).collect())
+    }
+
+    #[test]
+    fn a_list_replace_changes_the_folded_list_and_leaves_the_declaration_alone() {
+        let index = scratch("basic", &[]);
+        // Control: before any replace the fold reads the declared list.
+        assert_eq!(
+            folded(&index, "exit_criteria"),
+            list(&["declared one", "declared two"])
+        );
+        let frag = replace("2026-10-11T10:00:00Z", "h1", "exit_criteria", &["replaced"]);
+        std::fs::write(
+            index
+                .with_file_name("index.d")
+                .join("20261011t100000z-aaaa-h1.yaml"),
+            &frag,
+        )
+        .unwrap();
+        assert_eq!(folded(&index, "exit_criteria"), list(&["replaced"]));
+        assert_eq!(
+            std::fs::read_to_string(&index).unwrap(),
+            BASE,
+            "the base was edited"
+        );
+    }
+
+    #[test]
+    fn concurrent_replaces_resolve_by_ts_then_host_whatever_the_fragment_order() {
+        // Later ts wins even from the earlier-sorting fragment.
+        let later = replace(
+            "2026-10-11T10:00:05Z",
+            "a-host",
+            "exit_criteria",
+            &["later"],
+        );
+        let earlier = replace(
+            "2026-10-11T10:00:00Z",
+            "z-host",
+            "exit_criteria",
+            &["earlier"],
+        );
+        let index = scratch("ts", &[("1-a.yaml", later), ("2-b.yaml", earlier)]);
+        assert_eq!(folded(&index, "exit_criteria"), list(&["later"]));
+
+        // Equal ts: the greater host id wins, in either fragment order.
+        let ts = "2026-10-11T10:00:00Z";
+        for (first, second) in [("alpha", "omega"), ("omega", "alpha")] {
+            let index = scratch(
+                &format!("tie-{first}"),
+                &[
+                    ("1-a.yaml", replace(ts, first, "exit_criteria", &[first])),
+                    ("2-b.yaml", replace(ts, second, "exit_criteria", &[second])),
+                ],
+            );
+            assert_eq!(
+                folded(&index, "exit_criteria"),
+                list(&["omega"]),
+                "order {first},{second}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_field_outside_the_list_set_or_a_nested_item_is_not_a_contender() {
+        let index = scratch(
+            "refused",
+            &[
+                ("1-a.yaml", replace("2026-10-11T10:00:00Z", "h", "status", &["done"])),
+                (
+                    "2-b.yaml",
+                    "events:\n  - packet_id: subject\n    event:\n      type: list-replace\n      ts: \"2026-10-11T11:00:00Z\"\n      agent_id: a\n      host: h\n      field: exit_criteria\n      items:\n        - {k: v}\n      summary: why\n".to_string(),
+                ),
+            ],
+        );
+        assert_eq!(folded(&index, "status"), Value::String("ready".into()));
+        assert_eq!(
+            folded(&index, "exit_criteria"),
+            list(&["declared one", "declared two"])
+        );
+    }
+
+    #[test]
+    fn compaction_writes_the_winning_list_into_the_base() {
+        let index = scratch(
+            "compact",
+            &[(
+                "1-a.yaml",
+                replace(
+                    "2026-10-11T10:00:00Z",
+                    "h",
+                    "exit_criteria",
+                    &["kept: yes", "two"],
+                ),
+            )],
+        );
+        let want = folded(&index, "exit_criteria");
+        let c = compact_text(&index).expect("compacts");
+        assert!(
+            c.refused.is_empty(),
+            "compaction refused the fragment: {:?}",
+            c.refused
+        );
+        let cand: Value = serde_yaml::from_str(&c.candidate).expect("candidate parses");
+        let mut ps = Vec::new();
+        crate::collect_packets(&cand, &mut ps);
+        assert_eq!(
+            ps[0].get("exit_criteria"),
+            Some(&want),
+            "candidate:\n{}",
+            c.candidate
+        );
+        assert_eq!(want, list(&["kept: yes", "two"]));
     }
 }

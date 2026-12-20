@@ -5,7 +5,7 @@
 ##  use_when: "plan/index.yaml has ready packets and you want to drain them sequentially"
 ##  cost: "1 fresh agent session per packet (~5-30m each depending on packet complexity)"
 ##  output: "structured log to drain-queue-<date>.log with COMPLETE/FAILED/SKIP per packet"
-##  see_also: "scripts/claim-ledger-node.sh (used internally for node claiming)"
+##  see_also: "scripts/lua/claim-ledger-node.lua (used internally for node claiming)"
 ##  example: "./scripts/drain-queue.sh --drain --release v0.4 --limit 3"
 ##  example: "./scripts/drain-queue.sh --dry-run --tag linux"
 #
@@ -33,8 +33,13 @@
 # Exit codes:
 #   0 — all drained packets completed
 #   1 — at least one packet failed
+#   2 — refused: nothing was drained (a bare run, or the ledger could not be read)
 
 set -euo pipefail
+
+# ORDER 1255-s4im: a floor host's first plan-lane action arms its push guards
+# (bash-only, silent when they already are, never fails this script).
+bash "$(dirname "${BASH_SOURCE[0]}")/ensure-hooks.sh" --prelude || true
 
 show_help() {
   cat >&2 <<'EOF'
@@ -115,32 +120,42 @@ log() {
 # tillandsias-plan CLI, which folds base ⊕ fragments. Output contract is
 # unchanged: `order\tpacket_id\tdesired_release\tcapability_tags` per line,
 # which is exactly what `query --status ready` emits (see main.rs).
-extract_ready_packets() {
-  local pbin=""
+plan_bin() {
   if [ -n "${TILLANDSIAS_PLAN_BIN:-}" ] && [ -x "${TILLANDSIAS_PLAN_BIN}" ]; then
-    pbin="${TILLANDSIAS_PLAN_BIN}"
+    printf '%s' "${TILLANDSIAS_PLAN_BIN}"
   else
     # Order 721-nyev: resolve by EXECUTION through the shared probe rather
     # than by the executable bit, which lies across the Windows/WSL boundary.
     . "$(dirname "${BASH_SOURCE[0]}")/plan-binary-probe.sh"
-    pbin="$(resolve_plan_binary || true)"
+    resolve_plan_binary || true
   fi
-  if [ -z "$pbin" ]; then
-    log "ERROR: tillandsias-plan binary not found — cannot read the FOLDED ledger (fragment-only ready packets would be missed). Install it (build.sh) or set TILLANDSIAS_PLAN_BIN."
-    return 0
-  fi
+}
+extract_ready_packets() {
   # `--limit 0` = no cap: the original awk listed EVERY ready packet (the
   # `--limit <n>` option downstream decides how many get drained, not how many
   # are listed), and a capped extraction would silently starve the queue.
-  "$pbin" --index "plan/index.yaml" query --status ready --limit 0 2>/dev/null
+  "$PLAN_BIN" --index "plan/index.yaml" query --status ready --limit 0
 }
 
 log "=== Drain Queue Started ==="
 log "Host: ${TILLANDSIAS_HOST_KIND:-unknown}"
 log "Branch: $(git branch --show-current)"
 
-# Build the packet list
-PACKETS=$(extract_ready_packets)
+# Build the packet list. ORDER 2928-7dzt: a ledger that could not be read is a
+# refusal. The old error line went to stdout and was counted as a packet.
+PLAN_BIN="$(plan_bin)"
+if [[ -z "$PLAN_BIN" ]]; then
+  log "refused:drain-queue:no-plan-binary"
+  echo "  why: the ready packets come from the folded ledger, and only the plan binary reads it" >&2
+  echo "  remedy: cargo build --release -p tillandsias-plan, or set TILLANDSIAS_PLAN_BIN, then re-run" >&2
+  exit 2
+fi
+if ! PACKETS=$(extract_ready_packets); then
+  log "refused:drain-queue:query-failed"
+  echo "  why: $PLAN_BIN could not list the ready packets (its message is above), and that is not an empty queue" >&2
+  echo "  remedy: run '$PLAN_BIN check' and fix what it reports, then re-run" >&2
+  exit 2
+fi
 
 # Apply filters
 if [[ -n "$RELEASE_FILTER" ]]; then
@@ -172,9 +187,11 @@ if $DRY_RUN; then
   exit 0
 fi
 
-# Drain loop
+# Drain loop. ORDER 2928-7dzt: not the right side of a pipe, where both counts
+# were set in a subshell and lost (a failed packet exited 0). The list is on fd 3
+# and the agent gets no stdin, so it cannot swallow the packets after it.
 FAILED_COUNT=0
-echo "$PACKETS" | while IFS=$'\t' read -r ord pid rel tags; do
+while IFS=$'\t' read -r -u 3 ord pid rel tags; do
   [[ -z "$ord" ]] && continue
 
   if [[ -n "$LIMIT" ]] && [[ "$DRAIN_COUNT" -ge "$LIMIT" ]]; then
@@ -185,11 +202,13 @@ echo "$PACKETS" | while IFS=$'\t' read -r ord pid rel tags; do
   log "=== Draining [$ord] $pid ==="
 
   # Claim the node first
-  CLAIM_RESULT=$(scripts/claim-ledger-node.sh claim "$pid" 2>&1 || true)
+  CLAIM_RESULT=$("$PLAN_BIN" script run scripts/lua/claim-ledger-node.lua -- claim "$pid" </dev/null || true)
   log "Claim: $CLAIM_RESULT"
 
-  if [[ "$CLAIM_RESULT" == in-flight:* ]]; then
-    log "SKIP: $pid is already claimed by another agent."
+  # Launch only on a claim: a held node, an unknown id and a claim that did not
+  # run all mean this drain does not hold it (2921-zza8).
+  if [[ "$CLAIM_RESULT" != ok:ledger-claim:* ]]; then
+    log "SKIP: $pid was not claimed."
     continue
   fi
 
@@ -197,18 +216,18 @@ echo "$PACKETS" | while IFS=$'\t' read -r ord pid rel tags; do
   PROMPT="Use the /advance-work-from-plan skill to work on packet $ord $pid"
   log "Prompt: $PROMPT"
 
-  if ./repeat --prompt "$PROMPT" --times 1 --timeout 30m 2>&1 | tee -a "$LOGFILE"; then
+  if ./repeat --prompt "$PROMPT" --times 1 --timeout 30m </dev/null 2>&1 | tee -a "$LOGFILE"; then
     log "COMPLETE: [$ord] $pid"
-    scripts/claim-ledger-node.sh release "$pid" 2>/dev/null || true
+    "$PLAN_BIN" script run scripts/lua/claim-ledger-node.lua -- release "$pid" >/dev/null 2>&1 || true
   else
     log "FAILED: [$ord] $pid (exit code $?)"
-    scripts/claim-ledger-node.sh release "$pid" 2>/dev/null || true
+    "$PLAN_BIN" script run scripts/lua/claim-ledger-node.lua -- release "$pid" >/dev/null 2>&1 || true
     FAILED_COUNT=$((FAILED_COUNT + 1))
   fi
 
   DRAIN_COUNT=$((DRAIN_COUNT + 1))
   log "Progress: $DRAIN_COUNT / ${LIMIT:-unlimited}"
-done
+done 3<<<"$PACKETS"
 
 log "=== Drain Queue Complete: $DRAIN_COUNT packets processed, $FAILED_COUNT failed ==="
 

@@ -1,0 +1,90 @@
+packets:
+  - packet_id: retire-install-forge-swap-service-sh
+    order: 2928-cjuj
+    title: "Retire scripts/install-forge-swap-service.sh: tillandsias --swap on writes the same files"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/install-forge-swap-service.sh
+      - scripts/lua/test-forge-swap-service.lua
+      - scripts/forge-swap/tillandsias-swap
+      - crates/tillandsias-headless/src/swap_cmd.rs
+      - crates/tillandsias-headless/src/forge_swap.rs
+    unscoreable: "fixture-scored"
+    context: |
+      Since 1448-kmyn the binary embeds scripts/forge-swap/ and installs the same six
+      files with the same modes, and also removes them. The only remaining caller of
+      the .sh is the fixture that compares the two. A port to Lua would keep a second
+      installer nobody runs, so it is removed.
+    exit_criteria:
+      - "the .sh is gone and nothing tells a reader to run it"
+      - "the fixture still proves the binary's files equal scripts/forge-swap/, a repeat changes nothing, a hostile --user is refused, and the helper, polkit and gc arms still run without a product binary"
+  - packet_id: drain-queue-exits-zero-when-a-packet-fails
+    order: 2928-7dzt
+    title: "drain-queue.sh exits 0 and reports 0 failed when a drained packet failed"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/drain-queue.sh
+      - scripts/lua/test-drain-queue-bare-refuses.lua
+    unscoreable: "fixture-scored"
+    context: |
+      The drain loop is the right side of a pipe, so DRAIN_COUNT and FAILED_COUNT are
+      set in a subshell and lost. Reproduced on yoga 2026-12-17 with a stub ./repeat
+      that exits 1: the log says FAILED, the summary says "0 packets processed, 0
+      failed", and the exit is 0. The header promises exit 1.
+      Read, not run: with no plan binary, the ERROR line is captured as the packet list.
+    exit_criteria:
+      - "a drain whose packet fails exits 1 and its summary counts it, pinned by an arm with a stub ./repeat"
+      - "a missing plan binary or a failing query is refused, never read as packets or as an empty queue"
+  - packet_id: linux-installer-never-prints-the-swap-step
+    order: 2928-hfnp
+    title: "install.sh looks for a swap helper that never shipped, so PENDING ACTIONS always says none"
+    status: ready
+    priority: p2
+    owner_host: linux
+    pickup_role: linux
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/install.sh
+      - scripts/lua/test-installers-print-pending-banner.lua
+      - cheatsheets/runtime/forge-memory-tmpfs-swap.md
+    unscoreable: "fixture-scored"
+    context: |
+      The banner prints the one-time root step only when tillandsias-install-swap-service
+      exists. Nothing in the repository builds or ships that name; 1448-kmyn shipped the
+      step as "tillandsias --swap on". Reproduced on yoga 2026-12-17: unit absent,
+      tillandsias installed, banner says PENDING: none. The cheatsheet names the same
+      missing command. This changes what every Linux user sees after an install, so
+      confirm the wording with the coordinator before landing.
+    exit_criteria:
+      - "with the swap unit absent the Linux installer prints sudo <installed tillandsias> --swap on, and with it present prints PENDING: none"
+      - "no document or script names tillandsias-install-swap-service as a command to run"
+  - packet_id: checkout-lock-release-says-released-when-nothing-was-held
+    order: 2928-2ifn
+    title: "cycle-checkout-lock.sh release answers released when this worktree held no lock"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/cycle-checkout-lock.sh
+    unscoreable: "fixture-scored"
+    context: |
+      The lock lives in each worktree's git dir. On yoga 2026-12-17 release was run from
+      a linked worktree; it printed ok:checkout-lock:released, and the main checkout
+      stayed locked for 48 minutes until the next pass found it.
+    exit_criteria:
+      - "release with no lock here answers a different ok: verdict that says nothing was held, and names any other worktree of this repository whose lock this holder pid has"
+      - "the exit code stays 0, so a cleanup that runs twice does not fail"

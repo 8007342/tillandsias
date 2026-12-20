@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "epoch": 1,
+  "observed_at": "2026-12-07T00:00:00Z",
+  "max_age_secs": 600,
+  "scope": "guest",
+  "profile": "unknown",
+  "accel": {
+    "tier": "cpu",
+    "envelope": "accel_class=cpu-only"
+  },
+  "roles": {},
+  "models": {},
+  "max_loaded": {},
+  "versions": {
+    "lemonade": "unknown",
+    "backend": "unknown"
+  },
+  "capabilities": {
+    "local_chat": false,
+    "local_experts": false,
+    "embed": false,
+    "vision": false,
+    "image": false,
+    "tts": false,
+    "transcribe": false,
+    "music": false,
+    "cloud": true
+  }
+}

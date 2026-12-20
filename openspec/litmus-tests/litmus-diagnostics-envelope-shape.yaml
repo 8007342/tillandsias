@@ -35,7 +35,7 @@ size: instant
 
 preconditions:
   - crates/tillandsias-headless/src/main.rs exists
-  - scripts/distill-forge-diagnostics.sh exists
+  - scripts/lua/distill-forge-diagnostics.lua exists
 
 critical_path:
   # The runner parses single-line `command: "..."` only — folded `>`
@@ -68,7 +68,9 @@ critical_path:
     # pinning how the source is written. A behavioural run is not available
     # cheaply (the wrapper cargo-builds tillandsias-policy before delegating,
     # far past this step's budget), so the control is the honest alternative.
-    command: "t=$(mktemp -d); grep -Eq 'resolve_target_binary tillandsias-policy|target/debug/tillandsias-policy' scripts/distill-forge-diagnostics.sh && grep -Fq 'distill-forge-diagnostics --repo-root' scripts/distill-forge-diagnostics.sh || { rm -rf $t; echo FAIL-real-wrapper-does-not-delegate; exit 1; }; sed -e s/resolve_target_binary/:/ -e s/--repo-root/:/ scripts/distill-forge-diagnostics.sh > $t/stripped.sh; if grep -Eq 'resolve_target_binary tillandsias-policy|target/debug/tillandsias-policy' $t/stripped.sh; then rm -rf $t; echo FAIL-negative-control-did-not-fail; exit 1; fi; rm -rf $t; echo 'ok: delegates to the Rust packager (negative control red on a stripped copy)'"
+    # Ported to scripts/lua/distill-forge-diagnostics.lua: the same delegation,
+    # now an argv `{ POLICY, "distill-forge-diagnostics", "--repo-root", ROOT }`.
+    command: "t=$(mktemp -d); f=scripts/lua/distill-forge-diagnostics.lua; grep -Fq '\"distill-forge-diagnostics\", \"--repo-root\"' $f || { rm -rf $t; echo FAIL-real-wrapper-does-not-delegate; exit 1; }; sed -e s/--repo-root/:/ $f > $t/stripped.lua; if grep -Fq '\"distill-forge-diagnostics\", \"--repo-root\"' $t/stripped.lua; then rm -rf $t; echo FAIL-negative-control-did-not-fail; exit 1; fi; rm -rf $t; echo 'ok: delegates to the Rust packager (negative control red on a stripped copy)'"
     timeout_ms: 5000
     expected_behavior: "ok: delegates to the Rust packager (negative control red on a stripped copy)"
     assert_output_contains: "ok: delegates to the Rust packager (negative control red on a stripped copy)"
@@ -98,7 +100,7 @@ observability:
     spec: "runtime-diagnostics-stream"
     test: "diagnostics-envelope-shape"
     rust_artifact: "crates/tillandsias-headless/src/main.rs"
-    bash_artifact: "scripts/distill-forge-diagnostics.sh"
+    bash_artifact: "scripts/lua/distill-forge-diagnostics.lua"
 
 rollback:
   on_failure: >
@@ -109,4 +111,4 @@ rollback:
     (format_diagnostics_envelope_line_*) document the contract; sync
     them with the bash side before re-running this litmus.
   command: >
-    grep -nE 'diagnostics_envelope' crates/tillandsias-headless/src/main.rs scripts/distill-forge-diagnostics.sh
+    grep -nE 'diagnostics_envelope' crates/tillandsias-headless/src/main.rs crates/tillandsias-policy/src/main.rs

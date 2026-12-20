@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: land-queue-runs-bound-litmus-before-the-gate
+    field: status
+    value: completed
+    ts: "2026-12-11T05:46:21Z"
+    host: linux
+
+events:
+  - packet_id: land-queue-runs-bound-litmus-before-the-gate
+    event:
+      type: completed
+      ts: "2026-12-11T05:46:21Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 12664ba8e (land-train #2284,#2290 into linux-next; queue gate on the union green)
+  - packet_id: land-queue-runs-bound-litmus-before-the-gate
+    event:
+      type: note
+      ts: "2026-12-11T05:46:21Z"
+      host: linux
+      summary: |-
+        closed after land: R3/R4/R5 landed in #2290 at 12664ba8e

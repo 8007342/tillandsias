@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lua-spawns-of-msys-tools-with-quoted-glob-args-are-expanded-by-msys-and-silently-mis-scope
+    field: status
+    value: completed
+    ts: "2026-12-19T17:27:06Z"
+    host: doris
+
+events:
+  - packet_id: lua-spawns-of-msys-tools-with-quoted-glob-args-are-expanded-by-msys-and-silently-mis-scope
+    event:
+      type: completed
+      ts: "2026-12-19T17:27:06Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 094f8aafb cargo test executor_contract ok
+  - packet_id: lua-spawns-of-msys-tools-with-quoted-glob-args-are-expanded-by-msys-and-silently-mis-scope
+    event:
+      type: note
+      ts: "2026-12-19T17:27:06Z"
+      host: doris
+      summary: |-
+        Rerun on trunk on native Windows, 2026-12-19, and on Linux: the runner's contract tests pass, and check-podman-sync-budgets (6) and check-order-citations-resolve (1751) read the same on both. The runner quotes glob characters for every call, so no separate guard for such sites was written.

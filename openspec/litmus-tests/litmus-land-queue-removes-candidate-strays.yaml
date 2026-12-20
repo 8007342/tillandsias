@@ -1,0 +1,37 @@
+# @trace spec:ci-release
+# @trace order:2698-dy4z
+#
+# run268 (2026-12-08): #2078's gate left images/default/policy-bin/source-commit
+# untracked in the queue checkout (ignored on its branch, not on trunk); the next
+# candidate's gate went red on it and the queue held the whole run as trunk-red.
+# Between candidates the queue now removes only the files that became untracked
+# during the last one, outside target/, and names them. Red before 2698-dy4z: the
+# second candidate was evicted on the first one's stray (mutant: sweep disabled).
+name: litmus:land-queue-removes-candidate-strays
+spec: ci-release
+phase: pre-build
+description: A candidate's gate that leaves an untracked file does not red the next candidate; the queue names and removes it, keeps a file untracked before the run, and touches nothing under target/
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary), git and jq; scratch repositories under target/plan-scratch; no network, no podman
+
+critical_path:
+  - step: "two candidates land although the first one's gate left a stray; the cleanup line names it; target/ and a pre-existing ignored file survive"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-land-queue-candidate-strays.lua 2>&1"
+    timeout_ms: 180000
+    success_pattern: "^ok:land-queue-candidate-strays:[0-9]+ arms$"
+    expected_behavior: "ok:land-queue-candidate-strays:<n> arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "cleanup:land-queue:strays-after:#1:images/stray-out"
+  log_fields:
+    spec: "ci-release"
+    test: "land-queue-removes-candidate-strays"
+
+rollback:
+  on_failure: "read the FAIL lines; the sweep is _lq_strays_sweep in scripts/land-queue.sh"
+  command: "grep -n _lq_strays scripts/land-queue.sh"

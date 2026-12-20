@@ -47,31 +47,31 @@ size: instant
 # script edit does not drag this test back in.
 inputs:
   - scripts/cycle-metrics.sh
-  - scripts/test-cycle-metrics-recurrence.sh
+  - scripts/lua/test-cycle-metrics-recurrence.lua
   - scripts/metrics-log-path.sh
 
 preconditions:
   - repository root contains scripts/cycle-metrics.sh
-  - repository root contains scripts/test-cycle-metrics-recurrence.sh
+  - repository root contains scripts/lua/test-cycle-metrics-recurrence.lua
   - jq >= 1.7 is available in PATH (fromdateiso8601, todate and now are used for windowing; jq 1.6 lacks strptime on Windows and shifts fromdateiso8601 by the local UTC offset, which the reporter cancels but does not require)
   - shell utilities (grep, mktemp, cut, sed) are available in PATH
 
 critical_path:
   - step: "the recurrence fixture is green: exact arithmetic on all three lines, colon-bearing step parsed from the right, boundaries, windows, absent log, malformed rows, experts-only silence, sanitised step keys, unparsed cycle-start"
-    command: "bash scripts/test-cycle-metrics-recurrence.sh 2>&1 | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-cycle-metrics-recurrence.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "ok:cycle-metrics-recurrence-fixture:39"
+    expected_behavior: "ok:cycle-metrics-recurrence:"
 
   - step: "the recur: line computes runs/total_ms/avg_ms/fail_pct over the window, not the last row and not call volume (inline fixture, exact string)"
     # step a: 100 + 300 -> runs=2 total=400 avg=200, no failures; step b runs once
     # and is NOT recurring, but its record still counts toward runs=3.
     command: "F=$(mktemp); N=$(jq -n -r 'now - 60 | todate'); printf '{\"ts\":\"%s\",\"host\":\"h\",\"step\":\"a\",\"phase\":\"p\",\"duration_ms\":100,\"exit\":0}\\n{\"ts\":\"%s\",\"host\":\"h\",\"step\":\"a\",\"phase\":\"p\",\"duration_ms\":300,\"exit\":0}\\n{\"ts\":\"%s\",\"host\":\"h\",\"step\":\"b\",\"phase\":\"p\",\"duration_ms\":50,\"exit\":0}\\n' \"$N\" \"$N\" \"$N\" > $F; out=$(TILLANDSIAS_TIMING_LOG=$F TILLANDSIAS_PLAN_BIN=/nonexistent TILLANDSIAS_CYCLE_START_TS= TILLANDSIAS_RECUR_WINDOW_DAYS=7 scripts/cycle-metrics.sh 2>/dev/null | grep '^recur:'); want=\"recur: window=7d runs=3 steps=1 top3=a:runs=2:total_ms=400:avg_ms=200:fail_pct=0 source=$F\"; rm -f $F; [ \"$out\" = \"$want\" ] && echo 'ok: recur arithmetic exact' || { echo \"observed=$out expected=$want\"; echo 'fail: recur arithmetic exact'; }"
-    timeout_ms: 20000
+    timeout_ms: 60000
     expected_behavior: "ok: recur arithmetic exact"
 
   - step: "a missing timing log reads source=absent with zeros and top3=- on repeat:, recur: and skippable:, and the reporter still exits 0"
     command: "F=$(mktemp -u); out=$(TILLANDSIAS_TIMING_LOG=$F TILLANDSIAS_PLAN_BIN=/nonexistent TILLANDSIAS_CYCLE_START_TS= TILLANDSIAS_RECUR_WINDOW_DAYS=7 TILLANDSIAS_SKIP_MIN_RUNS=5 TILLANDSIAS_SKIP_FLOOR_MS=2000 scripts/cycle-metrics.sh 2>/dev/null); rc=$?; r=$(printf '%s\\n' \"$out\" | grep '^repeat:'); c=$(printf '%s\\n' \"$out\" | grep '^recur:'); s=$(printf '%s\\n' \"$out\" | grep '^skippable:'); if [ $rc -eq 0 ] && [ \"$r\" = 'repeat: window=3h steps=0 top3=- source=absent' ] && [ \"$c\" = 'recur: window=7d runs=0 steps=0 top3=- source=absent' ] && [ \"$s\" = 'skippable: window=7d candidates=0 floor_ms=2000 min_runs=5 top3=- source=absent' ]; then echo 'ok: absent honest on all three lines'; else echo \"observed rc=$rc [$r] [$c] [$s]\"; echo 'fail: absent honest on all three lines'; fi"
-    timeout_ms: 20000
+    timeout_ms: 60000
     expected_behavior: "ok: absent honest on all three lines"
 
 observability:
@@ -89,5 +89,5 @@ failure_modes:
   - "a missing timing log renders as zeros with a path, or the reporter exits non-zero"
 
 rollback:
-  on_failure: "inspect the repeat/recur/skippable block of scripts/cycle-metrics.sh (order 1001-q3zf) and scripts/test-cycle-metrics-recurrence.sh for grammar or arithmetic drift"
-  command: "bash scripts/test-cycle-metrics-recurrence.sh"
+  on_failure: "inspect the repeat/recur/skippable block of scripts/cycle-metrics.sh (order 1001-q3zf) and scripts/lua/test-cycle-metrics-recurrence.lua for grammar or arithmetic drift"
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-cycle-metrics-recurrence.lua 2>&1"

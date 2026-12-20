@@ -3,9 +3,38 @@ name: coordinate-multihost-work
 description: Coordinate Tillandsias Linux, Windows, and macOS implementation agents by auditing shared plan/methodology ledgers, analyzing sibling branch git history, reconciling stale work queues, mediating concurrent conflicts or thrashing, tracking convergence velocity metrics, enforcing finite-time convergence guarantees, and pushing coordination updates. Designed to run hourly to ensure continuous cooperation and unblocking.
 ---
 
+> **Disk preflight (order 1878-2cwt, D5).** Before creating a worktree or
+> starting a build, run
+> `tillandsias-plan disk-preflight --repo <checkout> --target <where it writes>`
+> (add `--l0` for the forge's source tmpfs). It removes only clean, pushed
+> worktrees, oldest first. On `refused:disk-low:...` stop and report it;
+> do not delete anything by hand.
+
 # Coordinate Multi-Host Work
 
 Run a short, durable coordination pass for the Tillandsias Linux, Windows, and macOS implementation agents. The goal is to keep agents unblocked, ensure their sibling `./plan` states cooperate, and strictly guarantee convergence on the specs in finite time.
+
+## Remote unreachable: STOP — check FIRST, and on the first GitHub failure (order 2239-rmun)
+
+The user's direction (2026-11-22): a host that cannot push code to the remote
+must stop work entirely, not retry with exponential backoff, and not keep
+doing local work. A host whose gh token went bad kept merging and porting for
+~25 minutes because every symptom ("Failed to connect to github.com:443",
+"graphql: i/o timeout") read as a flaky network.
+
+1. At the start of every loop, AND the moment any GitHub operation fails (a
+   push, `gh pr ...`, `git fetch`/`ls-remote`, an API timeout), run the probe
+   once:
+   `tillandsias-plan script run scripts/lua/probe-remote-reachable.lua`
+2. `ok:remote-reachable` → continue. Anything that is neither `ok:` nor
+   `blocked:remote-unreachable:` (a script error, a stale plan binary) judged
+   nothing: rebuild the plan binary and re-run it; never suspend on it.
+3. `blocked:remote-unreachable:<cause>` → **SUSPEND**: tell the user and the
+   coordinator (by name, with the cause and the probe's why/remedy), push and
+   claim nothing, start no further local work, and do not retry or back off.
+   Wait for a human to restore access, then run the probe again.
+4. Never run `gh auth login` or `gh auth refresh` yourself; restoring access
+   is the human's step on that host.
 
 ## Core Rule
 
@@ -48,7 +77,7 @@ via `tillandsias-plan loop-status-append` and stop.
 **Before calling any packet unclaimed, fold the sibling branches:**
 
 ```bash
-scripts/check-claims-across-branches.sh --batch <id>...   # or a single <id>
+tillandsias-plan script run scripts/lua/check-claims-across-branches.lua -- --batch <id>...   # or a single <id>
 ```
 
 `tillandsias-plan ready`, `status` and `expire-claims` all read the fold of
@@ -85,7 +114,7 @@ coordinator's control, because a host can still claim without the helper.
 ## Is Any Host's Work Stranded — RUN THE SCRIPT, DO NOT RETYPE THE QUERY
 
 ```bash
-scripts/salvage-audit.sh                    # or --branch <ref> --pattern refs/heads/work/*
+tillandsias-plan script run scripts/lua/salvage-audit.lua   # or -- --branch <ref> --pattern refs/heads/work/*
 ```
 
 Order 1226-jb8y. Reports each salvage/work ref that holds content not on the
@@ -110,7 +139,7 @@ branch moving on.
 ### Which PACKETS are stranded — the same refs, read as ledger writes
 
 ```bash
-scripts/check-stranded-plan-writes.sh       # or --from <saved salvage-audit transcript>
+tillandsias-plan script run scripts/lua/check-stranded-plan-writes.lua   # or -- --from <saved salvage-audit transcript>
 ```
 
 Order 1232-av4p. The audit above lists FILES; the dangerous subset is invisible
@@ -135,11 +164,15 @@ flipped by relaying their `implemented` writes.
 ## Which Hosts Are Active — RUN THE SCRIPT, DO NOT RETYPE THE QUERY
 
 ```bash
-scripts/fleet-activity.sh --since 3.hours      # or --since 24.hours, --ref <branch>
+tillandsias-plan script run scripts/lua/fleet-activity.lua -- --since 3.hours   # or --since 24.hours, --ref <branch>
 ```
 
 Order 1223-wzc4. It reports one row per HOST with plan-only and code counts, and
-a separate UNATTRIBUTED BUCKET row for addresses that name no host.
+a separate UNATTRIBUTED BUCKET row for addresses that name no host. Its last
+stdout line is the verdict: `ok:fleet-activity:...`, `skip:fleet-activity:no-commits`
+(nobody landed in the window, which says nothing about idleness), or
+`refused:fleet-activity:<why>` (exit 2, nothing was counted). The retired `.sh`
+printed `skipped:` and `fail:` for the last two (2814-nxrf).
 
 **This is a script for the same reason the loop-status metrics audit is.** The
 recipe was recorded as drill prose in one pass and retyped WRONG two passes
@@ -174,7 +207,7 @@ In every hourly pass, the orchestrator MUST actively analyze concurrent work and
 
 **Establish blast radius before broadcasting a land-blocker.** Where a failure
 was found is not where it bites: a guard shipped in 68d404947 failed
-`test-cycle-flow-emit-idempotency.sh`, and the coordinator relayed a
+`test-cycle-flow-emit-idempotency.lua`, and the coordinator relayed a
 land-blocker reading to six hosts before checking that the fixture's only
 caller is a litmus test outside both `--check` and the land path — no host
 was actually blocked, and the alarm had to be un-told within the hour. Before
@@ -241,14 +274,122 @@ To guarantee convergence in finite time, the orchestrator MUST track and enforce
 
 ---
 
+## Carried-Obligation Burndown — RUN THE SCRIPT EACH PASS (order 1577-57u3)
+
+A carried obligation (`methodology/convergence.yaml` → `carried_obligations`)
+moves to a stricter stage only on a MEASURED stall, and only by the operator.
+Each pass, run:
+
+```bash
+tillandsias-plan script run scripts/lua/check-carried-obligations.lua -- --burndown
+```
+
+It prints one line per backlog, read from the `Carried:` trailers the land
+queue writes on every land commit (1577-568c):
+
+```
+burndown:<backlog>:count=<n>:stage=<s>:window=<k>:paid=<p>:waived=<v>:silent=<q>:trigger=<fired|clear>
+```
+
+- `trigger=clear`: nothing to do. A short window (`k` below `window_size`)
+  is clear by construction. Landings before 1577-568c carry no trailer.
+- `trigger=fired`: the counter did not descend across the last `window_size`
+  due landings. Put ONE plain ask in the operator queue carrying the line's
+  numbers (paid, waived, silent, count at both ends, on stderr) and the
+  proposed next stage. If most waivers cite `blocked-by:`, propose promoting
+  those rows instead (`triggers.gentle_to_enforced`). Never edit `stage:`
+  yourself: a stage move is a bar raise (`governance`).
+
+### Shell-to-Lua queue sizes (operator 2026-11-25)
+
+Canonical: `methodology/convergence.yaml` → `shell-to-lua` → `batching`.
+When you queue porting hosts:
+
+- **Fixtures (`scripts/test-*.sh`):** give each host a row of 30 ports from
+  its letter range, as three PRs of 8–10. Mutants run on each fixture's main
+  assertions only (2–3 per fixture), and survivors are named in the PR. The
+  host counts the free fixtures before promising 30.
+- **"Free" means no open ref ports it, not only "no .lua on trunk":**
+  filter candidates against every `origin/work/*` ref that deletes the `.sh`
+  and every open PR touching it BEFORE claiming. On 2026-11-26 all eight of
+  a batch's approved ports turned out to be on Family D refs (#1150–#1157),
+  and only `check-carried-obligations` caught it, one overlap per run (2412-ewmt).
+- **Fixtures held by stale drafts:** a fixture held by a draft with no
+  commits for 3+ days, whose edit a port makes moot, is ported anyway. The
+  draft is listed in the port PR and closed with a tombstone after the port
+  lands.
+- **Libraries, hooks, tools and gate deciders:** keep these at 3–4 ports
+  per PR with full mutants.
+- **`images/**`:** its own podman-host track, verified in a container (no
+  sudo, no layering), never mixed into fixture batches.
+- **Retire first:** sweep tests that never run and retire them, with the
+  reason in the file, instead of porting them.
+- **Darwin lines:** relay each ported step number to a macOS host, and
+  forward its verdict to the author for the next PR.
+
+Report the daily `.sh` drop each pass. The rule pays off if it rises above
+about 60 a day, the plateau measured on 2026-11-25.
+
+---
+
+## Stale Drafts And PR-less Work Refs: List AND Act (order 2100-vkpg)
+
+The land queue lands non-draft PRs and nothing else. Every pass, before you
+shape work, list each draft PR and each `origin/work/*` ref with no PR that is
+more than 5 days old and holds commits not on `linux-next`. Check by ancestry,
+or by `git cherry` / patch-id.
+
+```bash
+gh pr list --state open --draft --limit 500 --json number,headRefName,updatedAt
+git for-each-ref --format='%(refname:short) %(committerdate:short)' refs/remotes/origin/work
+git cherry origin/linux-next origin/<ref>   # '+' lines are unlanded
+```
+
+Until the guard from 2101-b4pf exists, run the commands above. The queue's own
+`advisory:land-queue:ignored-draft:#N:<ref>` lines are the same list. Act on
+each item in the same pass:
+- A draft with an unexpired reason and expiry is held: move the hold to the
+  `land:hold` label (2143-z5uj) and un-draft it, so the hold is named every run.
+- A draft with no reason or a past expiry gets un-drafted (`gh pr ready N`),
+  or closed with a tombstone naming its replacement.
+- A landing-ready ref with no PR gets a PR you open yourself.
+- A ref whose content is on trunk by ancestry or patch-id gets deleted, and
+  its SHA goes in the pass record.
+- A ref more than ~200 commits behind is not rebased. Re-implement it fresh
+  on a new `work/<order>`, or file a packet that cites `refs/pull/N/head`.
+
+**Holding and prioritising (operator 2026-11-20, order 2143-z5uj).** Hold a PR
+with the `land:hold` label, not by drafting it: the queue names every held PR
+each run (`hold:land-queue:#N:<ref>`) and never gates it. Label `land:priority`
+to have a PR gated next; the queue re-reads the list before every candidate,
+so a label set mid-run takes effect at the next candidate. A plan-ledger-only
+PR lands on the plan-lane checks with no build-check. The verdict vocabulary
+(`could-not-run:host:` > `hold:` > `evicted:` > `flaky:`) is
+`methodology/multi-host-development.yaml` → `landing_queue`.
+Report the count as `stale-work:<drafts>/<prless>` in the status line (2102-9gyk).
+Why: 2026-11-17, 84 refs held about 80 agent-hours that never landed
+(plan/issues/abandoned-work-audit-2026-11-17.md).
+
 ## Stale Ready Rows: Surface, Never Close (order 1144-jfr5)
 
 Before shaping work, run the first-pass reconciliation and carry its
 candidates into the handoff:
 
 ```bash
-scripts/check-stale-ready-rows.sh          # stale-candidate:<order>:<n>:<sha> … then ok:stale-ready-rows:<c>/<ready>:pass=cites-order
+tillandsias-plan script run scripts/lua/check-stale-ready-rows.lua  # stale-candidate:<order>:<n>:<sha> … then ok:stale-ready-rows:<c>/<ready>:pass=cites-order
 ```
+
+and the landed-work-ref pass beside it (1934-mxxc, report-only Lua):
+
+```bash
+TILLANDSIAS_PLAN_BIN=<plan> tillandsias-plan script run scripts/lua/check-ready-rows-with-landed-work.lua
+# ready row with a landed work/<order> ref: <sha> kind=<kind> … then advisory:ready-rows-with-landed-work:<n>
+```
+
+It catches the shape the first pass cannot: a row whose `land(N): work/<order>`
+merged while nobody cited the order in a work-commit subject, or nobody moved
+the row (measured 2026-10-31 on calmecacpilli: 81 rows, 8 confirmed landed ports).
+The same rule applies: a landed ref is not completion; verify, then close with evidence.
 
 A candidate is a `ready` row whose order a landed commit SUBJECT cites as
 work (`fix(`, `feat(`, `close(`, `test(`, `record(`, `style(`, `docs(`,
@@ -335,7 +476,7 @@ Three rules learned on 2026-09-13, each from a wasted cycle:
     carry the prefix (the README) are not hosts and are skipped:
 
     ```bash
-    scripts/loop-status-metrics-audit.sh
+    tillandsias-plan script run scripts/lua/loop-status-metrics-audit.lua
     ```
 
     **RUN THE SCRIPT. DO NOT RETYPE THE LOOP.** The audit used to live here as
@@ -344,7 +485,7 @@ Three rules learned on 2026-09-13, each from a wasted cycle:
     paraphrase dropped both fixes and two figures filed into packet 1074-96z9
     came out of the wrong entry. A corrected instrument that lives in prose gets
     retyped, and a retyped command is a new command with none of the
-    corrections. The loop is now `scripts/loop-status-metrics-audit.sh` and the
+    corrections. The loop is now `scripts/lua/loop-status-metrics-audit.lua` and the
     two fixes travel with it:
 
     -   **Sort by NAME, never by mtime.** After a merge or a checkout every
@@ -403,7 +544,7 @@ Three rules learned on 2026-09-13, each from a wasted cycle:
     path, and the coordinator caused it.
 
     The guard has ONE production caller in the whole tree
-    (`scripts/forge-validate.sh`) and is otherwise a manual step named only in
+    (`scripts/lua/forge-validate.lua`) and is otherwise a manual step named only in
     the meta-orchestration skill. `scripts/cycle-preflight.sh` does NOT run it —
     it only mentions it in a comment explaining why it does not duplicate the
     message. So a host that never enters the loop never runs it at all.
@@ -451,8 +592,10 @@ The relay lane's preflight is ONE command (1437-664a, landed):
 `scripts/relay-preflight.sh work/<a> work/<b> …` (merge onto `relay/<utc>`,
 cycle-preflight, the full decider list, `cargo fmt --check`, touched
 fixtures, touched crates' tests, and the SCOPED covering litmus from
-`litmus-covering-specs.sh --relay-scope origin/linux-next`, 1437-yfuh),
-printing one verdict line; `--plan` prints the selection without running
+`litmus-covering-specs.lua --relay-scope origin/linux-next`, 1437-yfuh),
+printing one verdict line and leaving your branch checked out again
+(2252-2mnf: a green run keeps `relay/<utc>` as a branch, named on stderr;
+check it out to land it); `--plan` prints the selection without running
 and must be byte-identical across two runs. Running every covering spec is
 the `--all-covering` opt-in, not the default: declared matches and
 instant/quick command matches run per relay; long, e2e, non-pre-build and
@@ -503,7 +646,7 @@ Run this before ending the loop whenever `origin/windows-next` or `origin/osx-ne
 4.  **Heavy Runtime Litmus**: Run the full runtime check on the merged code:
     -   `./build.sh --ci-full --install`
     -   `tillandsias --debug --init`
-    -   `tillandsias . --opencode --diagnostics --prompt "$LITMUS_PROMPT"`
+    -   `tillandsias --cloud 8007342/tillandsias --opencode --diagnostics --prompt "$LITMUS_PROMPT"`
 5.  **Resolve & Push**: Commit and push successful merges to `origin/linux-next`. On push rejection, fetch, rebase coordination files, and retry up to 3 times.
 
 ---

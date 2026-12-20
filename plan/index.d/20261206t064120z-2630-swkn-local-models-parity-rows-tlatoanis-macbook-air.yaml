@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air at the coordinator's request (macuahuitl-fedora, 2026-12-06: p1, pickup doris).
+packets:
+  - packet_id: local-models-menu-surfaces-need-tray-parity-matrix-rows
+    order: 2630-swkn
+    status: ready
+    kind: fix
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [tray, parity, litmus]
+    size: S
+    title: |
+      #1852 (2573-lmlb, Local Models launcher) added menu ids agent.local-models and local-models without tray-parity-matrix rows, so litmus:tray-new-surface-parity-gate is red on trunk
+    notes: |
+      MEASURED on tlatoanis-macbook-air 2026-12-06 on unmodified origin/linux-next. In
+      `scripts/run-litmus-test.sh tray-app --test litmus:tray-new-surface-parity-gate`, step 1
+      ("every extracted user-visible surface is claimed by a matrix row or the baseline",
+      `cargo run -q -p tillandsias-policy -- parity-surfaces`) is [FAIL] rc=1, and the live gate prints:
+        MISSING ROW: surface 'menu.agent.local-models' (menu) has no parity-matrix row — add a row with `surfaces: ["menu.agent.local-models"]` to openspec/tray-parity-matrix.yaml and fill the linux/macos/windows columns
+        MISSING ROW: surface 'menu.local-models' (menu) has no parity-matrix row — add a row with `surfaces: ["menu.local-models"]` to openspec/tray-parity-matrix.yaml and fill the linux/macos/windows columns
+      The ids are defined at crates/tillandsias-host-shell/src/menu_state.rs:157 (AGENT_LOCAL_MODELS)
+      and :170 (VERB_LOCAL_MODELS). #1852 merged 2026-12-06T02:04:27Z. Release-tier litmus, so it
+      reds the next cut gate. Pickup: doris (author of #1852). If doris is offline, macbookair
+      takes it. Columns record each platform's REAL status; never "done" without evidence.
+    exit_criteria:
+      - 'openspec/tray-parity-matrix.yaml has rows claiming menu.agent.local-models and menu.local-models, with each platform column set from evidence (done only where it is shown working on that platform).'
+      - 'litmus:tray-new-surface-parity-gate passes on linux-next (step 1: tillandsias-policy parity-surfaces exits 0).'
+    verifiable_closure: litmus:tray-new-surface-parity-gate
+    next_action: doris-windows (author of #1852) adds the two rows; if doris is offline, tlatoanis-macbook-air takes it (coordinator 2026-12-06).

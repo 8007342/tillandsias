@@ -1,0 +1,23 @@
+packets:
+  - packet_id: port-scripts-check-carry-forward-sh-to-lua-same-verdict-grammar
+    order: 2650-jz8m
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, port]
+    estimated_hours: 2
+    observed_by: lenovinha
+    title: |
+      Port scripts/check-carry-forward.sh (the 831-ezea carry-forward advisory decider) to scripts/lua/check-carry-forward.lua
+    unscoreable: pinned-by-gate-step-475-831-ezea-not-a-litmus
+    verifiable_closure: |
+      gate step 475-831-ezea runs the Lua decider (STEP_LUA) and scripts/lua/test-check-carry-forward.lua passes all arms against it; on this checkout the Lua verdict line equals the retired shell decider's; it runs under a plan binary that predates the port.
+    context: |
+      Census free pure pool (plan/issues/shell-to-lua-census-2026-12-05.md). Callers: gate step 475-831-ezea (STEP_SCRIPT), the Lua fixture
+      (10 arms, copies the decider into scratch roots), help/comment text in crates/tillandsias-plan/src/main.rs. The decider shells the plan
+      binary's carry-forward-check(-batch) through plan-binary-probe.sh; that stays.
+    exit_criteria:
+      - 'scripts/lua/check-carry-forward.lua prints the same single stdout verdict and the same stderr advisory text'
+      - 'step 475 and fixture switched; .sh deleted; shell-decider, pipe-site floors and census row updated; main.rs mentions repointed'

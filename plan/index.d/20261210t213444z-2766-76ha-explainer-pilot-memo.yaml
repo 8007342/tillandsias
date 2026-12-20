@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: local-models-context-epic
+    event: {type: note, ts: "2026-12-10T21:34:44Z", host: memo, summary: "explainer pilot from yoga's forge agent (CPU, 2026-12-10; 3 sections of inference-policy-router/spec.md, ~850 prompt tokens, 4 questions each incl. 1 unanswerable, temp 0, one run, auto-scored): Qwen3-4B (Lemonade) 12/12, refused all unanswerables, first question 7.5-9.6 s, same-excerpt follow-ups median 1.5 s via the reused prefix; qwen2.5:0.5b 4/12 (5/12 fair), invented a port and inverted yes/no rules. Sub-1B is unsafe for explaining; static-first prompt layout (pipeline.rs reorder) is the cheap win. Limits: same-excerpt reuse only, not the full bake-off."}

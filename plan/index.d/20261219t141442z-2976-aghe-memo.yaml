@@ -1,0 +1,21 @@
+packets:
+  - packet_id: cpu-classifier-cache-ram-2048
+    order: 2976-aghe
+    status: ready
+    kind: chore
+    priority: p3
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, lemonade, inference-container]
+    unscoreable: "unpinnable-until-the-guard-exists: future litmus arm router-resident-guard CLASSIFIER-CACHE-RAM is written with the change"
+    related: [2950-sviz, 2953-a6cq]
+    title: "CPU 4B classifier gets --cache-ram 2048 (bounded prompt cache that still hits recent prompts)"
+    context: |
+      macuahuitl 2026-12-19 (A5000, Lemonade 2026.50.5, ~1750-token classifier prompts): default prompt cache grows
+      ~+134 MiB/prompt with no plateau over 12; return hit 216 ms vs 1340 ms cold. --cache-ram 1024 plateaus at prompt 8
+      (+~990 MiB) and the return misses; 0 is flat and always misses. 2048 holds ~15 recent prompts, bounded. Provisional.
+    next_action: "Add --cache-ram 2048 to the CPU classifier's llamacpp_args in the role map (and the lane copy), with a parity arm."
+    events:
+    - {type: filed, ts: "2026-12-19T14:14:42Z", host: memo, summary: "p3 chore: bound the CPU classifier's prompt cache at 2048 MiB"}

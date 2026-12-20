@@ -97,7 +97,7 @@ Both URL AND local path visible. Maintainers can `cat cheatsheet-sources/...` to
 
 ## 4. Fetcher tool
 
-`scripts/fetch-cheatsheet-source.sh <URL> [--cite cheatsheets/<path>]`
+`tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- <URL> [--cite cheatsheets/<path>]`
 
 **Algorithm**:
 1. Validate URL: scheme `https://` only, host on the allowlist (`license-allowlist.toml`). Refuse otherwise unless `--manual-review`.
@@ -175,7 +175,7 @@ Domains not present trip the manual-review gate.
 
 ## 5. Cheatsheet ↔ source binding & validation
 
-`scripts/check-cheatsheet-sources.sh`:
+`scripts/lua/check-cheatsheet-sources.lua`:
 1. Parse every cheatsheet's `## Provenance` for URL lines and `local:` paths.
 2. For each URL, look up in `INDEX.json`. Missing → ERROR.
 3. For each `local:` path, confirm file exists OR `.meta.yaml` exists with `redistribution: do-not-bundle`.
@@ -222,7 +222,10 @@ License rollups (initial allowlist):
 
 Audit existing cheatsheets:
 ```bash
-scripts/audit-cheatsheet-sources.sh > /tmp/audit.csv
+cargo build -p tillandsias-policy
+target/debug/tillandsias-policy audit-cheatsheet-sources --repo-root . > /tmp/audit.csv
+# (scripts/audit-cheatsheet-sources.sh, the shell wrapper over this subcommand,
+#  was retired on 2026-10-10 by 1577-57u3 as a shell-to-lua carried item)
 # columns: cheatsheet_path, source_url, in_index_json, license_allowlisted, sha256_present
 ```
 
@@ -236,9 +239,9 @@ Effort: ~2 hours of supervised fetcher runs (~1 minute per URL, mostly automatab
 ## 10. Five-chunk implementation plan
 
 ### Chunk 1 — tooling
-- `scripts/fetch-cheatsheet-source.sh`
+- `scripts/lua/fetch-cheatsheet-source.lua`
 - `scripts/regenerate-source-index.sh` + `--check` mode
-- `scripts/check-cheatsheet-sources.sh`
+- `scripts/lua/check-cheatsheet-sources.lua`
 - `scripts/refresh-cheatsheet-sources.sh [--max-age-days N]`
 - `scripts/audit-cheatsheet-sources.sh` (CSV migration triage)
 - `cheatsheet-sources/license-allowlist.toml`
@@ -258,7 +261,7 @@ Mechanical rewrite of every Provenance section to add `local:` paths and license
 Commit: `chore(cheatsheets): bind Provenance sections to verbatim local sources`
 
 ### Chunk 4 — CI / validation hook
-Wire `scripts/check-cheatsheet-sources.sh` into `openspec validate` and pre-commit. `[verified: <sha-prefix>]` suffix on each INDEX.md line.
+Wire `scripts/lua/check-cheatsheet-sources.lua` into `openspec validate` and pre-commit. `[verified: <sha-prefix>]` suffix on each INDEX.md line.
 
 Commit: `feat(ci): validate cheatsheet ↔ verbatim-source binding on every commit`
 
@@ -270,7 +273,7 @@ Commit: `spec(cheatsheet-source-layer): add capability for verbatim-backed prove
 ## Critical files for implementation
 
 - `cheatsheets/TEMPLATE.md`
-- `scripts/regenerate-cheatsheet-index.sh`
+- `scripts/lua/regenerate-cheatsheet-index.lua`
 - `scripts/check-cheatsheet-refs.sh`
 - `openspec/specs/agent-cheatsheets/spec.md`
 - `docs/strategy/forge-hot-cold-split-plan.md`

@@ -186,6 +186,64 @@ features:
     macos: "unknown"
     windows: "done"
     parity: "platform-specific"
+  # ── 2093-post: three menu ids that landed without a claiming row ─────────
+  # Linux cells are read from the code (crates/tillandsias-headless/src/tray,
+  # which renders tillandsias_host_shell::menu_state::build); macOS and
+  # Windows stay `unknown` until each host verifies its own column.
+  - capability: "Cloud submenu agent rows: the Cloud submenu's direct children are per-agent rows, each carrying that agent's project list (order 1362)"
+    class: "menu"
+    surfaces: ["menu.cloud-agent"]
+    linux: "done"
+    macos: "unknown"
+    windows: "unknown"
+    parity: "platform-specific"
+  - capability: "Cloudflare sign-in menu item, shown only while the guest reports no Cloudflare login (order 1719-83po)"
+    class: "menu"
+    surfaces: ["menu.cloudflare-login"]
+    linux: "done"
+    macos: "unknown"
+    windows: "unknown"
+    parity: "platform-specific"
+  - capability: "Per-project Copilot launch leaf in the agent menus (2063-nfag; Linux LeafAction::Copilot, offset 7)"
+    class: "menu"
+    surfaces: ["menu.copilot"]
+    linux: "done"
+    macos: "unknown"
+    windows: "unknown"
+    parity: "platform-specific"
+  # agent.copilot is a LEGACY global-picker id (host-shell `ids`, 2063-nfag):
+  # build() never emits it on any platform; the Copilot lane ships as the
+  # per-project `copilot` verb. Linux therefore renders nothing for this id.
+  - capability: "Legacy global-picker Copilot id (resolver-only; the Copilot lane is the per-project verb, 2063-nfag)"
+    class: "menu"
+    surfaces: ["menu.agent.copilot"]
+    linux: "n/a"
+    macos: "unknown"
+    windows: "unknown"
+    parity: "platform-specific"
+  # Order 2630-swkn. #1852 (2573-lmlb) added both Local Models ids without rows, which
+  # turned litmus:tray-new-surface-parity-gate red on trunk. All three trays WIRE the
+  # per-project verb: Linux LeafAction::LocalModels, offset 9, in headless tray/mod.rs;
+  # Windows notify_icon.rs maps "local-models" to SelectedAgent::LocalModels; macOS goes
+  # through host-shell menu_state/menu_action. The only evidence is unit tests of the
+  # ids and labels. No Local Models launch has been shown working on any platform, so
+  # every column is "unknown", never "done" (coordinator 2026-12-06).
+  - capability: "Per-project Local Models launch leaf (OpenCode --auto on the local router; 2573-lmlb; Linux LeafAction::LocalModels, offset 9)"
+    class: "menu"
+    surfaces: ["menu.local-models"]
+    linux: "unknown"
+    macos: "unknown"
+    windows: "unknown"
+    parity: "platform-specific"
+  # agent.local-models has the same shape as agent.copilot above: a global-picker id
+  # that only host-shell menu_action.rs resolves. The Linux tray never references it.
+  - capability: "Global-picker Local Models id (resolver-only; the lane ships as the per-project verb, 2573-lmlb)"
+    class: "menu"
+    surfaces: ["menu.agent.local-models"]
+    linux: "n/a"
+    macos: "unknown"
+    windows: "unknown"
+    parity: "platform-specific"
 
 # ── Grandfathered menu-surface baseline (order 628-r2vk) ─────────────────────
 # The shared menu-id universe (host-shell `pub mod ids`) as of the gate's

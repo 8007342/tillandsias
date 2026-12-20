@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt pass (coordinator macuahuitl-fedora queue item 5; claim announced to lenovinha).
+packets:
+  - packet_id: port-check-skills-single-source-sh-to-lua
+    order: 2590-bauf
+    status: in_progress
+    kind: chore
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, gate, skills]
+    size: S
+    related: [631-wpkd, 1255-rvr7, 1247-amcu]
+    title: |
+      Port scripts/check-skills-single-source.sh to scripts/lua/check-skills-single-source.lua with byte-identical stdout verdicts, repointing build.sh and its three Lua fixtures
+    exit_criteria:
+      - 'scripts/check-skills-single-source.sh is deleted and dropped from shell-decider-floor.txt and pipe-site-floor.txt; the Lua checker prints the same verdict on the real tree.'
+      - 'test-skills-single-source.lua (15 arms), test-skills-single-source-affordances.lua (4 arms) and test-project-discipline-skill.lua drive the Lua checker and pass; mutants on .. folding, dangling, runtime-missing, HARNESS-SCOPED matching, the remedy line and absolute targets are each killed.'
+    verifiable_closure: 'litmus:skills-single-source-refusals-carry-affordance green on the landed sha (it runs test-skills-single-source-affordances.lua against the Lua checker).'
+    next_action: Land the PR from work/2590-bauf.

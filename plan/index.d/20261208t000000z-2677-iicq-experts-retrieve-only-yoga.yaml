@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: hybrid lane Y2 (operator-approved design 2026-12-07, coordinator macuahuitl-fedora).
+packets:
+  - packet_id: experts-retrieve-only-mode
+    order: 2677-iicq
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [local-experts, hybrid-lane]
+    size: M
+    title: |
+      Retrieve-only Local Experts for cloud agents: expert-serve model `retrieve`, `tillandsias-plan experts-retrieve`, MCP experts_retrieve
+    context: |
+      Operator ruling 2026-12-07: cloud agents use experts_retrieve (cited excerpts, no synthesis) first. Measured
+      on yoga CPU-only: ~3 s of every grounded expert-serve call is a synthesis attempt that cannot fit the
+      927-2q4w budget (cold 4.03 s, new question 3.04 s, every answer "synthesis timed out"). memo's 2677-2pps:
+      nomic at 0.62 accepts 9/10 out-of-corpus questions, so the scores must always be returned for the caller
+      to judge.
+    exit_criteria:
+      - 'expert-serve serves model id `retrieve` and `tillandsias-plan experts-retrieve <q>` prints the same object: top-k {path, line_start, line_end, key, kind, score, above_floor, excerpt}, freshness and rag_source_commit, excerpts within 6000 chars, a typed `unsupported:` (scores still listed) under the refusal floor.'
+      - 'Zero chat calls: a stub endpoint records no /chat/completions request; a warm retrieve on a CPU host answers in under 1 s (litmus experts-retrieve-only-envelope, red on the parent commit).'
+      - 'The forge-plan MCP lists experts_retrieve and it returns that object.'
+    unscoreable: 'feature; the litmus is the proof'
+    related: [927-2q4w, 1814-x78v]
+    next_action: tellme howto --sources follows on work/2657-393q (it touches tellme).

@@ -253,12 +253,23 @@ impl RemoteVaultLease {
         // uid/gid ownership is load-bearing — see GIT_VAULT_TOKEN_SECRET_OPTS:
         // without it the git user can't read the root-owned 0400 secret and the
         // containerized `gh` fetch gets no GitHub token. @trace spec:remote-projects
-        format!(
-            "{},{}",
-            self.secret_name,
-            crate::GIT_VAULT_TOKEN_SECRET_OPTS
+        crate::vault_bootstrap::runtime_secret_volume(
+            &self.secret_name,
+            crate::GIT_VAULT_TOKEN_SECRET_OPTS,
         )
     }
+}
+
+/// The GitHub due-check before a gh call (1776-74hj). Inert under test, like
+/// the lease: the tests never reach a live Vault.
+fn github_token_fresh_before_gh(debug: bool) {
+    #[cfg(all(not(test), feature = "vault"))]
+    crate::vault_bootstrap::github_token_check_before_use(
+        || crate::vault_bootstrap::github_token_due_check_live(debug),
+        debug,
+    );
+    #[cfg(any(test, not(feature = "vault")))]
+    let _ = debug;
 }
 
 // The hand-rolled `run_command_with_timeout` that lived here was deleted by
@@ -275,6 +286,9 @@ fn run_git_image_shell(script: &str, extra_args: &[&str], debug: bool) -> Result
     ensure_git_image_available(&image, debug)?;
     let vault_lease = RemoteVaultLease::acquire(debug)?;
     let vault_mount = vault_lease.mount_arg();
+    // Order 1776-74hj: the lease has ensured Vault, so rotate a due token now,
+    // before gh reads it, rather than wait for the scheduler's retry.
+    github_token_fresh_before_gh(debug);
     // The gh call egresses through squid; self-heal a dead proxy (VM restart,
     // squid segfault — Exited(139) observed 2026-07-02) instead of failing
     // every probe/list until some other flow restarts it. Cheap fast-path
@@ -289,7 +303,7 @@ fn run_git_image_shell(script: &str, extra_args: &[&str], debug: bool) -> Result
     command.args([
         "run",
         "--rm",
-        "--secret",
+        "--volume",
         &vault_mount,
         "--network",
         // Order 606-9wqd: enclave-only. This was dual-homed for "the direct
@@ -382,7 +396,7 @@ if [ -z "$TOKEN" ]; then
   echo "github token missing in Vault; run tillandsias --github-login" >&2
   exit 2
 fi
-printf '%s\n' "$TOKEN" | gh auth login --hostname github.com --with-token >/dev/null 2>&1
+printf '%s\n' "$TOKEN" | gh auth login --hostname github.com --with-token >/dev/null
 gh api user --jq '[(.id|tostring), .login, (.name // "")] | @tsv'
 "#;
     match run_git_image_shell(script, &[], debug) {
@@ -466,7 +480,15 @@ pub enum CredentialObservation {
 const CREDENTIAL_VERDICT_SCRIPT: &str = r#"
 set -u
 export GH_PROMPT_DISABLED=1
-if ! TOKEN="$(vault-cli read -field=token secret/github/token 2>/dev/null)"; then
+verr="$(mktemp)"
+TOKEN="$(vault-cli read -field=token secret/github/token 2>"$verr")"
+rc=$?
+# Exit 3 is a secret with no token field; a 404 is no secret at all.
+if [ "$rc" -eq 3 ] || { [ "$rc" -ne 0 ] && grep -q 'returned error: 404' "$verr"; }; then
+  echo "verdict=invalid reason=no-token-in-vault"
+  exit 0
+fi
+if [ "$rc" -ne 0 ]; then
   echo "verdict=unreachable reason=vault-read-failed"
   exit 0
 fi
@@ -496,6 +518,16 @@ pub fn observe_github_credential(debug: bool) -> CredentialObservation {
     match run_git_image_shell(CREDENTIAL_VERDICT_SCRIPT, &[], debug) {
         Ok(out) => parse_credential_verdict(&out),
         Err(e) => CredentialObservation::Unreachable(format!("probe did not run: {e}")),
+    }
+}
+
+/// ORDER 805-yc3r: who is signed in, for an answer the tray acts on. The plain
+/// probe comes first (it also caches the App user); only when it has no name is
+/// the second run spent on why: refused and could-not-ask are not the same.
+pub fn resolve_github_login(debug: bool) -> CredentialObservation {
+    match probe_github_username(debug) {
+        Some(login) => CredentialObservation::Valid(login),
+        None => observe_github_credential(debug),
     }
 }
 
@@ -542,7 +574,7 @@ if [ -z "$TOKEN" ]; then
   echo "github token missing in Vault; run tillandsias --github-login" >&2
   exit 2
 fi
-printf '%s\n' "$TOKEN" | gh auth login --hostname github.com --with-token >/dev/null 2>&1
+printf '%s\n' "$TOKEN" | gh auth login --hostname github.com --with-token >/dev/null
 exec gh api user/repos?per_page=100\&sort=pushed\&type=owner
 "#;
 
@@ -725,12 +757,15 @@ if [ -z "$TOKEN" ]; then
   echo "github token missing in Vault; run tillandsias --github-login" >&2
   exit 2
 fi
-printf '%s\n' "$TOKEN" | gh auth login --hostname github.com --with-token >/dev/null 2>&1
+printf '%s\n' "$TOKEN" | gh auth login --hostname github.com --with-token >/dev/null
 exec gh repo clone "$1" "$2"
 "#;
     ensure_git_image_available(&image, debug)?;
     let vault_lease = RemoteVaultLease::acquire(debug)?;
     let vault_mount = vault_lease.mount_arg();
+    // Order 1776-74hj: the lease has ensured Vault, so rotate a due token now,
+    // before gh reads it, rather than wait for the scheduler's retry.
+    github_token_fresh_before_gh(debug);
 
     // AFTER the lease: acquiring it may rebuild/recreate the Vault container
     // (image digest moved) which rotates the TLS secrets and tears the proxy
@@ -759,7 +794,7 @@ exec gh repo clone "$1" "$2"
     command.args([
         "run",
         "--rm",
-        "--secret",
+        "--volume",
         &vault_mount,
         "--network",
         // Order 606-9wqd: enclave-only, proxy-routed — see run_git_image_shell.
@@ -1025,7 +1060,37 @@ mod tests {
              test-inert wrapper, not crate::ensure_proxy_running (794-57bv)"
         );
 
+        // Order 1776-74hj: the tray's first rotation check runs before Vault
+        // is up, so a launch with an expired token reached gh with it (HTTP
+        // 401 for a minute, v56.10.17.1 smoke). The runner asks for a due-check
+        // AFTER the lease has ensured Vault and BEFORE gh reads the token.
+        let at = |needle: &str| {
+            runner
+                .find(needle)
+                .unwrap_or_else(|| panic!("run_git_image_shell lacks `{needle}`"))
+        };
+        let lease = at("RemoteVaultLease::acquire(debug)?");
+        let due_check = at("github_token_fresh_before_gh(debug)");
+        let podman = at("podman_cmd_sync()");
+        assert!(
+            lease < due_check && due_check < podman,
+            "the GitHub due-check must run between the Vault lease and the gh \
+             container (1776-74hj)"
+        );
+
         let clone = item("pub fn clone_project_from_github_with_debug");
+        let clone_at = |needle: &str| {
+            clone
+                .find(needle)
+                .unwrap_or_else(|| panic!("clone_project_from_github_with_debug lacks `{needle}`"))
+        };
+        assert!(
+            clone_at("RemoteVaultLease::acquire(debug)?")
+                < clone_at("github_token_fresh_before_gh(debug)")
+                && clone_at("github_token_fresh_before_gh(debug)") < clone_at("podman_cmd_sync()"),
+            "the cloud clone must run the GitHub due-check between the Vault \
+             lease and the gh container (1776-74hj)"
+        );
         assert!(
             clone.contains("ensure_git_image_available(&image, debug)?"),
             "cloud attach clone must build the git image before podman run"
@@ -1076,6 +1141,7 @@ mod tests {
         // access to shared env vars across tests in this module, so one
         // test's unrelated panic must not cascade-fail every test that
         // acquires the lock afterward.
+        let _seam = crate::runtime_assets::podman_seam_lock();
         let _guard = crate::runtime_assets::env_lock();
         let podman_dir = install_podman_mock();
         let original_path = std::env::var_os("PATH");
@@ -1117,6 +1183,7 @@ mod tests {
         // access to shared env vars across tests in this module, so one
         // test's unrelated panic must not cascade-fail every test that
         // acquires the lock afterward.
+        let _seam = crate::runtime_assets::podman_seam_lock();
         let _guard = crate::runtime_assets::env_lock();
         let podman_dir = install_podman_mock();
         let original_path = std::env::var_os("PATH");
@@ -1207,6 +1274,7 @@ mod tests {
         // access to shared env vars across tests in this module, so one
         // test's unrelated panic must not cascade-fail every test that
         // acquires the lock afterward.
+        let _seam = crate::runtime_assets::podman_seam_lock();
         let _guard = crate::runtime_assets::env_lock();
         let podman_dir = install_podman_mock();
         let state_dir = tempdir().expect("state tempdir");
@@ -1270,6 +1338,7 @@ mod tests {
         // access to shared env vars across tests in this module, so one
         // test's unrelated panic must not cascade-fail every test that
         // acquires the lock afterward.
+        let _seam = crate::runtime_assets::podman_seam_lock();
         let _guard = crate::runtime_assets::env_lock();
         let podman_dir = install_podman_mock();
         let state_dir = tempdir().expect("state tempdir");
@@ -1356,6 +1425,26 @@ mod tests {
             unsafe { std::env::remove_var("TILLANDSIAS_PODMAN_BIN") };
         }
         unsafe { std::env::remove_var("TILLANDSIAS_GIT_IMAGE") };
+    }
+
+    /// 1742-zg7r: a rejected token must say why. `gh auth login` under
+    /// `set -eu` with its stderr sent to /dev/null exited 1 with an EMPTY
+    /// reason, so `cloud refresh: gh invocation failed` named nothing while
+    /// the access token had simply expired. Only stdout is discarded now.
+    #[test]
+    fn gh_auth_login_keeps_its_stderr_so_a_failure_names_its_reason() {
+        // source-pin-ok: the scripts are string literals run in a container;
+        // their redirection text is the contract and no function exposes it.
+        let src = include_str!("remote_projects.rs");
+        let prod = src.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+        let logins: Vec<&str> = prod
+            .lines()
+            .filter(|l| l.contains("| gh auth login") && l.contains("--with-token"))
+            .collect();
+        assert_eq!(logins.len(), 3, "the three gh scripts each log in once");
+        for l in logins {
+            assert!(!l.contains("2>&1"), "gh auth login discards its error: {l}");
+        }
     }
 
     #[test]

@@ -3,6 +3,9 @@ members = [
     "crates/tillandsias-browser-mcp",
     "crates/tillandsias-control-wire",
     "crates/tillandsias-core",
+    "crates/tillandsias-lemonade-relay",
+    "crates/tillandsias-embed",
+    "crates/tillandsias-enclave-fetch",
     "crates/tillandsias-headless",
     "crates/tillandsias-host-shell",
     "crates/tillandsias-exec",
@@ -33,6 +36,17 @@ resolver = "3"
 edition = "2024"
 license = "GPL-3.0-or-later"
 authors = ["Tlatoani"]
+
+# 1572-dmus: clippy 1.99 (pinned in rust-toolchain.toml, 1562-tc7p) fires
+# double_must_use on the #[must_use] that async_trait's OWN expansion adds to
+# trait methods whose return type is already must-use (control-wire, core,
+# podman, vm-layer, ...). Nothing in our source asks for it. Declared ONCE here
+# and inherited by every member (`[lints] workspace = true`), so every clippy
+# run agrees: the `-A clippy::double_must_use` flag on build.sh's and
+# local-ci.sh's clippy steps never reached scripts/build-macos-tray.sh.
+# Remove when async-trait stops emitting the attribute.
+[workspace.lints.clippy]
+double_must_use = "allow"
 
 [workspace.dependencies]
 tokio = { version = "1", features = ["full"] }
@@ -111,6 +125,14 @@ tillandsias-otp = { path = "crates/tillandsias-otp" }
 tillandsias-podman = { path = "crates/tillandsias-podman" }
 tillandsias-scanner = { path = "crates/tillandsias-scanner" }
 tillandsias-secure-channel = { path = "crates/tillandsias-secure-channel" }
+
+# ORDER 1916-dvlp. The dev loop's debuginfo: line tables are enough for a
+# backtrace with file:line. split-debuginfo is NOT set here: a profile cannot
+# be per-platform, and "unpacked" on darwin left 1.2M loose .o files (104 GB)
+# in target/debug/deps, stalling every CoreFoundation test process 3-16 s
+# (macuahuitl, 2026-10-30). build.sh sets it for Linux only.
+[profile.dev]
+debug = "line-tables-only"
 
 [profile.release]
 lto = true

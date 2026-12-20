@@ -127,7 +127,40 @@ pub fn validate_launch_argv(argv: &[String]) -> Result<(), LaunchArgvError> {
     Ok(())
 }
 
+/// ORDER 1981-kidm: whether a `--userns` value is the keep-id control:
+/// `keep-id`, or `keep-id:` with only numeric `uid`, `gid` and `size` options
+/// (podman's mapping of the host user to a chosen container uid). Anything
+/// else (host, auto, an unknown option, an empty or non-numeric value) is not.
+fn is_keep_id(value: &str) -> bool {
+    if value == "keep-id" {
+        return true;
+    }
+    let Some(opts) = value.strip_prefix("keep-id:") else {
+        return false;
+    };
+    !opts.is_empty()
+        && opts.split(',').all(|kv| {
+            kv.split_once('=').is_some_and(|(k, v)| {
+                matches!(k, "uid" | "gid" | "size")
+                    && !v.is_empty()
+                    && v.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+}
+
 fn contains_flag(argv: &[String], canonical: &str) -> bool {
+    if canonical == "--userns=keep-id" {
+        let mut i = 0;
+        while i < argv.len() {
+            if flag_value(&argv[i], argv.get(i + 1).map(String::as_str), "--userns")
+                .is_some_and(is_keep_id)
+            {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
     if argv.iter().any(|arg| arg == canonical) {
         return true;
     }
@@ -177,6 +210,91 @@ fn option_takes_value(arg: &str) -> bool {
             | "--entrypoint"
             | "-p"
             | "-v"
+            // Order 1118-zzs4: every other value-taking `podman run` option the
+            // tree emits. Without these, the option's VALUE was read as the
+            // image, so the hardening flags after e.g. `--network-alias x`
+            // were never seen and a correctly hardened argv was refused (and a
+            // weakener after one would have been missed).
+            | "--network-alias"
+            | "--label"
+            | "-l"
+            | "--volume"
+            | "-e"
+            | "--env-file"
+            | "--add-host"
+            | "--secret"
+            | "--workdir"
+            | "-w"
+            | "--user"
+            | "-u"
+            | "--publish"
+            | "--memory"
+            | "-m"
+            | "--cpus"
+            | "--shm-size"
+            | "--ulimit"
+            | "--dns"
+            | "--dns-search"
+            | "--dns-option"
+            | "--ip"
+            | "--log-driver"
+            | "--log-opt"
+            | "--restart"
+            | "--stop-signal"
+            | "--stop-timeout"
+            | "--timeout"
+            | "--health-cmd"
+            | "--health-interval"
+            | "--health-retries"
+            | "--health-timeout"
+            | "--health-start-period"
+            | "--group-add"
+            | "--annotation"
+            | "--pull"
+            | "--platform"
+            | "--arch"
+            | "--os"
+            | "--cgroupns"
+            | "--ipc"
+            | "--pid"
+            | "--uts"
+            | "--uidmap"
+            | "--gidmap"
+            | "--subuidname"
+            | "--subgidname"
+            | "--init-path"
+            | "--cidfile"
+            | "--pidfile"
+            | "--conmon-pidfile"
+            | "--hooks-dir"
+            | "--mac-address"
+            | "--userns-uid-map"
+            | "--detach-keys"
+            | "--sdnotify"
+            | "--systemd"
+            | "--umask"
+            | "--expose"
+            | "--attach"
+            | "-a"
+            | "--chrootdirs"
+            | "--passwd-entry"
+            | "--group-entry"
+            | "--cgroup-parent"
+            | "--cgroups"
+            | "--blkio-weight"
+            | "--cpu-shares"
+            | "--cpuset-cpus"
+            | "--memory-swap"
+            | "--requires"
+            | "--pod"
+            | "--image-volume"
+            | "--label-file"
+            | "--device-cgroup-rule"
+            | "--gpus"
+            | "--sysctl"
+            | "--tz"
+            | "--variant"
+            | "--volumes-from"
     )
 }
 
@@ -188,7 +306,7 @@ fn weakening_hardening_flag(argv: &[String]) -> Option<String> {
 
         if arg == "--privileged"
             || arg.starts_with("--privileged=")
-            || flag_value(arg, next, "--userns").is_some_and(|value| value != "keep-id")
+            || flag_value(arg, next, "--userns").is_some_and(|value| !is_keep_id(value))
             || flag_value(arg, next, "--cap-add").is_some_and(|value| value == "ALL")
             || flag_value(arg, next, "--security-opt").is_some_and(is_weakening_security_opt)
         {
@@ -223,6 +341,60 @@ fn is_weakening_security_opt(value: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn with_userns(userns: &[&str]) -> Vec<String> {
+        let mut v: Vec<String> = vec!["run".into()];
+        v.extend(userns.iter().map(|s| s.to_string()));
+        v.extend(
+            [
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges",
+                "--security-opt=label=disable",
+                "img",
+            ]
+            .iter()
+            .map(|s| s.to_string()),
+        );
+        v
+    }
+
+    /// ORDER 1981-kidm: keep-id with a uid/gid/size mapping IS the keep-id
+    /// control (the studio maps the host user to its image uid, 1969-cfyt).
+    /// Pre-fix: FAILS, only the exact `--userns=keep-id` satisfied it, so
+    /// studio.start was refused on the live tray.
+    #[test]
+    fn keep_id_with_a_uid_gid_mapping_satisfies_the_keep_id_control() {
+        for ok in [
+            vec!["--userns=keep-id"],
+            vec!["--userns=keep-id:uid=1001,gid=1001"],
+            vec!["--userns", "keep-id:uid=1001,gid=1001"],
+            vec!["--userns=keep-id:uid=1001"],
+            vec!["--userns=keep-id:size=65536"],
+        ] {
+            assert_eq!(validate_launch_argv(&with_userns(&ok)), Ok(()), "{ok:?}");
+        }
+    }
+
+    /// Every other user namespace still fails closed.
+    #[test]
+    fn a_userns_that_is_not_keep_id_is_still_refused() {
+        for bad in [
+            vec![],
+            vec!["--userns=host"],
+            vec!["--userns=auto"],
+            vec!["--userns=keep-id:"],
+            vec!["--userns=keep-id:uid=x"],
+            vec!["--userns=keep-id:uid=1001,foo=1"],
+            vec!["--userns=keep-id:uid="],
+            vec!["--userns=keep-idx"],
+            vec!["--userns=keep-id", "--userns=host"],
+        ] {
+            assert!(
+                validate_launch_argv(&with_userns(&bad)).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
+    }
+
     fn hardened_run() -> Vec<String> {
         vec![
             "run".into(),
@@ -232,6 +404,40 @@ mod tests {
             "--security-opt=label=disable".into(),
             "example:v1".into(),
         ]
+    }
+
+    /// Order 1118-zzs4: a value-taking option the parser did not know made its
+    /// VALUE the "image", hiding every hardening flag after it. The git-mirror
+    /// argv (`--network-alias <id>` before `--cap-drop=ALL`) was refused.
+    #[test]
+    fn launch_validation_skips_values_of_alias_label_and_volume_options() {
+        let argv: Vec<String> = [
+            "run",
+            "--detach",
+            "--network-alias",
+            "git-alpha",
+            "--label",
+            "k=v",
+            "--volume",
+            "a:/b",
+            "-e",
+            "X=1",
+            "--add-host",
+            "h:1.2.3.4",
+            "--userns=keep-id",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--security-opt=label=disable",
+            "example:v1",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(validate_launch_argv(&argv), Ok(()));
+
+        let mut weakened = argv.clone();
+        weakened.insert(5, "--privileged".into());
+        assert!(validate_launch_argv(&weakened).is_err());
     }
 
     #[test]

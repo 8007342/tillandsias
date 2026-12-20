@@ -3,6 +3,11 @@
 # @trace spec:default-image
 # Developer UX tools: fzf, eza, htop, mc, tree, nano, vim-minimal for interactive use.
 FROM registry.fedoraproject.org/fedora-minimal:44
+# 1958-yfib: the image inherits its base layer's labels, so without this line it ships
+# the base's licence as ours (measured: fedora-minimal -> MIT, caddy -> Apache-2.0). The
+# label is Tillandsias's own recipe; every base image and package it carries is
+# credited, with its upstream licence, in docs/credits/stack.v1.json.
+LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
 
 # ── System packages ────────────────────────────────────────────
 # glibc-langpack-en: the image declares `ENV LANG=en_US.UTF-8` (Containerfile) but
@@ -17,11 +22,12 @@ RUN microdnf install -y --nogpgcheck --setopt=install_weak_deps=0 \
         which \
         procps-ng shadow-utils ca-certificates ncurses ncurses-term \
         fish zsh \
-        git gh curl wget jq ripgrep fd-find bat fzf eza htop mc tree nano vim-minimal zoxide git-delta git-lfs httpie yq \
+        git gh curl wget openssl jq ripgrep fd-find bat fzf eza htop mc tree nano vim-minimal zoxide git-delta git-lfs httpie yq \
         nodejs npm \
         java-25-openjdk-headless maven \
         golang gopls \
         rust cargo clippy rustfmt rust-analyzer cargo-deny \
+        rust-std-static-wasm32-unknown-unknown \
         python3-pip python3-mypy python3-pytest python3-lsp-server \
         ruff poetry pipx uv black pylint yamllint \
         pnpm yarnpkg \
@@ -31,8 +37,31 @@ RUN microdnf install -y --nogpgcheck --setopt=install_weak_deps=0 \
         gcc gcc-c++ make cmake pkgconfig unzip \
         diffutils patch file gettext diffstat \
         iproute iputils socat nmap-ncat sqlite \
+        inotify-tools \
+        lua lua-filesystem lua-lpeg \
     && git lfs install --system \
-    && microdnf clean all
+    && microdnf clean all \
+    && rustc_v="$(rpm -q --qf '%{VERSION}-%{RELEASE}' rust)" \
+    && std_v="$(rpm -q --qf '%{VERSION}-%{RELEASE}' rust-std-static-wasm32-unknown-unknown)" \
+    && if [ "$rustc_v" != "$std_v" ]; then \
+           echo "FATAL: rust-std-static-wasm32-unknown-unknown $std_v does not match rust $rustc_v" >&2; \
+           exit 1; \
+       fi \
+    && test -d "$(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown/lib"
+# ↑ openssl (order 1780-jxc3): the openssl CLI. Tillandsias's own CA and preview
+# CA code shells out to it, so its tests (ca_refresh_margin_tests, preview_ca,
+# local_web_preview's leaf margin) need it to run in a forge, and a forge agent
+# inspecting a certificate needs it too. Measured 2026-10-18: absent from the
+# image, 10 headless tests failed `openssl: NotFound` in a forge from trunk.
+# ↑ rust-std-static-wasm32-unknown-unknown (order 1625-grk8). The forge's Rust is
+# Fedora's system rustc (no rustup), so `rustup target add` does not exist here and
+# wasm-pack (FIRST_RUN, lib-common) could not build a wasm web project: `cargo build
+# --target wasm32-unknown-unknown` failed "can't find crate for `std`" (visual-chess
+# on yoga, 2026-10-12). Fedora builds the target std from the SAME rust source, so it
+# must match the installed rustc exactly: the build refuses a mismatch rather than
+# ship a std the compiler rejects (E0514), and checks the sysroot really has it.
+# It is in THIS layer on purpose: a separate RUN rewrote the 56 MB rpm database
+# into its own layer (measured 179 MB layer for a 113 MB package).
 
 # ── Agent binaries ─────────────────────────────────────────────
 # Agent harnesses are installed EVERY_LAUNCH by ensure_forge_harnesses
@@ -47,16 +76,13 @@ RUN microdnf install -y --nogpgcheck --setopt=install_weak_deps=0 \
 # entrypoint instead (install-if-missing, timeout-guarded, latest).
 # @trace plan/issues/forge-harness-every-launch-latest-2026-07-04.md (order 181)
 
-# ── Python packages and developer tools ─────────────────────────
-RUN pip3 install --timeout 120 --no-cache-dir \
-        pyright==1.1.410 \
-        bandit==1.9.2 \
-    && npm install -g \
-        typescript@6.0.3 \
-        typescript-language-server@5.3.0 \
-        prettier@3.8.3 \
-        eslint@10.4.1 \
-        markdownlint-cli@0.48.0
+# ── Python and Node developer tools: NOT installed at build time ──
+# Order 1951-vv5m (operator direction 2026-11-01): pyright, bandit, typescript,
+# typescript-language-server, prettier, eslint and markdownlint-cli are
+# flaky-optional. A stalled PyPI read in this step held the whole forge-base
+# build for ~10 min on macuahuitl even under 1771-4iw3's wall-clock budget.
+# They install at forge start in the background (lib-common.sh
+# ensure_forge_dev_tools via start_flaky_installs) behind first-use shims.
 
 # ── Rust toolchain env (cargo dev-tools install at FIRST_RUN — see lib-common) ──
 ENV CARGO_HOME=/usr/local/cargo \

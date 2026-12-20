@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: forge-helper-shell-counter-sees-commands-after-reserved-words
+    field: status
+    value: in_progress
+    ts: "2026-12-10T03:45:57Z"
+    host: yoga
+events:
+  - packet_id: forge-helper-shell-counter-sees-commands-after-reserved-words
+    event: {type: note, ts: "2026-12-10T03:45:57Z", host: yoga, summary: "claimed by yoga (coordinator assignment, macuahuitl-fedora) on work/2748-zf5g, stacked on work/2747-uhab (#2213); counter fix measured at trunk 176 -> 200 (truthful), plus six more lib-common forks."}

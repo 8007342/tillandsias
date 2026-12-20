@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga at coordinator macuahuitl-fedora's direction (2026-12-05): census the `((x++))`-under-errexit class, fix manage-cache first.
+packets:
+  - packet_id: errexit-postincrement-census-and-manage-cache-eviction
+    order: 2616-epjf
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [scripts, podman, shell]
+    size: S
+    related: [2615-vddv]
+    title: |
+      `((x++))` under set -e exits when x was 0 - census every site; and manage-cache.sh, run at every headless startup, has never evicted an image (three stacked faults)
+    exit_criteria:
+      - 'CENSUS (yoga 2026-12-05, 468 tracked shell files incl. shebang-detected): `((v++))`, `((v--))`, `(( v++ ))` and `let v++` in a file with errexit (set -e in any combination, set -o errexit, or -e on the shebang), minus lines ending `|| true` / `|| :`. Result: 3 sites. scripts/cleanup-secrets.sh:92 and :95 (fired: top level; removed by 2615-vddv) and scripts/manage-cache.sh:213. The same pattern WITHOUT the errexit filter adds nothing; a loose literal search adds only arithmetic for-loops (unaffected by errexit) and prose. With one live site left, no ratchet guard.'
+      - 'manage-cache.sh evicts every old tillandsias image while over threshold: the jq name filter matches "localhost/tillandsias-…" (real podman; the bare-prefix filter matched 0 of yoga''s real images), the eviction loop reads with the default IFS (an empty IFS put "<id> <epoch>" into podman rmi), and the counter is x=$((x+1)) (the `((x++))` site is INERT here because main runs evict_old_images under `if !`, so no arm can red on it).'
+      - 'scripts/lua/test-manage-cache-evicts-every-old-image.lua is red on the shipped script (2 arms) and green on the fix; with only the name filter fixed it shows three rejected "<id> <epoch>" ids.'
+    verifiable_closure: 'litmus:manage-cache-evicts-every-old-image passes on the landed sha (ok:manage-cache-evicts-every-old-image:3 arms).'
+    next_action: Land the PR from work/2616-epjf.

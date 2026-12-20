@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: yoga-converts-the-a-m-sigpipe-verdict-pipelines-batch-5-five-gate-run-files
+    field: status
+    value: obsoleted
+    ts: "2026-12-05T19:55:25Z"
+    host: lenovinha
+
+events:
+  - packet_id: yoga-converts-the-a-m-sigpipe-verdict-pipelines-batch-5-five-gate-run-files
+    event:
+      type: note
+      ts: "2026-12-05T19:55:25Z"
+      host: lenovinha
+      summary: |-
+        obsoleted by lenovinha (coordinator ruling 2026-12-05). PR #1210 closed with a tombstone: all 26 of its SIGPIPE sites were already gone from trunk (fixed in another form, or their files deleted). No live site, so no follow-up.

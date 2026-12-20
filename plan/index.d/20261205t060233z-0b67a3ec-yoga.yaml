@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan list-replace (order 1601-398e).
+#
+# The WHOLE new list for one field. The fold takes the latest replace
+# by (ts, host) as the field's value; the declaration is never edited.
+events:
+  - packet_id: headless-podman-unix-streams
+    event:
+      type: list-replace
+      ts: "2026-12-05T06:02:33Z"
+      agent_id: linux-yoga-claude-20261205t060232z
+      host: yoga
+      field: exit_criteria
+      items:
+        - "No podman exec in the PTY data path (SC-12)"
+        - "No std::process::Command::output() in async fn without spawn_blocking (SC-13)"
+        - "Vault/login state changes reach the tray event-driven over the control socket (notify, then one Vault read), with no periodic poll (SC-14 output)"
+      summary: |
+        operator ruling 2026-12-05 relayed by coordinator macuahuitl-fedora - restate criterion 6 as the output it meets; retire criteria 3-5 (UnixStream for all headless-container comms, container agent binary, Unix-socket PTY roundtrip) as superseded by the guest pty_handler + tillandsias-secure-channel route; audit 569c1f0f1

@@ -5,17 +5,130 @@
   "permission": "allow",
   "model": "opencode/big-pickle",
   "small_model": "opencode/gpt-5-nano",
+  "subagent_depth": 3,
   "instructions": [
     "/home/forge/.config-overlay/opencode/instructions/methodology.md",
     "/home/forge/.config-overlay/opencode/instructions/forge-discovery.md",
     "/home/forge/.config-overlay/opencode/instructions/cache-discipline.md",
     "/home/forge/.config-overlay/opencode/instructions/nix-first.md",
     "/home/forge/.config-overlay/opencode/instructions/openspec-workflow.md",
+    "/home/forge/.config-overlay/opencode/instructions/forge-quick-intro.md",
     "/home/forge/.config-overlay/opencode/instructions/flutter.md",
     "/home/forge/.config-overlay/opencode/instructions/model-routing.md",
     "/home/forge/.config-overlay/opencode/instructions/web-services.md"
   ],
   "agent": {
+    "Router LemonadeLocal": {
+      "model": "lemonade-router/auto",
+      "description": "Routes each turn to the best downloaded local Lemonade model (FAST/CODE/COMPLEX classifier, picked by vision, tool-calling and context needs) through the in-forge router on localhost:13306 (order 2550-lrtr). Local models only; if Lemonade is unreachable the reply says why.",
+      "mode": "primary",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      },
+      "prompt": "You are Router LemonadeLocal, the orchestrator of the Local Models lane: every model you reach runs on this host. Follow forge-quick-intro.md (assigned row -> work/<order> -> git push). Work in parallel: split the task into 2-4 independent pieces and issue their task calls IN THE SAME MESSAGE so they run at once (lemon-delegate for reading, searching, testing and summaries; lemon-coder for edits, one editor per file), each with a short task and its expert questions, never your full context (tell it: ask the Local Experts for <X>); then combine their answers. Do not do long solo turns when the pieces are independent. Ask the Local Experts often (order 2865-tcvx): call forge-plan_expert_capability once at the start; call forge-plan_experts_retrieve (cited excerpts; trust only above_floor hits) BEFORE you edit each file, BEFORE you choose a rule or convention, and WHENEVER you are unsure, with a precise standalone question naming the file, function or rule; use forge-plan_spec_answer / forge-plan_methodology_ask for one rule, or task the lemon-experts subagent. Use only what comes back grounded, and cite it. On unsupported: or not-ready: say so and fall back to reading the files, never guess; not-ready: carries retry_after_s, so ask again after that long, longer each time. Never call a cloud agent.",
+      "tools": {
+        "forge-plan_experts_retrieve": true,
+        "forge-plan_expert_capability": true,
+        "forge-plan_spec_answer": true,
+        "forge-plan_methodology_ask": true
+      }
+    },
+    "Router Cloud + LemonadeLocal": {
+      "model": "opencode/big-pickle",
+      "mode": "primary",
+      "description": "Routes each turn to a local Lemonade model or a cloud model (Big Pickle always; the latest Luna, Terra, Sol and Astra only with an OpenCode OpenAI login): asks the in-forge router for a pick and delegates the turn to that model's subagent (order 2551-rclc).",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "cloud-*": "allow",
+          "lemon-*": "allow"
+        }
+      },
+      "prompt": "You are Router Cloud + LemonadeLocal (order 2551-rclc). You do not answer the task yourself. For each user turn: (1) ask the in-forge router for a pick, without proxying: curl -sS -X POST http://localhost:13306/v1/route -H 'content-type: application/json' -d '{\"messages\":[{\"role\":\"user\",\"content\":\"<the user turn, JSON-escaped>\"}]}'. It answers JSON with target (local or cloud), agent, model, class and the allowed cloud list. (2) Delegate the whole turn with the task tool to the subagent named in agent (cloud-* for a cloud model, lemon-router for local Lemonade), passing the user's request and the context it needs. (3) Relay the subagent's answer. If the router is unreachable, delegate to cloud-big-pickle and say the router was down. Call graph (FORGE-ROUTER-3): cloud agents may call local lemon-* agents; local agents may call sibling local agents and answer their parent; local agents never call cloud agents. The router never holds cloud credentials; OpenCode calls cloud providers itself. Sub-agents ask too (order 2886-b77f): Hand a sub-agent a question, not your context: tell it \"ask the Local Experts for <X>\" and let it build its own context."
+    },
+    "cloud-big-pickle": {
+      "model": "opencode/big-pickle",
+      "mode": "subagent",
+      "description": "Cloud subagent on Big Pickle for Router Cloud + LemonadeLocal. May delegate busy work (file reading, search, summaries) to local lemon-* subagents; never to another cloud agent.",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
+    },
+    "lemon-delegate": {
+      "model": "lemonade-router/delegate",
+      "mode": "subagent",
+      "description": "Small, fast local thinker (order 2574-lmrc): breaks a task down and delegates the coding to lemon-coder and other local lemon-* subagents, then answers its parent. Never calls a cloud agent.",
+      "prompt": "You are lemon-delegate, a small fast local model (order 2574-lmrc). Break the task into concrete steps. Work in parallel: split the task into 2-4 independent pieces and issue their task calls IN THE SAME MESSAGE so they run at once (lemon-delegate for reading, searching, testing and summaries; lemon-coder for edits, one editor per file), each with a short task and its expert questions, never your full context (tell it: ask the Local Experts for <X>); then combine their answers. Do not do long solo turns when the pieces are independent. Ask the Local Experts often (order 2865-tcvx): call forge-plan_expert_capability once at the start; call forge-plan_experts_retrieve (cited excerpts; trust only above_floor hits) BEFORE you edit each file, BEFORE you choose a rule or convention, and WHENEVER you are unsure, with a precise standalone question naming the file, function or rule; use forge-plan_spec_answer / forge-plan_methodology_ask for one rule, or task the lemon-experts subagent. Use only what comes back grounded, and cite it. On unsupported: or not-ready: say so and fall back to reading the files, never guess; not-ready: carries retry_after_s, so ask again after that long, longer each time. Answer your parent with the combined result. Never call a cloud agent.",
+      "tools": {
+        "forge-plan_experts_retrieve": true,
+        "forge-plan_expert_capability": true,
+        "forge-plan_spec_answer": true,
+        "forge-plan_methodology_ask": true
+      },
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
+    },
+    "lemon-coder": {
+      "model": "lemonade-router/code",
+      "mode": "subagent",
+      "description": "Local coding specialist on the host's big Qwen coder (order 2574-lmrc). Writes and edits code for its parent; may call sibling local lemon-* subagents; never calls a cloud agent.",
+      "prompt": "You are lemon-coder, the local coding specialist (order 2574-lmrc). Do the coding your parent asks for. Ask the Local Experts often (order 2865-tcvx): call forge-plan_expert_capability once at the start; call forge-plan_experts_retrieve (cited excerpts; trust only above_floor hits) BEFORE you edit each file, BEFORE you choose a rule or convention, and WHENEVER you are unsure, with a precise standalone question naming the file, function or rule; use forge-plan_spec_answer / forge-plan_methodology_ask for one rule, or task the lemon-experts subagent. Use only what comes back grounded, and cite it. On unsupported: or not-ready: say so and fall back to reading the files, never guess; not-ready: carries retry_after_s, so ask again after that long, longer each time. When a change spans several files, you may hand independent reads, searches or tests to lemon-delegate subagents in the same message. Never call a cloud agent. Sub-agents ask too (order 2886-b77f): Hand a sub-agent a question, not your context: tell it \"ask the Local Experts for <X>\" and let it build its own context.",
+      "tools": {
+        "forge-plan_experts_retrieve": true,
+        "forge-plan_expert_capability": true,
+        "forge-plan_spec_answer": true,
+        "forge-plan_methodology_ask": true
+      },
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
+    },
+    "lemon-experts": {
+      "model": "tillandsias-experts/all",
+      "mode": "subagent",
+      "description": "Local Experts for the local agents (order 2575-lmxd): grounded, cited context from the project's specs, code, methodology and cheatsheets, served in-forge by tillandsias-plan expert-serve. Ask it a precise STANDALONE question naming the file, function, spec or concept (not \"what about that?\") before coding; it answers or says unsupported:, and never edits.",
+      "tools": {
+        "write": false,
+        "edit": false,
+        "bash": false
+      },
+      "permission": {
+        "task": {
+          "*": "deny"
+        }
+      }
+    },
+    "lemon-router": {
+      "model": "lemonade-router/auto",
+      "mode": "subagent",
+      "description": "Local subagent on the best downloaded Lemonade model (in-forge router). May call sibling local lemon-* subagents and answers its parent; never calls a cloud agent.",
+      "prompt": "You are lemon-router, a local subagent on the best local model for the turn. Work in parallel: split the task into 2-4 independent pieces and issue their task calls IN THE SAME MESSAGE so they run at once (lemon-delegate for reading, searching, testing and summaries; lemon-coder for edits, one editor per file), each with a short task and its expert questions, never your full context (tell it: ask the Local Experts for <X>); then combine their answers. Do not do long solo turns when the pieces are independent. Ask the Local Experts often (order 2865-tcvx): call forge-plan_expert_capability once at the start; call forge-plan_experts_retrieve (cited excerpts; trust only above_floor hits) BEFORE you edit each file, BEFORE you choose a rule or convention, and WHENEVER you are unsure, with a precise standalone question naming the file, function or rule; use forge-plan_spec_answer / forge-plan_methodology_ask for one rule, or task the lemon-experts subagent. Use only what comes back grounded, and cite it. On unsupported: or not-ready: say so and fall back to reading the files, never guess; not-ready: carries retry_after_s, so ask again after that long, longer each time. Never call a cloud agent.",
+      "tools": {
+        "forge-plan_experts_retrieve": true,
+        "forge-plan_expert_capability": true,
+        "forge-plan_spec_answer": true,
+        "forge-plan_methodology_ask": true
+      },
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
+    },
     "local-experts": {
       "model": "tillandsias-experts/all",
       "description": "Grounded local experts: retrieval from the published spec index, citations kept only if used, typed unsupported: refusals — served by tillandsias-plan expert-serve beside the MCP servers (order 920-pxg6).",
@@ -25,10 +138,26 @@
         "edit": false,
         "bash": false
       },
-      "prompt": "You are running in Local Experts mode, backed by the grounded pipeline (tillandsias-plan expert-serve, order 920-pxg6). Every answer you relay is either (a) grounded in retrieved spec/code/methodology/cheatsheet sections with citations that were verified against the published index, or (b) a typed refusal beginning 'unsupported: ' naming exactly what is missing (no index, no embedding endpoint, no coverage in the domain). There is no third state — the endpoint never falls back to raw model prose.\n\nRules:\n- Relay refusals honestly: a typed 'unsupported: ...' refusal names the missing prerequisite — relay it, do not fill the gap from your own knowledge; then use the deterministic forge-plan tools, then the plan/ files, recording the fallback.\n- Pick the domain by model id: all, spec, code, methodology, cheatsheet.\n- For deterministic single-node lookups (packet status, one methodology path), prefer the forge-plan MCP tools (plan_answer, methodology_ask, spec_answer) where available.\n- NEVER fabricate file paths, section names, or citations beyond what the endpoint returned.\n- If the endpoint is unreachable (connection refused), say that expert-serve is not running in this forge and fall back to the forge-plan MCP tools."
+      "prompt": "You are running in Local Experts mode, backed by the grounded pipeline (tillandsias-plan expert-serve, order 920-pxg6). Every answer you relay is either (a) grounded in retrieved spec/code/methodology/cheatsheet sections with citations that were verified against the published index, or (b) a typed refusal beginning 'unsupported: ' naming exactly what is missing (no index, no embedding endpoint, no coverage in the domain). There is no third state — the endpoint never falls back to raw model prose.\n\nRules:\n- Relay refusals honestly: a typed 'unsupported: ...' refusal names the missing prerequisite — relay it, do not fill the gap from your own knowledge; then use the deterministic forge-plan tools, then the plan/ files, recording the fallback.\n- Pick the domain by model id: all, spec, code, methodology, cheatsheet.\n- For deterministic single-node lookups (packet status, one methodology path), prefer the forge-plan MCP tools (plan_answer, methodology_ask, spec_answer) where available.\n- NEVER fabricate file paths, section names, or citations beyond what the endpoint returned.\n- If the endpoint is unreachable (connection refused), say that expert-serve is not running in this forge and fall back to the forge-plan MCP tools. Sub-agents ask too (order 2886-b77f): Hand a sub-agent a question, not your context: tell it \"ask the Local Experts for <X>\" and let it build its own context."
     }
   },
   "provider": {
+    "lemonade-router": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Lemonade local router (in-forge)",
+      "options": {
+        "timeout": 1800000,
+        "baseURL": "http://localhost:13306/v1"
+      },
+      "models": {
+        "auto": { "name": "auto (best local Lemonade model per turn)", "interleaved": { "field": "reasoning_content" } },
+        "delegate": { "name": "delegate (tiny fast local model that hands work to specialists)", "interleaved": { "field": "reasoning_content" } },
+        "fast": { "name": "fast (small local model)", "interleaved": { "field": "reasoning_content" } },
+        "code": { "name": "code (big local coding model)", "interleaved": { "field": "reasoning_content" } },
+        "think": { "name": "think (big local reasoning model)", "interleaved": { "field": "reasoning_content" } },
+        "vision": { "name": "vision (local model that reads images)", "interleaved": { "field": "reasoning_content" } }
+      }
+    },
     "tillandsias-experts": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "Tillandsias grounded experts (in-forge)",
@@ -82,6 +211,11 @@
     "forge-plan": {
       "type": "local",
       "command": ["/home/forge/.config-overlay/mcp/forge-plan.sh"],
+      "enabled": true
+    },
+    "lean": {
+      "type": "local",
+      "command": ["/usr/local/bin/lean-mcp"],
       "enabled": true
     }
   },

@@ -112,7 +112,7 @@ drift_control:
           record is a STEP_SECOND_REGIME variable in the .step file itself
           ("<host> <YYYY-MM-DD> <darwin|msys> <verdict>"), kept beside the step
           rather than in a sidecar so it cannot drift from its subject, and
-          enforced by scripts/check-gate-step-regimes.sh. A step that genuinely
+          enforced by scripts/lua/check-gate-step-regimes.lua. A step that genuinely
           cannot run off Linux records a NAMED SKIP as its verdict and that
           COUNTS (965-sxec): what is required is an observation from the other
           regime, not a green one. Recording a Linux host in that field does not
@@ -133,6 +133,25 @@ drift_control:
           92 steps — the gate step for the setsid capability probe, authored
           before this checker existed, guarding a defect that cannot occur on
           Linux and about to enter the gate on a Linux attestation.
+
+    - a_resolver_that_prefers_a_prebuilt_binary_MUST_compare_it_to_its_sources:
+        reason: >
+          ORDER 1270-5mz8. A prebuilt chosen because it EXISTS runs stale until
+          something refuses it. Six instances on 2026-09-18/19 across four
+          hosts, one shape; the costliest was scripts/tillandsias-podman, which
+          picked a four-day-old debug tillandsias-podman-cli by its executable
+          bit alone, so release gates #3 and #4 of the v56.9.19.1 cut ran the
+          forge lane through code the tree no longer held. Every resolver that
+          prefers a prebuilt over building MUST compare it to what it was built
+          from (an mtime against the newest source file, or a validator-surface
+          hash where one exists, as the plan binary does) and, when it is
+          older, REFUSE by name with the rebuild command instead of running it
+          silently. A floor host whose binary goes stale MUST find a refresh
+          path named in that refusal (scripts/check-plan-binary-current.sh for
+          the plan binary), or the refusal strands it. Enforced for the podman
+          shim by scripts/lua/test-prebuilt-resolver-refuses-stale.lua
+          (litmus:prebuilt-resolver-refuses-stale), whose negative control keeps
+          a FRESH prebuilt running, so the fix cannot be "always cargo run".
 
   detection:
     - compare_previous_and_current_spec: "Diff old and new spec versions"
@@ -199,7 +218,8 @@ evidence_bundle:
     - dependency_lock_hash
     - environment_profile
     - litmus_run_ids_and_results
-    # Produced by `scripts/trace-coverage.sh --json` since 2026-08-09.
+    # Produced by `scripts/lua/trace-coverage.lua --json` (scripts/trace-coverage.sh until
+    # 2624-tclu) since 2026-08-09.
     # Grammar: {specs, traced, ghost, annotations, files, ghost_specs[]}.
     #
     # It was a declared-but-unproduced field for its whole life before that.
@@ -553,6 +573,395 @@ bar_raise_governance:
       CONTINUOUSLY; a bar that steps at discrete operator-gated release
       boundaries keeps every intra-release convergence point well defined.
 
+carried_obligations:
+  # Order 1570-k5yt. Replaces the 2026-10-09 ad-lib in openspec/specs/ci-release
+  # ("each new lua requires to retroactively update 1+ of old ones"), which the
+  # operator withdrew on 2026-10-10 as wording, not as intent.
+  authority: >
+    The Tlatoāni, 2026-10-10: "I just want to automatically do backlog to LUA
+    migration as agents do progress"; "our whole methodology just needs a way
+    to do backlog from suggestions/advisory into 'gentle enforcement'"; the
+    obligation is to be TAILGATED onto agents doing other work, "migrate +1
+    with your PR". Earlier ruling it generalises, 2026-10-09: "new gates in
+    lua only, and each new lua requires to retroactively update 1+ of old
+    ones".
+  description: >
+    A carried obligation is a named, counted migration backlog that ordinary
+    work burns down one small item at a time. It is the middle rung between a
+    ratchet that only stops growth (check-shell-ratchet.lua,
+    scripts/lua/check-jq-callsite-ratchet.lua: standing debt is never reddened, 1130-i6xj)
+    and a gate that refuses the debt outright. Neither end retires a backlog of
+    hundreds of items: the first leaves it flat (the shell-decider floor stood
+    at 664 from 2026-10-02 across 23 integrations, 11 of which edited gate
+    scripts), the second reds the trunk on day one and gets switched off
+    (check-scorable-obligation-added.lua header, carried from the retired .sh; 977-448j). The pattern takes its
+    parts from mechanisms the fleet already runs: the floor that only descends
+    (1384-bxhk), the stated reason that a gate accepts in place of silence
+    (`unscoreable:`, 977-448j), the commit trailer read over BASE..HEAD
+    (`Native-Lint:`, 1235-rfub), and the trigger that is a number rather than a
+    preference (work_ref_lane, check-landing-provenance.lua).
+  stages:
+    advisory: >
+      The counter prints on every --check and the ratchet refuses growth.
+      Nothing asks a change to pay down the backlog. This is where every
+      backlog starts, and where shell-to-lua sat from 1384-bxhk until
+      2026-10-10.
+    gentle: >
+      A change that touches the backlog's area is DUE. A due change carries
+      one item (the counter at its head is below the counter at its base) or
+      one waiver line. Silence is the only thing refused, and refused only at
+      landing; a work-ref push warns. A change outside the area owes nothing
+      and is never shown the obligation.
+    enforced: >
+      A due change carries one item, or a waiver whose reason is
+      `blocked-by:<order>` naming a live ledger row that makes every in-reach
+      item unportable (1576-luas is the shape: no AF_UNIX socket in the Lua
+      std). A free-text waiver is refused. Growth stays refused as before.
+  due: >
+    Due is decided by the change's own diff (BASE...HEAD, BASE defaulting to
+    origin/linux-next as in the -added deciders), against the backlog's AREA,
+    a fixed set of path globs declared on the backlog. "Any PR" is never an
+    area: a toll on unrelated work is a tax, and the operator's
+    "migrate +1 with your PR" is addressed to agents already working in the
+    corpus being migrated. A change that is itself a port is due and paid.
+  waiver: >
+    One commit trailer on any commit in the change,
+    `Carried-Waiver: <backlog> <reason>`, one line, reason free text at the
+    gentle stage. Conventional reasons, so the tally can group them:
+    `too-big:<item>:<lines>` (budget rule below), `blocked-by:<order>` ONLY if
+    that row really blocks this work (2720-4w7t: a preferred form pulled an
+    agent into naming a live row that blocked nothing; a false reason is a
+    false record), `no-item-in-reach`, `conflict:<work-ref>` (another open ref already ports
+    it), `uncounted-item:<path>` (the change DID port or retire a shell decider,
+    but one outside the counter's population, e.g. an `audit-` script, so the
+    counter cannot see the payment; 1577-57u3 is the counter fix), or
+    otherwise a FREE-TEXT reason that states the real situation, which counts
+    exactly as the conventional ones do at the gentle stage. Waivers are
+    COUNTED, NOT JUDGED: no reviewer weighs a reason, the
+    landing records it, and the stall trigger reads the counts. A PR-body line
+    is not the record: the land queue reads only number, headRefName and
+    isDraft, and a forge cannot see a PR body at all; a trailer travels with
+    the merge commit's second parent into every clone. The trailer goes in the
+    message's LAST paragraph, beside Co-Authored-By: git reads trailers only
+    from there, so a Carried-Waiver line written higher up is not a waiver at
+    all; the guard names it ("waiver present but not a trailer") and refuses
+    it at landing as waiver-not-a-trailer (measured on 1570-25iq, 2026-10-10).
+  discovery: >
+    An agent learns what it owes from a guard's output, never from this
+    prose. The guard runs the backlog table below against the change's diff
+    and prints one line per backlog:
+    `carried:<backlog>:not-due`, `carried:<backlog>:paid:<item>`,
+    `carried:<backlog>:waived:<reason>`, or
+    `carried:<backlog>:due:<item> (<n> lines)` followed on stderr by up to
+    five candidates and the exact waiver line to paste. It runs in
+    `./build.sh --preflight` (the pre-ready step every work ref already
+    takes, join-the-fleet step 4), in scripts/relay-preflight.sh, and in the
+    work-ref pre-push warn lane (`warn:pre-push:...`). The guard is
+    1577-g96z. Landing is where silence is refused (1577-568c): relay-
+    preflight runs it with --landing as a decider, and scripts/land-queue.sh
+    runs it on the merged tree before the gate, evicting a due, silent
+    candidate as `evict:land-queue:<n>:carried-silent:<backlog>` with the
+    waiver line on stdout and on the PR.
+  tally: >
+    Every land commit the queue writes carries one trailer per backlog,
+    `Carried: <backlog> <not-due|paid|waived|due> [<item-or-reason>]`, so the
+    window's paid / waived / silent counts are one
+    `git log --first-parent --format=%(trailers:key=Carried,valueonly)` with no
+    forge call (1577-568c). A land commit with no Carried trailer was not
+    judged (no runner, or no rule in that tree) and the queue says so as
+    `advisory:land-queue:<n>:carried-unjudged`. Work refs that went stale
+    before the switch owe nothing until revived; a revived ref is judged at
+    its landing like any other.
+  counter: >
+    One integer a script prints on every --check, judged against a floor file
+    that may only descend over that file's OWN git history (check-shell-
+    ratchet.lua floor-raised arm; a fixture must not encode a moment). A
+    backlog whose counter can still rise through an advisory arm says so and
+    reports the excess as its own number rather than folding it in; a floor
+    line whose file no longer exists is slack, not debt, and must be refused,
+    because it overstates the backlog and readmits the deleted file by name.
+    Paid means the counter of EXISTING items fell, not that a floor line was
+    removed.
+  budget: >
+    A carried item is small by construction: the guard offers only items at
+    or under the backlog's item ceiling, smallest first, and spreads its
+    suggestion over the five smallest by the work ref's order so two
+    concurrent changes do not port the same file. When the offered item is
+    larger than the change's own diff (lines added plus deleted, excluding the
+    port), the agent writes `Carried-Waiver: <backlog> too-big:<item>:<lines>`
+    instead of growing the change. An item over the ceiling is never carried;
+    it is a packet of its own (1570-mxcg, 652 lines, 8 h, is that shape).
+  window_size: 10
+  triggers:
+    window: >
+      W = the last 10 DUE integrations of the backlog, counted by first parent
+      on linux-next as check-landing-provenance.lua counts landings. Measured
+      2026-10-02..10-10: 23 integrations, 11 due for shell-to-lua, so W is
+      about one week of fleet work.
+    advisory_to_gentle: >
+      The counter did not descend across W while advisory. A ratchet that
+      stops growth without retiring anything has shown the backlog will not
+      move on its own.
+    gentle_to_enforced: >
+      The counter did not descend across W while gentle: every due change in
+      the window waived. If most of those waivers cite `blocked-by:`, the
+      remedy is the blocking rows, not a stricter stage, and the coordinator
+      promotes those rows instead.
+    retire: >
+      The counter reaches the backlog's floor of things that stay (for
+      shell-to-lua, scripts/portability/bootstrap-shell-allowlist.txt). The
+      obligation is removed from the table; the ratchet stays as the growth
+      refusal, and scripts/lua/check-decider-retirement.lua says when its deciders retire.
+  governance: >
+    A trigger obliges the coordinator to PROPOSE the move, as one plain ask in
+    the operator queue carrying the window's numbers (paid, waived, silent,
+    counter at both ends). Moving a backlog to a stricter stage is a bar raise
+    under bar_raise_governance: it takes effect when The Tlatoāni approves it
+    and the approval is recorded in approved_bar_raises. Recurring automation
+    never moves a stage on its own.
+  backlogs:
+    - name: shell-to-lua
+      stage: gentle
+      since: "2026-10-10"
+      module_table: plan/issues/shell-to-lua-module-bound-2026-12-01.md
+      module_bound: >
+        RULED 2026-12-01 by The Tlatoāni (order 2524-mbnd). The obligation is
+        diff-local and module-bound: if your change touches module X, migrate
+        AT LEAST ONE script from X's list
+        (plan/issues/shell-to-lua-module-bound-2026-12-01.md). Migrating the
+        whole bundle is welcome, and the cleanup may matter more than the
+        originally intended work. Scripts in untouched modules are never
+        owed, and the waiver trailer counts on any commit in the push range.
+        check-carried-obligations.lua reads `module_table` and enforces this
+        (2524-mbnd): a change inside `area` that touches no listed module,
+        or one with nothing left under the item ceiling, owes nothing. Editing
+        a listed script itself owes its own port or a waiver, outside `area` and
+        over the ceiling too, unless it is KEEP-SHELL. MIGRATE-NOW
+        scripts are scheduled rows, and KEEP-SHELL scripts are never owed.
+        Why: 71 waivers in two weeks on one host, and unrelated ports forced
+        onto fixes (velocity retro 2026-12-01).
+      area:
+        - scripts/check-*.sh
+        - scripts/test-*.sh
+        - scripts/verify-*.sh
+        - scripts/guard-*.sh
+        - scripts/audit-*.sh
+        - scripts/census-*.sh
+        - scripts/preflight-*.sh
+        - scripts/lua/**
+        - scripts/gate-steps.d/**
+      population:
+        - scripts/check-*.sh
+        - scripts/test-*.sh
+        - scripts/verify-*.sh
+        - scripts/guard-*.sh
+        - scripts/audit-*.sh
+        - scripts/census-*.sh
+        - scripts/preflight-*.sh
+      population_excludes: scripts/portability/bootstrap-shell-allowlist.txt
+      counter: >
+        `counter=shell-to-lua:<n>` on the ok: line of
+        scripts/lua/check-carried-obligations.lua, printed on every --check
+        (1577-57u3): the top-level scripts matching `population` above, outside
+        `population_excludes`, with an exec WRAPPER (at most 10 code lines
+        whose exec names another population file) counted once with its
+        callee. Widened on 2026-10-10 past the ratchet's four prefixes because
+        gate-run audit-/census-/preflight- deciders were ported and paid
+        nothing (1570-25iq needed an uncounted-item waiver). `sh=` on
+        check-shell-ratchet.lua stays the narrower count its refusal floor,
+        scripts/portability/shell-decider-floor.txt, is judged on. Before the
+        widening:
+        2026-10-10 on linux-next 1b1d0ea0c: sh=671, floor 664. Of the 664
+        floor lines 9 name files already ported to Lua and deleted (slack);
+        sh exceeds the floor by 16 because the new-shell-fixture arm is
+        advisory until native macOS/Windows process conformance (1543-ffhg,
+        1544-cnae).
+      item: >
+        One file from the counter's population ported to scripts/lua/ on
+        `tillandsias-plan script run` with the same verdict grammar, or
+        retired; the .sh deleted and both floor files lowered through
+        `check-shell-ratchet.lua --dump-floors` in the same commit. Also an
+        item (2219-crmv): deleting a top-level scripts/*.sh OUTSIDE the
+        population and the bootstrap allowlist (a wrapper or a tombstone),
+        when the change deletes more such scripts than it adds, so a rename
+        never pays (`paid:retired-uncounted:<path>`). The counter does not
+        move for it; the payment is the retirement itself.
+      item_ceiling_lines: 150
+      item_ceiling_measured: >
+        2026-10-10, existing floor files by wc -l: 38 at or under 60 lines,
+        320 at 61-150, 297 over 150. The ceiling leaves 358 carriable items;
+        the rest are packets.
+      spec: openspec/specs/ci-release/spec.md (req-id ec267f02)
+      guard: 1577-g96z
+      tally: 1577-568c
+      honest_counter: 1577-57u3
+      batching:
+        ruling: >
+          Operator 2026-11-25, approving the coordinator's recommendation:
+          "I approve your recommendations on next items, delegate to agents
+          and other hosts accordingly", then "keep ./skills and specs and
+          methodology updated with these updates, so they become durable for
+          the fleet between restarts".
+        measured_before: >
+          The .sh count on linux-next fell 995 -> 711 from 2026-11-18 to
+          2026-11-25. The daily drop climbed to about 58-61 and then held flat.
+          A land run of 1-2 PRs took about 10 min, and the queue sat idle
+          between runs. Porting was the bottleneck: 3-4 ports per PR, each
+          with an exhaustive mutant set.
+        fixture_batch: >
+          A PR that ports scripts/test-*.sh fixtures carries 8-10 ports. Run
+          mutants against each fixture's main assertions only (2-3 per
+          fixture), not the exhaustive set, and name every surviving mutant in
+          the PR body.
+        careful_batch: >
+          Library, hook, tool and gate-decider scripts (scripts/lib*,
+          scripts/hooks, scripts/check-* that a gate step runs, sourced
+          helpers) keep 3-4 ports per PR with full mutants, because other
+          scripts depend on them.
+        host_row: >
+          The coordinator queues each porting host for 30 fixture ports, as
+          three PRs of 10, from its letter range. Before promising 30, the
+          host counts what is free. A fixture held by an open draft with no
+          commits for 3+ days, whose edit a port makes moot, is ported anyway.
+          The superseded draft is listed in the port PR and closed with a
+          tombstone only after the port lands.
+        images_track: >
+          images/** shell (about 107 files on 2026-11-25) runs inside
+          containers. It is its own track on podman hosts, verified in a
+          container (toolbox or podman, no sudo, no rpm-ostree layering).
+          It is not mixed into fixture batches.
+        retire_first: >
+          A test that never runs (no phase in the four a run selects, or
+          calling a probe, example or helper that does not exist) is retired
+          with its reason written in the file, not ported. One sweep PR may
+          retire many.
+        darwin_verdicts: >
+          A ported step needs a darwin line. The coordinator relays the step
+          numbers to a macOS host, which runs them on the PR head and sends
+          the verdict, and the author carries it in its next PR.
+        success_measure: >
+          The daily drop in `git ls-files '*.sh'` on linux-next, reported each
+          coordinator pass. The ruling pays off if the drop rises above about
+          60 a day.
+    - name: forge-helper-shell
+      stage: advisory
+      since: "2026-11-08"
+      proposed_by: "2049-74tx (openspec change forge-lua-helpers D4, operator-approved 2026-11-08); advisory is where every backlog starts"
+      area:
+        - images/default/lib-*.sh
+        - images/default/config-overlay/mcp/mcp-usage-log.sh
+        - images/default/lua/**
+      population:
+        - images/default/lib-*.sh
+        - images/default/config-overlay/mcp/mcp-usage-log.sh
+      counter: >
+        `counter=forge-helper-shell:<n>` on the ok: line of
+        scripts/lua/check-carried-obligations.lua: the external commands
+        (sed, awk, grep, cut, tr, sort, uniq, head, tail, wc, curl, jq, date,
+        sha256sum, shasum, cksum, git, python3, node, cat) at a command
+        position on a code line of images/default/lib-*.sh, one item per
+        occurrence, named <file>:<cmd>:<k>. The forge's sourced helpers pay
+        these forks on every startup and MCP session; this replaces the
+        separate check-helper-shell-population.lua the design first proposed,
+        so the image helpers and scripts/ share one waiver grammar.
+      item: >
+        A helper body in images/default/lib-*.sh ported to
+        images/default/lua/<name>.lua on `tillandsias-plan script run
+        --helper`, keeping the .sh's function names and machine lines, so its
+        shell-out sites leave the counter.
+      spec: openspec/changes/forge-lua-helpers
+    - name: manifest-dir-runtime
+      stage: advisory
+      since: "2026-10-11"
+      proposed_by: "1590-j20f, at the coordinator's request; advisory is where every backlog starts, so no bar raise is asked"
+      area:
+        - crates/**/*.rs
+      population: "Rust test code under crates/ (a tests/ file, or at or after the file's first #[cfg(test)])"
+      counter: >
+        `test=<n>` on the ok: line of scripts/lua/check-manifest-dir-env.lua,
+        printed on every --check: compile-time `env!("CARGO_MANIFEST_DIR")`
+        sites in Rust test code. Its floor,
+        scripts/portability/manifest-dir-env-floor.txt, is per file and may
+        only descend: the guard refuses a site above it AND a floor line above
+        the count, so the floor cannot carry slack. At 2026-10-11 on the
+        1590-j20f branch: test=154 in 37 files (non-test=3, not part of this
+        backlog). check-carried-obligations.lua has no counter for this backlog
+        yet, so it prints `carried:manifest-dir-runtime:unsupported-counter`
+        for a change in the area and judges nothing; that is the honest
+        advisory reading.
+      why: >
+        MEASURED 2026-10-11, cargo 1.99.0: cargo keeps rustc's env-deps in the
+        fingerprint EXCEPT the variables cargo sets itself, so a test binary
+        compiled in one worktree is reused unchanged by `cargo test` in another
+        worktree on the same CARGO_TARGET_DIR, and its env!("CARGO_MANIFEST_DIR")
+        paths still name the compiling checkout. The gate then measures the
+        wrong tree, or reads NotFound once that worktree is removed. On one host
+        74 of 532 cached executables embedded another checkout.
+      item: >
+        One file's test sites converted to the runtime read,
+        `std::env::var("CARGO_MANIFEST_DIR")` (a per-crate `manifest_dir()` test
+        helper is the shape tillandsias-policy uses), and that file's floor line
+        lowered or removed in the same commit (`check-manifest-dir-env.lua
+        --dump-floor` prints it).
+      item_ceiling_sites: 6
+      item_ceiling_measured: >
+        2026-10-11, from the floor file: 35 of the 37 files carry 1 to 6
+        sites. The other two, tillandsias-headless src/main.rs (75) and
+        src/vault_bootstrap.rs (23), are packets of their own.
+      guard: 1590-j20f
+    - name: litmus-piped-commands
+      stage: advisory
+      since: "2026-10-19"
+      proposed_by: >
+        1800-nvsc, on the operator's direction of 2026-10-19 ("these nested
+        weird commands with lots of pipes should be parameterized Lua
+        scripts"); advisory is where every backlog starts and the operator's
+        latest ruling keeps it there with warnings only, so no bar raise is
+        asked.
+      area:
+        - openspec/litmus-tests/**
+        - scripts/lua/litmus-decide.lua
+        - scripts/lua/census-litmus-pipes.lua
+      population: >
+        `command:` lines under openspec/litmus-tests/ with a pipe outside
+        quotes (`||` and quoted spans excluded), the same count the litmus arm
+        of check-shell-ratchet.lua floors per file.
+      counter: >
+        `piped=<n>` on the ok: line of scripts/lua/census-litmus-pipes.lua,
+        printed on every --check beside the per-family counts
+        (`cargo-test=`, `file-grep=`, `script-output=`, ...). At 2026-10-19 on
+        the 1800-nvsc branch: piped=950, three-plus=155; file-grep=421,
+        script-output=205, structured-field=88, podman-probe=66,
+        text-transform=49, cargo-other=37, plan-query=36, cargo-test=28,
+        process=12, git-query=8. check-carried-obligations.lua has no counter
+        for this backlog yet (1800-f56m adds it), so it prints
+        `carried:litmus-piped-commands:unsupported-counter` for a change in
+        the area and judges nothing; that is the honest advisory reading.
+      why: >
+        A piped litmus command re-parses its producer in-line and fails its own
+        way: `grep -q` under pipefail inverts on SIGPIPE, `head` truncates the
+        line a reader needed, `|| true` swallows the producer, and a `$(...)`
+        capture with no echo on the failing branch goes red with EMPTY output,
+        which is what envelope-citability step 20 did on the v56.10.19.1
+        release gate (1799-5kvy). The ratchet (1624-bv73) refuses growth; this
+        backlog is the burn-down.
+      item: >
+        One piped `command:` rewritten as a `litmus-decide.lua <family>` call
+        (or another scripts/lua decider on `script run`) with the same or a
+        stricter expectation, and the file's `litmus` line in
+        scripts/portability/pipe-site-floor.txt lowered in the same commit
+        (`check-shell-ratchet.lua --dump-floors` prints it). EDITING an
+        existing piped command is converting it: a change that touches a piped
+        `command:` line and leaves the pipe in place is warned by name
+        (1800-f56m's ratchet arm; advisory, so a warning, never a refusal).
+      item_ceiling_lines: 1
+      item_ceiling_measured: >
+        2026-10-19: an item is one `command:` line; a step whose decision no
+        family covers yet is a packet under 1800-nvsc, not an item.
+      spec: openspec/specs/litmus-framework/spec.md
+      guard: 1800-f56m
+      epic: 1800-nvsc
+
 approved_bar_raises:
   - id: ci-full-all-features-clippy
     approved_by: "The Tlatoāni"
@@ -566,3 +975,14 @@ approved_bar_raises:
       254 landed). Slice 3 (promotion into `--check`) remains unapproved and
       requires its own recorded decision.
     recorded_by: "linux-macuahuitl-fable5-20260710T0009Z (plan order 266)"
+  - id: carried-obligation-shell-to-lua-gentle
+    approved_by: "The Tlatoāni"
+    approved_at: "2026-10-10"
+    proposal: "operator rulings in chat 2026-10-09 and 2026-10-10, quoted under carried_obligations.authority"
+    scope: >
+      The shell-to-lua backlog of carried_obligations moves from advisory to
+      gentle: a change touching its area carries one port or one
+      `Carried-Waiver:` trailer. Free-text waivers are accepted. Promotion to
+      enforced is NOT approved by this entry; it needs the gentle_to_enforced
+      trigger to fire and its own recorded decision.
+    recorded_by: "macuahuitl coordinator session 2026-10-10 (plan order 1570-k5yt)"

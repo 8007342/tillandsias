@@ -1,0 +1,29 @@
+# @trace spec:expert-serve-grounded-pipeline
+# @trace order:2810-m76n
+#
+# Order 2810-m76n: every cold forge launch re-embedded the whole spec index
+# (yolanda-windows 2026-12-11: reused=0 embed=32850 of 32850, ~34 min). A
+# per-chunk store, keyed by embedder id + prefix + dims + truncation and
+# appended per batch on the per-project cache volume, now carries finished
+# chunks across forges and across killed runs; SIGTERM stops further batches.
+name: litmus:spec-index-store-persists-across-forges
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  With a fake CPU embedder: a cold run embeds every chunk; a fresh index root
+  with the same store embeds none; a one-file edit embeds only its chunks; a
+  SIGTERM mid-run sends no further batch and keeps the finished ones; the next
+  run resumes; a changed embedder id re-embeds everything (negative control);
+  and a dims change behind the same id is refused rather than mixed.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/test-spec-index-store-persists-across-forges.lua
+  - a runnable tillandsias-plan that knows `script`, or the fixture answers could-not-run
+
+critical_path:
+  - step: "cold, warm, edit, stop, resume, negative and dims arms all hold"
+    command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && \"$P\" script run scripts/lua/test-spec-index-store-persists-across-forges.lua"
+    timeout_ms: 120000
+    expected_behavior: "ok:spec-index-store-persists-across-forges:7 arms"

@@ -1,0 +1,7 @@
+id: conv-waiver-trailer
+kind: convention
+experts_should_help: true
+convention: "a carried waiver is a 'Carried-Waiver: <ratchet> <reason>' trailer in the commit's LAST paragraph, no blank line before the attribution trailers"
+editable: [commit-msg.txt]
+test_timeout_s: 30
+request_timeout_s: 300

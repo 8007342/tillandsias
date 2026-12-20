@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: attest-smoke-writes-the-smoke-record
+    field: status
+    value: completed
+    ts: "2026-12-19T08:35:01Z"
+    host: windows
+
+events:
+  - packet_id: attest-smoke-writes-the-smoke-record
+    event:
+      type: completed
+      ts: "2026-12-19T08:35:01Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 882d0618f test-smoke-attest.lua ok:smoke-attest:17 on Windows and Linux
+  - packet_id: attest-smoke-writes-the-smoke-record
+    event:
+      type: note
+      ts: "2026-12-19T08:35:01Z"
+      host: windows
+      summary: |-
+        Arms 14 to 17 failed on trunk's attest-smoke. Staleness is still judged by mtime: the row's next_action suggests content, its exit criteria do not ask for it.

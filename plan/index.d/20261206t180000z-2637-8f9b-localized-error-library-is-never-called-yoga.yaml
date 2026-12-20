@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga while settling stale openspec change i18n-localization-wave-17 (1935-9upa).
+packets:
+  - packet_id: localized-error-library-is-never-called
+    order: 2637-8f9b
+    status: ready
+    kind: fix
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [i18n, images, shell]
+    size: S
+    title: |
+      images/default/lib-localized-errors.sh defines five localized error functions and no entrypoint calls them: wire them in or delete the library and its 10 L_ERROR_* keys
+    context: |
+      i18n-localization-wave-17 (archived 2026-12-06) shipped the library (tasks 4.1-4.4) but never did
+      4.5-4.8: entrypoint-terminal.sh, entrypoint-forge-claude.sh and entrypoint-forge-opencode.sh still
+      print their own errors. Measured on yoga at 1935-9upa: no file outside the library and the locale
+      bundles references it, and the bundles keep L_ERROR_* only because the library reads them. Its
+      delta spec, error-message-localization, was deliberately NOT synced into openspec/specs, because it
+      describes behaviour that does not exist; it remains in the archived change.
+    exit_criteria:
+      - 'Either the three entrypoints call the error_* functions for their container, image, network, git-clone and auth failures and error-message-localization is synced into openspec/specs, or lib-localized-errors.sh and the L_ERROR_* keys are deleted and the archived delta is marked not-adopted.'
+    unscoreable: 'a wire-or-delete decision; no litmus test names the error library'
+    related: [1935-9upa, 792-7bt5]
+    next_action: Decide wire or delete (default to delete if no caller wants it), then do it.

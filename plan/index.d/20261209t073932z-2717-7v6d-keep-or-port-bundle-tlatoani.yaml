@@ -1,0 +1,27 @@
+packets:
+  - packet_id: macos-shell-pool-keep-or-port-bundle
+    order: 2717-7v6d
+    status: completed
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, bootstrap-allowlist]
+    estimated_hours: 4
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:fragment-status-loss-attribution-shape"
+    owned_files: [scripts/portability/bootstrap-shell-allowlist.txt, scripts/host-tools-spec.txt, scripts/check-host-tools.sh, scripts/lua/test-fragment-status-loss.lua]
+    title: |
+      Settle the rest of the macOS shell pool by coordinator ruling: three fixtures and check-host-tools stay shell (allowlisted with reasons), the host-tools SPEC becomes data, test-fragment-status-loss moves to Lua
+    context: |
+      Filed after the fact: the bundle shipped as #2160 (land 5f9a96f7d) citing this order, and the packet was not filed with it. Coordinator ruling 2026-12-09 on a retire-vs-port question. test-gate-stamp-memoization (drives and kills a real gate), test-pending-capability-row-does-not-wedge (self-TERM plus trap cleanup under TMPDIR) and test-nix-cache-service (Linux, nix, enclave) stay shell. check-host-tools.sh stays shell because it reports a missing cargo and a host without cargo has no plan binary; its table is now data in scripts/host-tools-spec.txt, which every reader loads instead of parsing shell text. test-fragment-status-loss ported (34/34 with a guard mutant), with test-plan-binary-probe-usage-determinism re-subjected to a frozen byte copy of the file that flaked.
+    exit_criteria:
+      - the four shell scripts are on the bootstrap allowlist with their reasons
+      - no reader parses check-host-tools.sh for its SPEC
+      - test-fragment-status-loss.sh is deleted and its readers run the .lua
+    events:
+      - type: completed
+        ts: "2026-12-09T07:39:32Z"
+        host: tlatoanis-macbook-air
+        sha: 5f9a96f7d
+        summary: "Landed via #2160 (land 5f9a96f7d). Packet filed after the fact so the order the bundle cites resolves."

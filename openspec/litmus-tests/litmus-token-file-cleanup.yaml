@@ -1,3 +1,8 @@
+# @tombstone superseded:litmus:podman-secrets-integration-shape
+# Retired placeholder (command: true). Token files no longer exist on disk:
+# tokens are podman secrets, and their removal (`podman secret rm
+# tillandsias-github-token`) is pinned by litmus:podman-secrets-integration-shape
+# (2737-n8n7).
 name: litmus:token-file-cleanup
 spec: secrets-management
 description: Verify token files cleaned on container exit, no secrets left on disk

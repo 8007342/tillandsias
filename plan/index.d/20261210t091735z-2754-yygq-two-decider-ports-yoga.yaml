@@ -1,0 +1,21 @@
+packets:
+  - packet_id: port-refusal-affordance-and-exec-bits-deciders-to-lua
+    order: 2754-yygq
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt]
+    estimated_hours: 4
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the shell-to-lua counter falling by the two ported items, with parity fixtures running each old .sh beside its port"
+    owned_files: [scripts/lua/check-refusal-affordance-added.lua, scripts/lua/check-script-exec-bits.lua, scripts/lua/test-refusal-affordance-added.lua, scripts/lua/test-script-exec-bits.lua]
+    title: |
+      Port scripts/check-refusal-affordance-added.sh and scripts/check-script-exec-bits.sh (with scripts/lib/exec-bits-filter.awk) to scripts/lua, with parity fixtures, keeping every caller working
+    context: |
+      macuahuitl's direction: the smallest two eligible items in the shell-to-lua population (162 and 176 lines). Supersedes
+      draft #1334 (work/2221-rfaa), closed with a tombstone naming this row; the conflict waiver it needed is 2754-h4s3's subject.
+    exit_criteria:
+      - both .sh deleted, every caller (build.sh, relay-preflight.sh, test-relay-preflight.sh, Lua fixtures, litmus) repointed and green
+      - each fixture runs the pre-port .sh beside the Lua on the same scenarios and requires the same rc and stdout

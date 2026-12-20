@@ -1,0 +1,22 @@
+packets:
+  - packet_id: image-removing-tests-run-on-a-scratch-store
+    order: 2738-8yf8
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [podman, fixtures, gate, first-run]
+    estimated_hours: 4
+    observed_by: macuahuitl
+    unscoreable: "unpinnable-until-the-guard-exists: the deliverable is the guard itself (scripts/lua/check-image-removal-needs-scratch-store.lua and its fixture), written in the same commit as its first litmus"
+    title: |
+      A test or gate step removed EVERY unused image on macuahuitl's live podman store during run287, including chromium-core's canonical; image-removing tests must run on a scratch graphroot
+    context: |
+      macuahuitl podman events, 2026-12-09 19:34:19-22 (coordinator read): right after the keepid-warm-test fixture built and removed its own image (main.rs ~42941/42995; it removes only its tag, by name), every unused image on the LIVE store was removed with all its tags: alpine:3.22/3.20, fedora-toolbox:45, fedora-minimal:44, vault:1.18, caddy, and tillandsias proxy/git/vault/inference/router/chromium-core including their sha256-* canonicals. That is `image prune -a`, `rmi -a` or a reset, not a dangling prune. An operator --init sharing the store then failed (2737-ube3).
+      ISSUER NOT YET NAMED. Exhaustive source sweep on tlatoanis-macbook-air (2026-12-09) found no unguarded store-wide removal in the repo: no `prune -a`/`rmi -a`/`system prune` outside inference-engine-parity-smoke.sh (store-guarded) and cold-start-acceptance.lua (CONTAINERS_STORAGE_CONF to a scratch graphroot); the three real `system reset --force` sites (overlay heal 4522, run_reset_state 14456, apply_pending_soft_reset 14553) are reached by no test (heal tests use a fake healer; no test spawns --reset-state); test-image-build-convergence.sh runs on podman-mock (lenovinha measured 0 real calls); manage-cache, uninstall, the reset/installer litmus (570/770/780, reset-state-contract, installer-reprovisions-on-install, install-linux-setup-is-quiet) are stubbed, static, or name-scoped to tillandsias-forge/web. So the issuer is either outside this repo (a host timer, the coordinator's own tooling, podman auto-cleanup) or a path the static sweep cannot see (a command string built at runtime).
+      NEXT EVIDENCE: run the next gate on macuahuitl with a logging `podman` first on PATH (lenovinha's trap: argv, PID, PPID, cwd, the step name from the environment) and check `systemctl --user list-timers` / system timers for podman cleanup.
+      FIX: a guard that refuses any fixture or gate step that issues an image-removing podman verb (rmi, image rm/prune, system prune/reset) unless the call is pinned to a scratch store (CONTAINERS_STORAGE_CONF or --root/--runroot under the scratch dir) or names only images the test created; the parity-smoke guard is the model.
+    exit_criteria:
+      - the issuer of the 19:34:20 removal is named from the trap log, or ruled outside the repo with evidence
+      - a guard refuses an unscoped image-removing podman call in a fixture (mutant arm: an unscoped `rmi -a` is refused; a scratch-store one passes)

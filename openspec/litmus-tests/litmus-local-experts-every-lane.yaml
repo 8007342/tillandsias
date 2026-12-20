@@ -1,0 +1,35 @@
+# @trace spec:forge-environment-discoverability
+# @trace order:2763-q2jq, order:2768-kxhz, order:2677-iicq, order:2575-lmxd, order:2778-q569
+#
+# Local Experts work out of the box in every forge lane (operator direction
+# 2026-12-10). Red before 2763-q2jq: arm h (lemon-coder, lemon-delegate lacked
+# forge-plan_experts_retrieve). Red before 2768-kxhz: arms c2 (stock env,
+# no TILLANDSIAS_EMBED_ENDPOINT), j (mid-session binary swap) and k (no
+# reachable embedder: the resolver's why/remedy).
+name: litmus:local-experts-every-lane
+spec: forge-environment-discoverability
+phase: pre-build
+description: For each lane overlay (claude, antigravity, copilot, opencode, codex) as the forge installs it, forge-plan is registered at an image path the Containerfile fills; the real forge-plan MCP driven over stdio lists experts_retrieve; over a committed fixture index and a stub embed endpoint reached by name, an on-topic question returns a cited relevant hit and an off-topic one returns no_relevant_hit with why/remedy; spec_answer answers with a citation in a project with no plan/ (the MCP runs in a non-Tillandsias fixture project); every lane directory is covered (floor 5); negative controls (overlay without forge-plan, MCP without experts_retrieve, router agents without the tool) fail; lemon-coder, lemon-delegate and lemon-router have forge-plan_experts_retrieve on. With TILLANDSIAS_EMBED_ENDPOINT unset (the stock forge env) the server resolves the embed pair through resolve_embed_pair and retrieves a cited hit per lane; a server started on an old binary uses a current one installed to ~/.local/bin mid-session without a restart; with no reachable embedder the refusal carries the resolver's why and remedy. experts_retrieve, spec_answer, methodology_ask and lemon-experts ask for a STANDALONE question (R14, 2778-q569; a stripped copy fails).
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (plan-binary-probe.sh), bash, jq and python3; no network beyond localhost
+
+critical_path:
+  - step: "per-lane registration, tools/list, on-topic and off-topic retrieve, coverage, negative controls, router tools"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-local-experts-every-lane.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:local-experts-every-lane:38 arms"
+
+observability:
+  traces:
+    - "@trace spec:forge-environment-discoverability"
+  expected_log: "38 arms: 0 STALE, a-e and c2 for each of 5 lanes, then SWAP, NEG-EMBED, COVERAGE, NEG-REG, NEG-TOOL, ROUTER, STANDALONE"
+  log_fields:
+    spec: "forge-environment-discoverability"
+    test: "local-experts-every-lane"
+
+rollback:
+  on_failure: "read the FAIL lines; each names the lane and the arm (a registered, b listed, c on-topic, c2 stock env, d off-topic, j swap, k no embedder)"
+  command: "grep -n forge-plan images/default/config-overlay/*/*.json images/default/config-overlay/codex/register-experts.sh"

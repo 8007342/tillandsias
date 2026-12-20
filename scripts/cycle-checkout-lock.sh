@@ -50,6 +50,8 @@
 # Grammar (last line on stdout):
 #   ok:checkout-lock:acquired:<lane>:<pid>
 #   ok:checkout-lock:released
+#   ok:checkout-lock:nothing-held           (release, when no lock was held here)
+#   ok:checkout-lock:nothing-held-here:held-in=<worktree>[,<worktree>...]
 #   ok:checkout-lock:free            (status mode)
 #   skip:overlap-lock-held:<holder-description>
 #   fail:checkout-lock:<reason>
@@ -146,7 +148,7 @@ fi
 # ORDERING: `kill -0` stays first and answers alone on linux and darwin, so
 # this is a no-op off Windows by construction rather than by test — which is
 # also why it cannot disturb the green arms of
-# scripts/test-cycle-lock-attested-release.sh.
+# scripts/test-cycle-lock-attested-release.lua.
 pid_is_live() {
     local p="${1:-}"
     [ -n "$p" ] || return 1
@@ -317,7 +319,7 @@ case "$cmd" in
         # empty. CLAUDE_PID is a verified anchor since 1091-zh6d, so testing
         # the variable would refuse the harness path that resolves correctly
         # and break the CLAUDE_PID-only control in
-        # test-cycle-lock-attested-release.sh. Only the invoking-shell
+        # test-cycle-lock-attested-release.lua. Only the invoking-shell
         # fallback is refused; explicit and harness-env still acquire, and a
         # dead EXPLICIT anchor keeps its existing warn.
         case "$anchor_source" in
@@ -416,11 +418,32 @@ case "$cmd" in
                 exit 1
             fi
             rm -rf "$LOCKD" 2>/dev/null || true
+            echo "ok:checkout-lock:released"
+            exit 0
         fi
-        echo "ok:checkout-lock:released"
+        # NOTHING WAS HELD HERE, so "released" would be false (2928-2ifn). The
+        # lock lives in each worktree's own git dir: a release run from a linked
+        # worktree used to report success while the main checkout stayed locked
+        # for 48 minutes (yoga 2026-12-17). Name where this holder's lock is.
+        # Still exit 0, so a cleanup that runs twice does not fail.
+        elsewhere=""
+        while IFS= read -r wt_line; do
+            case "$wt_line" in "worktree "*) wt="${wt_line#worktree }" ;; *) continue ;; esac
+            wt_dir="$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" || continue
+            [ "$(cat "$wt_dir/tillandsias-cycle.lock.d/pid" 2>/dev/null)" = "$HOLDER_PID" ] || continue
+            elsewhere="${elsewhere:+$elsewhere,}$wt"
+        done <<WORKTREES
+$(git -C "$ROOT" worktree list --porcelain 2>/dev/null)
+WORKTREES
+        if [ -n "$elsewhere" ]; then
+            echo "  this holder's lock is in another worktree; run release from there: $elsewhere" >&2
+            echo "ok:checkout-lock:nothing-held-here:held-in=$elsewhere"
+        else
+            echo "ok:checkout-lock:nothing-held"
+        fi
         ;;
     mark-attested)
-        # Called by `mo-full-attest.sh record` once the verified marker is in
+        # Called by `mo-full-attest.lua record` once the verified marker is in
         # the ledger (order 899-q9di). Marks the cycle finished so the NEXT
         # acquire reclaims the lock instead of refusing to the holder's own
         # successor. Best-effort and never fatal: a cycle that attested but

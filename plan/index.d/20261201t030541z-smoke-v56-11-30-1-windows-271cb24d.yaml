@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: smoke-record.lua, from refs/attest/smoke/msys/19e525607bf8fed1d43dcd07d04398607862b8ee 271cb24d1e94c0b7fdd14cad062a3d6c5ed7a3bf
+events:
+  - packet_id: smoke-v56-11-30-1
+    event:
+      type: smoke-record
+      ts: "2026-12-01T03:05:41Z"
+      host: doris
+      summary: "smoke windows v56.11.30.1 pass regime=windows:msys-wsl2"
+  - packet_id: smoke-v56-11-30-1
+    event:
+      type: note
+      ts: "2026-12-01T03:05:41Z"
+      host: doris
+      summary: "evidence for windows v56.11.30.1 is refs/attest/smoke/msys/19e525607bf8fed1d43dcd07d04398607862b8ee at 271cb24d1e94c0b7fdd14cad062a3d6c5ed7a3bf"

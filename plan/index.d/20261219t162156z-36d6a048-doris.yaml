@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: build-sh-gate-steps-accepts-a-root-it-cannot-cd-into-and-exits-0-and-never-maps-a-windows-root-for-wsl2
+    field: status
+    value: ready
+    ts: "2026-12-19T16:21:56Z"
+    host: doris
+
+events:
+  - packet_id: build-sh-gate-steps-accepts-a-root-it-cannot-cd-into-and-exits-0-and-never-maps-a-windows-root-for-wsl2
+    event:
+      type: note
+      ts: "2026-12-19T16:21:56Z"
+      host: doris
+      summary: |-
+        Released, not worked on since 2026-11-26. Left: the WSL2 forward maps a drive-letter --gate-steps root to /mnt/<d>/, then arm 5 of 2413-4e9a un-skips; a Linux run of slice 1.

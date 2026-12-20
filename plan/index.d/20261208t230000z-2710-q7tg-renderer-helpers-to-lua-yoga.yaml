@@ -1,0 +1,25 @@
+packets:
+  - packet_id: port-forge-renderer-helpers-to-lua
+    order: 2710-q7tg
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge-helper-shell, shell-to-lua, debt, renderer]
+    estimated_hours: 6
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the forge-helper-shell counter falling by the ported items, with a side-by-side parity fixture and a mutant arm on the branch"
+    owned_files: [images/default/lib-common.sh, images/default/lua/startup-context.lua, scripts/lua/test-startup-context-render.lua]
+    title: |
+      Port the forge renderer's helper bodies in lib-common.sh to images/default/lua/: inject_startup_context, _inject_override_callout, write_expert_context_pack, _regen_runtime_index (41 forge-helper-shell items of 275, measured at trunk e1c987bd0)
+    context: |
+      Coordinator direction 2026-12-08 (macuahuitl-fedora): drive shell-to-Lua with greedy 300+ line bundles in one's own lanes. These four functions render
+      AGENTS.md/tellme/the core prompt and the runtime index, the renderer lane. Census by replaying check-carried-obligations.lua's helper_shell_outs per
+      function at e1c987bd0: inject_startup_context 21, _regen_runtime_index 9, _inject_override_callout 8, write_expert_context_pack 3. No open PR or row
+      named any of them. Bodies move to images/default/lua/startup-context.lua run through the plan binary's helper runner, as lane.lua and
+      provider-limit.lua do; the shell keeps thin callers. Only the functions above; other lib-common callers are not touched.
+    exit_criteria:
+      - the four functions' external commands are gone from lib-common.sh and the forge-helper-shell counter falls by at least that many
+      - a fixture renders the same output from the old shell body and the new helper on the same inputs (parity arms), and a mutant arm shows it would notice a difference
+      - with no helper runner the forge still starts, and the missing render is named rather than silently empty

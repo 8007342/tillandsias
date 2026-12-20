@@ -1,0 +1,38 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Row A3 (Linux) of the coordinator's design context-metered-local-experts-router.
+packets:
+  - packet_id: warmth-linux-role-models-state-machine
+    order: 2689-b2tf
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [local-models, router, inference]
+    size: M
+    title: |
+      warmth.rs: keep the profile's role models warm on the Linux host (pins, eviction order, load_admission, PSI/battery unload-only)
+    context: |
+      Row A3 of context-metered-local-experts-router. Extends lemonade_role_preload.rs (warmth_policy, an
+      unload admin call) and reads the profile from host_profile::host_side_profile. Host mode only, behind
+      TILLANDSIAS_LEMONADE_ROLE_PRELOAD; every load asks load_admission first (Busy means no /load, no unload);
+      PSI and on-battery only unload and hold loads. pin and evict_order live per profile in
+      local-models-roles.json (linux, linux-cuda); absent fields fall back to the design defaults with a log
+      line. A pin holds only when max_loaded >= 2; CODE is evicted only after more than 10 minutes idle.
+      Triggers: forge_open (a new project is a project_switch), PSI trigger, power_supply uevent; the
+      15-minute reconcile is the only timer and is silent when desired == actual. warmth.* events go to the
+      warmth log target and an in-process channel; serving them is A2/A4. Warmth never writes CAP (2686-wvip).
+      Depends on #2067 (2609-kncz) for host_profile.rs and the host preload.
+    exit_criteria:
+      - 'crates/tillandsias-headless/src/warmth.rs with warmth_tests.rs arms (a)-(h), fixtures only, passing under --features host-services.'
+      - 'litmus:lemonade-warmth-linux-shape passes, with its negative control.'
+      - 'clippy -D warnings clean for tillandsias-headless, default and host-services.'
+    verifiable_closure: |
+      cargo test -p tillandsias-headless --features host-services warmth passes, and litmus:lemonade-warmth-linux-shape passes.
+    related: [2686-wvip, 2609-kncz, 2568-ghcn]
+    next_action: Land after #2067; A2/A4 serve the warmth.* stream.
+    events:
+      - type: filed
+        ts: "2026-12-08T03:00:00Z"
+        host: memo
+        summary: "filed in_progress"

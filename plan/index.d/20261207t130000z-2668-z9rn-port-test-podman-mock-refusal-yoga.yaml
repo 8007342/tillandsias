@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga for the hourly fleet pass's shell-to-lua debt item (macuahuitl-fedora).
+packets:
+  - packet_id: port-test-podman-mock-refusal-sh-to-lua
+    order: 2668-z9rn
+    status: in_progress
+    kind: cleanup
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua]
+    size: S
+    title: |
+      Port scripts/test-podman-mock-refusal.sh (797-p2xa, 1073-dqtx) to scripts/lua and repoint litmus podman-mock-refuses-unknown-invocations
+    context: |
+      A shell-to-lua item with one caller, the litmus spec. The mock it drives,
+      scripts/test-support/podman-mock.sh, stays shell. Passed over this hour:
+      test-sigpipe-verdict-pipelines.sh (its mechanism half IS bash pipelines) and
+      test-preflight-fixtures-default-target.sh (its decider excludes it by .sh path and examines Lua fixtures).
+    exit_criteria:
+      - 'The Lua fixture has the .sh scenarios 1:1 (14), passes on yoga, and fails the refusal scenarios when the mock reports a canned subject (MC4b).'
+      - 'The .sh is deleted, the litmus runs the Lua fixture, and the .sh leaves its floors.'
+    unscoreable: 'a port; the fixture is its own proof'
+    related: [797-p2xa, 1073-dqtx, 2667-8v8f]
+    next_action: Land the work ref.

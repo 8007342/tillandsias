@@ -20,11 +20,16 @@
 -- not start with "//" or "*" (the .sh's `grep -c` line-count, not an
 -- occurrence count, filtered the same way as check-state-root-literals.lua).
 --
--- Verdict grammar (unchanged, legacy):
+-- 795-5itp: a site is a FUNCTION, not a file. Counting per file let a new
+-- decode in when an old one left the same file. The function is the nearest
+-- `fn` line above the decode.
+--
+-- Verdict grammar:
 --   ok:framing-ratchet:sites=<n>:files=<n>
---   blocked:framing-ratchet-new-site:<path>
---   blocked:framing-ratchet-regressed:<path>:<actual>>:<baseline>
---   blocked:framing-ratchet-stale:<path>:<actual><:<baseline>
+--   blocked:framing-ratchet-new-site:<path>:<function>
+--   blocked:framing-ratchet-regressed:<path>:<function>:<actual>><listed>
+--   blocked:framing-ratchet-stale:<path>:<function>:<actual><<listed>
+--   blocked:framing-ratchet-no-reason:<path>:<function>
 --   blocked:framing-ratchet-no-baseline
 local BASELINE_FILE = "scripts/framing-raw-decode-baseline.tsv"
 
@@ -34,56 +39,60 @@ if not ok_base then
 end
 
 -- Parse the TSV: comment/blank lines (leading "#" or empty) are skipped, kept
--- both as a lookup (first occurrence wins — the live baseline has no
--- duplicate path, so this is unobservable) and in FILE ORDER for the second
+-- both as a lookup by "<path>:<function>" and in FILE ORDER for the second
 -- (stale-entry) pass.
 local baseline_lookup = {}
 local baseline_rows = {}
 for _, l in ipairs(text.lines(baseline_src)) do
     local lead = l:match("^(%S*)")
     if lead ~= "" and lead:sub(1, 1) ~= "#" then
-        local bcount, bpath = l:match("^([^\t]*)\t([^\t]*)")
-        if bcount and bpath then
-            if baseline_lookup[bpath] == nil then baseline_lookup[bpath] = bcount end
-            baseline_rows[#baseline_rows + 1] = { count = bcount, path = bpath }
+        local bcount, bpath, keep, symbol, reason = l:match("^(%d+)\t([^\t]+)\t([^\t]+)\t([^\t]+)\t(.*%S)%s*$")
+        if not bcount or keep ~= "keep" then
+            local path, name = l:match("^[^\t]*\t([^\t]*)\t?[^\t]*\t?([^\t]*)")
+            verdict.emit("blocked:framing-ratchet-no-reason:" .. (path or l) .. ":" .. (name or ""), 1)
         end
+        local site = bpath .. ":" .. symbol
+        if baseline_lookup[site] == nil then baseline_lookup[site] = bcount end
+        baseline_rows[#baseline_rows + 1] = { count = bcount, site = site }
     end
 end
 
 local DECODE = "u32::from_be_bytes"
 
-local actual = {}       -- path -> count, for files with count > 0
-local actual_order = {} -- sorted file order (fs.walk is already lexical)
+local actual = {}       -- "<path>:<function>" -> count, when above 0
+local actual_order = {} -- in file order (fs.walk is already lexical)
 local total_sites = 0
 local total_files = 0
 
 local ok_walk, files = pcall(fs.walk, "crates", { suffix = ".rs" })
 if ok_walk then
+    local SRC = require("common.listed_read").read_all("framing-ratchet", files)
     for _, f in ipairs(files) do
-        local ok_r, content = pcall(fs.read, f)
-        if ok_r then
-            local c = 0
-            for _, line in ipairs(text.lines(content)) do
-                if text.contains(line, DECODE) then
-                    local trimmed = line:match("^%s*(.*)$")
-                    if not (trimmed:sub(1, 2) == "//" or trimmed:sub(1, 1) == "*") then
-                        c = c + 1
+        local content = SRC[f]
+        if content then
+            local fn, found = "-", text.contains(content, DECODE)
+            if found then total_files = total_files + 1 end
+            local before = total_sites
+            for _, line in ipairs(found and text.lines(content) or {}) do
+                local trimmed = line:match("^%s*(.*)$")
+                if not (trimmed:sub(1, 2) == "//" or trimmed:sub(1, 1) == "*") then
+                    fn = (" " .. trimmed):match("%sfn%s+([%w_]+)") or fn
+                    if text.contains(line, DECODE) then
+                        local site = f .. ":" .. fn
+                        if not actual[site] then actual_order[#actual_order + 1] = site end
+                        actual[site] = (actual[site] or 0) + 1
+                        total_sites = total_sites + 1
                     end
                 end
             end
-            if c > 0 then
-                actual[f] = c
-                actual_order[#actual_order + 1] = f
-            end
+            if found and total_sites == before then total_files = total_files - 1 end
         end
     end
 end
 
--- (1) every scanned file must be in the baseline, and must not exceed it.
+-- (1) every site must be listed, with the exact count.
 for _, f in ipairs(actual_order) do
     local count = actual[f]
-    total_sites = total_sites + count
-    total_files = total_files + 1
     local base = baseline_lookup[f]
     if base == nil then
         verdict.emit("blocked:framing-ratchet-new-site:" .. f, 1)
@@ -97,10 +106,10 @@ for _, f in ipairs(actual_order) do
     end
 end
 
--- (2) a baseline entry whose file no longer has any site is also stale.
+-- (2) a listed function that no longer has a decode is also stale.
 for _, row in ipairs(baseline_rows) do
-    if actual[row.path] == nil then
-        verdict.emit("blocked:framing-ratchet-stale:" .. row.path .. ":0<" .. row.count, 1)
+    if actual[row.site] == nil then
+        verdict.emit("blocked:framing-ratchet-stale:" .. row.site .. ":0<" .. row.count, 1)
     end
 end
 

@@ -150,7 +150,7 @@ set -uo pipefail
 # digest in the same "<hex>  <name>" line shape, so every first-field parse
 # below works with either tool and the emitted frames — and therefore existing
 # stamps — stay byte-identical across hosts (pinned by
-# scripts/test-gate-stamp-portable-digest.sh). Same dispatch as
+# scripts/lua/test-gate-stamp-portable-digest.lua). Same dispatch as
 # scripts/build-sidecar.sh::_sha256; kept local because this script is
 # deliberately self-contained.
 if command -v sha256sum >/dev/null 2>&1; then
@@ -258,9 +258,9 @@ GATE_STAMP_EMIT_MANIFEST=""
 # C-sorted — the exec bit compute() folds in and movers compares.
 #
 # TRACKED paths: the INDEX mode, exactly as before (887-bz88, 889-8tcb, and the
-# pins in test-mode-only-regression-887-bz88.sh): what a commit carries is the
+# pins in test-mode-only-regression-887-bz88.lua): what a commit carries is the
 # index, a staged or `update-index --chmod` mode change moves the stamp, and an
-# unstaged chmod does not (the worktree arm of check-script-exec-bits.sh refuses
+# unstaged chmod does not (the worktree arm of check-script-exec-bits.lua refuses
 # that one at gate time).
 #
 # UNTRACKED paths used to be a constant `-`, and THAT was the defect. Measured
@@ -320,7 +320,7 @@ compute() {
     # error rather than a verdict.
     #
     # TWO BLIND SPOTS COMPOSED, and neither alone would have done it:
-    #   1. check-script-exec-bits.sh reads the INDEX (`git ls-files -s`), and the
+    #   1. check-script-exec-bits.lua reads the INDEX (`git ls-files -s`), and the
     #      skill runs the gate BEFORE `git add`. The regression was still
     #      worktree-only, so the guard that exists for exactly this saw 100755
     #      and passed. (Closed separately, in that script: it now reads the
@@ -422,7 +422,7 @@ compute() {
         # what moved. Code, specs, scripts, images, methodology and
         # plan/index.yaml itself (the compacted BASE, which a fold rewrites)
         # all still hash; a change to any of them re-gates. Negative control:
-        # scripts/test-gate-stamp.sh cases 6-7. Skipping here cannot desync the
+        # scripts/lua/test-gate-stamp.lua cases 6-7. Skipping here cannot desync the
         # exec-bit lockstep below: the pointer catches up on the next path.
         #
         # ORDER 1142-85zx adds plan/issues/*.md, and the arithmetic is the same
@@ -481,13 +481,13 @@ compute() {
             # independently on yoga (4537 files) and lenovinha (4553).
             #
             # It also makes the stamp agree with its own sibling: this file's
-            # comment at :195 already notes that check-script-exec-bits.sh reads
+            # comment at :195 already notes that check-script-exec-bits.lua reads
             # the index. The stamp was the outlier, not the accommodation.
             #
             # WHAT THIS GIVES UP, stated because it narrows a pinned assertion:
             # a bare unstaged `chmod -x` no longer moves the stamp. Blind spot 2
             # still closes — the `git add` that writes 100644 moves the index —
-            # and blind spot 1 (the worktree arm of check-script-exec-bits.sh)
+            # and blind spot 1 (the worktree arm of check-script-exec-bits.lua)
             # is untouched and still refuses at GATE time, which is the guard
             # that actually caught the original regression.
             #
@@ -613,8 +613,8 @@ stamp_field() {
 # plan/mo-full-attestations.d/*.md (930-i6x4, and that exclusion is right: it
 # stopped every sibling landing from staling a stamp that remained true of every
 # byte of code). Its SIDE EFFECT is that those are exactly the paths
-# check-fragment-status-loss.sh and `tillandsias-plan check --strict-fragments`
-# exist to validate — so a commit touching only them cannot stale the stamp, the
+# scripts/lua/check-fragment-status-loss.lua and `tillandsias-plan check
+# --strict-fragments` exist to validate — so a commit touching only them cannot stale the stamp, the
 # memo returns ok:gate-fresh, and the guards written for that change class never
 # run. The exclusion and the guards cover the same paths in opposite directions.
 #
@@ -1094,7 +1094,7 @@ case "${1:-verify}" in
         # Same shape as the mode-drift block above, one axis over: the memo keys
         # on a digest that DELIBERATELY excludes plan/index.d/*.yaml and its
         # siblings (930-i6x4), and those are precisely what
-        # check-fragment-status-loss.sh and `check --strict-fragments` read. So a
+        # check-fragment-status-loss.lua and `check --strict-fragments` read. So a
         # plan-only commit could not stale the stamp and the guards written for
         # it never ran.
         #

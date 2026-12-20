@@ -1,0 +1,38 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: router-ab-verdict-and-durable-tuning-store
+    order: 2727-w6xp
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, rust, lua, local-models]
+    size: M
+    related: [2722-eyvg, 2711-dsgn, 2699-thhe, 2708-6y8m]
+    title: |
+      Router lane C: tray-owned durable tuning store gated by promote verdicts, seeded-bootstrap metrics-verdict over the digest, counts-only verdict rollup, load_admission for pinned param_sets
+    context: |
+      Lane C of openspec change router-adaptive-runtime-and-ab-testing (draft PR #2146, work/2711-dsgn; tasks C.1-C.5,
+      exit criteria C1-C3). The coordinator assigned it (memo and yoga's lane; memo takes it). Depends on lane A,
+      order 2722-eyvg / PR #2178 (router.decision curated kind, param_set digest), so the branch is stacked on
+      work/2722-eyvg and the PR stays draft until #2178 lands. Durable tunings live in the tray state dir outside git,
+      written only by the tray from a promote verdict carrying verdict_id and expiry (default 30 days, configurable;
+      pending operator Q1). metrics-verdict reads only the local digest: >=30 sessions per arm and >=7 days, a seeded
+      10k-resample percentile bootstrap 95% CI, >5% contamination voids. Experiments stay behind
+      TILLANDSIAS_ROUTER_EXPERIMENTS, off by default (operator Q2 does not arise).
+    exit_criteria:
+      - 'C1: metrics-verdict on a fixture digest with 29 sessions in one arm returns inconclusive:min-sample; with a known effect returns promote with CI bounds matching a fixed-seed expectation'
+      - 'C2: a durable tuning without verdict_id, or with an expired one, is refused with why/remedy; only a promote verdict writes one'
+      - 'C3: the weekly rollup carries verdict counts and no field outside the counts allowlist'
+    verifiable_closure: 'cargo test -p tillandsias-metrics; tillandsias-plan script run scripts/lua/test-router-ab-verdict.lua'
+    next_action: memo implements on work/2727-w6xp (stacked on work/2722-eyvg); PR into linux-next lands after the v56.12.9.1 cut.
+status:
+  - packet_id: router-ab-verdict-and-durable-tuning-store
+    field: status
+    value: in_progress
+    ts: "2026-12-09T11:55:08Z"
+    host: memo
+events:
+  - packet_id: router-ab-verdict-and-durable-tuning-store
+    event: {type: note, ts: "2026-12-09T11:55:08Z", host: memo, summary: "filed from #2146 lane C (openspec router-adaptive-runtime-and-ab-testing); coordinator assigned it (memo and yoga's lane; memo takes it); depends on 2722-eyvg/#2178. in_progress, claimed by memo on work/2727-w6xp"}

@@ -1,5 +1,11 @@
 //! ORDER 1375-xxzj — a forge is a cgroup BUDGET, not a ceiling.
 //!
+//! SUPERSEDED FOR FORGES by the operator ruling of 2026-11-13: "Let them hog
+//! all available resources freely. Let's see how the Linux kernel handles
+//! it." A forge's [`ForgeBudget::podman_args`] now writes no memory.max,
+//! memory.high, memory.swap.max or pids cap (only memory.low). The tiers
+//! below still size siblings ([`ForgeBudget::sibling`]) and memory.low.
+//!
 //! Design: plan/issues/forge-memory-swap-architecture-design-2026-09-26.md
 //! §3 and §6. A forge gets `memory.max` (the hard OOM backstop), `memory.high`
 //! (throttle-and-reclaim, the kernel's main control, where tmpfs pages spill
@@ -34,9 +40,38 @@ pub struct ForgeBudget {
     pub memory_low_mib: u64,
     pub swap_max_mib: u64,
     pub pids_max: u32,
+    /// Operator ruling 2026-11-13 (forge-uncapped-resources): a FORGE is not
+    /// capped — no memory.max, memory.high, memory.swap.max or pids.max; the
+    /// kernel arbitrates. Only [`Self::sibling`] budgets set this, so browser
+    /// windows and previews keep their caps below the forge.
+    pub capped: bool,
 }
 
 const GIB: u64 = 1024;
+
+/// The tier (design §6): `(memory.max, memory.low, swap, concurrent forges)`
+/// before the clamp to this host's RAM. One place, so the budget and the
+/// forge count it is sized for cannot drift apart.
+fn tier(nproc: u32, mem_total_mib: u64) -> (u64, u64, u64, u64) {
+    if mem_total_mib >= 32 * GIB {
+        (12 * GIB, 4 * GIB, 12 * GIB, 4)
+    } else if nproc >= 8 {
+        (6 * GIB, 2 * GIB, 8 * GIB, 2)
+    } else {
+        (3 * GIB, GIB, 4 * GIB, 1)
+    }
+}
+
+/// This host's thread count and RAM; a host whose RAM cannot be read reads
+/// as 8 GiB (the floor tier on a small machine), never a guess upward.
+fn this_host() -> (u32, u64) {
+    let nproc = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    let mem = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| parse_mem_total_mib(&s))
+        .unwrap_or(8 * GIB);
+    (nproc, mem)
+}
 
 impl ForgeBudget {
     /// The budget for a host with `nproc` threads and `mem_total_mib` RAM.
@@ -49,13 +84,7 @@ impl ForgeBudget {
     /// three quarters of the host's RAM, so a small guest keeps room for its
     /// own kernel and daemons.
     pub fn for_host(nproc: u32, mem_total_mib: u64) -> Self {
-        let (max, low, swap) = if mem_total_mib >= 32 * GIB {
-            (12 * GIB, 4 * GIB, 12 * GIB)
-        } else if nproc >= 8 {
-            (6 * GIB, 2 * GIB, 8 * GIB)
-        } else {
-            (3 * GIB, GIB, 4 * GIB)
-        };
+        let (max, low, swap, _forges) = tier(nproc, mem_total_mib);
         let max = max.min(mem_total_mib.saturating_mul(3) / 4).max(GIB);
         let low = low.min(max / 2);
         ForgeBudget {
@@ -64,24 +93,69 @@ impl ForgeBudget {
             memory_low_mib: low,
             swap_max_mib: swap,
             pids_max: pids_max_for(nproc),
+            capped: false,
         }
+    }
+
+    /// ORDER 1913-fh6l. How many forges this host's tier is sized to run at
+    /// once (four on a >= 32 GiB host, two on a fat host, one on the floor),
+    /// so the slice that holds them can protect all of their `memory.low`.
+    pub fn concurrent_forges(nproc: u32, mem_total_mib: u64) -> u64 {
+        tier(nproc, mem_total_mib).3
+    }
+
+    /// [`Self::concurrent_forges`] for THIS host, read as [`Self::for_this_host`] is.
+    pub fn concurrent_forges_on_this_host() -> u64 {
+        let (nproc, mem) = this_host();
+        Self::concurrent_forges(nproc, mem)
     }
 
     /// The budget for THIS host, read from /proc/meminfo and the scheduler.
     /// A host whose RAM cannot be read gets the floor tier (the smallest
     /// budget), never a guess upward.
     pub fn for_this_host() -> Self {
-        let nproc = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
-        let mem = std::fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|s| parse_mem_total_mib(&s))
-            .unwrap_or(8 * GIB);
+        let (nproc, mem) = this_host();
         Self::for_host(nproc, mem)
+    }
+
+    /// ORDER 1911-3dqo. The budget of a container that serves a forge (a
+    /// browser window, its forwarder, a web preview): `percent` of this
+    /// forge's `memory.max`, its `memory.high` below the forge's, and NO
+    /// `memory.low`, so under user.slice pressure the kernel reclaims from the
+    /// sibling before it touches the forge's protected working set. The forge
+    /// was the systemd-oomd victim on lenovinha 2026-10-28 at 447M while its
+    /// unbudgeted siblings drove the pressure. Derived from the forge's tier,
+    /// so floor hosts scale down with it.
+    pub fn sibling(&self, percent: u64, pids_max: u32) -> Self {
+        let max = (self.memory_max_mib * percent.min(100) / 100).max(64);
+        ForgeBudget {
+            memory_max_mib: max,
+            memory_high_mib: (max * 85 / 100).min(self.memory_high_mib.saturating_sub(1)),
+            memory_low_mib: 0,
+            swap_max_mib: (self.swap_max_mib * percent.min(100) / 100).max(64),
+            pids_max,
+            capped: true,
+        }
     }
 
     /// The podman flags that set this budget, each cgroup file written
     /// exactly (see the module note on `--memory-swap`).
+    ///
+    /// An uncapped (forge) budget writes `max` to memory.high and
+    /// memory.swap.max, `--pids-limit=-1` (pids.max=max, overriding the
+    /// containers.conf default) and no `--memory` (memory.max stays max). It
+    /// keeps `memory.low`, a protection rather than a cap. Measured
+    /// 2026-11-13 on macuahuitl: these flags leave `max` on BOTH the libpod
+    /// scope and its nested `container` cgroup, where crun writes the limits.
     pub fn podman_args(&self) -> Vec<String> {
+        if !self.capped {
+            return vec![
+                format!("--memory-reservation={}m", self.memory_low_mib),
+                "--cgroup-conf=memory.high=max".to_string(),
+                "--cgroup-conf=memory.swap.max=max".to_string(),
+                "--pids-limit=-1".to_string(),
+            ];
+        }
         vec![
             format!("--memory={}m", self.memory_max_mib),
             format!("--memory-reservation={}m", self.memory_low_mib),
@@ -112,6 +186,42 @@ fn parse_mem_total_mib(meminfo: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 1913-fh6l: the forge count follows the same tier as the budget.
+    #[test]
+    fn the_forge_count_follows_the_tier() {
+        assert_eq!(ForgeBudget::concurrent_forges(16, 64 * GIB), 4);
+        assert_eq!(ForgeBudget::concurrent_forges(8, 8 * GIB), 2);
+        assert_eq!(ForgeBudget::concurrent_forges(4, 8 * GIB), 1);
+        // The 8 vCPU / 8 GiB macOS guest: two forges at 2 GiB memory.low.
+        assert_eq!(ForgeBudget::for_host(8, 8 * GIB).memory_low_mib, 2 * GIB);
+    }
+
+    /// 1911-3dqo: on every tier a sibling's memory.high sits below the
+    /// forge's and it protects nothing, so reclaim lands on it first.
+    #[test]
+    fn a_sibling_budget_sits_below_its_forge_on_every_tier() {
+        for (nproc, mem) in [
+            (4, 3_800),
+            (4, 7_800),
+            (12, 15_127),
+            (16, 13_811),
+            (32, 64_000),
+        ] {
+            let forge = ForgeBudget::for_host(nproc, mem);
+            for pct in [5, 25, 50, 100] {
+                let s = forge.sibling(pct, 64);
+                assert!(
+                    s.memory_high_mib < forge.memory_high_mib,
+                    "{nproc}/{mem} {pct}%: {s:?} vs {forge:?}"
+                );
+                assert!(s.memory_high_mib < s.memory_max_mib);
+                assert!(s.memory_max_mib <= forge.memory_max_mib);
+                assert_eq!(s.memory_low_mib, 0);
+                assert_eq!(s.pids_max, 64);
+            }
+        }
+    }
 
     #[test]
     fn tiers_follow_the_design_table() {
@@ -164,18 +274,43 @@ mod tests {
         assert_eq!(pids_max_for(64), 16384);
     }
 
+    // @trace spec:forge-hot-cold-split (Scenario "a forge argv carries no memory or pids cap")
+    /// Operator ruling 2026-11-13: a forge budget emits NO memory.max,
+    /// memory.high, memory.swap.max or pids cap. Fails on the pre-ruling code,
+    /// which emitted --memory=6144m and --pids-limit=8192 here.
     #[test]
-    fn swap_is_never_expressed_through_memory_swap() {
+    fn a_forge_budget_is_uncapped() {
         let args = ForgeBudget::for_host(16, 13_811).podman_args();
+        assert_eq!(
+            args,
+            vec![
+                "--memory-reservation=2048m".to_string(),
+                "--cgroup-conf=memory.high=max".to_string(),
+                "--cgroup-conf=memory.swap.max=max".to_string(),
+                "--pids-limit=-1".to_string(),
+            ]
+        );
+        for a in &args {
+            assert!(
+                !a.starts_with("--memory=") && !a.starts_with("--memory-swap"),
+                "{a}"
+            );
+        }
+    }
+
+    /// Siblings keep their caps, each cgroup file written exactly.
+    #[test]
+    fn a_sibling_stays_capped_without_memory_swap() {
+        let args = ForgeBudget::for_host(16, 13_811)
+            .sibling(50, 256)
+            .podman_args();
         assert!(
             args.iter().all(|a| !a.starts_with("--memory-swap")),
             "{args:?}"
         );
-        assert!(args.contains(&"--cgroup-conf=memory.swap.max=8589934592".to_string()));
-        assert!(args.contains(&"--cgroup-conf=memory.high=5475663872".to_string()));
-        assert!(args.contains(&"--memory=6144m".to_string()));
-        assert!(args.contains(&"--memory-reservation=2048m".to_string()));
-        assert!(args.contains(&"--pids-limit=8192".to_string()));
+        assert!(args.contains(&"--memory=3072m".to_string()), "{args:?}");
+        assert!(args.contains(&"--cgroup-conf=memory.swap.max=4294967296".to_string()));
+        assert!(args.contains(&"--pids-limit=256".to_string()));
     }
 
     #[test]

@@ -156,8 +156,9 @@ async fn maybe_secure_stream(
 /// Hot paths sampled for per-mount I/O on every `MetricsSnapshotRequest`
 /// (order 333, deliverable
 /// `plan/issues/guest-container-metrics-over-control-wire-2026-07-13.md`):
-/// the forge worktree, the pull cache, the cheatsheet overlay, the git-mirror
-/// store, and the proxy cache. A path whose backing device is not visible in
+/// the forge worktree, the pull cache, the cheatsheet overlay, and the
+/// git-mirror store (the proxy cache left with order 2609-gt7x: the proxy
+/// stores nothing). A path whose backing device is not visible in
 /// `/proc/diskstats` (tmpfs, virtiofs, overlay) reports `error: unavailable:
 /// <fstype>` rather than a fabricated zero — that is the point of naming them
 /// explicitly instead of sampling whatever happens to be mounted.
@@ -166,7 +167,6 @@ const METRICS_MOUNT_PATHS: &[&str] = &[
     "/var/cache/tillandsias",
     "/opt/cheatsheets",
     "/srv/git",
-    "/var/spool/squid",
 ];
 
 /// Convert sampler types into their wire counterparts (order 333). The wire
@@ -310,6 +310,26 @@ const PROGRESS_PUSH_CAPACITY: usize = 64;
 /// consume guest memory when a host stops reading (order 153 bounded-channel
 /// exit criterion).
 const PTY_OUTBOUND_CAPACITY: usize = 64;
+
+/// ORDER 1752-nd3t: the short, user-facing event for a failing Ready gate
+/// (the Vault bring-up). The tray renders it after the phase, clamped to
+/// TRAY_STATUS_CHIP_MAX_CHARS (37) in all, so the words that matter lead
+/// ("VM failed · Vault locked…"); the tray log keeps the whole line and the
+/// guest journal the full error. A rejected unseal key is named as such: signing in again cannot
+/// help there, and the sign-ins are kept, not lost. It promises no remedy,
+/// because the tray offers none yet (no reset item since 2026-07-22; the
+/// self-recovery is 1751-ipuw's fix).
+pub(crate) fn vault_gate_event(err: &str) -> String {
+    if err.contains("OPERATOR ACTION REQUIRED") || err.contains("REJECTED") {
+        return "Vault locked: unseal key rejected; sign-ins are kept, not lost".to_string();
+    }
+    let first = err.lines().next().unwrap_or("").trim();
+    let mut short: String = first.chars().take(140).collect();
+    if first.chars().count() > 140 {
+        short.push('…');
+    }
+    format!("Vault starting ({short})")
+}
 
 impl VmStateHandle {
     /// Construct with default `Starting` phase and the conventional podman
@@ -492,6 +512,34 @@ impl VmStateHandle {
         }
     }
 
+    /// ORDER 805-yc3r: apply a credential observation and answer with the state
+    /// now known. One that got no answer changes nothing and is not pushed; a
+    /// tray that asked 3 s after a sign-in used to be told "signed out".
+    pub async fn apply_login_observation<F>(
+        &self,
+        observed: crate::remote_projects::CredentialObservation,
+        fetch: F,
+    ) -> (bool, Option<String>)
+    where
+        F: FnOnce() -> (Vec<CloudProjectEntry>, CloudRefreshOutcome) + Send + 'static,
+    {
+        use crate::remote_projects::CredentialObservation::{Invalid, Unreachable, Valid};
+        match observed {
+            Valid(login) => self.apply_login_transition(true, Some(login), fetch).await,
+            Invalid(_) => self.apply_login_transition(false, None, fetch).await,
+            Unreachable(reason) => warn!(
+                spec = "github-credential-health",
+                reason = %reason,
+                "could not check the GitHub sign-in; holding the current login state"
+            ),
+        }
+        self.login_state
+            .read()
+            .ok()
+            .and_then(|known| known.clone())
+            .unwrap_or((false, None))
+    }
+
     /// Record the latest cloud project list and push `CloudProjectsPush`
     /// (full replacement) to all `CloudProjects` subscribers IFF the list
     /// differs from the previous one (order 231). The first fetch always
@@ -618,10 +666,62 @@ impl VmStateHandle {
     /// path) is left alone — this method only advances `Starting`.
     ///
     /// @trace spec:vsock-transport, spec:vm-provisioning-lifecycle
+    // The guest service gates Ready on Vault (1751-ipuw) through
+    // `advance_to_ready_when_podman_and_gate_up`; this ungated form remains
+    // for the socket-only contract its tests pin.
+    #[cfg(test)]
     pub async fn advance_to_ready_when_podman_up(
         &self,
         timeout: std::time::Duration,
         poll_interval: std::time::Duration,
+    ) {
+        self.advance_to_ready_when_podman_and_gate_up(
+            timeout,
+            poll_interval,
+            std::sync::Arc::new(|| Ok(())),
+            std::time::Duration::ZERO,
+        )
+        .await;
+    }
+
+    /// ORDER 1751-ipuw: as [`advance_to_ready_when_podman_up`], but Ready
+    /// also waits for `gate` (the guest service passes the Vault bring-up:
+    /// built, launched AND unsealed). Ready used to be published the moment
+    /// podman's socket appeared, while the Vault bootstrap was still building
+    /// or unsealing ("phase=Ready … event=Securing Vault"); a user who quit
+    /// there left a disk whose next boot could not unseal.
+    ///
+    /// The gate runs off the async workers, is retried with a backoff (5 s
+    /// doubling to 30 s) while it fails, and is abandoned after
+    /// `gate_budget` with Failed, never with Ready: a Vault that cannot
+    /// unseal must not be presented as a working VM (1752-nd3t). A phase
+    /// change from elsewhere (Stopping on shutdown) ends the wait.
+    pub async fn advance_to_ready_when_podman_and_gate_up(
+        &self,
+        timeout: std::time::Duration,
+        poll_interval: std::time::Duration,
+        gate: std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
+        gate_budget: std::time::Duration,
+    ) {
+        self.advance_gated(
+            timeout,
+            poll_interval,
+            gate,
+            gate_budget,
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(30),
+        )
+        .await;
+    }
+
+    async fn advance_gated(
+        &self,
+        timeout: std::time::Duration,
+        poll_interval: std::time::Duration,
+        gate: std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
+        gate_budget: std::time::Duration,
+        first_backoff: std::time::Duration,
+        max_backoff: std::time::Duration,
     ) {
         let start = std::time::Instant::now();
         loop {
@@ -631,14 +731,52 @@ impl VmStateHandle {
                 return;
             }
             if self.podman_ready() {
-                self.set_phase(VmPhase::Ready);
-                return;
+                break;
             }
             if start.elapsed() >= timeout {
                 self.set_phase(VmPhase::Failed);
                 return;
             }
             tokio::time::sleep(poll_interval).await;
+        }
+        let gate_start = std::time::Instant::now();
+        let mut backoff = first_backoff;
+        loop {
+            if self.current_phase() != VmPhase::Starting {
+                return;
+            }
+            let g = std::sync::Arc::clone(&gate);
+            let outcome = tokio::task::spawn_blocking(move || g())
+                .await
+                .unwrap_or_else(|e| Err(format!("gate panicked: {e}")));
+            match outcome {
+                Ok(()) => {
+                    if self.current_phase() == VmPhase::Starting {
+                        self.set_phase(VmPhase::Ready);
+                    }
+                    return;
+                }
+                Err(e) => {
+                    // 1752-nd3t: the tray shows last_event beside the phase,
+                    // so a held or failed Ready names Vault instead of
+                    // presenting an empty, error-free VM.
+                    self.set_last_event(vault_gate_event(&e));
+                    if gate_start.elapsed() >= gate_budget {
+                        eprintln!(
+                            "[tillandsias] blocked:ready-gate:vault: Ready withheld; the Vault bring-up still fails after {}s: {e}",
+                            gate_budget.as_secs()
+                        );
+                        self.set_phase(VmPhase::Failed);
+                        return;
+                    }
+                    eprintln!(
+                        "[tillandsias] wait:ready-gate:vault: Ready held until Vault is unsealed (retry in {}ms): {e}",
+                        backoff.as_millis()
+                    );
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(max_backoff);
+                }
+            }
         }
     }
 
@@ -697,6 +835,27 @@ pub async fn run_vsock_listener(
     shutdown: Arc<AtomicBool>,
     state: VmStateHandle,
 ) -> io::Result<()> {
+    // 1909-aryk: an older guest left the Vault root token and unseal share in
+    // plaintext files. Delete them before the host can connect; the next
+    // delivery from the host's secure storage is the only source now.
+    #[cfg(feature = "vault")]
+    for path in crate::vault_bootstrap::purge_credential_fallbacks() {
+        eprintln!(
+            "[vsock] removed plaintext credential file {} (1909-aryk)",
+            path.display()
+        );
+    }
+    // 1927-q6fk: lane processes (wsl.exe lanes on Windows, PTY children on
+    // macOS) read the host's delivery from this agent over a guest-local
+    // socket — the replacement for the plaintext file 1909-aryk removed.
+    #[cfg(all(target_os = "linux", feature = "vault"))]
+    if let Err(e) = crate::guest_credentials::serve() {
+        eprintln!(
+            "[vsock] guest credential socket {} not served: {e}; lanes in this guest \
+             cannot read the host's delivery",
+            crate::guest_credentials::SOCKET_PATH
+        );
+    }
     let transport = Transport::Vsock {
         cid: vmaddr_cid_any(),
         port,
@@ -735,6 +894,125 @@ pub async fn run_vsock_listener(
 /// without depending on `control-wire::transport` directly.
 #[allow(dead_code)]
 pub const DEFAULT_LISTEN_PORT: u32 = CONTROL_WIRE_VSOCK_PORT;
+
+/// Order 1794-rf3a (b): serve the preview relay on `port` until `shutdown`.
+/// Each connection is authenticated exactly as a control-wire connection is
+/// (the same handshake, the same key), then carries bytes both ways between
+/// the host tray's loopback listener and the router's preview listener. The
+/// bytes are the browser's own TLS session with the router: the relay never
+/// sees inside it.
+///
+/// @trace spec:vsock-transport, spec:local-web-preview
+pub async fn run_preview_relay_listener(port: u32, shutdown: Arc<AtomicBool>) -> io::Result<()> {
+    let transport = Transport::Vsock {
+        cid: vmaddr_cid_any(),
+        port,
+    };
+    let mut listener = bind(&transport).await?;
+    eprintln!("[tillandsias] preview relay bound port={port}");
+    serve_preview_relay(
+        &mut listener,
+        shutdown,
+        secure_control_wire_mode(),
+        || async {
+            let target =
+                tokio::task::spawn_blocking(crate::local_web_preview::preview_relay_target)
+                    .await
+                    .map_err(|e| io::Error::other(e.to_string()))?
+                    .map_err(io::Error::other)?;
+            tokio::net::TcpStream::connect(target).await
+        },
+    )
+    .await;
+    Ok(())
+}
+
+/// ORDER 2456-lrly: the Lemonade relay listener. Same accept loop and same
+/// handshake as the preview relay; the "upstream" is the next forge connection
+/// on a live lane, prefixed with that lane's preamble
+/// (`lemonade_lane::next_forge_connection`). The tray dials in and does all
+/// HTTP parsing and policy on its side.
+///
+/// @trace order:2456-lrly, spec:vsock-transport
+#[cfg(unix)]
+pub async fn run_lemonade_relay_listener(port: u32, shutdown: Arc<AtomicBool>) -> io::Result<()> {
+    let transport = Transport::Vsock {
+        cid: vmaddr_cid_any(),
+        port,
+    };
+    let mut listener = bind(&transport).await?;
+    eprintln!("[tillandsias] lemonade relay bound port={port}");
+    serve_preview_relay(
+        &mut listener,
+        shutdown,
+        secure_control_wire_mode(),
+        crate::lemonade_lane::next_forge_connection,
+    )
+    .await;
+    Ok(())
+}
+
+/// The relay's accept loop. The wire mode and the upstream dialer are
+/// parameters (the mode as in [`handle_connection_with_mode`]), so a test can
+/// serve it on a Unix socket against a local upstream.
+async fn serve_preview_relay<D, F, U>(
+    listener: &mut Listener,
+    shutdown: Arc<AtomicBool>,
+    mode: Result<SecureControlWireMode, String>,
+    dial: D,
+) where
+    D: Fn() -> F + Clone + Send + 'static,
+    F: std::future::Future<Output = io::Result<U>> + Send,
+    U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    loop {
+        if shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        let accepted = tokio::select! {
+            r = listener.accept() => Some(r),
+            _ = shutdown_notify().notified() => None,
+            _ = tokio::time::sleep(SHUTDOWN_BACKSTOP) => None,
+        };
+        match accepted {
+            Some(Ok(stream)) => {
+                let (dial, mode) = (dial.clone(), mode.clone());
+                tokio::spawn(async move { relay_preview_connection(mode, stream, dial).await });
+            }
+            Some(Err(err)) => {
+                warn!(spec = "vsock-transport", error = %err, "preview relay accept failed");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            None => {}
+        }
+    }
+}
+
+/// One relayed connection: the handshake, then the upstream dial, then bytes
+/// both ways until either side closes. A refused handshake or a failed dial
+/// closes the connection, and the host's browser sees a reset.
+async fn relay_preview_connection<D, F, U>(
+    mode: Result<SecureControlWireMode, String>,
+    raw: Box<dyn AsyncReadWrite + Unpin + Send>,
+    dial: D,
+) -> Result<(), String>
+where
+    D: FnOnce() -> F,
+    F: std::future::Future<Output = io::Result<U>>,
+    U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let mut stream = maybe_secure_stream(mode?, raw)
+        .await
+        .map_err(|(_, e)| format!("preview relay handshake refused: {e}"))?;
+    let mut upstream = dial().await.map_err(|e| {
+        eprintln!("[tillandsias] preview relay: router unreachable: {e}");
+        format!("preview relay: router unreachable: {e}")
+    })?;
+    tokio::io::copy_bidirectional(&mut stream, &mut upstream)
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("preview relay: {e}"))
+}
 
 /// How long an idle waiter parks before re-reading the shutdown flag anyway
 /// (order 690-xeda).
@@ -982,6 +1260,13 @@ async fn serve_ready_stream(
                 "CloudRefreshRequest".into(),
                 "VmShutdownRequest".into(),
                 "GithubLoginStatusRequest".into(),
+                // Order 1719-83po: a tray asks this guest about a stored
+                // Cloudflare login only when the guest advertises it, so an
+                // older guest is never sent a variant it cannot decode.
+                "CloudflareLoginStatusRequest".into(),
+                // Order 1955-cfhf: this guest accepts the host-held loopback
+                // callback for a running --cloudflare-login.
+                "CloudflareCallbackForward".into(),
                 // Order 333: advertise guest metrics so a tray can feature-
                 // detect instead of probing a version table.
                 "MetricsSnapshotRequest".into(),
@@ -1428,19 +1713,20 @@ async fn serve_ready_stream(
             ControlMessage::GithubLoginStatusRequest { seq } => {
                 // Probe GitHub auth end-to-end inside a container — no raw
                 // token is read into the vsock server process.
-                let handle = tokio::task::spawn_blocking(|| {
-                    crate::remote_projects::probe_github_username(false)
+                let observed = tokio::task::spawn_blocking(|| {
+                    crate::remote_projects::resolve_github_login(false)
                 })
                 .await
-                .unwrap_or(None);
-                let logged_in = handle.is_some();
+                .unwrap_or_else(|e| {
+                    crate::remote_projects::CredentialObservation::Unreachable(e.to_string())
+                });
                 // Order 230: every explicit probe doubles as a push source so
                 // LoginState subscribers on other connections converge without
                 // waiting for the periodic vault probe. Change-gated inside.
                 // Order 276: a logged-in flip also refreshes + pushes the
                 // auth-gated cloud list through the shared transition funnel.
-                state
-                    .apply_login_transition(logged_in, handle.clone(), fetch_cloud_projects)
+                let (logged_in, handle) = state
+                    .apply_login_observation(observed, fetch_cloud_projects)
                     .await;
                 let reply = ControlEnvelope {
                     wire_version: WIRE_VERSION,
@@ -1452,6 +1738,86 @@ async fn serve_ready_stream(
                     },
                 };
                 if write_envelope_with_shutdown(&mut write_half, &reply, &mut shutdown).await.is_err() {
+                    break 'connection;
+                }
+            }
+            ControlMessage::CloudflareCallbackForward { line, .. } => {
+                // Order 1955-cfhf: the HOST's loopback listener took the
+                // browser callback; hand its line to the login process that
+                // is waiting on the guest socket. The line is a single-use
+                // code (never a token) and is never logged here. One frame
+                // per request: IssueAck either way, the login judges it.
+                let path = crate::cloudflare_login::host_callback_socket_path();
+                if let Err(e) = crate::cloudflare_login::forward_callback_line(&path, &line).await {
+                    warn!(error = %e, "cloudflare callback forward: no login is waiting on the guest socket");
+                }
+                let ack = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: env.seq,
+                    body: ControlMessage::IssueAck { seq_acked: env.seq },
+                };
+                if write_envelope_with_shutdown(&mut write_half, &ack, &mut shutdown).await.is_err() {
+                    break 'connection;
+                }
+            }
+            ControlMessage::CloudflareLoginStatusRequest { seq } => {
+                // Order 1719-83po: whether a Cloudflare login is stored, for
+                // the tray's "Cloudflare Login" item. Only the boolean crosses
+                // the wire; the bundle is dropped inside the Vault helper. An
+                // unreadable Vault answers None (Unknown), never "signed out".
+                #[cfg(feature = "vault")]
+                let logged_in = tokio::task::spawn_blocking(|| {
+                    crate::vault_bootstrap::cloudflare_login_stored_live(false).ok()
+                })
+                .await
+                .unwrap_or(None);
+                #[cfg(not(feature = "vault"))]
+                let logged_in: Option<bool> = None;
+                let reply = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: env.seq,
+                    body: ControlMessage::CloudflareLoginStatusReply {
+                        seq_in_reply_to: seq,
+                        logged_in,
+                    },
+                };
+                if write_envelope_with_shutdown(&mut write_half, &reply, &mut shutdown).await.is_err() {
+                    break 'connection;
+                }
+            }
+            ControlMessage::LemonadeLanesRequest { seq } => {
+                // This request IS the tray's announcement: only a tray whose
+                // host opted in sends it, and only then does the relay bind.
+                #[cfg(unix)]
+                crate::lemonade_lane::start_relay_listener_once();
+                // ORDER 2456-lrly: the live Lemonade lanes and their current
+                // credentials, so the tray can check each relayed preamble.
+                // Only ever answered on this authenticated control wire.
+                let reply = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: env.seq,
+                    body: ControlMessage::LemonadeLanesReply {
+                        seq,
+                        boot_id: std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default(),
+                        lanes: crate::lemonade_lane::snapshot(),
+                    },
+                };
+                if write_envelope_with_shutdown(&mut write_half, &reply, &mut shutdown).await.is_err() {
+                    break 'connection;
+                }
+            }
+            ControlMessage::LemonadeHostState { reason, .. } => {
+                // ORDER 2764-kezp: why the host's Lemonade is not relayed;
+                // forges launched from now on carry it as their typed reason.
+                crate::lemonade_lane::note_host_reason(&reason);
+                let ack = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: env.seq,
+                    body: ControlMessage::IssueAck { seq_acked: env.seq },
+                };
+                if write_envelope_with_shutdown(&mut write_half, &ack, &mut shutdown).await.is_err() {
                     break 'connection;
                 }
             }
@@ -1513,10 +1879,29 @@ async fn serve_ready_stream(
                 // observers (e.g. the host tray polling on a different
                 // connection) see the right state.
                 state.set_phase(VmPhase::Draining);
-                info!(
-                    spec = "vsock-transport",
-                    "VmShutdownRequest received; phase=Draining; closing connection (drain happens via signal path)"
-                );
+                // ORDER 1430-rnpd. ONE FRAME, THEN THE SHUTDOWN IT PROMISES.
+                // Silent, this left the tray waiting 10 s for a reply, and the
+                // "signal path" below only runs during an OS shutdown that
+                // nothing started, so every quit ended in a 65 s force-stop.
+                let ack = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: env.seq,
+                    body: ControlMessage::IssueAck { seq_acked: env.seq },
+                };
+                let _ = write_envelope_with_shutdown(&mut write_half, &ack, &mut shutdown).await;
+                // systemd stops the units: headless gets SIGTERM and drains
+                // podman on the signal path, then the VM powers off. Refused
+                // (logged) anywhere but an opted-in Linux guest.
+                match crate::guest_poweroff::request_poweroff() {
+                    Ok(()) => info!(
+                        spec = "vsock-transport",
+                        "VmShutdownRequest received; phase=Draining; acked; guest poweroff started (drain happens via signal path)"
+                    ),
+                    Err(why) => warn!(
+                        spec = "vsock-transport",
+                        "VmShutdownRequest received; phase=Draining; acked; guest poweroff NOT started: {why} — the host's requestStop/force-stop path decides"
+                    ),
+                }
                 break 'connection;
             }
             // l3: PTY-attach variants (control-wire-pty-attach Tasks 4.x).
@@ -1610,8 +1995,14 @@ async fn serve_ready_stream(
                 // `vsock_forward_target()` — not cached at process start, which
                 // would sample before the tray had spoken and pin a `None` for
                 // the life of the process.
-                let dir = std::path::Path::new("/run/tillandsias");
-                let outcome = std::fs::create_dir_all(dir)
+                let dir = crate::vsock_forward_dir();
+                let dir = dir.as_path();
+                // ORDER 1722-bwy4: validate BEFORE recording. A refused target
+                // goes down the Err arm below: logged, answered with Error, and
+                // never written, so the forwarder never relays to it.
+                let outcome = crate::VsockForwardTarget::new(cid, port)
+                    .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidInput, why))
+                    .and_then(|_| std::fs::create_dir_all(dir))
                     .and_then(|()| std::fs::write(dir.join("vsock-forward"), format!("{cid}:{port}\n")));
                 match outcome {
                     Ok(()) => {
@@ -1619,6 +2010,22 @@ async fn serve_ready_stream(
                             "[tillandsias] host-native inference target set: cid {cid} port {port} \
                              — the next inference start will forward inference:11434 to the host"
                         );
+                        // ORDER 1509-kf4d. ONE FRAME PER REQUEST, as HostClockSync
+                        // does. Silent on success, the tray's request() waited
+                        // for the next frame and took the reply owed to the
+                        // request after it (VmStatusRequest, or Subscribe on a
+                        // reconnect). IssueAck is an existing variant: no wire bump.
+                        let ack = ControlEnvelope {
+                            wire_version: WIRE_VERSION,
+                            seq: env.seq,
+                            body: ControlMessage::IssueAck { seq_acked: env.seq },
+                        };
+                        if write_envelope_with_shutdown(&mut write_half, &ack, &mut shutdown)
+                            .await
+                            .is_err()
+                        {
+                            break 'connection;
+                        }
                     }
                     Err(err) => {
                         // LOUD, and answered on the wire. A silent failure here
@@ -1774,7 +2181,7 @@ async fn serve_ready_stream(
                 }
             }
             ControlMessage::GetVaultHandover { seq } => {
-                // Poll up to ~8s for the handover to arrive. On first boot, the tray
+                // Wait up to 8s for the handover to arrive. On first boot, the tray
                 // may call GetVaultHandover slightly before vault operator init has
                 // completed and written the handover to PENDING_HANDOVER. Returning None
                 // immediately would cause the tray to skip saving the Shamir key to the
@@ -1791,13 +2198,12 @@ async fn serve_ready_stream(
                     if result.0.is_none()
                         && !crate::vault_bootstrap::handover_already_delivered()
                     {
-                        for _ in 0..8u8 {
-                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                            result = crate::vault_bootstrap::get_pending_handover();
-                            if result.0.is_some() {
-                                break;
-                            }
-                        }
+                        // Order 2878-rh2t (156, SC-01): park on the stage itself, same 8 s
+                        // budget, instead of sleeping 1 s eight times.
+                        result = crate::vault_bootstrap::wait_for_pending_handover(
+                            std::time::Duration::from_secs(8),
+                        )
+                        .await;
                     }
                     result
                 };
@@ -2391,6 +2797,136 @@ mod tests {
         }
     }
 
+    /// An upstream that echoes every connection, standing in for the router.
+    async fn echo_upstream() -> std::net::SocketAddr {
+        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = upstream.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = upstream.accept().await {
+                tokio::spawn(async move {
+                    let (mut r, mut w) = s.split();
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                });
+            }
+        });
+        addr
+    }
+
+    /// Serve the REAL relay loop on a Unix socket (the `Listener` type the
+    /// vsock bind returns) against `dial`, returning the socket to connect to.
+    async fn serve_relay_on_unix<D, F, U>(tag: &str, dial: D) -> Transport
+    where
+        D: Fn() -> F + Clone + Send + 'static,
+        F: std::future::Future<Output = io::Result<U>> + Send,
+        U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let dir =
+            tillandsias_core::test_scratch::path(format!("tl-relay-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let transport = Transport::Unix(dir.join("relay.sock"));
+        let mut listener = bind(&transport).await.unwrap();
+        tokio::spawn(async move {
+            let off = Ok(SecureControlWireMode::Off);
+            serve_preview_relay(&mut listener, Arc::new(AtomicBool::new(false)), off, dial).await
+        });
+        transport
+    }
+
+    /// Order 1794-rf3a (b): the relay carries a connection's bytes both ways
+    /// to the upstream, for more than one connection.
+    #[tokio::test]
+    async fn the_preview_relay_carries_bytes_both_ways_to_the_router() {
+        let addr = echo_upstream().await;
+        let transport =
+            serve_relay_on_unix("echo", move || tokio::net::TcpStream::connect(addr)).await;
+        for n in 0..2u8 {
+            let mut client = tillandsias_control_wire::transport::connect(&transport)
+                .await
+                .unwrap();
+            let hello = [b'h', b'i', n];
+            client.write_all(&hello).await.unwrap();
+            let mut back = [0u8; 3];
+            tokio::time::timeout(Duration::from_secs(5), client.read_exact(&mut back))
+                .await
+                .expect("the relay answered in time")
+                .unwrap();
+            assert_eq!(back, hello, "connection {n}");
+        }
+    }
+
+    /// Order 1794-rf3a (b): with the secure wire on, a relayed connection
+    /// needs the control wire's own handshake and key, and then carries bytes.
+    #[tokio::test]
+    async fn a_secure_preview_relay_needs_the_control_wire_handshake() {
+        let addr = echo_upstream().await;
+        let (host, guest) = tokio::io::duplex(4096);
+        let relay = tokio::spawn(relay_preview_connection(
+            Ok(SecureControlWireMode::On),
+            Box::new(guest),
+            move || tokio::net::TcpStream::connect(addr),
+        ));
+        let psk = channel_psk(
+            tillandsias_secure_channel::workspace_version(),
+            WIRE_VERSION,
+            HopId::HostGuest,
+        );
+        let mut secure = tillandsias_secure_channel::client_handshake(host, &psk)
+            .await
+            .expect("the relay accepts the control wire's key");
+        secure.write_all(b"tls bytes").await.unwrap();
+        let mut back = [0u8; 9];
+        tokio::time::timeout(Duration::from_secs(5), secure.read_exact(&mut back))
+            .await
+            .expect("relayed in time")
+            .unwrap();
+        assert_eq!(&back, b"tls bytes");
+        drop(secure);
+        let _ = tokio::time::timeout(Duration::from_secs(5), relay).await;
+
+        // The wrong key is refused before any upstream dial.
+        let dialed = Arc::new(AtomicBool::new(false));
+        let seen = dialed.clone();
+        let (host, guest) = tokio::io::duplex(4096);
+        let relay = tokio::spawn(relay_preview_connection(
+            Ok(SecureControlWireMode::On),
+            Box::new(guest),
+            move || {
+                seen.store(true, Ordering::SeqCst);
+                tokio::net::TcpStream::connect(addr)
+            },
+        ));
+        let _ = tillandsias_secure_channel::client_handshake(host, &[7u8; 32]).await;
+        let verdict = tokio::time::timeout(Duration::from_secs(5), relay)
+            .await
+            .expect("the relay decided in time")
+            .unwrap();
+        assert!(verdict.unwrap_err().contains("handshake refused"));
+        assert!(
+            !dialed.load(Ordering::SeqCst),
+            "no dial on a refused handshake"
+        );
+    }
+
+    /// Order 1794-rf3a (b): when the router cannot be reached, the relayed
+    /// connection closes instead of hanging.
+    #[tokio::test]
+    async fn an_unreachable_router_closes_the_relayed_connection() {
+        let transport = serve_relay_on_unix("dead", || async {
+            Err::<tokio::net::TcpStream, _>(io::Error::other("router has no enclave address"))
+        })
+        .await;
+        let mut client = tillandsias_control_wire::transport::connect(&transport)
+            .await
+            .unwrap();
+        let mut buf = [0u8; 1];
+        let n = tokio::time::timeout(Duration::from_secs(5), client.read(&mut buf))
+            .await
+            .expect("closed in time")
+            .unwrap_or(0);
+        assert_eq!(n, 0, "the relay closes the connection");
+    }
+
     /// litmus:headless-keepalive (order 148, criterion 3): the control listener
     /// is LONG-LIVED. It keeps accepting and HANDLING connections after an
     /// earlier one has closed; a one-shot listener (accept once and return,
@@ -2407,8 +2943,10 @@ mod tests {
     /// @trace order:148, spec:vsock-transport
     #[tokio::test]
     async fn serve_listener_keeps_serving_after_earlier_connections_close() {
-        let dir =
-            std::env::temp_dir().join(format!("tillandsias-keepalive-{}", std::process::id()));
+        let dir = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-keepalive-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let sock = dir.join("control.sock");
@@ -2455,6 +2993,69 @@ mod tests {
             "the serve loop must still be running after three connections"
         );
 
+        shutdown.store(true, Ordering::SeqCst);
+        shutdown_notify().notify_waiters();
+        let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ORDER 2845-xfmh: the premise test for the macOS relay-announce timeout.
+    /// Hypothesis: the guest serves one control-wire client at a time, so the
+    /// announce's second open waits behind the lane's already-open exec stream.
+    /// Client A connects and stays open, silent; client B must still be
+    /// accepted and handled within 5 s. Passing falsifies the hypothesis.
+    #[tokio::test]
+    async fn serve_listener_serves_a_second_client_while_the_first_stays_open() {
+        let dir = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-concurrent-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let transport = Transport::Unix(dir.join("control.sock"));
+        let mut listener = bind(&transport).await.expect("bind a unix listener");
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = tokio::spawn(async move {
+            serve_listener(&mut listener, server_shutdown, VmStateHandle::new()).await;
+        });
+
+        // A: the lane's exec stream, open and silent for the whole test.
+        let held = tillandsias_control_wire::transport::connect(&transport)
+            .await
+            .expect("client A connects");
+        // B: the announce. Must be accepted and handled while A is open.
+        let mut second = tokio::time::timeout(
+            Duration::from_secs(5),
+            tillandsias_control_wire::transport::connect(&transport),
+        )
+        .await
+        .expect("client B: connect not accepted within 5 s while A is open")
+        .expect("client B connects");
+        second
+            .write_all(&[0xFF, 0xFF, 0xFF, 0xF0, 0, 1, 2, 3])
+            .await
+            .expect("client B write");
+        let _ = second.flush().await;
+        let mut buf = [0u8; 256];
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let mut handled = false;
+        while tokio::time::Instant::now() < deadline {
+            match tokio::time::timeout_at(deadline, second.read(&mut buf)).await {
+                Ok(Ok(0)) | Ok(Err(_)) => {
+                    handled = true;
+                    break;
+                }
+                Ok(Ok(_)) => continue,
+                Err(_) => break,
+            }
+        }
+        assert!(
+            handled,
+            "client B was not handled within 5 s while client A stayed open: \
+             the control-wire server serves one client at a time"
+        );
+        drop(held);
         shutdown.store(true, Ordering::SeqCst);
         shutdown_notify().notify_waiters();
         let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
@@ -2589,6 +3190,230 @@ mod tests {
             "a matching peer must receive HelloAck; got {:?}",
             env.body
         );
+    }
+
+    /// ORDER 1430-rnpd. THE SHUTDOWN REQUEST IS ANSWERED, AND THE SHUTDOWN IT
+    /// PROMISES IS STARTED. The handler used to set Draining and close the
+    /// connection, so the tray waited out 10 s for no reply, and nothing began
+    /// the OS shutdown whose SIGTERM drains headless. On a real guest VZ then
+    /// ignored requestStop for 65 s and every quit was force-stopped (10 of 10,
+    /// 2026-09-28..30). Under cfg(test) the poweroff action is a recorder.
+    #[tokio::test]
+    async fn vm_shutdown_request_is_acked_and_starts_the_guest_poweroff() {
+        let state = VmStateHandle::new();
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let _server_task = tokio::spawn(handle_connection_with_mode(
+            Ok(SecureControlWireMode::Off),
+            Box::new(server),
+            state.clone(),
+            shutdown_rx,
+        ));
+        let calls_before = crate::guest_poweroff::fake_poweroff_calls();
+
+        write_envelope(
+            &mut client,
+            &ControlEnvelope {
+                wire_version: WIRE_VERSION,
+                seq: 1,
+                body: ControlMessage::Hello {
+                    from: "a-tray".to_string(),
+                    capabilities: Vec::new(),
+                    build_version: None,
+                },
+            },
+        )
+        .await
+        .expect("write Hello");
+        let ack = tokio::time::timeout(Duration::from_secs(2), read_envelope(&mut client))
+            .await
+            .expect("HelloAck in time")
+            .expect("HelloAck decodes");
+        assert!(
+            matches!(ack.body, ControlMessage::HelloAck { .. }),
+            "got {:?}",
+            ack.body
+        );
+
+        write_envelope(
+            &mut client,
+            &ControlEnvelope {
+                wire_version: WIRE_VERSION,
+                seq: 2,
+                body: ControlMessage::VmShutdownRequest {
+                    seq: 2,
+                    drain_timeout_ms: 60_000,
+                },
+            },
+        )
+        .await
+        .expect("write VmShutdownRequest");
+        let reply = tokio::time::timeout(Duration::from_secs(2), read_envelope(&mut client))
+            .await
+            .map_err(|_| "no frame within 2s".to_string())
+            .and_then(|r| r.map_err(|e| format!("read: {e}")));
+        assert!(
+            matches!(
+                reply.as_ref().map(|e| &e.body),
+                Ok(ControlMessage::IssueAck { seq_acked: 2 })
+            ),
+            "VmShutdownRequest must be answered with IssueAck {{ seq_acked: 2 }}; got {reply:?}"
+        );
+        assert_eq!(
+            state.current_phase(),
+            VmPhase::Draining,
+            "the phase still reports Draining"
+        );
+        assert_eq!(
+            crate::guest_poweroff::fake_poweroff_calls() - calls_before,
+            1,
+            "the guest poweroff must be started exactly once"
+        );
+    }
+
+    /// ORDER 1509-kf4d. ONE FRAME PER REQUEST, OR THE NEXT CALLER GETS IT.
+    /// The tray sends SetVsockForwardTarget with `client.request()`, which is
+    /// send-then-read-the-next-frame with no seq filter, and only then sends
+    /// VmStatusRequest (or Subscribe, on the reconnect path). A guest silent on
+    /// success leaves the first request waiting, so either it times out or it
+    /// takes the status reply that belongs to the next caller.
+    ///
+    /// This drives the tray's exact order against the real handler: request,
+    /// read one frame, request, read one frame. Each frame must answer its own
+    /// request, and the target must actually be recorded.
+    #[tokio::test]
+    async fn set_vsock_forward_target_answers_one_frame_so_the_status_reply_reaches_its_caller() {
+        let state = VmStateHandle::new();
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let _server_task = tokio::spawn(handle_connection_with_mode(
+            Ok(SecureControlWireMode::Off),
+            Box::new(server),
+            state,
+            shutdown_rx,
+        ));
+        let _ = std::fs::remove_file(crate::vsock_forward_dir().join("vsock-forward"));
+
+        // `client.request()`: write one envelope, read the next one.
+        async fn request(
+            client: &mut tokio::io::DuplexStream,
+            env: &ControlEnvelope,
+        ) -> Result<ControlEnvelope, String> {
+            write_envelope(client, env)
+                .await
+                .map_err(|e| format!("write: {e}"))?;
+            tokio::time::timeout(Duration::from_secs(2), read_envelope(client))
+                .await
+                .map_err(|_| "no frame within 2s".to_string())?
+                .map_err(|e| format!("read: {e}"))
+        }
+
+        let hello = ControlEnvelope {
+            wire_version: WIRE_VERSION,
+            seq: 1,
+            body: ControlMessage::Hello {
+                from: "a-tray".to_string(),
+                capabilities: Vec::new(),
+                build_version: None,
+            },
+        };
+        let ack = request(&mut client, &hello).await.expect("HelloAck");
+        assert!(
+            matches!(ack.body, ControlMessage::HelloAck { .. }),
+            "got {:?}",
+            ack.body
+        );
+
+        let set = ControlEnvelope {
+            wire_version: WIRE_VERSION,
+            seq: 2,
+            body: ControlMessage::SetVsockForwardTarget { cid: 2, port: 5555 },
+        };
+        let set_reply = request(&mut client, &set).await;
+        assert!(
+            matches!(
+                set_reply.as_ref().map(|e| &e.body),
+                Ok(ControlMessage::IssueAck { seq_acked: 2 })
+            ),
+            "SetVsockForwardTarget must be answered with exactly one frame, IssueAck {{ seq_acked: 2 }}; got {set_reply:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(crate::vsock_forward_dir().join("vsock-forward"))
+                .ok()
+                .as_deref(),
+            Some("2:5555\n"),
+            "the acked target must actually be recorded"
+        );
+
+        let status = ControlEnvelope {
+            wire_version: WIRE_VERSION,
+            seq: 3,
+            body: ControlMessage::VmStatusRequest { seq: 4 },
+        };
+        let status_reply = request(&mut client, &status).await;
+        assert!(
+            matches!(
+                status_reply.as_ref().map(|e| &e.body),
+                Ok(ControlMessage::VmStatusReply { .. })
+            ),
+            "the status caller must receive the VmStatusReply, not a frame owed to an earlier request; got {status_reply:?}"
+        );
+    }
+
+    /// ORDER 1722-bwy4. The forwarder bridges `inference:11434`, which every
+    /// forge reaches, to VSOCK-CONNECT:{cid}:{port}. A target other than the
+    /// host (cid 2), or the guest's own control port, would bridge every forge
+    /// to the control listener. Each is refused with an Error frame, and
+    /// nothing is recorded.
+    #[tokio::test]
+    async fn set_vsock_forward_target_refuses_anything_but_the_host_off_the_control_port() {
+        for (cid, port) in [(1, 11434), (3, 11434), (2, 42420), (2, 0)] {
+            let state = VmStateHandle::new();
+            let (mut client, server) = tokio::io::duplex(64 * 1024);
+            let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+            let _server_task = tokio::spawn(handle_connection_with_mode(
+                Ok(SecureControlWireMode::Off),
+                Box::new(server),
+                state,
+                shutdown_rx,
+            ));
+            let file = crate::vsock_forward_dir().join("vsock-forward");
+            let _ = std::fs::remove_file(&file);
+            for env in [
+                ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: 1,
+                    body: ControlMessage::Hello {
+                        from: "a-tray".to_string(),
+                        capabilities: Vec::new(),
+                        build_version: None,
+                    },
+                },
+                ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: 2,
+                    body: ControlMessage::SetVsockForwardTarget { cid, port },
+                },
+            ] {
+                write_envelope(&mut client, &env).await.expect("write");
+                let reply =
+                    tokio::time::timeout(Duration::from_secs(2), read_envelope(&mut client))
+                        .await
+                        .expect("a frame within 2s")
+                        .expect("read");
+                if env.seq == 2 {
+                    assert!(
+                        matches!(reply.body, ControlMessage::Error { .. }),
+                        "target {cid}:{port} must be refused with Error, got {:?}",
+                        reply.body
+                    );
+                }
+            }
+            assert!(
+                !file.exists(),
+                "a refused target {cid}:{port} must not be recorded"
+            );
+        }
     }
 
     #[tokio::test]
@@ -3069,10 +3894,12 @@ mod tests {
 
         // A child that never reads its slave (hermetic HOME as in the
         // pty_handler tests, so `-l` profile sourcing stays silent).
-        let hermetic_home = std::env::temp_dir()
-            .join(format!("tillandsias-wedge-vsock-{}", std::process::id()))
-            .to_string_lossy()
-            .into_owned();
+        let hermetic_home = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-wedge-vsock-{}",
+            std::process::id()
+        ))
+        .to_string_lossy()
+        .into_owned();
         std::fs::create_dir_all(&hermetic_home).expect("hermetic HOME creates");
         write_envelope(
             &mut client,
@@ -3245,6 +4072,43 @@ mod tests {
     /// Order 276: an observation that does NOT flip into logged-in must not
     /// invoke the cloud fetch at all (logged-in -> logged-in is a no-op;
     /// logged-in -> logged-out pushes LoginState only).
+    /// ORDER 805-yc3r: "could not ask" used to be answered, and pushed, as
+    /// signed out, so a fresh sign-in flipped the tray's icon off and on.
+    #[tokio::test]
+    async fn a_sign_in_check_with_no_answer_keeps_the_known_state() {
+        use crate::remote_projects::CredentialObservation::{Invalid, Unreachable, Valid};
+        let no_fetch = || (Vec::new(), CloudRefreshOutcome::default());
+        let away = || Unreachable("vault-read-failed".to_string());
+        let state = VmStateHandle::new();
+        let mut rx = state.subscribe_login_state();
+        assert_eq!(
+            state.apply_login_observation(away(), no_fetch).await,
+            (false, None),
+            "nothing known yet"
+        );
+        assert!(rx.try_recv().is_err(), "no answer is not an observation");
+        let octocat = (true, Some("octocat".to_string()));
+        assert_eq!(
+            state
+                .apply_login_observation(Valid("octocat".to_string()), no_fetch)
+                .await,
+            octocat
+        );
+        assert!(rx.try_recv().is_ok(), "a sign-in is pushed");
+        assert_eq!(
+            state.apply_login_observation(away(), no_fetch).await,
+            octocat
+        );
+        assert!(rx.try_recv().is_err(), "a held state is not pushed");
+        assert_eq!(
+            state
+                .apply_login_observation(Invalid("no-token-in-vault".to_string()), no_fetch)
+                .await,
+            (false, None)
+        );
+        assert!(rx.try_recv().is_ok(), "a real sign-out is pushed");
+    }
+
     #[tokio::test]
     async fn login_transition_fetches_only_on_the_logged_in_flip() {
         let state = VmStateHandle::new();
@@ -3410,6 +4274,173 @@ mod tests {
         assert_eq!(state.current_phase(), VmPhase::Ready);
     }
 
+    /// ORDER 1751-ipuw: Ready never precedes the gate (the guest passes the
+    /// Vault bring-up, unsealed). The socket exists from the start; the gate
+    /// fails twice, then succeeds. At EVERY gate call the phase is still not
+    /// Ready, and Ready comes only after the gate's first success.
+    #[tokio::test]
+    async fn ready_never_precedes_the_vault_gate() {
+        use std::sync::atomic::{AtomicUsize, Ordering as O};
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let sock = tmp.path().join("podman.sock");
+        std::fs::File::create(&sock).expect("create podman.sock");
+        let mut state = VmStateHandle::new();
+        state.set_podman_socket(sock);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen_ready_at_call = Arc::new(AtomicUsize::new(0));
+        let observer = state.clone();
+        let (c, r) = (Arc::clone(&calls), Arc::clone(&seen_ready_at_call));
+        let gate: Arc<dyn Fn() -> Result<(), String> + Send + Sync> = Arc::new(move || {
+            if observer.current_phase() == VmPhase::Ready {
+                r.fetch_add(1, O::SeqCst);
+            }
+            match c.fetch_add(1, O::SeqCst) {
+                0 | 1 => Err("vault: unseal pending".into()),
+                _ => Ok(()),
+            }
+        });
+        state
+            .advance_gated(
+                Duration::from_secs(2),
+                Duration::from_millis(10),
+                gate,
+                Duration::from_secs(5),
+                Duration::from_millis(10),
+                Duration::from_millis(20),
+            )
+            .await;
+        assert_eq!(calls.load(O::SeqCst), 3, "two failures, then the success");
+        assert_eq!(
+            seen_ready_at_call.load(O::SeqCst),
+            0,
+            "Ready was published before the gate passed"
+        );
+        assert_eq!(state.current_phase(), VmPhase::Ready);
+    }
+
+    /// ORDER 1751-ipuw / 1752-nd3t: a gate that never passes ends in Failed,
+    /// never in Ready.
+    #[tokio::test]
+    async fn a_vault_gate_that_never_passes_is_failed_not_ready() {
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let sock = tmp.path().join("podman.sock");
+        std::fs::File::create(&sock).expect("create podman.sock");
+        let mut state = VmStateHandle::new();
+        state.set_podman_socket(sock);
+        let gate: Arc<dyn Fn() -> Result<(), String> + Send + Sync> =
+            Arc::new(|| Err("OPERATOR ACTION REQUIRED".into()));
+        state
+            .advance_gated(
+                Duration::from_secs(2),
+                Duration::from_millis(10),
+                gate,
+                Duration::from_millis(60),
+                Duration::from_millis(10),
+                Duration::from_millis(20),
+            )
+            .await;
+        assert_eq!(state.current_phase(), VmPhase::Failed);
+    }
+
+    /// ORDER 1752-nd3t: a guest whose Vault cannot unseal is never presented
+    /// as a working VM with no reason. While the gate fails, the status the
+    /// tray renders names Vault; when the gate gives up, the Failed push
+    /// carries the Vault reason, and a rejected key is named as such.
+    #[tokio::test]
+    async fn a_held_or_failed_ready_names_vault_to_the_tray() {
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let sock = tmp.path().join("podman.sock");
+        std::fs::File::create(&sock).expect("create podman.sock");
+        let mut state = VmStateHandle::new();
+        state.set_podman_socket(sock);
+        let mut rx = state.subscribe_vm_status();
+        let gate: Arc<dyn Fn() -> Result<(), String> + Send + Sync> = Arc::new(|| {
+            Err("OPERATOR ACTION REQUIRED: the vault unseal secret does not unseal the existing vault storage".into())
+        });
+        state
+            .advance_gated(
+                Duration::from_secs(2),
+                Duration::from_millis(10),
+                gate,
+                Duration::from_millis(40),
+                Duration::from_millis(10),
+                Duration::from_millis(20),
+            )
+            .await;
+        let mut pushes = Vec::new();
+        while let Ok(m) = rx.try_recv() {
+            if let ControlMessage::VmStatusPush {
+                phase, last_event, ..
+            } = m
+            {
+                pushes.push((phase, last_event.unwrap_or_default()));
+            }
+        }
+        assert!(
+            pushes
+                .iter()
+                .any(|(p, e)| *p == VmPhase::Starting && e.starts_with("Vault locked: ")),
+            "a held Ready names Vault: {pushes:?}"
+        );
+        let last = pushes.last().expect("pushes");
+        assert_eq!(last.0, VmPhase::Failed, "{pushes:?}");
+        assert!(
+            last.1.starts_with("Vault locked"),
+            "the Failed push names Vault: {pushes:?}"
+        );
+        assert!(
+            !pushes.iter().any(|(p, _)| *p == VmPhase::Ready),
+            "{pushes:?}"
+        );
+    }
+
+    #[test]
+    fn vault_gate_event_is_short_and_names_vault() {
+        let e = vault_gate_event("connection refused while waiting for vault\nmore detail");
+        assert_eq!(
+            e,
+            "Vault starting (connection refused while waiting for vault)"
+        );
+        let long = "x".repeat(400);
+        let e = vault_gate_event(&long);
+        assert!(e.chars().count() < 170 && e.ends_with("…)"), "{e}");
+        assert!(
+            vault_gate_event("existing unseal secret was REJECTED")
+                .starts_with("Vault locked: unseal key rejected")
+        );
+    }
+
+    /// ORDER 1751-ipuw: the guest service's advancer passes the Vault
+    /// bring-up as its Ready gate (red before: it advanced on the socket alone).
+    #[test]
+    fn the_guest_service_gates_ready_on_the_vault_bring_up() {
+        let main_src = include_str!("main.rs");
+        let window = main_src
+            .split("let advancer_state = state.clone();")
+            .nth(1)
+            .expect("the service advancer")
+            .split("let watcher_state")
+            .next()
+            .unwrap();
+        assert!(
+            window.contains("advance_to_ready_when_podman_and_gate_up("),
+            "{window}"
+        );
+        assert!(
+            window.contains("vault_bootstrap::ensure_vault_running("),
+            "{window}"
+        );
+        // Negative control: the ungated, socket-only advancer (the window
+        // this order closes) must not be what the service runs.
+        assert!(
+            !window.contains("advance_to_ready_when_podman_up("),
+            "{window}"
+        );
+    }
+
     /// gap-6 contract: when the socket never appears within `timeout`,
     /// the advancer flips `Starting → Failed`. The host tray uses this
     /// to surface a clear "VM is up but podman never came online" state
@@ -3470,7 +4501,24 @@ mod tests {
         });
 
         tokio::time::sleep(Duration::from_millis(50)).await;
+        // ORDER 2239-3kh4: flip it the way production does — the store AND the
+        // wake (wait_for_shutdown_signal calls wake_shutdown_waiters on the
+        // edge). A bare store left the watcher parked until SHUTDOWN_BACKSTOP:
+        // this one test was 30.0 s of the 97 s tray,listen-vsock suite. The
+        // wake repeats until the watcher is done because notify_waiters only
+        // wakes a task already parked; the flag stays the source of truth.
         shutdown.store(true, Ordering::SeqCst);
+        let woke = tokio::time::timeout(Duration::from_secs(5), async {
+            while !watcher.is_finished() {
+                wake_shutdown_waiters();
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(
+            woke.is_ok(),
+            "the watcher did not react to the shutdown wake within 5 s; it would wait for the {SHUTDOWN_BACKSTOP:?} backstop"
+        );
         watcher.await.expect("watcher join");
         assert_eq!(state.current_phase(), VmPhase::Stopping);
     }

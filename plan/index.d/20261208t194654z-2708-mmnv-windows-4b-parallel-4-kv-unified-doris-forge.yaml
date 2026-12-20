@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: windows-role-loads-carry-per-model-llamacpp-args-4b-parallel-4
+    order: 2708-mmnv
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [local-models, lemonade, windows, local-experts]
+    size: S
+    related: [2708-uk9j, 2683-g4e6]
+    title: |
+      The windows role map sets per-model llamacpp_args, and the tray's preload and ChatGuard loads carry them (4B at --parallel 4 --kv-unified)
+    context: |
+      Operator-approved parallelism stage 3 (2026-12-08). Measured live on doris at ctx 32768: Qwen3-4B-Instruct-2507-GGUF
+      at --parallel 4 --kv-unified served 57.0 tok/s aggregate at 4 concurrent (p50 4.24 s) vs 21.7 at --parallel 1;
+      single-request p50 2.80 s vs 3.12 s; -np 2 gave 37.6. Stage 2 (embedder -np 2) measured no gain (GPU-bound at
+      ~16 inputs/s) and stage 1 (batch 32) no gain, so both were rejected and EMBED_LLAMACPP_ARGS is unchanged. The
+      args are role-map policy, sent on each load, never save_options.
+    exit_criteria:
+      - 'a windows 4B load without the role map args, or a model without an entry that gains args, is red'
+    verifiable_closure: 'cargo test -p tillandsias-windows-tray --bin tillandsias-windows-tray role_preload and cargo test -p tillandsias-lemonade-relay llamacpp_args pass.'
+    unscoreable: 'pinned by Rust unit tests: the_windows_4b_preload_carries_its_role_map_llamacpp_args, a_chat_model_without_an_args_entry_loads_without_llamacpp_args, the_windows_chat_policy_carries_the_role_map_llamacpp_args, a_guard_load_carries_the_models_profile_llamacpp_args_and_others_carry_none'
+    next_action: Land; then let the forge router admit up to -np concurrent requests to the 4B (follow-up).
+events:
+  - packet_id: windows-role-loads-carry-per-model-llamacpp-args-4b-parallel-4
+    event: {type: note, ts: "2026-12-08T19:46:54Z", host: doris-forge, summary: "claimed at filing by doris-forge"}

@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-stale-plan-binary-refusal-prints-a-remedy-that-is-itself-stale-and-on-windows-unrunnable
+    field: next_action
+    value: 'Change the _fresher comparison to test each candidate with _lane_staleness_check instead of only against the resolved binary, and print the rebuild command when none qualifies. Add an arm to test-plan-binary-remedy-names-only-a-runnable-binary.lua: a runnable candidate newer than the resolved binary but older than the sources must not be named. READ by doris, 2026-12-20 on trunk 2474b2fea: still open, the candidate only has to be newer than the resolved binary and runnable. The fixture drives the real pre-push hook, so take this on a Linux host.'
+    ts: "2026-12-20T05:34:07Z"
+    host: doris
+    replaces_sha256: "b6d50c839a58a54221d4047e8a45e2bc83e9db58afbab027de065c9ce382cc3b"
+
+events:
+  - packet_id: the-stale-plan-binary-refusal-prints-a-remedy-that-is-itself-stale-and-on-windows-unrunnable
+    event:
+      type: note
+      ts: "2026-12-20T05:34:07Z"
+      host: doris
+      summary: |-
+        still open on trunk; better taken on Linux

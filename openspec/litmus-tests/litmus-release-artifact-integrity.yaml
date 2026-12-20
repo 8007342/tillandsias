@@ -12,8 +12,9 @@ preconditions:
 
 critical_path:
   - step: "verify release workflow signs artifacts with Cosign bundles"
-    command: "grep -F 'cosign sign-blob' .github/workflows/release.yml && grep -F -- '--bundle \"${artifact}.cosign.bundle\"' .github/workflows/release.yml && grep -F 'SHA256SUMS' .github/workflows/release.yml"
-    timeout_ms: 3000
+    command: "MFPLAN=$(mf_plan_binary) && \"$MFPLAN\" script run scripts/lua/test-release-cosign-sign-retry.lua"
+    timeout_ms: 120000
+    expected_behavior: "ok:release-cosign-sign-retry:9 arms"
 
   - step: "verify release workflow release notes instruct bundle verification"
     command: "grep -F 'cosign verify-blob' .github/workflows/release.yml && grep -F '.cosign.bundle' .github/workflows/release.yml && grep -F 'Rekor transparency log' .github/workflows/release.yml"
@@ -40,7 +41,7 @@ critical_path:
     # bundle-less assets in that release were legitimately covered by a signed
     # manifest, so a gate that merely counted unsigned files would have cried
     # wolf four times and been switched off.
-    command: "scripts/test-release-asset-integrity.sh 2>&1 | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-release-asset-integrity.lua"
     timeout_ms: 30000
     expected_behavior: "ok:release-asset-integrity-fixture:14"
 
@@ -52,7 +53,7 @@ critical_path:
     # and was green while macos-release uploaded twice with none. The checker
     # pairs each `gh release upload|create <dir>/*` with a check over <dir> in
     # the same job.
-    command: "bash scripts/check-release-uploads-gated.sh .github/workflows/release.yml"
+    command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && \"$P\" script run scripts/lua/check-release-uploads-gated.lua -- .github/workflows/release.yml"
     timeout_ms: 3000
     expected_behavior: "ok:release-uploads-gated:"
 

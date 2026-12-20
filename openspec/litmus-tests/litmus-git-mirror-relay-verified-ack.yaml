@@ -14,14 +14,14 @@ size: instant
 
 preconditions:
   - workspace contains images/git/pre-receive-hook.sh and images/git/relay-refs.sh
-  - workspace contains scripts/test-git-mirror-relay-verified-ack.sh
+  - workspace contains scripts/lua/test-git-mirror-relay-verified-ack.lua
 
 critical_path:
   - step: "missing credential fails the client ack; success converges; multi-ref rejection is atomic; stale-push rejection auto-reconciles the mirror"
-    command: "scripts/test-git-mirror-relay-verified-ack.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-git-mirror-relay-verified-ack.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "PASS: git mirror relay-verified acknowledgement fixture (orders 318+369)"
-    assert_output_contains: "PASS: git mirror relay-verified acknowledgement fixture (orders 318+369)"
+    expected_behavior: "ok:git-mirror-relay-verified-ack:15 arms"
+    assert_output_contains: "ok:git-mirror-relay-verified-ack:15 arms"
 
   - step: "failed relay reconciles exported heads via a non-forced fetch outside quarantine"
     command: "grep -Fq \"env -u GIT_QUARANTINE_PATH\" images/git/relay-refs.sh && grep -Fq \"'refs/heads/*:refs/heads/*'\" images/git/relay-refs.sh && ! grep -Fq \"'+refs/heads/*:refs/heads/*'\" images/git/relay-refs.sh && echo 'ok: non-forced reconcile shape'"
@@ -34,9 +34,14 @@ critical_path:
     expected_behavior: "ok: relay ack shape"
 
   - step: "post-receive is bookkeeping and cannot claim acknowledgement"
-    command: "grep -Fq 'Post-receive cannot' images/git/post-receive-hook.sh && ! grep -Eq 'git push|vault-cli' images/git/post-receive-hook.sh && echo 'ok: post-receive bookkeeping only'"
+    command: "grep -Fq 'Post-receive cannot' images/git/post-receive-hook.sh && ! grep -Eq 'git push|secret/github|git-credential-tillandsias|relay-refs' images/git/post-receive-hook.sh && echo 'ok: post-receive bookkeeping only'"
     timeout_ms: 5000
     expected_behavior: "ok: post-receive bookkeeping only"
+
+  - step: "NEGATIVE CONTROL: a post-receive hook that relays (git push, or reads the GitHub credential) must FAIL the ban above"
+    command: "d=$(mktemp -d); for line in 'git push origin HEAD' 'vault-cli read -field=token secret/github/token'; do cp images/git/post-receive-hook.sh \"$d/hook\"; printf '%s\\n' \"$line\" >> \"$d/hook\"; if ! grep -Eq 'git push|secret/github|git-credential-tillandsias|relay-refs' \"$d/hook\"; then echo \"FAIL: ban misses: $line\"; rm -rf \"$d\"; exit 1; fi; done; rm -rf \"$d\"; echo 'ok: the ban catches both relay forms'"
+    timeout_ms: 5000
+    expected_behavior: "ok: the ban catches both relay forms"
 
 observability:
   traces:
@@ -50,4 +55,4 @@ rollback:
   on_failure: >
     Do not restore fire-and-forget post-receive relay. Inspect the pre-receive
     update capture, relay helper atomic push, and fixture receiver isolation.
-  command: "scripts/test-git-mirror-relay-verified-ack.sh"
+  command: "tillandsias-plan script run scripts/lua/test-git-mirror-relay-verified-ack.lua"

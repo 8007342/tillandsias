@@ -9,14 +9,14 @@ size: quick
 preconditions:
   - workspace contains images/default/provider-device-auth.sh
   - workspace contains images/default/provider-oauth-vault.sh
-  - workspace contains scripts/test-provider-device-auth.sh
+  - workspace contains scripts/lua/test-provider-device-auth.lua
   - workspace contains crates/tillandsias-headless/src/main.rs
 
 critical_path:
   - step: "exercise the offline provider device-auth + oauth-vault fixture (stubbed vault round-trip)"
-    command: "scripts/test-provider-device-auth.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-provider-device-auth.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "PASS: provider device-auth + oauth-vault contract shape"
+    expected_behavior: "ok:provider-device-auth:23 arms"
 
   - step: "pin the Rust provider schemas (claude + antigravity) and the --agy-login alias"
     command: "grep -Fq 'login_args: &[\"claude\"]' crates/tillandsias-headless/src/main.rs && grep -Fq 'login_args: &[\"antigravity\"]' crates/tillandsias-headless/src/main.rs && grep -Fq '\"--agy-login\"' crates/tillandsias-headless/src/main.rs && echo 'ok: provider device schemas + alias'"
@@ -24,7 +24,9 @@ critical_path:
     expected_behavior: "ok: provider device schemas + alias"
 
   - step: "tray credentialed-agent clicks (codex/claude/opencode/antigravity) delegate to the TTY-capable CLI lane"
-    command: "tr -d ' \\n' < crates/tillandsias-headless/src/main.rs | grep -Fq 'ForgeAgentMode::Codex|ForgeAgentMode::Claude|ForgeAgentMode::OpenCode|ForgeAgentMode::Antigravity' && echo 'ok: tray cli-lane delegation'"
+    # 1923-ia86: 776-jcf3 deleted launch_forge_agent; the tray now launches every
+    # agent as the CLI lane (current_exe --cloud <repo> --<agent>) in a terminal.
+    command: "T=crates/tillandsias-headless/src/tray/mod.rs; grep -Fq 'LaunchKind::Codex => \"--codex\"' $T && grep -Fq 'LaunchKind::Claude => \"--claude\"' $T && grep -Fq 'LaunchKind::OpenCode => \"--opencode\"' $T && grep -Fq 'LaunchKind::Antigravity => \"--antigravity\"' $T && grep -Fq 'crate::self_exe::for_other_process()' $T && grep -Fq 'launch_in_terminal(&title' $T && echo 'ok: tray cli-lane delegation'"
     timeout_ms: 3000
     expected_behavior: "ok: tray cli-lane delegation"
 

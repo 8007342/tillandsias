@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: queue-submit-starts-a-declared-job-only-when-the-host-has-room-and-lanes-take-turns
+    field: status
+    value: completed
+    ts: "2026-12-07T00:46:12Z"
+    host: yoga
+
+events:
+  - packet_id: queue-submit-starts-a-declared-job-only-when-the-host-has-room-and-lanes-take-turns
+    event:
+      type: completed
+      ts: "2026-12-07T00:46:12Z"
+      host: yoga
+      summary: |-
+        status 'completed' with evidence_refs: a055604f3
+  - packet_id: queue-submit-starts-a-declared-job-only-when-the-host-has-room-and-lanes-take-turns
+    event:
+      type: note
+      ts: "2026-12-07T00:46:12Z"
+      host: yoga
+      summary: |-
+        code landed in a055604f3 (ancestor of linux-next). Six arms, six tests, all 19 job_queue tests green at 92f6fd245: arm 1 three_simultaneous_builds_are_admitted_one_at_a_time; arm 2 a_lane_cannot_starve_another_by_submitting_more (FIFO control admits it 11th); arm 3 a_heavy_job_skipped_three_times_blocks_light_ones; arm 4 a_lane_sees_only_its_own_tickets (mcp_socket.rs); arm 5 an_idle_queue_never_evaluates; arm 6 refusals_have_one_shape_and_create_no_ticket. Closed at the coordinator's direction.

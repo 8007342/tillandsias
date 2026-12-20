@@ -1,0 +1,90 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge, 2026-12-05.
+packets:
+- packet_id: the-windows-lane-never-starts-the-ollama-inference-container
+  order: 2580-wnol
+  status: in_progress
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [windows, wsl, inference, lemonade, headless]
+  size: M
+  implementer_tier: sonnet
+  estimated_hours: 3
+  title: 'The Windows and macOS VM guests never create, start or build tillandsias-inference (ollama); inference goes to the host Lemonade server'
+  context: >-
+    Operator direction 2026-12-05: the Windows tray and the embedded Fedora image must not start an embedded
+    ollama container; they use the host Lemonade App Server and its models, so the WSL2 VM can stay small.
+    Today tillandsias-inference (ollama, :11434) runs on doris. The guest already has a kill switch
+    (TILLANDSIAS_NO_LOCAL_INFERENCE, local_inference_disabled) that gates every start_inference_container
+    call site, but the tray forwards it only when the tray's own env has it. Fix: the tray's guest unit always
+    carries TILLANDSIAS_NO_LOCAL_INFERENCE=1, and init skips building the inference image when the switch is on.
+    Operator (via coordinator) extended this to macOS: a headless serving the control wire on --listen-vsock is always a
+    Windows (WSL2) or macOS VM guest, so it exports the switch for itself and every lane it spawns. Linux never runs
+    --listen-vsock and sets nothing, so its container set and image set stay the same.
+  exit_criteria:
+  - 'RED: the Windows guest-unit test and the init image-set test fail on the pre-fix tree.'
+  - 'GREEN: the Windows set has no inference; the Linux (switch off) set still has it.'
+  verifiable_closure: |
+    cargo test -p tillandsias-windows-tray windows_guest_unit_always_disables_local_inference_2580 passes and
+    cargo test -p tillandsias-headless --bin tillandsias init_images_drop_inference_only_when_disabled_2580 and
+    vm_guest_skips_local_inference_2580 pass (Windows/macOS guest: no inference; Linux: inference kept)
+    (both red before the fix).
+  next_action: 'Land work/2580-wnol into linux-next.'
+  provenance: 'doris-forge 2026-12-05, operator direction.'
+  events:
+  - {type: filed, ts: '2026-12-05T03:00:29Z', host: doris-forge, summary: 'filed and claimed; fix on work/2580-wnol'}
+- packet_id: the-wsl2-vm-defaults-to-2gb-and-fails-over-to-4gb
+  order: 2581-wmem
+  status: in_progress
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [windows, wsl, wslconfig, memory]
+  size: M
+  implementer_tier: sonnet
+  estimated_hours: 4
+  title: 'The tray sizes the WSL2 VM at memory=2GB by default and fails over to 4GB after an out-of-memory or failed bring-up, remembered per host'
+  context: >-
+    With ollama gone from the guest (2580-wnol) the VM can be kept at a predictable size. wslconfig_ensure owns
+    swap, swapFile, sparseVhd and autoMemoryReclaim and leaves memory to the user. This adds memory as a key the
+    tray owns ONLY when it is absent or carries the tray's own marker; a memory= line the user wrote is kept.
+    The failover is decided by a pure function over a per-host state file, so it is tested deterministically.
+  exit_criteria:
+  - 'RED: the memory decision and merge tests fail on the pre-fix tree.'
+  - 'GREEN: absent -> 2GB marked ours; ours + failover flag -> 4GB; a user memory= line is never changed.'
+  verifiable_closure: |
+    cargo test -p tillandsias-windows-tray wsl_memory_ passes (red before the fix), and the existing
+    wslconfig_ensure tests still pass.
+  next_action: 'Land work/2581-wmem into linux-next.'
+  provenance: 'doris-forge 2026-12-05, operator direction.'
+  events:
+  - {type: filed, ts: '2026-12-05T03:00:29Z', host: doris-forge, summary: 'filed and claimed; fix on work/2581-wmem'}
+- packet_id: live-measure-the-wsl2-vm-ram-with-a-forge-and-the-enclave-running
+  order: 2582-wram
+  status: ready
+  kind: verification
+  priority: p2
+  desired_release: v0.5
+  pickup_role: operator
+  capability_tags: [windows, wsl, memory, live, unscoreable]
+  size: S
+  implementer_tier: haiku
+  estimated_hours: 1
+  title: 'Operator live check on the next release: measure the WSL2 VM RAM with a forge plus the proxy, git and router containers running'
+  context: >-
+    Unscoreable in CI: needs a real Windows host on a release with 2580-wnol and 2581-wmem. Start one forge, then
+    read the VM's actual use (free -m inside the guest, and vmmem in Task Manager) and note whether 2GB held
+    or the tray failed over to 4GB.
+  exit_criteria:
+  - 'Measured RAM recorded on the row, with the memory= value the tray wrote.'
+  verifiable_closure: |
+    unscoreable/live: the operator records free -m from the guest and vmmem working set with forge, proxy, git
+    and router running, on the first release carrying 2580-wnol and 2581-wmem.
+  unscoreable: 'live operator measurement on a real Windows host after a release; no CI host runs a WSL2 VM'
+  next_action: 'Operator measures after the next release.'
+  provenance: 'doris-forge 2026-12-05, operator direction.'
+  events:
+  - {type: filed, ts: '2026-12-05T03:00:29Z', host: doris-forge, summary: 'filed; waits for a release with 2580 and 2581'}

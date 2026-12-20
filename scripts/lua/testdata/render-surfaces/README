@@ -1,0 +1,4 @@
+CAP fixtures for test-render-surfaces.lua, written to the v1 schema of order
+2686-wvip (openspec/specs/inference-policy-router/capability-record.schema.json,
+PR #2084). Not a second schema: when #2084 lands, the shape litmus there is
+the authority and these must still validate against it.

@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: router-cloud-plus-lemonadelocal-mode-picks-local-and-cloud-models
+    event:
+      type: progress
+      ts: "2026-12-02T08:22:14Z"
+      agent_id: windows-doris-claude-20261202t082203z
+      host: doris-forge
+      summary: |
+        Landed on linux-next in #1828 (merge 846e802cf). Live check owed: signed-out vs signed-in model list and no cloud token in the router env. Not closed.

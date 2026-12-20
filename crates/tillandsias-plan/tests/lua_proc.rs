@@ -70,14 +70,16 @@ mod managed_script {
             std::fs::write(&path, body).unwrap();
             lua_path(&path)
         }
-        fn run(&self, body: &str, timeout: &str) -> std::process::Output {
-            let script = self.write("probe.lua", body);
+        // The runner with this fixture's policy environment and NO arguments
+        // beyond `script run <file>`: callers add --timeout, a cwd, or spawn it.
+        fn runner(&self, script: &str) -> std::process::Command {
             // Read-only red/green evidence can exercise the identical regression
             // against the pre-fix binary snapshot without rebuilding old source.
             let binary = std::env::var_os("TILLANDSIAS_LUA_PROC_TEST_BIN")
                 .unwrap_or_else(|| env!("CARGO_BIN_EXE_tillandsias-plan").into());
-            std::process::Command::new(binary)
-                .args(["script", "run", &script, "--timeout", timeout])
+            let mut command = std::process::Command::new(binary);
+            command
+                .args(["script", "run", script])
                 .env("TILLANDSIAS_REPO_ROOT", self.dir.path())
                 .env_remove("TILLANDSIAS_POLICY_SEED")
                 .env_remove("TILLANDSIAS_CONSENT_TOKEN")
@@ -86,20 +88,368 @@ mod managed_script {
                 .env_remove("TILLANDSIAS_DESTRUCTIVE_RESET_OK")
                 .env("TILLANDSIAS_POLICY_REGIME", "interactive")
                 .env("TILLANDSIAS_CONSENT_DIR", self.dir.path().join("consent"))
-                .current_dir(self.dir.path())
+                .current_dir(self.dir.path());
+            command
+        }
+        fn run(&self, body: &str, timeout: &str) -> std::process::Output {
+            let script = self.write("probe.lua", body);
+            self.runner(&script)
+                .args(["--timeout", timeout])
                 .output()
                 .unwrap()
+        }
+    }
+
+    // ORDER 1551-geib. Every child program these tests supervise is a mode of
+    // ONE Rust helper, tests/support/fixture_child.rs. They used to be Python
+    // sources written into the fixture directory and run with python3, which
+    // the project bans; each call site names the mode that replaced its
+    // program, and the helper's header says why the guard never saw them.
+    fn fixture_child() -> String {
+        lua_path(std::path::Path::new(env!(
+            "CARGO_BIN_EXE_tillandsias-plan-fixture-child"
+        )))
+    }
+
+    // ORDER 1551-nyzb. The runner is started OUTSIDE the repository root, which
+    // is the only regime where "authorised against the root, executed in the
+    // inherited cwd" is visible: with cwd == root the two are one directory
+    // and every earlier door test passed.
+    #[test]
+    fn the_legacy_shell_door_runs_where_it_was_authorised_from_the_base_environment() {
+        let f = ScriptFixture::new();
+        let elsewhere = tempfile::Builder::new()
+            .prefix("sol-1551-cwd-")
+            .tempdir()
+            .unwrap();
+        // Only the INHERITED cwd holds a victim. The door now judges and runs in
+        // the root, where there is none, so `rm` must fail there and touch
+        // nothing here. Before the fix it was judged against the root (allowed)
+        // and then ran here: exit 0, directory gone.
+        std::fs::create_dir(elsewhere.path().join("victim")).unwrap();
+        let script = f.write(
+            "probe.lua",
+            r#"
+            local a = proc.run{argv={'pwd'}}
+            local b = sh.run{'pwd'}
+            assert(a.ok and b.ok and a.stdout == b.stdout, 'sh.run ran in '..b.stdout..' but proc.run in '..a.stdout)
+            local r = sh.run{'rm','-r','victim'}
+            assert(r.status == 'exited' and r.code ~= 0, 'rm acted outside the directory it was judged in')
+            assert(sh.run{'printenv','AUDIT_PROBE_SECRET'}.stdout == '', 'the caller environment reached the child')
+            local z = sh.run{'true', timeout_ms=0}
+            assert(z.status == 'exited' and z.ok, 'timeout_ms=0 must mean no deadline, got '..tostring(z.status))
+            assert(expert.shell == sh.run)
+            verdict.ok('door')
+        "#,
+        );
+        let out = f
+            .runner(&script)
+            .args(["--timeout", "20s"])
+            .env("AUDIT_PROBE_SECRET", "hunter2")
+            .current_dir(elsewhere.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            elsewhere.path().join("victim").is_dir(),
+            "the door acted in the inherited cwd"
+        );
+    }
+
+    // ORDER 1593-1ny6. CARGO_TARGET_DIR is on the allowlist, so a nested runner
+    // finds the caller's build artifacts (a linked worktree on a shared target
+    // has no ./target of its own); a variable NOT on it still never reaches the
+    // child. Both through the proc.run door, the one fixtures use.
+    #[test]
+    fn cargo_target_dir_reaches_the_child_and_an_unlisted_variable_does_not() {
+        let f = ScriptFixture::new();
+        let script = f.write(
+            "probe.lua",
+            r#"
+            local a = proc.run{argv={'printenv','CARGO_TARGET_DIR'}}
+            assert(a.status == 'exited' and a.code == 0, 'CARGO_TARGET_DIR did not reach the child: '..tostring(a.status)..' '..tostring(a.code))
+            assert(a.stdout:gsub('[\r\n]+$', '') == 'target-dir-1593', 'CARGO_TARGET_DIR arrived as ['..a.stdout..']')
+            local b = proc.run{argv={'printenv','UNLISTED_1593_PROBE'}}
+            assert(b.stdout == '', 'an unlisted variable reached the child: ['..b.stdout..']')
+            verdict.ok('allowlist')
+        "#,
+        );
+        let out = f
+            .runner(&script)
+            .args(["--timeout", "20s"])
+            .env("CARGO_TARGET_DIR", "target-dir-1593")
+            .env("UNLISTED_1593_PROBE", "must-not-leak")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // ORDER 2031-h5ru (p1). The TILLANDSIAS_* passthrough carried two secrets
+    // to every child: the coordinator's Access client secret and the CA key
+    // passphrase. A name whose last segment is SECRET, PASS or PASSWORD no
+    // longer passes, through proc.run or through the `run` verb. NEGATIVE
+    // CONTROL: a non-secret TILLANDSIAS_* marker still does. Only exit codes
+    // are read and no assertion message carries captured output, so a value
+    // can never reach a log, red or green.
+    const H5RU_PLANTED: &str = "planted-h5ru-6f1c9e";
+    const H5RU_SECRETS: [&str; 2] = ["TILLANDSIAS_COORD_CLIENT_SECRET", "TILLANDSIAS_KEY_PASS"];
+    const H5RU_MARKER: &str = "TILLANDSIAS_H5RU_MARKER";
+
+    fn h5ru_planted(mut c: std::process::Command) -> std::process::Command {
+        for name in H5RU_SECRETS {
+            c.env(name, H5RU_PLANTED);
+        }
+        c.env(H5RU_MARKER, "1");
+        c
+    }
+
+    #[test]
+    fn project_secrets_do_not_reach_a_lua_door_child_and_other_project_names_do() {
+        let f = ScriptFixture::new();
+        let script = f.write(
+            "probe.lua",
+            r#"
+            for _, name in ipairs({'TILLANDSIAS_COORD_CLIENT_SECRET', 'TILLANDSIAS_KEY_PASS'}) do
+                local r = proc.run{argv={'printenv', name}}
+                assert(r.status == 'exited' and r.code ~= 0, name .. ' reached the child')
+            end
+            local m = proc.run{argv={'printenv', 'TILLANDSIAS_H5RU_MARKER'}}
+            assert(m.status == 'exited' and m.code == 0, 'control: a non-secret TILLANDSIAS_ name did not reach the child')
+            verdict.ok('h5ru')
+        "#,
+        );
+        let mut c = f.runner(&script);
+        c.args(["--timeout", "20s"]);
+        let out = h5ru_planted(c).output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stdout.contains(H5RU_PLANTED) && !stderr.contains(H5RU_PLANTED),
+            "the planted secret value appeared in the runner's output"
+        );
+        // The Lua assertion messages name the variable, never the value.
+        assert!(out.status.success(), "{stdout}{stderr}");
+    }
+
+    #[test]
+    fn project_secrets_do_not_reach_a_run_verb_child_and_other_project_names_do() {
+        let f = ScriptFixture::new();
+        let probe = |name: &str| {
+            // Same binary and policy environment as `runner`, other verb.
+            let binary = std::env::var_os("TILLANDSIAS_LUA_PROC_TEST_BIN")
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_tillandsias-plan").into());
+            let mut c = std::process::Command::new(binary);
+            c.args(["run", "--", "printenv", name])
+                .env("TILLANDSIAS_REPO_ROOT", f.dir.path())
+                .env_remove("TILLANDSIAS_POLICY_SEED")
+                .env_remove("TILLANDSIAS_CONSENT_TOKEN")
+                .env_remove("CI")
+                .env("TILLANDSIAS_POLICY_REGIME", "interactive")
+                .env("TILLANDSIAS_CONSENT_DIR", f.dir.path().join("consent"))
+                .current_dir(f.dir.path());
+            let out = h5ru_planted(c).output().unwrap();
+            assert!(
+                !String::from_utf8_lossy(&out.stderr).contains(H5RU_PLANTED),
+                "the planted secret value appeared on stderr for {name}"
+            );
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout).contains(H5RU_PLANTED),
+            )
+        };
+        for name in H5RU_SECRETS {
+            let (code, leaked) = probe(name);
+            assert!(
+                !leaked && code != Some(0),
+                "{name} reached the run verb's child (exit {code:?})"
+            );
+        }
+        let (code, _) = probe(H5RU_MARKER);
+        assert_eq!(
+            code,
+            Some(0),
+            "control: a non-secret TILLANDSIAS_ name did not reach the run verb's child"
+        );
+    }
+
+    // ORDER 1551-pemw, 1551-8gkg. What the instruction hook cannot follow, and
+    // what no restriction survives, is not in the environment at all.
+    #[test]
+    fn script_code_has_no_coroutines_and_cannot_load_bytecode() {
+        let f = ScriptFixture::new();
+        let out = f.run(
+            r#"
+            -- `yield` has to stay (the async doors are built from it); nothing
+            -- that CREATES a coroutine may.
+            for name in pairs(coroutine) do
+                assert(name == 'yield', 'coroutine.'..name..' is reachable')
+            end
+            coroutine.yield('a bare yield is resumed at once by the driver')
+            assert(string.dump == nil, 'string.dump is reachable')
+            local chunk, why = load('\27Lua')
+            assert(chunk == nil and tostring(why):find('binary'), tostring(why))
+            assert(load('return 41 + 1')() == 42)
+            -- the mode argument cannot widen it, and an explicit env is honoured
+            assert(load('return x', 'chunk', 'b', {x = 7})() == 7)
+            -- an ABSENT env stays absent: the chunk still sees the globals
+            assert(load('return type(verdict)')() == 'table')
+            verdict.ok('stdlib')
+        "#,
+            "10s",
+        );
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let out = f.run(
+            "-- @class cacheable\nassert(coroutine == nil and load == nil and string.dump == nil); verdict.ok('pure')",
+            "10s",
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // ORDER 1551-n45s. The door shape: no --timeout, and a TERM from outside.
+    #[test]
+    fn a_terminated_runner_takes_its_script_owned_child_with_it() {
+        let f = ScriptFixture::new();
+        let pidfile = f.dir.path().join("child.pid");
+        let child = fixture_child();
+        let script = f.write(
+            "probe.lua",
+            &format!(
+                r#"local p = proc.spawn{{argv={{"{child}","pid-sleep","child.pid"}}, timeout_ms=0}}; p:wait(); verdict.ok("unreachable")"#
+            ),
+        );
+        let mut runner = f
+            .runner(&script)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        let pid: libc::pid_t = loop {
+            if let Some(pid) = std::fs::read_to_string(&pidfile)
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < end, "the script-owned child never started");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        // PREMISE, before any verdict is read: the child is alive, and it is
+        // NOT in the runner's process group (so a group signal cannot reach it).
+        assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "premise: child alive");
+        assert_ne!(
+            unsafe { libc::getpgid(pid) },
+            unsafe { libc::getpgid(runner.id() as libc::pid_t) },
+            "premise: the child must be in its own group"
+        );
+        assert_eq!(
+            unsafe { libc::kill(runner.id() as libc::pid_t, libc::SIGTERM) },
+            0
+        );
+        let end = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = runner.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < end, "the runner ignored SIGTERM");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(status.code(), Some(128 + libc::SIGTERM), "{status:?}");
+        let end = Instant::now() + Duration::from_secs(5);
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(
+                Instant::now() < end,
+                "script-owned child {pid} survived its runner"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    // ORDER 2020-ffzn. Closing the scope on TERM kills the child, which wakes
+    // the script's p:wait(); the script then finished and the runner exited
+    // with the SCRIPT's code (Some(1), measured under load) before the signal
+    // thread's exit(143). The seam holds the signal thread after cleanup, so
+    // the main thread always wins the race the load only sometimes gave it.
+    #[test]
+    fn a_terminated_runner_exits_with_the_signal_even_when_its_script_finishes_first() {
+        let f = ScriptFixture::new();
+        let pidfile = f.dir.path().join("child.pid");
+        let child = fixture_child();
+        let script = f.write(
+            "probe.lua",
+            &format!(
+                r#"local p = proc.spawn{{argv={{"{child}","pid-sleep","child.pid"}}, timeout_ms=0}}; pcall(function() p:wait() end); verdict.ok("script-finished")"#
+            ),
+        );
+        let mut runner = f
+            .runner(&script)
+            .env("TILLANDSIAS_SCRIPT_SIGNAL_EXIT_DELAY_MS", "1500")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        let pid: libc::pid_t = loop {
+            if let Some(pid) = std::fs::read_to_string(&pidfile)
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < end, "the script-owned child never started");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "premise: child alive");
+        assert_eq!(
+            unsafe { libc::kill(runner.id() as libc::pid_t, libc::SIGTERM) },
+            0
+        );
+        let end = Instant::now() + Duration::from_secs(15);
+        let status = loop {
+            if let Some(status) = runner.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < end, "the runner ignored SIGTERM");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(status.code(), Some(128 + libc::SIGTERM), "{status:?}");
+        let end = Instant::now() + Duration::from_secs(5);
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(
+                Instant::now() < end,
+                "script-owned child {pid} survived its runner"
+            );
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
     #[test]
     fn live_spawn_delivers_10000_ordered_lines_per_fd_before_wait_and_preserves_cr() {
         let f = ScriptFixture::new();
-        let producer = f.write("producer.py", "import os\nfor i in range(10000):\n os.write(1, ('%d\\r\\n'%i).encode()); os.write(2, ('E%d\\r\\n'%i).encode())\nos.write(1,b'last')\n");
+        let child = fixture_child();
         let out = f.run(
             &format!(
                 r#"
-        local p = proc.spawn{{argv={{"python3", "{producer}"}}, capture_bytes=17}}
+        local p = proc.spawn{{argv={{"{child}", "lines"}}, capture_bytes=17}}
         local n, e, last = 0, 0, false
         p:on_line("stdout", function(line)
             if n == 10000 then assert(line == "last"); last=true
@@ -129,27 +479,12 @@ mod managed_script {
     #[test]
     fn live_callback_acknowledgement_and_two_producers_prove_scope_wide_dispatch() {
         let f = ScriptFixture::new();
-        let producer = f.write(
-            "live.py",
-            r#"import os,sys,time
-n=sys.argv[1]
-open('started-'+n,'w').write('started')
-end=time.monotonic()+3
-while not (os.path.exists('started-1') and os.path.exists('started-2')):
- if time.monotonic()>end: sys.exit(8)
- time.sleep(.005)
-os.write(1,('READY'+n+'\n').encode())
-while not os.path.exists('ack-'+n):
- if time.monotonic()>end: sys.exit(9)
- time.sleep(.005)
-os.write(1,('DONE'+n+'\n').encode())
-"#,
-        );
+        let child = fixture_child();
         let out = f.run(
             &format!(
                 r#"
-        local a = proc.spawn{{argv={{"python3", "{producer}", "1"}}}}
-        local b = proc.spawn{{argv={{"python3", "{producer}", "2"}}}}
+        local a = proc.spawn{{argv={{"{child}", "live", "1"}}}}
+        local b = proc.spawn{{argv={{"{child}", "live", "2"}}}}
         local ready, done = 0, 0
         local function line(s)
             local n = s:match("^READY([12])$")
@@ -174,27 +509,37 @@ os.write(1,('DONE'+n+'\n').encode())
         assert_eq!(String::from_utf8_lossy(&out.stdout), "ok:live-overlap\n");
     }
 
-    // This producer acknowledges BOTH processes before the outer timer fires.
-    // Its long-deadline control proves delayed markers would appear without cleanup.
-    const OWNED_PRODUCER: &str = r#"import os,sys,time,subprocess,json
-def identity():
- return {'pid':os.getpid(),'pgid':os.getpgrp(),'start':open('/proc/self/stat').read().split()[21]}
-if len(sys.argv)>1:
- open('grandchild-ack','w').write(json.dumps(identity()))
- time.sleep(1.1); open('grandchild-marker','w').write('survived')
- sys.exit(0)
-p=subprocess.Popen([sys.executable,__file__,'grandchild'])
-while not os.path.exists('grandchild-ack'): time.sleep(.005)
-open('child-ack','w').write(json.dumps(identity()))
-os.write(1,b'READY\n')
-time.sleep(1.1); open('child-marker','w').write('survived')
-p.wait()
-"#;
+    // The `owned` mode of the fixture child acknowledges BOTH processes before
+    // the outer timer fires; its long-deadline control proves the delayed
+    // markers would appear without cleanup.
 
     // SIGKILL plus direct-child wait is not a waitpid of the grandchild. A
     // /proc read may catch its final R -> Z transition, or the Linux X (dead)
     // state. Preserve its start identity and a short bound, not a single-read
     // scheduling assertion (1538-pwdr's measured landing/stress refutation).
+    fn task_observation_is_absent(error: &std::io::Error) -> bool {
+        // Linux procfs may return ESRCH if the task exits after the file was
+        // opened but before its contents are read. This is task absence, not
+        // an observation-permission failure. Every other error stays fatal.
+        error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+    }
+
+    #[test]
+    fn cleanup_observer_absence_distinguishes_procfs_exit_from_observation_errors() {
+        assert!(task_observation_is_absent(
+            &std::io::Error::from_raw_os_error(libc::ENOENT)
+        ));
+        assert!(task_observation_is_absent(
+            &std::io::Error::from_raw_os_error(libc::ESRCH)
+        ));
+        assert!(!task_observation_is_absent(
+            &std::io::Error::from_raw_os_error(libc::EACCES)
+        ));
+        assert!(!task_observation_is_absent(
+            &std::io::Error::from_raw_os_error(libc::EIO)
+        ));
+    }
+
     fn acknowledged_task_stopped(ack: &serde_json::Value) -> bool {
         let pid = ack["pid"].as_u64().unwrap();
         match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
@@ -203,7 +548,7 @@ p.wait()
                 let fields: Vec<_> = details.split_whitespace().collect();
                 fields[19] != ack["start"].as_str().unwrap() || matches!(fields[0], "Z" | "X")
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(e) if task_observation_is_absent(&e) => true,
             Err(e) => panic!("cannot observe acknowledged task {pid}: {e}"),
         }
     }
@@ -252,23 +597,9 @@ p.wait()
             }
         }
         let f = ScriptFixture::new();
-        let producer = f.write(
-            "observer.py",
-            r#"import os,sys,time,subprocess,json
-def identity():
- return {'pid':os.getpid(),'pgid':os.getpgrp(),'start':open('/proc/self/stat').read().split()[21]}
-if len(sys.argv)>1:
- open('grandchild-ack','w').write(json.dumps(identity()))
-else:
- subprocess.Popen([sys.executable,__file__,'grandchild'])
- while not os.path.exists('grandchild-ack'): time.sleep(.001)
- open('child-ack','w').write(json.dumps(identity()))
-while True: time.sleep(1)
-"#,
-        );
         let group = OwnedGroup(
-            std::process::Command::new("python3")
-                .arg(producer)
+            std::process::Command::new(env!("CARGO_BIN_EXE_tillandsias-plan-fixture-child"))
+                .arg("observer")
                 .current_dir(f.dir.path())
                 .stdout(std::process::Stdio::null())
                 .process_group(0)
@@ -317,11 +648,11 @@ while True: time.sleep(1)
     fn outer_deadline_cancels_acknowledged_legacy_and_streaming_groups_with_positive_control() {
         for door in ["proc.run", "sh.run", "expert.shell", "proc.spawn"] {
             let f = ScriptFixture::new();
-            let producer = f.write("owned.py", OWNED_PRODUCER);
+            let child = fixture_child();
             let call = if door == "sh.run" || door == "expert.shell" {
-                format!(r#"{door}{{"python3", "{producer}", timeout_ms=4000}}"#)
+                format!(r#"{door}{{"{child}", "owned", timeout_ms=4000}}"#)
             } else {
-                format!(r#"{door}{{argv={{"python3", "{producer}"}},timeout_ms=4000}}"#)
+                format!(r#"{door}{{argv={{"{child}", "owned"}},timeout_ms=4000}}"#)
             };
             let script = if door == "proc.spawn" {
                 format!("local p={call}; p:wait(); verdict.ok('survived')")
@@ -340,8 +671,8 @@ while True: time.sleep(1)
             assert_acknowledged_tasks_stopped(&f);
         }
         let f = ScriptFixture::new();
-        let producer = f.write("owned.py", OWNED_PRODUCER);
-        let out = f.run(&format!(r#"assert(proc.run{{argv={{"python3","{producer}"}},timeout_ms=4000}}.ok); verdict.ok("control")"#), "3500ms");
+        let child = fixture_child();
+        let out = f.run(&format!(r#"assert(proc.run{{argv={{"{child}","owned"}},timeout_ms=4000}}.ok); verdict.ok("control")"#), "3500ms");
         assert!(
             out.status.success(),
             "{}",
@@ -362,14 +693,14 @@ while True: time.sleep(1)
             "pcall(verdict.ok,'caught'); while true do end",
         ] {
             let f = ScriptFixture::new();
-            let producer = f.write("owned.py", OWNED_PRODUCER);
+            let child = fixture_child();
             let script = format!(
                 r#"
-            local p=proc.spawn{{argv={{"python3","{producer}"}}}}
+            local p=proc.spawn{{argv={{"{child}","owned"}}}}
             p:on_line("stdout", function(s) assert(s=="READY"); error("ack-stop") end)
             -- An acknowledged start without consuming the callback: legacy run
             -- blocks only Lua, while independent supervisors keep moving.
-            proc.run{{argv={{"python3","-c","import os,time;\nwhile not os.path.exists('child-ack'): time.sleep(.005)"}}}}
+            proc.run{{argv={{"{child}","wait-for","child-ack"}}}}
             {ending}
         "#
             );
@@ -416,20 +747,27 @@ while True: time.sleep(1)
     #[test]
     fn caught_advisory_cpu_loop_preserves_bytes_and_cleans_acknowledged_groups_promptly() {
         let f = ScriptFixture::new();
-        let producer = f.write("owned.py", OWNED_PRODUCER);
+        let child = fixture_child();
         let t0 = Instant::now();
-        let out = f.run(&format!(r#"
-            local p=proc.spawn{{argv={{"python3","{producer}"}}}}
-            proc.run{{argv={{"python3","-c","import os,time;\nwhile not os.path.exists('child-ack'): time.sleep(.005)"}}}}
+        let out = f.run(
+            &format!(
+                r#"
+            local p=proc.spawn{{argv={{"{child}","owned"}}}}
+            proc.run{{argv={{"{child}","wait-for","child-ack"}}}}
             pcall(verdict.advisory,"scope-probe (advisory)")
             while true do end
-        "#), "2s");
+        "#
+            ),
+            "20s",
+        );
         let elapsed = t0.elapsed();
         assert_acknowledged_tasks_stopped(&f);
         assert_eq!(out.status.code(), Some(0));
         assert_eq!(out.stdout, b"scope-probe (advisory)\n");
+        // 1568-wclk: outer deadline 20 s, bound 10 s (was 2 s / 1 s, a 1 s margin
+        // a loaded gate can eat); waiting for the deadline still fails it.
         assert!(
-            elapsed < Duration::from_millis(1000),
+            elapsed < Duration::from_secs(10),
             "advisory waited for outer deadline: {elapsed:?}"
         );
     }
@@ -437,12 +775,12 @@ while True: time.sleep(1)
     #[test]
     fn caught_callback_advisory_cancels_acknowledged_groups_and_preserves_bytes() {
         let f = ScriptFixture::new();
-        let producer = f.write("owned.py", OWNED_PRODUCER);
+        let child = fixture_child();
         let t0 = Instant::now();
         let out = f.run(
             &format!(
                 r#"
-            local p=proc.spawn{{argv={{"python3","{producer}"}}}}
+            local p=proc.spawn{{argv={{"{child}","owned"}}}}
             p:on_line("stdout",function(s)
                 assert(s=="READY")
                 pcall(verdict.advisory,"callback scope-probe (advisory)")
@@ -453,15 +791,17 @@ while True: time.sleep(1)
             verdict.ok("wrong")
         "#
             ),
-            "2s",
+            "20s",
         );
         let elapsed = t0.elapsed();
         assert_acknowledged_tasks_stopped(&f);
         assert_eq!(out.status.code(), Some(0));
         assert_eq!(out.stdout, b"callback scope-probe (advisory)\n");
         assert!(!f.dir.path().join("escaped").exists());
+        // 1568-wclk: outer deadline 20 s, bound 10 s (was 2 s / 1 s, a 1 s margin
+        // a loaded gate can eat); waiting for the deadline still fails it.
         assert!(
-            elapsed < Duration::from_millis(1000),
+            elapsed < Duration::from_secs(10),
             "callback advisory waited for deadline: {elapsed:?}"
         );
     }
@@ -491,18 +831,15 @@ while True: time.sleep(1)
             "verdict.ok('callback-verdict')",
         ] {
             let f = ScriptFixture::new();
-            let producer = f.write(
-                "callback.py",
-                "import os,time\nos.write(1,b'READY\\n')\ntime.sleep(30)\n",
-            );
+            let child = fixture_child();
             let out = f.run(
                 &format!(
                     r#"
-            local p=proc.spawn{{argv={{"python3","{producer}"}}}}
+            local p=proc.spawn{{argv={{"{child}","ready-sleep"}}}}
             p:on_line("stdout", function(s) {action} end)
             pcall(function() p:wait() end)
             -- Closure must survive catching the callback's raised error.
-            proc.spawn{{argv={{"python3","-c","open('escaped','w').write('bad')"}}}}
+            proc.spawn{{argv={{"{child}","write-file","escaped","bad"}}}}
             verdict.ok("wrong")
         "#
                 ),
@@ -542,14 +879,11 @@ while True: time.sleep(1)
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let producer = f.write(
-            "busy.py",
-            "import os\nwhile True: os.write(1,b'x\\n'*8192)\n",
-        );
+        let child = fixture_child();
         let out = f.run(
             &format!(
                 r#"
-            local p=proc.spawn{{argv={{'python3','{producer}'}}}}
+            local p=proc.spawn{{argv={{'{child}','busy'}}}}
             -- Fill the delivery queue while Lua is synchronously elsewhere.
             proc.run{{argv={{'sleep','0.1'}}}}
             local n=0; p:on_line('stdout',function(s) assert(s=='x'); n=n+1 end)
@@ -564,8 +898,13 @@ while True: time.sleep(1)
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let producer = f.write("huge.py", "import os\nos.write(1,b'x'*1048577)\n");
-        let out = f.run(&format!(r#"local p=proc.spawn{{argv={{"python3","{producer}"}}}}; p:wait(); verdict.ok('wrong')"#), "3s");
+        let child = fixture_child();
+        let out = f.run(
+            &format!(
+                r#"local p=proc.spawn{{argv={{"{child}","huge"}}}}; p:wait(); verdict.ok('wrong')"#
+            ),
+            "3s",
+        );
         assert_eq!(out.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&out.stderr).contains("proc-line-too-long"));
     }
@@ -584,11 +923,11 @@ while True: time.sleep(1)
             "while true do end",
         ] {
             let f = ScriptFixture::new();
-            let producer = f.write("owned.py", OWNED_PRODUCER);
+            let child = fixture_child();
             let out = f.run(
                 &format!(
                     r#"
-            local p=proc.spawn{{argv={{"python3","{producer}"}}}}
+            local p=proc.spawn{{argv={{"{child}","owned"}}}}
             p:on_line("stdout",function(s) assert(s=='READY'); {action} end)
             pcall(function() p:wait() end)
             while true do end
@@ -615,14 +954,11 @@ while True: time.sleep(1)
     #[test]
     fn streaming_keeps_default_8mib_prefix_and_byte_exact_empty_binary_lines() {
         let f = ScriptFixture::new();
-        let producer = f.write(
-            "bytes.py",
-            "import os\nos.write(1,b'\\n\\r\\nA\\x00\\xff\\r\\nlast')\nos.write(2,b'E\\n')\n",
-        );
+        let child = fixture_child();
         let out = f.run(
             &format!(
                 r#"
-        local p=proc.spawn{{argv={{"python3","{producer}"}}}}
+        local p=proc.spawn{{argv={{"{child}","bytes"}}}}
         local expected={{"", "\r", "A"..string.char(0,255).."\r", "last"}}
         local i=0
         p:on_line('stdout',function(s) i=i+1; assert(s==expected[i]) end)
@@ -637,14 +973,11 @@ while True: time.sleep(1)
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let producer = f.write(
-            "cap.py",
-            "import os\nfor i in range(9216): os.write(1,b'X'*1023+b'\\n')\n",
-        );
+        let child = fixture_child();
         let out = f.run(
             &format!(
                 r#"
-        local p=proc.spawn{{argv={{"python3","{producer}"}}}}
+        local p=proc.spawn{{argv={{"{child}","cap"}}}}
         local n=0
         p:on_line('stdout',function(s) assert(#s==1023); n=n+1 end)
         local c=p:wait()
@@ -666,12 +999,12 @@ while True: time.sleep(1)
     #[test]
     fn scoped_spawn_preserves_fixed_environment_stdin_and_cacheable_process_absence() {
         let f = ScriptFixture::new();
-        let producer = f.write("env.py", "import os,sys\nassert os.environ['LC_ALL']=='C' and os.environ['LANG']=='C' and os.environ['TZ']=='UTC'\nassert os.environ['GIT_TERMINAL_PROMPT']=='0' and os.environ['EXPLICIT']=='yes'\nos.write(1,sys.stdin.buffer.read())\n");
+        let child = fixture_child();
         let out = f.run(
             &format!(
                 r#"
         local bytes='stdin'..string.char(0,255)..'\r\n'
-        local p=proc.spawn{{argv={{'python3','{producer}'}},env={{EXPLICIT='yes'}},stdin=bytes}}
+        local p=proc.spawn{{argv={{'{child}','env-stdin'}},env={{EXPLICIT='yes'}},stdin=bytes}}
         local c=p:wait(); assert(c.ok and c.stdout==bytes)
         assert(p:wait().run_id==c.run_id)
         verdict.ok('env-stdin')
@@ -688,7 +1021,7 @@ while True: time.sleep(1)
         let out=f.run(&format!(r#"
             for _,door in ipairs({{proc.run,proc.spawn}}) do
                 local reads=0
-                local spec=setmetatable({{argv={{'python3','-c','import os; print(os.getcwd())'}}}},{{__index=function(_,key)
+                local spec=setmetatable({{argv={{'{child}','cwd'}}}},{{__index=function(_,key)
                     if key=='cwd' then reads=reads+1; if reads==1 then return '{root}' else return '{root}/.git' end end
                 end}})
                 local p=door(spec)
@@ -1008,11 +1341,11 @@ printf '%s' "$id"
     #[test]
     fn composition_select_zero_has_no_own_deadline_and_outer_deadline_stops_owned_child() {
         let f = ScriptFixture::new();
-        let producer = f.write("select-zero-owned.py", OWNED_PRODUCER);
+        let child = fixture_child();
         let out = f.run(
             &format!(
                 r#"
-            local p=proc.spawn{{argv={{'python3','{producer}'}}}}
+            local p=proc.spawn{{argv={{'{child}','owned'}}}}
             p:on_line('stdout',function(s) assert(s=='READY'); fs.write('zero-ack','yes') end)
             proc.select{{p,timeout_ms=0}}
             verdict.ok('wrong')
@@ -1134,7 +1467,7 @@ printf '%s' "$id"
             ),
         ] {
             let f = ScriptFixture::new();
-            let producer = f.write("chain-owned.py", OWNED_PRODUCER);
+            let child = fixture_child();
             let gate = f.write(
                 "chain-terminal-gate.sh",
                 "#!/bin/sh\nwhile [ ! -f child-ack ]; do sleep .01; done\n",
@@ -1144,7 +1477,7 @@ printf '%s' "$id"
                 &format!(
                     r#"
                 assert(type(proc.chain)=='function')
-                local p=proc.spawn{{argv={{'python3','{producer}'}}}}
+                local p=proc.spawn{{argv={{'{child}','owned'}}}}
                 local gate=proc.spawn{{argv={{'sh','{gate}'}}}}
                 gate:on_exit(function()
                   fs.write('terminal-callback-entered','yes')
@@ -1605,6 +1938,915 @@ printf '%s' "$id"
             String::from_utf8_lossy(&out.stderr)
         );
     }
+
+    // ORDER 1551-af3e. A child whose session-detached descendant keeps its
+    // stdout after the leader exits is ONE child's anomaly. It is reported on
+    // that child's result — real exit status, the bytes read, truncated=true,
+    // ok=false — and it closes nothing else.
+    // PRE-FIX (measured by the audit, 2026-10-04): proc.run RAISED
+    // `group-pipe-eof-timeout` through `script run`, waiting on an unrelated
+    // handle raised the same error, and every later call answered
+    // `script-scope-closed`; the legacy `lua` door returned `exited` with an
+    // EMPTY capture and truncated=false.
+    #[test]
+    fn one_childs_pipe_anomaly_does_not_close_the_scope() {
+        let f = ScriptFixture::new();
+        // `setsid` leaves the leader's process group, so the group reap cannot
+        // reach it; it holds the inherited stdout for three seconds. The
+        // leader waits 0.3 s first: exiting at once raced the group TERM
+        // against setsid() and the descendant often died still in the group.
+        let detached = f.write(
+            "detached.sh",
+            "#!/bin/sh\nprintf 'before\\n'\nsetsid sleep 3 &\nsleep 0.3\nexit 0\n",
+        );
+        let out = f.run(
+            &format!(
+                r#"
+            local function anomaly(r, door)
+                assert(r.status == 'exited' and r.code == 0, door..': status '..tostring(r.status))
+                assert(r.stdout == 'before\n', door..': stdout '..string.format('%q', tostring(r.stdout)))
+                assert(r.truncated == true and r.ok == false, door..': truncated '..tostring(r.truncated))
+            end
+            anomaly(proc.run{{argv={{'sh','{detached}'}}}}, 'proc.run')
+            local live = proc.spawn{{argv={{'sleep','1'}}}}
+            local q = proc.spawn{{argv={{'sh','{detached}'}}}}
+            anomaly(q:wait(), 'p:wait')
+            local l = live:wait()
+            assert(l.ok and l.status == 'exited', 'unrelated handle: '..tostring(l.status))
+            assert(proc.run{{argv={{'true'}}}}.ok, 'a later proc.run failed')
+            verdict.ok('anomaly-is-per-child')
+        "#
+            ),
+            "20s",
+        );
+        assert!(
+            out.status.success(),
+            "script run: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // The legacy `lua` door: the same child through the executor's run.
+        let (status, code, stdout, truncated, ok): (String, i64, String, bool, bool) =
+            observing(&format!(
+                r#"local r = proc.run{{argv = {{'sh', '{detached}'}}}}
+                   return r.status, r.code, r.stdout, r.truncated, r.ok"#
+            ))
+            .unwrap();
+        assert_eq!(
+            (status.as_str(), code, stdout.as_str(), truncated, ok),
+            ("exited", 0, "before\n", true, false),
+            "legacy door"
+        );
+    }
+
+    // ORDER 1551-7hyq. A script worker that ends without a verdict (a panic,
+    // forced through the debug-only TILLANDSIAS_TEST_SCRIPT_WORKER_PANIC
+    // seam, after the script spawned a child and called verdict.ok) is a
+    // crash. It is not a timeout, it is not the verdict the script recorded,
+    // and it still takes the script-owned child with it.
+    // PRE-FIX: with --timeout the disconnected channel shared the deadline's
+    // arm (status=timed_out, rc 124); without --timeout the panic unwound
+    // past the scope cleanup and the child outlived the runner.
+    #[test]
+    fn a_dead_script_worker_is_not_a_timeout() {
+        let child = |dir: &std::path::Path| -> Option<u32> {
+            std::fs::read_to_string(dir.join("child.pid"))
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+        };
+        let alive = |pid: u32| {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .map(|s| {
+                    s.rsplit(')')
+                        .next()
+                        .is_some_and(|r| !r.trim_start().starts_with('Z'))
+                })
+                .unwrap_or(false)
+        };
+        for timeout in [Some("20s"), None] {
+            let f = ScriptFixture::new();
+            let holder = f.write("holder.sh", "#!/bin/sh\nprintf '%s\\n' $$\nexec sleep 30\n");
+            let script = f.write(
+                "probe.lua",
+                &format!(
+                    r#"
+                local p = proc.spawn{{argv={{'sh','{holder}'}}}}
+                local pid
+                p:on_line('stdout', function(s) pid = s end)
+                while not pid do proc.select{{p, timeout_ms=50}} end
+                fs.write('child.pid', pid)
+                verdict.ok('spawned')
+            "#
+                ),
+            );
+            let mut runner = f.runner(&script);
+            if let Some(t) = timeout {
+                runner.args(["--timeout", t]);
+            }
+            let out = runner
+                .env("TILLANDSIAS_TEST_SCRIPT_WORKER_PANIC", "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let pid = child(f.dir.path()).expect("premise: the script spawned its child");
+            // Reap the child ourselves on failure, so a red run leaves nothing.
+            let reaped = !alive(pid);
+            if !reaped {
+                unsafe {
+                    libc::kill(pid as i32, libc::SIGKILL);
+                }
+            }
+            assert!(
+                !stdout.contains("timed_out") && out.status.code() != Some(124),
+                "{timeout:?}: a dead worker read as a timeout: rc {:?} {stdout}{stderr}",
+                out.status.code()
+            );
+            assert!(
+                stdout.contains("refused:script-worker-died:probe") && out.status.code() == Some(1),
+                "{timeout:?}: rc {:?} {stdout}{stderr}",
+                out.status.code()
+            );
+            assert!(!stdout.contains("ok:spawned"), "{timeout:?}: {stdout}");
+            assert!(reaped, "{timeout:?}: child {pid} outlived the runner");
+        }
+    }
+
+    // ORDER 1551-af3e. `MAX_ACTIVE_PROCESSES` (64) is a per-call refusal, not
+    // a scope failure. PRE-FIX: the 65th proc.spawn raised
+    // `script-process-limit` and closed the scope.
+    #[test]
+    fn the_65th_live_spawn_is_refused_as_a_value_and_the_scope_stays_open() {
+        let f = ScriptFixture::new();
+        let out = f.run(
+            r#"
+            local held = {}
+            for i = 1, 64 do
+                held[i] = proc.spawn{argv={'sleep','30'}}
+                assert(held[i].wait, 'spawn '..i..' was refused: '..tostring(held[i].status))
+            end
+            local r = proc.spawn{argv={'sleep','30'}}
+            assert(r.wait == nil, 'the 65th live spawn was accepted')
+            assert(r.status == 'spawn_failed' and r.ok == false, 'status '..tostring(r.status))
+            assert(r.stderr:find('script-process-limit', 1, true), r.stderr)
+            local s = proc.run{argv={'true'}}
+            assert(s.status == 'spawn_failed' and s.stderr:find('script-process-limit', 1, true))
+            assert(not held[1]:kill().ok)
+            assert(proc.run{argv={'true'}}.ok, 'a slot freed by kill was not reusable')
+            for i = 2, 64 do held[i]:kill() end
+            verdict.ok('limit-is-a-value')
+        "#,
+            "20s",
+        );
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // ---------------------------------------------------------------------
+    // ORDER 2031-dwwy (R1 of design 2029-39bt, openspec change
+    // lua-door-environment-inheritance §4): ONE child-environment builder,
+    // the hard block, and per-script declared inherit. Every planted value is
+    // a dummy; a credential-shaped one is asserted ABSENT from the runner's
+    // output and never placed in an assertion message. RED evidence: run with
+    // TILLANDSIAS_LUA_PROC_TEST_BIN pointing at a binary built before the
+    // change.
+    // ---------------------------------------------------------------------
+
+    const DWWY_PLANTED: &str = "planted-dwwy-4b7e21";
+    /// A planted credential-shaped PROJECT name, spelled in two halves (here
+    /// and in the Lua bodies) so the namespace-hygiene guard, which reads
+    /// source text, does not take the probe for a real variable of the tree.
+    const DWWY_PROBE_TOKEN: &str = concat!("TILLANDSIAS_", "PROBE_TOKEN");
+
+    fn dwwy_text(out: &std::process::Output) -> (String, String) {
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    /// The script runner on `header` + `body`, with `envs` planted on it and
+    /// `unset` removed from it.
+    fn dwwy_script(
+        f: &ScriptFixture,
+        header: &str,
+        body: &str,
+        envs: &[(&str, &str)],
+        unset: &[&str],
+    ) -> std::process::Output {
+        let script = f.write("probe.lua", &format!("{header}\n{body}\n"));
+        let mut c = f.runner(&script);
+        c.args(["--timeout", "20s"]);
+        for (k, v) in envs {
+            c.env(k, v);
+        }
+        for k in unset {
+            c.env_remove(k);
+        }
+        c.output().unwrap()
+    }
+
+    /// The `run` verb with the same binary and policy environment as `runner`.
+    fn dwwy_run_verb(
+        f: &ScriptFixture,
+        args: &[&str],
+        envs: &[(&str, &str)],
+        unset: &[&str],
+    ) -> std::process::Output {
+        let binary = std::env::var_os("TILLANDSIAS_LUA_PROC_TEST_BIN")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_tillandsias-plan").into());
+        let mut c = std::process::Command::new(binary);
+        c.arg("run")
+            .args(args)
+            .env("TILLANDSIAS_REPO_ROOT", f.dir.path())
+            .env_remove("TILLANDSIAS_POLICY_SEED")
+            .env_remove("TILLANDSIAS_CONSENT_TOKEN")
+            .env_remove("CI")
+            .env("TILLANDSIAS_POLICY_REGIME", "interactive")
+            .env("TILLANDSIAS_CONSENT_DIR", f.dir.path().join("consent"))
+            .current_dir(f.dir.path());
+        for (k, v) in envs {
+            c.env(k, v);
+        }
+        for k in unset {
+            c.env_remove(k);
+        }
+        c.output().unwrap()
+    }
+
+    fn assert_ok(out: &std::process::Output, what: &str) {
+        let (so, se) = dwwy_text(out);
+        assert!(out.status.success(), "{what}: {so}{se}");
+    }
+
+    fn assert_refused(out: &std::process::Output, token: &str, what: &str) {
+        let (so, se) = dwwy_text(out);
+        assert!(
+            !out.status.success() && so.lines().any(|l| l == token),
+            "{what}: expected the line {token} and a non-zero exit, got {:?}: {so}{se}",
+            out.status.code()
+        );
+        assert!(
+            !so.contains("body-ran"),
+            "{what}: script code ran before the header was refused"
+        );
+    }
+
+    // tasks 1.3. RED before: the runner ignored the directive (child: unset).
+    #[test]
+    fn a_declared_caller_variable_reaches_the_child() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "-- @env-profile podman\n-- @env-inherit TOOLBOX_PATH",
+            r#"
+            local a = proc.run{argv={'printenv','CONTAINER_HOST'}}
+            assert(a.code == 0 and a.stdout == 'unix:///tmp/p-2031.sock\n', 'CONTAINER_HOST (profile podman) did not reach the child')
+            local b = proc.run{argv={'printenv','TOOLBOX_PATH'}}
+            assert(b.code == 0 and b.stdout == '/tmp/toolbox-2031\n', 'TOOLBOX_PATH (@env-inherit) did not reach the child')
+            local c = sh.run{'printenv','CONTAINER_HOST'}
+            assert(c.code == 0, 'CONTAINER_HOST did not reach the sh.run child')
+            local p = proc.spawn{argv={'printenv','CONTAINER_HOST'}}
+            assert(p:wait().code == 0, 'CONTAINER_HOST did not reach the proc.spawn child')
+            verdict.ok('declared')
+            "#,
+            &[
+                ("CONTAINER_HOST", "unix:///tmp/p-2031.sock"),
+                ("TOOLBOX_PATH", "/tmp/toolbox-2031"),
+            ],
+            &[],
+        );
+        assert_ok(&out, "a declared caller variable");
+    }
+
+    // tasks 1.3, the CONTROL: green before and after, through every arm.
+    #[test]
+    fn an_undeclared_caller_variable_stays_absent() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "-- @env-profile podman",
+            r#"
+            for _, n in ipairs({'FAKE_PODMAN_STORE', 'UNRELATED_2029', 'LD_LIBRARY_PATH'}) do
+                assert(proc.run{argv={'printenv', n}}.code ~= 0, n .. ' reached the child undeclared')
+                assert(sh.run{'printenv', n}.code ~= 0, n .. ' reached the sh.run child undeclared')
+            end
+            verdict.ok('undeclared')
+            "#,
+            &[
+                ("CONTAINER_HOST", "unix:///tmp/p-2031.sock"),
+                ("FAKE_PODMAN_STORE", "/tmp/s-2031"),
+                ("UNRELATED_2029", "y"),
+                ("LD_LIBRARY_PATH", "/tmp/ld-2031"),
+            ],
+            &[],
+        );
+        assert_ok(&out, "an undeclared caller variable");
+    }
+
+    // tasks 1.2/1.3. RED before: the header was ignored and the body ran.
+    #[test]
+    fn a_hard_blocked_name_is_refused_when_declared() {
+        let f = ScriptFixture::new();
+        let body = "out.line('body-ran'); verdict.ok('x')";
+        let out = dwwy_script(&f, "-- @env-inherit LD_PRELOAD", body, &[], &[]);
+        assert_refused(
+            &out,
+            "refused:env-inherit:never:LD_PRELOAD:loader",
+            "LD_PRELOAD",
+        );
+        let out = dwwy_script(
+            &f,
+            "-- @env-inherit MY_SERVICE_TOKEN",
+            body,
+            &[("MY_SERVICE_TOKEN", DWWY_PLANTED)],
+            &[],
+        );
+        assert_refused(
+            &out,
+            "refused:env-inherit:never:MY_SERVICE_TOKEN:credential-shape",
+            "MY_SERVICE_TOKEN",
+        );
+        let (so, se) = dwwy_text(&out);
+        assert!(
+            !so.contains(DWWY_PLANTED) && !se.contains(DWWY_PLANTED),
+            "the declared credential's value appeared in the runner's output"
+        );
+        // In a profile line as well as an inherit line, and among other names.
+        let out = dwwy_script(&f, "-- @env-inherit TOOLBOX_PATH GH_TOKEN", body, &[], &[]);
+        assert_refused(
+            &out,
+            "refused:env-inherit:never:GH_TOKEN:credential-shape",
+            "GH_TOKEN",
+        );
+    }
+
+    // tasks 1.3: class B and fixed names are refused when declared, with the
+    // remedy pointing at the per-call literal.
+    #[test]
+    fn an_inherit_blocked_or_fixed_name_is_refused_when_declared() {
+        let f = ScriptFixture::new();
+        let body = "out.line('body-ran'); verdict.ok('x')";
+        let out = dwwy_script(&f, "-- @env-inherit GIT_CONFIG_GLOBAL", body, &[], &[]);
+        assert_refused(
+            &out,
+            "refused:env-inherit:inherit-blocked:GIT_CONFIG_GLOBAL:redirection",
+            "GIT_CONFIG_GLOBAL",
+        );
+        assert!(
+            dwwy_text(&out).1.contains("per call"),
+            "the inherit-blocked remedy does not name the per-call literal"
+        );
+        let out = dwwy_script(&f, "-- @env-inherit TZ", body, &[], &[]);
+        assert_refused(&out, "refused:env-inherit:fixed:TZ", "TZ");
+    }
+
+    // tasks 1.3. RED before: an unknown directive was ignored.
+    #[test]
+    fn a_misspelt_env_directive_is_refused_not_ignored() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "-- @env-inherits CONTAINER_HOST",
+            "out.line('body-ran'); verdict.ok('x')",
+            &[("CONTAINER_HOST", "unix:///tmp/p-2031.sock")],
+            &[],
+        );
+        assert_refused(
+            &out,
+            "refused:script-header:unknown-directive:env-inherits",
+            "@env-inherits",
+        );
+    }
+
+    #[test]
+    fn a_glob_is_refused() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "-- @env-inherit CONTAINERS_*",
+            "out.line('body-ran'); verdict.ok('x')",
+            &[],
+            &[],
+        );
+        assert_refused(
+            &out,
+            "refused:env-inherit:glob-not-supported:CONTAINERS_*",
+            "a glob",
+        );
+    }
+
+    #[test]
+    fn an_unknown_profile_is_refused_by_name() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "-- @env-profile podmann",
+            "out.line('body-ran'); verdict.ok('x')",
+            &[],
+            &[],
+        );
+        assert_refused(
+            &out,
+            "refused:env-inherit:unknown-profile:podmann",
+            "podmann",
+        );
+        let se = dwwy_text(&out).1;
+        for known in ["podman", "net-egress", "macos-toolchain"] {
+            assert!(
+                se.contains(known),
+                "the refusal does not list {known}: {se}"
+            );
+        }
+    }
+
+    // A declared base name is accepted as a no-op with one note: line.
+    #[test]
+    fn a_declared_base_name_is_a_note() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "-- @env-inherit PATH",
+            "assert(proc.run{argv={'printenv','PATH'}}.code == 0); verdict.ok('base')",
+            &[],
+            &[],
+        );
+        assert_ok(&out, "a declared base name");
+        let se = dwwy_text(&out).1;
+        assert_eq!(
+            se.lines()
+                .filter(|l| *l == "note:env-inherit:base:PATH")
+                .count(),
+            1,
+            "{se}"
+        );
+    }
+
+    // spec c3d80b67 "A locator suffix is not a credential".
+    #[test]
+    fn a_locator_suffix_is_not_a_credential() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "-- @env-inherit VAULT_TOKEN_FILE",
+            r#"
+            local r = proc.run{argv={'printenv','VAULT_TOKEN_FILE'}}
+            assert(r.code == 0 and r.stdout == '/run/secrets/vault-2031\n', 'VAULT_TOKEN_FILE did not reach the child')
+            verdict.ok('locator')
+            "#,
+            &[("VAULT_TOKEN_FILE", "/run/secrets/vault-2031")],
+            &[],
+        );
+        assert_ok(&out, "a locator");
+    }
+
+    // spec ae550c5d "Per-call env beats inherit". RED before (no profile).
+    #[test]
+    fn per_call_env_beats_inherit() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "-- @env-profile podman",
+            r#"
+            local r = proc.run{argv={'printenv','CONTAINER_HOST'}, env={CONTAINER_HOST='unix:///b-2031.sock'}}
+            assert(r.code == 0 and r.stdout == 'unix:///b-2031.sock\n', 'the per-call literal did not win')
+            local s = proc.run{argv={'printenv','CONTAINERS_CONF'}}
+            assert(s.code == 0 and s.stdout == '/tmp/c-2031.conf\n', 'the inherited name next to it was lost')
+            verdict.ok('per-call')
+            "#,
+            &[
+                ("CONTAINER_HOST", "unix:///a-2031.sock"),
+                ("CONTAINERS_CONF", "/tmp/c-2031.conf"),
+            ],
+            &[],
+        );
+        assert_ok(&out, "per-call beats inherit");
+    }
+
+    // spec ae550c5d "A fixed override beats the caller" — green before and
+    // after, now also under a declared profile. The child is a shell FILE.
+    #[test]
+    fn a_fixed_override_beats_the_caller() {
+        if !bash_available() {
+            eprintln!("skip:lua_proc:fixed-override:no-bash");
+            return;
+        }
+        let f = ScriptFixture::new();
+        let show = f.write("show.sh", "printf '%s|%s' \"$LC_ALL\" \"$TZ\"\n");
+        let out = dwwy_script(
+            &f,
+            "-- @env-profile session",
+            &format!(
+                r#"
+            local r = proc.run{{argv={{'bash','{show}'}}}}
+            assert(r.code == 0 and r.stdout == 'C|UTC', 'the caller locale or zone won: ' .. r.stdout)
+            verdict.ok('fixed')
+            "#
+            ),
+            &[("LC_ALL", "fr_FR.UTF-8"), ("TZ", "Europe/Berlin")],
+            &[],
+        );
+        assert_ok(&out, "a fixed override");
+    }
+
+    // tasks 1.2 / spec c3d80b67 "A per-call literal cannot set a class-A
+    // name". RED before: the child spawned with LD_PRELOAD set.
+    #[test]
+    fn a_per_call_literal_cannot_set_a_loader_variable() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "",
+            r#"
+            for _, door in ipairs({'run', 'spawn'}) do
+                for _, case in ipairs({{'LD_PRELOAD', 'loader'}, {'GH_TOKEN', 'credential-shape'}}) do
+                    local ok, e = pcall(proc[door], {argv={'touch','spawned-' .. door}, env={[case[1]]='/tmp/x-2031.so'}})
+                    assert(not ok, 'proc.' .. door .. ' accepted a per-call ' .. case[1])
+                    e = tostring(e)
+                    assert(e:find('refused:env-inherit:never:' .. case[1] .. ':' .. case[2], 1, true), 'proc.' .. door .. ' raised without naming ' .. case[1] .. ' and its class: ' .. e)
+                end
+            end
+            assert(not fs.exists('spawned-run') and not fs.exists('spawned-spawn'), 'a child was spawned')
+            verdict.ok('per-call-never')
+            "#,
+            &[],
+            &[],
+        );
+        assert_ok(&out, "a per-call class-A literal");
+        assert!(!f.dir.path().join("spawned-run").exists());
+        assert!(!f.dir.path().join("spawned-spawn").exists());
+    }
+
+    // spec c3d80b67 "A per-call literal may set a class-B name" (green before).
+    #[test]
+    fn a_per_call_literal_may_set_an_inherit_blocked_name() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "",
+            r#"
+            local r = proc.run{argv={'printenv','GIT_CONFIG_GLOBAL'}, env={GIT_CONFIG_GLOBAL='/dev/null'}}
+            assert(r.code == 0 and r.stdout == '/dev/null\n', 'a per-call class-B literal did not reach the child')
+            verdict.ok('per-call-b')
+            "#,
+            &[],
+            &[],
+        );
+        assert_ok(&out, "a per-call class-B literal");
+    }
+
+    // tasks 1.5. RED before: the declared-inherit name never reached the child.
+    #[test]
+    fn a_declared_inherit_name_is_passed_not_readable() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "-- @env-inherit TOOLBOX_PATH",
+            r#"
+            local ok, e = pcall(env.get, 'TOOLBOX_PATH')
+            assert(not ok and tostring(e):find("'TOOLBOX_PATH' is not declared; add it to the header: -- @env TOOLBOX_PATH", 1, true), 'env.get read a passed-only name')
+            assert(proc.run{argv={'printenv','TOOLBOX_PATH'}}.code == 0, 'the child did not see TOOLBOX_PATH')
+            verdict.ok('passed-not-readable')
+            "#,
+            &[("TOOLBOX_PATH", "/tmp/toolbox-2031")],
+            &[],
+        );
+        assert_ok(&out, "passed, not readable");
+    }
+
+    // tasks 1.5 / operator ruling Q2. RED before: env.get returned the value.
+    #[test]
+    fn env_get_refuses_a_credential_shaped_name() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "-- @env GH_TOKEN LD_PRELOAD",
+            r#"
+            for _, case in ipairs({{'GH_TOKEN', 'credential-shape'}, {'LD_PRELOAD', 'loader'}}) do
+                local ok, e = pcall(env.get, case[1])
+                assert(not ok, 'env.get returned a class-A name: ' .. case[1])
+                assert(tostring(e):find(case[1], 1, true) and tostring(e):find(case[2], 1, true), 'the refusal does not name ' .. case[1] .. ' and ' .. case[2])
+            end
+            verdict.ok('env-get-never')
+            "#,
+            // LD_PRELOAD is NOT planted on the runner: the runner's own loader would
+            // read it. env.get refuses the name whether or not it is set.
+            &[("GH_TOKEN", DWWY_PLANTED)],
+            &[],
+        );
+        let (so, se) = dwwy_text(&out);
+        assert!(
+            !so.contains(DWWY_PLANTED) && !se.contains(DWWY_PLANTED),
+            "a planted class-A value appeared in the runner's output"
+        );
+        assert!(out.status.success(), "env.get class A: {so}{se}");
+    }
+
+    fn dwwy_records(log: &std::path::Path) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|v| v["kind"] == "script-run")
+            .collect()
+    }
+
+    fn dwwy_names(v: &serde_json::Value) -> Vec<String> {
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    // tasks 1.6 / spec 42690226. RED before: the record had no such fields.
+    #[test]
+    fn the_timing_record_names_inherited_variables_and_holds_no_value() {
+        let f = ScriptFixture::new();
+        let log = f.dir.path().join("timing.jsonl");
+        let log_s = lua_path(&log);
+        let out = dwwy_script(
+            &f,
+            "-- @env-profile podman",
+            "verdict.ok('record')",
+            &[
+                ("CONTAINER_HOST", "unix:///tmp/p-2031.sock"),
+                ("TILLANDSIAS_TIMING_LOG", &log_s),
+            ],
+            &["CONTAINERS_CONF"],
+        );
+        assert_ok(&out, "the timing record");
+        let recs = dwwy_records(&log);
+        assert_eq!(recs.len(), 1, "one script-run record");
+        let r = &recs[0];
+        assert_eq!(dwwy_names(&r["env_profiles"]), vec!["podman".to_string()]);
+        assert!(dwwy_names(&r["env_inherited"]).contains(&"CONTAINER_HOST".to_string()));
+        assert!(dwwy_names(&r["env_absent"]).contains(&"CONTAINERS_CONF".to_string()));
+        // Names only: no base or namespace name, and never the value.
+        assert!(!dwwy_names(&r["env_inherited"]).contains(&"PATH".to_string()));
+        let body = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            body.matches("p-2031.sock").count(),
+            0,
+            "a value reached the record"
+        );
+    }
+
+    // tasks 1.8, FIRST HALF (the census). The wider class-A filter on the
+    // TILLANDSIAS_* layer is WARN-ONLY until the census lands the flip: a
+    // credential-shaped project name still reaches the child, and under
+    // TILLANDSIAS_ENV_BLOCK_WARN=1 the would-be drop is NAMED in the record.
+    // 2031-h5ru's narrow SECRET/PASS/PASSWORD filter stays enforced. RED
+    // before: no env_block_would_drop field. (The spec's post-flip name,
+    // a_credential_shaped_project_variable_does_not_reach_a_child, belongs to
+    // the landing that deletes the warn mode.)
+    #[test]
+    fn the_warn_census_names_a_credential_shaped_project_variable_without_dropping_it() {
+        let f = ScriptFixture::new();
+        let log = f.dir.path().join("timing.jsonl");
+        let log_s = lua_path(&log);
+        let body = r#"
+            assert(proc.run{argv={'printenv','TILLANDSIAS_' .. 'PROBE_TOKEN'}}.code == 0, 'census period: the shaped project name was dropped')
+            assert(proc.run{argv={'printenv','TILLANDSIAS_PROBE_TOKEN_FILE'}}.code == 0, 'a locator project name was dropped')
+            assert(proc.run{argv={'printenv','TILLANDSIAS_COORD_CLIENT_SECRET'}}.code ~= 0, '2031-h5ru: the narrow filter is no longer enforced')
+            verdict.ok('census')
+        "#;
+        let planted = [
+            (DWWY_PROBE_TOKEN, DWWY_PLANTED),
+            ("TILLANDSIAS_PROBE_TOKEN_FILE", "/tmp/t-2031"),
+            ("TILLANDSIAS_COORD_CLIENT_SECRET", DWWY_PLANTED),
+            ("TILLANDSIAS_TIMING_LOG", log_s.as_str()),
+        ];
+        // Warn off (the default): the same pass-through, nothing named.
+        let out = dwwy_script(&f, "", body, &planted, &["TILLANDSIAS_ENV_BLOCK_WARN"]);
+        assert_ok(&out, "warn off");
+        let mut with_warn = planted.to_vec();
+        with_warn.push(("TILLANDSIAS_ENV_BLOCK_WARN", "1"));
+        let out = dwwy_script(&f, "", body, &with_warn, &[]);
+        assert_ok(&out, "warn on");
+        let (so, se) = dwwy_text(&out);
+        assert!(!so.contains(DWWY_PLANTED) && !se.contains(DWWY_PLANTED));
+        let recs = dwwy_records(&log);
+        assert_eq!(recs.len(), 2, "two script-run records");
+        assert!(
+            dwwy_names(&recs[0]["env_block_would_drop"]).is_empty(),
+            "warn off named would-be drops"
+        );
+        let named = dwwy_names(&recs[1]["env_block_would_drop"]);
+        assert!(
+            named.contains(&format!("{DWWY_PROBE_TOKEN}:credential-shape")),
+            "the census did not name the shaped project variable: {named:?}"
+        );
+        assert!(
+            !named
+                .iter()
+                .any(|n| n.starts_with("TILLANDSIAS_PROBE_TOKEN_FILE")
+                    || n.starts_with("TILLANDSIAS_COORD_CLIENT_SECRET")),
+            "the census named a locator or an enforced drop: {named:?}"
+        );
+        let body = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            body.matches(DWWY_PLANTED).count(),
+            0,
+            "a value reached the record"
+        );
+    }
+
+    fn sorted_lines(s: &str) -> Vec<String> {
+        let mut v: Vec<String> = s.lines().map(str::to_string).collect();
+        v.sort();
+        v
+    }
+
+    // tasks 1.1 / spec ae550c5d "Two doors, one answer". The profile half is
+    // RED before (the run verb had no --env-profile).
+    #[test]
+    fn two_doors_one_answer() {
+        let f = ScriptFixture::new();
+        let envs = [
+            ("TILLANDSIAS_TWO_DOORS_2031", "1"),
+            ("UNRELATED_2029", "y"),
+            ("CONTAINER_HOST", "unix:///tmp/p-2031.sock"),
+        ];
+        let script_body = r#"
+            local r = proc.run{argv={'env'}, env={ADDED_2031='yes'}}
+            assert(r.code == 0)
+            fs.write('doors-env.txt', r.stdout)
+            verdict.ok('doors')
+        "#;
+        for (header, flags) in [
+            ("", vec![]),
+            ("-- @env-profile podman", vec!["--env-profile", "podman"]),
+        ] {
+            let out = dwwy_script(&f, header, script_body, &envs, &[]);
+            assert_ok(&out, "the proc.run door");
+            let lua_env = std::fs::read_to_string(f.dir.path().join("doors-env.txt")).unwrap();
+            let mut args = flags.clone();
+            args.extend(["--env", "ADDED_2031=yes", "--", "env"]);
+            let out = dwwy_run_verb(&f, &args, &envs, &[]);
+            assert_ok(&out, "the run verb");
+            let verb_env = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert_eq!(
+                sorted_lines(&lua_env),
+                sorted_lines(&verb_env),
+                "the two doors built different environments (header {header:?})"
+            );
+            assert!(!verb_env.contains("UNRELATED_2029"));
+            assert_eq!(
+                verb_env.contains("CONTAINER_HOST="),
+                !header.is_empty(),
+                "the profile decided CONTAINER_HOST"
+            );
+        }
+    }
+
+    // spec 48b22c5d: the run verb's declared-inherit layer. RED before: the
+    // verb had no --env-inherit flag (usage, exit 2) and no refusal grammar.
+    #[test]
+    fn the_run_verb_refuses_a_credential_even_when_named() {
+        let f = ScriptFixture::new();
+        for args in [
+            vec!["--env-inherit", "GH_TOKEN", "--", "env"],
+            vec!["--env", "GH_TOKEN=x-2031", "--", "env"],
+        ] {
+            let out = dwwy_run_verb(&f, &args, &[("GH_TOKEN", DWWY_PLANTED)], &[]);
+            let (so, se) = dwwy_text(&out);
+            assert!(
+                !out.status.success()
+                    && se
+                        .lines()
+                        .any(|l| l == "refused:env-inherit:never:GH_TOKEN:credential-shape"),
+                "{args:?}: expected the refusal, got {:?}: {se}",
+                out.status.code()
+            );
+            assert!(!so.contains(DWWY_PLANTED) && !se.contains(DWWY_PLANTED));
+            assert!(!so.contains("GH_TOKEN="), "{args:?}: a child ran");
+        }
+        // The plain door still scrubs it.
+        let out = dwwy_run_verb(&f, &["--", "env"], &[("GH_TOKEN", DWWY_PLANTED)], &[]);
+        assert_ok(&out, "run -- env");
+        assert!(!dwwy_text(&out).0.contains("GH_TOKEN="));
+    }
+
+    // spec 48b22c5d "A profile on the run verb passes the same names as in a
+    // script", and the --json arrays (spec 42690226).
+    #[test]
+    fn the_run_verb_profile_passes_the_same_names_and_reports_them() {
+        let f = ScriptFixture::new();
+        let envs = [
+            ("CONTAINER_HOST", "unix:///tmp/p-2031.sock"),
+            ("UNRELATED_2029", "y"),
+        ];
+        let out = dwwy_run_verb(&f, &["--env-profile", "podman", "--", "env"], &envs, &[]);
+        assert_ok(&out, "run --env-profile podman");
+        let so = dwwy_text(&out).0;
+        assert!(
+            so.lines()
+                .any(|l| l == "CONTAINER_HOST=unix:///tmp/p-2031.sock")
+        );
+        assert!(!so.contains("UNRELATED_2029"));
+        let out = dwwy_run_verb(
+            &f,
+            &["--json", "--env-profile", "podman", "--", "true"],
+            &envs,
+            &["CONTAINERS_CONF"],
+        );
+        assert_ok(&out, "run --json --env-profile podman");
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(dwwy_names(&v["env_profiles"]), vec!["podman".to_string()]);
+        assert!(dwwy_names(&v["env_inherited"]).contains(&"CONTAINER_HOST".to_string()));
+        assert!(dwwy_names(&v["env_absent"]).contains(&"CONTAINERS_CONF".to_string()));
+        assert!(!out.stdout.windows(11).any(|w| w == b"p-2031.sock"));
+    }
+
+    // tasks 1.7, the case-sensitive side: on Linux `ld_preload` is not the
+    // loader's variable, so it is an ordinary name; the credential SHAPE is
+    // upper-cased on every platform (design §4.2 A2), so `gh_token` is refused
+    // here too. The Windows side is windows_folds_case_for_the_hard_block.
+    #[test]
+    fn linux_keeps_case_for_the_loader_block_and_folds_the_credential_shape() {
+        let f = ScriptFixture::new();
+        let out = dwwy_script(
+            &f,
+            "-- @env-inherit ld_preload",
+            "assert(proc.run{argv={'printenv','ld_preload'}}.code == 0, 'ld_preload did not reach the child'); verdict.ok('case')",
+            &[("ld_preload", "/tmp/lower-2031")],
+            &[],
+        );
+        assert_ok(&out, "ld_preload on linux");
+        let out = dwwy_script(
+            &f,
+            "-- @env-inherit gh_token",
+            "out.line('body-ran'); verdict.ok('x')",
+            &[],
+            &[],
+        );
+        assert_refused(
+            &out,
+            "refused:env-inherit:never:gh_token:credential-shape",
+            "gh_token",
+        );
+    }
+}
+
+// ORDER 2031-dwwy, tasks 1.7: on Windows environment names are
+// case-insensitive, so the hard block and the fixed set fold case. This runs
+// ONLY on a Windows host (yolanda-windows is the second regime); on Linux the
+// case-sensitive side is
+// managed_script::linux_keeps_case_for_the_loader_block_and_folds_the_credential_shape.
+#[cfg(windows)]
+mod windows_env_case {
+    #[test]
+    fn windows_folds_case_for_the_hard_block() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let run = |header: &str, envs: &[(&str, &str)]| {
+            let script = dir.path().join("probe.lua");
+            std::fs::write(
+                &script,
+                format!("{header}\nout.line('body-ran'); verdict.ok('x')\n"),
+            )
+            .unwrap();
+            let binary = std::env::var_os("TILLANDSIAS_LUA_PROC_TEST_BIN")
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_tillandsias-plan").into());
+            let mut c = std::process::Command::new(binary);
+            c.args(["script", "run"])
+                .arg(&script)
+                .env("TILLANDSIAS_REPO_ROOT", dir.path())
+                .env("TILLANDSIAS_POLICY_REGIME", "interactive")
+                .current_dir(dir.path());
+            for (k, v) in envs {
+                c.env(k, v);
+            }
+            c.output().unwrap()
+        };
+        for (header, token) in [
+            (
+                "-- @env-inherit GH_TOKEN",
+                "refused:env-inherit:never:GH_TOKEN:credential-shape",
+            ),
+            (
+                "-- @env-inherit ld_preload",
+                "refused:env-inherit:never:ld_preload:loader",
+            ),
+            ("-- @env-inherit tz", "refused:env-inherit:fixed:tz"),
+        ] {
+            let out = run(header, &[("gh_token", "planted-dwwy-win")]);
+            let so = String::from_utf8_lossy(&out.stdout);
+            let se = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && so.lines().any(|l| l.trim_end() == token),
+                "{header}: expected {token}, got {so}{se}"
+            );
+            assert!(!so.contains("body-ran") && !so.contains("planted-dwwy-win"));
+        }
+    }
 }
 
 /// ARM 1: a non-zero exit is DATA, not a Lua error; and argv is argv.
@@ -1644,7 +2886,8 @@ fn arm2_both_fds_drain_concurrently_in_full() {
     assert_eq!((o, e, ok), (1_048_576, 1_048_576, true));
 }
 
-/// ARM 3: a deadline kills the GROUP: timed_out, no code, under 2 s, and the
+/// ARM 3: a deadline kills the GROUP: timed_out, no code, well under the
+/// fixture's 30 s sleep, and the
 /// grandchild never writes its marker. The control runs the same fixture with
 /// group = false, and the grandchild survives, which proves the grouped arm
 /// is not passing because the grandchild never started.
@@ -1671,9 +2914,16 @@ fn arm3_a_deadline_kills_the_whole_group() {
             !has_code,
             "a timed-out child produced no exit code (group={group})"
         );
+        // A CEILING, NOT A LATENCY TARGET (1568-wclk). This was `< 2 s`, a
+        // wall-clock bound on a 500 ms deadline: under the landing queue's
+        // CPUWeight=20 scope with gate steps beside it, it took 2.27 s and
+        // evicted a shell-only PR (#272) twice. The PROPERTY is that the
+        // deadline fires at all (status timed_out above) and takes the group
+        // (the marker asserts below). A deadline that never fired would wait
+        // out the fixture's `sleep 30`, so 15 s still separates the two.
         assert!(
-            elapsed < Duration::from_secs(2),
-            "deadline took {elapsed:?}"
+            elapsed < Duration::from_secs(15),
+            "deadline took {elapsed:?}: the fixture sleeps 30 s, so this means the deadline never fired"
         );
         std::thread::sleep(Duration::from_secs(6));
         assert_eq!(
@@ -1844,8 +3094,12 @@ fn a_piped_caller_is_not_held_by_a_leaked_grandchild() {
         out.contains("timed_out"),
         "the deadline must have fired: {out:?}"
     );
+    // A CEILING, NOT A LATENCY TARGET (1568-wclk): `< 3 s` failed at 4.04 s
+    // under the landing queue's CPUWeight=20 scope and evicted #275 (no
+    // lua_proc change). The defect this pins holds the pipe for the
+    // grandchild's whole `sleep 30` (30.4 s measured), so 15 s still splits them.
     assert!(
-        eof_after < Duration::from_secs(3),
+        eof_after < Duration::from_secs(15),
         "the caller's pipe stayed open {eof_after:?}: a leaked grandchild holds it"
     );
 }
@@ -1864,7 +3118,8 @@ fn capture_bytes_a_clipped_capture_is_not_ok() {
     let (status, code, ok, truncated, dropped, len): (String, i64, bool, bool, i64, i64) =
         observing(
             r#"local r = proc.run{argv = {"head", "-c", "3145728", "/dev/zero"},
-                                  capture_bytes = 1048576, timeout_ms = 60000}
+                                  capture_bytes = 1048576, allow_truncated = true,
+                                  timeout_ms = 60000}
                return r.status, r.code, r.ok, r.truncated, r.dropped, #r.stdout"#,
         )
         .unwrap();

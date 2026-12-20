@@ -1,0 +1,44 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge (Windows) at the coordinator's request after run231 evicted #1941.
+packets:
+  - packet_id: lock-run-second-holder-timeout-test-fails-under-gate-load
+    order: 2623-xkva
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [plan, tests, flaky]
+    size: S
+    related: [2612-t3ph]
+    title: |
+      lock_run::tests::a_second_holder_times_out_while_the_first_holds_the_lease fails under gate load
+    context: |
+      The coordinator reported that in landing run231 #1941 (2612-t3ph, which does not touch
+      crates/tillandsias-plan) was evicted because this unit test failed:
+        lock_run::tests::a_second_holder_times_out_while_the_first_holds_the_lease
+      (crates/tillandsias-plan/src/lock_run.rs:321, cfg(unix)), and the archiver check folded it
+      into its verdict. The test holds a flock, runs execute() with timeout Some(0) and asserts 75,
+      then drops the lock and asserts 0. Its scratch dir is temp_dir()/lockrun-test-<pid>. The exact
+      assertion output was not relayed to doris; the next host to reproduce it records it here.
+    exit_criteria:
+      - 'the test passes under concurrent gate load (for example cargo test -p tillandsias-plan with the archiver check running alongside), or its timing dependence is removed'
+    verifiable_closure: 'cargo test -p tillandsias-plan lock_run:: green 20 times in a row under load on a Linux host.'
+    next_action: Reproduce on Linux under load and record the failing assertion line.
+events:
+  - packet_id: lock-run-second-holder-timeout-test-fails-under-gate-load
+    event:
+      type: note
+      ts: "2026-12-06T00:49:15Z"
+      host: doris-forge
+      summary: |-
+        run231 gate log (relayed by the coordinator, verbatim):
+          2026-12-06T00:44:14Z smoke_lock[t] waiting path=/tmp/lockrun-test-1310165/t.lock timeout=0s
+          2026-12-06T00:44:14Z smoke_lock[t] timeout path=/tmp/lockrun-test-1310165/t.lock
+          2026-12-06T00:44:14Z smoke_lock[t] waiting path=/tmp/lockrun-test-1310165/t.lock timeout=0s
+          2026-12-06T00:44:14Z smoke_lock[t] timeout path=/tmp/lockrun-test-1310165/t.lock
+          panicked at crates/tillandsias-plan/src/lock_run.rs:340:9: assertion left == right failed  left: 75  right: 0
+        So :340 (after drop(held), expects acquire) got 75. Two timeout pairs for one test, and the
+        scratch dir is keyed by pid (1310165), not per test: suspect a shared lock path or a holder
+        that was not released before the second execute(), rather than plain load. A fix candidate
+        is a per-test unique dir (pid + test name + counter) and asserting the flock is released.

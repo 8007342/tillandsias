@@ -37,6 +37,8 @@ impl ProjectScope {
 pub enum MenuAction {
     Quit,
     GithubLogin,
+    /// Order 1719-83po: open a VM terminal running the Cloudflare login.
+    CloudflareLogin,
     /// Per-project attach with an explicit agent (from the per-project submenu).
     Attach {
         scope: ProjectScope,
@@ -77,6 +79,7 @@ pub fn resolve(id: &str) -> MenuAction {
     match id {
         ids::QUIT => MenuAction::Quit,
         ids::GITHUB_LOGIN => MenuAction::GithubLogin,
+        ids::CLOUDFLARE_LOGIN => MenuAction::CloudflareLogin,
         // NOTE: `ids::RESET_GUEST` deliberately resolves to `Inert` (via the
         // fallthrough): the menu leaf was removed by operator order
         // 2026-07-22 (tray-ux "UX curation governance"); the reset
@@ -88,6 +91,8 @@ pub fn resolve(id: &str) -> MenuAction {
         ids::AGENT_CODEX => MenuAction::SelectAgent(SelectedAgent::Codex),
         ids::AGENT_OPENCODE => MenuAction::SelectAgent(SelectedAgent::OpenCode),
         ids::AGENT_ANTIGRAVITY => MenuAction::SelectAgent(SelectedAgent::Antigravity),
+        ids::AGENT_COPILOT => MenuAction::SelectAgent(SelectedAgent::Copilot),
+        ids::AGENT_LOCAL_MODELS => MenuAction::SelectAgent(SelectedAgent::LocalModels),
         ids::CLOUD_PROJECTS_OVERFLOW => MenuAction::CloudOverflow,
         "retry" => MenuAction::Retry,
         "open-log" => MenuAction::OpenLog,
@@ -143,6 +148,27 @@ fn resolve_project(id: &str) -> Option<MenuAction> {
             scope,
             name: name.to_string(),
             agent: SelectedAgent::Antigravity,
+        });
+    }
+    if let Some(name) = after_scope.strip_suffix(".copilot") {
+        if name.is_empty() {
+            return None;
+        }
+        return Some(MenuAction::Attach {
+            scope,
+            name: name.to_string(),
+            agent: SelectedAgent::Copilot,
+        });
+    }
+    // @trace order:2573-lmlb
+    if let Some(name) = after_scope.strip_suffix(".local-models") {
+        if name.is_empty() {
+            return None;
+        }
+        return Some(MenuAction::Attach {
+            scope,
+            name: name.to_string(),
+            agent: SelectedAgent::LocalModels,
         });
     }
     if let Some(name) = after_scope.strip_suffix(".opencode-web") {
@@ -235,6 +261,10 @@ mod tests {
             ("codex", Codex),
             ("opencode", OpenCode),
             ("antigravity", Antigravity),
+            // 2063-nfag
+            ("copilot", Copilot),
+            // 2573-lmlb
+            ("local-models", LocalModels),
         ] {
             assert_eq!(
                 resolve(&format!("project.cloud.myapp.{verb}")),

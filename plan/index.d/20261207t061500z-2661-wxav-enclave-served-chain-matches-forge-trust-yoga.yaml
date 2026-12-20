@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga at the coordinator's request (macuahuitl-fedora, on #2035): after #2035 nothing checks this, and nothing did before it.
+packets:
+  - packet_id: a-live-check-that-vault-and-the-git-mirror-serve-a-chain-to-the-ca-the-forge-trusts
+    order: 2661-wxav
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [enclave, tls, ca, litmus]
+    size: M
+    title: |
+      Nothing checks, on a live host, that the certificate chains Vault and the git mirror present end at the enclave CA the forge trusts; add that check to the service-health reporter
+    context: |
+      Found while answering the coordinator's review of #2035 (2660-mw2c), which retired check-enclave-ca-consistency.sh.
+      That script compared one pair only, the proxy's bound intermediate.crt and its key secret tillandsias-ca-key
+      (squid's TLS-interception signing pair), and its own header said it never checked Vault, the router, the git mirror,
+      the forge or inference. #1931 (2609-gt7x) removed that pair; main.rs pins that the proxy gets no CA material.
+      What exists today is all hermetic or shape-level: litmus-forge-runtime-ca-trust (the forge trusts a fixture CA
+      through system defaults), litmus-vault-cli-verifies-tls (the CLI pins its CA bundle and fails closed),
+      litmus-mirror-ca-trust-watch (the mirror's Vault Agent follows a rotated CA). None of them connects to the running
+      Vault or mirror and verifies the served chain against the CA the forge is given, so a service left serving a leaf
+      from a previous CA generation would be seen only when a forge client fails.
+    exit_criteria:
+      - 'On a live yoga host the check connects to Vault and to the git mirror on the enclave network, verifies each served chain against the CA file the forge mounts, and reports ok naming both services.'
+      - 'A fixture serving a leaf signed by a different CA is reported as a desync naming the service, and a fixture with no reachable service reports skip by name, never ok.'
+      - 'The check runs from check-enclave-service-health (reporter mode) or cycle-preflight, advisory, with a fixture bound to a gate step.'
+    unscoreable: 'a live trust probe; its fixture is part of the work'
+    related: [2660-mw2c, 2609-gt7x, 1998-mvrs, 975-rsgm]
+    next_action: Name the CA path the forge mounts (lib-ca-path / images/default/ca-path.txt) and the in-enclave addresses of Vault and the mirror, then write the fixture with a wrong-CA leaf first.

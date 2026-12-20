@@ -5,7 +5,7 @@
 #
 # WHY THIS EXISTS. The relay lane hand-typed ~15 commands per pass: fetch,
 # merge, cycle-preflight, ~10 deciders judged by exit code, cargo fmt --check,
-# the touched fixtures and crates, and litmus-covering-specs.sh --run over
+# the touched fixtures and crates, and litmus-covering-specs.lua --run over
 # every covering spec. The hand-typed set omitted
 # check-issue-citation-convention.sh on 2026-09-21 and cost a 20-minute gate.
 # This script is that sequence, once, with ONE stdout verdict line so the
@@ -50,9 +50,13 @@
 #      check-added-test-is-referenced, check-refusal-affordance-added,
 #      check-rust-source-pin-added, check-no-python-scripts,
 #      check-jq-callsite-ratchet, preflight-fixtures-default-target,
-#      check-issue-citation-convention, trace-coverage.sh --gate, plus
+#      check-issue-citation-convention, trace-coverage.lua --gate,
+#      check-carried-obligations.lua --landing (1577-568c: a change due to a
+#      carried-obligation backlog that neither pays nor waives), plus
 #      `tillandsias-plan check --strict-fragments` and `tillandsias-policy
 #      plan-orders` when the diff adds plan/index.d fragments.
+#   3b. every scripts/**/check-* decider gate-changed.sh --checks selects for
+#      the diff (2282-asxn), derived from build.sh and gate-steps.d.
 #   4. `cargo fmt --check` when the diff touches *.rs.
 #   5. Touched fixtures: every scripts/test-*.sh in the diff, plus every
 #      scripts/test-*.sh (excluding scripts/test-support/*) whose bytes name
@@ -60,8 +64,10 @@
 #      of them runs.
 #   6. Crate tests: `cargo test -p <crate>` for each crate with a touched
 #      file (nearest Cargo.toml above the path), plus the tray,listen-vsock
-#      serial pass when crates/tillandsias-headless/src/tray/ is touched.
-#   7. Covering litmus: scripts/litmus-covering-specs.sh --relay-scope <base>
+#      serial pass when the diff touches crates/tillandsias-headless/src/,
+#      tests/ or Cargo.toml (2065-skdk: the tray tests count tools other
+#      modules register, so src/tray/ alone missed them).
+#   7. Covering litmus: scripts/lua/litmus-covering-specs.lua --relay-scope <base>
 #      (--all-covering to lift the cap) for the run/deferred partition, then
 #      scripts/run-litmus-test.sh <spec> --phase pre-build --size <size>
 #      --compact per RUN spec.
@@ -78,8 +84,12 @@
 # --plan prints phases 3-7's selected items without running them, and two
 # --plan runs on the same inputs print byte-identical item lists.
 #
-# NEVER PUSHES. relay/<utc> is left checked out for scripts/land-on-platform-
-# branch.sh (or the landing queue) to push. `.claude/worktrees/` is agent
+# NEVER PUSHES, and leaves the caller's checkout as it found it (2252-2mnf): the
+# branch (or detached SHA) on entry is checked out again on EVERY exit, INT and
+# TERM included (a SIGKILL runs nothing). It used to stay on relay/<utc> after a
+# green run, and the next commit landed there. After a green run relay/<utc>
+# still EXISTS, named on stderr; check it out to land it with
+# scripts/land-on-platform-branch.sh. `.claude/worktrees/` is agent
 # worktree scratch, out of scope for the dirty-worktree check and any scan.
 
 set -uo pipefail
@@ -87,6 +97,17 @@ set -uo pipefail
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SELF_DIR/.." && pwd)"
 cd "$ROOT" || exit 2
+
+# ORDER 2110-ghw2: on an immutable host (Silverblue) run inside the
+# tillandsias-builder toolbox, exactly as build.sh does. The host is bare: its
+# cargo has no linker and it has no perl, so every cargo-backed decider,
+# crate test and litmus step failed for a HOST reason (yoga, trunk f3a546f74:
+# ci-release 8 red, 83x podman-cli rebuild-failed-before-test). Podman still
+# reaches the host through the wrapper's host-escape shim. Mutable Linux,
+# macOS, Windows and forges pass through with zero overhead. At the ENTRY
+# point, not inside run-litmus-test.sh: fixtures run the runner with injected
+# fake tools (a fake podman on PATH), and a re-exec there escaped them.
+[[ -f "$SELF_DIR/with-tillandsias-builder.sh" ]] && source "$SELF_DIR/with-tillandsias-builder.sh"
 
 # ORDER 1522-ey4h — RUN THE MERGED COPY OF THIS TOOL, NOT THE PRE-MERGE ONE.
 # The merge below rewrites scripts/relay-preflight.sh on disk, but git replaces
@@ -100,6 +121,13 @@ RP_ORIG_ARGS=("$@")
 RP_SNAPSHOT="$(mktemp "${TMPDIR:-/tmp}/relay-preflight-self.XXXXXX")" || RP_SNAPSHOT=""
 [ -n "$RP_SNAPSHOT" ] && cat "${BASH_SOURCE[0]}" > "$RP_SNAPSHOT" 2>/dev/null
 RP_REEXEC="${TILLANDSIAS_RELAY_PREFLIGHT_REEXEC:-}"
+RP_REEXEC_ORIG_REF="${TILLANDSIAS_RELAY_PREFLIGHT_ORIG_REF:-}"
+# Consumed, never inherited: every fixture and decider below is a child, and
+# a relay-preflight a fixture runs (test-relay-preflight.lua) that inherits the
+# marker skips its own fetch/merge and judges the bare base. Measured
+# 2026-10-10 relaying 1577-568c: 5 of that fixture's 10 arms red under relay,
+# 10/10 standalone.
+unset TILLANDSIAS_RELAY_PREFLIGHT_REEXEC TILLANDSIAS_RELAY_PREFLIGHT_ORIG_REF
 
 # ── affordance + timing, best-effort, never disturb the wrapped rc ─────────
 _afford() { printf '  why: %s\n  remedy: %s\n' "$1" "$2" >&2; }
@@ -175,7 +203,7 @@ if [ -n "$RP_REEXEC" ]; then
     # Re-executed by the pre-merge copy (1522-ey4h): already merged, on the
     # relay branch. Take the restore point from it; do not fetch or merge again.
     RELAY_BRANCH="$RP_REEXEC"
-    ORIG_REF="${TILLANDSIAS_RELAY_PREFLIGHT_ORIG_REF:-}"
+    ORIG_REF="$RP_REEXEC_ORIG_REF"
     [ -n "$ORIG_REF" ] || ORIG_REF="$(git rev-parse HEAD)"
     _item reexec:merged-copy ok 0
 fi
@@ -185,6 +213,25 @@ _restore_clean() {
     git checkout -q "$ORIG_REF" >/dev/null 2>&1 || true
     git branch -D "$RELAY_BRANCH" >/dev/null 2>&1 || true
 }
+
+# ORDER 2252-2mnf: the one restore, on every exit. A no-op unless this checkout
+# still stands on the relay branch. `exec` (the re-exec below) runs no EXIT trap;
+# the merged copy sets its own.
+_restore_caller() {
+    [ -n "${RELAY_BRANCH:-}" ] && [ -n "${ORIG_REF:-}" ] || return 0
+    [ "$(git symbolic-ref --short -q HEAD)" = "$RELAY_BRANCH" ] || return 0
+    git merge --abort >/dev/null 2>&1 || true
+    if git checkout -q "$ORIG_REF" >/dev/null 2>&1; then
+        echo "note:relay-preflight:restored:$ORIG_REF — the merged tree is on $RELAY_BRANCH" >&2
+    else
+        echo "warn:relay-preflight:not-restored — this checkout is still on $RELAY_BRANCH" >&2
+        echo "  why: git could not check $ORIG_REF out (a run may have left files modified: git status)" >&2
+        echo "  remedy: clear what git status names, then git checkout $ORIG_REF, before committing anything" >&2
+    fi
+}
+trap _restore_caller EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [ -z "$RP_REEXEC" ]; then
 ORIG_REF="$(git symbolic-ref --short -q HEAD || true)"
@@ -232,7 +279,16 @@ for ref in ${refs[@]+"${refs[@]}"}; do
         exit 1
     fi
     _t="$(timing_now_ms)"
-    if ! _cap git merge --no-ff --no-edit "$ref"; then
+    # ORDER 2110-ghw2: the scratch merge commit is never pushed, but git still
+    # needs a committer. Inside the builder toolbox the hostname is `toolbx`
+    # with no domain, so git's auto-detected address is `<user>@toolbx.(none)`
+    # and it REFUSES ("Committer identity unknown"), which this tool reported
+    # as merge-conflict (yoga, 2026-11-20). Only when git has no identity of
+    # its own; a configured one is used as before.
+    _ident=()
+    git var GIT_COMMITTER_IDENT >/dev/null 2>&1 \
+        || _ident=(-c user.name=relay-preflight -c user.email=relay-preflight@invalid)
+    if ! _cap git ${_ident[@]+"${_ident[@]}"} merge --no-ff --no-edit "$ref"; then
         _item "merge:$ref" red "$_t"
         printf '%s\n' "$_CAP_OUT" | sed 's/^/  /' >&2
         _restore_clean
@@ -260,6 +316,9 @@ MERGED_SHA="$(git rev-parse --short HEAD)"
 # ── shared diff surfaces, computed ONCE ─────────────────────────────────────
 DIFF_ALL="$(git diff --name-only "$BASE"...HEAD 2>/dev/null | LC_ALL=C sort -u)"
 DIFF_SCRIPTS="$(printf '%s\n' "$DIFF_ALL" | grep -E '^scripts/.*\.sh$' || true)"
+# ORDER 2415-ea3h: the fixture phase's subjects are the shell AND Lua scripts the
+# diff touched. DIFF_SCRIPTS stays *.sh for the deciders that read it.
+DIFF_SUBJECTS="$(printf '%s\n' "$DIFF_ALL" | grep -E '^scripts/.*\.(sh|lua)$' || true)"
 FRAGMENTS_ADDED=0
 if grep -q '^plan/index\.d/' <<<"$DIFF_ALL"; then FRAGMENTS_ADDED=1; fi
 
@@ -288,7 +347,7 @@ if grep -q '^crates/tillandsias-plan/' <<<"$DIFF_ALL"; then
             printf '%s\n' "$_CAP_OUT" | sed 's/^/  /' >&2
             echo "refused:relay-preflight:check-plan-binary-current"
             _afford "the rebuilt plan binary does not carry the semantics check-plan-binary-current.sh expects" \
-                "read scripts/test-expire-claims-write-is-opt-in.sh's output above, fix it, then re-run"
+                "read scripts/lua/test-expire-claims-write-is-opt-in.lua's output above, fix it, then re-run"
             _restore_clean
             timing_emit relay-preflight relay "$T0" 1
             exit 1
@@ -298,7 +357,7 @@ if grep -q '^crates/tillandsias-plan/' <<<"$DIFF_ALL"; then
 fi
 
 # ── phase 3: deciders, judged by rc only ────────────────────────────────────
-DECIDER_NAMES="check-bash-dialect check-sigpipe-verdict-pipelines-added check-plan-binary-probe-usage check-litmus-pin-claims check-script-exec-bits check-added-fragments-parse check-scorable-obligation-added check-gate-step-regimes check-added-test-is-referenced check-refusal-affordance-added check-rust-source-pin-added check-no-python-scripts check-jq-callsite-ratchet preflight-fixtures-default-target check-issue-citation-convention trace-coverage"
+DECIDER_NAMES="check-bash-dialect check-sigpipe-verdict-pipelines-added check-plan-binary-probe-usage check-litmus-pin-claims check-script-exec-bits check-added-fragments-parse check-scorable-obligation-added check-gate-step-regimes check-added-test-is-referenced check-refusal-affordance-added check-rust-source-pin-added check-no-python-scripts check-jq-callsite-ratchet preflight-fixtures-default-target check-issue-citation-convention trace-coverage check-carried-obligations"
 
 PLAN_BIN=""
 POLICY_BIN=""
@@ -312,37 +371,87 @@ if [ "$FRAGMENTS_ADDED" = 1 ] && [ "$STUB" != 1 ]; then
     [ -n "$POLICY_BIN" ] && DECIDER_NAMES="$DECIDER_NAMES policy-plan-orders"
 fi
 
+# _lua_runner <decider> -> sets _lb, or DEC_OUT and returns 3. 1384-ddua: a Lua
+# decider runs through the one runner. No runner is a loud could-not-run
+# (rc 3), which this phase refuses like any rc.
+_lua_runner() {
+    _lb=""
+    command -v resolve_plan_binary >/dev/null 2>&1 && _lb="$(resolve_plan_binary 2>/dev/null || true)"
+    if [ -z "$_lb" ] || ! grep -qx script <<<"$("$_lb" capabilities 2>/dev/null)"; then
+        DEC_OUT="could-not-run:$1:no-script-runner — no tillandsias-plan with \`script run\` resolves; rebuild it (cargo build --release -p tillandsias-plan)"
+        return 3
+    fi
+}
+
 _run_decider() { # name -> sets DEC_OUT, returns rc
-    local name="$1"
+    local name="$1" _lb=""
     case "$name" in
-        # 1384-ddua: a Lua decider through the one runner. No runner is a
-        # loud could-not-run (rc 3), which this phase refuses like any rc.
+        # The runner finds its repo root from TILLANDSIAS_REPO_ROOT, then
+        # PROJECT_ROOT, then cwd; a caller (the litmus runner) may export
+        # PROJECT_ROOT for another tree, so pin THIS one.
         check-bash-dialect)
-            local _lb=""
-            command -v resolve_plan_binary >/dev/null 2>&1 && _lb="$(resolve_plan_binary 2>/dev/null || true)"
-            if [ -z "$_lb" ] || ! grep -qx script <<<"$("$_lb" capabilities 2>/dev/null)"; then
-                DEC_OUT="could-not-run:check-bash-dialect:no-script-runner — no tillandsias-plan with \`script run\` resolves; rebuild it (cargo build --release -p tillandsias-plan)"
-                return 3
-            fi
-            # The runner finds its repo root from TILLANDSIAS_REPO_ROOT, then
-            # PROJECT_ROOT, then cwd; a caller (the litmus runner) may export
-            # PROJECT_ROOT for another tree, so pin THIS one.
-            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-bash-dialect.lua" ;;
-        check-sigpipe-verdict-pipelines-added) DEC_OUT="$(TILLANDSIAS_SIGPIPE_BASE="$BASE" bash "$SELF_DIR/check-sigpipe-verdict-pipelines-added.sh" 2>&1)"; return $? ;;
-        check-plan-binary-probe-usage) _cap bash "$SELF_DIR/check-plan-binary-probe-usage.sh" ;;
-        check-litmus-pin-claims) _cap bash "$SELF_DIR/check-litmus-pin-claims.sh" ;;
-        check-script-exec-bits) _cap bash "$SELF_DIR/check-script-exec-bits.sh" ;;
-        check-added-fragments-parse) DEC_OUT="$(TILLANDSIAS_FRAGMENT_PARSE_BASE="$BASE" bash "$SELF_DIR/check-added-fragments-parse.sh" 2>&1)"; return $? ;;
-        check-scorable-obligation-added) _cap bash "$SELF_DIR/check-scorable-obligation-added.sh" "$BASE" ;;
-        check-gate-step-regimes) _cap bash "$SELF_DIR/check-gate-step-regimes.sh" ;;
-        check-added-test-is-referenced) DEC_OUT="$(TILLANDSIAS_ADDED_TEST_BASE="$BASE" bash "$SELF_DIR/check-added-test-is-referenced.sh" 2>&1)"; return $? ;;
-        check-refusal-affordance-added) DEC_OUT="$(TILLANDSIAS_AFFORDANCE_BASE="$BASE" bash "$SELF_DIR/check-refusal-affordance-added.sh" 2>&1)"; return $? ;;
-        check-rust-source-pin-added) DEC_OUT="$(TILLANDSIAS_RUST_PIN_BASE="$BASE" bash "$SELF_DIR/check-rust-source-pin-added.sh" 2>&1)"; return $? ;;
-        check-no-python-scripts) _cap bash "$SELF_DIR/check-no-python-scripts.sh" ;;
-        check-jq-callsite-ratchet) _cap bash "$SELF_DIR/check-jq-callsite-ratchet.sh" ;;
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_SCRIPT_RUNNER_BIN="$_lb" "$_lb" script run "$SELF_DIR/lua/check-bash-dialect.lua" ;;
+        # 1577-568c: the landing switch. A merged change that touches a
+        # carried-obligation backlog's area and neither pays an item nor
+        # carries a `Carried-Waiver:` trailer refuses here, as the land queue
+        # evicts it. HEAD is the relay branch, so every ref's commits are read.
+        check-carried-obligations)
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_CARRIED_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-carried-obligations.lua" -- --landing ;;
+        check-sigpipe-verdict-pipelines-added)
+            # 2701-gr4c: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_SIGPIPE_ROOT="$ROOT" TILLANDSIAS_SIGPIPE_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-sigpipe-verdict-pipelines-added.lua" ;;
+        check-plan-binary-probe-usage)
+            # 2701-gr4c: a Lua decider since its port; PLAN_PROBE_ROOT pins THIS tree.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" PLAN_PROBE_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-plan-binary-probe-usage.lua" ;;
+        check-litmus-pin-claims)
+            # 2706-pxc6: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-litmus-pin-claims.lua" ;;
+        check-script-exec-bits)
+            # 2754-yygq: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-script-exec-bits.lua" ;;
+        check-added-fragments-parse)
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_FRAGMENT_PARSE_BASE="$BASE" TILLANDSIAS_SCRIPT_RUNNER_BIN="$_lb" "$_lb" script run "$SELF_DIR/lua/check-added-fragments-parse.lua" ;;
+        check-scorable-obligation-added)
+            # 2790-nnae: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-scorable-obligation-added.lua" -- "$BASE" ;;
+        check-gate-step-regimes)
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-gate-step-regimes.lua" ;;
+        check-added-test-is-referenced)
+            # 2632-fmvu: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_ADDED_TEST_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-added-test-is-referenced.lua" ;;
+        check-refusal-affordance-added)
+            # 2754-yygq: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_AFFORDANCE_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-refusal-affordance-added.lua" ;;
+        check-rust-source-pin-added)
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_RUST_PIN_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-rust-source-pin-added.lua" ;;
+        check-no-python-scripts)
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-no-python-scripts.lua" ;;
+        check-jq-callsite-ratchet)
+            # 2701-gr4c: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-jq-callsite-ratchet.lua" -- --root "$ROOT" ;;
         preflight-fixtures-default-target) DEC_OUT="$(TILLANDSIAS_DEFAULT_TARGET_BASE="$BASE" bash "$SELF_DIR/preflight-fixtures-default-target.sh" 2>&1)"; return $? ;;
-        check-issue-citation-convention) DEC_OUT="$(TILLANDSIAS_ISSUE_CITATION_BASE="$BASE" bash "$SELF_DIR/check-issue-citation-convention.sh" 2>&1)"; return $? ;;
-        trace-coverage) _cap bash "$SELF_DIR/trace-coverage.sh" --gate ;;
+        check-issue-citation-convention)
+            # 2800-fxsm: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_ISSUE_CITATION_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-issue-citation-convention.lua" ;;
+        trace-coverage)
+            # 2624-tclu: the ghost-trace ratchet is Lua since scripts/trace-coverage.sh's port.
+            _lua_runner "$name" || return 3
+            _cap "$_lb" script run "$SELF_DIR/lua/trace-coverage.lua" -- --gate --root "$ROOT" ;;
         plan-strict-fragments) DEC_OUT="$("$PLAN_BIN" check --strict-fragments 2>&1)"; return $? ;;
         policy-plan-orders) DEC_OUT="$("$POLICY_BIN" plan-orders --index plan/index.yaml 2>&1)"; return $? ;;
         *) DEC_OUT="unknown decider $name"; return 3 ;;
@@ -361,7 +470,7 @@ for name in $DECIDER_NAMES; do
         decider_n=$((decider_n + 1))
         continue
     fi
-    # check-no-python-scripts.sh is unlike its siblings: it unconditionally
+    # check-no-python-scripts, in scripts/lua/ since 1630-dwab, is unlike its siblings: it unconditionally
     # `cargo build`s tillandsias-policy before it can even ask its question
     # (its own header names this — "preflight: serial — cargo-builds ...").
     # That is a CARGO phase by the packet's own definition, so it is stubbed
@@ -390,6 +499,50 @@ for name in $DECIDER_NAMES; do
         [ -n "$FIRST_FAIL_TOKEN" ] || { FIRST_FAIL_TOKEN="deciders:$name"; FIRST_FAIL_RC=1; }
     fi
 done
+
+# BEGIN-DERIVED-CHECKS
+# ORDER 2282-asxn — EVERY check-* DECIDER THE DIFF TOUCHES, DERIVED. The list
+# above is hand-kept, and what it left out was learned from evictions, a full
+# gate each (2026-11-24: check-gate-step-inputs #1109, native-argv-added #1135,
+# check-shell-ratchet #1190). gate-changed derives the population from build.sh
+# and gate-steps.d and the selection from the diff, so a decider wired tomorrow
+# is run with no edit here. A change it cannot scope runs every check-*.
+derived_state="skip"
+if [ "$PLAN_MODE" = 1 ]; then
+    derived_state="plan"
+    TILLANDSIAS_GATE_DIFF_BASE="$BASE" bash "$SELF_DIR/gate-changed.sh" --list --checks "$BASE" 2>/dev/null \
+        | sed -n 's/^select:fixture:\([^ ]*\).*/plan:derived-check:\1/p'
+elif [ "$STUB" = 1 ]; then
+    derived_state="stub"
+    _item derived-checks skip:stub 0
+else
+    _t="$(timing_now_ms)"
+    # Roots by cwd, never by an exported root: check-archive-answerability tests a
+    # COPY of the tree, and an inherited root sent its reads back to this one.
+    _cap env -u TILLANDSIAS_REPO_ROOT -u PROJECT_ROOT TILLANDSIAS_GATE_DIFF_BASE="$BASE" bash "$SELF_DIR/gate-changed.sh" --run --checks "$BASE"
+    _dc_rc=$?
+    _dc_bad="$(sed -n 's/^fail:gate-changed:fixture:\([^ ]*\).*/\1/p' <<<"$_CAP_OUT")"
+    _dc_bad="${_dc_bad%%$'\n'*}"
+    if [ "$_dc_rc" -eq 0 ]; then
+        derived_state="ok"
+        _item derived-checks ok "$_t"
+    else
+        _dc_name="${_dc_bad##*/}"; _dc_name="${_dc_name%.*}"
+        [ -n "$_dc_name" ] || _dc_name="could-not-run:rc=$_dc_rc"
+        _item "derived-checks:$_dc_name" red "$_t"
+        grep -v '^ok:gate-changed:fixture:\|^select:' <<<"$_CAP_OUT" | sed 's/^/  /' >&2
+        if [ "$KEEP_GOING" != 1 ]; then
+            echo "refused:relay-preflight:derived-checks:$_dc_name"
+            _afford "a decider the gate runs on this diff refused on the merged tree (its own output is above)" \
+                "fix what $_dc_name named, commit onto the ref that carries it, and re-run relay-preflight"
+            _restore_clean
+            timing_emit relay-preflight relay "$T0" 1
+            exit 1
+        fi
+        [ -n "$FIRST_FAIL_TOKEN" ] || { FIRST_FAIL_TOKEN="derived-checks:$_dc_name"; FIRST_FAIL_RC=1; }
+    fi
+fi
+# END-DERIVED-CHECKS
 
 # ── phase 4: cargo fmt --check, when *.rs moved ─────────────────────────────
 fmt_state="skip"
@@ -425,10 +578,30 @@ if [ "$PLAN_MODE" = 1 ]; then
 fi
 
 # ── phase 5: touched fixtures, LISTED before any of them run ────────────────
-_all_fixtures="$(git ls-files 'scripts/test-*.sh' 2>/dev/null | grep -v '^scripts/test-support/' | LC_ALL=C sort -u)"
-_set_a="$(printf '%s\n' "$DIFF_SCRIPTS" | grep -E '^scripts/test-[^/]+\.sh$' | grep -v '^scripts/test-support/' || true)"
+# ORDER 2415-ea3h (doris, relayed as 2413-3dap): the population and the subjects
+# were *.sh only, so a Lua-only diff selected ZERO fixtures on every host and the
+# line still read ok (fixtures=0 on every relay of 2026-11-26). Lua fixtures are
+# scripts/lua/test-*.lua; a caller that sets only DIFF_SCRIPTS (a fixture cutting
+# this block) still selects as before.
+_all_fixtures="$(git ls-files 'scripts/test-*.sh' 'scripts/lua/test-*.lua' 2>/dev/null | grep -v '^scripts/test-support/' | LC_ALL=C sort -u)"
+_fx_subjects="${DIFF_SUBJECTS-$DIFF_SCRIPTS}"
+_set_a="$(printf '%s\n' "$_fx_subjects" | grep -E '^scripts/(test-[^/]+\.sh|lua/test-[^/]+\.lua)$' | grep -v '^scripts/test-support/' || true)"
+# ORDER 1594-mtc3: DIFF_SCRIPTS includes the paths the diff DELETES, and every
+# shell->lua port deletes a test-*.sh, so _set_a selected a fixture that no
+# longer exists and reported it red ("No such file"; #314 on 2026-10-11).
+# Keep only the ones present, as _set_b below already does.
+# BEGIN-SET-A-EXISTS
+_set_a_present=""
+while IFS= read -r _fa; do
+    [ -n "$_fa" ] && [ -f "$_fa" ] && _set_a_present="${_set_a_present}${_fa}
+"
+done <<SETAEOF
+$_set_a
+SETAEOF
+_set_a="$_set_a_present"
+# END-SET-A-EXISTS
 _set_b=""
-if [ -n "$DIFF_SCRIPTS" ]; then
+if [ -n "$_fx_subjects" ]; then
     while IFS= read -r _fx; do
         [ -n "$_fx" ] || continue
         [ -f "$_fx" ] || continue
@@ -437,7 +610,7 @@ if [ -n "$DIFF_SCRIPTS" ]; then
             [ -n "$_sp" ] || continue
             grep -qF -- "$_sp" "$_fx" 2>/dev/null && { _hit=1; break; }
         done <<DIFFEOF
-$DIFF_SCRIPTS
+$_fx_subjects
 DIFFEOF
         [ "$_hit" = 1 ] && _set_b="${_set_b}${_fx}
 "
@@ -461,6 +634,18 @@ done <<FXEOF
 $fixtures
 FXEOF
 
+# ORDER 2399-vsok: a fixture that drives the macOS VM (boots the guest through
+# the installed tray, execs in it) declares `# drives-vm: <why>` in its header,
+# and the preflight names it skipped unless this run opts in. It was selected
+# on 2026-11-26 because it names a path the diff touched, and it drove the
+# operator's VM through a stale dev tray for ~300 s. A bare `# drives-vm:` with
+# no reason is not a declaration.
+# BEGIN-DRIVES-VM
+_drives_vm() { # fixture path: 0 when it declares drives-vm and the run did not opt in
+    [ "${TILLANDSIAS_RELAY_DRIVE_VM:-0}" = 1 ] && return 1
+    grep -qE '^# drives-vm: [^ ]' "$1" 2>/dev/null
+}
+# END-DRIVES-VM
 if [ "$PLAN_MODE" != 1 ]; then
     _fx_ran=0
     while IFS= read -r _fx; do
@@ -468,7 +653,20 @@ if [ "$PLAN_MODE" != 1 ]; then
         _name="fixture:$(basename "$_fx" .sh)"
         _t="$(timing_now_ms)"
         _fx_ran=$((_fx_ran + 1))
-        if _cap bash "$_fx"; then
+        if _drives_vm "$_fx"; then
+            _item "$_name" skip-drives-vm 0
+            echo "skip:relay-preflight:$_name:drives-the-macos-vm — set TILLANDSIAS_RELAY_DRIVE_VM=1 to run it (2399-vsok)" >&2
+            continue
+        fi
+        # 2415-ea3h: a .lua fixture runs through the one runner; no runner is red
+        # (DEC_OUT says why), never a skip.
+        _fx_cmd=(bash "$_fx")
+        if [ "${_fx%.lua}" != "$_fx" ]; then
+            # 2419-8him: 175 Lua fixtures read TILLANDSIAS_PLAN_BIN or ..._SCRIPT_RUNNER_BIN and
+            # refuse without it, so the runner is named to the fixture as well as running it.
+            if _lua_runner "$_name"; then _fx_cmd=(env TILLANDSIAS_PLAN_BIN="$_lb" TILLANDSIAS_SCRIPT_RUNNER_BIN="$_lb" "$_lb" script run "$_fx"); else _fx_cmd=(sh -c 'printf "%s\n" "$1"; exit 3' _ "$DEC_OUT"); fi
+        fi
+        if _cap "${_fx_cmd[@]}"; then
             _item "$_name" ok "$_t"
         else
             _item "$_name" red "$_t"
@@ -515,8 +713,14 @@ if [ -n "$crate_dirs" ]; then
 $crate_dirs
 CDEOF
 fi
+# 2065-skdk: ANY headless source, not only src/tray/. The tray,listen-vsock
+# tests count what other modules register (mcp_socket.rs's tool list): #1034
+# changed only mcp_socket.rs and audio_studio.rs, skipped this pass, and was
+# evicted at the land gate on three tool-count pins.
+# BEGIN-TRAY-TRIGGER
 _tray_touched=0
-grep -q '^crates/tillandsias-headless/src/tray/' <<<"$DIFF_ALL" && _tray_touched=1
+grep -qE '^crates/tillandsias-headless/(src|tests)/|^crates/tillandsias-headless/Cargo\.toml$' <<<"$DIFF_ALL" && _tray_touched=1
+# END-TRAY-TRIGGER
 
 if [ "$PLAN_MODE" = 1 ]; then
     while IFS= read -r _cn; do
@@ -579,17 +783,15 @@ fi
 # ── phase 7: covering litmus, scoped (T4, 1437-yfuh) ────────────────────────
 litmus_run=0
 litmus_deferred=0
-if [ "$ALL_COVERING" = 1 ]; then
-    _lcs_out="$(bash "$SELF_DIR/litmus-covering-specs.sh" --relay-scope --all-covering "$BASE" 2>/dev/null || true)"
-else
-    _lcs_out="$(bash "$SELF_DIR/litmus-covering-specs.sh" --relay-scope "$BASE" 2>/dev/null || true)"
-fi
+_lcs_args=(--relay-scope); [ "$ALL_COVERING" != 1 ] || _lcs_args+=(--all-covering)
+_lcs_out="$(plan_lua_run "$SELF_DIR/lua/litmus-covering-specs.lua" -- "${_lcs_args[@]}" "$BASE" 2>/dev/null || true)"
 case "$_lcs_out" in
-    unavailable:*) ;;
-    *)
+    *ok:litmus-relay-scope:*)
         litmus_run="$(printf '%s\n' "$_lcs_out" | grep -c '^run:' || true)"
         litmus_deferred="$(printf '%s\n' "$_lcs_out" | grep -c '^deferred:' || true)"
         ;;
+    # 2908-tjnj: no answer is not "nothing covers it". The count below stays 0/0.
+    *) echo "relay-preflight: NOTICE — no covering litmus was selected or run: ${_lcs_out:-the query printed nothing}" >&2 ;;
 esac
 [ -n "${litmus_run:-}" ] || litmus_run=0
 [ -n "${litmus_deferred:-}" ] || litmus_deferred=0
@@ -637,12 +839,17 @@ if [ -n "$FIRST_FAIL_TOKEN" ]; then
     exit "$FIRST_FAIL_RC"
 fi
 
+# ORDER 2415-ea3h: zero selected is legitimate (a plan-only diff) but is not a
+# passing fixture run, so the count says not-run rather than 0. The ok: prefix
+# is an interface (land queue, pushgreen) and stays.
+_fx_field="$fixture_n"; [ "$fixture_n" = 0 ] && _fx_field=not-run
+
 if [ "$PLAN_MODE" = 1 ]; then
-    echo "ok:relay-preflight:plan:refs=${#refs[@]} deciders=$decider_n fixtures=$fixture_n crates=$crate_n litmus=${litmus_run}/${litmus_deferred}"
+    echo "ok:relay-preflight:plan:refs=${#refs[@]} deciders=$decider_n fixtures=$_fx_field crates=$crate_n litmus=${litmus_run}/${litmus_deferred}"
     timing_emit relay-preflight relay "$T0" 0
     exit 0
 fi
 
-echo "ok:relay-preflight:${MERGED_SHA}:refs=${#refs[@]} deciders=$decider_n fmt=${fmt_state} fixtures=$fixture_n crates=$crate_n litmus=${litmus_run}/${litmus_deferred}"
+echo "ok:relay-preflight:${MERGED_SHA}:refs=${#refs[@]} deciders=$decider_n fmt=${fmt_state} fixtures=$_fx_field crates=$crate_n litmus=${litmus_run}/${litmus_deferred}"
 timing_emit relay-preflight relay "$T0" 0
 exit 0

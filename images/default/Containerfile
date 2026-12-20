@@ -4,9 +4,15 @@
 # skills, and entrypoints. Rapidly rebuildable.
 ARG BASE_IMAGE=localhost/tillandsias-forge-base
 FROM ${BASE_IMAGE}
+# 1958-yfib: the image inherits its base layer's labels, so without this line it ships
+# the base's licence as ours (measured: fedora-minimal -> MIT, caddy -> Apache-2.0). The
+# label is Tillandsias's own recipe; every base image and package it carries is
+# credited, with its upstream licence, in docs/credits/stack.v1.json.
+LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
 
 # ── Environment exports for diagnostics and agent discovery ─────
 ENV TILLANDSIAS_CHEATSHEETS=/opt/cheatsheets \
+    TILLANDSIAS_RESEARCH=/opt/research \
     DART_ROOT=/opt/dart-sdk \
     FLUTTER_ROOT=/opt/flutter \
     NODE_USE_SYSTEM_CA=1
@@ -44,10 +50,49 @@ RUN mkdir -p /home/forge/src \
 COPY cheatsheets/ /opt/cheatsheets-image/
 COPY cheatsheet-sources/ /opt/cheatsheet-sources/
 
+# ── Research library (spec:research-records) ───────────────────
+# Non-technical, provenance-backed research the cheatsheets do not hold.
+# Read-only in the forge; projects pull records into their own research/.
+COPY research/ /opt/research/
+
 # ── Shared library ─────────────────────────────────────────────
 RUN mkdir -p /usr/local/lib/tillandsias
 COPY lib-common.sh /usr/local/lib/tillandsias/lib-common.sh
 COPY codex-safe-state.sh /usr/local/lib/tillandsias/codex-safe-state.sh
+# 1750-a4re: the Bash command policy for Claude in EVERY forge, not only in
+# Tillandsias checkouts. policy-bin/tillandsias-plan is a static musl build
+# staged by scripts/build-forge-plan-bin.sh (a build artifact, never committed;
+# the release's nix build always stages it). bash-policy-hook is what
+# config-overlay/claude/settings.json names, and it refuses every command when
+# no binary can decide (fails closed).
+# 2690-3msj, THE STAGING CONTRACT shared by every platform's image build
+# (Linux, macOS, and the Windows guest): the binary MUST be at
+# images/default/policy-bin/tillandsias-plan in the build context, or this
+# build stops with refused:forge-image:no-plan-binary. It used to build
+# silently without it, and that forge refused every Bash command and every
+# `tillandsias-plan script run --helper` caller did nothing. The only opt-out
+# is TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 (a build arg; the headless image build
+# forwards the env var of that name), which gives skip:forge-image:no-plan-binary.
+ARG TILLANDSIAS_FORGE_PLAN_OPTIONAL=0
+# 1788-qlwq: the same binary is also on PATH (/usr/local/bin is on both the
+# login and the non-login PATH), so a new project's discipline hook stubs and
+# install-hooks find it; before this every stub refused with no-plan-binary.
+# A source-built copy in ~/.local/bin still wins in login shells.
+COPY policy-bin/ /usr/local/lib/tillandsias/policy-bin/
+COPY bash-policy-hook /usr/local/lib/tillandsias/bash-policy-hook
+RUN chmod 0755 /usr/local/lib/tillandsias/bash-policy-hook \
+    && if [ -e /usr/local/lib/tillandsias/policy-bin/tillandsias-plan ]; then \
+           chmod 0755 /usr/local/lib/tillandsias/policy-bin/tillandsias-plan \
+           && ln -sf /usr/local/lib/tillandsias/policy-bin/tillandsias-plan /usr/local/bin/tillandsias-plan \
+           && /usr/local/bin/tillandsias-plan --version; \
+       elif [ "$TILLANDSIAS_FORGE_PLAN_OPTIONAL" = 1 ]; then \
+           echo "WARNING: TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 honoured — skip:forge-image:no-plan-binary: this forge has no bash-policy decider (it refuses every Claude Bash command) and every tillandsias-plan helper is disabled (2690-3msj)" >&2; \
+       else \
+           echo "refused:forge-image:no-plan-binary — images/default/policy-bin/tillandsias-plan was not staged into the build context (2690-3msj)" >&2; \
+           echo "  why: without it the forge refuses every Claude Bash command and every tillandsias-plan helper does nothing" >&2; \
+           echo "  remedy: bash scripts/build-forge-plan-bin.sh before the image build; to build without it on purpose set TILLANDSIAS_FORGE_PLAN_OPTIONAL=1" >&2; \
+           exit 1; \
+       fi
 COPY brew-tools-allowlist.txt /usr/local/lib/tillandsias/brew-tools-allowlist.txt
 COPY brew-shim-exec.sh /usr/local/bin/tillandsias-brew-shim-exec
 # 767-nkkq: minimal PID-1 crash supervision for non-interactive harness runs —
@@ -57,6 +102,14 @@ COPY harness-supervisor.sh /usr/local/bin/harness-supervisor
 # 1385-h6uz: announce each opencode tool call as it STARTS (opencode run prints
 # a call only on completion, so a long build was silent for hours).
 COPY opencode-tool-start-follower.sh /usr/local/bin/opencode-tool-start-follower
+# 2957-d7vr: the final assistant text and tool count of the last opencode run,
+# read from opencode.db, for the supervisor's continue-until-DONE check.
+COPY opencode-session-tail.sh /usr/local/bin/opencode-session-tail
+# Model:/Lane: commit trailers for the prepare-commit-msg hook (order 2886-qv5i).
+COPY model-provenance.sh /usr/local/bin/tillandsias-model-provenance
+# 1941-rlim: a provider usage limit is reported as itself and holds later
+# launches; sourced by the follower, harness-supervisor and the entrypoint.
+COPY lib-provider-limit.sh /usr/local/lib/tillandsias/lib-provider-limit.sh
 COPY vault-cli.sh /usr/local/bin/vault-cli.sh
 COPY codex-device-auth.sh /usr/local/bin/codex-device-auth
 COPY codex-oauth-vault.sh /usr/local/bin/codex-oauth-vault
@@ -74,6 +127,26 @@ COPY lib-localized-errors.sh /usr/local/lib/tillandsias/lib-localized-errors.sh
 # Sourced by lib-common.sh from its own directory; kept separate so litmus can
 # exercise the state grammar with a stubbed curl outside the image.
 COPY lib-inference-state.sh /usr/local/lib/tillandsias/lib-inference-state.sh
+# @trace order:2049-y7k8 — the Lua bodies of the ported helpers (openspec
+# forge-lua-helpers), run by `tillandsias-plan script run --helper`. Each
+# lib-*.sh finds its module at /usr/local/lib/tillandsias/lua/; without this
+# COPY a ported helper reports probe-tool-missing in every built forge.
+COPY lua/ /usr/local/lib/tillandsias/lua/
+
+# 2067-faum (operator ruling 2026-11-09): Lua, Rust and Go are ALWAYS in the
+# forge; agents are told to prefer them in that order. They come from
+# Containerfile.base; this layer refuses to finish if one went missing.
+# scripts/lua/check-forge-languages.lua --containerfile pins this line.
+RUN for t in lua cargo rustc go; do command -v "$t" >/dev/null || { echo "FATAL: $t missing from the forge (2067-faum: Lua, Rust and Go are always available)" >&2; exit 1; }; done
+# @trace order:1264-s4id — push capability (can this forge push to THIS repo?),
+# read from the mirror's verdict; sourced by lib-common.sh from its directory.
+COPY lib-push-capability.sh /usr/local/lib/tillandsias/lib-push-capability.sh
+# @trace order:1874-6p63 — the lane MCP socket's state, side-effect free.
+# Sourced by lib-common.sh from its own directory and by tillandsias-doctor.
+COPY lib-lane.sh /usr/local/lib/tillandsias/lib-lane.sh
+# @trace order:1951-vv5m — the background family for flaky-optional installs
+# and its first-use shims; sourced by lib-common.sh start_flaky_installs.
+COPY lib-flaky-installs.sh /usr/local/lib/tillandsias/lib-flaky-installs.sh
 # @trace order:569 — expert capability skew (now vs after-relaunch vs blocked).
 # Sourced by BOTH lib-common.sh (from its own directory) and the forge-plan MCP
 # wrapper (which cannot source lib-common.sh: that file hard-fails on the vendor
@@ -87,6 +160,30 @@ COPY lib-expert-capability.sh /usr/local/lib/tillandsias/lib-expert-capability.s
 # COPY is dropped, forge discovery reports `project_engine: state=unknown ...
 # probe=helper-missing` instead of a verdict — named, never silent.
 COPY lib-project-engine-capability.sh /usr/local/lib/tillandsias/lib-project-engine-capability.sh
+# @trace order:2047-ci2k — sourced by lib-common.sh from its own directory
+# (embed endpoint, ledger freshness) and by both MCP wrappers via
+# /usr/local/lib/tillandsias/ (experts probe, MCP build id). They existed in the
+# tree and were never copied, so a built forge silently took every fallback.
+# scripts/lua/check-forge-lib-copies.lua refuses a sourced lib with no COPY.
+COPY lib-embed-endpoint.sh /usr/local/lib/tillandsias/lib-embed-endpoint.sh
+# Generic Local Experts corpus (checkout + cheatsheet bundle) for projects with
+# no scripts/spec-index-ensure.sh; run by lib-common.sh (ensure_forge_spec_index,
+# start_expert_serve_fail_soft).
+COPY forge-expert-corpus.sh /usr/local/lib/tillandsias/forge-expert-corpus.sh
+COPY lib-experts-probe.sh /usr/local/lib/tillandsias/lib-experts-probe.sh
+COPY lib-ledger-freshness.sh /usr/local/lib/tillandsias/lib-ledger-freshness.sh
+COPY lib-mcp-build-id.sh /usr/local/lib/tillandsias/lib-mcp-build-id.sh
+# 2473-ocla: Lemonade model config for the forge OpenCode lanes.
+COPY lib-local-models.sh /usr/local/lib/tillandsias/lib-local-models.sh
+# 2550-lrtr: the in-forge OpenCode router (mode "Router LemonadeLocal"), run by
+# node from the image; started by opencode_router_start in lib-local-models.sh.
+COPY opencode-router.mjs /usr/local/lib/tillandsias/opencode-router.mjs
+# 2574-lmrc: the per-host role map the router reads beside itself.
+COPY local-models-roles.json /usr/local/lib/tillandsias/local-models-roles.json
+# 2882-23cm: the slim first-turn step (applies a small tier's first_turn_prompt,
+# measures the first turn with the project's AGENTS.md, drops pieces to fit).
+COPY opencode-first-turn.mjs /usr/local/lib/tillandsias/opencode-first-turn.mjs
+COPY opencode-first-turn.json /usr/local/lib/tillandsias/opencode-first-turn.json
 
 # ── Entrypoints ────────────────────────────────────────────────
 COPY entrypoint.sh /usr/local/bin/tillandsias-entrypoint.sh
@@ -95,6 +192,8 @@ COPY entrypoint-forge-opencode-web.sh /usr/local/bin/entrypoint-forge-opencode-w
 COPY entrypoint-forge-claude.sh /usr/local/bin/entrypoint-forge-claude.sh
 COPY entrypoint-forge-codex.sh /usr/local/bin/entrypoint-forge-codex.sh
 COPY entrypoint-forge-antigravity.sh /usr/local/bin/entrypoint-forge-antigravity.sh
+COPY entrypoint-forge-copilot.sh /usr/local/bin/entrypoint-forge-copilot.sh
+COPY entrypoint-forge-local-models.sh /usr/local/bin/entrypoint-forge-local-models.sh
 COPY entrypoint-terminal.sh /usr/local/bin/entrypoint-terminal.sh
 COPY sse-keepalive-proxy.js /usr/local/bin/sse-keepalive-proxy.js
 RUN chmod +x /usr/local/bin/tillandsias-entrypoint.sh \
@@ -103,10 +202,14 @@ RUN chmod +x /usr/local/bin/tillandsias-entrypoint.sh \
              /usr/local/bin/entrypoint-forge-claude.sh \
              /usr/local/bin/entrypoint-forge-codex.sh \
              /usr/local/bin/entrypoint-forge-antigravity.sh \
+             /usr/local/bin/entrypoint-forge-copilot.sh \
+             /usr/local/bin/entrypoint-forge-local-models.sh \
              /usr/local/bin/entrypoint-terminal.sh \
              /usr/local/bin/tillandsias-brew-shim-exec \
              /usr/local/bin/harness-supervisor \
              /usr/local/bin/opencode-tool-start-follower \
+             /usr/local/bin/opencode-session-tail \
+             /usr/local/bin/tillandsias-model-provenance \
              /usr/local/bin/vault-cli.sh \
              /usr/local/bin/codex-device-auth \
              /usr/local/bin/codex-oauth-vault \
@@ -147,6 +250,10 @@ COPY config-overlay/opencode/instructions/ /home/forge/.config/opencode/instruct
 # so a runtime host overlay (once wired) can override these defaults.
 COPY config-overlay/opencode/config.json /home/forge/.config-overlay/opencode/config.json
 COPY config-overlay/opencode/tui.json /home/forge/.config-overlay/opencode/tui.json
+# config.json names every instruction file by its .config-overlay path, and the
+# slim first turn reads them there (2921-xsns). Without this copy OpenCode ran
+# with no forge guidance at all and the slim prompt was silently not applied.
+COPY config-overlay/opencode/instructions/ /home/forge/.config-overlay/opencode/instructions/
 COPY config-overlay/mcp/ /home/forge/.config-overlay/mcp/
 # @trace spec:forge-environment-discoverability, order:568
 # Claude keeps OAuth and project state in ~/.claude.json, so its entrypoint
@@ -157,6 +264,10 @@ COPY config-overlay/claude/mcp.json /home/forge/.config-overlay/claude/mcp.json
 # launch by seed_claude_pretooluse_hook so every forge session on any project
 # runs it (operator ruling 1, 2026-09-27).
 COPY config-overlay/claude/settings.json /home/forge/.config-overlay/claude/settings.json
+# @trace spec:forge-environment-discoverability, order:1678-62p7
+# Antigravity reads MCP configuration from ~/.gemini/config/mcp_config.json.
+COPY config-overlay/antigravity/mcp_config.json /home/forge/.config-overlay/antigravity/mcp_config.json
+COPY config-overlay/copilot/mcp-config.json /home/forge/.config-overlay/copilot/mcp-config.json
 
 # ── Shell configs ──────────────────────────────────────────────
 RUN mkdir -p /etc/skel/.config/fish
@@ -200,12 +311,59 @@ RUN mkdir -p /opt/agents/tillandsias-cli/bin
 COPY cli/tillandsias-inventory /opt/agents/tillandsias-cli/bin/tillandsias-inventory
 COPY cli/tillandsias-services /opt/agents/tillandsias-cli/bin/tillandsias-services
 COPY cli/tillandsias-models /opt/agents/tillandsias-cli/bin/tillandsias-models
+# Order 482d: byte-identical copies of the canonical tier table + ollama
+# adapter (images/inference/tiers/); tillandsias-models' tier_for reads them.
+COPY cli/tiers/ /opt/agents/tillandsias-cli/share/tiers/
 COPY cli/tellme /opt/agents/tillandsias-cli/bin/tellme
+# order 1864-qymj: Lua helpers for asserted multi-edits and conflict hunks.
+COPY cli/lua-edit /opt/agents/tillandsias-cli/bin/lua-edit
+COPY cli/lua-conflict /opt/agents/tillandsias-cli/bin/lua-conflict
+# 1874-6p63: one command reporting lane, MCP, router, toolchain and cache health.
+COPY cli/tillandsias-doctor /opt/agents/tillandsias-cli/bin/tillandsias-doctor
+# 1637-5765: `flutter` runs in the shared tillandsias-flutter sibling image,
+# prepared on first use; this is only the client (python3, the lane socket).
+COPY cli/flutter /opt/agents/tillandsias-cli/bin/flutter
+# 2959-c7x8: `lean`, `lake`, `elan` and `lean-mcp` run in the opt-in tillandsias-lean
+# sibling image, prepared on first use; one Lua front, the name picks the program.
+COPY cli/lean /opt/agents/tillandsias-cli/bin/lean
+# 2998-pend: answers MCP while that image is prepared, from the pinned server's own replies.
+COPY cli/lean-mcp-front.lua cli/lean-mcp-snapshot.jsonl /usr/local/lib/tillandsias/
+# 2005-ccli: content-addressed per-project stage cache (python3, no privilege).
+COPY cli/tillandsias-cache /opt/agents/tillandsias-cli/bin/tillandsias-cache
+# 2005-ccli slice 2: dry-run blast radius and cost of a change (python3).
+COPY cli/tillandsias-impact /opt/agents/tillandsias-cli/bin/tillandsias-impact
+# 2007-uvtl: re-compose the trust bundle after an enclave CA rotation (python3, openssl).
+COPY cli/tillandsias-trust /opt/agents/tillandsias-cli/bin/tillandsias-trust
+# 2007-hear: a listening page for a folder of audio candidates (python3).
+COPY cli/tillandsias-listen /opt/agents/tillandsias-cli/bin/tillandsias-listen
+# 2006-srcr: how full /home/forge/src is, what to move, and its high-water mark (python3).
+COPY cli/tillandsias-room /opt/agents/tillandsias-cli/bin/tillandsias-room
+# 2067-dwqd: run a heavy job inside the forge's real budget (queue, headroom,
+# thread caps, process-tree kill on sustained memory pressure); stock Lua 5.4.
+COPY cli/forge-guard /opt/agents/tillandsias-cli/bin/forge-guard
+# 1874-pn3s: `flutter` is now a shell front that runs this lane client when the
+# lane is ready, else a cached SDK from the project cache, else a typed refusal.
+COPY cli/flutter-lane /opt/agents/tillandsias-cli/libexec/flutter-lane
+RUN chmod +x /opt/agents/tillandsias-cli/libexec/flutter-lane
 RUN chmod +x /opt/agents/tillandsias-cli/bin/* \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-inventory /usr/local/bin/tillandsias-inventory \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-services /usr/local/bin/tillandsias-services \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-models /usr/local/bin/tillandsias-models \
-    && ln -sf /opt/agents/tillandsias-cli/bin/tellme /usr/local/bin/tellme
+    && ln -sf /opt/agents/tillandsias-cli/bin/tellme /usr/local/bin/tellme \
+    && ln -sf /opt/agents/tillandsias-cli/bin/lua-edit /usr/local/bin/lua-edit \
+    && ln -sf /opt/agents/tillandsias-cli/bin/lua-conflict /usr/local/bin/lua-conflict \
+    && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-doctor /usr/local/bin/tillandsias-doctor \
+    && ln -sf /opt/agents/tillandsias-cli/bin/flutter /usr/local/bin/flutter \
+    && ln -sf /opt/agents/tillandsias-cli/bin/lean /usr/local/bin/lean \
+    && ln -sf /opt/agents/tillandsias-cli/bin/lean /usr/local/bin/lake \
+    && ln -sf /opt/agents/tillandsias-cli/bin/lean /usr/local/bin/elan \
+    && ln -sf /opt/agents/tillandsias-cli/bin/lean /usr/local/bin/lean-mcp \
+    && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-cache /usr/local/bin/tillandsias-cache \
+    && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-impact /usr/local/bin/tillandsias-impact \
+    && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-trust /usr/local/bin/tillandsias-trust \
+    && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-listen /usr/local/bin/tillandsias-listen \
+    && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-room /usr/local/bin/tillandsias-room \
+    && ln -sf /opt/agents/tillandsias-cli/bin/forge-guard /usr/local/bin/forge-guard
 
 # ── Skills mapping ─────────────────────────────────────────────
 # @trace
@@ -217,6 +375,16 @@ COPY skills/ /opt/skills/
 # @trace spec:environment-runtime
 RUN mkdir -p /etc/tillandsias/locales
 COPY locales/ /etc/tillandsias/locales/
+
+# ── Forge marker (order 2354-5biy, operator ruling 2026-11-27) ─
+# This file is what makes a container a forge (host_kind=forge) for the
+# command policy, however it was started: the launcher, podman exec or
+# queue.submit. It is owned by root, mode 0444, written before USER 1000, so
+# the unprivileged agent can neither change it nor plant one elsewhere.
+# Neither TILLANDSIAS_HOST_KIND nor /run/.containerenv is evidence on its own.
+# @trace spec:command-policies
+RUN printf 'kind=forge\n' > /etc/tillandsias/forge \
+    && chown 0:0 /etc/tillandsias/forge && chmod 0444 /etc/tillandsias/forge
 
 # ── Fix ownership ──────────────────────────────────────────────
 RUN chown -R 1000:1000 /home/forge /opt

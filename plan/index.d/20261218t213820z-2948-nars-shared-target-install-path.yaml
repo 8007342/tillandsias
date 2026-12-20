@@ -1,0 +1,24 @@
+packets:
+  - packet_id: build-install-reads-shared-target
+    order: 2948-nars
+    title: "build.sh --install looks for the musl launcher in the checkout's target/ while the shared CARGO_TARGET_DIR built it"
+    status: in_progress
+    priority: p3
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - build.sh
+      - scripts/lua/test-build-install-uses-cargo-target-dir.lua
+      - openspec/litmus-tests/litmus-build-install-uses-cargo-target-dir.yaml
+      - openspec/litmus-bindings.yaml
+    verifiable_closure: "litmus:build-install-uses-cargo-target-dir"
+    context: |
+      Measured on yoga 2026-12-18: from worktree tillandsias-wt-prof, shared-target exported
+      CARGO_TARGET_DIR=/var/home/tlatoani/claudia/tillandsias/target; the launcher was built there (08:51);
+      build.sh then refused "Portable headless launcher not found at <worktree>/target/x86_64-unknown-linux-musl/...".
+      The relayed musl clippy failure on libc::time_t (clock_sync.rs:37) did not reproduce on yoga
+      (libc 0.2.186, rustc 1.99.0): 0 time_t warnings with or without a fix, so no change was made there.
+      musl clippy -D warnings fails instead on capability.rs render_claims, used only by tests (every target).
+    exit_criteria:
+      - "every build.sh read of a cargo OUTPUT binary resolves through ${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}"

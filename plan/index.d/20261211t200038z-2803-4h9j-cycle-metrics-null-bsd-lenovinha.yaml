@@ -1,0 +1,20 @@
+packets:
+  - packet_id: cycle-metrics-lua-slices-treat-json-null-as-missing-and-cut-the-token-window-on-bsd-date
+    order: 2803-4h9j
+    status: ready
+    kind: fix
+    priority: p2
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T20:00:38Z'
+    title: |
+      cycle-metrics Lua slices 1-2: a JSON null reads as missing (as jq's // does), and the token
+      window's cutoff falls back to BSD date -v as the .sh does (darwin parity reds, macbookair 2026-12-11)
+    exit_criteria:
+      - 'A null step/tool/completed is treated as missing in metrics_flow.lua and metrics_experts.lua, with parity arms'
+      - 'The token window cutoff uses date -d, then date -v, as the .sh; test-cycle-metrics-flow-parity is green on darwin'
+    unscoreable: "closure is the two parity fixtures green with the new arms, and a darwin run recorded"
+    notes: |
+      Found by macbookair (2026-12-11): json.parse returns null as a userdata that is not == json.null;
+      flow-parity arms 1 and 7 red on darwin on trunk.

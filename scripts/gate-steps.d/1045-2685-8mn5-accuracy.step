@@ -1,0 +1,12 @@
+# Gate step 2685-8mn5 (C2) — the Local Experts accuracy grader: a present item
+# must rank its file within top_k and above every not_above path, an absent
+# item must fall under the refusal floor, and every verdict names the embedder.
+# Hermetic: graded from recorded experts-retrieve objects, no endpoint.
+#
+# STEP_SCRIPT is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking the Local Experts accuracy grader (2685-8mn5 C2)"
+STEP_LUA="scripts/lua/test-experts-accuracy.lua"
+STEP_ERROR="scripts/lua/check-experts-accuracy.lua no longer grades misses, ranking or false-accepts as red (2685-8mn5) — see the FAIL lines above"
+STEP_OK="experts accuracy fixture passed"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-08 darwin ok:experts-accuracy-fixture:11 arms"
+STEP_READS="scripts/lua/test-experts-accuracy.lua scripts/lua/check-experts-accuracy.lua"

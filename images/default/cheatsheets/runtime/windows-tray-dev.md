@@ -24,7 +24,7 @@ committed_for_project: true
 Win32 `NotifyIcon` binary `tillandsias-tray.exe`) on a Windows MSVC host.
 This is the windows-next architecture: a thin native tray driving ONE Fedora
 WSL2 VM (headless + podman enclave) over vsock. NOT the older src-tauri /
-podman-machine line — see the superseded `windows-native-dev-build.md`.
+podman-machine line, which is gone.
 
 ## Toolchain (one-time)
 
@@ -88,6 +88,6 @@ This host follows the distributed-work canon (`methodology/distributed-work.yaml
   `git branch --show-current` before plan/code writes — it is easy to still be
   on the wrong branch from a prior step. A local `linux-next` also goes stale
   fast; merge `origin/linux-next` explicitly, not the local branch.
-- `cheatsheets/INDEX.md` is AUTO-GENERATED (`scripts/regenerate-cheatsheet-index.sh`)
+- `cheatsheets/INDEX.md` is AUTO-GENERATED (`scripts/lua/regenerate-cheatsheet-index.lua`)
   from each file's frontmatter — never hand-edit it.
 - Never push to `main`/`linux-next`/`osx-next` **code**; never force-push.

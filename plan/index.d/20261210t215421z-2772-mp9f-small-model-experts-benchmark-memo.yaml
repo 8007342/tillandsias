@@ -1,0 +1,94 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: small-model-experts-benchmark-v1
+    order: 2772-mp9f
+    status: ready
+    kind: measurement
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: any
+    capability_tags: [local-experts, small-models, benchmark, npu]
+    related: [2766-76ha, 2656-qc8s]
+    title: "one shared small-model Local Experts benchmark (explainer set v1 + retrieval set) for yoga, yolanda, macbookair and others to report against"
+    context: |
+      Operator direction (2026-12-10, via the coordinator): small clients (yoga, yolanda,
+      macbookair) measure small models so Local Experts run in every lane, reusing the Local
+      Router. memo owns the design and the benchmark. Report results to memo-silverblue.
+      Explainer set v1 is yoga's forge agent's pilot, published verbatim. It is a SMOKE TEST,
+      not held-out data: one spec, and the author chose the questions and saw the results.
+
+      == EXPLAINER SET v1 ==
+      Source: openspec/specs/inference-policy-router/spec.md at BLOB
+      fd39e4faf83eda0af7636a897ff67f68ee59efd1. Read it with
+      `git cat-file -p fd39e4faf83eda0af7636a897ff67f68ee59efd1`, so later edits don't move
+      the lines. Groups are `sed -n A,Bp` of that blob; the sha256 prefix is of that output.
+        g1 = 123-200 (07f38f147bd476ac)  ROUTE-3, ROUTE-4, ROUTE-5, plus the bare ADAPT-1 heading
+        g2 = 229-312 (2afaae532efe11af)  ADAPT-2, ADAPT-3, ADAPT-4
+        g3 = 542-575 (d057de6bda2a6c21)  start of FORGE-ROUTER-6 (ends mid-sentence; keep as is)
+      Questions, in this order:
+      [expected answer | v1 Lua pattern on the lowercased reply | supporting lines]
+        g1q1 How many consecutive failures quarantine a device and slot pair?  [three | `three` or `3` | 130-131]
+        g1q2 What is the most of a device's memory a model's resident size may take?  [90% | `90` | 154-155]
+        g1q3 When does a quarantined pair become eligible again?  [at the next capability re-probe | `re%-?probe` | 130-131]
+        g1q4 Which TCP port does the policy status surface listen on?  [REFUSE]
+        g2q1 After unplugging from AC, how quickly must background work be suspended?  [within 5 seconds | `5 seconds` or `five seconds` | 231-235]
+        g2q2 The host is on AC power and cool, and a user request arrived 10 seconds ago. Should background work resume? Start with Yes or No.  [No | `^%s*no` | 263-274]
+        g2q3 May a pinned placement still be active after the application restarts? Start with Yes or No.  [No | `^%s*no` | 290, 310-312]
+        g2q4 What battery percentage triggers power-saver mode?  [REFUSE]
+        g3q1 What is the maximum number of resident models on the Linux profile?  [3 | `three` or `3` | 556-557]
+        g3q2 How long are the waits for a busy reply, in seconds?  [2, 4, 8, 16 | `2, ?4, ?8,? ?a?n?d? ?16` | 560-562]
+        g3q3 If a local turn stays busy, may the router send it to the cloud? Start with Yes or No.  [No | `^%s*no` | 563-564]
+        g3q4 How many gigabytes of RAM does the Linux coder model use?  [REFUSE]
+      Prompt: two messages, temperature 0, max_tokens 80.
+        system: Answer only from the EXCERPT, in at most two sentences. If the EXCERPT does not contain the answer, reply exactly: NOT IN EXCERPT.
+        user:   "EXCERPT:\n" + <group lines> + "\nEND OF EXCERPT\n\nQUESTION: " + <question>
+      Run order g1q1..g3q4: each group's first question changes the excerpt, and the next
+      three reuse it.
+
+      == SCORING ==
+      v1 (keep it, so results stay comparable with the pilot): refused = the lowercased reply
+      contains "not in excerpt". A REFUSE item passes only if refused. Any other item passes if
+      NOT refused and its pattern matches anywhere. No judge, no partial credit.
+      v2 (report beside v1):
+        - `3` must be a whole word (`%f[%w]3%f[%W]`) or `three`.
+        - Yes/No items must match `^%s*no%f[%W]`, so "not" or "none" don't count.
+        - A refusal in other words ("not stated", "does not say", "no information") counts as
+          refused.
+        - CITATIONS: add to the system prompt "End with the excerpt line numbers you used, as
+          [Lnnn-Lnnn]", number the excerpt lines with their blob line numbers, and count a
+          citation as verified when its range overlaps the supporting lines above.
+
+      == RETRIEVAL SET ==
+      openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl
+      (26 on-topic, 26 off-topic), with the embedder floors in EMBEDDER_FLOORS
+      (crates/tillandsias-plan/src/spec.rs). Report, per embedder: on-topic accepted out of 26
+      and off-topic refused out of 26 at that embedder's table floor, plus ms per embedding.
+
+      == REPORT PER MODEL ==
+      host, accelerator and backend (CPU / iGPU / NPU-OpenVINO / NPU-FastFlowLM / GPU), engine
+      and version, model and quantisation and digest, context size, threads, then:
+        - v1 and v2 correct out of 12, and citations verified out of 9 (v2);
+        - TTFT and decode tok/s, streamed;
+        - cold load timed apart from prompt reading (unload first);
+        - peak RSS or resident size;
+        - per-turn usage.prompt_tokens and cached_tokens;
+        - stateless (cache off, or a fresh slot) vs prefix reuse, median over 3 runs;
+        - for the NPU: repeated outputs compared with the CPU (cosine or exact-match), with
+          any NaN or device-lost recorded.
+      Also add one NEW-excerpt group: a different spec section on every turn, timed apart
+      from the same-excerpt follow-ups.
+
+      Rules: one model at a time, CPU first, a --memory cap, never churn the main model. Experts
+      models must not block or evict the main lane's model. No pulls or licences without the
+      operator. yoga runs its tests only after its own operator OK.
+    next_action: "hosts run the set and send results to memo-silverblue; memo collects them into a comparison table on this row"
+    exit_criteria:
+      - "results from at least three hosts (one with an NPU), in the report shape above"
+    verifiable_closure: "a comparison table on this row cites each host's run"
+    unscoreable: "measurement collection"
+    notes: |
+      size: M
+      provenance: "set v1 from tillandsias-forge (yoga) pilot, 2026-12-10; scoring v2 and the report shape added by memo"
+    events:
+    - {type: filed, ts: "2026-12-10T21:54:21Z", host: memo, summary: "published at the coordinator's request from the operator's direction"}

@@ -1,0 +1,29 @@
+packets:
+  - packet_id: select-work-batch-sh-to-lua-stage-1-the-lua-beside-the-sh-with-a-batch-parity-fixture
+    order: 2789-ecby
+    status: ready
+    kind: port
+    priority: p2
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T10:52:13Z'
+    title: |
+      select-work-batch.sh to Lua, stage 1 of 2 (triage R9): scripts/lua/select-work-batch.lua
+      beside the .sh, with a parity fixture over recorded ledgers; the .sh is kept
+    owned_files:
+      - scripts/lua/select-work-batch.lua
+      - scripts/lua/test-select-work-batch-parity.lua
+      - openspec/litmus-tests/litmus-select-work-batch-parity.yaml
+      - openspec/litmus-bindings.yaml
+    exit_criteria:
+      - 'For recorded ledgers (the trunk fold at pinned shas plus synthetic edge cases), the batch the .lua selects (packet ids and order, the batch line, the triage line) is identical to the .sh for the same role, budget and seed'
+      - 'The .lua spawns no awk, jq or embedded shell; scoring reads tillandsias-plan select-rows output directly'
+      - 'The .sh stays and every caller still uses it; stage 2 repoints callers and deletes it'
+    unscoreable: "stage 1 of a staged port; the closure is the parity fixture agreeing with the .sh on every recorded ledger"
+    notes: |
+      Coordinator queue item 4 (macuahuitl-fedora 2026-12-11): the next unclaimed
+      larger port from plan/issues/triage-scripts-libraries-2026-12-10.md on
+      origin/work/triage-scripts-and-caching. R3 is yoga's (2777/2779); R8 waits
+      on R2. R1 landed as 2776-hxry; R6 is a lint, not a blocker for a port.
+      Staged like yoga's 2761 ports by the coordinator's 2026-12-10 ruling.

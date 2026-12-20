@@ -17,7 +17,7 @@ preconditions:
 
 critical_path:
   - step: "query which toolbox is in use by default"
-    command: "grep -n 'TOOLBOX_NAME\\|tillandsias' scripts/build.sh | head -5"
+    command: "grep -n 'TOOLBOX_NAME\\|tillandsias' build.sh | head -5"
     timeout_ms: 3000
     expected_behavior: "build.sh references tillandsias toolbox"
 
@@ -93,4 +93,4 @@ observability:
 
 rollback:
   on_failure: "verify build.sh passes correct isolation flags to podman/toolbox"
-  command: "grep -n 'toolbox run\\|--cap-drop\\|--userns' scripts/build.sh | head -10"
+  command: "grep -n 'toolbox run\\|--cap-drop\\|--userns' build.sh | head -10"

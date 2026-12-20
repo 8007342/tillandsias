@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: ensure-enclave-for-project-calls-ensure-enclave-network-before-it-starts-router-or-containers
+    field: status
+    value: obsoleted
+    ts: "2026-12-07T05:47:35Z"
+    host: lenovinha
+
+events:
+  - packet_id: ensure-enclave-for-project-calls-ensure-enclave-network-before-it-starts-router-or-containers
+    event:
+      type: note
+      ts: "2026-12-07T05:47:35Z"
+      host: lenovinha
+      summary: |-
+        superseded: trunk 054c005a8 (2309-fa7q, #1509, landed 2026-11-24) made the same fix this row made (ensure_enclave_for_project credited through container_deps::ensure_forge_launch) in the shell helper; the Lua port re-pushed as 2663-p6bf carries it. PR #1183 closed.

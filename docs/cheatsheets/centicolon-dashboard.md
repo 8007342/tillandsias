@@ -7,7 +7,7 @@ sources:
   - methodology/proximity.yaml
   - methodology/versioning.yaml
   - methodology/litmus-centicolon-wiring.yaml
-  - scripts/update-convergence-dashboard.sh
+  - scripts/lua/update-convergence-dashboard.lua
 authority: internal
 status: draft
 tier: bundled
@@ -24,7 +24,7 @@ tier: bundled
 - Canonical score shape: `methodology/proximity.yaml`
 - Release dashboard requirements: `methodology/versioning.yaml`
 - Litmus-to-metric wiring: `methodology/litmus-centicolon-wiring.yaml`
-- Renderer: `scripts/update-convergence-dashboard.sh`
+- Renderer: `scripts/lua/update-convergence-dashboard.lua`
 
 ## Canonical Inputs
 
@@ -34,8 +34,8 @@ tier: bundled
 
 ## Canonical Outputs
 
-- `docs/convergence/centicolon-dashboard.md`
-- `docs/convergence/centicolon-dashboard.json`
+- `target/convergence/centicolon-dashboard.md` (local; not committed since 2066-obsv)
+- `target/convergence/centicolon-dashboard.json` (local; not committed since 2066-obsv)
 - `target/convergence/summary.md`
 
 ## Visual Contract
@@ -49,7 +49,7 @@ tier: bundled
 ## Regeneration
 
 ```bash
-scripts/update-convergence-dashboard.sh
+tillandsias-plan script run scripts/lua/update-convergence-dashboard.lua
 ```
 
 ## Cadence
@@ -83,6 +83,4 @@ scripts/update-convergence-dashboard.sh
 
 ## Related
 
-- [CentiColon dashboard MD](</var/home/machiyotl/src/tillandsias/docs/convergence/centicolon-dashboard.md:1>)
-- [CentiColon dashboard JSON](</var/home/machiyotl/src/tillandsias/docs/convergence/centicolon-dashboard.json:1>)
-- [Renderer script](</var/home/machiyotl/src/tillandsias/scripts/update-convergence-dashboard.sh:1>)
+- [Renderer script](../../scripts/lua/update-convergence-dashboard.lua)

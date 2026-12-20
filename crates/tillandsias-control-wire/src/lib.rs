@@ -715,6 +715,12 @@ pub enum ControlMessage {
     /// field that says so is cheaper than a constant nobody can find when it
     /// changes.
     ///
+    /// The guest ALWAYS answers exactly one frame: `IssueAck { seq_acked }`
+    /// once the target is recorded, or `Error`. It was silent on success until
+    /// 1509-kf4d, and the host client's `request` (which returns the NEXT
+    /// inbound frame) then took the reply owed to the request after it. The
+    /// version binding above is why adding the ack needs no wire bump.
+    ///
     /// @trace spec:vsock-transport
     SetVsockForwardTarget { cid: u32, port: u32 },
     /// In-VM headless → host: emitted when a flow or dependency state transition occurs.
@@ -768,7 +774,7 @@ pub enum ControlMessage {
     /// clock now reads `host_unix_ms`". Sent by the macOS tray on every
     /// NSWorkspace did-wake notification. The guest ALWAYS answers exactly one
     /// frame: `IssueAck { seq_acked }` on success (including "within 1 s, left
-    /// alone") or `Error`. Not silent-on-success like `SetVsockForwardTarget`:
+    /// alone") or `Error`, as `SetVsockForwardTarget` now does too (1509-kf4d):
     /// the host client's `request` returns the NEXT inbound frame, so a silent
     /// success would hand the caller's next reply to this request.
     ///
@@ -786,6 +792,110 @@ pub enum ControlMessage {
     ///
     /// @trace order:1503-qrgz, spec:vsock-transport
     HostClockSync { seq: u64, host_unix_ms: u64 },
+    /// Host → in-VM headless: is a Cloudflare login stored in Vault? The tray
+    /// shows "Cloudflare Login" only while none is (order 1719-83po), the way
+    /// it shows "GitHub Login".
+    ///
+    /// Asked on EVENTS only, never on a timer: when the VM reaches Ready, and
+    /// when a Cloudflare login PTY session closes.
+    ///
+    /// New trailing variant: additive per the `WIRE_VERSION` doc (does not
+    /// bump the version). An older in-VM headless rejects it with
+    /// `Error::UnknownVariant`, and the tray treats that as Unknown and leaves
+    /// the menu item disabled.
+    ///
+    /// @trace order:1719-83po, spec:cloudflare-auth
+    CloudflareLoginStatusRequest { seq: u64 },
+    /// In-VM headless → host: whether a Cloudflare login is stored.
+    /// `Some(true)` = a bundle is in Vault; `Some(false)` = Vault answered
+    /// that there is none; `None` = Vault could not be read (unreachable,
+    /// sealed or refusing), which the tray shows as Unknown, never as signed
+    /// out. No token, account id or other part of the bundle crosses the wire.
+    ///
+    /// @trace order:1719-83po, spec:cloudflare-auth
+    CloudflareLoginStatusReply {
+        seq_in_reply_to: u64,
+        logged_in: Option<bool>,
+    },
+    /// `tillandsias --cloudflare-login` → the Linux tray, over the local unix
+    /// control socket: the bundle is stored in Vault. Wakes the tray's login
+    /// wait so it hides "Cloudflare Login" on an event, not a poll, the way
+    /// `GithubLoginStored` does for GitHub (679-rp9m). Best-effort: the login
+    /// succeeds with no tray. The tray answers `IssueAck { seq_acked }`.
+    ///
+    /// New trailing variant (additive, no WIRE_VERSION bump).
+    ///
+    /// @trace order:1719-83po, spec:tray-host-control-socket
+    CloudflareLoginStored { seq: u64, ts_unix: u64 },
+    /// Host tray → in-VM headless (1955-cfhf): the ONE callback the HOST's
+    /// 127.0.0.1 loopback listener took for a running
+    /// `tillandsias-headless --cloudflare-login`, as the relay page's line
+    /// (`code=…&state=…` or `error=…&state=…`). The guest re-parses and
+    /// judges it (state first) and exchanges the code with the PKCE verifier
+    /// that never left it. This is a single-use AUTHORIZATION CODE, never a
+    /// token, and it is useless without that verifier. The guest answers
+    /// `IssueAck { seq_acked }`.
+    ///
+    /// New trailing variant (additive, no WIRE_VERSION bump). Sent only when
+    /// the guest advertises `CloudflareCallbackForward` in its caps.
+    ///
+    /// @trace order:1955-cfhf, spec:cloudflare-auth
+    CloudflareCallbackForward { seq: u64, line: String },
+    /// Host -> in-VM headless, vsock only (order 2456-lrly): "which Lemonade
+    /// lanes are live, and what is each one's current credential?" The guest
+    /// mints one credential per forge launch (rotated on relaunch, held in
+    /// memory only) and attaches it to every relayed connection; the tray asks
+    /// here, over the authenticated control wire, so it can check that
+    /// preamble before any byte reaches Lemonade. Answered with
+    /// [`ControlMessage::LemonadeLanesReply`].
+    ///
+    /// New trailing variant (additive, no WIRE_VERSION bump); the build
+    /// version is bound into the channel key, so only a peer that knows it
+    /// can be sent it (the `SetVsockForwardTarget` argument).
+    ///
+    /// @trace order:2456-lrly, spec:vsock-transport
+    LemonadeLanesRequest { seq: u64 },
+    /// In-VM headless -> host: the reply to `LemonadeLanesRequest`. Response
+    /// only; it never opens a connection.
+    ///
+    /// @trace order:2456-lrly, spec:vsock-transport
+    LemonadeLanesReply {
+        seq: u64,
+        /// The guest kernel's boot id. The tray re-arms its dialer when this
+        /// changes (a VM restart), with no admin-only VM-id lookup.
+        boot_id: String,
+        lanes: Vec<LemonadeLane>,
+    },
+    /// Host -> in-VM headless, vsock only (order 2764-kezp): why this host's
+    /// Lemonade is NOT relayed to forges. Sent on guest Ready by a tray whose
+    /// relay is off, so a forge's embed refusal names the host's real state
+    /// instead of an inference service the guest does not have. `reason` is
+    /// one of `relay-off`, `lemonade-not-running`, `lemonade-not-installed`;
+    /// the guest ignores any other value. Answered with `IssueAck`.
+    ///
+    /// New trailing variant (additive, no WIRE_VERSION bump), like
+    /// `LemonadeLanesRequest`.
+    ///
+    /// @trace order:2764-kezp, spec:vsock-transport
+    LemonadeHostState { seq: u64, reason: String },
+}
+
+/// One live Lemonade lane: a forge container name and its current credential
+/// (64 lowercase hex). Order 2456-lrly.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LemonadeLane {
+    pub lane: String,
+    pub token_hex: String,
+}
+
+/// Never prints the credential.
+impl std::fmt::Debug for LemonadeLane {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LemonadeLane")
+            .field("lane", &self.lane)
+            .field("token_hex", &"<redacted>")
+            .finish()
+    }
 }
 
 /// What the guest established about a PTY session's foreground process.
@@ -880,12 +990,10 @@ pub enum SubscriptionTopic {
 ///
 /// ORDER 997-e4v2: the wire variants that carried this
 /// (`EnumerateLocalProjects`, `LocalProjectsReply`, `LocalProjectsPush`) are
-/// GONE. The type is deliberately RETAINED because
-/// `tillandsias-headless/src/local_projects.rs` still returns it — order 505's
-/// project-label validation is fed by `scan_project_root`, and 1031-q4pb owns
-/// giving that control a source outside this crate. It is a plain struct with
-/// no discriminant, so keeping it changes no byte of the encoding. It dies with
-/// that validation, not with the wire.
+/// GONE. 776-jcf3 then deleted its last producer (`scan_project_root`, the
+/// `~/src` scan behind order 505's validation). The type remains only because
+/// other crates still name it; it is a plain struct with no discriminant, so
+/// keeping it changes no byte of the encoding.
 ///
 /// @trace spec:host-shell-architecture
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -986,6 +1094,21 @@ impl DeliverCredentialsOutcome {
     /// `matches!(.., Rejected { .. })` at each site would not.
     pub fn is_accepted(&self) -> bool {
         matches!(self, DeliverCredentialsOutcome::Accepted)
+    }
+
+    /// ORDER 1562-bqcg. Whether the host should go on to `GetVaultHandover`
+    /// after this delivery: on `Accepted`, and on `Superseded`, whose remedy
+    /// (above) is "for the host to re-read, not re-deliver". A tray that bailed
+    /// on `!is_accepted()` before the handover never re-read: after a reset that
+    /// cleared the host credentials, the first launch failed and the share never
+    /// came back (v56.10.8.1 Windows smoke, 2026-10-08). `Rejected` and
+    /// `Unstated` stay fail-closed. Both trays branch on this, so they cannot
+    /// drift.
+    pub fn proceeds_to_handover(&self) -> bool {
+        matches!(
+            self,
+            DeliverCredentialsOutcome::Accepted | DeliverCredentialsOutcome::Superseded
+        )
     }
 
     /// A short phrase for logs and tray surfaces. Never empty.
@@ -1142,6 +1265,13 @@ impl ControlMessage {
             ControlMessage::ProgressPush { .. } => "ProgressPush",
             ControlMessage::GithubLoginStored { .. } => "GithubLoginStored",
             ControlMessage::HostClockSync { .. } => "HostClockSync",
+            ControlMessage::CloudflareLoginStatusRequest { .. } => "CloudflareLoginStatusRequest",
+            ControlMessage::CloudflareLoginStatusReply { .. } => "CloudflareLoginStatusReply",
+            ControlMessage::CloudflareLoginStored { .. } => "CloudflareLoginStored",
+            ControlMessage::CloudflareCallbackForward { .. } => "CloudflareCallbackForward",
+            ControlMessage::LemonadeLanesRequest { .. } => "LemonadeLanesRequest",
+            ControlMessage::LemonadeLanesReply { .. } => "LemonadeLanesReply",
+            ControlMessage::LemonadeHostState { .. } => "LemonadeHostState",
         }
     }
 }
@@ -2870,6 +3000,53 @@ mod tests {
                 },
                 "HostClockSync",
             ),
+            (
+                ControlMessage::CloudflareLoginStatusRequest { seq: 1 },
+                "CloudflareLoginStatusRequest",
+            ),
+            (
+                ControlMessage::CloudflareLoginStatusReply {
+                    seq_in_reply_to: 1,
+                    logged_in: Some(true),
+                },
+                "CloudflareLoginStatusReply",
+            ),
+            (
+                ControlMessage::CloudflareLoginStored {
+                    seq: 1,
+                    ts_unix: 1_790_000_000,
+                },
+                "CloudflareLoginStored",
+            ),
+            (
+                ControlMessage::CloudflareCallbackForward {
+                    seq: 1,
+                    line: "code=c&state=s".to_string(),
+                },
+                "CloudflareCallbackForward",
+            ),
+            (
+                ControlMessage::LemonadeLanesRequest { seq: 1 },
+                "LemonadeLanesRequest",
+            ),
+            (
+                ControlMessage::LemonadeLanesReply {
+                    seq: 1,
+                    boot_id: "b".into(),
+                    lanes: vec![LemonadeLane {
+                        lane: "tillandsias-p-forge".into(),
+                        token_hex: "ab".repeat(32),
+                    }],
+                },
+                "LemonadeLanesReply",
+            ),
+            (
+                ControlMessage::LemonadeHostState {
+                    seq: 1,
+                    reason: "relay-off".into(),
+                },
+                "LemonadeHostState",
+            ),
         ]
     }
 
@@ -3146,6 +3323,17 @@ mod tests {
             ControlMessage::GithubLoginStored { .. } => 35,
             // 1503-qrgz: trailing addition.
             ControlMessage::HostClockSync { .. } => 36,
+            // 1719-83po: trailing additions.
+            ControlMessage::CloudflareLoginStatusRequest { .. } => 37,
+            ControlMessage::CloudflareLoginStatusReply { .. } => 38,
+            ControlMessage::CloudflareLoginStored { .. } => 39,
+            // 1955-cfhf: trailing addition.
+            ControlMessage::CloudflareCallbackForward { .. } => 40,
+            // 2456-lrly: trailing addition.
+            ControlMessage::LemonadeLanesRequest { .. } => 41,
+            ControlMessage::LemonadeLanesReply { .. } => 42,
+            // 2764-kezp: trailing addition.
+            ControlMessage::LemonadeHostState { .. } => 43,
         }
     }
 
@@ -3180,7 +3368,7 @@ mod tests {
         /// The number of `ControlMessage` variants. An independent literal for
         /// the same reason the discriminants are: anything computed from the
         /// enum agrees with the enum by construction.
-        const DECLARED_VARIANTS: usize = 37;
+        const DECLARED_VARIANTS: usize = 44;
 
         let samples = one_sample_per_variant();
         assert_eq!(
@@ -3553,6 +3741,24 @@ mod deliver_credentials_outcome_tests {
             }
             .is_accepted()
         );
+    }
+
+    /// ORDER 1562-bqcg. The host reads the guest's handover on Accepted AND on
+    /// Superseded ("re-read, not re-deliver"); Rejected and Unstated stay
+    /// fail-closed. is_accepted() is unchanged: Superseded is still not an
+    /// acceptance, it is a reason to re-read.
+    #[test]
+    fn superseded_proceeds_to_the_handover_but_is_not_an_acceptance() {
+        assert!(DeliverCredentialsOutcome::Accepted.proceeds_to_handover());
+        assert!(DeliverCredentialsOutcome::Superseded.proceeds_to_handover());
+        assert!(!DeliverCredentialsOutcome::Unstated.proceeds_to_handover());
+        assert!(
+            !DeliverCredentialsOutcome::Rejected {
+                reason: "share does not authenticate".to_string()
+            }
+            .proceeds_to_handover()
+        );
+        assert!(!DeliverCredentialsOutcome::Superseded.is_accepted());
     }
 
     /// The default is what an absent field decodes to, so it is the value a

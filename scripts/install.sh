@@ -245,24 +245,43 @@ CHECKSUM_ONE="$TMPDIR_TILLANDSIAS/SHA256SUMS.$ASSET"
 say "Downloading $ASSET..."
 # ORDER 1420-jmp4: --progress-bar draws one clean # bar instead of curl's raw
 # 12-column meter, the way install-macos.sh already does. The markers around
-# this block are cut and run by scripts/test-installers-quiet-progress.sh.
+# this block are cut and run by scripts/lua/test-installers-quiet-progress.lua.
 curl -fL --progress-bar --retry 3 --retry-delay 2 -o "$BINARY_TMP" "$RELEASE_BASE/$ASSET"
 # END-ASSET-DOWNLOAD
 
-if curl -fsL --retry 3 --retry-delay 2 -o "$CHECKSUMS_TMP" "$RELEASE_BASE/SHA256SUMS"; then
-    if grep -E "[[:space:]]${ASSET}$" "$CHECKSUMS_TMP" > "$CHECKSUM_ONE"; then
-        if command -v sha256sum >/dev/null 2>&1; then
-            say "Verifying SHA256 checksum..."
-            (cd "$TMPDIR_TILLANDSIAS" && sha256sum -c "$(basename "$CHECKSUM_ONE")")
-        else
-            say "sha256sum not found; skipping checksum verification."
-        fi
-    else
-        say "SHA256SUMS did not contain $ASSET; skipping checksum verification."
+# BEGIN-ASSET-VERIFY
+# ORDER 1068-phrh: never install a binary that could not be checked. Each of
+# these used to print "skipping checksum verification" and install anyway: no
+# SHA256SUMS, the asset not listed in it, no sha256sum on PATH. Each now stops
+# with one plain sentence; macOS and minimal hosts verify through shasum.
+# TILLANDSIAS_INSTALL_UNVERIFIED=1 is the single override, and says it was used.
+# The messages do not print the variable: installer output is for end users
+# (operator ruling 2026-10-08, check-installer-end-user-output.lua), so the
+# override is documented here and in the release notes, not on the screen.
+# Cut and run by scripts/lua/test-install-refuses-unverified-asset.lua.
+_unverified() {
+    if [ "${TILLANDSIAS_INSTALL_UNVERIFIED:-}" = "1" ]; then
+        say "Download not verified ($1); installing anyway, as asked."
+        return 0
     fi
+    die "The download could not be checked ($1), so nothing was installed. Please try again later."
+}
+if ! curl -fsL --retry 3 --retry-delay 2 -o "$CHECKSUMS_TMP" "$RELEASE_BASE/SHA256SUMS"; then
+    _unverified "the release has no checksum list"
+elif ! grep -E "[[:space:]]${ASSET}$" "$CHECKSUMS_TMP" > "$CHECKSUM_ONE"; then
+    _unverified "the checksum list does not name $ASSET"
+elif command -v sha256sum >/dev/null 2>&1; then
+    say "Verifying SHA256 checksum..."
+    (cd "$TMPDIR_TILLANDSIAS" && sha256sum -c --status "$(basename "$CHECKSUM_ONE")") \
+        || die "The download does not match its published checksum, so nothing was installed. Please try again."
+elif command -v shasum >/dev/null 2>&1; then
+    say "Verifying SHA256 checksum..."
+    (cd "$TMPDIR_TILLANDSIAS" && shasum -a 256 -c --status "$(basename "$CHECKSUM_ONE")") \
+        || die "The download does not match its published checksum, so nothing was installed. Please try again."
 else
-    say "SHA256SUMS not available; skipping checksum verification."
+    _unverified "this system has neither sha256sum nor shasum"
 fi
+# END-ASSET-VERIFY
 
 chmod 0755 "$BINARY_TMP"
 mkdir -p "$INSTALL_DIR"
@@ -336,10 +355,37 @@ echo ""
 if [ ! -x "$INSTALL_PATH" ]; then
     die "install: $INSTALL_PATH is missing or not executable after the fetch — refusing to reset local state, because there would be nothing left to reprovision with."
 fi
-say "Running tillandsias --reset-state (resets local state, then reprovisions — may take a minute)..."
-"$INSTALL_PATH" --reset-state --debug
+# ORDER 1738-wqmt: the SOFT reset, always, and QUIET. On Linux `--reset-state`
+# IS the soft reset (1437-qza3, 2026-09-27; v56.10.14.1 carries it): it destroys
+# derived state only (containers, images, build markers) and keeps the Vault
+# store, the keyring entries, the installation anchor and the downloads, so
+# the sign-ins survive an install. HARD is never reachable from here, and
+# nothing here asks.
+#
+# Operator ruling 2026-10-08, verbatim: "we do not need to print any power
+# user messages during install, at all. Install should be for END USER (NOT
+# POWER USER) and be a pretty installer, rather than an
+# informational/debugging installer." The binary's reset banner names flags
+# and variables, so it goes to the setup log, as install-macos.sh does, and
+# this installer names only the log. No --debug. The log is kept on success:
+# it is the one record of what the reset kept and removed.
+# BEGIN-SETUP-RESET (scripts/lua/test-install-linux-setup-is-quiet.lua runs this block)
+SETUP_LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tillandsias"
+SETUP_LOG="$SETUP_LOG_DIR/setup.log"
+mkdir -p "$SETUP_LOG_DIR" 2>/dev/null || true
+say "Getting Tillandsias ready (this may take a few minutes)..."
+set +e
+"$INSTALL_PATH" --reset-state </dev/null >"$SETUP_LOG" 2>&1
+RESET_EXIT=$?
+set -e
+# Fail LOUD, by path: "ready" after a failed setup would hand the user a tray
+# booting against nothing.
+[ "$RESET_EXIT" -eq 0 ] || \
+    die "Tillandsias could not finish setting up (exit $RESET_EXIT). Details: $SETUP_LOG — re-run this installer"
+say "Setup details: $SETUP_LOG"
+# END-SETUP-RESET
 echo ""
-say "Reset and reprovision complete. Launch the tray with:"
+say "Tillandsias is ready. Launch the tray with:"
 if path_has_dir "$INSTALL_DIR"; then
     say "  tillandsias --tray"
 else
@@ -360,7 +406,7 @@ echo ""
 # nothing to do. "PENDING: none" is printed rather than omitted, because
 # silence and "nothing pending" produce the same bytes.
 # TILLANDSIAS_SWAP_UNIT is a test seam only (the fixture points it at a scratch path).
-# The two marker lines are what scripts/test-installers-print-pending-banner.sh
+# The two marker lines are what scripts/lua/test-installers-print-pending-banner.lua
 # cuts on to RUN this block; keep them.
 # BEGIN-PENDING-BANNER
 pending_banner() {

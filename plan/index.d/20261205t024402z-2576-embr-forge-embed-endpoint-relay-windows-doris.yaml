@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge, 2026-12-05.
+packets:
+- packet_id: the-forge-embed-endpoint-probe-resolves-to-the-lemonade-relay-not-ollama-11434
+  order: 2576-embr
+  status: in_progress
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [lemonade, relay, windows, local-experts, forge, embed-endpoint]
+  size: S
+  implementer_tier: sonnet
+  estimated_hours: 2
+  title: 'With the #1839 relay env, the forge embed-endpoint probe resolves to the Lemonade relay and never to 11434'
+  context: >-
+    Smoke of v56.12.3.1 on doris (2026-12-05): the forge lifecycle log read
+    "[lifecycle] embed-endpoint | unreachable:embed-endpoint:http://127.0.0.1:11434/v1", the ollama host-lane default,
+    although #1839 (2562-lxwr) hands the forge TILLANDSIAS_LEMONADE_URL and TILLANDSIAS_LEMONADE_TRANSPORT=relay while
+    the relay is armed. The tray had first started with Lemonade down and was then restarted.
+  exit_criteria:
+  - 'RED: a Lua litmus that sources lib-embed-endpoint.sh with the #1839 relay env (and the entrypoint order) sees 11434.'
+  - 'GREEN: the probe candidate is the relay URL; Linux (no relay env) keeps its ollama candidates.'
+  verifiable_closure: |
+    litmus:unreferenced-guard-fixtures-run prints ok:embed-endpoint-derivation:13 arms. Fixture
+    (scripts/lua/test-embed-endpoint-derivation.lua arms 11-13): when the forge starts with the #1839 relay env (TILLANDSIAS_LEMONADE_URL + TILLANDSIAS_LEMONADE_TRANSPORT=relay),
+    the embed endpoint resolves to the relay URL and never to 11434. Needs a live recheck on the next cut: the doris
+    forge lifecycle log names the relay URL on the embed-endpoint line.
+  next_action: 'Trace the cause, fix red-first on work/2576-embr, live-recheck on the next release.'
+  provenance: 'doris-forge 2026-12-05, v56.12.3.1 smoke finding.'
+  events:
+  - {type: filed, ts: '2026-12-05T02:44:02Z', host: doris-forge, summary: 'filed and claimed; fix on work/2576-embr'}

@@ -1,0 +1,5 @@
+Task conv-trace-annotation.
+
+`lib/lua/widget.lua` has no traceability annotation. Add this repository's
+traceability header to it, linking the file to order 2778-2fby and to the spec
+expert-serve-grounded-pipeline. Do not change what the module does.

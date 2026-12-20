@@ -27,6 +27,11 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "ok: promote script shape"
 
+  - step: "no automation writes the observatorium deploy ref (2066-obsv; was 1798-khw6)"
+    command: "! grep -qE 'deploy/observatorium|advance-deploy-ref' scripts/promote-stable.sh && ! grep -q 'deploy/observatorium' .github/workflows/*.yml && echo 'ok: no automation deploys the observatorium'"
+    timeout_ms: 3000
+    expected_behavior: "ok: no automation deploys the observatorium"
+
   - step: "README install URLs resolve the stable channel (releases/latest)"
     command: "grep -c 'releases/latest/download' README.md | awk '{ if ($1 >= 3) print \"ok: readme stable urls\"; else exit 1 }'"
     timeout_ms: 3000

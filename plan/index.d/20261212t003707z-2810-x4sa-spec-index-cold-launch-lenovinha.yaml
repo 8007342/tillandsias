@@ -1,0 +1,26 @@
+packets:
+  - packet_id: forge-spec-index-survives-a-closed-forge-and-expert-serve-reports-index-progress
+    order: 2810-x4sa
+    status: ready
+    kind: fix
+    priority: p1
+    pickup_role: linux
+    owner_host: any
+    desired_release: v0.5
+    ts: '2026-12-12T00:37:07Z'
+    title: |
+      p1: a cold forge launch re-embeds the whole spec index (32,850 inputs, ~34 min at 16/s) and
+      expert-serve looks ready meanwhile; keep a partial index across forge exits (or ship one with
+      the image) and report "index building N/M" to callers
+    exit_criteria:
+      - 'A forge closed mid-embed leaves its partial index on the cache root, and the next launch reuses it (spec-index:delta reused>0), proven by a fixture that kills an embed run and relaunches'
+      - 'Or the image (or its release) ships a prebuilt index for its release commit, and a cold launch embeds only the delta'
+      - 'expert-serve and forge-plan answer callers with "index building N/M" (a typed not-ready), never a ready-looking empty result, while the index is incomplete'
+      - 'Closing the forge stops queued embed batches on the host (yolanda item 7: Lemonade embedder still in_use after the forge closed)'
+    unscoreable: "closure is the kill-and-relaunch fixture green plus a measured cold launch on a small host"
+    notes: |
+      Evidence: yolanda-windows 2026-12-12, fresh forge on 5c4ede0d4 (v56.12.11.1 + windows-small), relay on.
+      spec-index:delta reused=0 embed=32850 of 32850; the previous forge was closed mid-embed and kept only
+      .build.lock and .spec-index-ensure.*; durable root unset, cache root cold (919-vvyv). Split out of
+      2809-q3yk (lenovinha): the binary was restored from the cache volume with no cargo on that launch, so
+      the binary is not the stall. Local Experts domain: lenovinha's lane skips it; assign per coordinator.

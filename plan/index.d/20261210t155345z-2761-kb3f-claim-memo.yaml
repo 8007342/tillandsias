@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: experts-retrieve-lists-above-floor-hits-first
+    field: status
+    value: in_progress
+    ts: "2026-12-10T15:53:45Z"
+    host: memo
+events:
+  - packet_id: experts-retrieve-lists-above-floor-hits-first
+    event: {type: claimed, ts: "2026-12-10T15:53:45Z", host: memo, summary: "claimed by memo on work/2761-kb3f: list above-floor hits first by score across tiers in experts_retrieve (CLI + MCP), below-floor after"}

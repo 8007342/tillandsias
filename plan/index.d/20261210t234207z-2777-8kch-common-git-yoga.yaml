@@ -1,0 +1,25 @@
+packets:
+  - packet_id: common-git-plumbing-with-one-failure-meaning
+    order: 2777-8kch
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [lua, debt]
+    estimated_hours: 3
+    observed_by: yoga
+    depends_on: [yoga-bundle-common-libraries-2026-12-10]
+    unscoreable: "a library plus one pilot; the closure is the decoy-GIT_DIR and rejected-push arms, and the pilot naming a missing git instead of misreading it as a repo state"
+    owned_files: [lib/lua/common/git.lua, scripts/lua/test-common-git.lua, scripts/lua/check-committable-branch.lua]
+    title: |
+      common.git (triage R3/L2): git plumbing where false is git's answer and nil is no answer; a push lands only by ls-remote equality; pilot check-committable-branch.lua, which read a git that cannot start as "not a git repo"
+    context: |
+      Coordinator steering 2026-12-10 item 3, second half, after common.shell (2775-rq38, in bundle 2776-hxry; this is
+      stacked on it). The coordinator named mo-full-attest.sh as the pilot; it is 745 lines with five subcommands and a
+      237-line embedded fixture, so it gets the same two-stage port as 2764 and 2765 in its own PR, on this library.
+      This PR proves the library on a 92-line decider first.
+    exit_criteria:
+      - test-common-git.lua - with GIT_DIR exported to a decoy repo, git.rev("HEAD", scratch) answers the scratch repo's head
+      - git.push against a remote whose hook rejects returns landed=false although the output names the ref
+      - check-committable-branch.lua with no git on PATH answers could-not-run, never blocked:not-a-git-repo

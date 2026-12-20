@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-12-01.
+packets:
+- packet_id: the-windows-tray-relays-the-host-browser-to-a-guest-preview-like-the-macos-tray
+  order: 2515-wprv
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [preview, windows, vsock, local-web-preview]
+  size: M
+  implementer_tier: opus
+  estimated_hours: 6
+  title: 'The Windows tray listens on 127.0.0.1:18443 and carries each connection over vsock to the guest preview relay, as the macOS tray does (1794-rf3a, preview_relay.rs), so the operator''s own browser opens a forge preview'
+  context: >-
+    MEASURED 2026-12-01 on v56.11.30.1, Windows. demon_attack's preview.status says serving, and the tray's dev Chromium loads https://www.demon-attack.localhost:18443. The operator's desktop browser gets ERR_CONNECTION_REFUSED.
+    - Nothing on the Windows host listens on 18443 (Test-NetConnection fails).
+    - Inside the VM, the router publishes only 8080 to the VM's own loopback.
+    - The macOS tray solved the same shape with crates/tillandsias-macos-tray/src/preview_relay.rs: a loopback-only listener at VM_HOST_PREVIEW_TLS_PORT carried over vsock to PREVIEW_RELAY_VSOCK_PORT. The browser's own TLS session goes through to the router untouched.
+    - The Windows tray has no equivalent.
+    - Related: preview.status reports host_trust untrusted ("no user-scope browser trust store found"). The preview CA must reach the Windows user store, or the browser warns, once the connection works.
+  exit_criteria:
+  - 'RED: a Windows-tray unit test finds no preview relay listener bound to 127.0.0.1:VM_HOST_PREVIEW_TLS_PORT.'
+  - 'GREEN: the listener is loopback-only (never 0.0.0.0) and forwards bytes over HvSocket to the guest preview relay, sharing the macOS transport code where it can.'
+  - 'Live, on Windows: the operator''s desktop browser opens https://www.<project>.localhost:18443 for a serving preview.'
+  - 'Linux and macOS behaviour is unchanged.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is the Windows preview listener unit test named above.'
+  next_action: 'doris-windows: port preview_relay.rs to the Windows tray over HvSocket, then the host-trust row for the Windows user store.'
+  provenance: 'doris-windows 2026-12-01, from the demon_attack forge and the operator''s browser report.'
+  events:
+  - {type: filed, ts: '2026-12-01T02:56:23Z', host: doris-windows, summary: 'filed after measuring no host listener on 18443'}

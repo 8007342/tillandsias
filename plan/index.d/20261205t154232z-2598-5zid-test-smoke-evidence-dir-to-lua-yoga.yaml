@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt pass (coordinator macuahuitl-fedora queue item 5; claim acked by lenovinha).
+packets:
+  - packet_id: port-test-smoke-evidence-dir-is-fresh-sh-to-lua
+    order: 2598-5zid
+    status: in_progress
+    kind: fix
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, smoke]
+    size: S
+    related: [1189-7yvu]
+    title: |
+      Port scripts/test-smoke-evidence-dir-is-fresh.sh to Lua running the RUNBOOK'S block (not a copy), and fix the same-second archive collision the copy hid
+    exit_criteria:
+      - 'scripts/lua/test-smoke-evidence-dir-is-fresh.lua extracts the bash block from skills/smoke-curl-install-and-test-e2e/SKILL.md section 0.4 and runs it; the .sh, which ran its own copy, is deleted and off the floors.'
+      - 'The copy named archives _archived-<ts>-$$ and the runbook _archived-<ts>: two runs inside one second shared an archive and the second overwrote the first run evidence. Arm 7 reproduces that against the runbook as it stood (FAIL, copies kept=1) and passes once the runbook carries -$$.'
+      - 'A runbook mutant that deletes instead of moving prior evidence is killed.'
+    verifiable_closure: 'litmus:unreferenced-lane-fixtures-run step "smoke evidence dir is fresh per run" prints ok:smoke-evidence-dir-is-fresh:7 arms on the landed sha.'
+    next_action: Land the PR from work/2598-5zid.

@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air on the coordinator's assignment (operator direction 2026-12-10: Local Experts out of the box in every lane). The macOS half beside memo's 2763-q2jq.
+packets:
+  - packet_id: macos-local-experts-out-of-the-box
+    order: 2764-kezp
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: macos
+    pickup_role: macos
+    capability_tags: [local-experts, lemonade, macos, tray, forge]
+    related: [2763-q2jq, 2714-v64k, 2749-mune, 2562-lxwr, 1747]
+    title: "on macOS a forge in any lane either reaches the host Lemonade embedder or is told, by a typed reason, why not and what to do"
+    context: |
+      Source trace (tlatoanis-macbook-air, 2026-12-10). Out of the box no macOS lane, cloud lanes included, gets an embedder:
+      (1) the tray's relay is opt-in: lemonade_relay.rs announce() returns early unless the tray's env has TILLANDSIAS_LEMONADE_RELAY=1, which a Finder- or launchd-started tray never has (pinned dark by the_tray_is_dark_when_the_flag_is_unset, #1747);
+      (2) a VM guest disables local inference (VM_GUEST_MARKER), so forge_lemonade_url() is None;
+      (3) so relay_env_live() is false and neither build_forge_agent_run_args nor build_opencode_forge_args sets TILLANDSIAS_LEMONADE_URL;
+      (4) resolve_embed_pair then tries only ollama at inference:11434, absent on a Mac guest, and refuses unreachable:embed-pair with the remedy start-the-inference-service-or-set-TILLANDSIAS_EMBED_ENDPOINT, which on a Mac makes an off relay look like an absent service.
+    next_action: >-
+      (b) The tray probes host Lemonade (not installed / installed but not running / running) and hands the guest a typed reason; a forge launched with no relay env gets TILLANDSIAS_LEMONADE_UNAVAILABLE=<relay-off|lemonade-not-running|lemonade-not-installed>; resolve_embed_pair reports it with a macOS remedy. The lib-embed-endpoint.sh edit is settled with memo first. (c) Each out-of-box state gets a fixture arm, plus embedder-not-downloaded (already typed model-not-served). Agent-facing typed reasons only; any user-visible text stays draft for the operator. (a) Defaulting the relay on is the operator's decision; prepare it only as a separate DRAFT PR stating the listen address and port, who can reach it, which paths pass (/load, /unload, /pull, /delete stay denied), and that TILLANDSIAS_LEMONADE_RELAY=0 always wins, with a red arm for each.
+    exit_criteria:
+      - "A macOS forge with no relay env carries TILLANDSIAS_LEMONADE_UNAVAILABLE with one of three reasons, decided by the tray's probe of host Lemonade, each pinned by a fixture arm."
+      - "resolve_embed_pair names that reason and a macOS remedy instead of the ollama remedy; a fixture arm per reason, plus a negative control on Linux where the variable is unset and the verdict is unchanged."
+      - "Nothing in this row flips the #1747 dark default; (a) is a separate draft PR."
+    unscoreable: "fixture-scored: the tray probe unit tests and the resolve_embed_pair fixture arms named in exit_criteria; the live proof is the next non-destructive darwin smoke"
+    notes: |
+      size: M
+      work ref: work/2764-kezp.
+    events:
+    - {type: filed, ts: "2026-12-10T18:02:14Z", host: tlatoanis-macbook-air, summary: "filed on the coordinator's assignment from the macOS Local Experts source trace"}
+    - {type: claimed, ts: "2026-12-10T18:02:14Z", host: tlatoanis-macbook-air, agent_id: macos-tlatoanis-macbook-air-claude-20261210t180214z, summary: "claimed; work ref work/2764-kezp"}

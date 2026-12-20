@@ -19,6 +19,11 @@
 FROM docker.io/hashicorp/vault:1.18 AS vault-agent
 
 FROM docker.io/library/alpine:3.20
+# 1958-yfib: the image inherits its base layer's labels, so without this line it ships
+# the base's licence as ours (measured: fedora-minimal -> MIT, caddy -> Apache-2.0). The
+# label is Tillandsias's own recipe; every base image and package it carries is
+# credited, with its upstream licence, in docs/credits/stack.v1.json.
+LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
 
 # @trace spec:git-mirror-service, spec:secrets-management, spec:native-secrets-store
 # Step 1: Install dependencies
@@ -31,6 +36,13 @@ FROM docker.io/library/alpine:3.20
 #     with writable state confined to the /tmp tmpfs and the /srv/git volume —
 #     proven by litmus:mirror-sshd-posture-shape, never relaxed to make it start.
 #   - github-cli (gh): for authenticated GitHub operations (TRUSTED container only)
+#   - lua5.4 + lua5.4-filesystem + lua5.4-lpeg: the image's Lua runtime (order
+#     2413-thcz; operator ruling 2026-11-26: Lua, then Rust, then Go in every
+#     container). The distro Lua, not the static tillandsias-plan: a few hundred
+#     KB against 10.9 MB, and no second build destination for the plan binary.
+#     The same two libraries as the forge base (images/default/Containerfile.base),
+#     and /usr/bin/lua names it as it does there. Runtime only: porting this
+#     image's scripts to it is later work.
 #
 # Step 2: Create unprivileged 'git' user (UID 1000, matches host --userns=keep-id)
 #
@@ -43,6 +55,7 @@ FROM docker.io/library/alpine:3.20
 # @trace spec:tillandsias-vault — curl + jq are required by /usr/local/bin/vault-cli
 # so the relay helper can fetch the GitHub token from Vault at push time.
 RUN apk add --no-cache \
+        socat \
         git \
         git-daemon \
         bash \
@@ -52,6 +65,11 @@ RUN apk add --no-cache \
         curl \
         jq \
         ruby \
+        openssl \
+        lua5.4 \
+        lua5.4-filesystem \
+        lua5.4-lpeg \
+    && ln -sf lua5.4 /usr/bin/lua \
     && adduser -D -u 1000 -s /bin/bash git \
     && mkdir -p /srv/git /var/log/git-service /strategic \
     && chown -R git:git /srv/git /var/log/git-service /strategic
@@ -84,6 +102,10 @@ COPY ensure-mirror-head.sh /usr/local/share/git-service/ensure-mirror-head
 # agents on a stale mirror between launches.
 COPY reconcile-exported-heads.sh /usr/local/share/git-service/reconcile-exported-heads
 
+# Order 1910-nb6m: the empty-mirror seed, retrying a transport failure with
+# backoff; the entrypoint runs it and offline fixtures exec the same file.
+COPY seed-mirror.sh /usr/local/share/git-service/seed-mirror
+
 # @trace spec:git-mirror-service, spec:meta-orchestration
 # Order 756-2jnj: non-mutating upstream WRITE-authorization probe — publishes
 # refs/tillandsias/upstream-auth/<state>/<epoch> at startup and on every
@@ -110,7 +132,8 @@ RUN chmod +x /usr/local/share/git-service/ensure-mirror-head \
     /usr/local/share/git-service/probe-upstream-auth \
     /usr/local/share/git-service/publish-sync-state \
     /usr/local/share/git-service/publish-relay-state \
-    /usr/local/share/git-service/publish-discipline
+    /usr/local/share/git-service/publish-discipline \
+    /usr/local/share/git-service/seed-mirror
 
 COPY vault-cli.sh /usr/local/bin/vault-cli.sh
 RUN ln -s /usr/local/bin/vault-cli.sh /usr/local/bin/vault-cli
@@ -139,6 +162,17 @@ COPY ssh-lane-sidecar.sh /usr/local/bin/ssh-lane-sidecar
 RUN chmod +x /usr/local/bin/ssh-lane-sidecar
 
 # @trace spec:tillandsias-vault, spec:git-mirror-service
+# 1998-mvrs (b): the host binds the cert-only trust DIRECTORY at
+# /etc/tillandsias/ca-trust; every reader keeps the /etc/tillandsias/ca.crt path.
+# 2018-cabd: one-shot helpers (remote_projects.rs: repo listing, clone) bind the
+# single FILE at /etc/tillandsias/ca.crt instead. A bind onto a symlink lands on
+# its target, so the target must exist in the image: without it the bind is not
+# readable and vault-cli refuses "CA bundle not readable". The empty file is
+# only a mount point; a directory bind over ca-trust/ hides it.
+RUN mkdir -p /etc/tillandsias/ca-trust \
+    && touch /etc/tillandsias/ca-trust/intermediate.crt \
+    && chmod 644 /etc/tillandsias/ca-trust/intermediate.crt \
+    && ln -sf ca-trust/intermediate.crt /etc/tillandsias/ca.crt
 COPY vault-agent.hcl /etc/tillandsias/vault-agent.hcl
 COPY vault-agent-signer.hcl /etc/tillandsias/vault-agent-signer.hcl
 COPY vault-agent-bootstrap.sh /usr/local/bin/vault-agent-bootstrap
@@ -168,14 +202,20 @@ RUN chmod +x /usr/local/bin/entrypoint.sh \
               /usr/local/share/git-service/pre-receive-hook.sh \
               /usr/local/share/git-service/relay-refs.sh
 
-USER git
+# 1919-hlth: numeric, not a name — podman exec resolves a NAME against the
+# rootfs as mounted in podman's namespace, and when that mount is gone every
+# probe fails "unable to find user git" (rc=125, measured 47 h on macuahuitl).
+RUN test "$(id -u git):$(id -g git)" = "1000:1000"
+USER 1000:1000
 
 EXPOSE 9418
 
 # @trace spec:git-mirror-service, spec:socket-container-orchestration
 # Order 1310-rec6: the probe speaks the git protocol (see healthcheck.sh); the
 # old bare `nc` made git-daemon log a fatal line every 2 s.
-HEALTHCHECK --interval=2s --timeout=5s --start-period=3s --retries=10 \
+# 1919-hlth: 30 s steady (operator-approved, 120 probes/h, was 1,800). No startup
+# probe: readiness reaches the launcher as an event (2026-10-28 ruling).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=3s --retries=3 \
     CMD /usr/local/share/git-service/healthcheck || exit 1
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

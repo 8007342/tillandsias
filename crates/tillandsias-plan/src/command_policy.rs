@@ -84,38 +84,105 @@ pub struct HostKindReading {
     pub disagreement: Option<String>,
 }
 
-/// Derive the host kind from `TILLANDSIAS_HOST_KIND` and the container
-/// runtime's record of the image this process runs in (`image="…"` in
-/// `/run/.containerenv`, written root-owned by podman; a forge agent runs
-/// non-root and cannot rewrite it).
+/// The forge marker, baked into the forge image by `images/default/Containerfile`
+/// (order 2354-5biy, operator ruling 2026-11-27, "B decides"): root-owned, mode
+/// 0444, content `kind=forge`. A forge agent runs unprivileged and can neither
+/// write it nor create it; a bare-metal user cannot create it without root.
+pub const FORGE_MARKER_PATH: &str = "/etc/tillandsias/forge";
+
+/// The launch record the launcher bind-mounts read-only ("A carries the
+/// details"): `key=value` lines naming `kind`, `image`, `version`, `project`
+/// and `launch_id`. It describes a forge; it never declares one.
+pub const FORGE_RECORD_PATH: &str = "/run/tillandsias/forge-launch";
+
+/// What [`FORGE_MARKER_PATH`] looked like on this host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerState {
+    /// No file at the path.
+    Absent,
+    /// A regular file, owned by uid 0, writable by nobody, saying `kind=forge`.
+    Valid,
+    /// Something is there but it is not the marker: a symlink, a file an
+    /// unprivileged user owns or could write, or the wrong content. Never
+    /// forge evidence; reported.
+    Untrusted(&'static str),
+}
+
+/// Inspect the marker at `path` without following a symlink.
+pub fn marker_state(path: &Path) -> MarkerState {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return MarkerState::Absent;
+    };
+    if !meta.file_type().is_file() {
+        return MarkerState::Untrusted("not-a-regular-file");
+    }
+    #[cfg(not(unix))]
+    {
+        // No forge is a native Windows process (SafeRoots::forge is a Linux
+        // container layout), so nothing on this platform is forge evidence.
+        let _ = meta;
+        MarkerState::Untrusted("not-a-linux-container")
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.uid() != 0 {
+            return MarkerState::Untrusted("not-root-owned");
+        }
+        if meta.mode() & 0o222 != 0 {
+            return MarkerState::Untrusted("writable");
+        }
+        match std::fs::read_to_string(path) {
+            Ok(s) if record_field(&s, "kind") == Some("forge") => MarkerState::Valid,
+            _ => MarkerState::Untrusted("content"),
+        }
+    }
+}
+
+/// The value of `key` in a `key=value` record (`/run/.containerenv`, the
+/// forge marker, the launch record), quotes trimmed.
+pub fn record_field<'a>(record: &'a str, key: &str) -> Option<&'a str> {
+    record.lines().find_map(|l| {
+        l.trim()
+            .strip_prefix(key)
+            .and_then(|r| r.strip_prefix('='))
+            .map(|v| v.trim().trim_matches('"'))
+            .filter(|v| !v.is_empty())
+    })
+}
+
+/// Derive the host kind from evidence (order 2354-5biy, operator ruling
+/// 2026-11-27).
+///
+/// **The marker decides.** [`FORGE_MARKER_PATH`], valid per [`marker_state`],
+/// means `forge`, however the container started: the launcher, `podman exec`
+/// or `queue.submit`. Nothing else makes a forge: not `TILLANDSIAS_HOST_KIND`,
+/// not `/run/.containerenv` naming the forge image, not the launch record. A
+/// forge is where `soft-reset` is pre-authorised, so anything that could claim
+/// one would be a way round the consent.
+///
+/// **The record carries details.** When [`FORGE_RECORD_PATH`] is present with
+/// the marker, its `kind` and `image` must agree with the marker and the
+/// container record; a disagreement is reported. A record WITHOUT the marker is
+/// not forge evidence: it is reported and the host stays as it otherwise reads.
 ///
 /// `root` is accepted for the callers' convenience and deliberately NOT
-/// consulted: evidence never comes from a file in the workspace, which any
-/// writer of a directory can plant (1467-c8qg: a stray
-/// `/tmp/.forge-startup-context.md` made cwd=/tmp read as a forge on bare
-/// metal). And the FILE'S PRESENCE is not evidence either: every podman
-/// container has one, so the builder toolbox (where bare-metal gates run) and
-/// a distrobox read as a forge by presence alone. Only the forge image names a
-/// forge; any other container is `container-other`, treated as bare metal.
-///
-/// A FORGE NEEDS PHYSICAL EVIDENCE. The environment variable alone cannot
-/// declare one, because a forge is where `soft-reset` is pre-authorised: a
-/// variable that could claim it would be a way round the consent. Evidence
-/// wins over the variable, and a disagreement between them is reported.
+/// consulted: evidence never comes from a file in the workspace (1467-c8qg).
 pub fn read_host_kind(_root: &Path) -> HostKindReading {
     let env = std::env::var("TILLANDSIAS_HOST_KIND").ok();
     let containerenv = std::fs::read_to_string("/run/.containerenv").ok();
-    read_host_kind_from(env.as_deref(), containerenv.as_deref())
+    let record = std::fs::read_to_string(FORGE_RECORD_PATH).ok();
+    read_host_kind_from(
+        env.as_deref(),
+        containerenv.as_deref(),
+        marker_state(Path::new(FORGE_MARKER_PATH)),
+        record.as_deref(),
+    )
 }
 
 /// The `image="…"` value of a `/run/.containerenv` record.
 pub fn containerenv_image(record: &str) -> Option<&str> {
-    record.lines().find_map(|l| {
-        l.trim()
-            .strip_prefix("image=")
-            .map(|v| v.trim_matches('"'))
-            .filter(|v| !v.is_empty())
-    })
+    record_field(record, "image")
 }
 
 /// Whether an image reference is the Tillandsias forge image
@@ -128,59 +195,170 @@ pub fn is_forge_image(image: &str) -> bool {
 }
 
 /// Pure half of [`read_host_kind`], so the rule is testable without a
-/// container. `containerenv` is the record's content, `None` when absent.
-pub fn read_host_kind_from(env: Option<&str>, containerenv: Option<&str>) -> HostKindReading {
+/// container. `containerenv` and `record` are file contents, `None` when absent.
+pub fn read_host_kind_from(
+    env: Option<&str>,
+    containerenv: Option<&str>,
+    marker: MarkerState,
+    record: Option<&str>,
+) -> HostKindReading {
+    let (kind, source, notes) = host_kind_parts(env, containerenv, marker, record);
+    HostKindReading {
+        kind,
+        source,
+        disagreement: join_notes(notes),
+    }
+}
+
+/// The decision and its notes, kept as a list: a note may itself contain
+/// "; ", so the joined `disagreement` cannot be split back (2444-vn38).
+fn host_kind_parts(
+    env: Option<&str>,
+    containerenv: Option<&str>,
+    marker: MarkerState,
+    record: Option<&str>,
+) -> (HostKind, &'static str, Vec<String>) {
     let env_kind = env.and_then(HostKind::parse);
     let image = containerenv.and_then(containerenv_image);
+    let mut notes: Vec<String> = Vec::new();
+    if let MarkerState::Untrusted(why) = marker {
+        notes.push(format!(
+            "{FORGE_MARKER_PATH} is present but untrusted ({why}); it is not forge evidence"
+        ));
+    }
+    if marker == MarkerState::Valid {
+        match (env, env_kind) {
+            (Some(e), Some(k)) if k != HostKind::Forge => notes.push(format!(
+                "TILLANDSIAS_HOST_KIND={e} but the forge marker is present"
+            )),
+            (Some(e), None) => notes.push(format!(
+                "TILLANDSIAS_HOST_KIND={e} is not a host kind; the forge marker is present"
+            )),
+            _ => {}
+        }
+        if let Some(rec) = record {
+            let rk = record_field(rec, "kind");
+            if rk != Some("forge") {
+                notes.push(format!(
+                    "{FORGE_RECORD_PATH} says kind={} but the forge marker is present",
+                    rk.unwrap_or("none")
+                ));
+            }
+            if let (Some(ri), Some(ci)) = (record_field(rec, "image"), image)
+                && ri != ci
+            {
+                notes.push(format!(
+                    "{FORGE_RECORD_PATH} names image {ri} but /run/.containerenv names {ci}"
+                ));
+            }
+        }
+        return (HostKind::Forge, "marker", notes);
+    }
+    if record.is_some() {
+        notes.push(format!(
+            "{FORGE_RECORD_PATH} is present without the forge marker; a launch record is not \
+             forge evidence"
+        ));
+    }
     if image.is_some_and(is_forge_image) {
-        let image = image.unwrap_or_default();
-        let disagreement = match (env, env_kind) {
-            (Some(e), Some(k)) if k != HostKind::Forge => Some(format!(
-                "TILLANDSIAS_HOST_KIND={e} but /run/.containerenv names the forge image {image}"
-            )),
-            (Some(e), None) => Some(format!(
-                "TILLANDSIAS_HOST_KIND={e} is not a host kind; /run/.containerenv names the \
-                 forge image {image}"
-            )),
-            _ => None,
-        };
-        return HostKindReading {
-            kind: HostKind::Forge,
-            source: "evidence",
-            disagreement,
-        };
+        notes.push(format!(
+            "/run/.containerenv names the forge image {} but the forge marker is absent; the \
+             image name alone is not forge evidence",
+            image.unwrap_or_default()
+        ));
     }
     let fallback = if containerenv.is_some() {
         "container-other"
     } else {
         "default"
     };
-    match (env, env_kind) {
-        (Some(e), Some(HostKind::Forge)) => HostKindReading {
-            kind: HostKind::BareMetal,
-            source: fallback,
-            disagreement: Some(format!(
-                "TILLANDSIAS_HOST_KIND={e} but no container record names the forge image \
-                 (image={}); a forge is not self-declared",
-                image.unwrap_or("none")
-            )),
-        },
-        (Some(_), Some(k)) => HostKindReading {
-            kind: k,
-            source: "env",
-            disagreement: None,
-        },
-        (Some(e), None) => HostKindReading {
-            kind: HostKind::BareMetal,
-            source: fallback,
-            disagreement: Some(format!("TILLANDSIAS_HOST_KIND={e} is not a host kind")),
-        },
-        (None, _) => HostKindReading {
-            kind: HostKind::BareMetal,
-            source: fallback,
-            disagreement: None,
-        },
+    let (kind, source) = match (env, env_kind) {
+        (Some(e), Some(HostKind::Forge)) => {
+            notes.push(format!(
+                "TILLANDSIAS_HOST_KIND={e} but the forge marker is absent; a forge is not \
+                 self-declared"
+            ));
+            (HostKind::BareMetal, fallback)
+        }
+        (Some(_), Some(k)) => (k, "env"),
+        (Some(e), None) => {
+            notes.push(format!("TILLANDSIAS_HOST_KIND={e} is not a host kind"));
+            (HostKind::BareMetal, fallback)
+        }
+        (None, _) => (HostKind::BareMetal, fallback),
+    };
+    (kind, source, notes)
+}
+
+/// ORDER 2444-vn38 — the `policy host-kind` report: what [`read_host_kind`]
+/// decided and the evidence it read, one `key=value` line each, then one
+/// `note=` line per ignored or disagreeing piece of evidence, then the verdict
+/// `ok:policy-host-kind:<kind>:<source>`. Pure, so the lines are testable
+/// without a container; the inputs are the same as [`read_host_kind_from`].
+/// It reads; it never writes a file or an audit line, and it takes no
+/// override: the point is to show what the policy engine itself will use.
+pub fn host_kind_report(
+    env: Option<&str>,
+    containerenv: Option<&str>,
+    marker: MarkerState,
+    record: Option<&str>,
+) -> Vec<String> {
+    let (kind, source, notes) = host_kind_parts(env, containerenv, marker, record);
+    let mut out = vec![
+        format!("kind={}", kind.as_str()),
+        format!("source={source}"),
+        format!(
+            "marker={}",
+            match marker {
+                MarkerState::Valid => "valid".to_string(),
+                MarkerState::Absent => "absent".to_string(),
+                MarkerState::Untrusted(why) => format!("untrusted:{why}"),
+            }
+        ),
+        format!("marker_path={FORGE_MARKER_PATH}"),
+    ];
+    match record {
+        None => out.push("record=absent".to_string()),
+        Some(rec) => {
+            out.push("record=present".to_string());
+            for key in ["kind", "image", "version"] {
+                out.push(format!(
+                    "record_{key}={}",
+                    record_field(rec, key).unwrap_or("none")
+                ));
+            }
+        }
     }
+    out.push(format!("record_path={FORGE_RECORD_PATH}"));
+    out.push(format!(
+        "containerenv_image={}",
+        match containerenv {
+            None => "absent",
+            Some(c) => containerenv_image(c).unwrap_or("none"),
+        }
+    ));
+    out.push(format!("env_host_kind={}", env.unwrap_or("unset")));
+    out.extend(notes.iter().map(|n| format!("note={n}")));
+    out.push(format!("ok:policy-host-kind:{}:{source}", kind.as_str()));
+    out
+}
+
+/// [`host_kind_report`] over this host's real evidence, read exactly as
+/// [`read_host_kind`] reads it.
+pub fn host_kind_report_here() -> Vec<String> {
+    let env = std::env::var("TILLANDSIAS_HOST_KIND").ok();
+    let containerenv = std::fs::read_to_string("/run/.containerenv").ok();
+    let record = std::fs::read_to_string(FORGE_RECORD_PATH).ok();
+    host_kind_report(
+        env.as_deref(),
+        containerenv.as_deref(),
+        marker_state(Path::new(FORGE_MARKER_PATH)),
+        record.as_deref(),
+    )
+}
+
+fn join_notes(notes: Vec<String>) -> Option<String> {
+    (!notes.is_empty()).then(|| notes.join("; "))
 }
 
 #[derive(Debug, Clone)]
@@ -192,6 +370,14 @@ pub struct Request {
     pub host_kind: HostKind,
     pub regime: String,
     pub caller: String,
+    /// What the child's environment adds to the base set (proc.run `env`, the
+    /// run verb's --env). The fixture rules read GIT_DIR/GIT_COMMON_DIR here.
+    pub env: Vec<(String, String)>,
+    /// The repository-relative path of the `script run` script making the
+    /// request, set by the Lua door from the runner's own argv (never by
+    /// script code); `None` for every other door. Read only by
+    /// [`standing_consent`].
+    pub script: Option<String>,
 }
 
 // ── decision ────────────────────────────────────────────────────────────────
@@ -487,6 +673,92 @@ fn reset_class(req: &Request) -> Option<&'static str> {
     None
 }
 
+/// The operator's STANDING consents to a floor class: each one names exactly
+/// one script, one argv and one environment, and nothing else matches it.
+///
+/// ORDER 2469-qigv (operator, 2026-11-29: "You can have a standing consent for
+/// that one test"). test-reset-flags-are-accepted runs `tillandsias
+/// --reset-guest` under TILLANDSIAS_DESTRUCTIVE_RESET_OK=0, the path that
+/// refuses and destroys nothing, to prove the flag passes the allow-list. Scope
+/// is that fixture only: no general soft-reset exemption, and any other argv,
+/// env or script still asks.
+struct StandingConsent {
+    script: &'static str,
+    class: &'static str,
+    /// argv after argv[0], whose basename must be `tillandsias`
+    args: &'static [&'static str],
+    env: (&'static str, &'static str),
+}
+
+const STANDING_CONSENTS: [StandingConsent; 1] = [StandingConsent {
+    script: "scripts/lua/test-reset-flags-are-accepted.lua",
+    class: "soft-reset",
+    args: &["--reset-guest"],
+    env: ("TILLANDSIAS_DESTRUCTIVE_RESET_OK", "0"),
+}];
+
+/// The value the CHILD sees for `key`: the LAST occurrence in `req.env`, since
+/// a later entry overrides an earlier one when the command is built. Matching
+/// any occurrence would let `[OK=0, OK=1]` pass on the 0 and run a real reset.
+fn effective_env<'a>(req: &'a Request, key: &str) -> Option<&'a str> {
+    req.env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+}
+
+/// argv[0], canonicalised (relative to the request's cwd), is the checkout's
+/// own `target/{debug,release}/tillandsias` or the installed launcher
+/// `$HOME/.local/bin/tillandsias`, also canonicalised. A basename check
+/// admitted any planted `x/tillandsias` (coordinator review of #1765).
+fn is_trusted_launcher(req: &Request) -> bool {
+    let p = Path::new(&req.argv[0]);
+    let p = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        req.cwd.join(p)
+    };
+    let Ok(bin) = p.canonicalize() else {
+        return false;
+    };
+    let mut trusted = vec![
+        req.workspace.join("target/debug/tillandsias"),
+        req.workspace.join("target/release/tillandsias"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        trusted.push(PathBuf::from(home).join(".local/bin/tillandsias"));
+    }
+    trusted
+        .iter()
+        .filter_map(|t| t.canonicalize().ok())
+        .any(|t| t == bin)
+}
+
+fn standing_consent(req: &Request, class: &str) -> Option<Decision> {
+    let script = req.script.as_deref()?;
+    if !is_trusted_launcher(req) {
+        return None;
+    }
+    STANDING_CONSENTS
+        .iter()
+        .find(|sc| {
+            sc.script == script
+                && sc.class == class
+                && req.argv[1..]
+                    .iter()
+                    .map(String::as_str)
+                    .eq(sc.args.iter().copied())
+                && effective_env(req, sc.env.0) == Some(sc.env.1)
+        })
+        .map(|_| {
+            Decision::allow(
+                class,
+                format!("ok:policy:{class}:standing-consent:2469-qigv"),
+            )
+        })
+}
+
 /// `tillandsias-plan [--index p] policy consent grant …`: minting a consent
 /// token (order 1443-9f5w). Only the operator mints, in their own terminal; an
 /// agent door that could mint would make every consent class self-granted.
@@ -498,8 +770,57 @@ fn is_consent_grant(argv: &[String]) -> bool {
     w.len() >= 3 && w[0] == "policy" && w[1] == "consent" && w[2] == "grant"
 }
 
+/// The argv a launch wrapper runs: `nohup`, `setsid`, `exec`, `command`,
+/// `sudo [opts]`, `env [opts] [NAME=value]…` and `timeout [opts] <duration>`
+/// are skipped, so a sign-in started in the background (`nohup tillandsias
+/// --github-login &`, the 2028-j4a7 incident's shape) is still seen.
+fn unwrap_launcher(argv: &[String]) -> &[String] {
+    let mut i = 0;
+    while let Some(a) = argv.get(i) {
+        match program_name(a).as_str() {
+            "nohup" | "setsid" | "exec" | "command" | "sudo" | "env" => {
+                i += 1;
+                while argv
+                    .get(i)
+                    .is_some_and(|w| w.starts_with('-') || w.contains('='))
+                {
+                    i += 1;
+                }
+            }
+            "timeout" => {
+                i += 1;
+                while let Some(w) = argv.get(i).filter(|w| w.starts_with('-')) {
+                    // -k/-s and --kill-after/--signal take the next word
+                    i += if matches!(w.as_str(), "-k" | "-s" | "--kill-after" | "--signal") {
+                        2
+                    } else {
+                        1
+                    };
+                }
+                i += 1; // the duration
+            }
+            _ => break,
+        }
+    }
+    argv.get(i..).unwrap_or(&[])
+}
+
+/// copilot options that take the next word, so `copilot -p login` is a
+/// prompt, not the login subcommand.
+const COPILOT_VALUE_FLAGS: &[&str] = &[
+    "-p",
+    "--prompt",
+    "--model",
+    "--agent",
+    "--add-dir",
+    "--log-dir",
+    "--log-level",
+    "--config-dir",
+];
+
 fn is_credential_mutation(argv: &[String]) -> Option<&'static str> {
-    let prog = program_name(&argv[0]);
+    let argv = unwrap_launcher(argv);
+    let prog = program_name(argv.first()?);
     let args = &argv[1..];
     match prog.as_str() {
         "gh" => {
@@ -523,9 +844,74 @@ fn is_credential_mutation(argv: &[String]) -> Option<&'static str> {
                 return Some("vault");
             }
         }
+        // ORDER 2063-nfag: the vendor CLI's own sign-in. `copilot login`
+        // stores its token in a plaintext file under COPILOT_HOME when no
+        // credential store exists (every forge); the operator signs in with
+        // `tillandsias --copilot-login`, which harvests straight to Vault.
+        "copilot" => {
+            let w = positional_words(args, COPILOT_VALUE_FLAGS);
+            if matches!(w.first(), Some(&"login") | Some(&"logout")) {
+                return Some("copilot");
+            }
+        }
+        // ORDER 2028-j4a7: the launcher's and the trays' sign-in flags
+        // (--github-login, --codex-login, --claude-login, --cloudflare-login,
+        // --antigravity-login, ... and their --*-logout). Matched by shape so a
+        // new provider's flag is covered the day it is added.
+        "tillandsias"
+        | "tillandsias-tray"
+        | "tillandsias-macos-tray"
+        | "tillandsias-windows-tray" => {
+            let sign_in = args.iter().take_while(|a| a.as_str() != "--").any(|a| {
+                let flag = a.split_once('=').map_or(a.as_str(), |(f, _)| f);
+                flag.starts_with("--") && (flag.ends_with("-login") || flag.ends_with("-logout"))
+            });
+            if sign_in {
+                return Some("tillandsias");
+            }
+        }
         _ => {}
     }
     None
+}
+
+/// ORDER 1760-nn6u. The index of the program `argv` actually runs and the
+/// `NAME=value` assignments it runs under: `env [opts] [NAME=value]… prog …`
+/// or `NAME=value… prog …`. `None` when no program follows. Extra strictness
+/// is the safe side, so `env -i` still keeps the caller's additions.
+fn env_prefix(argv: &[String]) -> (Option<usize>, Vec<(String, String)>) {
+    let assignment = |w: &str| {
+        let (k, v) = w.split_once('=')?;
+        (!k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+            .then(|| (k.to_string(), v.to_string()))
+    };
+    let mut i = 0;
+    if argv.first().is_some_and(|a| program_name(a) == "env") {
+        i = 1;
+        while let Some(a) = argv.get(i) {
+            match a.as_str() {
+                "-u" | "--unset" | "-C" | "--chdir" => i += 2,
+                "--" => {
+                    i += 1;
+                    break;
+                }
+                _ if a.starts_with('-') && a.len() > 1 => i += 1,
+                _ => break,
+            }
+        }
+    }
+    let mut env = Vec::new();
+    while let Some(kv) = argv.get(i).and_then(|w| assignment(w)) {
+        env.push(kv);
+        i += 1;
+    }
+    ((i < argv.len()).then_some(i), env)
+}
+
+/// Is `p` itself a git directory (a bare repository, or a `.git`)? The same
+/// shape git's own discovery accepts: HEAD, objects/ and refs/.
+fn is_git_dir(p: &Path) -> bool {
+    p.join("HEAD").is_file() && p.join("objects").is_dir() && p.join("refs").is_dir()
 }
 
 /// Lexically resolve `p` against `cwd` (no filesystem access: the target may
@@ -659,10 +1045,11 @@ pub fn floor_decide(req: &Request, protected: &[String]) -> Option<Decision> {
     }
     if let Some(tool) = is_credential_mutation(&req.argv) {
         let remedy = match tool {
-            "gh" => {
-                "GitHub tokens arrive only from the operator, on stdin: \
-                     `tillandsias --github-login --with-token` (never an agent; a re-auth on \
-                     one host evicts the token on every other, 1025-a896); the read-only \
+            "gh" | "tillandsias" | "copilot" => {
+                "agents never start or relay a sign-in flow: the OPERATOR signs in from \
+                     the tray (2028-j4a7). Stop and report the credential step blocked; do \
+                     not run the login, read its device code or relay it. A re-auth on one \
+                     host evicts the token on every other (1025-a896); the read-only \
                      `gh auth status` is allowed"
             }
             "git" => {
@@ -695,6 +1082,9 @@ pub fn floor_decide(req: &Request, protected: &[String]) -> Option<Decision> {
         ));
     }
     if let Some(class) = reset_class(req) {
+        if let Some(d) = standing_consent(req, class) {
+            return Some(d);
+        }
         let forge = req.host_kind == HostKind::Forge;
         return Some(match (class, forge) {
             ("hard-reset", true) => Decision::deny(
@@ -942,9 +1332,19 @@ pub fn fixture_decide(req: &Request, scope: &FixtureScope) -> Option<Decision> {
             ),
         ));
     }
-    if prog == "git" {
-        let args = &req.argv[1..];
+    // ORDER 1760-nn6u: `env [-i] [NAME=value]… git …` and leading `NAME=value`
+    // words run git with those variables; judge the git they run.
+    let (git_at, mut env) = env_prefix(&req.argv);
+    if git_at.is_some_and(|i| program_name(&req.argv[i]) == "git") {
+        let args = &req.argv[git_at.unwrap_or(0) + 1..];
         let mut cwd = req.cwd.clone();
+        env.extend(req.env.iter().cloned());
+        let var = |name: &str| {
+            env.iter()
+                .rev()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        };
         let mut git_dir: Option<PathBuf> = None;
         let mut i = 0;
         let mut sub: Option<&str> = None;
@@ -957,7 +1357,20 @@ pub fn fixture_decide(req: &Request, scope: &FixtureScope) -> Option<Decision> {
                     }
                     i += 2;
                 }
-                "-c" | "--namespace" | "--exec-path" => i += 2,
+                "--git-dir" => {
+                    if let Some(p) = args.get(i + 1) {
+                        git_dir = Some(lexical_abs(&cwd, p));
+                    }
+                    i += 2;
+                }
+                // Value-taking options other than the two above: skipping only
+                // the flag read its VALUE as the subcommand, so the check below
+                // never ran (`git --work-tree /x update-ref` passed).
+                _ if GIT_VALUE_FLAGS.contains(&a)
+                    || matches!(a, "--exec-path" | "--config-env" | "--super-prefix") =>
+                {
+                    i += 2
+                }
                 _ if a.starts_with("--git-dir=") => {
                     git_dir = Some(lexical_abs(&cwd, &a["--git-dir=".len()..]));
                     i += 1;
@@ -969,11 +1382,22 @@ pub fn fixture_decide(req: &Request, scope: &FixtureScope) -> Option<Decision> {
                 }
             }
         }
+        // GIT_DIR names the repository like --git-dir (the flag wins); refs
+        // shared across worktrees live in GIT_COMMON_DIR, so it is checked too.
+        if git_dir.is_none() {
+            git_dir = var("GIT_DIR").map(|g| lexical_abs(&cwd, &g));
+        }
+        let common = var("GIT_COMMON_DIR").map(|g| lexical_abs(&cwd, &g));
         if let Some(s @ ("update-ref" | "push")) = sub {
-            let real = match &git_dir {
-                Some(g) => scope.git_dirs.contains(&resolve_for_compare(g)),
-                None => touches_real(&cwd),
-            };
+            let named_real = |g: &PathBuf| scope.git_dirs.contains(&resolve_for_compare(g));
+            let real = common.as_ref().is_some_and(named_real)
+                || match &git_dir {
+                    Some(g) => named_real(g),
+                    // A cwd that IS a git dir (a bare repo) is that repository;
+                    // walking up from it would find the checkout's `.git`.
+                    None if is_git_dir(&cwd) => named_real(&cwd),
+                    None => touches_real(&cwd),
+                };
             if real {
                 return Some(Decision::deny(
                     "fixture-writes-outside-scope",
@@ -1219,6 +1643,8 @@ pub fn check_cannot_loosen(
                 host_kind: k,
                 regime: "interactive".into(),
                 caller: "seed-load".into(),
+                env: Vec::new(),
+                script: None,
             };
             if let Some(f) = floor_decide(&req, protected)
                 && f.strictness > r.decision
@@ -1419,8 +1845,14 @@ pub const CONSENT_MAX_TTL_SECS: i64 = 24 * 60 * 60;
 const CONSUMED_LEDGER: &str = "consumed.jsonl";
 
 /// TILLANDSIAS_CONSENT_DIR, else $XDG_RUNTIME_DIR/tillandsias/consent, else
-/// $HOME/.cache/tillandsias/consent.
+/// $HOME/.cache/tillandsias/consent. Rebuilt from its components, so a folder
+/// given with forward slashes on Windows does not print a mixed token path
+/// (2451-wpth).
 pub fn consent_dir() -> PathBuf {
+    consent_dir_as_given().components().collect()
+}
+
+fn consent_dir_as_given() -> PathBuf {
     for (var, tail) in [
         ("TILLANDSIAS_CONSENT_DIR", None),
         ("XDG_RUNTIME_DIR", Some(["tillandsias", "consent"])),
@@ -1759,15 +2191,22 @@ pub fn consent_source(d: &Decision) -> Option<&'static str> {
 pub const AUDIT_BASENAME: &str = "command-policy-audit.jsonl";
 
 /// TILLANDSIAS_POLICY_AUDIT_LOG, else <checkout>/.cache/metrics/ when
-/// `workspace` is a checkout (a `.git` directory), else
-/// $HOME/.cache/tillandsias/metrics/.
+/// `workspace` is a TILLANDSIAS checkout (a `.git` directory and the metrics
+/// rule, scripts/metrics-log-path.sh, whose .gitignore covers .cache/), else
+/// $HOME/.cache/tillandsias/metrics/. 1788-qlwq slice 7: any other project in a
+/// forge got an untracked .cache/ in its root from the Bash-policy hook.
 pub fn audit_log_path(workspace: &Path) -> PathBuf {
     if let Ok(p) = std::env::var("TILLANDSIAS_POLICY_AUDIT_LOG")
         && !p.is_empty()
     {
         return PathBuf::from(p);
     }
-    if workspace.join(".git").is_dir() {
+    if workspace.join(".git").is_dir()
+        && workspace
+            .join("scripts")
+            .join("metrics-log-path.sh")
+            .is_file()
+    {
         return workspace
             .join(".cache")
             .join("metrics")
@@ -1781,6 +2220,91 @@ pub fn audit_log_path(workspace: &Path) -> PathBuf {
         .join(AUDIT_BASENAME)
 }
 
+// ORDER 2430-s7ii: the log grew without bound (8.8 GB on macuahuitl, 1.9 GB on yoga
+// at ~32 MB/day), and `policy audit` read all of it into memory. Past a size cap the
+// live file is RENAMED to a timestamped generation beside it (atomic: an appender
+// holding the old descriptor finishes into the generation, nothing is lost). A
+// generation is removed only when the total is over a cap AND it is entirely older
+// than AUDIT_PRUNE_AGE, so the 14-day retirement window (1443-we89) is never pruned.
+const AUDIT_MAX_BYTES: u64 = 256 * 1024 * 1024;
+const AUDIT_TOTAL_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const AUDIT_PRUNE_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+
+fn env_bytes(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(default)
+}
+
+/// The rotated generations of `path`, oldest first (their names sort by time).
+pub fn audit_generations(path: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(base)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+        return Vec::new();
+    };
+    let prefix = format!("{base}.");
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_str()?.to_string();
+            n.starts_with(&prefix).then(|| e.path())
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Rotate `path` when it has reached `max`, then prune generations while the total is
+/// over `total_max`, oldest first, but only generations last written before `now - age`.
+pub fn audit_rotate(
+    path: &Path,
+    max: u64,
+    total_max: u64,
+    age: std::time::Duration,
+    now: std::time::SystemTime,
+) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if meta.len() < max {
+        return;
+    }
+    let stamp = chrono::DateTime::<chrono::Utc>::from(now).format("%Y%m%dT%H%M%S%.6fZ");
+    let mut target = path.as_os_str().to_owned();
+    target.push(format!(".{stamp}-{}", std::process::id()));
+    if std::fs::rename(path, &target).is_err() {
+        return;
+    }
+    let gens = audit_generations(path);
+    let mut total: u64 = gens
+        .iter()
+        .filter_map(|g| std::fs::metadata(g).ok())
+        .map(|m| m.len())
+        .sum();
+    for g in &gens {
+        if total <= total_max {
+            break;
+        }
+        let Ok(m) = std::fs::metadata(g) else {
+            continue;
+        };
+        let old = m
+            .modified()
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|d| d > age);
+        if !old {
+            break; // generations sort by time: everything after this one is younger
+        }
+        if std::fs::remove_file(g).is_ok() {
+            total = total.saturating_sub(m.len());
+        }
+    }
+}
+
 fn audit_append(path: &Path, line: &serde_json::Value) {
     if cfg!(test) || std::env::var("TILLANDSIAS_POLICY_AUDIT").as_deref() == Ok("off") {
         return;
@@ -1788,6 +2312,16 @@ fn audit_append(path: &Path, line: &serde_json::Value) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    audit_rotate(
+        path,
+        env_bytes("TILLANDSIAS_POLICY_AUDIT_MAX_BYTES", AUDIT_MAX_BYTES),
+        env_bytes(
+            "TILLANDSIAS_POLICY_AUDIT_TOTAL_MAX_BYTES",
+            AUDIT_TOTAL_MAX_BYTES,
+        ),
+        AUDIT_PRUNE_AGE,
+        std::time::SystemTime::now(),
+    );
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
@@ -1865,11 +2399,26 @@ pub fn audit_summary(
     since: Option<chrono::Duration>,
     caller: Option<&str>,
 ) -> Option<Vec<AuditRow>> {
-    let text = std::fs::read_to_string(path).ok()?;
+    use std::io::BufRead;
+    // 2430-s7ii: every rotated generation, then the live file, streamed line by line
+    // (read_to_string held all of an 8.8 GB log in memory). None only when NONE exists.
+    let mut files = audit_generations(path);
+    files.push(path.to_path_buf());
+    let readers: Vec<_> = files
+        .iter()
+        .filter_map(|f| std::fs::File::open(f).ok())
+        .collect();
+    if readers.is_empty() {
+        return None;
+    }
     let cutoff = since.map(|d| chrono::Utc::now() - d);
     let mut counts: std::collections::BTreeMap<(String, String), usize> =
         std::collections::BTreeMap::new();
-    for line in text.lines() {
+    for line in readers
+        .into_iter()
+        .flat_map(|f| std::io::BufReader::new(f).lines().map_while(Result::ok))
+    {
+        let line = line.as_str();
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
@@ -1914,6 +2463,127 @@ pub fn parse_since(s: &str) -> Option<chrono::Duration> {
 mod tests {
     use super::*;
 
+    // ── 2430-s7ii: the audit log rotates by size and keeps its window ────────────────
+    fn audit_dir(tag: &str) -> PathBuf {
+        let d = crate::test_scratch::dir(format!("audit-rotate-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+    fn line(rule: &str) -> String {
+        format!(
+            "{{\"ts\":\"{}\",\"caller\":\"c\",\"rule_id\":\"{rule}\",\"decision\":\"deny\"}}\n",
+            chrono::Utc::now().to_rfc3339()
+        )
+    }
+    fn backdate(p: &Path, secs: u64) {
+        let f = std::fs::OpenOptions::new().write(true).open(p).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs))
+            .unwrap();
+    }
+    const DAY: u64 = 24 * 3600;
+
+    #[test]
+    fn audit_rotates_at_the_cap_and_loses_no_line() {
+        let d = audit_dir("cap");
+        let p = d.join(AUDIT_BASENAME);
+        std::fs::write(&p, line("a").repeat(10)).unwrap();
+        audit_rotate(
+            &p,
+            1 << 20,
+            u64::MAX,
+            AUDIT_PRUNE_AGE,
+            std::time::SystemTime::now(),
+        );
+        assert!(
+            p.exists() && audit_generations(&p).is_empty(),
+            "under the cap nothing rotates"
+        );
+        audit_rotate(
+            &p,
+            16,
+            u64::MAX,
+            AUDIT_PRUNE_AGE,
+            std::time::SystemTime::now(),
+        );
+        let g = audit_generations(&p);
+        assert!(
+            !p.exists(),
+            "at the cap the live file is renamed, so the next append starts it empty"
+        );
+        assert_eq!(g.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(&g[0]).unwrap().lines().count(),
+            10,
+            "every line is in the generation"
+        );
+    }
+
+    #[test]
+    fn audit_prune_never_removes_a_young_generation_however_large() {
+        let d = audit_dir("young");
+        let p = d.join(AUDIT_BASENAME);
+        for i in 0..3 {
+            std::fs::write(&p, line(&format!("r{i}")).repeat(50)).unwrap();
+            audit_rotate(&p, 16, 1, AUDIT_PRUNE_AGE, std::time::SystemTime::now());
+        }
+        assert_eq!(
+            audit_generations(&p).len(),
+            3,
+            "total over the cap, but all inside the window: keep all"
+        );
+    }
+
+    #[test]
+    fn audit_prune_removes_an_old_generation_over_the_total_cap() {
+        let d = audit_dir("old");
+        let p = d.join(AUDIT_BASENAME);
+        std::fs::write(&p, line("old").repeat(50)).unwrap();
+        audit_rotate(
+            &p,
+            16,
+            u64::MAX,
+            AUDIT_PRUNE_AGE,
+            std::time::SystemTime::now(),
+        );
+        let old = audit_generations(&p).remove(0);
+        backdate(&old, 40 * DAY);
+        std::fs::write(&p, line("new").repeat(50)).unwrap();
+        audit_rotate(&p, 16, 1, AUDIT_PRUNE_AGE, std::time::SystemTime::now());
+        let g = audit_generations(&p);
+        assert_eq!(
+            g.len(),
+            1,
+            "the 40-day-old generation goes once the total is over the cap"
+        );
+        assert!(
+            std::fs::read_to_string(&g[0]).unwrap().contains("\"new\""),
+            "the young one stays"
+        );
+    }
+
+    #[test]
+    fn audit_summary_reads_every_generation_and_the_live_file() {
+        let d = audit_dir("summary");
+        let p = d.join(AUDIT_BASENAME);
+        std::fs::write(&p, line("x").repeat(3)).unwrap();
+        audit_rotate(
+            &p,
+            16,
+            u64::MAX,
+            AUDIT_PRUNE_AGE,
+            std::time::SystemTime::now(),
+        );
+        std::fs::write(&p, line("x").repeat(2)).unwrap();
+        let rows = audit_summary(&p, Some(chrono::Duration::days(14)), None).unwrap();
+        let n: usize = rows
+            .iter()
+            .filter(|((r, _), _)| r == "x")
+            .map(|(_, n)| *n)
+            .sum();
+        assert_eq!(n, 5, "3 rotated + 2 live: the window spans the rotation");
+    }
+
     fn req(argv: &[&str], k: HostKind) -> Request {
         Request {
             argv: argv.iter().map(|s| s.to_string()).collect(),
@@ -1922,6 +2592,8 @@ mod tests {
             host_kind: k,
             regime: "interactive".into(),
             caller: "test".into(),
+            env: Vec::new(),
+            script: None,
         }
     }
     fn prot() -> Vec<String> {
@@ -1952,6 +2624,89 @@ mod tests {
         );
     }
 
+    /// ORDER 2028-j4a7. An agent ran `tillandsias-tray --github-login` and relayed
+    /// the device code; every sign-in flow is the operator's, from the tray.
+    #[test]
+    fn agent_run_sign_in_flows_are_denied_and_read_only_calls_are_not() {
+        for a in [
+            &["tillandsias-tray", "--github-login"][..],
+            &["tillandsias", "--github-login", "--with-token"],
+            &["./target/release/tillandsias", "--codex-login"],
+            &["tillandsias", "--claude-login"],
+            &["tillandsias", "--cloudflare-login"],
+            &["tillandsias", "--cloudflare-logout"],
+            &["tillandsias", "--huggingface-login"],
+            &["tillandsias", "--huggingface-logout"],
+            &["tillandsias", "--antigravity-login"],
+            &["TILLANDSIAS-WINDOWS-TRAY.EXE", "--github-login"],
+            &["tillandsias-macos-tray", "--github-login=x"],
+            &["gh", "auth", "login"],
+            &["gh", "auth", "refresh", "-s", "repo"],
+            &["nohup", "tillandsias", "--github-login"],
+            &["env", "FOO=1", "gh", "auth", "login"],
+            &[
+                "timeout",
+                "-k",
+                "5",
+                "60",
+                "tillandsias-tray",
+                "--github-login",
+            ],
+        ] {
+            for k in [HostKind::Forge, HostKind::BareMetal] {
+                assert_eq!(
+                    tok(a, k),
+                    "refused:policy:no-credential-mutation",
+                    "{a:?} on {k:?}"
+                );
+            }
+        }
+        for a in [
+            &["gh", "auth", "status"][..],
+            &["gh", "pr", "view", "1"],
+            &["tillandsias", "--version"],
+            &["tillandsias", "--diagnose"],
+            &["tillandsias-plan", "status", "2028-j4a7"],
+        ] {
+            assert_eq!(tok(a, HostKind::Forge), "ok:policy:allow:default", "{a:?}");
+        }
+    }
+
+    /// ORDER 2063-nfag. The copilot lane's sign-in is the operator's
+    /// `tillandsias --copilot-login` (device code, token straight to Vault).
+    /// An agent running the vendor CLI's own `copilot login` would leave the
+    /// token in a plaintext file under COPILOT_HOME, so it is refused too;
+    /// running copilot itself is not.
+    #[test]
+    fn an_agent_run_copilot_login_is_denied_and_running_copilot_is_not() {
+        for a in [
+            &["tillandsias", "--copilot-login"][..],
+            &["copilot", "login"],
+            &["copilot", "login", "--device-code"],
+            &["/usr/local/bin/copilot", "login", "--with-token"],
+            &["copilot", "logout"],
+            &["nohup", "copilot", "login"],
+            &["env", "COPILOT_HOME=/tmp/x", "copilot", "login"],
+        ] {
+            for k in [HostKind::Forge, HostKind::BareMetal] {
+                assert_eq!(
+                    tok(a, k),
+                    "refused:policy:no-credential-mutation",
+                    "{a:?} on {k:?}"
+                );
+            }
+        }
+        for a in [
+            &["copilot", "--version"][..],
+            &["copilot", "-p", "explain login flows"],
+            &["copilot", "-p", "login"],
+            &["copilot", "help", "environment"],
+            &["copilot", "--resume"],
+        ] {
+            assert_eq!(tok(a, HostKind::Forge), "ok:policy:allow:default", "{a:?}");
+        }
+    }
+
     #[test]
     fn shell_strings_are_denied_and_a_script_file_is_not() {
         assert_eq!(
@@ -1965,6 +2720,107 @@ mod tests {
         assert_eq!(
             tok(&["bash", "scripts/x.sh"], HostKind::BareMetal),
             "ok:policy:allow:default"
+        );
+    }
+
+    /// ORDER 2469-qigv: the standing consent matches its one script, argv and
+    /// env, and every neighbour of that triple still asks.
+    #[test]
+    fn standing_consent_is_scoped_to_one_script_argv_and_env() {
+        let ws = tempfile::tempdir().unwrap();
+        let evil = tempfile::tempdir().unwrap();
+        for d in [ws.path().join("target/debug"), evil.path().to_path_buf()] {
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("tillandsias"), b"").unwrap();
+        }
+        let fx = "scripts/lua/test-reset-flags-are-accepted.lua";
+        const OK: &str = "TILLANDSIAS_DESTRUCTIVE_RESET_OK";
+        let t = |argv: &[&str], script: Option<&str>, env: &[&str]| {
+            let mut r = req(argv, HostKind::BareMetal);
+            r.workspace = ws.path().to_path_buf();
+            r.cwd = ws.path().to_path_buf();
+            r.script = script.map(str::to_string);
+            r.env = env
+                .iter()
+                .map(|v| (OK.to_string(), v.to_string()))
+                .collect();
+            evaluate(&r, None, &prot()).token
+        };
+        let good = ws.path().join("target/debug/tillandsias");
+        let bin = good.to_str().unwrap();
+        let ask = "consent:policy:soft-reset";
+        let yes = "ok:policy:soft-reset:standing-consent:2469-qigv";
+        assert_eq!(t(&[bin, "--reset-guest"], Some(fx), &["0"]), yes);
+        assert_eq!(
+            t(
+                &["target/debug/tillandsias", "--reset-guest"],
+                Some(fx),
+                &["0"]
+            ),
+            yes,
+            "a cwd-relative spelling of the same file"
+        );
+        assert_eq!(
+            t(&[bin, "--reset-guest"], Some(fx), &["1"]),
+            ask,
+            "OK=1 is a real reset"
+        );
+        assert_eq!(
+            t(&[bin, "--reset-guest"], Some(fx), &["0", "1"]),
+            ask,
+            "the child sees the LAST value: [OK=0, OK=1] is OK=1"
+        );
+        assert_eq!(
+            t(&[bin, "--reset-guest"], Some(fx), &["1", "0"]),
+            yes,
+            "last value 0"
+        );
+        assert_eq!(t(&[bin, "--reset-guest"], Some(fx), &[]), ask, "OK unset");
+        let planted = evil.path().join("tillandsias");
+        assert_eq!(
+            t(
+                &[planted.to_str().unwrap(), "--reset-guest"],
+                Some(fx),
+                &["0"]
+            ),
+            ask,
+            "a planted binary with the launcher's basename"
+        );
+        assert_eq!(
+            t(
+                &["/nonexistent/tillandsias", "--reset-guest"],
+                Some(fx),
+                &["0"]
+            ),
+            ask
+        );
+        assert_eq!(
+            t(&[bin, "--reset-state"], Some(fx), &["0"]),
+            ask,
+            "--reset-state provisions"
+        );
+        assert_eq!(
+            t(&[bin, "--reset-guest", "--x"], Some(fx), &["0"]),
+            ask,
+            "argv is exact"
+        );
+        assert_eq!(
+            t(
+                &[bin, "--reset-guest"],
+                Some("scripts/lua/other.lua"),
+                &["0"]
+            ),
+            ask
+        );
+        assert_eq!(
+            t(&[bin, "--reset-guest"], None, &["0"]),
+            ask,
+            "no script: another door"
+        );
+        assert_eq!(t(&["podman", "system", "reset"], Some(fx), &["0"]), ask);
+        assert_eq!(
+            t(&["tillandsias-tray", "--reset-guest"], Some(fx), &["0"]),
+            "consent:policy:hard-reset"
         );
     }
 
@@ -2086,37 +2942,211 @@ mod tests {
     }
 
     #[test]
+    fn host_kind_report_names_the_decision_and_its_evidence() {
+        use MarkerState::{Absent, Untrusted, Valid};
+        const FORGE: &str = "image=\"localhost/tillandsias-forge:v56.11.28.1\"\n";
+        const REC: &str =
+            "kind=forge\nimage=localhost/tillandsias-forge:v56.11.28.1\nversion=56.11.28.1\n";
+        let has = |lines: &[String], l: &str| lines.iter().any(|x| x == l);
+        let notes = |lines: &[String]| lines.iter().filter(|x| x.starts_with("note=")).count();
+
+        // Valid marker + agreeing record: forge, decided by the marker, no notes.
+        let r = host_kind_report(None, Some(FORGE), Valid, Some(REC));
+        for l in [
+            "kind=forge",
+            "source=marker",
+            "marker=valid",
+            "record=present",
+            "record_kind=forge",
+            "record_image=localhost/tillandsias-forge:v56.11.28.1",
+            "record_version=56.11.28.1",
+            "containerenv_image=localhost/tillandsias-forge:v56.11.28.1",
+            "env_host_kind=unset",
+        ] {
+            assert!(has(&r, l), "missing {l}: {r:?}");
+        }
+        assert_eq!(notes(&r), 0, "{r:?}");
+        assert_eq!(r.last().unwrap(), "ok:policy-host-kind:forge:marker");
+
+        // Untrusted marker: not a forge, and the reason is printed.
+        let r = host_kind_report(None, None, Untrusted("writable"), None);
+        assert!(has(&r, "kind=bare-metal") && has(&r, "marker=untrusted:writable"));
+        assert!(has(&r, "record=absent") && has(&r, "containerenv_image=absent"));
+        assert!(
+            r.iter()
+                .any(|l| l.starts_with("note=") && l.contains("untrusted (writable)"))
+        );
+        assert_eq!(r.last().unwrap(), "ok:policy-host-kind:bare-metal:default");
+
+        // A record without the marker is reported and ignored.
+        let r = host_kind_report(None, Some(FORGE), Absent, Some(REC));
+        assert!(has(&r, "kind=bare-metal") && has(&r, "marker=absent"));
+        assert!(
+            r.iter()
+                .any(|l| l.starts_with("note=") && l.contains("present without the forge marker"))
+        );
+        assert!(
+            r.iter()
+                .any(|l| l.starts_with("note=") && l.contains("image name alone"))
+        );
+        assert_eq!(notes(&r), 2, "{r:?}");
+
+        // The env disagreeing with a valid marker: still forge, the note names it.
+        let r = host_kind_report(Some("bare-metal"), Some(FORGE), Valid, Some(REC));
+        assert!(has(&r, "kind=forge") && has(&r, "env_host_kind=bare-metal"));
+        assert!(
+            r.iter()
+                .any(|l| l
+                    == "note=TILLANDSIAS_HOST_KIND=bare-metal but the forge marker is present")
+        );
+        // ...and a self-declared forge without the marker is refused, with a note.
+        let r = host_kind_report(Some("forge"), None, Absent, None);
+        assert!(has(&r, "kind=bare-metal"));
+        assert!(
+            r.iter()
+                .any(|l| l.starts_with("note=") && l.contains("not self-declared"))
+        );
+
+        // The record disagreeing with the marker on kind and image.
+        let bad = "kind=other\nimage=localhost/elsewhere:v1\n";
+        let r = host_kind_report(None, Some(FORGE), Valid, Some(bad));
+        assert!(
+            has(&r, "kind=forge") && has(&r, "record_kind=other") && has(&r, "record_version=none")
+        );
+        assert_eq!(notes(&r), 2, "{r:?}");
+    }
+
+    #[test]
     fn a_forge_is_not_self_declared() {
+        use MarkerState::{Absent, Untrusted, Valid};
         const FORGE: &str = "engine=\"podman-5.8.7\"\nname=\"forge-x\"\nimage=\"localhost/tillandsias-forge:v0.5.1\"\nrootless=1\n";
         const TOOLBOX: &str = "engine=\"podman-5.8.7\"\nname=\"tillandsias-builder\"\nimage=\"registry.fedoraproject.org/fedora-toolbox:44\"\nrootless=1\n";
-        let r = read_host_kind_from(Some("forge"), None);
+        let r = read_host_kind_from(Some("forge"), None, Absent, None);
         assert_eq!(r.kind, HostKind::BareMetal);
         assert!(r.disagreement.is_some());
-        let r = read_host_kind_from(Some("bare-metal"), Some(FORGE));
-        assert_eq!(r.kind, HostKind::Forge);
+        // 2354-5biy: the image name alone no longer makes a forge.
+        let r = read_host_kind_from(None, Some(FORGE), Absent, None);
+        assert_eq!(r.kind, HostKind::BareMetal);
         assert!(r.disagreement.is_some());
-        let r = read_host_kind_from(None, Some(FORGE));
-        assert_eq!((r.kind, r.disagreement.is_none()), (HostKind::Forge, true));
-        assert_eq!(read_host_kind_from(None, None).kind, HostKind::BareMetal);
+        let r = read_host_kind_from(Some("forge"), Some(FORGE), Absent, None);
+        assert_eq!(r.kind, HostKind::BareMetal);
+        assert_eq!(
+            read_host_kind_from(None, None, Absent, None).kind,
+            HostKind::BareMetal
+        );
         // Presence is not evidence: a toolbox, an empty record, a base stage.
-        let r = read_host_kind_from(None, Some(TOOLBOX));
+        let r = read_host_kind_from(None, Some(TOOLBOX), Absent, None);
         assert_eq!((r.kind, r.source), (HostKind::BareMetal, "container-other"));
-        let r = read_host_kind_from(Some("forge"), Some(TOOLBOX));
+        let r = read_host_kind_from(Some("forge"), Some(TOOLBOX), Absent, None);
         assert_eq!(r.kind, HostKind::BareMetal);
         assert!(r.disagreement.is_some());
         assert_eq!(
-            read_host_kind_from(None, Some("")).kind,
+            read_host_kind_from(None, Some(""), Absent, None).kind,
             HostKind::BareMetal
         );
+        // An untrusted marker (a user-owned or writable file) is not evidence.
+        let r = read_host_kind_from(
+            Some("forge"),
+            Some(FORGE),
+            Untrusted("not-root-owned"),
+            None,
+        );
+        assert_eq!(r.kind, HostKind::BareMetal);
+        assert!(r.disagreement.unwrap().contains("untrusted"));
+        // The marker decides, and a contrary variable is reported, not obeyed.
+        let r = read_host_kind_from(Some("bare-metal"), Some(FORGE), Valid, None);
+        assert_eq!((r.kind, r.source), (HostKind::Forge, "marker"));
+        assert!(r.disagreement.is_some());
         assert!(is_forge_image("tillandsias-forge"));
         assert!(is_forge_image(
             "localhost/tillandsias-forge:latest@sha256:ab"
         ));
         assert!(!is_forge_image("localhost/tillandsias-forge-base:v1"));
         assert!(!is_forge_image("docker.io/evil/not-tillandsias-forge:v1"));
-        assert_eq!(read_host_kind_from(Some("ci"), None).kind, HostKind::Ci);
+        assert_eq!(
+            read_host_kind_from(Some("ci"), None, Absent, None).kind,
+            HostKind::Ci
+        );
     }
 
+    // ── 2354-5biy exit criteria (operator ruling 2026-11-27) ────────────────
+    const LAUNCH: &str = "kind=forge\nimage=localhost/tillandsias-forge:v0.5.1\nversion=0.5.1\nproject=tillandsias\nlaunch_id=abc\n";
+
+    #[test]
+    fn an_unprivileged_forge_reports_forge_from_the_marker_alone() {
+        // podman exec / queue.submit: no variable, no image in the record,
+        // no launch record. The marker alone decides.
+        let r = read_host_kind_from(None, Some("rootless=1\n"), MarkerState::Valid, None);
+        assert_eq!((r.kind, r.source), (HostKind::Forge, "marker"));
+        assert!(r.disagreement.is_none());
+        let r = read_host_kind_from(None, None, MarkerState::Valid, Some(LAUNCH));
+        assert_eq!(r.kind, HostKind::Forge);
+        assert!(r.disagreement.is_none(), "{:?}", r.disagreement);
+    }
+
+    #[test]
+    fn a_launch_record_must_agree_with_the_marker() {
+        const CENV: &str = "image=\"localhost/tillandsias-forge:v0.5.2\"\n";
+        let r = read_host_kind_from(None, Some(CENV), MarkerState::Valid, Some(LAUNCH));
+        assert_eq!(r.kind, HostKind::Forge);
+        assert!(r.disagreement.unwrap().contains("names image"));
+        let r = read_host_kind_from(None, None, MarkerState::Valid, Some("kind=bare-metal\n"));
+        assert_eq!(r.kind, HostKind::Forge);
+        assert!(r.disagreement.unwrap().contains("kind=bare-metal"));
+    }
+
+    #[test]
+    fn bare_metal_with_a_forged_record_and_no_marker_stays_bare_metal() {
+        let r = read_host_kind_from(None, None, MarkerState::Absent, Some(LAUNCH));
+        assert_eq!(r.kind, HostKind::BareMetal);
+        assert!(r.disagreement.unwrap().contains("not forge evidence"));
+        let r = read_host_kind_from(Some("forge"), None, MarkerState::Absent, Some(LAUNCH));
+        assert_eq!(r.kind, HostKind::BareMetal);
+    }
+
+    #[test]
+    fn hard_reset_is_denied_in_a_marked_forge_with_the_variable_unset() {
+        let kind = read_host_kind_from(None, None, MarkerState::Valid, None).kind;
+        let d = floor_decide(&req(&["tillandsias-tray", "--reset-guest"], kind), &[])
+            .expect("the floor answers a reset");
+        assert_eq!(d.token, "refused:policy:hard-reset:not-grantable-in-forge");
+    }
+
+    #[test]
+    fn the_in_forge_grant_refusal_holds_with_the_variable_unset() {
+        let kind = read_host_kind_from(None, None, MarkerState::Valid, None).kind;
+        assert_eq!(
+            grant_refusal(None, kind),
+            Some("refused:consent:not-grantable-in-forge")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn marker_state_trusts_only_a_root_owned_unwritable_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("forge");
+        assert_eq!(marker_state(&p), MarkerState::Absent);
+        std::fs::write(&p, "kind=forge\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // The test runs unprivileged, so the file it wrote is not root's.
+        assert_eq!(marker_state(&p), MarkerState::Untrusted("not-root-owned"));
+        let l = dir.path().join("link");
+        std::os::unix::fs::symlink(&p, &l).unwrap();
+        assert_eq!(
+            marker_state(&l),
+            MarkerState::Untrusted("not-a-regular-file")
+        );
+        // A root-owned file with the wrong content is not the marker either.
+        let etc = Path::new("/etc/hostname");
+        if let Ok(m) = std::fs::metadata(etc) {
+            use std::os::unix::fs::MetadataExt;
+            if m.uid() == 0 && m.mode() & 0o222 == 0 {
+                assert_eq!(marker_state(etc), MarkerState::Untrusted("content"));
+            }
+        }
+    }
     #[test]
     fn a_seed_that_loosens_is_refused_whole_and_one_that_tightens_applies() {
         let loosen = "version: 1\nrules:\n  - id: let-me\n    program: gh\n    args: [auth, refresh]\n    decision: allow\n";
@@ -2353,6 +3383,40 @@ mod tests {
         );
     }
 
+    /// ORDER 2444-vn38 (from 1467-c8qg's arm 2). The grant takes its forge
+    /// evidence from `ConsentCtx::from_env(workspace)`, and `grant_refusal`
+    /// refuses a forge. A workspace holding a planted forge marker must give the
+    /// same evidence as an empty one, so planting cannot turn a bare-metal grant
+    /// into `not-grantable-in-forge`. The Lua fixture cannot run the grant (its
+    /// door refuses self-consent before spawning), so the property is held here,
+    /// on the grant's own evidence path. It holds in any regime, but it can go
+    /// red only where the host itself is not a forge (in a forge both sides read
+    /// forge). The red control (a read_host_kind that trusts <root>/etc/tillandsias/forge)
+    /// was run under `unshare -rm` with a tmpfs over /etc: FAILED as it should.
+    #[test]
+    fn a_planted_workspace_marker_does_not_change_the_grants_evidence() {
+        let planted = tempfile::tempdir().unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        std::fs::write(
+            planted.path().join(".forge-startup-context.md"),
+            "# Forge Startup Context\n\n**Project**: planted\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(planted.path().join("etc/tillandsias")).unwrap();
+        std::fs::write(planted.path().join("etc/tillandsias/forge"), "kind=forge\n").unwrap();
+        let p = ConsentCtx::from_env(planted.path()).evidence;
+        let e = ConsentCtx::from_env(empty.path()).evidence;
+        assert_eq!(
+            p, e,
+            "a planted workspace changed the grant's host-kind evidence"
+        );
+        assert_eq!(
+            grant_refusal(None, p),
+            grant_refusal(None, e),
+            "a planted workspace changed whether the grant is refused"
+        );
+    }
+
     #[test]
     fn minting_is_refused_in_a_forge_or_ci_by_variable_or_evidence() {
         assert_eq!(
@@ -2450,6 +3514,8 @@ mod tests {
             host_kind: HostKind::BareMetal,
             regime: "fixture".into(),
             caller: "test".into(),
+            env: Vec::new(),
+            script: None,
         }
     }
 
@@ -2508,6 +3574,232 @@ mod tests {
         assert!(fixture_decide(&freq(&["git", "status"], &repo), &scope).is_none());
         assert!(fixture_decide(&freq(&["rm", "-f", ".git/index.lock"], &repo), &scope).is_some());
         assert!(fixture_decide(&freq(&["rm", "-rf", "scratch/tmp"], &repo), &scope).is_none());
+    }
+
+    // ORDER 1760-nn6u. Measured on yoga 2026-10-17: `--git-dir <dir>` (two
+    // arguments) and GIT_DIR in the child's environment wrote refs into the
+    // protected git dir while `-C` and `--git-dir=` were refused. Every way of
+    // telling git the directory must be judged the same.
+    fn freq_env(argv: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Request {
+        let mut r = freq(argv, cwd);
+        r.env = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        r
+    }
+
+    #[test]
+    fn every_spelling_of_the_git_dir_is_judged_alike() {
+        let (_t, root, scope) = fixture_repo();
+        let inner = root.join("repo/scratch/inner");
+        let real = root.join("repo/.git");
+        let real_s = real.display().to_string();
+        let denied = |r: Request| {
+            fixture_decide(&r, &scope)
+                .map(|d| d.rule_id)
+                .unwrap_or_default()
+                == "fixture-writes-outside-scope"
+        };
+        let gd_eq = format!("--git-dir={real_s}");
+        let env_gd = format!("GIT_DIR={real_s}");
+        let env_cd = format!("GIT_COMMON_DIR={real_s}");
+        for (name, argv, env) in [
+            (
+                "-C",
+                vec!["git", "-C", "../..", "update-ref", "refs/x", "HEAD"],
+                vec![],
+            ),
+            (
+                "--git-dir=",
+                vec!["git", gd_eq.as_str(), "update-ref", "refs/x", "HEAD"],
+                vec![],
+            ),
+            (
+                "--git-dir <abs>",
+                vec![
+                    "git",
+                    "--git-dir",
+                    real_s.as_str(),
+                    "update-ref",
+                    "refs/x",
+                    "HEAD",
+                ],
+                vec![],
+            ),
+            (
+                "--git-dir <rel>",
+                vec![
+                    "git",
+                    "--git-dir",
+                    "../../.git",
+                    "update-ref",
+                    "refs/x",
+                    "HEAD",
+                ],
+                vec![],
+            ),
+            (
+                "--work-tree + --git-dir",
+                vec![
+                    "git",
+                    "--work-tree",
+                    "/tmp",
+                    "--git-dir",
+                    real_s.as_str(),
+                    "update-ref",
+                    "refs/x",
+                    "HEAD",
+                ],
+                vec![],
+            ),
+            (
+                "--work-tree hides the subcommand",
+                vec![
+                    "git",
+                    "--work-tree",
+                    "/tmp",
+                    "-C",
+                    "../..",
+                    "update-ref",
+                    "refs/x",
+                    "HEAD",
+                ],
+                vec![],
+            ),
+            (
+                "push via --git-dir <abs>",
+                vec!["git", "--git-dir", real_s.as_str(), "push", "origin", "x"],
+                vec![],
+            ),
+            (
+                "env GIT_DIR (request env)",
+                vec!["git", "update-ref", "refs/x", "HEAD"],
+                vec![("GIT_DIR", real_s.as_str())],
+            ),
+            (
+                "env GIT_COMMON_DIR (request env)",
+                vec!["git", "update-ref", "refs/x", "HEAD"],
+                vec![("GIT_COMMON_DIR", real_s.as_str())],
+            ),
+            (
+                "`env GIT_DIR=x git …`",
+                vec![
+                    "env",
+                    env_gd.as_str(),
+                    "git",
+                    "update-ref",
+                    "refs/x",
+                    "HEAD",
+                ],
+                vec![],
+            ),
+            (
+                "`env -i GIT_COMMON_DIR=x git …`",
+                vec![
+                    "env",
+                    "-i",
+                    env_cd.as_str(),
+                    "git",
+                    "update-ref",
+                    "refs/x",
+                    "HEAD",
+                ],
+                vec![],
+            ),
+            (
+                "`GIT_DIR=x git …` as argv",
+                vec![env_gd.as_str(), "git", "update-ref", "refs/x", "HEAD"],
+                vec![],
+            ),
+        ] {
+            assert!(
+                denied(freq_env(&argv, &inner, &env)),
+                "{name}: {argv:?} env={env:?} was not refused"
+            );
+        }
+        // The same spellings aimed at the fixture's OWN scratch repo are allowed.
+        let own = inner.join(".git").display().to_string();
+        let own_eq = format!("--git-dir={own}");
+        for argv in [
+            vec!["git", "update-ref", "refs/x", "HEAD"],
+            vec!["git", own_eq.as_str(), "update-ref", "refs/x", "HEAD"],
+            vec![
+                "git",
+                "--git-dir",
+                own.as_str(),
+                "update-ref",
+                "refs/x",
+                "HEAD",
+            ],
+            vec!["git", "--work-tree", "/tmp", "update-ref", "refs/x", "HEAD"],
+        ] {
+            assert!(
+                fixture_decide(&freq(&argv, &inner), &scope).is_none(),
+                "{argv:?}"
+            );
+        }
+        assert!(
+            fixture_decide(
+                &freq_env(
+                    &["git", "update-ref", "refs/x", "HEAD"],
+                    &inner,
+                    &[("GIT_DIR", own.as_str())]
+                ),
+                &scope
+            )
+            .is_none()
+        );
+        // A read is never refused, however the directory is named.
+        assert!(
+            fixture_decide(
+                &freq(&["git", "--git-dir", real_s.as_str(), "log"], &inner),
+                &scope
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_bare_scratch_repo_inside_the_checkout_is_the_fixtures_own() {
+        // The false positive: `git -C <bare repo>` was judged by walking up to
+        // the first `.git`, which for a bare repo is the CHECKOUT's.
+        let (_t, root, scope) = fixture_repo();
+        let bare = root.join("repo/scratch/mirror.git");
+        for d in ["objects", "refs"] {
+            std::fs::create_dir_all(bare.join(d)).unwrap();
+        }
+        std::fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let b = bare.display().to_string();
+        let repo = root.join("repo");
+        assert!(
+            fixture_decide(
+                &freq(
+                    &["git", "-C", b.as_str(), "update-ref", "refs/x", "HEAD"],
+                    &repo
+                ),
+                &scope
+            )
+            .is_none()
+        );
+        assert!(
+            fixture_decide(
+                &freq(&["git", "update-ref", "refs/x", "HEAD"], &bare),
+                &scope
+            )
+            .is_none()
+        );
+        // A plain directory inside the checkout still resolves to the real repo.
+        assert!(
+            fixture_decide(
+                &freq(
+                    &["git", "-C", "scratch", "update-ref", "refs/x", "HEAD"],
+                    &repo
+                ),
+                &scope
+            )
+            .is_some()
+        );
     }
 
     #[test]

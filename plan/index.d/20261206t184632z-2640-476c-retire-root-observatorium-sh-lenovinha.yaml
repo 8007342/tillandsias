@@ -1,0 +1,22 @@
+packets:
+  - packet_id: retire-the-root-observatorium-sh-launcher-superseded-by-scripts-run-observatorium-sh
+    order: 2640-476c
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, retire]
+    estimated_hours: 1
+    observed_by: lenovinha
+    title: |
+      Retire the 52-line root observatorium.sh (a host static-server plus Chrome launcher) superseded by scripts/run-observatorium.sh and tillandsias --observatorium
+    verifiable_closure: |
+      litmus:clickable-trace-index-observatorium-skeleton still passes through scripts/run-observatorium.sh; git grep finds no executable caller of the root observatorium.sh; the policy crate's script-name list no longer names it.
+    context: |
+      Census-top pure pool (plan/issues/shell-to-lua-census-2026-12-05.md), after run-safe-browser.sh (2637-e8ww). The root launcher predates
+      2066-obsv, which moved the viewer to tools/trace-viewer and made scripts/run-observatorium.sh the dev/litmus wrapper (the spec
+      clickable-trace-index names that one). Nothing executable calls the root file; porting it would carry a second launcher forward.
+    exit_criteria:
+      - 'root observatorium.sh deleted; census row marked retired'
+      - 'tillandsias-policy script-name match drops observatorium.sh; cargo test -p tillandsias-policy green'

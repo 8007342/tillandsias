@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt (coordinator macuahuitl-fedora; claim acked by lenovinha and macbookair).
+packets:
+  - packet_id: port-forge-liveness-probe-sh-to-lua
+    order: 2621-4ktd
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [shell-to-lua, scripts, forge, liveness]
+    size: S
+    title: |
+      Port scripts/forge-liveness-probe.sh to scripts/lua/forge-liveness-probe.lua; its litmus stops grepping the subject for state names
+    exit_criteria:
+      - 'scripts/forge-liveness-probe.sh is deleted and off the pipe-site floor; scripts/litmus-opencode-e2e-launch.sh runs the Lua probe through the plan binary and still reads line 1 as the bare state.'
+      - 'test-forge-liveness-probe.lua drives the Lua port over scratch projects (8 arms green); pinning the heartbeat deadline to 120 in the port reds arm 6.'
+    verifiable_closure: 'litmus:forge-liveness-probe-shape passes on the landed sha with scripts/lua/forge-liveness-probe.lua as its subject and the .sh absent.'
+    next_action: Land the PR from work/2621-4ktd.

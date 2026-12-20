@@ -1,0 +1,2282 @@
+// @trace spec:local-web-preview, order:1637-5765
+//
+// toolchain_exec.rs — run an opt-in toolchain (Flutter) for a live forge lane in
+// a SIBLING container, streamed back over the lane's own MCP socket.
+//
+// WHY A SIBLING. The Flutter SDK is 2.5 GB unpacked (measured 2026-10-14,
+// plan/evidence/1637-5765-flutter-host-measurement-2026-10-14/). Baking it into
+// the forge image makes every user pay for it; installing it per project into
+// the cache volume costs 2.5 GB per project. One shared image, built on the
+// first `flutter` call, costs it once and only for users who ask.
+//
+// THE TWO ENTRY POINTS, both reached from the forge's `flutter` shim:
+//
+//   tools/call toolchain_prepare {toolchain, force?}   request/response, never
+//       blocks: {state: ready|preparing|failed, retry_after_s?, step?, total?,
+//       elapsed_s?, reason?}. The first call starts the image build on a
+//       detached thread; later calls report its progress from the build log.
+//       A multi-minute build is therefore never a silent hang (1660-kuaa
+//       class). After a failed build the failure marker (1776-brk3) answers:
+//       busy with retry_after_s until the automatic retry, failed once none is
+//       left, and no build thread in between; force: true retries now
+//       (1776-v1t4).
+//
+//   tillandsias/exec {toolchain, argv, cwd, tty, rows, cols}   STREAMING:
+//       after a one-line JSON-RPC result the connection carries NDJSON frames
+//       until the command exits. Up (shim -> host):
+//           {"in": "<base64>"}  {"eof": true}  {"sig": "INT"|"TERM"|"HUP"}
+//           {"winch": [rows, cols]}
+//       Down (host -> shim):
+//           {"out": "<base64>", "fd": 1|2}  {"exit": <code>}
+//           {"hb": 1} every heartbeat_s (in the result) while the program runs;
+//       the shim calls four missed beats a silent host (2069-f58n).
+//       A tty session merges stdout/stderr on fd 1 through a host pty, so
+//       Ctrl-C and `r`/`R` reach `flutter run` as bytes; a non-tty session
+//       keeps the streams apart and forwards signals to podman, whose
+//       sig-proxy hands them to the container.
+//
+// LIFETIME. The container runs `--rm` and belongs to the connection: when the
+// shim disconnects (the forge exited, or the agent's process died) the host
+// stops podman, which removes the container. Nothing outlives the lane.
+//
+// CONFINEMENT. Only the lane that accepted the connection is served (listener
+// attribution, order 505). The project root and the cache volume are read from
+// that lane's LIVE forge, never from the request; `cwd` is a relative path the
+// host checks before it is joined to the project root. The image, its network
+// (the internal enclave, egress only through the proxy) and every podman flag
+// are chosen here; the request supplies only flutter's own argv.
+
+use base64::Engine as _;
+use serde_json::{Value, json};
+use std::io::{BufRead, Read, Write};
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::process::{Child, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// The toolchains this module can run. Closed: a name is an image this crate
+/// builds, never a request-chosen image.
+const TOOLCHAINS: &[&str] = &["flutter", "lean"];
+
+/// 2959-c7x8: the programs the lean image serves. The request names one as
+/// argv[0]; the image's entry (tillandsias-lean) prepares the caches, then
+/// execs it. This list keeps requests to the image's own front doors; it is
+/// NOT the confinement: `lake env <anything>` and a lakefile both run
+/// arbitrary programs. The container is the boundary (no capabilities, the
+/// enclave network, only this project's own volumes).
+const LEAN_PROGRAMS: &[&str] = &["lean", "lake", "elan", "lean-lsp-mcp"];
+
+/// 2959-c7x8: NOTHING Lean is shared between projects (coordinator rulings on
+/// doris's reviews of #2570, integrity). A shared, writable elan home would
+/// let one project replace the `lean` that checks another's proofs. Mathlib's
+/// downloaded .ltar files are named by a hash of their INPUTS and trusted by
+/// name (Cache/IO.lean filterExists), so a shared download cache would let
+/// one project plant a compiled module another unpacks unchecked. Both live
+/// on the project's own cache volume; the cost is ~0.48 GB of downloads per
+/// project.
+const LEAN_PROJECT_DIR: &str = "/home/forge/.cache/tillandsias-project/lean";
+/// Default cap on a project's Mathlib download cache; `[forge] lean_cache_cap_gb`.
+/// One revision is ~0.48 GB (measured), so 5 GB keeps about ten.
+pub(crate) const LEAN_CACHE_CAP_GB_DEFAULT: u32 = 5;
+/// lean-lsp-mcp's tools that call web services. Off: proof goals never leave
+/// the enclave (operator decision 2026-12-19).
+const LEAN_MCP_REMOTE_TOOLS: &str =
+    "lean_leansearch,lean_loogle,lean_leanfinder,lean_hammer_premise";
+
+/// Where the forge mounts its tool cache; PUB_CACHE lives under it
+/// (lib-common.sh: PROJECT_CACHE=/home/forge/.cache/tillandsias-project).
+const FORGE_CACHE_DIR: &str = "/home/forge/.cache/tillandsias-project";
+
+const MAX_ARGS: usize = 256;
+const MAX_ARG_BYTES: usize = 4096;
+/// Bytes per output frame before base64; keeps each NDJSON line far below the
+/// socket's 4 MiB line cap.
+const OUT_CHUNK: usize = 32 * 1024;
+
+fn image_tag(toolchain: &str) -> String {
+    crate::versioned_image_tag(toolchain, crate::VERSION.trim())
+}
+
+fn known_toolchain(params: &Value) -> Result<&'static str, String> {
+    let name = params["toolchain"].as_str().unwrap_or("");
+    TOOLCHAINS
+        .iter()
+        .copied()
+        .find(|t| *t == name)
+        .ok_or_else(|| "invalid_toolchain: expected \"flutter\" or \"lean\"".to_string())
+}
+
+// ── toolchain_prepare ─────────────────────────────────────────────────────
+
+/// One build at a time per toolchain, owned by this process. The image lock in
+/// ensure_image_exists still serialises builds across processes.
+struct Preparing {
+    started: Instant,
+    outcome: Option<Result<(), String>>,
+}
+
+/// 2959-c7x8 (doris review of #2570): one slot PER TOOLCHAIN. With one shared
+/// slot, lean answered "preparing" while only flutter was building, and took
+/// flutter's failure reason as its own.
+pub(crate) struct PrepareSlots {
+    flutter: Mutex<Option<Preparing>>,
+    lean: Mutex<Option<Preparing>>,
+}
+
+impl PrepareSlots {
+    pub(crate) const fn new() -> Self {
+        Self {
+            flutter: Mutex::new(None),
+            lean: Mutex::new(None),
+        }
+    }
+    fn get(&self, toolchain: &str) -> &Mutex<Option<Preparing>> {
+        match toolchain {
+            "lean" => &self.lean,
+            _ => &self.flutter,
+        }
+    }
+}
+
+static PREPARING: PrepareSlots = PrepareSlots::new();
+
+fn image_present(tag: &str) -> Result<bool, String> {
+    let out = crate::podman_command()
+        .args(["image", "exists", tag])
+        .output_bounded(Duration::from_secs(10))
+        .map_err(|_| "runtime_unavailable: podman did not answer (image exists)".to_string())?;
+    Ok(out.status.success())
+}
+
+/// What prepare does next, decided from the failure marker an earlier build
+/// left (1776-brk3), so a failed build is never respawned on every call
+/// (1776-v1t4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PrepareAction {
+    /// Start the build on its thread.
+    Build,
+    /// A failed build waits for its automatic retry. The operator's ruling
+    /// (2026-10-17): the agent is told "busy, try again in N", not an error,
+    /// and nothing tells it about retries.
+    Busy { retry_after_s: u64 },
+    /// Declared failed: no automatic retry is left.
+    Failed(String),
+}
+
+fn prepare_action(
+    marker: Option<&crate::image_ensure_marker::FailureMarker>,
+    current_digest: Option<&str>,
+    force: bool,
+    now: u64,
+) -> PrepareAction {
+    use crate::image_ensure_marker::Breaker;
+    let Some(m) = marker else {
+        return PrepareAction::Build;
+    };
+    if force {
+        return PrepareAction::Build;
+    }
+    // Inputs that cannot be read now are judged as the marker's own.
+    let digest = current_digest.unwrap_or(&m.source_digest);
+    match crate::image_ensure_marker::decide(Some(m), digest) {
+        Breaker::Proceed | Breaker::InputsChanged => PrepareAction::Build,
+        Breaker::Refuse => PrepareAction::Failed(crate::image_ensure_marker::refusal(m, now)),
+        // A background retry is scheduled (1776-brk3). Until it is due the
+        // agent is told busy; once it is due and the marker still stands, the
+        // ensure that scheduled it is gone, so prepare resumes the budget (the
+        // image lock keeps a live retry and this one from both building).
+        Breaker::Resume => match m.next_retry_at {
+            Some(t) if now < t => PrepareAction::Busy {
+                retry_after_s: crate::image_ensure_marker::busy_retry_after_secs(m, now)
+                    .unwrap_or(1),
+            },
+            _ => PrepareAction::Build,
+        },
+    }
+}
+
+/// What prepare needs from the host; the tests fake it.
+trait PrepareHost {
+    fn image_present(&self, tag: &str) -> Result<bool, String>;
+    fn marker(&self, toolchain: &str) -> Option<crate::image_ensure_marker::FailureMarker>;
+    fn clear_marker(&self, toolchain: &str);
+    fn current_digest(&self, toolchain: &str) -> Option<String>;
+    /// Start the build; `done` is called with its outcome.
+    fn spawn_build(
+        &self,
+        toolchain: &'static str,
+        tag: String,
+        done: Box<dyn FnOnce(Result<(), String>) + Send>,
+    );
+}
+
+struct LiveHost {
+    debug: bool,
+}
+
+impl PrepareHost for LiveHost {
+    fn image_present(&self, tag: &str) -> Result<bool, String> {
+        image_present(tag)
+    }
+    fn marker(&self, toolchain: &str) -> Option<crate::image_ensure_marker::FailureMarker> {
+        crate::image_ensure_marker_dir()
+            .and_then(|d| crate::image_ensure_marker::load(&d, toolchain))
+    }
+    fn clear_marker(&self, toolchain: &str) {
+        if let Some(d) = crate::image_ensure_marker_dir() {
+            let _ = crate::image_ensure_marker::clear(&d, toolchain);
+        }
+    }
+    fn current_digest(&self, toolchain: &str) -> Option<String> {
+        let version = crate::VERSION.trim();
+        let root = crate::resolve_runtime_asset_root(version, self.debug).ok()?;
+        crate::ensure_image_identity(&root, toolchain, version)
+            .ok()
+            .map(|(identity, _)| identity.source_digest)
+    }
+    fn spawn_build(
+        &self,
+        toolchain: &'static str,
+        tag: String,
+        done: Box<dyn FnOnce(Result<(), String>) + Send>,
+    ) {
+        let debug = self.debug;
+        std::thread::spawn(move || {
+            done(
+                crate::resolve_runtime_asset_root(crate::VERSION.trim(), debug)
+                    .and_then(|root| crate::ensure_image_exists(&root, toolchain, &tag, debug)),
+            )
+        });
+    }
+}
+
+/// Non-blocking: start the image build if needed and report where it is.
+/// `force: true` clears a failed build's marker and builds now.
+pub(crate) fn prepare(params: &Value, debug: bool) -> Value {
+    prepare_with(
+        params,
+        &LiveHost { debug },
+        &PREPARING,
+        crate::unix_now_secs(),
+    )
+}
+
+fn prepare_with(
+    params: &Value,
+    host: &dyn PrepareHost,
+    slots: &'static PrepareSlots,
+    now: u64,
+) -> Value {
+    let toolchain = match known_toolchain(params) {
+        Ok(t) => t,
+        Err(reason) => return json!({"state": "failed", "reason": reason}),
+    };
+    let preparing = slots.get(toolchain);
+    let force = params["force"].as_bool() == Some(true);
+    let tag = image_tag(toolchain);
+    let mut slot = preparing.lock().unwrap_or_else(|p| p.into_inner());
+    match host.image_present(&tag) {
+        Ok(true) => {
+            *slot = None;
+            return json!({"state": "ready", "image": tag});
+        }
+        Ok(false) => {}
+        Err(reason) => return json!({"state": "failed", "reason": reason}),
+    }
+    let marker = host.marker(toolchain);
+    if let Some(p) = slot.as_ref() {
+        match &p.outcome {
+            // In flight.
+            None => return preparing_reply(toolchain, p.started.elapsed().as_secs()),
+            // A failure that left no marker (a full store refuses before it
+            // builds, and records none): say it once, as before.
+            Some(Err(reason)) if marker.is_none() && !force => {
+                let reason = reason.clone();
+                *slot = None;
+                return json!({"state": "failed", "reason": reason});
+            }
+            // Finished: the marker, if any, decides what comes next.
+            Some(_) => *slot = None,
+        }
+    }
+    let digest = marker.as_ref().and_then(|_| host.current_digest(toolchain));
+    match prepare_action(marker.as_ref(), digest.as_deref(), force, now) {
+        PrepareAction::Busy { retry_after_s } => {
+            return json!({
+                "state": "preparing",
+                "toolchain": toolchain,
+                "retry_after_s": retry_after_s,
+                "message": format!(
+                    "{toolchain} is not ready yet: its toolchain image is still being prepared; try again in {} min; {}",
+                    retry_after_s.div_ceil(60),
+                    tillandsias_browser_mcp::server::wait_advice(retry_after_s, "toolchain.prepare")
+                ),
+            });
+        }
+        PrepareAction::Failed(reason) => return json!({"state": "failed", "reason": reason}),
+        PrepareAction::Build => {}
+    }
+    if force && marker.is_some() {
+        host.clear_marker(toolchain);
+    }
+    *slot = Some(Preparing {
+        started: Instant::now(),
+        outcome: None,
+    });
+    // Released before the spawn: the build's completion takes this lock, and
+    // a build that ends at once must not wait on its own caller.
+    drop(slot);
+    host.spawn_build(
+        toolchain,
+        tag,
+        Box::new(move |result| {
+            let mut slot = preparing.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(p) = slot.as_mut() {
+                p.outcome = Some(result.map_err(|e| {
+                    // A named refusal (a full store) is the agent's to act on.
+                    if e.starts_with("refused:") {
+                        e
+                    } else {
+                        "runtime_unavailable: the toolchain image build failed on the host; see the tray log"
+                            .to_string()
+                    }
+                }));
+            }
+        }),
+    );
+    preparing_reply(toolchain, 0)
+}
+
+/// How often a caller polls while a build runs (the browser.open
+/// "preparing" reply's interval, 1776-pr0g).
+const PREPARING_RETRY_AFTER_S: u64 = tillandsias_browser_mcp::server::PREPARING_RETRY_AFTER_S;
+
+fn preparing_reply(toolchain: &str, elapsed: u64) -> Value {
+    let mut answer = json!({
+        "state": "preparing",
+        "toolchain": toolchain,
+        "elapsed_s": elapsed,
+        "retry_after_s": PREPARING_RETRY_AFTER_S,
+        "message": format!("Preparing {toolchain} (one time, a few minutes): building the shared toolchain image; {}",
+            tillandsias_browser_mcp::server::wait_advice(PREPARING_RETRY_AFTER_S, "toolchain.prepare")),
+    });
+    // 1776-pr0g: the one parser every on-demand image uses.
+    if let Some((step, total, what)) = crate::image_build_progress::image_build_progress(toolchain)
+    {
+        answer["step"] = json!(step);
+        answer["total"] = json!(total);
+        answer["doing"] = json!(what);
+    } else {
+        answer["doing"] = json!(crate::image_build_progress::STEP_UNKNOWN);
+    }
+    answer
+}
+
+// ── tillandsias/exec ──────────────────────────────────────────────────────
+
+/// A validated exec request. Everything podman sees comes from here or from
+/// the live forge, never straight from the request.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ExecRequest {
+    pub toolchain: &'static str,
+    pub argv: Vec<String>,
+    pub cwd: String,
+    /// 2017-flwt: `cwd` is relative to the project checkout, or (cache) to the
+    /// forge's persistent project cache, where only `worktrees/<name>/...`
+    /// is accepted.
+    pub cwd_in_cache: bool,
+    pub tty: bool,
+    pub rows: u16,
+    pub cols: u16,
+}
+
+/// `cwd` is relative to the project root: no absolute path, no `..`, no empty
+/// or `.` component, no NUL. The empty string is the root itself.
+fn safe_cwd(cwd: &str) -> Result<String, String> {
+    if cwd.is_empty() || cwd == "." {
+        return Ok(String::new());
+    }
+    let ok = !cwd.starts_with('/')
+        && !cwd.contains('\0')
+        && cwd
+            .trim_end_matches('/')
+            .split('/')
+            .all(|c| !c.is_empty() && c != "." && c != "..");
+    if ok {
+        Ok(cwd.trim_end_matches('/').to_string())
+    } else {
+        Err("invalid_cwd: expected a path relative to the project root, without '..'".into())
+    }
+}
+
+pub(crate) fn parse_exec(params: &Value) -> Result<ExecRequest, String> {
+    let toolchain = known_toolchain(params)?;
+    let argv = params["argv"]
+        .as_array()
+        .ok_or("invalid_argv: expected an array of strings")?;
+    if argv.len() > MAX_ARGS {
+        return Err(format!("invalid_argv: at most {MAX_ARGS} arguments"));
+    }
+    let argv = argv
+        .iter()
+        .map(|a| {
+            a.as_str()
+                .filter(|s| s.len() <= MAX_ARG_BYTES && !s.contains('\0'))
+                .map(str::to_string)
+                .ok_or_else(|| {
+                    format!("invalid_argv: each argument a string of at most {MAX_ARG_BYTES} bytes")
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if toolchain == "lean"
+        && !LEAN_PROGRAMS.contains(&argv.first().map(String::as_str).unwrap_or(""))
+    {
+        return Err(
+            "invalid_argv: the lean toolchain runs lean, lake, elan or lean-lsp-mcp as argv[0]"
+                .into(),
+        );
+    }
+    let cwd = safe_cwd(params["cwd"].as_str().unwrap_or(""))?;
+    // 2017-flwt: a git worktree on the disk-backed project cache, so a forge
+    // need not put every worktree on the small source tmpfs. Only under
+    // `worktrees/`: the rest of the cache is tool state, not source.
+    let cwd_in_cache = match params["cwd_root"].as_str().unwrap_or("project") {
+        "project" => false,
+        "cache" => {
+            let mut parts = cwd.split('/');
+            if parts.next() != Some("worktrees") || parts.next().is_none() {
+                return Err(
+                    "invalid_cwd: a cache cwd must be under worktrees/<name> in the project cache"
+                        .into(),
+                );
+            }
+            true
+        }
+        _ => return Err("invalid_cwd_root: expected \"project\" or \"cache\"".into()),
+    };
+    let dim = |key: &str, default: u16| {
+        params[key]
+            .as_u64()
+            .and_then(|v| u16::try_from(v).ok())
+            .filter(|v| *v > 0)
+            .unwrap_or(default)
+    };
+    Ok(ExecRequest {
+        toolchain,
+        argv,
+        cwd,
+        cwd_in_cache,
+        tty: params["tty"].as_bool().unwrap_or(false),
+        rows: dim("rows", 24),
+        cols: dim("cols", 80),
+    })
+}
+
+/// The port a routed dev server listens on INSIDE its own container. Every
+/// session has its own network namespace, so a fixed port never collides; the
+/// router, not the agent, maps a hostname to it.
+const DEV_SERVER_PORT: u16 = 8080;
+
+/// `flutter run -d web-server …` serves the app for a browser and hot-reloads
+/// into it. Such a session is routed: its listen flags are the host's
+/// (all interfaces, DEV_SERVER_PORT), any the agent passed are replaced.
+/// CanvasKit is served from the SDK (`--no-web-resources-cdn`): a browser.open
+/// window resolves only its project's hosts, so the default gstatic CDN load
+/// fails and the app never starts (measured 2026-10-14, 1637-5765).
+/// Returns the rewritten argv, or None for any other command.
+pub(crate) fn dev_server_argv(argv: &[String]) -> Option<Vec<String>> {
+    if argv.first().map(String::as_str) != Some("run") {
+        return None;
+    }
+    let mut web_server = false;
+    let mut out = Vec::with_capacity(argv.len() + 2);
+    let mut i = 0;
+    while i < argv.len() {
+        let a = &argv[i];
+        let device = if a == "-d" || a == "--device-id" {
+            argv.get(i + 1).map(String::as_str)
+        } else {
+            a.strip_prefix("--device-id=")
+                .or_else(|| a.strip_prefix("-d").filter(|v| !v.is_empty()))
+        };
+        if device == Some("web-server") {
+            web_server = true;
+        }
+        if a == "--web-hostname" || a == "--web-port" {
+            i += 2;
+            continue;
+        }
+        if a.starts_with("--web-hostname=")
+            || a.starts_with("--web-port=")
+            || a == "--web-resources-cdn"
+            || a == "--no-web-resources-cdn"
+        {
+            i += 1;
+            continue;
+        }
+        out.push(a.clone());
+        i += 1;
+    }
+    if !web_server {
+        return None;
+    }
+    out.push("--web-hostname=0.0.0.0".into());
+    out.push(format!("--web-port={DEV_SERVER_PORT}"));
+    out.push("--no-web-resources-cdn".into());
+    Some(out)
+}
+
+/// `flutter build web` bakes the CanvasKit/font source into the bundle, and a
+/// stock build loads them from gstatic, which the project-only network of a
+/// browser.open window and the managed preview refuse, so the app never starts
+/// (1788-qlwq slice 12, kumbia-kombat FORGE_DIAGNOSTICS.md 2026-10-18). The
+/// default becomes `--no-web-resources-cdn`; unlike the dev server, a CDN flag
+/// the caller chose is kept, because a built bundle may be deployed where the
+/// CDN is reachable. Returns the rewritten argv, or None to leave it alone.
+pub(crate) fn web_build_argv(argv: &[String]) -> Option<Vec<String>> {
+    let mut words = argv.iter().filter(|a| !a.starts_with('-'));
+    if words.next().map(String::as_str) != Some("build")
+        || words.next().map(String::as_str) != Some("web")
+    {
+        return None;
+    }
+    if argv
+        .iter()
+        .any(|a| a == "--web-resources-cdn" || a == "--no-web-resources-cdn")
+    {
+        return None;
+    }
+    let mut out = argv.to_vec();
+    out.push("--no-web-resources-cdn".into());
+    Some(out)
+}
+
+/// The forge's tool-cache volume, read from the LIVE forge's mounts.
+fn forge_cache_volume(forge_id: &str) -> Result<String, String> {
+    let out = crate::podman_command()
+        .args(["inspect", "--type", "container", forge_id])
+        .output_bounded(Duration::from_secs(10))
+        .map_err(|_| "runtime_unavailable: podman did not answer (inspect)".to_string())?;
+    let rows: Vec<Value> = serde_json::from_slice(&out.stdout)
+        .map_err(|_| "live_worktree_unavailable: invalid forge inspect".to_string())?;
+    rows.first()
+        .and_then(|r| r["Mounts"].as_array())
+        .into_iter()
+        .flatten()
+        .find(|m| m["Destination"] == FORGE_CACHE_DIR && m["Type"] == "volume")
+        .and_then(|m| m["Name"].as_str())
+        .map(str::to_string)
+        .ok_or_else(|| "live_worktree_unavailable: forge has no tool cache volume".into())
+}
+
+/// The podman argv for one session. Pure, so the confinement is unit-tested.
+pub(crate) fn build_exec_args(
+    req: &ExecRequest,
+    project: &str,
+    name: &str,
+    source_volume: &str,
+    cache_volume: &str,
+    forge_id: &str,
+    proxy_env: &[String],
+) -> Vec<String> {
+    let guest_root = format!("/home/forge/src/{project}");
+    let workdir = if req.cwd_in_cache {
+        format!("{FORGE_CACHE_DIR}/{}", req.cwd)
+    } else if req.cwd.is_empty() {
+        guest_root.clone()
+    } else {
+        format!("{guest_root}/{}", req.cwd)
+    };
+    let mut args: Vec<String> = vec![
+        "run".into(),
+        "--rm".into(),
+        "--interactive".into(),
+        "--name".into(),
+        name.into(),
+        "--network".into(),
+        crate::ENCLAVE_NET.into(),
+        "--cap-drop=ALL".into(),
+        "--security-opt=no-new-privileges".into(),
+        "--security-opt=label=disable".into(),
+        "--userns=keep-id".into(),
+        "--pids-limit=1024".into(),
+        "--label".into(),
+        format!("tillandsias.toolchain={}", req.toolchain),
+        "--label".into(),
+        format!("tillandsias.toolchain.forge={forge_id}"),
+        // The forge's own project directory, read-write, at the forge's path,
+        // so paths in flutter's output mean the same thing in the forge.
+        "--mount".into(),
+        format!("type=volume,source={source_volume},target={guest_root},volume-subpath={project}"),
+        // The forge's tool cache: PUB_CACHE (217 MB measured) stays on disk,
+        // never on the RAM project volume.
+        "--mount".into(),
+        format!("type=volume,source={cache_volume},target={FORGE_CACHE_DIR}"),
+        "--env".into(),
+        format!("PUB_CACHE={FORGE_CACHE_DIR}/pub"),
+        "--workdir".into(),
+        workdir,
+    ];
+    if req.toolchain == "lean" {
+        args.extend(lean_args(
+            lean_cache_cap_gb(),
+            &lean_memory_limit(host_mem_total_bytes()),
+        ));
+    }
+    if req.tty {
+        args.push("--tty".into());
+        args.push("--env".into());
+        args.push("TERM=xterm-256color".into());
+    }
+    args.extend(proxy_env.iter().cloned());
+    args.push(image_tag(req.toolchain));
+    // lean: the image's entry, then the program the request named (argv[0],
+    // checked against LEAN_PROGRAMS by parse_exec).
+    args.push(match req.toolchain {
+        "lean" => "tillandsias-lean".into(),
+        other => other.into(),
+    });
+    args.extend(req.argv.iter().cloned());
+    args
+}
+
+/// 2959-c7x8: the lean session's caches, all on the project's own durable
+/// cache (already mounted by build_exec_args): toolchains (ELAN_HOME),
+/// Mathlib's downloads (MATHLIB_CACHE_DIR) and .lake (lean-setup.lua links it
+/// there), never the ~/src tmpfs and never another project's. The remote
+/// premise search tools stay off whatever the image says.
+pub(crate) fn lean_args(cap_gb: u32, memory: &str) -> Vec<String> {
+    let mut a = vec![format!("--memory={memory}")];
+    for kv in [
+        format!("ELAN_HOME={LEAN_PROJECT_DIR}/elan"),
+        format!("MATHLIB_CACHE_DIR={LEAN_PROJECT_DIR}/mathlib"),
+        format!("TILLANDSIAS_LEAN_LAKE_DIR={LEAN_PROJECT_DIR}/lake"),
+        format!("TILLANDSIAS_LEAN_CACHE_CAP_GB={cap_gb}"),
+        format!("LEAN_MCP_DISABLED_TOOLS={LEAN_MCP_REMOTE_TOOLS}"),
+    ] {
+        a.push("--env".to_string());
+        a.push(kv);
+    }
+    a
+}
+
+/// The memory ceiling of a lean session: the research's 16 GiB (measured
+/// peak 13.9 GB cgroup, page cache included, for a parallel Mathlib-backed
+/// build), but never more than three quarters of the host, so a small host
+/// keeps room for itself. Unknown memory: 16 GiB.
+pub(crate) fn lean_memory_limit(mem_total_bytes: Option<u64>) -> String {
+    const MIB: u64 = 1024 * 1024;
+    let cap = 16 * 1024 * MIB;
+    let limit = mem_total_bytes.map_or(cap, |t| (t / 4 * 3).min(cap));
+    format!("{}m", (limit / MIB).max(1024))
+}
+
+/// MemTotal from /proc/meminfo, in bytes.
+fn host_mem_total_bytes() -> Option<u64> {
+    let s = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kib: u64 = s
+        .lines()
+        .find(|l| l.starts_with("MemTotal:"))?
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()?;
+    Some(kib * 1024)
+}
+
+/// The configured cap on the shared Mathlib cache, in GB.
+fn lean_cache_cap_gb() -> u32 {
+    tillandsias_core::config::load_global_config()
+        .forge
+        .lean_cache_cap_gb
+        .filter(|g| *g > 0)
+        .unwrap_or(LEAN_CACHE_CAP_GB_DEFAULT)
+}
+
+/// Serialises frames from the output threads onto the one socket.
+#[derive(Clone)]
+struct Frames(Arc<Mutex<UnixStream>>);
+
+impl Frames {
+    fn send(&self, frame: &Value) -> bool {
+        let mut w = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        writeln!(w, "{frame}").is_ok()
+    }
+}
+
+fn pump_output(mut src: impl Read, fd: u8, frames: Frames) {
+    let mut buf = vec![0u8; OUT_CHUNK];
+    loop {
+        match src.read(&mut buf) {
+            // EIO is how a pty master reports that the slave side closed.
+            Ok(0) | Err(_) => return,
+            Ok(n) => {
+                let data = base64::engine::general_purpose::STANDARD.encode(&buf[..n]);
+                if !frames.send(&json!({"out": data, "fd": fd})) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn signal_child(child: &Child, sig: nix::sys::signal::Signal) {
+    if let Ok(pid) = i32::try_from(child.id()) {
+        let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), sig);
+    }
+}
+
+fn set_winsize(master: &OwnedFd, rows: u16, cols: u16) {
+    let ws = nix::libc::winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: TIOCSWINSZ on a pty master we own, with a valid winsize.
+    unsafe {
+        nix::libc::ioctl(master.as_raw_fd(), nix::libc::TIOCSWINSZ, &ws);
+    }
+}
+
+/// Run one session. `reader` is the connection's buffered read half (the
+/// request line already consumed); `writer` its write half. Returns when the
+/// command has exited or the shim has gone.
+pub(crate) fn serve_exec(
+    project: &str,
+    instance: &str,
+    id: &Value,
+    params: &Value,
+    reader: impl BufRead + Send + 'static,
+    writer: UnixStream,
+) {
+    let frames = Frames(Arc::new(Mutex::new(writer)));
+    let fail = |reason: String| {
+        frames.send(&json!({
+            "jsonrpc": "2.0", "id": id,
+            "error": {"code": -32000, "message": reason},
+        }));
+    };
+    let mut req = match parse_exec(params) {
+        Ok(r) => r,
+        Err(reason) => return fail(reason),
+    };
+    // The dev-server and web-build rewrites are Flutter's own argv.
+    let flutter = req.toolchain == "flutter";
+    let dev_server = flutter.then(|| dev_server_argv(&req.argv)).flatten();
+    if let Some(argv) = &dev_server {
+        req.argv = argv.clone();
+    } else if flutter && let Some(argv) = web_build_argv(&req.argv) {
+        req.argv = argv;
+    }
+    match image_present(&image_tag(req.toolchain)) {
+        Ok(true) => {}
+        Ok(false) => {
+            return fail(format!(
+                "runtime_not_ready: the {} image is not prepared yet; call toolchain_prepare until it is ready, waiting its retry_after_s between calls and doubling that each time",
+                req.toolchain
+            ));
+        }
+        Err(reason) => return fail(reason),
+    }
+    let live = match crate::local_web_preview::resolve_live_source(project, instance) {
+        Ok(l) => l,
+        Err(reason) => return fail(reason),
+    };
+    let cache = match forge_cache_volume(&live.forge_id) {
+        Ok(c) => c,
+        Err(reason) => return fail(reason),
+    };
+    let name = format!(
+        "tillandsias-{project}-{}-{}-{}",
+        req.toolchain,
+        std::process::id(),
+        SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    let args = build_exec_args(
+        &req,
+        project,
+        &name,
+        &live.volume,
+        &cache,
+        &live.forge_id,
+        &crate::proxy_env_args(),
+    );
+
+    let spawn = |stdin: Stdio, stdout: Stdio, stderr: Stdio| {
+        let mut cmd = crate::podman_command();
+        cmd.args(&args).stdin(stdin).stdout(stdout).stderr(stderr);
+        cmd.spawn_caller_owned_lifetime()
+    };
+    // A dev server gets a hostname for this session. Caddy resolves the
+    // upstream per request, so the route may precede the container's DNS name.
+    let notice = match &dev_server {
+        Some(_) => match crate::local_web_preview::add_dev_route(
+            req.toolchain,
+            project,
+            &name,
+            DEV_SERVER_PORT,
+            false,
+        ) {
+            Ok(url) => Some(format!(
+                "Dev server routed: open {url} in a browser (browser.open) and hot reload reaches it."
+            )),
+            Err(reason) => return fail(reason),
+        },
+        None => None,
+    };
+    let session = Session {
+        tty: req.tty,
+        rows: req.rows,
+        cols: req.cols,
+        label: format!("{project}/{name}"),
+        notice,
+        heartbeat: HEARTBEAT,
+    };
+    run_session(&frames, id, reader, &session, spawn);
+    if dev_server.is_some()
+        && let Err(reason) =
+            crate::local_web_preview::remove_dev_route(req.toolchain, project, &name, false)
+    {
+        tracing::warn!(
+            spec = "local-web-preview",
+            project = %project,
+            reason = %reason,
+            "dev server route not removed"
+        );
+    }
+}
+
+/// What the engine needs to know about one session beyond its argv.
+struct Session {
+    tty: bool,
+    rows: u16,
+    cols: u16,
+    /// For logs only.
+    label: String,
+    /// Sent to the shim once, right after the session starts.
+    notice: Option<String>,
+    /// How often the host proves it is alive while the program is quiet
+    /// (2069-f58n). Advertised in the result as `heartbeat_s`.
+    heartbeat: Duration,
+}
+
+/// The session engine: spawn through `spawn` (podman in production, any
+/// program in tests), answer the JSON-RPC request, then pump frames until the
+/// program exits (send `{"exit"}`) or the shim disconnects (stop it).
+fn run_session<F>(
+    frames: &Frames,
+    id: &Value,
+    mut reader: impl BufRead + Send + 'static,
+    session: &Session,
+    spawn: F,
+) where
+    F: FnOnce(Stdio, Stdio, Stdio) -> std::io::Result<Child>,
+{
+    let fail = |reason: &str| {
+        frames.send(&json!({
+            "jsonrpc": "2.0", "id": id,
+            "error": {"code": -32000, "message": reason},
+        }));
+    };
+    let mut master: Option<OwnedFd> = None;
+    let spawned = if session.tty {
+        let winsize = nix::pty::Winsize {
+            ws_row: session.rows,
+            ws_col: session.cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let Ok(pty) = nix::pty::openpty(Some(&winsize), None) else {
+            return fail("runtime_unavailable: could not allocate a terminal");
+        };
+        let slave = pty.slave;
+        let (Ok(s1), Ok(s2)) = (slave.try_clone(), slave.try_clone()) else {
+            return fail("runtime_unavailable: could not allocate a terminal");
+        };
+        master = Some(pty.master);
+        // The slave copies move into the child's Stdio and are dropped with
+        // the spawn's Command, so the master reads EIO when the child exits.
+        spawn(Stdio::from(slave), Stdio::from(s1), Stdio::from(s2))
+    } else {
+        spawn(Stdio::piped(), Stdio::piped(), Stdio::piped())
+    };
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(_) => return fail("runtime_unavailable: could not start the toolchain"),
+    };
+    tracing::info!(
+        spec = "local-web-preview",
+        session = %session.label,
+        tty = session.tty,
+        "toolchain session started"
+    );
+    if !frames.send(&json!({
+        "jsonrpc": "2.0", "id": id,
+        "result": {
+            "session": session.label,
+            "tty": session.tty,
+            "heartbeat_s": session.heartbeat.as_secs_f64(),
+        },
+    })) {
+        signal_child(&child, nix::sys::signal::Signal::SIGTERM);
+        let _ = child.wait();
+        return;
+    }
+    if let Some(notice) = &session.notice {
+        frames.send(&json!({"notice": notice}));
+    }
+    let beating = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    {
+        let (f, beating, every) = (frames.clone(), beating.clone(), session.heartbeat);
+        std::thread::spawn(move || {
+            while beating.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(every);
+                if !beating.load(std::sync::atomic::Ordering::Relaxed) || !f.send(&json!({"hb": 1}))
+                {
+                    return;
+                }
+            }
+        });
+    }
+    let _stop_beating = StopOnDrop(beating);
+
+    // Output: the pty master, or stdout and stderr separately.
+    let mut pumps = Vec::new();
+    let mut stdin_sink: Option<Box<dyn Write + Send>> = None;
+    if let Some(m) = master.as_ref() {
+        let (Ok(rd), Ok(wr)) = (m.try_clone(), m.try_clone()) else {
+            signal_child(&child, nix::sys::signal::Signal::SIGTERM);
+            let _ = child.wait();
+            return;
+        };
+        let f = frames.clone();
+        pumps.push(std::thread::spawn(move || {
+            pump_output(std::fs::File::from(rd), 1, f)
+        }));
+        stdin_sink = Some(Box::new(std::fs::File::from(wr)));
+    } else {
+        if let Some(out) = child.stdout.take() {
+            let f = frames.clone();
+            pumps.push(std::thread::spawn(move || pump_output(out, 1, f)));
+        }
+        if let Some(err) = child.stderr.take() {
+            let f = frames.clone();
+            pumps.push(std::thread::spawn(move || pump_output(err, 2, f)));
+        }
+        if let Some(stdin) = child.stdin.take() {
+            stdin_sink = Some(Box::new(stdin));
+        }
+    }
+
+    // Input: frames from the shim, until EOF or the child exits. A reader
+    // thread owns the socket's read half; the child is polled here.
+    let (tx, rx) = std::sync::mpsc::channel::<Option<Value>>();
+    std::thread::spawn(move || {
+        loop {
+            let mut line = String::new();
+            match (&mut reader).take(1 << 20).read_line(&mut line) {
+                Ok(0) | Err(_) => {
+                    let _ = tx.send(None);
+                    return;
+                }
+                Ok(_) => {
+                    if let Ok(v) = serde_json::from_str::<Value>(line.trim())
+                        && tx.send(Some(v)).is_err()
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+
+    let status = loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            break Some(status);
+        }
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(Some(frame)) => {
+                if let Some(data) = frame["in"].as_str()
+                    && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data)
+                    && let Some(sink) = stdin_sink.as_mut()
+                {
+                    let _ = sink.write_all(&bytes);
+                    let _ = sink.flush();
+                } else if frame["eof"] == true {
+                    if session.tty {
+                        // ^D at line start: the terminal's own end of input.
+                        if let Some(sink) = stdin_sink.as_mut() {
+                            let _ = sink.write_all(b"\x04");
+                        }
+                    } else {
+                        stdin_sink = None;
+                    }
+                } else if let Some(sig) = frame["sig"].as_str() {
+                    use nix::sys::signal::Signal;
+                    let sig = match sig {
+                        "INT" => Some(Signal::SIGINT),
+                        "TERM" => Some(Signal::SIGTERM),
+                        "HUP" => Some(Signal::SIGHUP),
+                        _ => None,
+                    };
+                    if let Some(sig) = sig {
+                        signal_child(&child, sig);
+                    }
+                } else if let Some(dims) = frame["winch"].as_array()
+                    && let (Some(r), Some(c)) = (dims.first(), dims.get(1))
+                    && let (Some(r), Some(c)) = (r.as_u64(), c.as_u64())
+                    && let Some(m) = master.as_ref()
+                {
+                    set_winsize(
+                        m,
+                        r.min(u16::MAX as u64) as u16,
+                        c.min(u16::MAX as u64) as u16,
+                    );
+                    // podman holds no controlling terminal here, so the kernel
+                    // sends it no SIGWINCH; it re-reads the size on this one.
+                    signal_child(&child, nix::sys::signal::Signal::SIGWINCH);
+                }
+            }
+            Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                // The shim is gone: the forge exited or the agent's process
+                // died. Stop podman; `--rm` removes the container.
+                signal_child(&child, nix::sys::signal::Signal::SIGTERM);
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while Instant::now() < deadline {
+                    if let Ok(Some(_)) = child.try_wait() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                tracing::info!(
+                    spec = "local-web-preview",
+                    session = %session.label,
+                    "toolchain session ended: the forge side disconnected"
+                );
+                return;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    };
+    drop(stdin_sink);
+    drop(master);
+    for p in pumps {
+        let _ = p.join();
+    }
+    let code = status.and_then(|s| s.code()).unwrap_or(1);
+    frames.send(&json!({"exit": code}));
+    tracing::info!(
+        spec = "local-web-preview",
+        session = %session.label,
+        code,
+        "toolchain session finished"
+    );
+}
+
+/// 2069-f58n: the session heartbeat. The shim treats four missed beats as a
+/// silent host and fails with `host_lane=silent`.
+const HEARTBEAT: Duration = Duration::from_secs(5);
+
+/// Stops the heartbeat thread when the session ends, on every return path.
+struct StopOnDrop(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+static SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image_ensure_marker::FailureMarker;
+    use std::cell::{Cell, RefCell};
+
+    const NOW: u64 = 1_800_000_000;
+
+    /// A host with no image, an optional marker, and a counted spawn whose
+    /// build ends with `outcome` at once.
+    struct FakeHost {
+        marker: RefCell<Option<FailureMarker>>,
+        digest: String,
+        spawns: Cell<usize>,
+        cleared: Cell<usize>,
+        outcome: Result<(), String>,
+    }
+
+    impl FakeHost {
+        fn new(marker: Option<FailureMarker>, outcome: Result<(), String>) -> Self {
+            Self {
+                marker: RefCell::new(marker),
+                digest: "sha256:inputs".into(),
+                spawns: Cell::new(0),
+                cleared: Cell::new(0),
+                outcome,
+            }
+        }
+    }
+
+    impl PrepareHost for FakeHost {
+        fn image_present(&self, _tag: &str) -> Result<bool, String> {
+            Ok(false)
+        }
+        fn marker(&self, _toolchain: &str) -> Option<FailureMarker> {
+            self.marker.borrow().clone()
+        }
+        fn clear_marker(&self, _toolchain: &str) {
+            self.cleared.set(self.cleared.get() + 1);
+            *self.marker.borrow_mut() = None;
+        }
+        fn current_digest(&self, _toolchain: &str) -> Option<String> {
+            Some(self.digest.clone())
+        }
+        fn spawn_build(
+            &self,
+            _toolchain: &'static str,
+            _tag: String,
+            done: Box<dyn FnOnce(Result<(), String>) + Send>,
+        ) {
+            self.spawns.set(self.spawns.get() + 1);
+            done(self.outcome.clone());
+        }
+    }
+
+    fn marker(next_retry_at: Option<u64>) -> FailureMarker {
+        FailureMarker {
+            image: "flutter".into(),
+            source_digest: "sha256:inputs".into(),
+            attempts: 1,
+            first_failed_at: NOW - 60,
+            last_failed_at: NOW - 60,
+            next_retry_at,
+            cause: "Build exited with status 1: STEP 4/9 failed".into(),
+            log: "/cache/image-build-flutter.log".into(),
+            tillandsias_version: crate::image_ensure_marker::current_version().into(),
+        }
+    }
+
+    fn flutter(force: bool) -> Value {
+        json!({"toolchain": "flutter", "force": force})
+    }
+
+    /// 1776-v1t4: after a failed build, prepare answers from the marker and
+    /// spawns nothing until the marker allows a retry, it is forced, or the
+    /// inputs change. The operator's ruling: while a retry is pending the agent
+    /// is told busy with retry_after_s, never an error.
+    #[test]
+    fn toolchain_prepare_does_not_respawn_after_failure() {
+        // A retry pending in 9 minutes: busy, no thread, no word of a failure.
+        static SLOT_BUSY: PrepareSlots = PrepareSlots::new();
+        let host = FakeHost::new(Some(marker(Some(NOW + 540))), Ok(()));
+        for _ in 0..3 {
+            let reply = prepare_with(&flutter(false), &host, &SLOT_BUSY, NOW);
+            assert_eq!(reply["state"], "preparing", "{reply}");
+            assert_eq!(reply["retry_after_s"], 540, "{reply}");
+            assert!(
+                reply["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("try again in 9 min")
+            );
+            assert!(!reply.to_string().contains("fail"), "{reply}");
+        }
+        assert_eq!(
+            host.spawns.get(),
+            0,
+            "no build thread while the marker refuses"
+        );
+
+        // force: true clears the marker and builds once.
+        let reply = prepare_with(&flutter(true), &host, &SLOT_BUSY, NOW);
+        assert_eq!(reply["state"], "preparing");
+        assert_eq!((host.spawns.get(), host.cleared.get()), (1, 1));
+
+        // Retry due: one build.
+        static SLOT_DUE: PrepareSlots = PrepareSlots::new();
+        let host = FakeHost::new(Some(marker(Some(NOW - 1))), Ok(()));
+        prepare_with(&flutter(false), &host, &SLOT_DUE, NOW);
+        assert_eq!(host.spawns.get(), 1);
+
+        // Inputs changed since the failure: one build.
+        static SLOT_NEW: PrepareSlots = PrepareSlots::new();
+        let mut host = FakeHost::new(Some(marker(Some(NOW + 540))), Ok(()));
+        host.digest = "sha256:edited".into();
+        prepare_with(&flutter(false), &host, &SLOT_NEW, NOW);
+        assert_eq!(host.spawns.get(), 1);
+
+        // Declared failed (no retry left): failed with the named refusal.
+        static SLOT_DEAD: PrepareSlots = PrepareSlots::new();
+        let host = FakeHost::new(Some(marker(None)), Ok(()));
+        let reply = prepare_with(&flutter(false), &host, &SLOT_DEAD, NOW);
+        assert_eq!(reply["state"], "failed");
+        assert!(
+            reply["reason"]
+                .as_str()
+                .unwrap()
+                .starts_with("refused:image-ensure:flutter:build-failed-previously"),
+            "{reply}"
+        );
+        assert_eq!(host.spawns.get(), 0);
+
+        // NEGATIVE CONTROL: no marker builds, and a build that failed WITHOUT
+        // leaving one (the disk refusal) is reported once, then built again.
+        static SLOT_NONE: PrepareSlots = PrepareSlots::new();
+        let host = FakeHost::new(
+            None,
+            Err("refused:image-ensure:flutter:disk:1MiB/7168MiB".into()),
+        );
+        let first = prepare_with(&flutter(false), &host, &SLOT_NONE, NOW);
+        assert_eq!(first["state"], "preparing");
+        assert_eq!(first["retry_after_s"], PREPARING_RETRY_AFTER_S);
+        let second = prepare_with(&flutter(false), &host, &SLOT_NONE, NOW);
+        assert_eq!(second["state"], "failed");
+        assert!(
+            second["reason"].as_str().unwrap().contains(":disk:"),
+            "{second}"
+        );
+        prepare_with(&flutter(false), &host, &SLOT_NONE, NOW);
+        assert_eq!(host.spawns.get(), 2);
+    }
+
+    /// 2959-c7x8 (doris review): flutter's build state is not lean's. A
+    /// flutter build that failed without a marker must not answer for lean,
+    /// and lean must start its own build.
+    #[test]
+    fn each_toolchain_prepares_in_its_own_slot() {
+        static SLOTS: PrepareSlots = PrepareSlots::new();
+        let host = FakeHost::new(None, Err("refused:disk:flutter-needs-6GiB".into()));
+        prepare_with(&flutter(false), &host, &SLOTS, NOW);
+        assert_eq!(host.spawns.get(), 1);
+        let lean = prepare_with(&json!({"toolchain": "lean"}), &host, &SLOTS, NOW);
+        assert_eq!(lean["state"], "preparing", "{lean}");
+        assert_eq!(lean["toolchain"], "lean", "{lean}");
+        assert!(!lean.to_string().contains("flutter-needs"), "{lean}");
+        assert_eq!(host.spawns.get(), 2, "lean starts its own build");
+        // Flutter's own failure is still reported to flutter.
+        let f = prepare_with(&flutter(false), &host, &SLOTS, NOW);
+        assert_eq!(f["state"], "failed", "{f}");
+    }
+
+    fn req(argv: &[&str], cwd: &str, tty: bool) -> Value {
+        json!({"toolchain": "flutter", "argv": argv, "cwd": cwd, "tty": tty})
+    }
+
+    #[test]
+    fn exec_request_is_validated() {
+        let ok = parse_exec(&req(&["build", "web"], "apps/game", false)).unwrap();
+        assert_eq!(ok.toolchain, "flutter");
+        assert_eq!(ok.argv, vec!["build", "web"]);
+        assert_eq!(ok.cwd, "apps/game");
+        assert_eq!((ok.rows, ok.cols), (24, 80));
+        assert_eq!(parse_exec(&req(&[], "", true)).unwrap().cwd, "");
+        assert_eq!(parse_exec(&req(&[], ".", true)).unwrap().cwd, "");
+        for cwd in ["/etc", "../other", "a/../../b", "a//b", "a/./b", "a\0b"] {
+            let err = parse_exec(&req(&["build"], cwd, false)).unwrap_err();
+            assert!(err.starts_with("invalid_cwd:"), "{cwd}: {err}");
+        }
+        let err = parse_exec(&json!({"toolchain": "bash", "argv": []})).unwrap_err();
+        assert!(err.starts_with("invalid_toolchain:"), "{err}");
+        let err = parse_exec(&json!({"toolchain": "flutter", "argv": [1]})).unwrap_err();
+        assert!(err.starts_with("invalid_argv:"), "{err}");
+        let many: Vec<String> = (0..=MAX_ARGS).map(|i| i.to_string()).collect();
+        let err = parse_exec(&json!({"toolchain": "flutter", "argv": many})).unwrap_err();
+        assert!(err.starts_with("invalid_argv:"), "{err}");
+    }
+
+    /// 2017-flwt: a worktree under the project cache is accepted and runs
+    /// there (the cache volume is mounted at the same path in the sibling);
+    /// anything else in the cache, or an unknown root, is refused by name.
+    #[test]
+    fn a_cache_worktree_cwd_runs_under_the_cache_mount_and_nothing_else_does() {
+        let mut v = req(&["analyze"], "worktrees/feature-x/app", false);
+        v["cwd_root"] = json!("cache");
+        let r = parse_exec(&v).unwrap();
+        assert!(r.cwd_in_cache);
+        let args = build_exec_args(&r, "demo", "n", "src-vol", "cache-vol", "f", &[]);
+        assert!(
+            args.join(" ").contains(
+                "--workdir /home/forge/.cache/tillandsias-project/worktrees/feature-x/app"
+            ),
+            "{args:?}"
+        );
+        for cwd in [
+            "",
+            "pub",
+            "worktrees",
+            "tmp/x",
+            "../src",
+            "worktrees/../pub",
+        ] {
+            let mut v = req(&["analyze"], cwd, false);
+            v["cwd_root"] = json!("cache");
+            let err = parse_exec(&v).unwrap_err();
+            assert!(err.starts_with("invalid_cwd:"), "{cwd}: {err}");
+        }
+        let mut v = req(&["analyze"], "app", false);
+        v["cwd_root"] = json!("/etc");
+        assert!(parse_exec(&v).unwrap_err().starts_with("invalid_cwd_root:"));
+        // The default is still the project checkout.
+        assert!(
+            !parse_exec(&req(&["analyze"], "app", false))
+                .unwrap()
+                .cwd_in_cache
+        );
+    }
+
+    /// 2959-c7x8: lean is a known toolchain, and it runs only the programs
+    /// its image serves (its front doors; the container is the confinement).
+    #[test]
+    fn lean_runs_only_its_own_programs() {
+        let lean = |argv: &[&str]| json!({"toolchain": "lean", "argv": argv, "cwd": "proofs"});
+        for program in ["lean", "lake", "elan", "lean-lsp-mcp"] {
+            let ok = parse_exec(&lean(&[program, "--version"])).unwrap();
+            assert_eq!(ok.toolchain, "lean");
+            assert_eq!(ok.argv[0], program);
+        }
+        for bad in [&["bash", "-c", "id"][..], &["--version"][..], &[][..]] {
+            let err = parse_exec(&lean(bad)).unwrap_err();
+            assert!(err.starts_with("invalid_argv:"), "{bad:?}: {err}");
+        }
+        let err = parse_exec(&json!({"toolchain": "coq", "argv": []})).unwrap_err();
+        assert_eq!(err, "invalid_toolchain: expected \"flutter\" or \"lean\"");
+    }
+
+    /// 2959-c7x8: a lean session keeps elan's and Mathlib's homes and .lake on
+    /// its own durable project cache and mounts no shared volume, a memory
+    /// ceiling and the remote premise search tools off; its program is the
+    /// image's entry followed by the requested program.
+    #[test]
+    fn lean_exec_args_carry_the_caches_and_keep_remote_search_off() {
+        let r =
+            parse_exec(&json!({"toolchain": "lean", "argv": ["lake", "build"], "cwd": "proofs"}))
+                .unwrap();
+        let args = build_exec_args(
+            &r,
+            "demo",
+            "tillandsias-demo-lean-1-0",
+            "tillandsias-source-abc",
+            "tillandsias-forge-cache-demo",
+            "f0rge",
+            &[],
+        );
+        let joined = args.join(" ");
+        // Integrity (coordinator ruling): nothing shared between projects.
+        // The only volumes are the project's own source and cache.
+        let mounts: Vec<&String> = args
+            .iter()
+            .zip(args.iter().skip(1))
+            .filter(|(k, _)| *k == "--mount")
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(mounts.len(), 2, "{mounts:?}");
+        assert!(
+            mounts
+                .iter()
+                .all(|m| m.contains("source=tillandsias-source-abc")
+                    || m.contains("source=tillandsias-forge-cache-demo")),
+            "{mounts:?}"
+        );
+        assert!(!joined.contains("tillandsias-lean-cache"), "{joined}");
+        for env in [
+            "ELAN_HOME=/home/forge/.cache/tillandsias-project/lean/elan",
+            "MATHLIB_CACHE_DIR=/home/forge/.cache/tillandsias-project/lean/mathlib",
+            "TILLANDSIAS_LEAN_LAKE_DIR=/home/forge/.cache/tillandsias-project/lean/lake",
+            "LEAN_MCP_DISABLED_TOOLS=lean_leansearch,lean_loogle,lean_leanfinder,lean_hammer_premise",
+        ] {
+            assert!(args.iter().any(|a| a == env), "missing {env}: {joined}");
+        }
+        assert!(
+            args.iter()
+                .any(|a| a.starts_with("TILLANDSIAS_LEAN_CACHE_CAP_GB="))
+        );
+        assert!(args.iter().any(|a| a.starts_with("--memory=")));
+        // Toolchains are per project: nothing on the shared volume is run.
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with("ELAN_HOME=/home/forge/.cache/tillandsias-lean"))
+        );
+        // Memory: 16 GiB, or three quarters of a smaller host.
+        const GIB: u64 = 1024 * 1024 * 1024;
+        assert_eq!(lean_memory_limit(None), "16384m");
+        assert_eq!(lean_memory_limit(Some(62 * GIB)), "16384m");
+        assert_eq!(lean_memory_limit(Some(4 * GIB)), "3072m");
+        assert!(joined.contains("--network tillandsias-enclave"));
+        let tail = &args[args.len() - 4..];
+        assert!(
+            tail[0].starts_with("localhost/tillandsias-lean:v"),
+            "{tail:?}"
+        );
+        assert_eq!(&tail[1..], &["tillandsias-lean", "lake", "build"]);
+        assert!(!args.iter().any(|a| a == "-v" || a == "--volume"));
+        // The cap is passed as configured.
+        assert!(
+            lean_args(7, "16384m")
+                .iter()
+                .any(|a| a == "TILLANDSIAS_LEAN_CACHE_CAP_GB=7")
+        );
+        // The cap is now per project (one revision ~0.48 GB): it keeps a few
+        // revisions, and is not the old 20 GB sized for every project at once.
+        assert!(
+            (1..=5).contains(&LEAN_CACHE_CAP_GB_DEFAULT),
+            "{LEAN_CACHE_CAP_GB_DEFAULT}"
+        );
+        // A flutter session carries none of it.
+        let f = parse_exec(&req(&["analyze"], "", false)).unwrap();
+        let fa = build_exec_args(&f, "demo", "n", "s", "c", "f", &[]).join(" ");
+        assert!(!fa.contains("tillandsias-lean"), "{fa}");
+    }
+
+    #[test]
+    fn exec_args_confine_the_session_to_the_lane() {
+        let r = parse_exec(&req(&["pub", "add", "flame"], "app", true)).unwrap();
+        let args = build_exec_args(
+            &r,
+            "demo",
+            "tillandsias-demo-flutter-1-0",
+            "tillandsias-source-abc",
+            "tillandsias-forge-cache-demo",
+            "f0rge",
+            &["--env".into(), "HTTPS_PROXY=http://proxy:3128".into()],
+        );
+        let joined = args.join(" ");
+        assert!(args.starts_with(&["run".into(), "--rm".into(), "--interactive".into()]));
+        assert!(joined.contains("--network tillandsias-enclave"), "{joined}");
+        assert!(joined.contains(
+            "type=volume,source=tillandsias-source-abc,target=/home/forge/src/demo,volume-subpath=demo"
+        ));
+        assert!(joined.contains(
+            "type=volume,source=tillandsias-forge-cache-demo,target=/home/forge/.cache/tillandsias-project"
+        ));
+        assert!(joined.contains("--workdir /home/forge/src/demo/app"));
+        assert!(joined.contains("--cap-drop=ALL"));
+        assert!(joined.contains("--tty"));
+        assert!(joined.contains("HTTPS_PROXY=http://proxy:3128"));
+        assert!(joined.contains("tillandsias.toolchain.forge=f0rge"));
+        // The image and the program are the module's; the request supplies
+        // only what follows them.
+        let tail = &args[args.len() - 5..];
+        assert!(
+            tail[0].starts_with("localhost/tillandsias-flutter:v"),
+            "{tail:?}"
+        );
+        assert_eq!(&tail[1..], &["flutter", "pub", "add", "flame"]);
+        // No host path is ever bind-mounted.
+        assert!(!args.iter().any(|a| a == "-v" || a == "--volume"));
+    }
+
+    /// A fake lane host: answers toolchain_prepare with `ready` and runs each
+    /// exec session through the REAL engine, with `sh -c <script>` in place
+    /// of podman. Returns the socket path.
+    fn fake_host(dir: &std::path::Path, script: &'static str) -> std::path::PathBuf {
+        fake_host_with(dir, script, HEARTBEAT)
+    }
+
+    /// [`fake_host`] with a chosen session heartbeat.
+    fn fake_host_with(
+        dir: &std::path::Path,
+        script: &'static str,
+        heartbeat: Duration,
+    ) -> std::path::PathBuf {
+        let sock = dir.join("mcp.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                std::thread::spawn(move || {
+                    let writer = stream.try_clone().unwrap();
+                    let mut reader = std::io::BufReader::new(stream);
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let req: Value = serde_json::from_str(line.trim()).unwrap();
+                    let frames = Frames(Arc::new(Mutex::new(writer)));
+                    if req["method"] == "tillandsias/exec" {
+                        let parsed = parse_exec(&req["params"]).unwrap();
+                        let session = Session {
+                            tty: parsed.tty,
+                            rows: parsed.rows,
+                            cols: parsed.cols,
+                            label: "test".into(),
+                            notice: Some("hello from the host".into()),
+                            heartbeat,
+                        };
+                        let argv = parsed.argv.clone();
+                        run_session(&frames, &req["id"], reader, &session, |i, o, e| {
+                            use std::os::unix::process::CommandExt;
+                            let mut cmd = std::process::Command::new("sh");
+                            // A gate run in the background (`cmd &`, nohup)
+                            // starts this test binary with SIGINT ignored, and
+                            // an ignored-on-entry signal cannot be trapped by a
+                            // non-interactive sh: the INT trap silently never
+                            // fires and the script loops forever (1907, a
+                            // 9-hour land-queue hang). Give the fake toolchain
+                            // default dispositions, as a terminal would.
+                            // SAFETY: only async-signal-safe sigaction calls.
+                            unsafe {
+                                cmd.pre_exec(|| {
+                                    use nix::sys::signal::{SigHandler, Signal, signal};
+                                    for sig in [Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP] {
+                                        let _ = signal(sig, SigHandler::SigDfl);
+                                    }
+                                    Ok(())
+                                });
+                            }
+                            cmd.arg("-c")
+                                .arg(script)
+                                .arg("flutter")
+                                .args(&argv)
+                                .stdin(i)
+                                .stdout(o)
+                                .stderr(e)
+                                .spawn()
+                        });
+                    } else {
+                        frames.send(&json!({"jsonrpc": "2.0", "id": req["id"], "result": tillandsias_browser_mcp::framing::tool_result_content(json!({"state": "ready"}))}));
+                    }
+                });
+            }
+        });
+        sock
+    }
+
+    /// A lane host that answers every toolchain_prepare with `reply`.
+    fn fake_prepare_host(dir: &std::path::Path, reply: Value) -> std::path::PathBuf {
+        let sock = dir.join("mcp.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut writer = stream.try_clone().unwrap();
+                let mut reader = std::io::BufReader::new(stream);
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    continue;
+                }
+                let req: Value = serde_json::from_str(line.trim()).unwrap();
+                let answer = json!({"jsonrpc": "2.0", "id": req["id"], "result": tillandsias_browser_mcp::framing::tool_result_content(reply.clone())});
+                let _ = writeln!(writer, "{answer}");
+            }
+        });
+        sock
+    }
+
+    /// 1776-v1t4: a host that answers "busy, try again in 9 min" makes the
+    /// shim say so and exit EX_TEMPFAIL (75), instead of holding the agent's
+    /// command for nine minutes or reporting a failure.
+    #[test]
+    fn shim_reports_a_long_wait_as_busy_and_exits_75() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = fake_prepare_host(
+            dir.path(),
+            json!({
+                "state": "preparing",
+                "toolchain": "flutter",
+                "retry_after_s": 540,
+                "message": "flutter is not ready yet: its toolchain image is still being prepared; try again in 9 min",
+            }),
+        );
+        let Some(mut cmd) = shim(dir.path(), &sock, &["--version"]) else {
+            eprintln!("skip: no python3");
+            return;
+        };
+        let started = Instant::now();
+        let out = cmd.output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(75), "{stderr}");
+        assert!(stderr.contains("try again in 9 min"), "{stderr}");
+        assert!(!stderr.to_lowercase().contains("fail"), "{stderr}");
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "it did not wait"
+        );
+    }
+
+    fn shim(
+        dir: &std::path::Path,
+        sock: &std::path::Path,
+        args: &[&str],
+    ) -> Option<std::process::Command> {
+        let python = ["/usr/bin/python3", "/usr/local/bin/python3"]
+            .into_iter()
+            .find(|p| std::path::Path::new(p).exists())?;
+        let shim = std::path::PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        )
+        .join("../../images/default/cli/flutter-lane");
+        let mut cmd = std::process::Command::new(python);
+        cmd.arg(shim)
+            .args(args)
+            .env("TILLANDSIAS_CONTROL_SOCKET", sock)
+            .env("TILLANDSIAS_PROJECT", "demo")
+            .env("TILLANDSIAS_PROJECT_ROOT", dir)
+            .current_dir(dir);
+        Some(cmd)
+    }
+
+    /// A lane host that records the first request line and refuses it.
+    fn recording_host(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        let sock = dir.join("rec.sock");
+        let log = dir.join("request.json");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let log2 = log.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut writer = stream.try_clone().unwrap();
+                let mut reader = std::io::BufReader::new(stream);
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    continue;
+                }
+                let req: Value = serde_json::from_str(line.trim()).unwrap();
+                if req["method"] == "tillandsias/exec" {
+                    std::fs::write(&log2, line.trim()).unwrap();
+                    let _ = writeln!(
+                        writer,
+                        "{}",
+                        json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -1, "message": "recorded"}})
+                    );
+                } else {
+                    let _ = writeln!(
+                        writer,
+                        "{}",
+                        json!({"jsonrpc": "2.0", "id": req["id"], "result": tillandsias_browser_mcp::framing::tool_result_content(json!({"state": "ready"}))})
+                    );
+                }
+            }
+        });
+        (sock, log)
+    }
+
+    /// 2017-flwt: from a worktree under <cache>/worktrees the shim asks the
+    /// host to run there (cwd_root=cache); from a directory that is neither
+    /// the project nor a cache worktree it refuses by name and asks nothing.
+    #[test]
+    fn shim_sends_a_cache_worktree_cwd_and_refuses_other_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("src");
+        let cache = dir.path().join("cache");
+        let wt = cache.join("worktrees/feature-x/app");
+        let elsewhere = cache.join("tmp");
+        for d in [&project, &wt, &elsewhere] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let (sock, log) = recording_host(dir.path());
+        let Some(mut cmd) = shim(&project, &sock, &["analyze"]) else {
+            eprintln!("skip: no python3");
+            return;
+        };
+        let out = cmd
+            .env("TILLANDSIAS_PROJECT_CACHE", &cache)
+            .current_dir(&wt)
+            .output()
+            .unwrap();
+        let sent: Value =
+            serde_json::from_str(&std::fs::read_to_string(&log).unwrap_or_else(|_| {
+                panic!("no exec request: {}", String::from_utf8_lossy(&out.stderr))
+            }))
+            .unwrap();
+        assert_eq!(sent["params"]["cwd_root"], "cache", "{sent}");
+        assert_eq!(sent["params"]["cwd"], "worktrees/feature-x/app", "{sent}");
+        std::fs::remove_file(&log).unwrap();
+
+        let Some(mut cmd) = shim(&project, &sock, &["analyze"]) else {
+            return;
+        };
+        let out = cmd
+            .env("TILLANDSIAS_PROJECT_CACHE", &cache)
+            .current_dir(&elsewhere)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_ne!(out.status.code(), Some(0), "{stderr}");
+        assert!(stderr.contains("worktrees/<name>"), "{stderr}");
+        assert!(!log.exists(), "a refused path still reached the host");
+
+        // The checkout itself is unchanged: cwd_root=project.
+        let Some(mut cmd) = shim(&project, &sock, &["analyze"]) else {
+            return;
+        };
+        let _ = cmd
+            .env("TILLANDSIAS_PROJECT_CACHE", &cache)
+            .output()
+            .unwrap();
+        let sent: Value = serde_json::from_str(&std::fs::read_to_string(&log).unwrap()).unwrap();
+        assert_eq!(sent["params"]["cwd_root"], "project", "{sent}");
+        assert_eq!(sent["params"]["cwd"], "", "{sent}");
+    }
+
+    #[test]
+    fn shim_streams_stdin_stdout_stderr_and_the_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = fake_host(
+            dir.path(),
+            r#"read line; echo "got $line args=$*"; echo err-line >&2; exit 3"#,
+        );
+        // `run` is interactive (r/R/q), so its piped stdin is forwarded.
+        let Some(mut cmd) = shim(dir.path(), &sock, &["run", "-d", "web-server"]) else {
+            eprintln!("skip: no python3 on this host");
+            return;
+        };
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"hello\n").unwrap();
+        let out = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(3),
+            "stdout={stdout} stderr={stderr}"
+        );
+        assert_eq!(stdout, "got hello args=run -d web-server\n");
+        assert_eq!(stderr, "hello from the host\nerr-line\n");
+    }
+
+    /// A one-shot command never reads stdin (1637-5765): `bash -s <<EOF`
+    /// with a `flutter create` line must run the lines after it, not hand
+    /// them to flutter and exit 0. The toolchain sees EOF, and the shim
+    /// leaves the caller's stdin where it was.
+    #[test]
+    fn shim_leaves_stdin_unread_for_a_one_shot_command() {
+        use std::io::{Seek, SeekFrom};
+        let dir = tempfile::tempdir().unwrap();
+        let sock = fake_host(
+            dir.path(),
+            r#"if read line; then echo "swallowed $line"; else echo "eof args=$*"; fi"#,
+        );
+        let Some(mut cmd) = shim(dir.path(), &sock, &["create", "app"]) else {
+            eprintln!("skip: no python3 on this host");
+            return;
+        };
+        let mut script = tempfile::tempfile().unwrap();
+        script.write_all(b"echo after-flutter\n").unwrap();
+        script.seek(SeekFrom::Start(0)).unwrap();
+        let mut probe = script.try_clone().unwrap();
+        let out = cmd
+            .stdin(Stdio::from(script))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "stdout={stdout}");
+        assert_eq!(stdout, "eof args=create app\n");
+        assert_eq!(
+            probe.stream_position().unwrap(),
+            0,
+            "the shim read the caller's stdin"
+        );
+    }
+
+    #[test]
+    fn shim_forwards_ctrl_c_to_the_toolchain() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = fake_host(
+            dir.path(),
+            r#"trap 'echo stopped-by-int; exit 7' INT; echo ready; while :; do sleep 0.05; done"#,
+        );
+        let Some(mut cmd) = shim(dir.path(), &sock, &["run", "-d", "web-server"]) else {
+            eprintln!("skip: no python3 on this host");
+            return;
+        };
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Hard deadline: a lost INT must fail this test, not hang the gate.
+        // Killing the shim closes its stdout (unblocking the reads below) and
+        // makes the fake host stop the toolchain.
+        let shim_pid = nix::unistd::Pid::from_raw(child.id() as i32);
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let watchdog = std::thread::spawn(move || {
+            if done_rx.recv_timeout(Duration::from_secs(30)).is_err() {
+                let _ = nix::sys::signal::kill(shim_pid, nix::sys::signal::Signal::SIGKILL);
+                return true;
+            }
+            false
+        });
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut first = String::new();
+        stdout.read_line(&mut first).unwrap();
+        assert_eq!(first, "ready\n");
+        signal_child(&child, nix::sys::signal::Signal::SIGINT);
+        let mut rest = String::new();
+        let _ = stdout.read_to_string(&mut rest);
+        let status = child.wait().unwrap();
+        let _ = done_tx.send(());
+        assert!(
+            !watchdog.join().unwrap(),
+            "the toolchain never stopped on Ctrl-C within 30 s (INT lost); output: {first:?}{rest:?}"
+        );
+        assert_eq!(rest, "stopped-by-int\n");
+        assert_eq!(status.code(), Some(7));
+    }
+
+    #[test]
+    fn a_departed_shim_stops_the_toolchain() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("still-running");
+        let script: &'static str = Box::leak(
+            format!(
+                "echo ready; trap 'exit 0' TERM; while :; do touch '{}'; sleep 0.05; done",
+                marker.display()
+            )
+            .into_boxed_str(),
+        );
+        let sock = fake_host(dir.path(), script);
+        let Some(mut cmd) = shim(dir.path(), &sock, &["run"]) else {
+            eprintln!("skip: no python3 on this host");
+            return;
+        };
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut first = String::new();
+        stdout.read_line(&mut first).unwrap();
+        assert_eq!(first, "ready\n");
+        // The forge side dies without a word: SIGKILL, no frames.
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // The host notices the disconnect and stops the program.
+        std::thread::sleep(Duration::from_millis(600));
+        std::fs::remove_file(&marker).unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(
+            !marker.exists(),
+            "the toolchain kept running after its shim was gone"
+        );
+    }
+
+    #[test]
+    fn a_tty_session_gives_the_toolchain_a_terminal_input_and_resize() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = fake_host(
+            dir.path(),
+            r#"tty -s && echo is-a-tty; read line; echo "got:$line"; stty size; exit 4"#,
+        );
+        let mut s = UnixStream::connect(&sock).unwrap();
+        let req = json!({"jsonrpc": "2.0", "id": 9, "method": "tillandsias/exec",
+            "params": {"toolchain": "flutter", "argv": [], "tty": true, "rows": 24, "cols": 80}});
+        writeln!(s, "{req}").unwrap();
+        let mut reader = std::io::BufReader::new(s.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let first: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(first["result"]["tty"], true, "{first}");
+        writeln!(s, "{}", json!({"winch": [40, 100]})).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let input = base64::engine::general_purpose::STANDARD.encode(b"abc\r");
+        writeln!(s, "{}", json!({"in": input})).unwrap();
+        let mut output = Vec::new();
+        let code = loop {
+            line.clear();
+            if reader.read_line(&mut line).unwrap() == 0 {
+                panic!(
+                    "no exit frame; output so far: {}",
+                    String::from_utf8_lossy(&output)
+                );
+            }
+            let f: Value = serde_json::from_str(line.trim()).unwrap();
+            if let Some(out) = f["out"].as_str() {
+                assert_eq!(f["fd"], 1, "a tty session merges onto fd 1");
+                output.extend(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(out)
+                        .unwrap(),
+                );
+            } else if let Some(code) = f["exit"].as_i64() {
+                break code;
+            }
+        };
+        let text = String::from_utf8_lossy(&output);
+        assert_eq!(code, 4, "{text}");
+        assert!(text.contains("is-a-tty"), "{text}");
+        assert!(text.contains("got:abc"), "{text}");
+        assert!(
+            text.contains("40 100"),
+            "the resize did not reach the terminal: {text}"
+        );
+    }
+
+    #[test]
+    fn a_web_server_run_is_routed_with_host_chosen_listen_flags() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let routed = dev_server_argv(&v(&["run", "-d", "web-server"])).unwrap();
+        assert_eq!(
+            routed,
+            v(&[
+                "run",
+                "-d",
+                "web-server",
+                "--web-hostname=0.0.0.0",
+                "--web-port=8080",
+                "--no-web-resources-cdn"
+            ])
+        );
+        // The agent's own listen flags are replaced, in both spellings, and
+        // a CDN request is overridden: the window cannot reach the CDN.
+        let routed = dev_server_argv(&v(&[
+            "run",
+            "--device-id=web-server",
+            "--web-port",
+            "5000",
+            "--web-hostname=127.0.0.1",
+            "--web-resources-cdn",
+            "--release",
+        ]))
+        .unwrap();
+        assert_eq!(
+            routed,
+            v(&[
+                "run",
+                "--device-id=web-server",
+                "--release",
+                "--web-hostname=0.0.0.0",
+                "--web-port=8080",
+                "--no-web-resources-cdn"
+            ])
+        );
+        assert!(dev_server_argv(&v(&["run", "-dweb-server"])).is_some());
+        // Anything else is not a dev server and is left alone.
+        assert_eq!(dev_server_argv(&v(&["run", "-d", "chrome"])), None);
+        assert_eq!(dev_server_argv(&v(&["build", "web"])), None);
+        assert_eq!(dev_server_argv(&v(&["pub", "add", "flame"])), None);
+        assert_eq!(dev_server_argv(&[]), None);
+    }
+
+    #[test]
+    fn a_web_build_defaults_to_the_sdk_served_canvaskit_and_keeps_a_chosen_cdn_flag() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            web_build_argv(&v(&["build", "web", "--release"])),
+            Some(v(&["build", "web", "--release", "--no-web-resources-cdn"]))
+        );
+        assert_eq!(
+            web_build_argv(&v(&["--verbose", "build", "web"])),
+            Some(v(&["--verbose", "build", "web", "--no-web-resources-cdn"]))
+        );
+        // NEGATIVE CONTROL: a CDN choice the caller made is passed through.
+        assert_eq!(
+            web_build_argv(&v(&["build", "web", "--web-resources-cdn"])),
+            None
+        );
+        assert_eq!(
+            web_build_argv(&v(&["build", "web", "--no-web-resources-cdn"])),
+            None
+        );
+        // Other builds and commands are left alone.
+        assert_eq!(web_build_argv(&v(&["build", "apk"])), None);
+        assert_eq!(web_build_argv(&v(&["run", "-d", "web-server"])), None);
+        assert_eq!(web_build_argv(&v(&["pub", "get"])), None);
+        assert_eq!(web_build_argv(&[]), None);
+    }
+
+    /// 1788-qlwq slice 13: the forge's standalone `dart` is the Dart its
+    /// Flutter bundles. kumbia-kombat measured 3.12.1 against Flutter
+    /// 3.47.7's 3.13.5, so `dart run` refused the project's SDK constraint.
+    /// A Flutter bump fails here until its bundled Dart is added to the table
+    /// and lib-common.sh's DART_SDK_VERSION follows.
+    #[test]
+    fn the_forge_dart_pin_is_the_dart_the_flutter_image_bundles() {
+        let root = std::path::PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        )
+        .join("../..");
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        let containerfile = read("images/flutter/Containerfile");
+        let flutter = containerfile
+            .lines()
+            .find_map(|l| l.strip_prefix("ARG FLUTTER_VERSION="))
+            .expect("images/flutter/Containerfile pins FLUTTER_VERSION")
+            .trim();
+        // From the Flutter release notes (releases_linux.json dart_sdk_version).
+        let bundled = match flutter {
+            "3.47.7" => "3.13.5",
+            other => panic!("add the Dart that Flutter {other} bundles to this table"),
+        };
+        let lib = read("images/default/lib-common.sh");
+        let pinned = lib
+            .lines()
+            .find_map(|l| l.strip_prefix("DART_SDK_VERSION=\""))
+            .and_then(|v| v.strip_suffix('"'))
+            .expect("lib-common.sh pins DART_SDK_VERSION=\"…\"");
+        assert_eq!(
+            pinned, bundled,
+            "standalone dart must match Flutter {flutter}"
+        );
+        assert!(
+            lib.contains("/release/${DART_SDK_VERSION}/sdk/"),
+            "ensure_dart_sdk fetches the pinned version"
+        );
+    }
+
+    /// 1788-qlwq slice 13: a bump reaches an EXISTING forge. The SDK lives in
+    /// the persistent project cache, and ensure_dart_sdk used to skip whenever
+    /// any dart was there, so a pin bump never upgraded it. The real function
+    /// runs here with stub curl/unzip.
+    #[test]
+    #[cfg(unix)]
+    fn ensure_dart_sdk_replaces_a_stale_cached_sdk_and_keeps_it_when_the_fetch_fails() {
+        let root = std::path::PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        )
+        .join("../..");
+        let lib = root.join("images/default/lib-common.sh");
+        let t = tempfile::tempdir().unwrap();
+        let bin = t.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let w = |name: &str, body: &str| {
+            use std::os::unix::fs::PermissionsExt;
+            let p = bin.join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        // curl: log the URL; fail when CURL_FAIL is set; else write the archive.
+        w(
+            "curl",
+            "#!/bin/sh\nfor a; do case \"$a\" in https://*) echo \"$a\" >> \"$LOG\";; esac; done\n\
+             [ -z \"$CURL_FAIL\" ] || exit 22\n\
+             while [ $# -gt 0 ]; do [ \"$1\" = -o ] && { echo zip > \"$2\"; }; shift; done\n",
+        );
+        // unzip -qo <archive> -d <dir>: lay down an SDK carrying the new version.
+        w(
+            "unzip",
+            "#!/bin/sh\nd=\"$4\"\nmkdir -p \"$d/dart-sdk/bin\"\n\
+             printf '#!/bin/sh\\n' > \"$d/dart-sdk/bin/dart\"; chmod +x \"$d/dart-sdk/bin/dart\"\n\
+             echo NEW > \"$d/dart-sdk/version\"\n",
+        );
+        let run = |cache_version: Option<&str>, fail: bool| -> (String, String) {
+            let cache = t.path().join("cache");
+            let _ = std::fs::remove_dir_all(&cache);
+            if let Some(v) = cache_version {
+                let sdk = cache.join("dart/dart-sdk");
+                std::fs::create_dir_all(sdk.join("bin")).unwrap();
+                std::fs::write(sdk.join("bin/dart"), "#!/bin/sh\n").unwrap();
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(
+                    sdk.join("bin/dart"),
+                    std::fs::Permissions::from_mode(0o755),
+                )
+                .unwrap();
+                std::fs::write(sdk.join("version"), format!("{v}\n")).unwrap();
+            }
+            let log = t.path().join("curl.log");
+            let _ = std::fs::remove_file(&log);
+            let script = format!(
+                "trace_lifecycle() {{ :; }}\n_forge_uname_arch() {{ echo aarch64; }}\n\
+                 eval \"$(sed -n '/^DART_SDK_VERSION=/p;/^ensure_dart_sdk()/,/^}}/p' '{}')\"\n\
+                 ensure_dart_sdk\n",
+                lib.display()
+            );
+            let out = std::process::Command::new("bash")
+                .arg("-c")
+                .arg(&script)
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("PROJECT_CACHE", &cache)
+                .env("LOG", &log)
+                .env("CURL_FAIL", if fail { "1" } else { "" })
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            (
+                std::fs::read_to_string(&log).unwrap_or_default(),
+                std::fs::read_to_string(cache.join("dart/dart-sdk/version"))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+            )
+        };
+        let lib_text = std::fs::read_to_string(&lib).unwrap();
+        let pin = lib_text
+            .lines()
+            .find_map(|l| l.strip_prefix("DART_SDK_VERSION=\""))
+            .and_then(|v| v.strip_suffix('"'))
+            .expect("DART_SDK_VERSION pin");
+        // A stale cached SDK is replaced with the pinned one.
+        let (fetched, version) = run(Some("3.12.1"), false);
+        assert!(
+            fetched.contains(&format!(
+                "/release/{pin}/sdk/dartsdk-linux-arm64-release.zip"
+            )),
+            "{fetched}"
+        );
+        assert_eq!(version, "NEW");
+        // NEGATIVE CONTROL: the pinned SDK already there is not fetched again.
+        let (fetched, version) = run(Some(pin), false);
+        assert_eq!(fetched, "", "a current SDK is never refetched");
+        assert_eq!(version, pin);
+        // A failed fetch keeps the old SDK working rather than deleting it.
+        let (_, version) = run(Some("3.12.1"), true);
+        assert_eq!(version, "3.12.1");
+    }
+
+    /// 1776-pr0g: prepare reads progress through the one shared parser,
+    /// which also reads a multi-stage build's prefixed STEP line.
+    #[test]
+    fn image_build_progress_is_the_toolchain_parser() {
+        let dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+        let src = std::fs::read_to_string(std::path::Path::new(&dir).join("src/toolchain_exec.rs"))
+            .expect("read toolchain_exec.rs");
+        assert!(src.contains(concat!(
+            "image_build_progress::",
+            "image_build_progress(toolchain)"
+        )));
+        assert!(
+            !src.contains(concat!("fn parse_", "step(")),
+            "no private parser remains"
+        );
+        let log = "[tillandsias] building image flutter (t, digest_missing); x\n[2/3] STEP 12/14: COPY . .\n";
+        assert_eq!(
+            crate::image_build_progress::progress_in_log("flutter", log),
+            Some((12, 14, "copying files".to_string()))
+        );
+    }
+
+    /// 2069-f58n: a lane host that accepts, reads each request, answers
+    /// `toolchain_prepare` with ready when `ready_prepare`, answers an exec
+    /// with `exec_reply` when given, then holds the connection open and says
+    /// nothing more: the half-dead host of a tray handover.
+    fn silent_host(
+        dir: &std::path::Path,
+        ready_prepare: bool,
+        exec_reply: Option<Value>,
+    ) -> std::path::PathBuf {
+        let sock = dir.join("silent.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut writer = stream.try_clone().unwrap();
+                let mut reader = std::io::BufReader::new(stream);
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    continue;
+                }
+                let req: Value = serde_json::from_str(line.trim()).unwrap();
+                let answer = if req["method"] == "tillandsias/exec" {
+                    exec_reply
+                        .clone()
+                        .map(|r| json!({"jsonrpc": "2.0", "id": req["id"], "result": r}))
+                } else if ready_prepare {
+                    Some(
+                        json!({"jsonrpc": "2.0", "id": req["id"], "result": tillandsias_browser_mcp::framing::tool_result_content(json!({"state": "ready"}))}),
+                    )
+                } else {
+                    None
+                };
+                if let Some(a) = answer {
+                    let _ = writeln!(writer, "{a}");
+                }
+                held.push((reader, writer));
+            }
+        });
+        sock
+    }
+
+    /// Run `cmd` for at most `limit`; a run past it is killed and reported
+    /// as `None`, so a regression to the old hang fails instead of hanging.
+    fn output_within(
+        mut cmd: std::process::Command,
+        limit: Duration,
+    ) -> Option<std::process::Output> {
+        let mut child = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + limit;
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = child.try_wait() {
+                return Some(child.wait_with_output().unwrap());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        None
+    }
+
+    /// The shim's "the host cannot run it" exit (EX_UNAVAILABLE).
+    const UNAVAILABLE_EXIT: i32 = 69;
+
+    /// 2069-f58n: a host that accepted the prepare request and never answered
+    /// held the client in S with 0 s CPU for 40 min. It must name the silent
+    /// host and exit 69 within the reply timeout.
+    #[test]
+    fn shim_names_a_host_that_accepts_and_never_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = silent_host(dir.path(), false, None);
+        let Some(mut cmd) = shim(dir.path(), &sock, &["test", "-j", "2"]) else {
+            eprintln!("skip: no python3");
+            return;
+        };
+        cmd.env("TILLANDSIAS_FLUTTER_LANE_REPLY_TIMEOUT_S", "1");
+        let out = output_within(cmd, Duration::from_secs(20))
+            .expect("the shim hung on a host that never answered");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(UNAVAILABLE_EXIT), "{stderr}");
+        assert!(stderr.contains("host_lane=silent"), "{stderr}");
+        assert!(stderr.contains("toolchain_prepare"), "{stderr}");
+    }
+
+    /// 2069-f58n: a session the host started with a heartbeat promise, then
+    /// went silent on, is named as such instead of held forever.
+    #[test]
+    fn shim_names_a_host_that_goes_silent_mid_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = silent_host(
+            dir.path(),
+            true,
+            Some(json!({"session": "test", "tty": false, "heartbeat_s": 0.25})),
+        );
+        let Some(cmd) = shim(dir.path(), &sock, &["test", "-j", "2"]) else {
+            eprintln!("skip: no python3");
+            return;
+        };
+        let out = output_within(cmd, Duration::from_secs(20))
+            .expect("the shim hung on a session that went silent");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(UNAVAILABLE_EXIT), "{stderr}");
+        assert!(stderr.contains("host_lane=silent"), "{stderr}");
+    }
+
+    /// 2069-f58n: the host's heartbeat keeps a long, quiet, healthy session
+    /// alive past the client's silence limit (four heartbeats).
+    #[test]
+    fn a_quiet_session_survives_on_heartbeats() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = fake_host_with(dir.path(), "sleep 3; echo done", Duration::from_millis(250));
+        let Some(cmd) = shim(dir.path(), &sock, &["test"]) else {
+            eprintln!("skip: no python3");
+            return;
+        };
+        let out = output_within(cmd, Duration::from_secs(20)).expect("the shim hung");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{stderr}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "done\n", "{stderr}");
+    }
+}

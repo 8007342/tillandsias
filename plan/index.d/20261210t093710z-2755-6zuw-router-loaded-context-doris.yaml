@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-turn-fits-a-model-by-the-context-the-host-loads-it-with
+    order: 2755-6zuw
+    status: ready
+    kind: fix
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [router, local-models, lemonade]
+    size: S
+    related: [2753-q6mt, 2708-6y8m]
+    title: |
+      The forge router leaves a warm 35B for a cold 27B, because it trusts Lemonade's idle context length
+    context: |
+      doris 2026-12-10T09:18:52Z: a session at 41,875 tokens on the warm Qwen3.6-35B-A3B had its next turn sent to a
+      cold Qwen3.8-27B-ThinkingCoder; reading the prompt was 58% done after 569 s and the user saw a stalled OpenCode.
+      Lemonade's /models lists the 35B at 32768, the idle default; the relay loads it at 65536. fitsFor() used 32768.
+    exit_criteria:
+      - 'a turn inside the loaded context keeps the warm model; one past it moves; the THINK route is unchanged'
+    verifiable_closure: 'scripts/lua/test-router-loaded-context.lua passes; arms 1 and 2 are red without the fix'
+    unscoreable: 'unpinnable-until-the-guard-exists: the guard is scripts/lua/test-router-loaded-context.lua, a gate step in the same commit, not a litmus'
+    next_action: >-
+      Land the fix on work/2755-6zuw (doris has it).
+events:
+  - packet_id: a-turn-fits-a-model-by-the-context-the-host-loads-it-with
+    event: {type: note, ts: "2026-12-10T09:37:10Z", host: doris-forge, summary: "claimed by doris at the coordinator's direction; fix and test on work/2755-6zuw"}

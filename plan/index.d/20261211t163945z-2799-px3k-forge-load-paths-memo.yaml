@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-leftover-load-and-pull-paths
+    order: 2799-px3k
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [router, downloads, forge-image, local-experts]
+    related: [2778-dy4p, 2773-wubi]
+    title: "two in-forge paths still load or pull models, against FORGE-ROUTER-8 (host owns load and pull)"
+    context: |
+      Found while implementing 2778-dy4p (#2326), which makes the in-forge router refuse load/pull
+      routes with 403 host_owns_load. Two other in-forge paths remain:
+      (1) images/default/lib-embed-endpoint.sh lemonade_embed_prepare still POSTs /load on Linux
+          when there is no relay. It exists because the Linux host-side role preload
+          (TILLANDSIAS_LEMONADE_ROLE_PRELOAD) is off by default; without the forge's /load,
+          Lemonade loads the embedder with the default batch size and long chunks get HTTP 500.
+      (2) images/default/lua/startup-context.md.tmpl tells forge agents to `curl .../api/pull` a
+          model themselves.
+    next_action: "turn the Linux host-side embed preload on by default with the batch args, then drop the forge /load; rewrite the startup-context pull hint to point at the router's needs-download report"
+    exit_criteria:
+      - "no forge-side script or prompt loads or pulls a model; long-chunk embeds still succeed on a stock Linux launch"
+    verifiable_closure: "a litmus arm refuses /load and /api/pull in forge scripts and templates, with a negative control; the lemonade-backend litmus stays green"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-11T16:39:45Z", host: memo, summary: "follow-up from 2778-dy4p (#2326)"}

@@ -1,0 +1,23 @@
+status:
+  - packet_id: land-queue-fetches-attest-refs-before-gating
+    field: status
+    value: implemented
+    ts: "2026-11-29T17:34:15Z"
+    host: yoga
+  - packet_id: land-and-cycle-locks-do-not-leak-into-children
+    field: status
+    value: implemented
+    ts: "2026-11-29T17:34:15Z"
+    host: yoga
+  - packet_id: plan-status-prints-only-id-status-slug-so-a-worker-cannot-read-a-rows-unscoreable-or-closure-without-falling-back-to-the-fragment-file
+    field: status
+    value: implemented
+    ts: "2026-11-29T17:34:15Z"
+    host: yoga
+events:
+  - packet_id: land-queue-fetches-attest-refs-before-gating
+    event: {type: note, ts: "2026-11-29T17:34:15Z", host: yoga, summary: "implemented: #1759 (work ref b686cc8b3) landed in land-train c65eaac01 on linux-next"}
+  - packet_id: land-and-cycle-locks-do-not-leak-into-children
+    event: {type: note, ts: "2026-11-29T17:34:15Z", host: yoga, summary: "implemented: #1760 (work ref 83dde4070) landed in land-train c65eaac01 on linux-next"}
+  - packet_id: plan-status-prints-only-id-status-slug-so-a-worker-cannot-read-a-rows-unscoreable-or-closure-without-falling-back-to-the-fragment-file
+    event: {type: note, ts: "2026-11-29T17:34:15Z", host: yoga, summary: "implemented: #1761 (work ref 975697bba) landed in land-train c65eaac01 on linux-next"}

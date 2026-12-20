@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: salvage-audit-gate-step-declares-its-inputs
+    field: status
+    value: completed
+    ts: "2026-12-20T08:30:33Z"
+    host: doris
+
+events:
+  - packet_id: salvage-audit-gate-step-declares-its-inputs
+    event:
+      type: completed
+      ts: "2026-12-20T08:30:33Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: f3a0f34e7
+  - packet_id: salvage-audit-gate-step-declares-its-inputs
+    event:
+      type: note
+      ts: "2026-12-20T08:30:33Z"
+      host: doris
+      summary: |-
+        952-1226-jb8y.step declares STEP_INPUTS with exactly the checker and its fixture, and check-gate-step-inputs.lua passes on trunk (351 steps)

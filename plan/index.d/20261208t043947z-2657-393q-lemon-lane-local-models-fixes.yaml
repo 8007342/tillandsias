@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-models-lane-lemon-label-lemonade-store-mount-and-xz-landed-as-pr-2077
+    order: 2657-393q
+    status: completed
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [inference, lemonade, tray]
+    estimated_hours: 2
+    observed_by: macuahuitl
+    title: |
+      The Local Models lane carries the lemon label, the Lemonade store mounts from the config fallback, and the inference image ships xz (work/2657-393q, PR #2077)
+    verifiable_closure: |
+      git merge-base --is-ancestor 21f29e89c origin/linux-next (PR #2077 landed in run267); cargo test -p tillandsias-headless lemonade_store_mount_arg passes.
+    unscoreable: "landed-before-filing: the work ref was cited by peers before this row existed; it records what #2077 shipped beside 2657-2i7f"
+    context: |
+      Operator 2026-12-06: "OpenCode keeps showing error as failed to load qwen instruct model" and asked for an emoji on the Local Models lane.
+      work/2657-393q carried the menu label, lemonade_store_mount_arg falling back to the config-dir store, xz in images/inference,
+      and the 2657-2i7f expert fixes. The order was cited (2679, #2083) before this row was filed, which evicted #2083 in run267
+      on order-citations-unresolvable; this row resolves the citation.
+    exit_criteria:
+      - 'PR #2077 is an ancestor of origin/linux-next'
+    next_action: 'None; completed. The live forge criteria live on 2657-2i7f.'
+    provenance: 'macuahuitl coordinator 2026-12-08.'
+    events:
+      - {type: filed, ts: '2026-12-08T04:39:47Z', host: macuahuitl, summary: 'filed after landing to resolve citations of work/2657-393q'}

@@ -1,5 +1,12 @@
 # De-slop Sweep (order 829-dkuc)
 
+> **Disk preflight (order 1878-2cwt, D5).** Before creating a worktree or
+> starting a build, run
+> `tillandsias-plan disk-preflight --repo <checkout> --target <where it writes>`
+> (add `--l0` for the forge's source tmpfs). It removes only clean, pushed
+> worktrees, oldest first. On `refused:disk-low:...` stop and report it;
+> do not delete anything by hand.
+
 The scheduled reconciler that removes what CRDT-style accretion leaves behind:
 branches guarded by variables nothing sets, rows the fold still offers after
 their work landed, ceremony that survives because each piece looks deliberate
@@ -12,14 +19,14 @@ budget, and every rule below was applied there before it was written here.
 
 `methodology.yaml` is the source of truth. The sweep is a scheduled
 meta-orchestration step, never a build gate. Its clock, record grammar and
-kill rule live in `scripts/check-deslop-due.sh` and
-`scripts/check-deslop-sweep-health.sh`; this file does not redefine them.
+kill rule live in `scripts/lua/check-deslop-due.lua` and
+`scripts/lua/check-deslop-sweep-health.lua`; this file does not redefine them.
 
 ## 0 — Is it due, and is it budgeted?
 
 ```bash
-scripts/check-deslop-due.sh check     # exit 0 = NOT due; prints ok:deslop-not-due:… or deslop-due:…
-scripts/check-deslop-sweep-health.sh  # the ritual detector; a red here retires the sweep, not the queue
+tillandsias-plan script run scripts/lua/check-deslop-due.lua     # exit 0 = NOT due; prints ok:deslop-not-due:… or deslop-due:…
+tillandsias-plan script run scripts/lua/check-deslop-sweep-health.lua  # the ritual detector; a red here retires the sweep, not the queue
 ```
 
 Due is event-counted (200 orders since the last sweep, 48 h floor, no
@@ -35,8 +42,8 @@ The sweep judges; a detector detects. Each run names its corpus from a
 committed detector whose output is a list a stranger can reproduce:
 
 ```bash
-scripts/check-dead-env-branches.sh        # TILLANDSIAS_* vars live code reads and nothing assigns or documents
-scripts/check-stale-ready-rows.sh         # ready rows a landed commit subject cites (1144-jfr5)
+tillandsias-plan script run scripts/lua/check-dead-env-branches.lua  # TILLANDSIAS_* vars live code reads and nothing assigns or documents
+tillandsias-plan script run scripts/lua/check-stale-ready-rows.lua  # ready rows a landed commit subject cites (1144-jfr5)
 ```
 
 Group findings by FILE before fanning out, so two agents never mutate one
@@ -61,7 +68,7 @@ For each finding the worker records, in this order:
    REFUTED_BY_EXECUTION (the mutation broke the observable), INCONCLUSIVE
    (what would settle it);
 4. the pair, prediction stated BEFORE the run: for shell `bash -n`, the
-   file's own fixture, and `check-dead-env-branches.sh | grep -c VAR` going
+   file's own fixture, and the detector naming VAR no more (`tillandsias-plan script run scripts/lua/check-dead-env-branches.lua`, read its findings) going
    to 0; for Rust `cargo check` and the module's tests;
 5. the observed output, verbatim to the verdict lines, and the diff.
 
@@ -114,8 +121,8 @@ The coordinator applies the confirmed diffs from the workers' returned text
 allowed, then records:
 
 ```bash
-scripts/check-deslop-due.sh record --examined <n> --confirmed <n> --findings <n> --retracted <n> --filed <n> --net-lines <±n>
-scripts/cycle-metrics.sh --emit-tokens host=<h> cycle=<id> main_ctx=<n> subagent_tokens=<n> agents=<n> by_model=<sonnet:11,opus:1> label=deslop-sweep
+tillandsias-plan script run scripts/lua/check-deslop-due.lua -- record --examined <n> --confirmed <n> --findings <n> --retracted <n> --filed <n> --net-lines <±n>
+tillandsias-plan metrics-emit tokens host=<h> cycle=<id> main_ctx=<n> subagent_tokens=<n> agents=<n> by_model=<sonnet:11,opus:1> label=deslop-sweep
 ```
 
 The record line is what the kill rule and the refutation band read; the
@@ -171,7 +178,9 @@ coordinator main-context tokens.
   in a script with no test (1170-e5im).
 - **Clean the worktrees** (`git worktree remove --force`, prune, delete the
   `worktree-wf_*` branches) after the diffs are taken; ten of them held
-  applied mutations.
+  applied mutations. (A record of that sweep. Since 1620-67ji, a sweep runs in
+  the one checkout on a work ref and opens no worktrees; see
+  methodology multi-host-development.yaml single_checkout_branching.)
 
 - **A mutation control run from a scratch COPY of the script re-roots itself.**
   Every fixture and detector here derives its root from its own location

@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga under the coordinator's stale-OpenSpec pool direction (macuahuitl-fedora 2026-12-06).
+packets:
+  - packet_id: openspec-change-studio-asset-pipeline-tasks-lag-seven-landed-tasks
+    order: 2651-cbni
+    status: in_progress
+    kind: docs
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [openspec]
+    size: S
+    title: |
+      openspec change studio-asset-pipeline leaves 1.2, 1.3 and 4.1-4.5 open although their code is on linux-next; refresh tasks.md, keep it open for 1.4, 3.1 and 3.2
+    context: |
+      Hidden from the stale notice by its quoted created: date (2643-7t5a). Rows 1956-bh6j and 1956-x7xp are
+      completed (P0 integration b83866431); 1959-xsy5 is implemented (land 8429dd754: imagegen_init_mask.rs,
+      pixel_finish.rs, contact_sheet.rs, studio_contract.rs). Open: 1935-svxq (1.4), 1956-m8wx (3.1), and 3.2
+      with no row.
+    exit_criteria:
+      - 'tasks.md ticks only tasks whose code is on linux-next, each citing a commit, and names the row state of every open task.'
+    unscoreable: 'a ledger-to-reality refresh of a planning document'
+    related: [2649-hjpv, 2643-7t5a]
+    next_action: Refresh tasks.md on the work ref and land it.

@@ -1,0 +1,20 @@
+# Gate step 1957-msjs — a provider usage limit one host's forge recorded holds
+# the forges of every fleet host. Two simulated hosts share one plan dir (no
+# network, no podman): host A's exit publishes the record as a plan fragment,
+# host B's offline launch fold names A and B's forge refuses without calling
+# the provider; an expired deadline holds nothing, the operator override still
+# works, a failed or hung push is deferred within its bound and retried.
+#
+# STEP_LUA is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking a provider usage limit recorded on one host holds every host (1957-msjs)"
+STEP_LUA="scripts/lua/test-provider-limit-relay.lua"
+STEP_ERROR="a provider usage limit recorded on one host no longer reaches the others, or an expired one still holds (1957-msjs) — see the FAIL lines above"
+STEP_OK="provider-limit relay fixture passed"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:provider-limit-relay:18 arms at cdd4bf303"
+# ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
+STEP_SERIAL="drives podman"
+STEP_LANES="podman"
+# ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
+# consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
+# cut: the step's own script plus every repo path it names literally.
+STEP_READS="crates/tillandsias-headless/src/main.rs crates/tillandsias-headless/src/provider_limit_relay.rs images/default/lib-provider-limit.sh scripts/lua/check-fleet-membership.lua scripts/lua/test-provider-limit-relay.lua scripts/provider-limit-relay.sh"

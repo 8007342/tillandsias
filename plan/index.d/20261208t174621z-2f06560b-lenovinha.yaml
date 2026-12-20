@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-success-pattern-litmus-step-passes-only-when-its-command-also-exits-zero
+    field: status
+    value: completed
+    ts: "2026-12-08T17:46:21Z"
+    host: lenovinha
+
+events:
+  - packet_id: a-success-pattern-litmus-step-passes-only-when-its-command-also-exits-zero
+    event:
+      type: completed
+      ts: "2026-12-08T17:46:21Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: PR #2132 merged 7ef1b8949; litmus:success-pattern-step-needs-exit-zero, stdout-only fixture 19 arms; measured 0 reds over 90 executed success_pattern tests
+  - packet_id: a-success-pattern-litmus-step-passes-only-when-its-command-also-exits-zero
+    event:
+      type: note
+      ts: "2026-12-08T17:46:21Z"
+      host: lenovinha
+      summary: |-
+        closed after merge 7ef1b8949 (#2132)

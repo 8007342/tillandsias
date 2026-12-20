@@ -1,7 +1,14 @@
 ---
 name: smoke-curl-install-and-test-e2e
-description: Clean-room end-to-end smoke test of a PUBLISHED release. Curl-installs the latest release binary from GitHub, does a full `podman system reset --force`, runs `tillandsias --debug --init` from a pristine state, and (if init is clean) launches `tillandsias . --opencode --prompt "Use the /meta-orchestration skill"`. Every issue observed — by this skill's agent during install/reset/init, or by the agents running inside the forge under meta-orchestration — is filed as a plan/issues work packet for later pickup by /advance-work-from-plan.
+description: Clean-room end-to-end smoke test of a PUBLISHED release. Curl-installs the latest release binary from GitHub, wipes Tillandsias' own podman substrate (scripts/lua/tillandsias-substrate-reset.lua; toolbox containers survive), runs `tillandsias --debug --init` from a pristine state, and (if init is clean) launches `tillandsias --cloud 8007342/tillandsias --opencode` with ONE short fixed smoke prompt (run the credential guard, reply with a fixed token; never the /meta-orchestration loop, 1941-smkp). Every issue observed — by this skill's agent during install/reset/init, or by the agent's one turn inside the forge — is filed as a plan/issues work packet for later pickup by /advance-work-from-plan.
 ---
+
+> **Disk preflight (order 1878-2cwt, D5).** Before creating a worktree or
+> starting a build, run
+> `tillandsias-plan disk-preflight --repo <checkout> --target <where it writes>`
+> (add `--l0` for the forge's source tmpfs). It removes only clean, pushed
+> worktrees, oldest first. On `refused:disk-low:...` stop and report it;
+> do not delete anything by hand.
 
 # Smoke: Curl-Install and Test End-to-End
 
@@ -23,8 +30,8 @@ become `plan/issues/` work packets so they flow through the normal
 
 | Host | Installer | Destructive substrate | Re-provision |
 |---|---|---|---|
-| immutable Linux | `scripts/install.sh` via release curl URL | `podman system reset --force` | `tillandsias --debug --init` |
-| mutable Linux | `scripts/install.sh` via release curl URL | `podman system reset --force` | `tillandsias --debug --init` |
+| immutable Linux | `scripts/install.sh` via release curl URL | scoped substrate wipe (2679-v7nr) | `tillandsias --debug --init` |
+| mutable Linux | `scripts/install.sh` via release curl URL | scoped substrate wipe (2679-v7nr) | `tillandsias --debug --init` |
 | macOS | `scripts/install-macos.sh` via release curl URL — **launches the tray and begins VM provisioning; not a download test (1281-pgit)** | remove Tillandsias app state/cache VM dirs | installed tray `--provision` + `--diagnose --json` |
 | Windows | `scripts/install-windows.ps1` release path when available | `wsl --unregister tillandsias`, runtime-cache purge BY NAME (`%USERPROFILE%\.cache\tillandsias`, `%APPDATA%\tillandsias`; never `%LOCALAPPDATA%\tillandsias\wsl-build`, the builder distro — 1295-b4i8), plus `vault-shamir-share-v1` + `vault-root-token-v1` cleared from Credential Manager (keeping `tillandsias-vm-uuid`) | installed tray provision/diagnose — implemented by the §3 "Windows" block (`--provision-once`, `--status-once --json` polled to Ready, `--diagnose --json` LAST) |
 
@@ -32,9 +39,19 @@ This is the only e2e install skill allowed on immutable Linux.
 
 ## DESTRUCTIVE — read before running
 
-On Linux, Step 2 runs **`podman system reset --force`**, which irreversibly
-deletes ALL Podman state for this user: every container, image, volume, network,
-and secret — including:
+**The destruction starts in §1, not §2 (1324-emdf).** Every installer runs the
+tray's SOFT `--reset-state` once the new binary is in place
+(`scripts/install.sh`, `scripts/install-macos.sh`, `scripts/install-windows.ps1`;
+1286-4437, 1738-wqmt), and that reset removes the enclave's containers and
+images. §2 then destroys the rest. So the authorisation is read in §0 step 6,
+**before §1**, and a run without it stops there.
+
+On Linux, Step 2 runs **`scripts/lua/tillandsias-substrate-reset.lua --apply`**, which
+irreversibly deletes every container, image, volume, network and secret Tillandsias
+OWNS (name prefix `tillandsias-`, label `tillandsias.*`, image `localhost/tillandsias-*`)
+and never a container labelled `com.github.containers.toolbox` (2679-v7nr: the old
+`podman system reset --force` wiped the host's `tillandsias-builder` toolbox). Run it
+with `--dry-run` first to list what it would remove. What goes includes:
 
 - the `tillandsias-vault-data` volume (Vault's sealed store),
 - every project mirror volume (`tillandsias-mirror-*`),
@@ -95,12 +112,15 @@ differently-aged shares (yoga, created 2026-06-15; lenovinha, created
 dirty state — and it means every Linux "clean room" pass since at least 2026-06
 silently carried this gap.
 
-Run `scripts/probe-credential-cold-state.sh --format=md` and paste its block
-into the findings file, the way the Windows leg records its hashes. It reports
-`credential-cold` or `credential-warm` from **metadata only** — never
-`secret-tool search --all`, which prints the secret inline and put live tokens
-into two transcripts on 2026-08-25 — and reports `could-not-run` when the
-question cannot be asked, which must never be read as cold.
+Run `tillandsias-plan script run scripts/lua/probe-credential-cold-state.lua -- --format=md`
+and paste its block into the findings file, the way the Windows leg records its
+hashes. It reports `credential-cold` or `credential-warm` from **metadata only** —
+never `secret-tool search --all`, which prints the secret inline and put live
+tokens into two transcripts on 2026-08-25 — and reports `could-not-run` when the
+question cannot be asked, which must never be read as cold. On macOS it reads the
+login Keychain with `security find-generic-password` WITHOUT `-g`/`-w`, which
+prints the item's attributes and never the password (2353-ccsd; before it, every
+Mac answered `could-not-run:no-busctl`).
 
 **Since 1149-vgn2 it checks the host keychain AND
 `~/.cache/tillandsias/fallback_*`, and a cold verdict names everything it
@@ -128,6 +148,26 @@ the state that looks cold and is not (drill: plan/issues/fleet-restart-2026-09-1
 On macOS, the destructive substrate is the Tillandsias Virtualization.framework
 state and cache directories. On Windows, it is the `tillandsias` WSL2 distro and
 download cache.
+
+## Credentials: the operator signs in, never you (2028-j4a7)
+
+**Which verdict an agent can reach.** A full `pass` record needs a human
+sign-in after the reset, so an agent running alone records
+`partial:credential-unmeasured`: the credential guard stopping at
+`blocked:upstream-no-credential` is the expected cold-host outcome. Say so in
+the report's first lines. Promotion treats that record as blocking until the
+operator signs in, or approves it (velocity retro 2026-12-01, 2523-vrto).
+
+A reset in this run wipes the Vault, and the run needs credentials again
+afterwards. **Never start a sign-in yourself.** That means no `tillandsias` or
+tray with any `--*-login`/`--*-logout` flag, and no `gh auth login|refresh`. Never
+read a device code or a sign-in URL from a log, and never relay one to the
+operator. Instead, launch the published tray (or leave it running) and tell the
+operator that the credential step is waiting for them. Record that step as
+blocked/UNMEASURED until they have signed in from the tray. Read-only
+`gh auth status` is fine. The Bash-tool hook refuses these flows
+(`refused:bash-policy:no-credential-mutation`), and the rule is
+`methodology/philosophy.yaml` `agents_never_sign_in`.
 
 ## 0 — Pre-flight
 
@@ -159,26 +199,48 @@ download cache.
      (what `/releases/latest` and the README serve). Run this ONCE right
      after `scripts/promote-stable.sh` promotes a release, to prove the
      promoted artifact installs; then routine runs go back to `daily`.
+
+   **Resolve `SMOKE_TAG` and `SMOKE_BASE` here: every later step reads them**
+   (order 2629-ckw5). 66d615e3f (order 380) deleted the resolve line from this
+   step, and for three months nothing set either variable. An empty tag made
+   the §1 version check `grep -qE "(^|[^0-9.])([^0-9.]|$)"`, which passes for
+   ANY installed version, and the install fetched `'/install.sh'`. The block
+   refuses an empty or malformed tag rather than carrying one forward.
    ```bash
-   awk -v tag="${SMOKE_TAG}" '
-       # 1. An exact row for this tag.
-       $0 ~ "^\\| " tag "( |\\()" { print; found=1; next }
-       # 2. A DISTILLED SPAN covering it (order 380). Old series are collapsed
-       #    into one `first … last` row, so a tag inside that range HAS been
-       #    described — just not individually. Without this arm a distilled tag
-       #    is indistinguishable from an undescribed one, and the finding below
-       #    fires falsely on every release old enough to have been compressed.
-       /^\| v[0-9].* … v[0-9].*DISTILLED/ {
-           split($0, c, "|"); split(c[2], span, "…")
-           lo = span[1]; hi = span[2]
-           gsub(/[^0-9A-Za-z.]/, "", lo); gsub(/ .*/, "", hi); gsub(/[^0-9A-Za-z.]/, "", hi)
-           if (tag >= lo && tag <= hi) { print; found=1; distilled=1 }
-       }
-       END {
-           if (!found) print "NO LEDGER ROW for " tag
-           else if (distilled) print "(row is a DISTILLED span, not a per-release row — claims are series-level)"
-       }
-   ' README.md | tee target/smoke-e2e/00-ledger-row.txt
+   SMOKE_CHANNEL="${SMOKE_CHANNEL:-daily}"
+   case "$SMOKE_CHANNEL" in
+       # daily: the numerically highest well-formed tag of ANY release (prereleases
+       # included), robust to API order and to stray malformed tags.
+       daily)  SMOKE_TAG="$(gh api --paginate repos/8007342/tillandsias/releases --jq '.[].tag_name' \
+                   | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)" ;;
+       # stable: the newest non-prerelease, what /releases/latest serves.
+       stable) SMOKE_TAG="$(gh api repos/8007342/tillandsias/releases/latest --jq .tag_name)" ;;
+       *)      echo "FAIL: SMOKE_CHANNEL must be daily or stable, not '$SMOKE_CHANNEL'"; exit 2 ;;
+   esac
+   printf '%s\n' "$SMOKE_TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' \
+       || { echo "FAIL: no well-formed $SMOKE_CHANNEL release resolved (got '$SMOKE_TAG') — do not smoke"; exit 2; }
+   SMOKE_BASE="https://github.com/8007342/tillandsias/releases/download/$SMOKE_TAG"
+   export SMOKE_CHANNEL SMOKE_TAG SMOKE_BASE
+   printf 'channel=%s tag=%s base=%s\n' "$SMOKE_CHANNEL" "$SMOKE_TAG" "$SMOKE_BASE"
+   ```
+   ```powershell
+   if (-not $SmokeChannel) { $SmokeChannel = 'daily' }
+   switch ($SmokeChannel) {
+     'daily'  { $SmokeTag = gh api --paginate repos/8007342/tillandsias/releases --jq '.[].tag_name' |
+                  Where-Object { $_ -match '^v\d+\.\d+\.\d+\.\d+$' } |
+                  Sort-Object { [version]$_.TrimStart('v') } | Select-Object -Last 1 }
+     'stable' { $SmokeTag = gh api repos/8007342/tillandsias/releases/latest --jq .tag_name }
+     default  { throw "SmokeChannel must be daily or stable, not '$SmokeChannel'" }
+   }
+   if ("$SmokeTag" -notmatch '^v\d+\.\d+\.\d+\.\d+$') { throw "no well-formed $SmokeChannel release resolved (got '$SmokeTag') - do not smoke" }
+   $env:SMOKE_BASE = "https://github.com/8007342/tillandsias/releases/download/$SmokeTag"
+   "channel=$SmokeChannel tag=$SmokeTag base=$env:SMOKE_BASE"
+   ```
+   Then read this release's README ledger row:
+   ```bash
+   test -n "${SMOKE_TAG:-}" || { echo 'FAIL: SMOKE_TAG is empty — run the resolve block above'; exit 2; }
+   "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/release-ledger-row.lua -- "${SMOKE_TAG}" \
+     | tee target/smoke-e2e/00-ledger-row.txt
    ```
    Note the tag — every filed finding cites it so issues are attributable to a
    specific published artifact AND channel.
@@ -187,25 +249,8 @@ download cache.
    row for `$SMOKE_TAG` is the release stating **what it claims to have fixed**:
 
    ```bash
-   awk -v tag="${SMOKE_TAG}" '
-       # 1. An exact row for this tag.
-       $0 ~ "^\\| " tag "( |\\()" { print; found=1; next }
-       # 2. A DISTILLED SPAN covering it (order 380). Old series are collapsed
-       #    into one `first … last` row, so a tag inside that range HAS been
-       #    described — just not individually. Without this arm a distilled tag
-       #    is indistinguishable from an undescribed one, and the finding below
-       #    fires falsely on every release old enough to have been compressed.
-       /^\| v[0-9].*DISTILLED/ {
-           row = $0
-           sub(/^\| /, "", row); split(row, parts, " … ")
-           lo = parts[1]; hi = parts[2]; sub(/ .*$/, "", hi)
-           if (tag >= lo && tag <= hi) { print; found=1; distilled=1 }
-       }
-       END {
-           if (!found) print "NO LEDGER ROW for " tag
-           else if (distilled) print "(DISTILLED span — claims are series-level, not per-release)"
-       }
-   ' README.md | tee target/smoke-e2e/00-ledger-row.txt
+   "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/release-ledger-row.lua -- "${SMOKE_TAG}" \
+     | tee target/smoke-e2e/00-ledger-row.txt
    ```
 
    **Why this is a step and not a courtesy.** Without it the smoke validates a
@@ -238,7 +283,8 @@ download cache.
    # MOVE ASIDE, NEVER DELETE — prior evidence is worth keeping, and a step
    # that deletes it makes the previous run unreconstructable.
    if [ -d "$SMOKE_EVIDENCE_DIR" ] && [ -n "$(ls -A "$SMOKE_EVIDENCE_DIR" 2>/dev/null)" ]; then
-       SMOKE_ARCHIVE="$SMOKE_EVIDENCE_DIR/_archived-$(date -u +%Y%m%dt%H%M%Sz)"
+       # -$$: two runs inside one second must not share (and overwrite) an archive (2598-5zid).
+       SMOKE_ARCHIVE="$SMOKE_EVIDENCE_DIR/_archived-$(date -u +%Y%m%dt%H%M%Sz)-$$"
        mkdir -p "$SMOKE_ARCHIVE"
        # Move every entry except the archive dirs themselves.
        for _e in "$SMOKE_EVIDENCE_DIR"/*; do
@@ -340,10 +386,363 @@ download cache.
    separate step name so it can never be averaged into `smoke-forge-lane`;
    see §4a for what that state looks like on the host and why it is not a
    product failure.
+6. **AUTHORISATION GATE: HERE, BEFORE §1, and nowhere later (1324-emdf).**
+   §1's installer resets local state, so this is the last point at which
+   nothing has been destroyed. Before running any §1 block:
+   - If the environment sets `TILLANDSIAS_DESTRUCTIVE_RESET_OK=0`, **stop
+     now**, before §1. File a plan blocker and push it. Reaching §2 first is
+     too late: by then the installer's reset has already run.
+   - On an **operator's workstation**, get the operator's authorization for
+     THIS run, now, and quote it verbatim into the findings file before §1.
+     An orchestrator's or peer's go to run the skill is not that
+     authorization (see "DESTRUCTIVE" above). If you do not have it, stop
+     here.
+   - On a **dedicated smoke host**, the pre-authorisation pair described
+     under "DESTRUCTIVE" stands; record that this host is a smoke host.
+   - Bank the pre-state here too (the credential cold probe and an image and
+     volume listing), so §1's reset has something to be measured against.
+
+   This gate used to sit at the top of §2. Since 1286-4437 every installer
+   destroys inside §1, so a run that followed the runbook in order quoted
+   its consent after the destruction had already happened (yolanda-windows,
+   v56.9.20.1, 2026-09-21). It was bypassed by the order of the steps, not by
+   anyone deciding to skip it.
 
 ---
 
-## 1 — Curl-install the latest release
+## IP — In-place (non-destructive) lanes (2629-ckw5)
+
+Operator ruling 2026-12-05: an in-place smoke runs on every cut with no
+per-run ask; the destructive §1–§2 reset runs once a week per host, on
+Mondays. In-place means installing the cut OVER the existing state: no
+distro/VM unregister, no cache purge, no credential delete. Every platform's
+in-place section has the same steps and the same evidence file names:
+
+| step | what | evidence |
+|---|---|---|
+| -1 | `date -u` before anything else; date the run by this, never by an `_archived-<ts>` folder | `00-run-start.txt` (`run_start=`, `lane=in-place`, `subject=<tag>`) |
+| 0 | resolve `SmokeTag` with the §0 step 2 block; refuse an empty or malformed tag | — |
+| 1 | install the release's own installer, pinned with `TILLANDSIAS_VERSION=<tag>` | `01-install.log`, `01-install-exit.txt`, `01-installer.sha256`, `01-artifact.sha256` |
+| 2 | `tray --version`; refuse unless it names the tag (bounded match) | `01-version.txt` |
+| 3 | no reset; wait for Ready (Windows: `--status-once` phase Ready with podman; macOS: `--provision` exit 0 and `--diagnose` `provisioned: true`; Linux: `--status-check` exit 0 and its `status-check completed` line), then `--diagnose --json` (Linux has none: `03-status-check.log` instead) | `03-status-summary.txt`, `03-diagnose.json` |
+| 4 | the forge lane with the SMOKE-AGENT-OK prompt; sign-in lines are never captured | `04-opencode.log` |
+| 5 | `credential-step.txt`: `carried over` unless a sign-in was observed in this run | `credential-step.txt` |
+| 6 | attest per §5a (`TILLANDSIAS_SMOKE_HOST=<host>` when `hostname -s` is not this host's name) | `05-attest.txt` |
+
+`01-installer.sha256` and `01-artifact.sha256` each hold the computed hex and
+the published `SHA256SUMS-<platform>` line, and the step refuses when they
+differ. If an installer prints no artifact line, the file says so; it is
+never left absent.
+
+### In-place (non-destructive): Windows
+
+Proven on yolanda, v56.12.5.1, 2026-12-05 (§4 SMOKE-AGENT-OK, attest
+`msys/9fc9a960…` pass). `install-windows.ps1` writes its `sha256: ok (<hex>)`
+line to `%TEMP%\tillandsias-install.log`, not to the console, so step 1 copies
+that log in. Run the §0 step 2 PowerShell resolve block first, in the same
+session, so `$SmokeTag` is set.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+# The tray may write a harmless line to stderr, which Windows PowerShell 5.1 turns into an
+# error. Invoke-Tray keeps both streams, Read-Tray only stdout (1178-eg49).
+function Invoke-Tray { $ErrorActionPreference = 'Continue'; & $tray @args 2>&1 | ForEach-Object { "$_" } }
+function Read-Tray { $ErrorActionPreference = 'Continue'; & $tray @args 2>$null | ForEach-Object { "$_" } }
+$E = 'target\smoke-e2e'
+# -1: archive the previous round, then date this one.
+if (Test-Path $E) {
+  $old = Get-ChildItem $E -File
+  if ($old) { $a = Join-Path $E ('_archived-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddtHHmmssz')); New-Item -ItemType Directory $a | Out-Null; $old | Move-Item -Destination $a }
+} else { New-Item -ItemType Directory $E | Out-Null }
+# 0: the tag must already be resolved and well formed.
+if ("$SmokeTag" -notmatch '^v\d+\.\d+\.\d+\.\d+$') { throw "SmokeTag is empty or malformed ('$SmokeTag') - run the §0 step 2 resolve block" }
+@("run_start=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))", 'lane=in-place', "subject=$SmokeTag") | Set-Content "$E\00-run-start.txt"
+$Base = "https://github.com/8007342/tillandsias/releases/download/$SmokeTag"
+# .Content is a Byte[] for a release asset: decode it, or download to a file (2781-9dke).
+$Sums = [Text.Encoding]::UTF8.GetString((Invoke-WebRequest "$Base/SHA256SUMS-windows" -UseBasicParsing).Content) -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+function Get-SumsLine([string]$name) { $Sums | Where-Object { ($_ -split '\s+')[1] -in @($name, "*$name") } | Select-Object -First 1 }
+
+# 1: the installer, pinned; keep its own log and both digests.
+$tmp = Join-Path (Resolve-Path $E) 'install-windows.ps1.tmp'
+Invoke-WebRequest "$Base/install-windows.ps1" -UseBasicParsing -OutFile $tmp
+$Installer = [IO.File]::ReadAllText($tmp)
+$got = (Get-FileHash $tmp -Algorithm SHA256).Hash.ToLower(); Remove-Item $tmp
+$pub = Get-SumsLine 'install-windows.ps1'
+@("computed=$got", "published=$pub") | Set-Content "$E\01-installer.sha256"
+if (-not $pub -or ($pub -split '\s+')[0] -ne $got) { throw 'install-windows.ps1 does not match SHA256SUMS-windows' }
+$ilog = Join-Path $env:TEMP 'tillandsias-install.log'; Remove-Item $ilog -ErrorAction SilentlyContinue
+$env:TILLANDSIAS_VERSION = $SmokeTag; $installExit = 0
+try { Invoke-Expression $Installer *>&1 | Out-Null; if ($LASTEXITCODE) { $installExit = $LASTEXITCODE } } catch { $installExit = 1 }
+Remove-Item Env:TILLANDSIAS_VERSION
+"install_exit=$installExit" | Set-Content "$E\01-install-exit.txt"
+if (Test-Path $ilog) { Copy-Item $ilog "$E\01-install.log" } else { 'install-windows.ps1 wrote no %TEMP% log' | Set-Content "$E\01-install.log" }
+if ($installExit -ne 0) { throw "install failed (exit $installExit)" }
+$line = Select-String -Path "$E\01-install.log" -Pattern 'sha256: ok \(([0-9a-f]{64})\)' | Select-Object -Last 1
+$apub = Get-SumsLine "tillandsias-tray-$($SmokeTag.TrimStart('v'))-windows-x64.zip"
+if ($line) {
+  $ahex = $line.Matches[0].Groups[1].Value
+  @("installer_line=$ahex", "published=$apub") | Set-Content "$E\01-artifact.sha256"
+  if (-not $apub -or ($apub -split '\s+')[0] -ne $ahex) { throw 'the installed artifact does not match SHA256SUMS-windows' }
+} else { @('installer_line=absent (no "sha256: ok" line in 01-install.log)', "published=$apub") | Set-Content "$E\01-artifact.sha256"; throw 'no artifact sha256 line' }
+
+# 2: the version, bounded so 56.9.12.2 never matches 56.9.12.20.
+$tray = "$env:LOCALAPPDATA\Programs\Tillandsias\tillandsias-tray.exe"
+Invoke-Tray --version | Set-Content "$E\01-version.txt"
+if ((Get-Content "$E\01-version.txt" -Raw) -notmatch ('(?<![0-9.])' + [regex]::Escape($SmokeTag.TrimStart('v')) + '(?![0-9.])')) { throw "01-version.txt does not name $SmokeTag" }
+
+# 3: no reset. Ready with podman, then diagnose.
+Invoke-Tray --provision-once | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "provision-once failed (exit $LASTEXITCODE)" }
+$deadline = (Get-Date).AddSeconds(60); $status = $null
+do {
+  # Piped: a bare assignment does not wait for a GUI program (2781-9dke).
+  $j = Read-Tray --status-once --json | Out-String
+  if ($LASTEXITCODE -eq 0) { $status = $j | ConvertFrom-Json }
+  if ($status -and $status.phase -eq 'Ready' -and $status.podman_ready) { break }
+  Start-Sleep -Seconds 5
+} while ((Get-Date) -lt $deadline)
+"phase=$($status.phase) podman_ready=$($status.podman_ready)" | Set-Content "$E\03-status-summary.txt"
+if ($status.phase -ne 'Ready' -or -not $status.podman_ready) { throw 'not Ready with podman' }
+Read-Tray --diagnose --json | Set-Content "$E\03-diagnose.json"
+```
+
+Step 4 runs from Git bash with the tray running (a tray-less guest idles
+out; see the forge-lane note in §4). The lane goes through `systemd-run`, and
+its script goes into the guest on stdin, never as an argument string:
+
+```bash
+cat > target/work/lane-in-place.sh <<'EOF'
+mkdir -p /root/smoke
+cat > /root/smoke/lane.sh <<'IN'
+#!/bin/bash
+P='Reply with exactly one line containing only SMOKE-AGENT-OK and nothing else.'
+tillandsias-headless --cloud 8007342/tillandsias --opencode --prompt "$P" > /root/smoke/lane.log 2>&1
+echo "rc=$?" >> /root/smoke/lane.log
+IN
+chmod +x /root/smoke/lane.sh; rm -f /root/smoke/lane.log
+systemctl reset-failed smoke-lane 2>/dev/null
+systemd-run --unit=smoke-lane --collect /root/smoke/lane.sh
+EOF
+MSYS_NO_PATHCONV=1 wsl.exe -d tillandsias -u root -- bash -s < target/work/lane-in-place.sh
+# Wait for the rc= line, then keep the log WITHOUT any sign-in line:
+MSYS_NO_PATHCONV=1 wsl.exe -d tillandsias -u root -- cat /root/smoke/lane.log | tr -d '\r' \
+  | grep -viE 'device|login|code|verif|token|auth' > target/smoke-e2e/04-opencode.log
+grep -qx 'rc=0' target/smoke-e2e/04-opencode.log
+```
+
+Then judge `04-opencode.log` with §4's answer check; this lane adds no
+answer check of its own.
+
+Step 5 writes `credential-step.txt` as `measured: carried over; the --cloud
+clone succeeded; the sign-in flow was not exercised` when §4 passed and no one
+signed in during the run (coordinator ruling, 2026-12-05). Step 6 is §5a
+with `--regime msys-x64` and the asset `tillandsias-tray-<ver>-windows-x64.zip`.
+
+### In-place (non-destructive): macOS
+
+The darwin lane on tlatoanis-macbook-air ran by hand before this section
+existed. Its 2026-12-05T19:44:55Z run of v56.12.5.1 kept no `01-version.txt`
+and no `sha256: ok` line, so its only version evidence was `--diagnose`
+(2629-ckw5). `install-macos.sh` prints its `sha256: ok (<hex>)` line to the
+CONSOLE, so step 1 tees the console into `01-install.log`. The pin goes on
+`bash`, not on `curl` (install-macos.sh line 24). The installer opens the app.
+That relaunch is part of an in-place install, and no login item is registered
+(no `--login-item`).
+
+The reopened app runs its OWN bring-up, and on an unclean previous stop that is
+a REBUILD of the guest disk in the same directory. So step 3 first waits for it
+with `scripts/lua/wait-tray-ready.lua`, which ends on the tray log's `event=Routing
+Proxy` after the install and never on the first `phase=Ready` (1751-ipuw).
+MEASURED on v56.12.6.1, 2026-12-06 (2641-zbcu): a `--provision` started beside the
+rebuild raced it and failed with `rootfs.qcow2: No such file or directory`. The
+same run found the two other traps fixed below: the CLI forge lane refuses with
+rc 3 while the menu-bar tray runs, and the tray tarball's digest is only in
+`SHA256SUMS-macos`. The macOS tray has no `--status-once`, so Ready is
+`--provision` exiting 0 plus `--diagnose --json` reporting `provisioned: true`,
+this tag's `version`, and `guest_binary_staged_matches_bundle: true`. Run the
+§0 step 2 resolve block first, in the same shell, so `SMOKE_TAG` is set.
+
+```bash
+[ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash'; exit 2; }
+set -uo pipefail
+E=target/smoke-e2e
+# -1: archive the previous round, then date this one.
+# Directories move too: a leftover evidence DIRECTORY (05-kernel-fault-*) once
+# survived a files-only archive into the next round (2641-zbcu).
+if [ -d "$E" ] && [ -n "$(find "$E" -mindepth 1 -maxdepth 1 ! -name '_archived-*' -print -quit)" ]; then
+    A="$E/_archived-$(date -u +%Y%m%dt%H%M%Sz)"; mkdir -p "$A"
+    find "$E" -mindepth 1 -maxdepth 1 ! -name '_archived-*' -exec mv {} "$A"/ \;
+fi
+mkdir -p "$E"
+# 0: the tag must already be resolved and well formed.
+printf '%s\n' "${SMOKE_TAG:-}" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' \
+    || { echo "refused:in-place-macos:smoke-tag-empty-or-malformed ('${SMOKE_TAG:-}') — run the §0 step 2 resolve block"; exit 1; }
+V="${SMOKE_TAG#v}"
+printf 'run_start=%s\nlane=in-place\nsubject=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SMOKE_TAG" > "$E/00-run-start.txt"
+BASE="https://github.com/8007342/tillandsias/releases/download/$SMOKE_TAG"
+curl -fsSL "$BASE/SHA256SUMS-macos" -o "$E/.sums" || { echo "refused:in-place-macos:no-sums"; exit 1; }
+sums_line() { awk -v n="${1}" '$(2) == n || $(2) == "*" n' "$E/.sums" | head -1; }
+
+# 1: the installer, pinned; keep the console and both digests.
+curl -fsSL "$BASE/install-macos.sh" -o "$E/.install-macos.sh" || { echo "refused:in-place-macos:no-installer"; exit 1; }
+got="$(shasum -a 256 "$E/.install-macos.sh" | cut -d' ' -f1)"; pub="$(sums_line install-macos.sh)"
+printf 'computed=%s\npublished=%s\n' "$got" "$pub" > "$E/01-installer.sha256"
+[ -n "$pub" ] && [ "${pub%% *}" = "$got" ] || { echo "refused:in-place-macos:installer-sha256-mismatch"; exit 1; }
+# The tray log mark for step 3's wait: the second BEFORE the installer reopens
+# the app, with NO trailing Z (wait-tray-ready.lua compares it as text).
+TRAY_SINCE="$(date -u +%Y-%m-%dT%H:%M:%S)"
+TILLANDSIAS_VERSION="$SMOKE_TAG" bash "$E/.install-macos.sh" > "$E/01-install.log" 2>&1
+RC=$?; printf 'install_exit=%s\n' "$RC" > "$E/01-install-exit.txt"
+rm -f "$E/.install-macos.sh"
+test -n "$RC" && test "$RC" -eq 0 || { echo "refused:in-place-macos:install-exit-$RC"; exit 1; }
+ahex="$(grep -oE 'sha256: ok \([0-9a-f]{64}\)' "$E/01-install.log" | tail -1 | grep -oE '[0-9a-f]{64}')"
+apub="$(sums_line "tillandsias-tray-$V-macos-arm64.tar.gz")"
+printf 'installer_line=%s\npublished=%s\n' "${ahex:-absent (no \"sha256: ok\" line in 01-install.log)}" "$apub" > "$E/01-artifact.sha256"
+[ -n "$ahex" ] && [ -n "$apub" ] && [ "${apub%% *}" = "$ahex" ] || { echo "refused:in-place-macos:artifact-sha256-mismatch"; exit 1; }
+rm -f "$E/.sums"
+
+# 2: the version, bounded so 56.9.12.2 never matches 56.9.12.20.
+TRAY=/Applications/Tillandsias.app/Contents/MacOS/tillandsias-tray
+[ -x "$TRAY" ] || TRAY="$HOME/Applications/Tillandsias.app/Contents/MacOS/tillandsias-tray"
+"$TRAY" --version > "$E/01-version.txt" 2>&1
+grep -qE "(^|[^0-9.])${V//./\\.}([^0-9.]|\$)" "$E/01-version.txt" || { echo "refused:in-place-macos:version-not-$SMOKE_TAG"; exit 1; }
+
+# 3: no reset. FIRST wait for the reopened tray's own bring-up (2641-zbcu), then
+#    provision in place and diagnose.
+./target/release/tillandsias-plan script run scripts/lua/wait-tray-ready.lua -- \
+    --log "$HOME/Library/Logs/tillandsias/tray.log" --since "$TRAY_SINCE" --timeout-s 2400 \
+    > "$E/03-tray-ready.txt" 2>&1 \
+    || { echo "refused:in-place-macos:tray-not-ready ($(tail -1 "$E/03-tray-ready.txt"))"; exit 1; }
+"$TRAY" --provision > "$E/03-provision.log" 2>&1; PRC=$?
+"$TRAY" --diagnose --json > "$E/03-diagnose.json" 2>"$E/03-diagnose.stderr"
+prov="$(grep -oE '"provisioned": *(true|false)' "$E/03-diagnose.json" | grep -oE 'true|false')"
+dver="$(grep -oE '"version": *"[^"]*"' "$E/03-diagnose.json" | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"
+staged="$(grep -oE '"guest_binary_staged_matches_bundle": *(true|false|null)' "$E/03-diagnose.json" | grep -oE 'true|false|null')"
+printf 'provision_exit=%s provisioned=%s version=%s guest_binary_staged_matches_bundle=%s\n' "$PRC" "$prov" "$dver" "$staged" > "$E/03-status-summary.txt"
+[ "$PRC" = 0 ] && [ "$prov" = true ] && [ "$dver" = "$V" ] && [ "$staged" = true ] \
+    || { echo "refused:in-place-macos:not-ready ($(cat "$E/03-status-summary.txt"))"; exit 1; }
+```
+
+Step 4 is one forge lane through the installed tray, with the SMOKE-AGENT-OK
+prompt. The log keeps NO sign-in line. The CLI lane refuses with rc 3 while the
+menu-bar tray is running ("quit the tray … and re-run"), so the block quits the
+app with an Apple event first (osascript's -128 is normal) and reopens it after.
+A clean quit drains the VM and does NOT trigger a rebuild:
+
+```bash
+osascript -e 'quit app "Tillandsias"' >/dev/null 2>&1
+for _ in $(seq 1 70); do pgrep -f "Tillandsias.app/Contents/MacOS/tillandsias-tray" >/dev/null || break; sleep 1; done
+pgrep -f "Tillandsias.app/Contents/MacOS/tillandsias-tray" >/dev/null && { echo "refused:in-place-macos:tray-did-not-quit"; exit 1; }
+P='Reply with exactly one line containing only SMOKE-AGENT-OK and nothing else.'
+"$TRAY" --cloud 8007342/tillandsias --opencode --prompt "$P" 2>&1 \
+  | grep -viE 'device|login|code|verif|token|auth' > "$E/04-opencode.log"
+LRC="${PIPESTATUS[0]}"; printf 'rc=%s\n' "$LRC" >> "$E/04-opencode.log"
+open -a Tillandsias
+[ "$LRC" = 0 ] || { echo "refused:in-place-macos:lane-exit-$LRC"; exit 1; }
+```
+
+Then judge `04-opencode.log` with §4's answer check. This skill keeps exactly one
+answer check (pinned by test-smoke-agent-prompt-is-minimal.lua arm 8), so this
+section does not write a second one.
+
+Step 5 writes `credential-step.txt` with the same wording as Windows. Step 6 is
+§5a with `--regime darwin-arm64` and the asset
+`tillandsias-tray-<ver>-macos-arm64.tar.gz`. That asset's digest is listed only in
+`SHA256SUMS-macos`, so on this lane the §5a block's download reads
+`-p SHA256SUMS-macos`, not `-p SHA256SUMS` (whose awk finds nothing and stops
+the attest at "no RC sha or asset sha256").
+
+
+### In-place (non-destructive): Linux
+
+This section was missing until 2788-ruqk, so a Linux in-place run had no steps
+to follow and no step 3. The release's `install.sh` is pinned through
+`TILLANDSIAS_RELEASE_BASE` (it has no version variable) and installs to
+`~/.local/bin/tillandsias`. It verifies the download with `sha256sum -c` but
+prints no hex, so step 1 hashes the installed binary against the published
+`SHA256SUMS` line instead. Note that `install.sh` still runs its own SOFT
+`--reset-state` (containers and images go; Vault, keyring and downloads stay).
+That is the installer's normal path, not this lane's reset: this lane never
+runs `tillandsias-substrate-reset.lua`. Step 3 is `tillandsias --status-check`,
+which brings the stack up through a representative smoke and prints
+`status-check completed` on success. Run the §0 step 2 resolve block first, in
+the same shell, so `SMOKE_TAG` is set.
+
+```bash
+[ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash'; exit 2; }
+set -uo pipefail
+E=target/smoke-e2e
+# -1: archive the previous round, then date this one (directories move too, 2641-zbcu).
+if [ -d "$E" ] && [ -n "$(find "$E" -mindepth 1 -maxdepth 1 ! -name '_archived-*' -print -quit)" ]; then
+    A="$E/_archived-$(date -u +%Y%m%dt%H%M%Sz)"; mkdir -p "$A"
+    find "$E" -mindepth 1 -maxdepth 1 ! -name '_archived-*' -exec mv {} "$A"/ \;
+fi
+mkdir -p "$E"
+# 0: the tag must already be resolved and well formed.
+printf '%s\n' "${SMOKE_TAG:-}" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' \
+    || { echo "refused:in-place-linux:smoke-tag-empty-or-malformed ('${SMOKE_TAG:-}') — run the §0 step 2 resolve block"; exit 1; }
+V="${SMOKE_TAG#v}"
+printf 'run_start=%s\nlane=in-place\nsubject=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SMOKE_TAG" > "$E/00-run-start.txt"
+BASE="https://github.com/8007342/tillandsias/releases/download/$SMOKE_TAG"
+curl -fsSL "$BASE/SHA256SUMS" -o "$E/.sums" || { echo "refused:in-place-linux:no-sums"; exit 1; }
+sums_line() { awk -v n="${1}" '$(2) == n || $(2) == "*" n' "$E/.sums" | head -1; }
+
+# 1: the installer, pinned; keep its log and both digests. The lock is §1's.
+curl -fsSL "$BASE/install.sh" -o "$E/.install.sh" || { echo "refused:in-place-linux:no-installer"; exit 1; }
+got="$(sha256sum "$E/.install.sh" | cut -d' ' -f1)"; pub="$(sums_line install.sh)"
+printf 'computed=%s\npublished=%s\n' "$got" "$pub" > "$E/01-installer.sha256"
+[ -n "$pub" ] && [ "${pub%% *}" = "$got" ] || { echo "refused:in-place-linux:installer-sha256-mismatch"; exit 1; }
+TILLANDSIAS_SMOKE_LOCK_LOG="$E/00-smoke-lock.log" \
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name release-smoke-e2e -- \
+  env TILLANDSIAS_RELEASE_BASE="$BASE" bash "$E/.install.sh" > "$E/01-install.log" 2>&1
+RC=$?; printf 'install_exit=%s\n' "$RC" > "$E/01-install-exit.txt"
+rm -f "$E/.install.sh"
+test -n "$RC" && test "$RC" -eq 0 || { echo "refused:in-place-linux:install-exit-$RC"; exit 1; }
+BIN="$HOME/.local/bin/tillandsias"; [ -x "$BIN" ] || BIN="$HOME/bin/tillandsias"
+ahex="$(sha256sum "$BIN" | cut -d' ' -f1)"; apub="$(sums_line tillandsias-linux-x86_64)"
+printf 'installed_binary=%s\npublished=%s\n' "$ahex" "${apub:-absent (SHA256SUMS names no tillandsias-linux-x86_64)}" > "$E/01-artifact.sha256"
+[ -n "$apub" ] && [ "${apub%% *}" = "$ahex" ] || { echo "refused:in-place-linux:artifact-sha256-mismatch"; exit 1; }
+rm -f "$E/.sums"
+
+# 2: the version, bounded so 56.9.12.2 never matches 56.9.12.20.
+"$BIN" --version > "$E/01-version.txt" 2>&1
+grep -qE "(^|[^0-9.])${V//./\\.}([^0-9.]|\$)" "$E/01-version.txt" || { echo "refused:in-place-linux:version-not-$SMOKE_TAG"; exit 1; }
+
+# 3: no reset. --status-check brings the stack up in place and must end on its
+#    own completion line. The Linux binary has no --diagnose, so the
+#    status-check log is this step's evidence in place of 03-diagnose.json.
+"$BIN" --status-check > "$E/03-status-check.log" 2>&1; SRC=$?
+done_line="$(grep -c '^status-check completed$' "$E/03-status-check.log")"
+printf 'status_check_exit=%s completed_line=%s\n' "$SRC" "$done_line" > "$E/03-status-summary.txt"
+[ "$SRC" = 0 ] && [ "$done_line" -ge 1 ] || { echo "refused:in-place-linux:not-ready ($(cat "$E/03-status-summary.txt"))"; exit 1; }
+```
+
+Step 4 is one forge lane through the installed binary, with the SMOKE-AGENT-OK
+prompt and `TILLANDSIAS_NO_TRAY=1`, as in §4. The log keeps NO sign-in line.
+A lane launch replaces any forge already running for this project:
+
+```bash
+P='Reply with exactly one line containing only SMOKE-AGENT-OK and nothing else.'
+env TILLANDSIAS_NO_TRAY=1 "$BIN" --cloud 8007342/tillandsias --opencode --prompt "$P" 2>&1 \
+  | grep -viE 'device|login|code|verif|token|auth' > "$E/04-opencode.log"
+LRC="${PIPESTATUS[0]}"; printf 'rc=%s\n' "$LRC" >> "$E/04-opencode.log"
+[ "$LRC" = 0 ] || { echo "refused:in-place-linux:lane-exit-$LRC"; exit 1; }
+```
+
+Then judge `04-opencode.log` with §4's answer check (this skill keeps exactly
+one). Step 5 writes `credential-step.txt` with the same wording as Windows.
+Step 6 is §5a with `--regime linux-x86_64` and the asset
+`tillandsias-linux-x86_64`, whose digest is in `SHA256SUMS`.
+---
+
+## 1 — Curl-install the latest release (DESTRUCTIVE — the installer resets local state)
+
+**Do not start this section unless §0 step 6 passed.** The installer's SOFT
+`--reset-state` removes the enclave's containers and images (on macOS and
+Windows, the containers inside the guest). It keeps the Vault store, the
+keyring entries, the installation anchor, the downloads and, on macOS and
+Windows, the VM and its guest (`host-state-lifecycle`; `scripts/install.sh`
+`ORDER 1738-wqmt`, `scripts/install-macos.sh` `1437-8c6p`).
 
 Install the published artifact the canonical way an operator would — do NOT use a
 locally built `target/` binary; the whole point is to test the *download*.
@@ -352,15 +751,14 @@ locally built `target/` binary; the whole point is to test the *download*.
 Measured on v56.9.12.2: 131 lines of podman/vault output, a Vault bootstrap
 provisioning twelve policies and AppRole roles, and a `tillandsias-vault`
 container left running on 8201. Reversible, not inert, and not what
-"curl-install and assert the tag" describes above. The §1/§2 consent line
-still holds (§2 destroys, §1 provisions), but on an operator's workstation say
-what §1 actually does before running it; consent to a download check is not
-consent to a Vault bootstrap (drill: plan/issues/fleet-restart-2026-09-12.md, §1 of the smoke is not a non-destructive binary install).
+"curl-install and assert the tag" describes above. On an operator's workstation,
+say what §1 actually does when you ask for consent in §0 step 6. Consent to a
+download check is not consent to a Vault bootstrap (drill: plan/issues/fleet-restart-2026-09-12.md, §1 of the smoke is not a non-destructive binary install).
 
-**SINCE 1286-4437, `install.sh` CALLS `--reset-state` ITSELF, so on a release
-carrying that change §1 IS A DESTRUCTIVE STEP.** Bank the pre-state BEFORE §1,
-not before §2, or the reset contract has nothing to be measured against — and
-on an operator's workstation get consent for §1 on those grounds, not §2's.
+**SINCE 1286-4437, EVERY INSTALLER CALLS `--reset-state` ITSELF, so on a release
+carrying that change §1 IS A DESTRUCTIVE STEP.** That is why the consent gate
+and the pre-state bank are in §0 step 6, before this section, and not in §2
+(1324-emdf).
 
 **AFTER A SUCCESSFUL §1 THE ENCLAVE SHOWS ZERO RUNNING CONTAINERS, AND THAT IS
 CORRECT.** The reprovision rebuilds IMAGES synchronously; the install log ends
@@ -383,7 +781,7 @@ unset the installer defaults to the stable channel.
 [ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh expands it empty'; exit 2; }
 _T0="$(timing_now_ms)"
 TILLANDSIAS_SMOKE_LOCK_LOG=target/smoke-e2e/00-smoke-lock.log \
-  scripts/with-smoke-lock.sh --name release-smoke-e2e -- \
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name release-smoke-e2e -- \
   bash -c "curl -fsSL '${SMOKE_BASE}/install.sh' | TILLANDSIAS_RELEASE_BASE='${SMOKE_BASE}' bash" 2>&1 \
   | tee target/smoke-e2e/01-install.log
 INSTALL_RC=${PIPESTATUS[0]}; printf 'install_exit=%s\n' "$INSTALL_RC" | tee target/smoke-e2e/01-install-exit.txt
@@ -396,6 +794,7 @@ _rc=${PIPESTATUS[0]}; test -n "$_rc" && test "$_rc" -eq 0
 # BOUNDED (amendment to 1133-kktm): the version scheme is a monotonic
 # counter, so an unbounded substring test would accept 56.9.12.20 as a match
 # for 56.9.12.2. (drill: plan/issues/fleet-restart-2026-09-12.md, The promotion proven on the default Windows path)
+test -n "${SMOKE_TAG#v}" || { echo 'FAIL: SMOKE_TAG is empty, so the check below would match ANY version — run step 2'; exit 2; }
 grep -qE "(^|[^0-9.])${SMOKE_TAG#v}([^0-9.]|\$)" target/smoke-e2e/01-version.txt
 ```
 
@@ -458,6 +857,7 @@ _rc=${PIPESTATUS[0]}; test -n "$_rc" && test "$_rc" -eq 0
 # EXACT, not `>=` and not "contains 0.4". Assertable at all only since
 # 635-bhkb: every macOS build answered `0.1.0` before it, so this lane could
 # not confirm which release it was testing even in principle.
+test -n "${SMOKE_TAG#v}" || { echo 'FAIL: SMOKE_TAG is empty — run step 2'; exit 2; }
 grep -qF "tillandsias-tray ${SMOKE_TAG#v} " target/smoke-e2e/01-version.txt
 ```
 
@@ -484,9 +884,14 @@ which is stable-only by GitHub semantics):
 # $SmokeTag from pre-flight, e.g. v0.3.260721.1 (strip/keep the leading v —
 # the installer normalizes both).
 $ErrorActionPreference = 'Stop'
+# The tray may write a harmless line to stderr, which Windows PowerShell 5.1 turns into an
+# error. Invoke-Tray keeps both streams, Read-Tray only stdout (1178-eg49).
+function Invoke-Tray { $ErrorActionPreference = 'Continue'; & $tray @args 2>&1 | ForEach-Object { "$_" } }
+function Read-Tray { $ErrorActionPreference = 'Continue'; & $tray @args 2>$null | ForEach-Object { "$_" } }
 # Pre-flight step 4 must have run: without 00-run-start.txt the directory may
 # still hold the previous round's files (1044-na6u).
 if (-not (Test-Path target\smoke-e2e\00-run-start.txt)) { throw 'run pre-flight step 4 first: no 00-run-start.txt' }
+if ("$SmokeTag" -notmatch '^v\d+\.\d+\.\d+\.\d+$') { throw "SmokeTag is empty or malformed ('$SmokeTag') - run step 2" }
 $env:TILLANDSIAS_VERSION = $SmokeTag
 $installExit = 0
 try {
@@ -499,7 +904,7 @@ try {
 }
 Remove-Item Env:TILLANDSIAS_VERSION
 "install_exit=$installExit" | Tee-Object target\smoke-e2e\01-install-exit.txt
-if ($installExit -ne 0) { throw "install failed (exit $installExit) — file a finding and STOP" }
+if ($installExit -ne 0) { throw "install failed (exit $installExit) - file a finding and STOP" }
 # The tray is the only installed surface on Windows; assert it resolves NOW,
 # not at §3 where a missing binary would read as a provision failure.
 #
@@ -516,7 +921,7 @@ if (-not (Test-Path $tray)) { throw "tray not found on PATH or at $tray after a 
 "tray=$tray" | Tee-Object target\smoke-e2e\01-tray-path.txt
 # EXACT, not "contains": the tray answers --version / -V (windows-tray
 # main.rs), so the lane can confirm which release it is testing.
-& $tray --version 2>&1 | Tee-Object target\smoke-e2e\01-version.txt | Out-Null
+Invoke-Tray --version | Tee-Object target\smoke-e2e\01-version.txt | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "tray --version failed (exit $LASTEXITCODE)" }
 $installedVersion = (Get-Content target\smoke-e2e\01-version.txt -Raw).Trim()
 # BOUNDED (amendment to 1133-kktm): an unbounded substring match would accept
@@ -578,6 +983,12 @@ THIRD verdict, and §5 requires it in the report's opening lines so a run that
 could not verify cannot be filed as an unqualified PASS. That requirement is the
 part that closes this gap rather than re-declaring it.
 
+Before settling for `could-not-run`, try cosign in a container: no layering and
+no sudo is needed. Run `podman run --rm -v "$PWD:/w:Z" -w /w
+ghcr.io/sigstore/cosign/cosign:<pinned tag> verify-blob …` with the same
+arguments `verify.sh` uses. memo used this on 2026-12-01, and the image runs
+as non-root, so make the bundle and asset world-readable first.
+
 Linux — use the release's own `verify.sh`, which ships with every release:
 
 ```bash
@@ -621,7 +1032,9 @@ fi
 call it — but it is called HERE, on this lane's own artifact, so a future change
 to the Linux block cannot silently redefine what macOS verified.
 
-Windows PowerShell — `verify.sh` is bash, so this lane calls cosign directly:
+Windows PowerShell — `verify.sh` is bash, so this lane calls cosign directly.
+Run it in PowerShell: Git Bash rewrites the `\.` in the identity and a good
+signature then reads as bad.
 
 ```powershell
 $asset = "tillandsias-windows-x64.zip"
@@ -653,17 +1066,36 @@ Carry whichever `cosign:` line this lane emitted into §5 verbatim.
 
 ---
 
-## 2 — Full substrate reset (DESTRUCTIVE — see warning above)
+## 2 — Full substrate reset (DESTRUCTIVE: the rest of the destruction)
 
-If `TILLANDSIAS_DESTRUCTIVE_RESET_OK=0`, stop here, write a plan blocker, and
-push it. Otherwise run the reset immediately; on Linux this step is mandatory.
+The authorisation was read in §0 step 6, before §1. A run that reaches this
+section without it has already lost the gate, because §1's installer has
+already reset. Stop, and file that as a finding. Do not take the consent now.
+If `TILLANDSIAS_DESTRUCTIVE_RESET_OK=0` is set, the run should have stopped at
+§0 step 6. If it got here anyway, stop and file a blocker.
+
+**What §2 still destroys, given that §1's SOFT reset already removed the
+containers and images** (1324-emdf). The installer's reset kept all of the
+following, so this section is where it goes:
+- **Linux**: the scoped substrate wipe removes every Tillandsias-owned podman volume,
+  including `tillandsias-vault-data` and the project mirrors
+  (`tillandsias-mirror-*`), and any image the SOFT reset left behind.
+  `scripts/clear-vault-host-credentials.sh` then removes the keyring shares,
+  the `~/.cache/tillandsias/fallback_*` copies and `~/.cache/tillandsias/vault-data`.
+- **macOS**: the VM and its guest, along with every store inside it
+  (`scripts/e2e-step2-macos.sh`). The SOFT reset kept them.
+- **Windows**: the `tillandsias` distro (`wsl --unregister`) along with the
+  guest's stores, the runtime cache BY NAME (1295-b4i8, a separate row), and
+  the two guest-vault entries in Credential Manager. The SOFT reset kept them.
+
+Run the reset immediately. On Linux this step is mandatory.
 
 ```bash
 [ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh expands it empty'; exit 2; }
 _T0="$(timing_now_ms)"
 TILLANDSIAS_SMOKE_LOCK_LOG=target/smoke-e2e/00-smoke-lock.log \
-  scripts/with-smoke-lock.sh --name release-smoke-e2e -- \
-  podman system reset --force 2>&1 | tee target/smoke-e2e/02-reset.log
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name release-smoke-e2e -- \
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/tillandsias-substrate-reset.lua -- --apply 2>&1 | tee target/smoke-e2e/02-reset.log
 RESET_RC=${PIPESTATUS[0]}; printf 'reset_exit=%s\n' "$RESET_RC" | tee target/smoke-e2e/02-reset-exit.txt
   # 900-z3kv (operator ruling 2026-09-13, landed by yoga): the reset is the baseline, and
   # an empty podman store is not a cold room — clear the host-held Vault credentials
@@ -677,12 +1109,11 @@ timing_emit smoke-destructive-reset smoke "$_T0" "${RESET_RC:-1}" || true
 test -n "$RESET_RC" && test "$RESET_RC" -eq 0
 ```
 
-Confirm afterward that the store is empty:
+Confirm afterward that no Tillandsias-owned object remains (2679-v7nr: toolbox
+containers, label `com.github.containers.toolbox`, are kept by design):
 ```bash
-CONTAINERS="$(podman ps -aq)"; VOLUMES="$(podman volume ls -q)"; IMAGES="$(podman images -q)"
-printf '[containers]\n%s\n[volumes]\n%s\n[images]\n%s\n' "$CONTAINERS" "$VOLUMES" "$IMAGES" \
-  | tee target/smoke-e2e/02-empty-store.txt
-test -z "$CONTAINERS"; test -z "$VOLUMES"; test -z "$IMAGES"
+"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/tillandsias-substrate-reset.lua -- --verify 2>&1 | tee target/smoke-e2e/02-empty-store.txt
+test "${PIPESTATUS[0]}" -eq 0
 ```
 
 **`0 volumes` is not `Vault's data is gone`, and the gap ran for ~2.5
@@ -706,7 +1137,7 @@ written without a scope it is WRONG in a way that reads as a failure:
 ```bash
 # CORRECT: locally BUILT images only.
 podman images --format '{{.CreatedAt}}\t{{.Repository}}' \
-  | grep 'localhost/' | awk -F'\t' -v rs="$RUN_START_LOCAL" '$1 < rs' \
+  | grep 'localhost/' | awk -F'\t' -v rs="$RUN_START_LOCAL" '$(1) < rs' \
   | tee target/smoke-e2e/01-images-predating.txt
 test ! -s target/smoke-e2e/01-images-predating.txt
 ```
@@ -887,7 +1318,7 @@ metered or slow link pays it every time.
 [ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh expands it empty'; exit 2; }
 _T0="$(timing_now_ms)"
 TILLANDSIAS_SMOKE_LOCK_LOG=target/smoke-e2e/00-smoke-lock.log \
-  scripts/with-smoke-lock.sh --name release-smoke-e2e -- \
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name release-smoke-e2e -- \
   tillandsias --debug --init 2>&1 | tee target/smoke-e2e/03-init.log
 INIT_RC=${PIPESTATUS[0]}
 timing_emit smoke-init-pristine smoke "$_T0" "${INIT_RC:-1}" || true; printf 'init_exit=%s\n' "$INIT_RC" | tee target/smoke-e2e/03-init-exit.txt
@@ -1007,6 +1438,10 @@ esmeraldinha (cold `--provision-once` exit 0 in 117 s, warm 18 s, wire Ready).
 
 ```powershell
 $ErrorActionPreference = 'Stop'
+# The tray may write a harmless line to stderr, which Windows PowerShell 5.1 turns into an
+# error. Invoke-Tray keeps both streams, Read-Tray only stdout (1178-eg49).
+function Invoke-Tray { $ErrorActionPreference = 'Continue'; & $tray @args 2>&1 | ForEach-Object { "$_" } }
+function Read-Tray { $ErrorActionPreference = 'Continue'; & $tray @args 2>$null | ForEach-Object { "$_" } }
 # Same resolution as §1 — the installer does not add its directory to PATH
 # (measured 2026-09-04, order 1004-vsh2), so `Get-Command` alone throws here.
 $tray = (Get-Command tillandsias-tray.exe -ErrorAction SilentlyContinue |
@@ -1020,7 +1455,7 @@ New-Item -ItemType File -Force target\smoke-e2e\03-destruction-marker | Out-Null
 
 # Cold provision from pristine. `--provision-once` provisions and EXITS; it is
 # the headless form the tray's own --help prescribes for scripted use.
-& $tray --provision-once *>&1 | Tee-Object target\smoke-e2e\03-provision.log
+Invoke-Tray --provision-once | Tee-Object target\smoke-e2e\03-provision.log
 $provisionExit = $LASTEXITCODE
 "provision_exit=$provisionExit" | Tee-Object target\smoke-e2e\03-provision-exit.txt
 if ($provisionExit -ne 0) { throw "provision-once failed (exit $provisionExit)" }
@@ -1046,7 +1481,7 @@ if ($lxss) {
 if (-not $vhdx) { throw "no ext4.vhdx at the registered BasePath of distro 'tillandsias'" }
 if ($vhdx.FullName -match '\\wsl-build\\') { throw "the tillandsias distro resolves to the BUILDER's disk $($vhdx.FullName)" }
 if ($vhdx.LastWriteTime -lt (Get-Item target\smoke-e2e\03-destruction-marker).LastWriteTime) {
-  throw "rootfs $($vhdx.FullName) predates the destruction marker — a survivor, not a fresh provision"
+  throw "rootfs $($vhdx.FullName) predates the destruction marker - a survivor, not a fresh provision"
 }
 
 # ORDER 1295-b4i8: the builder distro SURVIVED §1+§2+§3 untouched. Compare
@@ -1072,7 +1507,7 @@ if (Test-Path target\smoke-e2e\02-builder-vhdx-before.txt) {
 # gives up loudly rather than sleeping first.
 $deadline = (Get-Date).AddSeconds(60); $status = $null; $statusExit = 1
 do {
-  & $tray --status-once --json 2>&1 | Tee-Object target\smoke-e2e\03-status.json | Out-Null
+  Read-Tray --status-once --json | Tee-Object target\smoke-e2e\03-status.json | Out-Null
   $statusExit = $LASTEXITCODE
   if ($statusExit -eq 0) { $status = Get-Content target\smoke-e2e\03-status.json -Raw | ConvertFrom-Json }
   if ($status -and $status.phase -eq 'Ready') { break }
@@ -1086,7 +1521,7 @@ if (-not $status.podman_ready) { throw "podman_ready is false at Ready" }
 # LAST — after every mutating step above. If anything below this line mutates
 # the host, this report is stale and the run is unfinished (the 2026-08-10
 # incident, same rule as the macOS block).
-& $tray --diagnose --json 2>&1 | Tee-Object target\smoke-e2e\03-diagnose.json
+Read-Tray --diagnose --json | Tee-Object target\smoke-e2e\03-diagnose.json
 $diagnoseExit = $LASTEXITCODE
 "diagnose_exit=$diagnoseExit" | Tee-Object target\smoke-e2e\03-diagnose-exit.txt
 # DO NOT assert `$diagnoseExit -eq 0`, and the reason is the note above.
@@ -1109,7 +1544,7 @@ if (-not $diag) { throw "diagnose report is not valid JSON (exit $diagnoseExit)"
 if ($diag.PSObject.Properties.Name -contains 'version') {
   if ($diag.version -ne $SmokeTag.TrimStart('v')) { throw "tray version '$($diag.version)' != release $SmokeTag" }
 } else {
-  "diagnose --json carries no 'version' field on this build — the release-tag assertion for the tray is UNMET, record it as a finding" |
+  "diagnose --json carries no 'version' field on this build - the release-tag assertion for the tray is UNMET, record it as a finding" |
     Tee-Object -Append target\smoke-e2e\03-diagnose-notes.txt
 }
 ```
@@ -1166,8 +1601,8 @@ done | tee target/smoke-e2e/3b-shutdown.txt
 # per container, not a run-level FAIL — the enclave is already destroyed and
 # rebuilt by this point, so §4 may still proceed on a clean §3.
 awk '{
-  split($2, e, "="); split($3, g, "="); split($4, x, "=")
-  if (x[2] != 0 || e[2] + 0 >= g[2] + 0) { print "FINDING: " $0; bad++ }
+  split($(2), e, "="); split($(3), g, "="); split($(4), x, "=")
+  if (x[2] != 0 || e[2] + 0 >= g[2] + 0) { print "FINDING: " $(0); bad++ }
 } END { printf "3b: %d container(s) did not stop cleanly\n", bad + 0 }' \
   target/smoke-e2e/3b-shutdown.txt | tee target/smoke-e2e/3b-verdict.txt
 ```
@@ -1187,9 +1622,13 @@ to that pid signals `tee`, leaves the 30 s and the 137 exactly as they are, and
 **looks correct**. The tree (`1 bash / 10 vault / 11 tee`) is what separates
 the two, and it is not readable from the script's text.
 
-`scripts/test-vault-shutdown-forwards-sigterm.sh` is the standing single-
+`TILLANDSIAS_LIVE_VAULT_FIXTURE=1 tillandsias-plan script run
+scripts/lua/test-vault-shutdown-forwards-sigterm.lua` is the standing single-
 container form of this step for vault, and exits 3 (`could-not-run`) rather
-than 0 on a host with no provisioned enclave.
+than 0 on a host with no provisioned enclave. It leaves the vault exited
+(measured on yoga 2026-12-13: `podman start` cannot find the unseal key under
+`/run/user/<uid>/tillandsias/vault-unseal/`); recover with
+`tillandsias --ensure-enclave` from the build that made the running images.
 
 > **macOS and Windows.** The substrate is a Virtualization.framework VM and a
 > WSL2 distro, not host podman, so the loop above runs INSIDE the guest or not
@@ -1204,14 +1643,39 @@ _T0="$(timing_now_ms)"
 timing_begin smoke-forge-lane smoke
 # 1275-ngrc: the agent-death watch runs BESIDE the lane (see §4a, third state).
 rm -f target/smoke-e2e/04-agent-watch.txt
-scripts/smoke-agent-watch.sh watch --out target/smoke-e2e --grace 300 > target/smoke-e2e/04-agent-watch.log 2>&1 &
+"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/smoke-agent-watch.lua -- \
+  watch --out target/smoke-e2e --grace 300 > target/smoke-e2e/04-agent-watch.log 2>&1 &
 _WATCH_PID=$!
+# 2027-e2cf: record the lane's sockets to the proxy, opencode's own log and the
+# proxy's opencode lines WHILE the lane runs; the forge's state is gone after
+# teardown. The EPROTO agent death is intermittent and five deliberate repro
+# lanes (2026-11-30) all answered, so the next natural failure must be captured
+# by the smoke that hits it. Costs no agent turns. Evidence stays on the host.
+tillandsias-plan script run scripts/lua/smoke-lane-capture.lua -- --out target/smoke-e2e \
+  > target/smoke-e2e/04c-lane-capture.log 2>&1 &
+_CAPTURE_PID=$!
+# 1941-smkp: ONE short agent turn, never the /meta-orchestration loop. The
+# forge's model is a hosted free tier every fleet host shares; a full loop is
+# 100+ requests per smoke, and on 2026-11-01 that ended in a 429 with
+# Retry-After 78443. The prompt spells the token out so the prompt text itself
+# can never satisfy the grep below.
+SMOKE_PROMPT='Smoke check, one turn only. Run `bash scripts/check-credential-channel.sh` in the checkout and show its last line. Then reply with the word SMOKE-AGENT, a hyphen, and the word OK, as plain text with no spaces, alone on its own line. That word only reports that you answered: print it whatever the check said. Load no skill and do nothing else.'
 TILLANDSIAS_SMOKE_LOCK_LOG=target/smoke-e2e/00-smoke-lock.log \
-  scripts/with-smoke-lock.sh --name release-smoke-e2e -- \
-  env TILLANDSIAS_NO_TRAY=1 tillandsias . --opencode --prompt "Use the /meta-orchestration skill" 2>&1 \
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name release-smoke-e2e -- \
+  env TILLANDSIAS_NO_TRAY=1 tillandsias --cloud 8007342/tillandsias --opencode --prompt "$SMOKE_PROMPT" 2>&1 \
   | tee target/smoke-e2e/04-opencode.log
 LANE_RC=${PIPESTATUS[0]}; printf 'opencode_exit=%s\n' "$LANE_RC" | tee target/smoke-e2e/04-opencode-exit.txt
+# The agent answered: the token ALONE ON A LINE, not the exit code. A sentence that
+# declines to print it names it too, and a bare grep took that for an answer
+# (2333-kaf2, lenovinha v56.11.24.1).
+grep -Eq '^[[:space:]]*SMOKE-AGENT-OK[[:space:]]*$' target/smoke-e2e/04-opencode.log \
+  && echo 'agent_turn=answered' || echo 'agent_turn=NO-TOKEN (finding)'
 kill "$_WATCH_PID" 2>/dev/null; wait "$_WATCH_PID" 2>/dev/null
+# The capture ends on its own once the forge is gone (then reads the proxy log):
+# WAIT for it, never kill it. `eproto=yes` is a 2027-e2cf capture: file the
+# 04c-* evidence against that row; its first red is the fix's exit criterion.
+wait "$_CAPTURE_PID" 2>/dev/null
+tail -n1 target/smoke-e2e/04c-lane-capture.log
 # The watch's verdict, when it issued one, IS the §4 verdict: the agent died and
 # the watch stopped the forge so the lane could return.
 if [ -f target/smoke-e2e/04-agent-watch.txt ]; then
@@ -1241,6 +1705,34 @@ timing_commit smoke-forge-lane smoke "$_T0" "${LANE_RC:-1}"
 > named only the Linux form, which fails outright on both Macs — and this is
 > the lane most likely to be run on one, since a curl-install smoke is floor
 > work. A script FILE and a terminal `rc=` marker are required on both.
+
+**Windows: the tray must be running, and the lane runs as a `systemd-run`
+unit inside the guest** (yolanda, v56.10.15.1, 2026-10-15). There is no host
+CLI forge lane on Windows; the lane is `tillandsias-headless --cloud <owner/repo>
+--opencode` inside the `tillandsias` distro. Two attempts were lost before the
+form below worked, and neither was a product defect:
+
+- `setsid nohup <script> &` piped through `wsl.exe -d tillandsias -u root --
+  bash -s` dies when that wsl.exe session returns, before writing a byte.
+- A `systemd-run` unit is stopped about 20 s in when nothing holds the guest
+  open. §2 stops the tray and `--provision-once` exits, so after §3 the guest
+  idles out with the lane in it.
+
+Restart the tray first, then start the lane as a transient unit and watch it:
+
+```powershell
+if (-not (Get-Process tillandsias-tray -ErrorAction SilentlyContinue)) {
+  Start-Process "$env:LOCALAPPDATA\Programs\Tillandsias\tillandsias-tray.exe"
+}
+# /root/smoke/lane.sh: runs the lane > /root/smoke/lane.log 2>&1, then appends rc=$?
+wsl.exe -d tillandsias -u root -- systemd-run --unit=smoke-lane --collect /root/smoke/lane.sh
+wsl.exe -d tillandsias -u root -- systemctl is-active smoke-lane   # poll until inactive
+```
+
+Write the lane script into the guest by piping a script FILE on stdin, never
+as a `bash -c` string. The unit also survived 4% free host memory, because the
+harness's memory reaper only stops host-side shells. Record host free memory
+at the start and sample it during the lane.
 
 ### 4a — What a killed supervisor looks like, and what it is not
 
@@ -1280,7 +1772,7 @@ with all six containers Up, no oom-kill, the supervisor alive, and even a
 | agent working | Up | alive | lines keep arriving |
 | **agent dead, process idling** | Up | alive | last non-housekeeping line is a terminal ERROR, nothing after it |
 
-The third state is what `scripts/smoke-agent-watch.sh` detects, from the
+The third state is what `scripts/lua/smoke-agent-watch.lua` detects, from the
 AGENT's log and never from the clock: a terminal error (retries exhausted, a
 bad key, no such model) that stays the agent's last line for 300s. It then
 copies the log out of the forge to `target/smoke-e2e/04-opencode-agent.log`
@@ -1291,9 +1783,9 @@ stops the forge container so the lane returns in minutes instead of never.
 **Do not replace this with a timeout.** A budget tuned to the ~70-minute
 working figure kills long healthy lanes and still waits 70 minutes to notice a
 death at minute 2; any agent activity after an error resets the watch, which
-is the negative control (`scripts/test-smoke-agent-watch.sh` arm 4).
-To classify a lane by hand: `scripts/smoke-agent-watch.sh classify
-target/smoke-e2e/04-opencode-agent.log`.
+is the negative control (`scripts/lua/test-smoke-agent-watch.lua` arm 4).
+To classify a lane by hand: `tillandsias-plan script run
+scripts/lua/smoke-agent-watch.lua -- classify target/smoke-e2e/04-opencode-agent.log`.
 LIMIT, by name: the watch finds the forge by `podman ps` on THIS host, so on
 macOS and Windows (forge inside the VM) it finds nothing and the lane behaves
 as before; the log path above is still where to look.
@@ -1359,7 +1851,7 @@ before committable work":
   # ORDER 1190-swen, CORRECTED 2026-09-20. This greped `^MO-FULL: `
   # GENERICALLY and was WRONG: a guard-stopped cycle is SUPPOSED to emit
   # `MO-FULL: BLOCKED`. The meta-orchestration skill sanctions it explicitly
-  # (`MO_FULL_DISPOSITION=BLOCKED scripts/mo-full-attest.sh self`, and "BLOCKED
+  # (`MO_FULL_DISPOSITION=BLOCKED tillandsias-plan script run scripts/lua/mo-full-attest.lua self`, and "BLOCKED
   # is exempt: a cycle saying it did not finish must still be able to say so").
   # MEASURED on pirria 2026-09-20: a lane that behaved exactly as designed —
   # enclave up, `blocked:upstream-no-credential`, nothing claimed or pushed —
@@ -1567,6 +2059,142 @@ completed cycle** (order 1190-swen), which of these happened:
 
 **Never report the forge lane from `opencode_exit` alone.** Exit 0 and a
 guard-stop are the same number.
+
+### 5a — Attest the run as a ref (order 2252-ck7h)
+
+The daily release candidate moves to `main` only with a **PASS per platform**,
+read from `refs/attest/smoke/<platform>/<rc-commit-sha>` by
+`scripts/lua/check-smoke-attested.lua`. Every run is attested, red or green.
+Write the attestation AFTER the report lines above, from the same evidence
+directory, in this order:
+
+**1. Record the credential step, as observed.** A reset wipes the Vault, and
+only the operator can sign in again (see *Credentials* above). Write
+`target/smoke-e2e/credential-step.txt`, whose first line is one of:
+
+- `measured: <what you observed>`. Use this only when this round saw the operator's
+  sign-in take effect, for example the forge lane getting past the Credential
+  Channel Guard, or a tray `--diagnose --json` naming the GitHub credential as
+  present after they signed in from the tray.
+- `unmeasured: <why>`. Use this when the operator has not signed in yet, which is
+  the normal state right after §2.
+
+**Never write `measured` for a step you did not see.** `attest-smoke.lua` refuses `pass`
+without it. An unmeasured run attests as `partial:credential-unmeasured`, and
+**a partial blocks promotion.** When the operator has signed in, re-run the
+credential check, rewrite the file as `measured: …`, and attest again on the same sha.
+The new commit sits on top of the partial one, so the history stays.
+
+**2. Pick the verdict.** `pass` means every step was green and the
+credential step was measured. `partial:credential-unmeasured` means every
+other step was green. `fail:<slug>` means anything red, where `<slug>` is the
+§5 finding's short slug, e.g. `fail:init-vault-brick`. A `cosign:could-not-run` round is
+not an unqualified PASS (above), so it attests as `fail:signatures-unverified`.
+
+**3. Write and push the ref.** The RC is the tag's commit. The asset sha256 is the
+sums line for the asset that §1 installed, read from THAT platform's sums file:
+`SMOKE_SUMS=SHA256SUMS` on Linux, `SHA256SUMS-windows` on Windows,
+`SHA256SUMS-macos` on macOS. The Windows zip is not listed in plain
+`SHA256SUMS`, so reading that file yields an empty digest (2873-b67c). Set
+`SMOKE_ASSET` to the asset's exact versioned name, e.g.
+`tillandsias-tray-<ver>-windows-x64.zip`. Match it by exact name and refuse
+unless exactly one line matches: the sums file also lists an unversioned alias
+with the same digest, and a looser match returns two hashes, which
+`attest-smoke.lua` refuses as `bad-asset-sha256`. Set
+`TILLANDSIAS_SMOKE_HOST=<host>` when `hostname -s` is not this host's fleet
+name (yolanda's is not), or the script refuses `no-host`. Set `SMOKE_REGIME` to this host's regime slug
+(`[A-Za-z0-9._-]+`, e.g. `darwin-arm64`, `linux-x86_64`, `msys-x64`). The
+promote gate's smoke record reads it back from the ref's `regime.txt`
+(2300-j4cv), so it is never retyped.
+
+**The ref carries DIGESTS ONLY, never the evidence (2299-atdg).** Its tree is
+exactly three files: `SHA256SUMS` (a sha256 per evidence file), `regime.txt` and
+`verdict.txt`. The logs stay on this host, provable by their digests. Lane and
+init logs can carry a sign-in URL or a token, and a pushed secret is not undone
+by deleting the ref. The script refuses three cases:
+- `raw-tree-in-history:<commit>`: an older attest on the same ref has any other
+  tree shape, from before 2299-atdg. Delete that LOCAL ref as the refusal says;
+  never push it.
+- `unsafe-evidence-name`: a file name outside `[A-Za-z0-9._/-]`, since a name can
+  leak too. Rename the file; the refusal never echoes the name.
+- `stale-evidence`: a file older than `00-run-start.txt`. Previous rounds archived
+  inside the directory (`_archived-<ts>/`, step 4) are skipped, and are neither
+  judged stale nor digested.
+
+```bash
+[ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh expands it empty'; exit 2; }
+git fetch -q origin "refs/tags/${SMOKE_TAG}:refs/tags/${SMOKE_TAG}"
+SMOKE_RC_SHA="$(git rev-parse "${SMOKE_TAG}^{commit}")"
+test -n "${SMOKE_SUMS:-}" || { echo 'FAIL: set SMOKE_SUMS (SHA256SUMS, SHA256SUMS-windows or SHA256SUMS-macos) — do not attest'; exit 2; }
+gh release download "$SMOKE_TAG" -p "$SMOKE_SUMS" -O target/smoke-e2e/.sums-attest --clobber || { echo "FAIL: no $SMOKE_SUMS — do not attest"; exit 2; }
+SMOKE_ASSET_SHA256="$(awk -v a="$SMOKE_ASSET" '$(2) == a || $(2) == "*" a { print $(1) }' target/smoke-e2e/.sums-attest)"
+rm -f target/smoke-e2e/.sums-attest
+test -n "$SMOKE_RC_SHA" && test -n "$SMOKE_ASSET_SHA256" || { echo 'FAIL: no RC sha or asset sha256 — do not attest'; exit 2; }
+[ "$(printf '%s\n' "$SMOKE_ASSET_SHA256" | wc -l)" -eq 1 ] || { echo "FAIL: more than one $SMOKE_SUMS line names $SMOKE_ASSET — do not attest"; exit 2; }
+test -n "${SMOKE_REGIME:-}" || { echo 'FAIL: set SMOKE_REGIME (e.g. darwin-arm64) — do not attest'; exit 2; }
+./target/release/tillandsias-plan script run scripts/lua/attest-smoke.lua -- \
+    --sha "$SMOKE_RC_SHA" --tag "$SMOKE_TAG" --asset-sha256 "$SMOKE_ASSET_SHA256" \
+    --verdict "$SMOKE_VERDICT" --regime "$SMOKE_REGIME" --dir target/smoke-e2e --push \
+  | tee target/smoke-e2e/05-attest.txt
+ATTEST_RC=${PIPESTATUS[0]}; test -n "$ATTEST_RC" && test "$ATTEST_RC" -eq 0
+```
+
+```powershell
+git fetch -q origin "refs/tags/${SmokeTag}:refs/tags/${SmokeTag}"
+$SmokeRcSha = (git rev-parse "${SmokeTag}^{commit}").Trim()
+# The Windows zip is listed only in SHA256SUMS-windows (2873-b67c).
+$sums = gh release download $SmokeTag -p SHA256SUMS-windows -O -
+$hits = @($sums | Where-Object { ($_ -split '\s+')[1] -in @($SmokeAsset, "*$SmokeAsset") } | ForEach-Object { ($_ -split '\s+')[0] })
+if ($hits.Count -ne 1) { throw "expected exactly one SHA256SUMS-windows line for $SmokeAsset, got $($hits.Count) - do not attest" }
+$SmokeAssetSha256 = $hits[0]
+if (-not $SmokeRcSha -or -not $SmokeAssetSha256) { throw 'no RC sha or asset sha256 - do not attest' }
+# yolanda's hostname is not its fleet name; attest-smoke refuses no-host without this.
+if (-not $env:TILLANDSIAS_SMOKE_HOST) { throw 'set $env:TILLANDSIAS_SMOKE_HOST (e.g. yolanda) - do not attest' }
+if (-not $SmokeRegime) { throw 'set $SmokeRegime (e.g. msys-x64) - do not attest' }
+.\target\release\tillandsias-plan.exe script run scripts/lua/attest-smoke.lua -- `
+    --sha $SmokeRcSha --tag $SmokeTag --asset-sha256 $SmokeAssetSha256 `
+    --verdict $SmokeVerdict --regime $SmokeRegime --dir target/smoke-e2e --push | Tee-Object target\smoke-e2e\05-attest.txt
+if ($LASTEXITCODE -ne 0) { throw "attest-smoke refused (rc=$LASTEXITCODE) - read 05-attest.txt" }
+```
+
+The platform is read from the host (`darwin`, `msys`, `linux`). Cite the
+`ok:attest-smoke:<platform>:<sha>:<verdict>` line in the report. A
+`refused:attest-smoke:<why>` line is a finding about this run: stale evidence,
+or a `pass` without a measured credential step. Never answer it by editing the
+evidence.
+
+### 5b — Record the run for the promote gate (order 2300-j4cv)
+
+`scripts/promote-stable.sh` refuses a tag without a smoke record per platform
+(`scripts/lua/check-promote-gate.lua`). The record is DERIVED from the ref §5a
+pushed, red or green, so **never type a record line**. After §5a's
+`ok:attest-smoke:` line:
+
+```bash
+[ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh expands it empty'; exit 2; }
+./target/release/tillandsias-plan script run scripts/lua/smoke-record.lua -- \
+    --tag "$SMOKE_TAG" | tee target/smoke-e2e/05-record.txt
+RECORD_RC=${PIPESTATUS[0]}; test -n "$RECORD_RC" && test "$RECORD_RC" -eq 0
+SMOKE_FRAGMENT="$(sed -n 's/^ok:smoke-record://p' target/smoke-e2e/05-record.txt)"
+test -n "$SMOKE_FRAGMENT" && scripts/push-plan-fragments-to-trunk.sh "$SMOKE_FRAGMENT"
+```
+
+```powershell
+.\target\release\tillandsias-plan.exe script run scripts/lua/smoke-record.lua -- `
+    --tag $SmokeTag | Tee-Object target\smoke-e2e\05-record.txt
+if ($LASTEXITCODE -ne 0) { throw "smoke-record refused (rc=$LASTEXITCODE) - read 05-record.txt" }
+$SmokeFragment = (Select-String -Path target\smoke-e2e\05-record.txt -Pattern '^ok:smoke-record:(.+)$').Matches[0].Groups[1].Value
+bash scripts/push-plan-fragments-to-trunk.sh $SmokeFragment
+```
+
+The regime is the one §5a attested. The first host to record a tag also declares
+its `smoke-<tag>` row; two hosts doing so at once write the same one.
+An attestation that says `partial:credential-unmeasured` is recorded as that and
+**blocks**. When the operator has signed in, attest again (§5a) and record again:
+the later record decides. A `refused:smoke-record:<why>` line is a finding about
+this run; never answer it by writing the event by hand.
+
+**Only this skill records.** A local-build smoke installed nothing a tag names.
 
 Each finding becomes a `### Work Packet:` entry so `/advance-work-from-plan` can
 claim and fix it. Append packets to a dated, **host-qualified** smoke report:

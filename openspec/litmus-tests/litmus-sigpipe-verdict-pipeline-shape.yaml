@@ -23,8 +23,8 @@ size: instant
 # reproduced AND correctly attributed, not merely that something failed.
 
 preconditions:
-  - scripts/check-sigpipe-verdict-pipelines-added.sh is present and executable
-  - scripts/test-sigpipe-verdict-pipelines.sh is present and executable
+  - scripts/lua/check-sigpipe-verdict-pipelines-added.lua is present (the .sh until 2701-gr4c)
+  - scripts/lua/test-sigpipe-verdict-pipelines.lua is present (the .sh until 2713-55iu)
   - git is available (the enforcer is diff-scoped)
 
 critical_path:
@@ -32,9 +32,11 @@ critical_path:
     # Reproduces the early-match failure, then proves it is SIGPIPE and not
     # something else via the late-match and pipefail-off controls, then proves
     # the here-string rewrite is immune under identical conditions.
-    command: "bash scripts/test-sigpipe-verdict-pipelines.sh 2>&1 | tail -1"
-    timeout_ms: 120000
-    expected_behavior: "ok:sigpipe-verdict-pipelines-fixture:13"
+    # Lua since 2713-55iu: the .sh's 22 arms, its two preconditions as arms,
+    # and a mutant guard that ignores `# sigpipe-ok:` (25).
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-sigpipe-verdict-pipelines.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:sigpipe-verdict-pipelines:25 arms"
 
   # `-eq`, NOT `=` — BSD wc PADS ITS COUNT AND THIS FAILED ON EVERY macOS HOST.
   # `echo "$out" | wc -l` prints "       1" on BSD/macOS and "1" on GNU, so the
@@ -45,12 +47,12 @@ critical_path:
   # Never string-compare a count; the padding is invisible in a diff and the
   # failure accuses the thing being measured (order 1130-i6xj, eighth idiom).
   - step: "the enforcer is clean on this tree and emits exactly one verdict line"
-    command: "out=$(bash scripts/check-sigpipe-verdict-pipelines-added.sh 2>/dev/null); echo \"$out\" | grep -qE '^ok:sigpipe-verdict-added:([0-9]+ checked|base-unavailable)$' && [ \"$(echo \"$out\" | wc -l)\" -eq 1 ] && echo 'ok: one-line-verdict'"
+    command: "out=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-sigpipe-verdict-pipelines-added.lua 2>/dev/null); echo \"$out\" | grep -qE '^(ok:sigpipe-verdict-added:[0-9]+ checked|skip:sigpipe-verdict-added:base-unavailable:no-base-in-checkout:.+)$' && [ \"$(echo \"$out\" | wc -l)\" -eq 1 ] && echo 'ok: one-line-verdict'"
     timeout_ms: 60000
     expected_behavior: "ok: one-line-verdict"
 
   - step: "the enforcer is wired into the local gate"
-    command: "grep -q 'check-sigpipe-verdict-pipelines-added.sh' build.sh && echo 'ok: wired'"
+    command: "grep -q 'check-sigpipe-verdict-pipelines-added.lua' build.sh && echo 'ok: wired'"
     timeout_ms: 3000
     expected_behavior: "ok: wired"
 
@@ -58,6 +60,6 @@ critical_path:
     # ~50 existing verdict pipelines carry the shape benignly. If this step ever
     # fails, the gate has stopped being diff-scoped and has become the
     # false-alarm generator the packet argued against (741-2izr).
-    command: "bash scripts/check-sigpipe-verdict-pipelines-added.sh >/dev/null 2>&1 && echo 'ok: legacy-corpus-not-refused'"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-sigpipe-verdict-pipelines-added.lua >/dev/null 2>&1 && echo 'ok: legacy-corpus-not-refused'"
     timeout_ms: 60000
     expected_behavior: "ok: legacy-corpus-not-refused"

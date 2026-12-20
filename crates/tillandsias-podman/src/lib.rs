@@ -1,4 +1,4 @@
-//! @trace spec:podman-orchestration, spec:cross-platform, spec:windows-wsl-runtime, spec:podman-idiomatic-patterns
+//! @trace spec:podman-orchestration, spec:cross-platform, spec:wsl-runtime, spec:podman-idiomatic-patterns
 
 pub mod backend;
 pub mod cache_semantics;
@@ -13,7 +13,12 @@ mod gpu;
 pub mod launch;
 pub mod peer_table;
 pub mod policy;
+pub mod readiness;
 pub mod runtime;
+pub mod terminal_handoff;
+#[cfg(all(test, unix))]
+pub(crate) mod test_stub;
+pub mod wedge_capture;
 
 use std::env;
 use std::fs;
@@ -51,6 +56,7 @@ pub use client::ServiceHealth;
 pub use client::container_exists_sync;
 pub use client::image_exists_sync;
 pub use client::network_exists_sync;
+pub use client::observe_attached_status;
 pub use client::podman_available_sync;
 pub use client::stop_container_sync;
 pub use container_spec::ContainerHandle;
@@ -559,6 +565,11 @@ fn looks_like_secret_value(value: &str) -> bool {
 /// `KEY=VALUE` (passed via `-e`/`--env`) or bare opaque values (passed via
 /// `--secret`/`--password`).
 fn redact_one(arg: &str) -> String {
+    // A data URL inlines a whole document (the web windows' login form holds
+    // the session OTP), flag form included, so it goes before the flag skip.
+    if let Some(hidden) = crate::backend::redact_data_url(arg) {
+        return hidden;
+    }
     // Don't touch flag-like tokens (`--something`); they're never secret values.
     if arg.starts_with('-') {
         return arg.to_string();
@@ -857,6 +868,30 @@ impl SyncPodmanCommand {
         self.inner.spawn()
     }
 
+    /// Run until the process ends or the returned guard is dropped, whichever
+    /// is first, and hand its stdout to `on_end` on a thread of its own.
+    ///
+    /// For `podman wait` beside another wait that has a deadline (2717-hcm6).
+    /// The child is never handed out, so nobody can wait on it without a bound;
+    /// dropping the guard kills and reaps it. `on_end` also runs then, with
+    /// whatever the killed process had written.
+    ///
+    /// `scripts/lua/check-podman-sync-budgets.lua` counts the call sites of this
+    /// method too, apart from the caller-owned spawns.
+    pub fn run_until_dropped(
+        &mut self,
+        on_end: impl FnOnce(Vec<u8>) + Send + 'static,
+    ) -> std::io::Result<KilledOnDrop> {
+        self.inner.stdin(std::process::Stdio::null());
+        self.inner.stdout(std::process::Stdio::piped());
+        self.inner.stderr(std::process::Stdio::null());
+        let mut child = self.inner.spawn()?;
+        let stdout = child.stdout.take();
+        let guard = KilledOnDrop(child);
+        std::thread::spawn(move || on_end(read_capped(stdout).0));
+        Ok(guard)
+    }
+
     /// Run to completion, or kill it when the budget expires.
     ///
     /// stdout and stderr are drained on separate threads. That is not
@@ -1033,6 +1068,17 @@ impl SyncPodmanCommand {
     }
 }
 
+/// A podman process that lives no longer than this guard
+/// ([`SyncPodmanCommand::run_until_dropped`]).
+pub struct KilledOnDrop(std::process::Child);
+
+impl Drop for KilledOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Park until `child` exits or the deadline expires, then kill and reap it.
 ///
 /// `wait-timeout` uses the platform's child-wait primitive instead of waking a
@@ -1076,6 +1122,8 @@ fn wait_for_exit(
             cleanup_detail
         ),
     };
+    // Order 1784-skfj: name what podman was doing, while it still is.
+    let message = wedge_capture::annotate(message);
     log_podman_failure("sync", "timeout", &message);
     Err(std::io::Error::new(std::io::ErrorKind::TimedOut, message))
 }
@@ -1122,12 +1170,29 @@ fn read_capped<R: std::io::Read>(pipe: Option<R>) -> (Vec<u8>, u64) {
 /// [`SyncPodmanCommand`], which has no unbounded run method (order 714-4r6w).
 pub fn podman_cmd_sync() -> SyncPodmanCommand {
     SyncPodmanCommand {
-        inner: podman_cmd_sync_std(),
+        inner: podman_cmd_sync_std(&[]),
     }
 }
 
-fn podman_cmd_sync_std() -> std::process::Command {
-    let mut cmd = std::process::Command::new(find_podman_path());
+/// A podman command run UNDER `prefix`, a resource wrapper that execs its
+/// argument (order 1776-d5k2: `systemd-run --user --scope -p CPUWeight=50 …` or
+/// `nice -n 10`). The podman path, environment and fd hygiene are exactly
+/// [`podman_cmd_sync`]'s; an empty prefix IS `podman_cmd_sync`.
+pub fn podman_cmd_sync_under(prefix: &[String]) -> SyncPodmanCommand {
+    SyncPodmanCommand {
+        inner: podman_cmd_sync_std(prefix),
+    }
+}
+
+fn podman_cmd_sync_std(prefix: &[String]) -> std::process::Command {
+    let mut cmd = match prefix.split_first() {
+        None => std::process::Command::new(find_podman_path()),
+        Some((wrapper, rest)) => {
+            let mut c = std::process::Command::new(wrapper);
+            c.args(rest).arg(find_podman_path());
+            c
+        }
+    };
     env_remove_if_present(&mut cmd, "LD_LIBRARY_PATH");
     env_remove_if_present(&mut cmd, "LD_PRELOAD");
     configure_podman_environment(&mut cmd);
@@ -1391,6 +1456,26 @@ while [ $i -lt 2000 ]; do echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; i=$((
         );
     }
 
+    /// 2717-hcm6: what lets `run_until_dropped` skip the caller-owned-spawn
+    /// count is that a dropped guard leaves no process behind.
+    #[cfg(unix)]
+    #[test]
+    fn dropping_the_guard_kills_and_reaps_podman() {
+        let (_guard, dir) = stub_podman("#!/bin/sh\nexec sleep 300\n");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let running = podman_cmd_sync()
+            .args(["container", "wait", "x"])
+            .run_until_dropped(move |out| tx.send(out).unwrap())
+            .expect("spawn");
+        let pid = running.0.id();
+        assert_eq!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0, "it runs");
+        drop(running);
+        assert_pid_is_gone(pid);
+        let out = rx.recv_timeout(std::time::Duration::from_secs(20));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(out.expect("on_end runs after the drop"), b"");
+    }
+
     /// Install a fake `podman` for the duration of one test.
     ///
     /// Holds `env_lock` for the caller's whole test. `TILLANDSIAS_PODMAN_BIN` is
@@ -1405,9 +1490,6 @@ while [ $i -lt 2000 ]; do echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; i=$((
         (tokio::sync::MutexGuard<'static, ()>, impl Drop),
         std::path::PathBuf,
     ) {
-        use std::io::Write;
-        use std::os::unix::fs::PermissionsExt;
-
         let lock = env_lock();
 
         struct Restore;
@@ -1417,17 +1499,14 @@ while [ $i -lt 2000 ]; do echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; i=$((
             }
         }
 
-        let dir = std::env::temp_dir().join(format!(
+        let dir = tillandsias_core::test_scratch::path(format!(
             "tillandsias-sync-stub-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
         std::fs::create_dir_all(&dir).expect("stub dir");
         let stub = dir.join("podman");
-        let mut f = std::fs::File::create(&stub).expect("stub file");
-        f.write_all(script.as_bytes()).expect("write stub");
-        drop(f);
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        crate::test_stub::install_ready_stub(&stub, script);
         unsafe { std::env::set_var("TILLANDSIAS_PODMAN_BIN", &stub) };
         ((lock, Restore), dir)
     }
@@ -1455,6 +1534,7 @@ while [ $i -lt 2000 ]; do echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; i=$((
         );
     }
 
+    #[cfg(unix)] // every caller drives stub_podman, itself cfg(unix)
     fn args_of(cmd: &std::process::Command) -> Vec<String> {
         cmd.get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -1494,7 +1574,12 @@ while [ $i -lt 2000 ]; do echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; i=$((
     /// declared and never contended looks identical at runtime to no lock.
     #[test]
     fn exactly_one_mutex_guards_the_process_global_podman_bin() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // Runtime read (1590-j20f, 1610-d6ra): a compile-time env! path names the
+        // checkout that compiled this binary, which a shared target may reuse.
+        let root = std::path::Path::new(
+            &std::env::var("CARGO_MANIFEST_DIR").expect("cargo test sets CARGO_MANIFEST_DIR"),
+        )
+        .join("src");
         let mut declarations = Vec::new();
 
         for name in ["lib.rs", "backend.rs"] {
@@ -1595,9 +1680,18 @@ exit 0
     }
 
     #[test]
+    #[cfg(unix)] // stub_podman is cfg(unix)
     fn local_transport_uses_host_defaults_without_isolation_env() {
+        // 880-tdwn: resolve through the stub seam UNDER the env lock. This test
+        // used to call find_podman_path() before taking the lock and with no
+        // stub, so a parallel test's seam drop tripped TILLANDSIAS_PODMAN_REFUSE_REAL
+        // (measured: v56.12.2.1 cut, --ci-full, 2026-12-02).
+        let (_guard, _stub) = stub_podman(
+            "#!/bin/sh
+exit 0
+",
+        );
         let mut cmd = std::process::Command::new(find_podman_path());
-        let _guard = env_lock();
         unsafe {
             std::env::remove_var("TILLANDSIAS_PODMAN_GRAPHROOT");
             std::env::remove_var("TILLANDSIAS_PODMAN_RUNROOT");
@@ -1823,6 +1917,31 @@ exit 0
         let line = format_podman_invocation_line("container", "podman", &args);
         assert!(line.len() <= 403, "line too long: {} chars", line.len());
         assert!(line.ends_with("..."), "line not truncated: {line}");
+    }
+
+    /// The `--debug` invocation line hid the browser's
+    /// `--app=data:text/html;base64,<login form with the OTP>` only because a
+    /// real browser argv is longer than the 400-character cut (measured on
+    /// yoga 2026-11-08). A short argv proves the redaction, not the cut,
+    /// is what keeps it out.
+    #[test]
+    fn invocation_line_redacts_a_data_url_before_any_truncation() {
+        let payload = "PGh0bWw+PGlucHV0IG5hbWU9Im90cCIgdmFsdWU9InNlY3JldCI+PC9odG1sPg";
+        let line = format_podman_invocation_line(
+            "container",
+            "podman",
+            &[
+                "run".into(),
+                "img:v1".into(),
+                format!("--app=data:text/html;base64,{payload}"),
+            ],
+        );
+        assert!(
+            line.len() < 400,
+            "premise: the line is not truncated: {line}"
+        );
+        assert!(!line.contains(payload), "data URL payload leaked: {line}");
+        assert!(line.contains("--app=data:<redacted>"), "{line}");
     }
 
     /// @trace spec:podman-idiomatic-patterns

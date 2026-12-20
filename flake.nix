@@ -28,7 +28,11 @@
         pkgs = import nixpkgs {
           inherit system overlays;
         };
-        rustToolchain = pkgs.rust-bin.stable.latest.default.override {
+        # ORDER 1562-tc7p: the PINNED toolchain, read from rust-toolchain.toml
+        # (its single source), never `stable.latest`: a floating toolchain let
+        # a rustc release break a cut that every local gate had passed.
+        rustPin = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain.channel;
+        rustToolchain = pkgs.rust-bin.stable.${rustPin}.default.override {
           extensions = [ "rust-src" "clippy" "rustfmt" "rust-analyzer" ];
           targets = [ "x86_64-unknown-linux-musl" "aarch64-unknown-linux-musl" ];
         };
@@ -53,9 +57,58 @@
           filter = path: _type:
             !(builtins.elem (baseNameOf path) [ "target" "out-cache" "dist" "result" ]);
         };
-        crossPkgs = pkgs.pkgsCross.aarch64-multiplatform-musl;
-        aarch64Cc = "${crossPkgs.stdenv.cc}/bin/${crossPkgs.stdenv.cc.targetPrefix}cc";
-        aarch64Ar = "${crossPkgs.stdenv.cc.bintools.bintools}/bin/${crossPkgs.stdenv.cc.targetPrefix}ar";
+        # ORDER 1953-jmvb (operator ruling 2026-11-01: "let's drop the compiler
+        # build"). The aarch64 lane used pkgsCross.aarch64-multiplatform-musl,
+        # whose GCC is NOT in cache.nixos.org and was built from source on every
+        # release: two stages, 07:04->07:44 on v56.11.1.1, 41 of the Nix step's
+        # 67 min (run 41283100284). The only C in the tree is ring's, and the
+        # macOS lane has cross-built the same musl guests with cargo-zigbuild
+        # since the tray existed (scripts/build-macos-tray.sh). zig ships its own
+        # musl headers and CRT, so the whole cross toolchain is two substituted
+        # store paths: pkgs.zig and pkgs.cargo-zigbuild. cargo-zigbuild is the
+        # LINKER route (it filters the flags zig cc rejects and supplies the
+        # target); the plain `zig cc` wrapper below is for the `cc` crate in
+        # ring's build.rs, which reads CC_<target>/AR_<target>, and for crane's
+        # deps-only `cargo check` pass, which compiles that build script's C
+        # without ever linking.
+        # The `cc` crate detects zig as clang and appends the RUST triple as
+        # `--target=aarch64-unknown-linux-musl`; zig only knows its own
+        # spelling (measured locally: "unable to parse target query
+        # 'aarch64-unknown-linux-musl': UnknownOperatingSystem"). Drop that
+        # flag and pass zig's triple; everything else cc-rs emits is clang.
+        aarch64ZigCc = pkgs.writeShellScriptBin "aarch64-linux-musl-zig-cc" ''
+          args=()
+          for a in "$@"; do
+            case "$a" in
+              --target=*) ;;
+              *) args+=("$a") ;;
+            esac
+          done
+          exec ${pkgs.zig}/bin/zig cc -target aarch64-linux-musl "''${args[@]}"
+        '';
+        aarch64ZigAr = pkgs.writeShellScriptBin "aarch64-linux-musl-zig-ar" ''
+          exec ${pkgs.zig}/bin/zig ar "$@"
+        '';
+        # Shared by every aarch64 derivation (plan, sidecar, headless, and their
+        # deps-only derivations). Hooks only export env — nothing here reads
+        # the source, so crane's dummy-src deps stability (765-8hc3) holds.
+        # zig and cargo-zigbuild both want a writable cache; the sandbox's HOME
+        # is not writable, $TMPDIR is.
+        aarch64ZigArgs = {
+          CARGO_BUILD_TARGET = "aarch64-unknown-linux-musl";
+          nativeBuildInputs = [ pkgs.zig pkgs.cargo-zigbuild ];
+          cargoBuildCommand = "cargo zigbuild --profile release";
+          CC_aarch64_unknown_linux_musl = "${aarch64ZigCc}/bin/aarch64-linux-musl-zig-cc";
+          AR_aarch64_unknown_linux_musl = "${aarch64ZigAr}/bin/aarch64-linux-musl-zig-ar";
+          TARGET_CC = "${aarch64ZigCc}/bin/aarch64-linux-musl-zig-cc";
+          HOST_CC = "${pkgs.stdenv.cc}/bin/cc";
+          preConfigure = ''
+            export XDG_CACHE_HOME="$TMPDIR/xdg-cache"
+            export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global-cache"
+            export ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local-cache"
+            mkdir -p "$XDG_CACHE_HOME" "$ZIG_GLOBAL_CACHE_DIR" "$ZIG_LOCAL_CACHE_DIR"
+          '';
+        };
 
         # Secure-channel key: SHA-256 of the running binary (computed at
         # runtime, not compile time). No build-time env injection needed,
@@ -96,7 +149,7 @@
         # ORDER 723-sazx. The sidecar must be a BUILD-GRAPH INPUT, not a file
         # someone remembered to stage.
         #
-        # crates/tillandsias-headless/build.rs:93 lists
+        # crates/tillandsias-embed/build.rs lists
         # images/router/tillandsias-router-sidecar among its REQUIRED runtime
         # assets and panics at :116 without it. Order 710-w9kc un-committed that
         # blob — correctly — and `.gitignore:79` now ignores it. But `nix build
@@ -114,10 +167,58 @@
         # Making it a `preBuild` closes the class rather than the instance: the
         # sidecar derivation becomes a dependency edge, so it is impossible to
         # build these binaries without it, on any host, in any lane.
-        stageRouterSidecar = ''
+        # ORDER 1756-z3kz: parameterised by the sidecar derivation, like
+        # stagePlanBin, so each binary embeds the sidecar for its OWN target.
+        # This was the x86_64 sidecar for every binary, so the aarch64 headless
+        # embedded an x86-64 router sidecar and an aarch64 host's router
+        # container hit an exec-format error (measured on v56.10.16.2 with
+        # scripts/lua/check-embedded-elf-arch.lua: mismatch=1:x86_64@12384266).
+        stageRouterSidecar = sidecar: ''
           install -Dm0755 \
-            ${tillandsias-router-sidecar-x86_64-musl}/bin/tillandsias-router-sidecar \
+            ${sidecar}/bin/tillandsias-router-sidecar \
             images/router/tillandsias-router-sidecar
+        '';
+
+        # ORDER 1750-a4re. The forge image's Bash command-policy decider: a
+        # static musl tillandsias-plan that crates/tillandsias-embed/build.rs embeds
+        # (images/default/policy-bin/, a tracked dir the forge Containerfile
+        # copies) and images/default/bash-policy-hook runs. That hook FAILS
+        # CLOSED, so a release built without it would refuse every Claude Bash
+        # command in every forge; staging it in preBuild makes it a dependency
+        # edge, exactly like the sidecar above. mlua vendors Lua as C, and a
+        # glibc cc cannot build that for musl (its headers rename fopen & co.
+        # to *64 symbols musl does not export), so BOTH arches take a musl C
+        # compiler from pkgsCross. Build-dev hosts use
+        # scripts/build-forge-plan-bin.sh instead.
+        x86MuslPkgs = pkgs.pkgsCross.musl64;
+        x86MuslCc = "${x86MuslPkgs.stdenv.cc}/bin/${x86MuslPkgs.stdenv.cc.targetPrefix}cc";
+        x86MuslAr = "${x86MuslPkgs.stdenv.cc.bintools.bintools}/bin/${x86MuslPkgs.stdenv.cc.targetPrefix}ar";
+        planX86Args = {
+          CARGO_BUILD_TARGET = "x86_64-unknown-linux-musl";
+          cargoExtraArgs = "-p tillandsias-plan --bin tillandsias-plan";
+          depsBuildBuild = [ x86MuslPkgs.stdenv.cc ];
+          CC_x86_64_unknown_linux_musl = x86MuslCc;
+          AR_x86_64_unknown_linux_musl = x86MuslAr;
+          HOST_CC = "${pkgs.stdenv.cc}/bin/cc";
+        };
+        planAarch64Args = aarch64ZigArgs // {
+          cargoExtraArgs = "-p tillandsias-plan --bin tillandsias-plan";
+        };
+        tillandsias-plan-x86_64-musl = craneLib.buildPackage (commonCraneArgs // planX86Args // {
+          cargoArtifacts = craneLib.buildDepsOnly (commonCraneArgs // planX86Args);
+          pname = "tillandsias-plan-x86_64";
+          version = "0.0.0";
+        });
+        tillandsias-plan-aarch64-musl = craneLib.buildPackage (commonCraneArgs // planAarch64Args // {
+          cargoArtifacts = craneLib.buildDepsOnly (commonCraneArgs // planAarch64Args);
+          pname = "tillandsias-plan-aarch64";
+          version = "0.0.0";
+        });
+        stagePlanBin = plan: ''
+          install -Dm0755 ${plan}/bin/tillandsias-plan images/default/policy-bin/tillandsias-plan
+          # ORDER 2683-3q5h: the forge reads this to tell whether a checkout's
+          # plan crate is newer than the binary it ships (empty = unknown = newer).
+          printf '%s\n' "${self.rev or ""}" > images/default/policy-bin/source-commit
         '';
 
         tillandsias-x86_64-musl =
@@ -133,7 +234,7 @@
             version = "0.0.0";
             CARGO_BUILD_TARGET = "x86_64-unknown-linux-musl";
             cargoExtraArgs = "--bin tillandsias --features tray";
-            preBuild = stageRouterSidecar;
+            preBuild = stageRouterSidecar tillandsias-router-sidecar-x86_64-musl + stagePlanBin tillandsias-plan-x86_64-musl;
           });
 
         tillandsias-headless-x86_64-musl =
@@ -149,37 +250,21 @@
             version = "0.0.0";
             CARGO_BUILD_TARGET = "x86_64-unknown-linux-musl";
             cargoExtraArgs = "-p tillandsias-headless --bin tillandsias --features listen-vsock";
-            preBuild = stageRouterSidecar;
+            preBuild = stageRouterSidecar tillandsias-router-sidecar-x86_64-musl + stagePlanBin tillandsias-plan-x86_64-musl;
           });
 
         tillandsias-headless-aarch64-musl =
           let
-            cargoArtifacts = craneLib.buildDepsOnly (commonCraneArgs // {
-              CARGO_BUILD_TARGET = "aarch64-unknown-linux-musl";
+            cargoArtifacts = craneLib.buildDepsOnly (commonCraneArgs // aarch64ZigArgs // {
               cargoExtraArgs = "-p tillandsias-headless --bin tillandsias --features listen-vsock";
-              # aarch64-musl cross toolchain (ring's build.rs + linker).
-              depsBuildBuild = [ crossPkgs.stdenv.cc ];
-              CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER = aarch64Cc;
-              CC_aarch64_unknown_linux_musl = aarch64Cc;
-              AR_aarch64_unknown_linux_musl = aarch64Ar;
-              TARGET_CC = aarch64Cc;
-              HOST_CC = "${pkgs.stdenv.cc}/bin/cc";
             });
           in
-          craneLib.buildPackage (commonCraneArgs // {
+          craneLib.buildPackage (commonCraneArgs // aarch64ZigArgs // {
             inherit cargoArtifacts;
             pname = "tillandsias-headless-aarch64";
             version = "0.0.0";
-            CARGO_BUILD_TARGET = "aarch64-unknown-linux-musl";
             cargoExtraArgs = "-p tillandsias-headless --bin tillandsias --features listen-vsock";
-            preBuild = stageRouterSidecar;
-            # aarch64-musl cross toolchain (ring's build.rs + linker).
-            depsBuildBuild = [ crossPkgs.stdenv.cc ];
-            CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER = aarch64Cc;
-            CC_aarch64_unknown_linux_musl = aarch64Cc;
-            AR_aarch64_unknown_linux_musl = aarch64Ar;
-            TARGET_CC = aarch64Cc;
-            HOST_CC = "${pkgs.stdenv.cc}/bin/cc";
+            preBuild = stageRouterSidecar tillandsias-router-sidecar-aarch64-musl + stagePlanBin tillandsias-plan-aarch64-musl;
           });
 
         # Router sidecar (order 710-w9kc): the static-musl binary the router
@@ -201,6 +286,18 @@
             CARGO_BUILD_TARGET = "x86_64-unknown-linux-musl";
             cargoExtraArgs = "-p tillandsias-router-sidecar --bin tillandsias-router-sidecar --features unix-only";
           });
+
+        # ORDER 1756-z3kz: the aarch64 sidecar the aarch64 headless embeds and the
+        # release publishes, built with the same cross toolchain as
+        # tillandsias-plan-aarch64-musl (zig + cargo-zigbuild, 1953-jmvb).
+        sidecarAarch64Args = aarch64ZigArgs // {
+          cargoExtraArgs = "-p tillandsias-router-sidecar --bin tillandsias-router-sidecar --features unix-only";
+        };
+        tillandsias-router-sidecar-aarch64-musl = craneLib.buildPackage (commonCraneArgs // sidecarAarch64Args // {
+          cargoArtifacts = craneLib.buildDepsOnly (commonCraneArgs // sidecarAarch64Args);
+          pname = "tillandsias-router-sidecar-aarch64";
+          version = "0.0.0";
+        });
 
         # Local files — changing these triggers rebuild
         forgeEntrypoint = ./images/default/entrypoint.sh;
@@ -224,6 +321,8 @@
         forgeCliCommands = ./images/default/cli;
         forgeShellHelpers = ./images/default/config-overlay/shell-helpers.sh;
         webEntrypoint = ./images/web/entrypoint.sh;
+        # 2007-hear: busybox httpd audio MIME types.
+        webHttpdConf = ./images/web/httpd.conf;
         forgeImageRoot = pkgs.buildEnv {
           name = "tillandsias-forge-root";
           paths = with pkgs; [
@@ -309,7 +408,10 @@
           inherit tillandsias-x86_64-musl
                   tillandsias-headless-x86_64-musl
                   tillandsias-headless-aarch64-musl
-                  tillandsias-router-sidecar-x86_64-musl;
+                  tillandsias-router-sidecar-x86_64-musl
+                  tillandsias-router-sidecar-aarch64-musl
+                  tillandsias-plan-x86_64-musl
+                  tillandsias-plan-aarch64-musl;
 
           forge-image = pkgs.dockerTools.buildLayeredImage {
             name = "tillandsias-forge";
@@ -468,6 +570,8 @@
               chmod 1777 ./tmp
               cp ${webEntrypoint} ./entrypoint.sh
               chmod +x ./entrypoint.sh
+              mkdir -p ./etc
+              cp ${webHttpdConf} ./etc/httpd.conf
             '';
 
             config = {

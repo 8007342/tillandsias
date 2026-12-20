@@ -15,38 +15,43 @@ size: instant
 preconditions:
   - workspace contains skills/meta-orchestration/SKILL.md
   - workspace contains scripts/build-image.sh
-  - workspace contains scripts/hash-image-sources.sh
-  - workspace contains scripts/meta-orchestration-worktree-guard.sh
-  - workspace contains scripts/test-meta-orchestration-dirty-tree-safety.sh
-  - workspace contains scripts/test-build-sh-ci-full-install-prep.sh
+  - workspace contains scripts/lua/hash-image-sources.lua
+  - workspace contains scripts/lua/worktree-boundary-guard.lua
+  - workspace contains scripts/lua/test-meta-orchestration-dirty-tree-safety.lua
+  - workspace contains scripts/lua/test-worktree-boundary-guard.lua
+  - workspace contains scripts/lua/test-build-sh-ci-full-install-prep.lua
 
 critical_path:
-  - step: "worktree boundary guard and fixture are executable"
-    command: "test -x scripts/meta-orchestration-worktree-guard.sh && test -x scripts/test-meta-orchestration-dirty-tree-safety.sh && echo 'ok: executable'"
+  - step: "worktree boundary guard and fixture are present"
+    command: "test -f scripts/lua/worktree-boundary-guard.lua && test -f scripts/lua/test-meta-orchestration-dirty-tree-safety.lua && echo 'ok: present'"
     timeout_ms: 1000
-    expected_behavior: "ok: executable"
-
-  - step: "guard scripts parse under bash"
-    command: "bash -n scripts/meta-orchestration-worktree-guard.sh scripts/test-meta-orchestration-dirty-tree-safety.sh && echo 'ok: syntax'"
-    timeout_ms: 1000
-    expected_behavior: "ok: syntax"
+    expected_behavior: "ok: present"
 
   - step: "blocked dirty-tree fixture preserves startup bytes"
     # 90s, sized for the SLOWEST host: the fixture measures 9.4s standalone on
     # windows (2026-08-16) — the old 10s budget was the boundary itself, and
     # harness spawn tax flipped it red on load jitter. Same treatment as
     # 770-f6u4; see plan/issues/windows-red-meta-orchestration-litmus-2026-08-16.md.
-    command: "scripts/test-meta-orchestration-dirty-tree-safety.sh"
+    command: ". scripts/plan-binary-probe.sh; \"$(resolve_plan_binary)\" script run scripts/lua/test-meta-orchestration-dirty-tree-safety.lua"
     timeout_ms: 90000
     expected_behavior: "PASS: blocked cycle preserved startup tracked and untracked bytes"
     assert_output_contains: "PASS: blocked cycle preserved startup tracked and untracked bytes"
 
+  - step: "every boundary-guard refusal says why and what clears it, and each remedy clears it (1247-b46r; also pins 717-3bvv no-snapshot-taken and 771-wwzi superseded)"
+    # 60s on the same slow-host sizing as the fixture above; 0.9s standalone on
+    # lenovinha (2026-10-19). Until 1247-b46r this fixture ran only in the e2e
+    # litmus opencode-prompt-e2e-shape, which the instant suite never reaches.
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-worktree-boundary-guard.lua"
+    timeout_ms: 60000
+    expected_behavior: "ok:worktree-boundary-guard:43 arms"
+    assert_output_contains: "ok:worktree-boundary-guard:43 arms"
+
   - step: "local full-install preparation preserves tracked release and dashboard state"
     # 60s: 5.2s standalone on windows (measured 2026-08-16); the old 10s left
     # less headroom than the measured MSYS harness tax on sibling steps.
-    command: "scripts/test-build-sh-ci-full-install-prep.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-build-sh-ci-full-install-prep.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ci-full-install-prep: ok"
+    expected_behavior: "ok:build-sh-ci-full-install-prep:11 arms"
 
   - step: "canonical skills invalidate the forge image cache key"
     # 90s, sized for the SLOWEST host: the fixture needs ~12-16s of git ops on
@@ -55,9 +60,9 @@ critical_path:
     # real reason the timeout was masking — core.autocrlf=true makes the clone
     # hash diverge and core.fileMode=false makes the exec-bit scenario a no-op.
     # See plan/issues/hash-image-sources-fixture-windows-portability-2026-08-16.md.
-    command: "scripts/test-hash-image-sources.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-hash-image-sources.lua 2>&1"
     timeout_ms: 90000
-    expected_behavior: "PASS: canonical skills participate in forge image cache key"
+    expected_behavior: "ok:hash-image-sources:16 arms"
 
 observability:
   traces:
@@ -72,4 +77,4 @@ rollback:
   on_failure: >
     Restore the startup status and content-hash boundary, keep disposable
     artifacts outside the worktree, and prohibit automated worktree cleanup.
-  command: "scripts/test-meta-orchestration-dirty-tree-safety.sh"
+  command: ". scripts/plan-binary-probe.sh; \"$(resolve_plan_binary)\" script run scripts/lua/test-meta-orchestration-dirty-tree-safety.lua"

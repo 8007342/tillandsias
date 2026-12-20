@@ -1,0 +1,10 @@
+# Gate step 2699-7r59 — the refusal-calibration band analyzer (port of
+# scripts/refusal-calibration/analyze-bands.sh) still separates an in-floor
+# above the near-ceiling from one below it, judges the margin on its own
+# column, and refuses with no input. Hermetic.
+STEP_DESC="Checking the refusal-band analyzer (2699-7r59)"
+STEP_LUA="scripts/lua/test-analyze-refusal-bands.lua"
+STEP_ERROR="scripts/lua/analyze-refusal-bands.lua no longer judges band separability correctly (2699-7r59) — see the FAIL lines above"
+STEP_OK="refusal-band analyzer fixture passed"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-08 darwin ok:analyze-refusal-bands-fixture:8 arms"
+STEP_READS="scripts/lua/test-analyze-refusal-bands.lua scripts/lua/analyze-refusal-bands.lua scripts/refusal-calibration/results-wide-579-nomic.tsv"

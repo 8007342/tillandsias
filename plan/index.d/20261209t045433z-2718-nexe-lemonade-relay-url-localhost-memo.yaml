@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: lemonade-relay-forge-url-uses-localhost-not-a-loopback-literal
+    order: 2718-nexe
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, rust, local-models]
+    size: S
+    related: [397, 2713-injn]
+    title: |
+      The Lemonade relay hands forges TILLANDSIAS_LEMONADE_URL=http://127.0.0.1:13305/api/v1; the standing rule is names, never 127.0.0.1
+    context: |
+      crates/tillandsias-headless/src/lemonade_lane.rs lemonade_relay_forge_env formats a numeric loopback literal.
+      Verified: build_forwarder_args runs socat with --network container:<forge> (the forge's own netns) and
+      binds loopback there, so forge loopback is the correct target and `localhost` is the right name. No live
+      breakage; this follows the operator's naming rule. Not a family row because every CPU-only 2568/2557/391/397
+      row is waiting on a live run or an operator ruling.
+    exit_criteria:
+      - 'the forge env carries http://localhost:13305/api/v1 and the forwarder binds by the same name (TCP4-LISTEN bind=localhost)'
+      - 'arm: the forge env never carries a numeric loopback literal and names the host the forwarder binds'
+    verifiable_closure: 'cargo test -p tillandsias-headless lemonade_lane'
+    next_action: memo implements on work/2718-nexe; PR into linux-next.
+status:
+  - packet_id: lemonade-relay-forge-url-uses-localhost-not-a-loopback-literal
+    field: status
+    value: in_progress
+    ts: "2026-12-09T04:54:33Z"
+    host: memo
+events:
+  - packet_id: lemonade-relay-forge-url-uses-localhost-not-a-loopback-literal
+    event: {type: note, ts: "2026-12-09T04:54:33Z", host: memo, summary: "filed and claimed by memo on work/2718-nexe. Forwarder verified in-netns (lemonade_lane.rs build_forwarder_args --network container:<forge>, socat bind loopback), so localhost is correct; no family row was CPU-doable."}

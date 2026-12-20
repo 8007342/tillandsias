@@ -16,18 +16,18 @@ description: >
 
 preconditions:
   - workspace contains images/default/lib-common.sh
-  - workspace contains scripts/test-opencode-vault-auth-content.sh
-  - cargo, bash, and jq are available in PATH
+  - workspace contains scripts/lua/test-opencode-vault-auth-content.lua (ported from the .sh, 2756-ktwv)
+  - cargo, bash, jq and tillandsias-plan are available in PATH
 
 critical_path:
   - step: "exercise free, Vault-derived, installed-binary, and no-file paths"
     # The last-good rollback arm retired with the opencode curl lane
     # (operator ruling 2026-08-31) — the npm on-demand channel carries its
     # own last-good record, pinned by litmus:harness-rollback-shape.
-    command: "scripts/test-opencode-vault-auth-content.sh"
+    command: "tillandsias-plan script run scripts/lua/test-opencode-vault-auth-content.lua"
     timeout_ms: 120000
-    success_pattern: "PASS: OpenCode Vault auth content and no-file assertion"
-    failure_pattern: "FAIL:"
+    success_pattern: "ok:opencode-vault-auth-content:"
+    failure_pattern: "FAIL:|violation:|refused:"
 
   - step: "prove the OpenCode Vault policy has exactly one read-only data path"
     command: "cargo test -p tillandsias-vault-client policy::tests::opencode_forge_policy_is_read_only_and_source_scoped -- --exact"
@@ -55,4 +55,4 @@ rollback:
     injection in Podman argv. If an upstream OpenCode release changed the
     undocumented contract, retain the last-good binary and update the adapter
     only after re-running the installed-binary falsification fixture.
-  command: "scripts/test-opencode-vault-auth-content.sh"
+  command: "tillandsias-plan script run scripts/lua/test-opencode-vault-auth-content.lua"

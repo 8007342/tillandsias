@@ -1,73 +1,30 @@
 # @trace order:795-5itp
-# Raw frame-length decode ratchet baseline for
-# scripts/check-framing-raw-decodes.sh.
+# Every hand-written `u32::from_be_bytes` decode left in crates/, for
+# scripts/lua/check-framing-raw-decodes.lua. Tab-separated:
+#   <count> <path> keep <function> <reason>
 #
-# One row per file that still decodes `u32-BE` frame lengths by hand:
-#   <count>\t<path>\t<disposition>
+# The guard refuses a decode in a function that is not listed, a count that
+# does not match exactly, and a row without a reason. Migrate new code onto
+# tillandsias_control_wire::transport::control_frame_codec() instead of adding a
+# row. Delete the row in the same commit as its migration.
 #
-# The count is an EXACT ceiling, not an upper bound: the guard refuses a
-# count above it (a new hand-rolled copy) AND a count below it (a slice
-# landed and nobody tightened the ratchet). Lower the number in the same
-# commit as the migration, and delete the row when the file reaches zero.
+1	crates/tillandsias-control-wire/src/transport.rs	keep	read_envelope	test peer: an independent hand-written decoder, so the interop assertion is not the codec checked against itself
+1	crates/tillandsias-headless/src/main.rs	keep	read_control_frame_blocking	production, blocking std stream: the codec needs tokio AsyncRead; bounded by MAX_MESSAGE_BYTES
+1	crates/tillandsias-headless/src/tray/mod.rs	keep	read_control_envelope	production, blocking std UnixStream: the codec needs tokio AsyncRead; bounded by MAX_MESSAGE_BYTES
+1	crates/tillandsias-headless/src/tray/mod.rs	keep	unsupported_variant_on_unix_socket_replies_with_error	test peer: an independent hand-written decoder, so the interop assertion is not the codec checked against itself
+1	crates/tillandsias-headless/src/tray/mod.rs	keep	vm_status_request_on_unix_socket_replies_with_ready_phase	test peer: an independent hand-written decoder, so the interop assertion is not the codec checked against itself
+1	crates/tillandsias-headless/src/vsock_server.rs	keep	read_envelope	test peer: an independent hand-written decoder, so the interop assertion is not the codec checked against itself
+1	crates/tillandsias-headless/tests/vsock_listener_e2e.rs	keep	read_envelope	test peer: an independent hand-written decoder, so the interop assertion is not the codec checked against itself
+1	crates/tillandsias-host-shell/src/provisioning.rs	keep	spawn_handshake_responder	test peer: an independent hand-written decoder, so the interop assertion is not the codec checked against itself
+1	crates/tillandsias-host-shell/src/vsock_client.rs	keep	send_envelope_frames_subscribe_for_peer	test peer: an independent hand-written decoder, so the interop assertion is not the codec checked against itself
+1	crates/tillandsias-host-shell/src/vsock_client.rs	keep	spawn_hello_responder_with_version	test peer: an independent hand-written decoder, so the interop assertion is not the codec checked against itself
+1	crates/tillandsias-macos-tray/src/pty_vsock_bridge.rs	keep	writer_frames_outbound_messages_correctly	test peer: an independent hand-written decoder, so the interop assertion is not the codec checked against itself
+2	crates/tillandsias-macos-tray/src/pty_vsock_bridge.rs	keep	connect_pty_bridge_does_handshake_then_starts_framing	test peer: an independent hand-written decoder, so the interop assertion is not the codec checked against itself
+1	crates/tillandsias-macos-tray/src/pty_vsock_bridge.rs	keep	pipelined_frame_behind_the_helloack_is_not_dropped	test peer: an independent hand-written decoder, so the interop assertion is not the codec checked against itself
+1	crates/tillandsias-vm-layer/src/qcow2.rs	keep	be32	not framing: a field of the QCOW2 disk header, whose layout the image format fixes
 #
-# Dispositions:
-#   pending  — still to migrate onto LengthDelimitedCodec.
-#   keep     — deliberate, with the reason recorded in this packet's events
-#              AND at the site itself; never silently converted to pending.
-1	crates/tillandsias-control-wire/src/transport.rs	keep
-1	crates/tillandsias-headless/src/main.rs	keep
-3	crates/tillandsias-headless/src/tray/mod.rs	keep
-1	crates/tillandsias-headless/src/vsock_server.rs	keep
-1	crates/tillandsias-headless/tests/vsock_listener_e2e.rs	keep
-1	crates/tillandsias-host-shell/src/provisioning.rs	keep
-2	crates/tillandsias-host-shell/src/vsock_client.rs	keep
-4	crates/tillandsias-macos-tray/src/pty_vsock_bridge.rs	keep
-1	crates/tillandsias-vm-layer/src/qcow2.rs	keep
-2	crates/tillandsias-windows-tray/src/hvsocket.rs	pending
-#
-# KEEP REASONS, recorded here as well as at each site (795-5itp events
-# 2026-08-25T09:47:30Z and the doc comment at vsock_server.rs:1715):
-#   headless/src/tray/mod.rs        — the tray control socket is a BLOCKING
-#     std::os::unix::net::UnixStream held in an Arc<Mutex<Vec<..>>> subscriber
-#     registry and written synchronously inside a retain; Framed needs
-#     tokio AsyncRead+AsyncWrite, so this is not a swap but a move of the
-#     tray control socket onto a runtime. Its bound is already the shared
-#     MAX_MESSAGE_BYTES, so the duplication here is mechanics, not policy.
-#     The two test sites are hand-rolled peers of that same socket.
-#   headless/src/vsock_server.rs    — #[cfg(test)] interop peer. Its value is
-#     being an INDEPENDENT hand-rolled decoder: delete it and "the codec
-#     produces the bytes the old framing produced" becomes a tautology.
-#   headless/tests/vsock_listener_e2e.rs — same, at the e2e layer.
-#
-# CLASSIFICATION OF THE LINUX-TESTABLE SITES (yoga, 2026-08-25, slice 5).
-# The rows above were all filed as `pending` because the original scan counted
-# DECODE SITES. Reading each one shows they are not the same kind of thing, and
-# five of the six Linux-testable ones cannot migrate for reasons already
-# accepted elsewhere in this packet:
-#   control-wire/transport.rs:246   test peer   (inside #[cfg(test)] at :206)
-#   host-shell/provisioning.rs:170  test peer   (inside #[cfg(test)] at :154)
-#   host-shell/vsock_client.rs:639  test peer   (#[cfg(test)] at :402)
-#   host-shell/vsock_client.rs:667  test peer   (#[cfg(all(test,unix))] at :656)
-#     -- all four are independent hand-rolled decoders whose VALUE is being
-#        independent; migrating them makes the interop assertion a tautology,
-#        exactly as recorded for vsock_server.rs and tray/mod.rs.
-#   headless/main.rs:11925          PRODUCTION but BLOCKING. `stream.read_exact`
-#     with no .await -- the std UnixStream client side of the tray control
-#     socket. Framed requires tokio AsyncRead+AsyncWrite; this is the same
-#     blocking-stream keep already recorded for tray/mod.rs:590, seen from the
-#     other end of the same socket.
-#
-# THE ONE REAL LINUX PRODUCTION TARGET -- MIGRATED, slice 6 (lenovinha,
-# 2026-08-29). vm-layer/vsock_exec.rs read_envelope now decodes through
-# control_frame_codec(); its row is deleted above rather than lowered to 0.
-# The session is framed ONCE per entry point (`frame_stream`) and
-# `&mut ExecFramed<S>` is threaded through, because the per-call Framed the
-# earlier note warned about really does lose data: mutation-tested this cycle,
-# `two_frames_in_one_write_are_both_read_back` FAILS under it and several
-# session tests hang outright.
-#
-# THE WRITE SIDE OF THIS FILE IS A DELIBERATE KEEP, and is not counted by this
-# ratchet (which scans DECODES). `write_envelope` still emits the u32-BE prefix
+# THE WRITE SIDE OF vm-layer/src/vsock_exec.rs IS A DELIBERATE KEEP, and is not
+# counted by this ratchet (which scans DECODES). `write_envelope` still emits the u32-BE prefix
 # itself via two staged `write_all_bounded` calls, because 690-eug2 bounds the
 # length and the body SEPARATELY so a stalled writer names which half stalled;
 # `SinkExt::send` encodes and writes in one call and cannot. It writes through

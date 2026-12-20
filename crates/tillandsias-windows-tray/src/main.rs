@@ -22,6 +22,8 @@
 
 // Windows Event Log relay (self-gated with `#![cfg(target_os = "windows")]`;
 // compiles to nothing elsewhere). @trace spec:windows-event-logging
+#[cfg(target_os = "windows")]
+mod bringup_timer;
 mod eventlog;
 #[cfg(target_os = "windows")]
 mod hvsocket;
@@ -42,9 +44,43 @@ mod tray_registry;
 // and phase mapping are portable and tested everywhere; only enabling VT on
 // the console is Win32, inside.
 mod provision_console;
+// ORDER 783-eeii: the host tray's start / heartbeat / exit record and the
+// `Tray process:` verdict. Portable and tested everywhere; the IO and the call
+// sites are in notify_icon.rs.
+mod tray_lifecycle;
 // ORDER 1335-jz8c: VmPhase -> tray glyph. Mapping is platform-independent
 // (and unit-tested everywhere); the HICON construction inside is cfg-gated.
 mod tray_phase_icon;
+// ORDER 1560-uam3: the WSL swap and memory-reclaim keys, re-ensured at every
+// GUI startup. The rules are portable and tested everywhere; only the startup
+// step (path resolution, logging, the shared-VM restart) is Windows-only.
+mod wslconfig_ensure;
+// ORDER 2456-lrly: the host relay from forges to Lemonade on 127.0.0.1:13305.
+// The policy core is portable and tested everywhere; only the hvsocket
+// listener inside is Windows-only.
+mod lemonade_relay;
+// ORDER 2515-wprv: the host browser's loopback listener for guest previews,
+// dark behind the host-only TILLANDSIAS_WINDOWS_PREVIEW_RELAY flag. Portable
+// core, tested everywhere; the HvSocket dial is in notify_icon.rs.
+mod preview_relay;
+// ORDER 2457-lcat: the model catalog per role and the first-use pull behind
+// consent, dark behind the same host-only TILLANDSIAS_LEMONADE_RELAY flag.
+// 2478-lcal: its caller is the tray's operator-initiated "Local models" menu.
+// Off Windows the menu (notify_icon) is a stub, so the caller is absent there.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod lemonade_models;
+// ORDER 2585-lmpl: the tray preloads the Local Models role set host-side,
+// dark behind the host-only TILLANDSIAS_LEMONADE_ROLE_PRELOAD flag.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod residency;
+mod role_preload;
+// 2492-tdev: DXGI + PnP device detection behind tray_host_devices().
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod host_devices;
+// 2869-gbh4: this host's name and OS, passed to every forge the tray launches.
+// Portable and tested everywhere; the callers are Windows-only.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod host_identity;
 
 // Linux stub modules so unit tests + portable code paths compile cleanly.
 #[cfg(not(target_os = "windows"))]
@@ -80,6 +116,7 @@ const KNOWN_FLAGS: &[&str] = &[
     "--logs",
     "--forge",
     // mode modifiers
+    "--approve-hard-reset",
     "--json",
     "--tail",
     "--bak",
@@ -92,6 +129,8 @@ const KNOWN_FLAGS: &[&str] = &[
     "--claude",
     "--codex",
     "--opencode",
+    // 2685-h6j5: the Local Models lane (headless already takes --local-models)
+    "--local-models",
     // the one option that modifies GUI mode and must reach `notify_icon::run`
     "--no-provision",
 ];
@@ -163,7 +202,14 @@ fn main() {
     // Destructive by design, and TILLANDSIAS_DESTRUCTIVE_RESET_OK=0 is the one
     // documented opt-out; the BINARY owns that decision, so the installer
     // calls this unconditionally and never reads the variable itself.
-    if std::env::args().any(|a| a == "--reset-state" || a == "--reset-guest") {
+    // ORDER 1437-3iux: the two flags are two bodies now. --reset-guest is
+    // checked FIRST so a command line carrying both gets the stronger reset
+    // (which asks for its own approval) rather than silently the weaker one.
+    if std::env::args().any(|a| a == "--reset-guest") {
+        let approve_arg = std::env::args().any(|a| a == "--approve-hard-reset");
+        std::process::exit(notify_icon::reset_guest_once(approve_arg));
+    }
+    if std::env::args().any(|a| a == "--reset-state") {
         std::process::exit(notify_icon::reset_state_once());
     }
     // 945-vpg3: headless forge launch. Until this existed, the ONLY way to
@@ -278,7 +324,21 @@ fn main() {
         }
     };
 
-    notify_icon::run();
+    // 1560-uam3: before the tray provisions or connects, so a shared-VM
+    // restart (only when ours is the sole running distro) happens before
+    // anything of ours is running inside it. Logs to tray.log; never fails.
+    wslconfig_ensure::ensure_at_startup();
+
+    // 783-eeii: a panic that ENDS the tray records its exit route. Not in the
+    // hook above: a panic inside a tokio task fires the hook too, and tokio
+    // catches it while the tray keeps running, so recording there would mark
+    // a live tray exited. Only a panic that unwinds out of `run` arrives here.
+    // `run` never returns, so `Ok` is uninhabited and the pattern irrefutable.
+    let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        notify_icon::run();
+    }));
+    notify_icon::tray_lifecycle_exit(tray_lifecycle::ExitReason::Panic);
+    std::panic::resume_unwind(payload);
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -298,6 +358,8 @@ fn main() {
 ///   0  the PTY was spawned
 ///   2  usage error (no project, or two agent flags)
 ///   1  the launch itself was refused or failed
+///   3  no tray is running (the singleton is free), so the guest would have
+///      no VM pin — refused, naming the dead tray (783-eeii)
 ///
 /// The agent flag is OPTIONAL and defaults to `--shell`, the maintenance
 /// intent, because that launch needs no agent installed in the guest and is
@@ -356,11 +418,14 @@ fn forge_launch_once() -> i32 {
         ("--claude", Some(SelectedAgent::Claude)),
         ("--codex", Some(SelectedAgent::Codex)),
         ("--opencode", Some(SelectedAgent::OpenCode)),
+        ("--local-models", Some(SelectedAgent::LocalModels)),
         ("--shell", None),
     ] {
         if args.iter().any(|a| a == flag) {
             if intent.is_some() {
-                eprintln!("refused: pass at most one of --shell/--claude/--codex/--opencode");
+                eprintln!(
+                    "refused: pass at most one of --shell/--claude/--codex/--opencode/--local-models"
+                );
                 return 2;
             }
             intent = Some(match agent {
@@ -370,6 +435,20 @@ fn forge_launch_once() -> i32 {
         }
     }
     let intent = intent.unwrap_or(PtyIntent::Shell);
+
+    // ORDER 783-eeii: fail loud on a DEAD TRAY, naming it. The tray's control
+    // wire is the guest's VM pin: launched without one, the PTY opens and the
+    // guest idles out under it ~20s later, which reads as a generic
+    // guest/enclave failure. Refused only when the singleton is FREE — a held
+    // one (any version) or an unprobeable one proceeds.
+    let tray = notify_icon::tray_process_verdict();
+    if tray.running == Some(false) {
+        eprintln!(
+            "refused:forge-launch:{project}:tray-not-running\n  {}",
+            tray.line
+        );
+        return 3;
+    }
 
     match notify_icon::launch_pty(&intent, Some(project.as_str())) {
         Ok(()) => {
@@ -448,6 +527,8 @@ mod tests {
             vec!["--logs"],
             vec!["--logs", "--tail", "50"],
             vec!["--logs", "--bak"],
+            // 2685-h6j5: the Local Models lane, launchable without a click
+            vec!["--forge", "8007342/tlatoani.net", "--local-models"],
         ] {
             assert_eq!(
                 unknown_flag(&argv(&good)),
@@ -565,7 +646,8 @@ mod tests {
         );
         // 6. The CLI verb exists and main dispatches it.
         assert!(
-            notify.contains("pub fn reset_guest_once()"),
+            // source-pin-ok: the verb's entry point must exist by name (its args changed in 1559-9uvb); what it does is pinned by reset_guest_never_asks
+            notify.contains("pub fn reset_guest_once("),
             "--reset-guest CLI mode must exist"
         );
         let main_src = include_str!("main.rs");
@@ -683,7 +765,7 @@ fn ",
     /// empty window to inspect.
     ///
     /// The independent checks that do NOT come from this file:
-    /// `scripts/check-purge-clears-vault-credentials.sh` refuses a purge path
+    /// `scripts/lua/check-purge-clears-vault-credentials.lua` refuses a purge path
     /// that unregisters the distro without calling the helper (a second reader,
     /// not this one), and the behaviour itself is only observable on a real
     /// Windows host with a real `cmdkey`. Neither is a substitute for the
@@ -808,6 +890,183 @@ fn ",
         }
     }
 
+    /// The body of one `pub fn` in notify_icon.rs, with `//` comments stripped
+    /// so a comment quoting a forbidden call can neither satisfy nor fail a pin.
+    fn notify_fn_body(sig: &str, next_sig: &str) -> String {
+        let src = include_str!("notify_icon.rs");
+        let body = src
+            .split(sig)
+            .nth(1)
+            .unwrap_or_else(|| panic!("{sig} present"))
+            .split(next_sig)
+            .next()
+            .unwrap();
+        body.lines()
+            .map(|l| l.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// ORDER 1437-3iux S1 (host-state-lifecycle "Windows SOFT reset keeps the
+    /// distro, the store and the downloads"). `--reset-state` is SOFT: it does
+    /// not unregister the distro, calls no credential clearer, keeps the
+    /// download cache, wipes only derived state inside the guest, and says
+    /// `reset: SOFT`. Pre-fix: FAILS, because reset_state_once unregisters,
+    /// clears Credential Manager and removes the cache.
+    #[test]
+    fn reset_state_is_soft_on_windows() {
+        let soft = notify_fn_body(
+            "pub fn reset_state_once() -> i32 {",
+            "pub fn reset_guest_once(",
+        );
+        // `soft_wipe_guest(` contains `wipe_guest(`; take the allowed call out
+        // before looking for the forbidden one, or the pin reds on its own fix.
+        let without_soft = soft.replace("soft_wipe_guest(", "");
+        for forbidden in [
+            "wipe_guest(",
+            "clear_guest_vault_credentials(",
+            "remove_dir_all(",
+        ] {
+            assert!(
+                !without_soft.contains(forbidden),
+                "SOFT reset must not call {forbidden}: it destroys operator data"
+            );
+        }
+        assert!(
+            soft.contains("soft_wipe_guest("),
+            "SOFT wipes derived state inside the guest"
+        );
+        assert!(soft.contains("reset: SOFT"), "SOFT must announce its kind");
+    }
+
+    /// ORDER 1437-3iux S1. `--reset-guest` stays HARD in its OWN body: it
+    /// unregisters the distro and clears the dead store's share, as today.
+    /// Pre-fix: FAILS, because reset_guest_once only delegates to
+    /// reset_state_once, so SOFT could not exist without taking HARD with it.
+    #[test]
+    fn reset_guest_stays_hard_in_its_own_body() {
+        let hard = notify_fn_body(
+            "pub fn reset_guest_once(approve_arg: bool) -> i32 {",
+            "\n}\n",
+        );
+        assert!(hard.contains("wipe_guest()"), "HARD unregisters the distro");
+        assert!(
+            hard.contains("clear_guest_vault_credentials("),
+            "HARD clears the share of the store it destroys (803-49re)"
+        );
+        assert!(
+            !hard.trim().starts_with("reset_state_once()"),
+            "HARD must not delegate to the SOFT body"
+        );
+    }
+
+    /// ORDER 1437-3iux S1. Each flag reaches its OWN body. Read from main.rs's
+    /// NON-TEST code with comments stripped: the older pin
+    /// `main_src.contains("notify_icon::reset_guest_once()")` was satisfied by
+    /// its own assertion string in this very file, while the real dispatch
+    /// sent `--reset-guest` to `reset_state_once()`, harmless while the two
+    /// were one body and wrong once SOFT and HARD split. Pre-fix: FAILS.
+    #[test]
+    fn each_reset_flag_dispatches_to_its_own_body() {
+        let src = include_str!("main.rs");
+        let code: String = src
+            .split("#[cfg(test)]\nmod tests {")
+            .next()
+            .unwrap()
+            .lines()
+            .map(|l| l.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let hard_branch = code
+            .split("a == \"--reset-guest\"")
+            .nth(1)
+            .expect("main must test for --reset-guest on its own");
+        let hard_call = hard_branch.split('}').next().unwrap();
+        // WHICH body a flag dispatches to is the contract, and the behavioural
+        // alternative spawns the tray with --reset-guest, which destroys the
+        // distro; this pin was red before the dispatch fix (076c5773d).
+        assert!(
+            // source-pin-ok: the dispatch target text is the contract (see above)
+            hard_call.contains("notify_icon::reset_guest_once(approve_arg)"),
+            "--reset-guest must reach the HARD body: {hard_call}"
+        );
+        assert!(
+            !code.contains("a == \"--reset-state\" || a == \"--reset-guest\""),
+            "the two flags must not share one dispatch"
+        );
+    }
+
+    /// ORDER 1437-3iux S2. main reads the approval flag by its literal (the
+    /// KNOWN_FLAGS pin wants it consumed here); that literal must be core's.
+    #[test]
+    fn the_approval_flag_main_reads_is_cores() {
+        assert_eq!(
+            "--approve-hard-reset",
+            tillandsias_core::reset_state::HARD_APPROVAL_ARG
+        );
+        assert!(KNOWN_FLAGS.contains(&tillandsias_core::reset_state::HARD_APPROVAL_ARG));
+    }
+
+    /// ORDER 1559-9uvb, operator ruling 2026-10-08 ("we do not ask end users
+    /// to do power user stuff ... No prompts like those"): HARD NEVER ASKS.
+    /// The body reads no stdin, checks no TTY and prints no prompt; it runs
+    /// only on the non-interactive approval (`--approve-hard-reset` or
+    /// TILLANDSIAS_HARD_RESET_APPROVED=1). Pre-fix: FAILS, because the body
+    /// read a typed HARD from a TTY.
+    #[test]
+    fn reset_guest_never_asks() {
+        let hard = notify_fn_body(
+            "pub fn reset_guest_once(approve_arg: bool) -> i32 {",
+            "\n}\n",
+        );
+        for prompt in ["read_line(", "is_terminal(", "HARD_PROMPT", "stdin()"] {
+            assert!(
+                !hard.contains(prompt),
+                "HARD must never ask: found {prompt}"
+            );
+        }
+        let core = include_str!("../../tillandsias-core/src/reset_state.rs");
+        assert!(
+            !core.contains("pub const HARD_PROMPT"),
+            "no prompt string may exist to show"
+        );
+    }
+
+    /// ORDER 1437-3iux S2 (host-state-lifecycle "SOFT reset is pre-authorised
+    /// everywhere"; 1443-bs9z, as amended 2026-10-08). The HARD body checks
+    /// its per-run approval, refuses when Credential Manager is unreachable
+    /// (named reason, spec open question), and announces `reset: HARD`, all
+    /// BEFORE it destroys anything; and it keeps the download cache. Pre-fix:
+    /// FAILS, because today's --reset-guest destroys with no approval of any
+    /// kind, says nothing about HARD and removes the cache.
+    #[test]
+    fn reset_guest_asks_refuses_and_announces_before_destroying() {
+        let hard = notify_fn_body(
+            "pub fn reset_guest_once(approve_arg: bool) -> i32 {",
+            "\n}\n",
+        );
+        let destroy_at = hard
+            .find("wipe_guest()")
+            .expect("HARD unregisters the distro");
+        for (what, needle) in [
+            ("the per-run approval", "hard_reset_approval("),
+            (
+                "the unreachable-keyring refusal",
+                "HARD_REFUSED_KEYRING_UNREACHABLE",
+            ),
+            ("the HARD announcement", "reset: HARD"),
+        ] {
+            let at = hard
+                .find(needle)
+                .unwrap_or_else(|| panic!("HARD must carry {what} ({needle})"));
+            assert!(at < destroy_at, "{what} must come BEFORE the wipe");
+        }
+        assert!(
+            !hard.contains("remove_dir_all("),
+            "HARD keeps the download cache (host-state-lifecycle)"
+        );
+    }
+
     /// windows-260723-1: the registered-distro integrity probe's Windows
     /// bodies are cfg-gated away on Linux. Keep a portable wiring pin so the
     /// Linux-host test suite still proves that timeouts remain inconclusive,
@@ -841,7 +1100,7 @@ fn ",
         );
         assert!(
             src.contains("WslRuntime::is_wsl_service_sane().await")
-                && src.contains("classify_nonzero_distro_exec(&stderr, service_sane)")
+                && src.contains("classify_nonzero_distro_exec(&stdout, &stderr, service_sane)")
                 && policy.contains("E_UNEXPECTED")
                 && policy.contains("DistroExecProbeClass::DistroFailure")
                 && src.contains("DistroExecProbeDecision::ReprovisionDamaged"),

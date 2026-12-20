@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: linux-forges-reach-the-host-lemonade-through-the-tray-relay
+    event:
+      type: progress
+      ts: "2026-12-05T21:53:47Z"
+      agent_id: linux-memo-claude-20261205t215347z
+      host: memo
+      summary: |-
+        task 8.2 measured on memo 2026-12-05: Lemonade 2026.48.3 system-info with /dev/accel/accel0 passed in sees 'AMD NPU (RyzenAI-npu1)', 10 TOPS, amdxdna loaded, but offers NO usable NPU backend on Linux: flm/npu unsupported 'Requires AMD XDNA 2 AMD NPU'; ryzenai-llm/npu and whispercpp/npu unsupported 'Requires Windows'. So on XDNA1 Linux hosts (memo) the warm models fall back to the iGPU (780M) per the NPU/iGPU/GPU/CPU order. Linux NPU placement needs XDNA2 (flm); macuahuitl's NPU generation still to check.

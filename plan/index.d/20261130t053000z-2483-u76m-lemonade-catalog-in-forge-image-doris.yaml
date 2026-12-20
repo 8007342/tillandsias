@@ -1,0 +1,37 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tillandsias-forge (in a forge on doris), agreed with doris-windows (2026-11-30): follow-up of 2480-pilr.
+packets:
+  - packet_id: lemonade-catalog-staged-into-the-forge-image
+    order: 2483-u76m
+    status: ready
+    kind: enhancement
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge, lemonade, image-build, embed]
+    estimated_hours: 3
+    owned_files:
+      - crates/tillandsias-embed/build.rs
+      - crates/tillandsias-core/src/image_builder.rs
+      - scripts/build-image.sh
+      - images/default/Containerfile
+      - .gitignore
+    related: [2480-pilr, 2457-lcat, 2172-stgc]
+    title: |
+      The forge image carries images/models/lemonade-catalog.tsv, so local-router picks the catalog's coder row in a built forge
+    context: |
+      Since 2480-pilr, local-router picks its model in lua/local-models-pi.lua. It takes the first `coder` row of
+      the Lemonade catalog that Lemonade lists, and uses a heuristic only when the catalog is absent (tool-calling,
+      then GPU > NPU > CPU by recipe, then context). lib-local-models.sh looks for the catalog beside itself
+      (../models/lemonade-catalog.tsv in a checkout) or at /usr/local/lib/tillandsias/lemonade-catalog.tsv in the
+      image. Nothing puts it in the image yet: images/models/ is outside the images/default build context, and the
+      tray builds the forge from tillandsias-embed's extracted sources, not from scripts/build-image.sh. A COPY
+      that the embed path doesn't carry would break the tray's forge build, so 2480-pilr shipped without one.
+      Until this lands, a built forge uses the heuristic.
+    verifiable_closure: |
+      A forge image built by the tray's embedded path AND by scripts/build-image.sh both contain
+      /usr/local/lib/tillandsias/lemonade-catalog.tsv byte-identical to images/models/lemonade-catalog.tsv, and
+      the image-build litmus fails red when the file is missing from the build context. An unchanged catalog
+      restages nothing, so no mtime bump (2172-stgc).
+    unscoreable: "the litmus that closes this is written with the fix"
+    next_action: Red litmus on the embedded build context first, then stage the catalog in both build paths and add the COPY.

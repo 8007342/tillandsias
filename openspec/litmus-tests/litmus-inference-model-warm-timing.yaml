@@ -69,8 +69,9 @@ rollback:
   on_failure: >
     Either the preload orchestration stopped warming the default model, or the
     inventory checkpoint stopped persisting onto the mounted volume. Inspect
-    `podman logs` for the `[inference] preload:`, `preload checkpoint:` and
-    `preload-state:` lines, then images/inference/entrypoint.sh and
+    `podman logs` for the `preload checkpoint:` and `preload-state:` lines
+    (the startup `[inference] preload:` echo was dropped by 2656-qc8s; run
+    images/inference/preload-policy.sh for the policy line), then images/inference/entrypoint.sh and
     images/inference/preload-policy.sh. A warm leg over 60s usually means the
     checkpoint/cache volume is not actually being reused (ownership: the models
     dir must be uid 1000 under --userns=keep-id, order 313).

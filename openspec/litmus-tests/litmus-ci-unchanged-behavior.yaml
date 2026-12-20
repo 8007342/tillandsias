@@ -84,6 +84,6 @@ observability:
     artifact_hash: "/tmp/ci_artifact_hash.txt"
 
 rollback:
-  on_failure: "verify CI detection logic in scripts/build.sh detects CI=true or GITHUB_ACTIONS"
-  command: "grep -n 'CI=' scripts/build.sh && grep -n 'GITHUB_ACTIONS' scripts/build.sh"
+  on_failure: "verify CI detection logic in build.sh detects CI=true or GITHUB_ACTIONS"
+  command: "grep -n 'CI=' build.sh && grep -n 'GITHUB_ACTIONS' build.sh"
 

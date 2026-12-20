@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt pass (coordinator macuahuitl-fedora queue item 5).
+packets:
+  - packet_id: port-test-capture-helper-sh-to-lua
+    order: 2593-6hga
+    status: in_progress
+    kind: chore
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts]
+    size: S
+    related: [899-6pwv, 1619-7i9r]
+    title: |
+      Port scripts/test-capture-helper.sh to scripts/lua/test-capture-helper.lua; test-bare-mktemp arm 7 reads its converted sample from history
+    exit_criteria:
+      - 'scripts/test-capture-helper.sh is deleted and off the shell-decider and pipe-site floors; build.sh runs the Lua fixture (ten checks).'
+      - 'scripts/lua/test-bare-mktemp.lua arm 7 reads the converted mktemp call at fa220e866 instead of the live file, and still passes.'
+      - 'Mutants on scripts/capture.sh (status forced to 0, line count skipped, stderr dropped, no .exit sidecar) are each killed.'
+    verifiable_closure: 'scripts/lua/test-capture-helper.lua ok:capture-helper:10 arms in ./build.sh --check on the landed sha (the 899-6pwv step).'
+    unscoreable: 'unpinnable-until-the-guard-exists - the deliverable is the Lua fixture itself, run by build.sh, no litmus binds it'
+    next_action: Land the PR from work/2593-6hga after the v56.12.5.1 freeze lifts.

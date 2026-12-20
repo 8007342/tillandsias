@@ -7,57 +7,68 @@ severity: high
 size: instant
 
 preconditions:
-  - workspace contains scripts/resolve-smoke-release.sh
   - workspace contains scripts/install.sh
   - workspace contains scripts/install-macos.sh
+  - workspace contains scripts/lua/test-smoke-release-resolved.lua
 
 critical_path:
-  - step: "resolver exists, executable, defaults to the daily channel"
-    command: "test -x scripts/resolve-smoke-release.sh && grep -Fq 'CHANNEL=\"${1:-daily}\"' scripts/resolve-smoke-release.sh && echo 'ok: resolver defaults daily'"
-    timeout_ms: 3000
-    expected_behavior: "ok: resolver defaults daily"
+  # 2628-5u4f DELETED scripts/resolve-smoke-release.sh and the three steps
+  # that grepped its source: nothing had called it since 66d615e3f (order 380,
+  # 2026-09-03) removed its one call from skills/smoke-curl-install-and-test-e2e.
+  # The installer-channel steps below are the live surface and stay.
 
-  - step: "daily filters to well-formed tags and picks the highest (robust to junk + API order)"
-    command: "grep -Fq 'grep -E \"$TAG_RE\" | sort -V | tail -1' scripts/resolve-smoke-release.sh && echo 'ok: daily robust'"
-    timeout_ms: 3000
-    expected_behavior: "ok: daily robust"
-
-  - step: "stable resolves the non-prerelease /releases/latest"
-    command: "grep -Fq 'releases/latest' scripts/resolve-smoke-release.sh && grep -Fq 'refused:bad-channel' scripts/resolve-smoke-release.sh && echo 'ok: stable + grammar'"
-    timeout_ms: 3000
-    expected_behavior: "ok: stable + grammar"
+  # 2629-ckw5: with that line gone, nothing set SMOKE_TAG, and an empty tag made
+  # the §1 version check pass for ANY installed version. Step 2 now resolves the
+  # tag in the runbook itself; this fixture runs the runbook's OWN blocks.
+  - step: "smoke step 2 resolves SMOKE_TAG/SMOKE_BASE and the version check refuses an empty tag"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-smoke-release-resolved.lua 2>&1 | tail -1"
+    timeout_ms: 30000
+    expected_behavior: "ok:smoke-release-resolved:8 arms"
 
   # Order 621-2re2 replaced a literal-string grep for the old one-line default
   # with a BEHAVIORAL assertion. The grep pinned an expression, not a property,
   # so introducing the unstable channel broke it while every property it was
   # meant to protect still held. These steps run the resolution instead.
   - step: "installers default to the stable channel (/releases/latest)"
-    command: "for s in scripts/install.sh scripts/install-macos.sh; do test \"$(scripts/check-installer-channel.sh \"$s\")\" = 'base:https://github.com/8007342/tillandsias/releases/latest/download' || { echo \"FAIL $s\"; exit 1; }; done; echo 'ok: default stable'"
+    command: "for s in scripts/install.sh scripts/install-macos.sh; do test \"$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-installer-channel.lua -- \"$s\")\" = 'ok:installer-channel:base:https://github.com/8007342/tillandsias/releases/latest/download' || { echo \"FAIL $s\"; exit 1; }; done; echo 'ok: default stable'"
     timeout_ms: 3000
     expected_behavior: "ok: default stable"
 
   - step: "TILLANDSIAS_CHANNEL=unstable selects the rolling unstable channel"
-    command: "for s in scripts/install.sh scripts/install-macos.sh; do test \"$(scripts/check-installer-channel.sh \"$s\" unstable)\" = 'base:https://github.com/8007342/tillandsias/releases/download/unstable' || { echo \"FAIL $s\"; exit 1; }; done; echo 'ok: unstable channel'"
+    command: "for s in scripts/install.sh scripts/install-macos.sh; do test \"$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-installer-channel.lua -- \"$s\" unstable)\" = 'ok:installer-channel:base:https://github.com/8007342/tillandsias/releases/download/unstable' || { echo \"FAIL $s\"; exit 1; }; done; echo 'ok: unstable channel'"
     timeout_ms: 3000
     expected_behavior: "ok: unstable channel"
 
   - step: "TILLANDSIAS_RELEASE_BASE still overrides the channel (smoke pins one release)"
-    command: "for s in scripts/install.sh scripts/install-macos.sh; do test \"$(TILLANDSIAS_RELEASE_BASE=https://example.invalid/pinned scripts/check-installer-channel.sh \"$s\" unstable)\" = 'base:https://example.invalid/pinned' || { echo \"FAIL $s\"; exit 1; }; done; echo 'ok: base override wins'"
+    command: "for s in scripts/install.sh scripts/install-macos.sh; do test \"$(TILLANDSIAS_RELEASE_BASE=https://example.invalid/pinned \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-installer-channel.lua -- \"$s\" unstable)\" = 'ok:installer-channel:base:https://example.invalid/pinned' || { echo \"FAIL $s\"; exit 1; }; done; echo 'ok: base override wins'"
     timeout_ms: 3000
     expected_behavior: "ok: base override wins"
 
   - step: "NEGATIVE CONTROL: an unknown channel is refused, not silently defaulted"
-    command: "scripts/check-installer-channel.sh scripts/install.sh bogus >/dev/null 2>&1 && { echo 'FAIL: bogus channel accepted'; exit 1; }; scripts/check-installer-channel.sh scripts/install.sh bogus 2>&1 | grep -q '^refused:unknown-channel:' && echo 'ok: bogus refused'"
+    command: "o=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-installer-channel.lua -- scripts/install.sh bogus 2>/dev/null) && { echo 'FAIL: bogus channel accepted'; exit 1; }; case \"$o\" in refused:installer-channel:unknown-channel:*) echo 'ok: bogus refused' ;; esac"
     timeout_ms: 3000
     expected_behavior: "ok: bogus refused"
+
+  # 1614-5x7m ported the resolver to Lua; its two other refusals had no step.
+  - step: "NEGATIVE CONTROL: a missing installer and a file with no REPO=..RELEASE_BASE= range are refused by name"
+    # missing-path-ok: scripts/no-such-installer.sh negative control: the resolver must refuse a missing installer by name
+    command: "a=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-installer-channel.lua -- scripts/no-such-installer.sh 2>/dev/null); b=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-installer-channel.lua -- scripts/install-windows.ps1 2>/dev/null); case \"$a\" in refused:installer-channel:no-installer:*) case \"$b\" in refused:installer-channel:no-base-resolved:*) echo 'ok: missing and rangeless refused' ;; esac ;; esac"
+    timeout_ms: 3000
+    expected_behavior: "ok: missing and rangeless refused"
 
   - step: "the Windows installer carries the same two channels and stays pure ASCII"
     command: "grep -Fq 'TILLANDSIAS_CHANNEL' scripts/install-windows.ps1 && grep -Fq 'releases/download/unstable' scripts/install-windows.ps1 && grep -Fq 'releases/latest/download' scripts/install-windows.ps1 && ! grep -qP '[^\\x00-\\x7F]' scripts/install-windows.ps1 && echo 'ok: windows channels ascii'"
     timeout_ms: 3000
     expected_behavior: "ok: windows channels ascii"
 
+  # Order 1561-47a8 retired a literal-string grep for "UNSTABLE channel", the
+  # same way 621-2re2 retired the channel-default grep above. 4504c6fd9 gave the
+  # Windows installer the operator's soft end-user wording ("Preview build ...")
+  # inside the same unstable branch, and the grep went red while the property
+  # held. The checker asserts the property, whatever the wording: each
+  # installer's unstable branch prints a non-empty line.
   - step: "every installer warns before installing an unstable build"
-    command: "grep -Fq 'UNSTABLE channel' scripts/install.sh && grep -Fq 'UNSTABLE channel' scripts/install-macos.sh && grep -Fq 'UNSTABLE channel' scripts/install-windows.ps1 && echo 'ok: unstable banner'"
+    command: "out=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-installer-unstable-warning.lua 2>&1); case \"$out\" in ok:installer-unstable-warning:*) echo 'ok: unstable banner';; *) echo \"FAIL: $out\"; exit 1;; esac"
     timeout_ms: 3000
     expected_behavior: "ok: unstable banner"
 
@@ -98,9 +109,9 @@ critical_path:
   # BOUND HERE because an unbound fixture runs in no suite and is as inert as a
   # missing one (885-92iu): the guard existed and the gate never called it.
   - step: "install-macos.sh announces a pinned base as a pin, not as a channel it did not resolve (1280-58kq)"
-    command: "bash scripts/test-install-macos-announces-its-pin.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-install-macos-announces-its-pin.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "PASS: install-macos-announces-its-pin 6/6 (1280-58kq)"
+    expected_behavior: "ok:install-macos-announces-its-pin:7"
 
 observability:
   traces:
@@ -111,4 +122,4 @@ observability:
     test: "smoke-release-channel-shape"
 
 rollback:
-  on_failure: "restore scripts/resolve-smoke-release.sh and the TILLANDSIAS_RELEASE_BASE override in the installers from git history"
+  on_failure: "restore the TILLANDSIAS_RELEASE_BASE override in the installers from git history"

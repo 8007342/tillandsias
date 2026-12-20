@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt (coordinator direction 2026-12-06). Claimed with macbookair (ACK).
+packets:
+  - packet_id: port-test-no-competing-gate-sh-to-lua
+    order: 2636-cz57
+    status: in_progress
+    kind: fix
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts]
+    size: S
+    title: |
+      Port scripts/test-no-competing-gate.sh to scripts/lua/test-no-competing-gate.lua with the same 28 assertions, and rebind gate step 255 and litmus:ensure-toolbox-include-shape
+    exit_criteria:
+      - 'scripts/test-no-competing-gate.sh is deleted and off the bare-mktemp, pipe-site and shell-decider floors; gate step 255 binds STEP_LUA and the litmus step runs the Lua fixture through the resolved plan binary.'
+      - 'The Lua fixture passes 28/28, and breaking the retired-marker read in check-no-competing-gate.sh turns arm 2b red.'
+    verifiable_closure: 'litmus:ensure-toolbox-include-shape (its competing-gate step runs scripts/lua/test-no-competing-gate.lua)'
+    related: [1141-vf9w, 2400-prg4]
+    next_action: Land the PR from work/2636-cz57.

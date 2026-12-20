@@ -111,10 +111,13 @@ Then:
 
 ```bash
 chromium \
-  --use-gl=egl \
-  --use-angle=d3d11 \
-  --enable-features=Vulkan
+  --use-gl=angle \
+  --use-angle=gl
 ```
+
+These flags have not been measured on a Tillandsias host yet.
+
+ANGLE's Direct3D 11 backend exists only on Windows. On Linux, which includes WSL2, ANGLE has desktop OpenGL and Vulkan backends, so `--use-angle=d3d11` (Windows-only) does not select the GPU there. Source: the platform table in [ANGLE's README](https://chromium.googlesource.com/angle/angle/+/HEAD/README.md), read 2026-12-20.
 
 Run `chrome://gpu` inside the launched Chromium to verify: "Graphics Feature Status" should show "Hardware accelerated" for Canvas, Compositing, and WebGL.
 
@@ -124,9 +127,9 @@ If the host has only the Microsoft Basic Display driver (e.g. a stripped Server 
 
 | Host GPU | `/dev/dxg` | Chromium path |
 |---|---|---|
-| NVIDIA (recent driver) | present | hardware, EGL+ANGLE-D3D11 |
-| AMD Radeon (recent driver) | present | hardware, EGL+ANGLE-D3D11 |
-| Intel Arc / Xe | present | hardware, EGL+ANGLE-D3D11 |
+| NVIDIA (recent driver) | present | hardware expected, ANGLE on Mesa `d3d12` |
+| AMD Radeon (recent driver) | present | hardware expected, ANGLE on Mesa `d3d12` |
+| Intel Arc / Xe | present | hardware expected, ANGLE on Mesa `d3d12` |
 | Intel UHD (older) | present, sometimes flaky | hardware with occasional black-frame glitches; documented in WSLg #6655 |
 | Microsoft Basic Display | absent | SwiftShader (software) |
 

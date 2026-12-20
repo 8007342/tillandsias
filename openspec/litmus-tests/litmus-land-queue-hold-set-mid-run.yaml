@@ -1,0 +1,39 @@
+# @trace spec:ci-release
+# @trace order:2951-ywu5, order:2959-nuek
+#
+# Order 2951-ywu5: the land queue read land:hold and drafts once, at batch start, and
+# a gate takes many minutes, so #2548 landed at 22:08Z with a hold set at 21:57Z
+# (2026-12-18). The queue now re-reads the PR's labels and draft state just
+# before it pushes, and a PR held or drafted since the batch read is skipped,
+# never evicted or commented on.
+name: litmus:land-queue-hold-set-mid-run
+spec: ci-release
+phase: pre-build
+description: >
+  A land:hold label or a return to draft set while a PR gates stops its push
+  (skipped:hold-set-mid-run:#N / skipped:draft-set-mid-run:#N), with no
+  eviction comment; the control with nothing changed lands; a train with a
+  held member pushes nothing; a branch that moved during its gate is not
+  pushed (skipped:head-moved-mid-run:#N); a queue whose own land-queue.sh
+  differs from the trunk's refuses before it gates
+  (refused:land-queue:stale-script). Real bare remote, fake gh, stub gate.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/land-queue.sh
+
+critical_path:
+  - step: "a hold or draft set mid-gate stops the push; the unchanged control lands"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-land-queue-hold-set-mid-run.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:land-queue-hold-set-mid-run:6 arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "a PR held while it gated is not pushed"
+  log_fields:
+    spec: "ci-release"
+    test: "litmus-land-queue-hold-set-mid-run"
+    artifact: "scripts/land-queue.sh"

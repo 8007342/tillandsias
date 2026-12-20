@@ -1,0 +1,11 @@
+# Gate step 2755-6zuw — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. The forge router fits a turn by the context the host loads a
+# model with, not the idle default in Lemonade's /models. Red before 2755-6zuw:
+# arms 1 and 2 (doris 2026-12-10), a warm 35B abandoned for a cold 27B.
+STEP_DESC="Checking the router fits a turn by the model's loaded context (2755-6zuw)"
+STEP_LUA="scripts/lua/test-router-loaded-context.lua"
+STEP_ERROR="the forge router judged a model by a context the host does not load it with (2755-6zuw); see which arm failed above"
+STEP_OK="the forge router fits a turn by the loaded context"
+STEP_READS="images/default/opencode-router.mjs scripts/lua/test-router-loaded-context.lua"
+STEP_SECOND_REGIME="doris 2026-12-10 msys ok:router-loaded-context:6 arms"

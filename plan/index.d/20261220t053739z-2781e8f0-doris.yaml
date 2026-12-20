@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: check-archive-answerability-tree-copy-dies-on-an-untracked-symlink-whose-target-does-not-exist-on-this-host-so-a-leftover-nix-result-link-fails-the-archiver-check-before-it-judges-anything
+    field: status
+    value: completed
+    ts: "2026-12-20T05:37:39Z"
+    host: doris
+
+events:
+  - packet_id: check-archive-answerability-tree-copy-dies-on-an-untracked-symlink-whose-target-does-not-exist-on-this-host-so-a-leftover-nix-result-link-fails-the-archiver-check-before-it-judges-anything
+    event:
+      type: completed
+      ts: "2026-12-20T05:37:39Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 2474b2fea
+  - packet_id: check-archive-answerability-tree-copy-dies-on-an-untracked-symlink-whose-target-does-not-exist-on-this-host-so-a-leftover-nix-result-link-fails-the-archiver-check-before-it-judges-anything
+    event:
+      type: note
+      ts: "2026-12-20T05:37:39Z"
+      host: doris
+      summary: |-
+        fixed by 2187-9cws: test-archive-answerability-tree-copy.lua passes 7 arms on Linux, including the one that proves the skip is needed. On native Windows 3 arms pass and the symlink arms skip by name, because that host makes no symlinks

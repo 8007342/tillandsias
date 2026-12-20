@@ -1,0 +1,20 @@
+packets:
+  - packet_id: port-check-native-lint-attested-to-lua
+    order: 2710-7mu4
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, land-queue]
+    estimated_hours: 3
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:land-queue-attest-fetch"
+    owned_files: [scripts/check-native-lint-attested.sh, scripts/lua/check-native-lint-attested.lua, scripts/attest-native-lint.sh, scripts/land-queue.sh, scripts/land-on-platform-branch.sh]
+    title: |
+      Port scripts/check-native-lint-attested.sh (the macOS-tray native-lint attestation check) to Lua, with every caller in the same PR
+    context: |
+      Ported 2026-12-08 on tlatoanis-macbook-air. Same verdicts and exit codes; the override: and hold: lines print as before and are followed by one closing verdict line the runner's grammar allows (ok:native-lint:override-recorded rc 0, blocked:native-lint:held rc 3). The callers (land-queue.sh at both sites, land-on-platform-branch.sh, attest-native-lint.sh --list) run it through the plan binary; a missing plan binary is could-not-run, never a pass. Fixtures: test-native-lint-attested 11/11 (new mutant arm 11), test-native-lint-hold 7/7, test-land-queue-attest-fetch 4/4, test-land-queue-eviction 38/38.
+    exit_criteria:
+      - the .sh is deleted and every caller runs the .lua
+      - the fixtures keep their arms and gain a mutant arm

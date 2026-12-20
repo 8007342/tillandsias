@@ -1,0 +1,29 @@
+# @trace order:2788-ruqk
+name: litmus:pre-commit-openspec-ci-verdict
+spec: spec-traceability
+phase: pre-build
+description: in --ci-mode scripts/hooks/pre-commit-openspec.sh prints FAILING CI MODE exactly when it exits 1 (a ghost or zero-trace error); notices alone print as not blocking and exit 0; proven on a copy of the hook in a scratch repo
+severity: medium
+size: quick
+
+preconditions:
+  - workspace contains scripts/hooks/pre-commit-openspec.sh and scripts/lua/test-pre-commit-openspec-ci-verdict.lua
+
+critical_path:
+  - step: "four arms: notices in CI mode, a ghost in CI mode, notices outside CI mode, the old condition as a mutant"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/test-pre-commit-openspec-ci-verdict.lua"
+    timeout_ms: 300000
+    expected_behavior: "ok:pre-commit-openspec-ci-verdict:4 arms"
+
+observability:
+  traces:
+    - "@trace order:2788-ruqk"
+  expected_log: "ok:pre-commit-openspec-ci-verdict:4 arms"
+  log_fields:
+    spec: "spec-traceability"
+    test: "pre-commit-openspec-ci-verdict"
+    artifact: "scripts/hooks/pre-commit-openspec.sh + scripts/lua/test-pre-commit-openspec-ci-verdict.lua"
+
+rollback:
+  on_failure: "read the arm named in the FAIL line; the verdict block is at the end of the hook"
+  command: "tail -30 scripts/hooks/pre-commit-openspec.sh"

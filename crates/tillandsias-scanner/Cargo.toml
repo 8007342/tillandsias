@@ -1,6 +1,6 @@
 [package]
 name = "tillandsias-scanner"
-version = "56.9.27"
+version = "0.0.0"  # 1993-cver: frozen; the release version is VERSION
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -15,3 +15,6 @@ dirs = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
+
+[lints]
+workspace = true

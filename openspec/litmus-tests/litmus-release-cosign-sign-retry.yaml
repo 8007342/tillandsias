@@ -1,0 +1,29 @@
+# @trace order:2787-j53e
+name: litmus:release-cosign-sign-retry
+spec: ci-release
+phase: pre-build
+description: every cosign sign-blob in .github/workflows/release.yml (Linux, macOS, Windows and the unstable re-signs) goes through one byte-identical cosign_sign_retry, a bounded retry that survives a transient Rekor failure and fails closed when every attempt fails; proven against a stub cosign, never an Actions run
+severity: high
+size: quick
+
+preconditions:
+  - workspace contains .github/workflows/release.yml and scripts/lua/test-release-cosign-sign-retry.lua
+
+critical_path:
+  - step: "nine arms: shape, no bare sign-blob, call sites, bounded backoff, recovers, fails closed, stdin, two mutants"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/test-release-cosign-sign-retry.lua"
+    timeout_ms: 300000
+    expected_behavior: "ok:release-cosign-sign-retry:9 arms"
+
+observability:
+  traces:
+    - "@trace order:2787-j53e"
+  expected_log: "ok:release-cosign-sign-retry:9 arms"
+  log_fields:
+    spec: "ci-release"
+    test: "release-cosign-sign-retry"
+    artifact: ".github/workflows/release.yml + scripts/lua/test-release-cosign-sign-retry.lua"
+
+rollback:
+  on_failure: "read the arm named in the FAIL line; the function is defined once per signing step in release.yml"
+  command: "grep -n cosign_sign_retry .github/workflows/release.yml"

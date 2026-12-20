@@ -4,7 +4,7 @@
 # over were removed the same day. Held rather than deleted: if the Observatorium
 # resumes, this test is the record of what the trace index was contracted to do.
 # Ghost-trace detection — the one property here that was load-bearing — moved to
-# scripts/trace-coverage.sh --gate and is enforced on every build.
+# scripts/lua/trace-coverage.lua --gate and is enforced on every build.
 # @trace spec:clickable-trace-index
 name: litmus:clickable-trace-index-generation
 spec: clickable-trace-index
@@ -20,10 +20,12 @@ preconditions:
 
 critical_path:
   - step: "verify generator script is present and executable"
+    # missing-path-ok: scripts/generate-traces.sh tombstoned litmus (@tombstone held:observatorium, status retired) kept as the contract record; 7c352c409 moved ghost detection to scripts/lua/trace-coverage.lua --gate
     command: "test -x scripts/generate-traces.sh && grep -F 'generate-traces.sh' openspec/specs/clickable-trace-index/spec.md"
     timeout_ms: 3000
 
   - step: "regenerate traces from the current checkout"
+    # missing-path-ok: scripts/generate-traces.sh tombstoned litmus (@tombstone held:observatorium, status retired) kept as the contract record; 7c352c409 moved ghost detection to scripts/lua/trace-coverage.lua --gate
     command: "./scripts/generate-traces.sh"
     timeout_ms: 120000
 
@@ -49,4 +51,5 @@ observability:
 
 rollback:
   on_failure: "inspect scripts/generate-traces.sh, TRACES.md, and openspec/specs/clickable-trace-index/TRACES.md for drift"
+  # missing-path-ok: scripts/generate-traces.sh tombstoned litmus rollback (@tombstone held:observatorium); the generator was retired by 7c352c409
   command: "sed -n '1,260p' scripts/generate-traces.sh && sed -n '1,120p' TRACES.md && sed -n '1,160p' openspec/specs/clickable-trace-index/TRACES.md"

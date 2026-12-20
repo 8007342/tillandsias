@@ -299,6 +299,132 @@ impl Citation {
 pub struct Freshness {
     source_commit: String,
     indexed_at: String,
+    /// ORDER 2870-3339 — how far this answer's index trails the forge's
+    /// HEAD. ALWAYS serialized: where it was not computed, or HEAD or the
+    /// commit is unknown, each field carries a typed `unknown:*` token rather
+    /// than going missing (an absent age reads as "current").
+    #[serde(default)]
+    age: Age,
+}
+
+/// ORDER 2870-3339 — the line every CITED expert answer carries. Wording
+/// approved by the operator 2026-12-14; verbatim, one place.
+pub const VERIFY_ANSWER_LINE: &str = "Before you edit, claim or decide on this, open each cited path:line span (read_file) and confirm it says this; retrieved by a small model, may be stale.";
+
+/// ORDER 2870-3339 — the line every refusal (`unsupported:` / no-citation
+/// answer) carries instead. Wording approved by the operator 2026-12-14.
+pub const VERIFY_REFUSAL_LINE: &str = "No answer from Local Experts. Do not guess: find the source with grep_code or find_files, then read it with read_file.";
+
+/// The line for an answer of this confidence: the refusal line for
+/// `unsupported`, the answer line otherwise. Never both.
+pub fn verify_line_for(confidence: Confidence) -> &'static str {
+    if confidence == Confidence::Unsupported {
+        VERIFY_REFUSAL_LINE
+    } else {
+        VERIFY_ANSWER_LINE
+    }
+}
+
+/// A count that is either known or a typed `unknown:*` token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AgeCount {
+    Known(u64),
+    Unknown(String),
+}
+
+impl AgeCount {
+    fn unknown(token: &str) -> Self {
+        AgeCount::Unknown(token.to_string())
+    }
+}
+
+/// Typed tokens for an age that cannot be computed.
+pub const AGE_NOT_COMPUTED: &str = "unknown:age-not-computed";
+pub const AGE_HEAD_UNRESOLVED: &str = "unknown:head-unresolved";
+pub const AGE_SOURCE_COMMIT_UNKNOWN: &str = "unknown:source-commit-unknown";
+pub const AGE_SOURCE_NOT_IN_HISTORY: &str = "unknown:source-commit-not-in-history";
+
+/// ORDER 2870-3339 — the index's age against the forge's current HEAD.
+/// `days_behind` is HEAD's committer date minus the source commit's
+/// committer date, in whole days; `commits_behind` is
+/// `git rev-list --count <source>..HEAD`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Age {
+    head_commit: String,
+    days_behind: AgeCount,
+    commits_behind: AgeCount,
+}
+
+impl Default for Age {
+    fn default() -> Self {
+        Self::all_unknown(AGE_NOT_COMPUTED, AGE_NOT_COMPUTED)
+    }
+}
+
+impl Age {
+    fn all_unknown(head: &str, token: &str) -> Self {
+        Self {
+            head_commit: head.to_string(),
+            days_behind: AgeCount::unknown(token),
+            commits_behind: AgeCount::unknown(token),
+        }
+    }
+
+    /// The index was built from HEAD itself: zero behind, no git call.
+    pub fn at_head(head: &str) -> Self {
+        Self {
+            head_commit: head.to_string(),
+            days_behind: AgeCount::Known(0),
+            commits_behind: AgeCount::Known(0),
+        }
+    }
+
+    /// Compute against the checkout at `root`. Fail-soft: every hole is a
+    /// typed token. Cost: rev-parse, rev-list --count, two log -1.
+    pub fn against(root: &Path, source_commit: &str) -> Self {
+        let view = GitView::new(root);
+        let Some(head) = view.head() else {
+            return Self::all_unknown(AGE_HEAD_UNRESOLVED, AGE_HEAD_UNRESOLVED);
+        };
+        if !gitref::looks_like_sha(source_commit) {
+            return Self::all_unknown(&head, AGE_SOURCE_COMMIT_UNKNOWN);
+        }
+        if source_commit == head {
+            return Self::at_head(&head);
+        }
+        if !view.has_commit(source_commit) {
+            return Self::all_unknown(&head, AGE_SOURCE_NOT_IN_HISTORY);
+        }
+        let commits_behind = view
+            .count_missing(source_commit, &head, ".")
+            .map(AgeCount::Known)
+            .unwrap_or_else(|| AgeCount::unknown(AGE_SOURCE_NOT_IN_HISTORY));
+        let date = |rev: &str| {
+            view.commit_date(rev)
+                .and_then(|d| chrono::DateTime::parse_from_rfc3339(&d).ok())
+                .map(|d| d.timestamp())
+        };
+        let days_behind = match (date(source_commit), date(&head)) {
+            (Some(s), Some(h)) => AgeCount::Known((h - s).max(0) as u64 / 86_400),
+            _ => AgeCount::unknown(AGE_SOURCE_NOT_IN_HISTORY),
+        };
+        Self {
+            head_commit: head,
+            days_behind,
+            commits_behind,
+        }
+    }
+
+    pub fn head_commit(&self) -> &str {
+        &self.head_commit
+    }
+    pub fn days_behind(&self) -> &AgeCount {
+        &self.days_behind
+    }
+    pub fn commits_behind(&self) -> &AgeCount {
+        &self.commits_behind
+    }
 }
 
 impl Freshness {
@@ -306,7 +432,25 @@ impl Freshness {
         Self {
             source_commit,
             indexed_at,
+            age: Age::default(),
         }
+    }
+
+    /// ORDER 2870-3339 — stamp this frame's age against the checkout at
+    /// `root` (the forge's current HEAD).
+    pub fn aged_against(mut self, root: &Path) -> Self {
+        self.age = Age::against(root, &self.source_commit);
+        self
+    }
+
+    pub fn age(&self) -> &Age {
+        &self.age
+    }
+
+    /// The JSON block every non-envelope writer (retrieve) emits, so the
+    /// shape is defined once.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
     }
 
     /// Best-effort, dependency-free: the commit is read straight out of
@@ -331,9 +475,17 @@ impl Freshness {
             .max()
             .map(epoch_to_iso8601)
             .unwrap_or_else(|| "unknown".to_string());
+        let head = git_head_sha(source);
+        // An L0 corpus is read at query time from the checkout itself, so
+        // its frame IS HEAD: zero behind, no extra git call (2870-3339).
+        let age = match &head {
+            Some(h) => Age::at_head(h),
+            None => Age::all_unknown(AGE_HEAD_UNRESOLVED, AGE_HEAD_UNRESOLVED),
+        };
         Self {
-            source_commit: git_head_sha(source).unwrap_or_else(|| "unknown".to_string()),
+            source_commit: head.unwrap_or_else(|| "unknown".to_string()),
             indexed_at,
+            age,
         }
     }
 
@@ -532,6 +684,9 @@ pub fn relate(envelope: &Envelope, root: &Path) -> CallerRelation {
     // 2026-09-26: 569 git calls, 5958 ms for one groundtruth case), a cost that
     // grows with the ledger AND with the number of rows cited. Once per pair.
     let mut evaluated: BTreeSet<(String, Option<String>)> = BTreeSet::new();
+    // 1924-gyff: the distinct pairs are read in ONE `git cat-file --batch`
+    // rather than one `git show` each.
+    let mut pairs: Vec<(String, Option<String>)> = Vec::new();
     for c in &envelope.citations {
         // A path that escapes the checkout is a separate, harder violation that
         // `verify` already reports; do not hand it to git.
@@ -548,14 +703,26 @@ pub fn relate(envelope: &Envelope, root: &Path) -> CallerRelation {
         if !evaluated.insert((c.path.clone(), frame.map(str::to_string))) {
             continue;
         }
-        let here = std::fs::read_to_string(root.join(rel)).ok();
-        let there = frame.and_then(|sha| view.file_at(sha, &c.path));
+        pairs.push((c.path.clone(), frame.map(str::to_string)));
+    }
+    let framed: Vec<(&str, &str)> = pairs
+        .iter()
+        .filter_map(|(p, f)| f.as_deref().map(|f| (f, p.as_str())))
+        .collect();
+    let mut blobs = view.files_at(&framed).into_iter();
+    for (path, frame) in &pairs {
+        let here = std::fs::read_to_string(root.join(path)).ok();
+        let there = if frame.is_some() {
+            blobs.next().flatten()
+        } else {
+            None
+        };
         match (here, there) {
             (None, Some(_)) => {
-                absent_here.insert(c.path.clone());
+                absent_here.insert(path.clone());
             }
             (Some(h), Some(t)) if h != t => {
-                drifted.insert(c.path.clone());
+                drifted.insert(path.clone());
             }
             // (Some, None): the frame is unfetched or the path did not exist
             // there. Nothing is provable, so nothing is claimed — `relation`
@@ -658,6 +825,218 @@ pub struct Envelope {
     /// `verify-answer`, which is where the claim becomes falsifiable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     caller_relation: Option<CallerRelation>,
+    /// ORDER 1947-pnst — the served ledger is missing plan commits that the
+    /// fetched trunk has. lenovinha 2026-11-01: plan_next served a main
+    /// checkout parked 18 days back on a work branch, every offered row was
+    /// already claimed elsewhere, and nothing in the answer said so. Like
+    /// `skipped_sources` this is an OMISSION, not a citation weakness, so it
+    /// gets its own field and leaves `confidence` alone (796-4ydb); the
+    /// answer's second line also states it, since that is what an agent reads.
+    /// Absent when the ledger is current or no trunk ref is fetched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stale_ledger: Option<StaleLedger>,
+    /// ORDER 2768-hdq8 — why this answer is NOT the complete synthesis the
+    /// pipeline set out to produce (local-experts-router-pipeline R11). A
+    /// degraded answer is still a cited, verifiable answer, so `confidence`
+    /// is left alone; the field exists so a cache keys on a type, never on
+    /// the digest's prose. Absent on a complete answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    degraded: Option<Degraded>,
+    /// ORDER 2778-rds6 (R12) — which stage, rung and model produced this
+    /// answer. Ids, counts and enums only, never prompt or answer text.
+    /// Absent on answers that no grounded pipeline produced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answered_by: Option<AnsweredBy>,
+    /// ORDER 2870-3339 — [`VERIFY_ANSWER_LINE`] or [`VERIFY_REFUSAL_LINE`]
+    /// by confidence, on every envelope (see [`verify_line_for`]).
+    #[serde(default)]
+    verify: String,
+}
+
+/// ORDER 2768-hdq8 — the typed reason an answer is a fallback. Any value
+/// means "do not cache": a repeat must re-attempt synthesis (R11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Degraded {
+    /// Synthesis missed the tier budget; the cited retrieval-only digest
+    /// was served instead.
+    SynthesisTimedOut,
+    /// The synthesis endpoint failed; retrieval-only digest served.
+    SynthesisUnavailable,
+    /// The model answered but cited none of the retrieved keys; its prose
+    /// was discarded for the retrieval-only digest. Superseded by
+    /// `VerificationFailed` since the model is no longer asked to cite
+    /// (2778-rds6); kept so stored envelopes still deserialize.
+    ProseUncited,
+    /// ORDER 2778-rds6 (R10/R11): every explanation the ladder produced
+    /// failed the code verifier; the cited excerpts were served instead.
+    VerificationFailed,
+    /// ORDER 2778-rds6 (R11): the explainer said the excerpts do not hold
+    /// the answer; "don't know" with the scored excerpts, not escalated.
+    ModelRefused,
+}
+
+/// ORDER 2778-rds6 (R12) — the stage that produced an Experts answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerStage {
+    /// The small explainer's explanation passed the verifier.
+    Explainer,
+    /// The explanation came from the next larger rung after two failures.
+    Escalated,
+    /// Cited retrieval-only excerpts, no prose.
+    Excerpts,
+    /// Typed "don't know": nothing cleared the floor, or the model refused.
+    DontKnow,
+}
+
+/// ORDER 2778-rds6 (R12) — where the explainer ran. `Unknown` until the
+/// router reports placement (other rows of local-experts-router-pipeline).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerDevice {
+    Cpu,
+    Gpu,
+    #[default]
+    Unknown,
+}
+
+/// ORDER 2778-rds6 (R12) — the serving engine. `Unknown` until reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerEngine {
+    Ollama,
+    LlamaCpp,
+    #[default]
+    Unknown,
+}
+
+/// ORDER 2778-rds6 (R11/R12) — why a stage was not taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SkipReason {
+    /// No larger rung is configured at all.
+    NoLargerRung,
+    /// A larger rung exists but loading it would evict the main lane's model.
+    WouldEvictMain,
+    /// A larger rung exists but does not fit the free memory.
+    DoesNotFit,
+    /// The remaining tier budget cannot cover another attempt.
+    BudgetSpent,
+    /// The model refused; a correct refusal is not escalated.
+    ModelRefused,
+    /// The explainer endpoint failed.
+    ExplainerUnavailable,
+    /// The explainer missed the tier budget.
+    ExplainerTimedOut,
+    /// Retrieval found nothing above the floor, so no explainer ran.
+    BelowFloor,
+    /// ORDER 2778-zczq — the Local Router refused the Experts call because
+    /// it was busy (an Experts call never waits in the busy back-off).
+    RouterBusy,
+}
+
+/// ORDER 2778-zczq — which way expert-serve's own model calls went. The
+/// router on localhost:13306 is the default; direct is the typed fallback
+/// when no router answers `/health`, and the loop guard keeps a
+/// `tillandsias-experts/*` model from going back through the router.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModelRoute {
+    /// Through the Local Router, tagged lane=expert.
+    Router,
+    /// No router answered `/health`: straight to the configured endpoint.
+    DirectNoRouter,
+    /// The configured model is a `tillandsias-experts/*` model, which the
+    /// router hands back to expert-serve: routing it would loop.
+    DirectLoopGuard,
+}
+
+/// ORDER 2778-rds6 (R12) — one stage not taken, and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedStage {
+    pub stage: AnswerStage,
+    pub reason: SkipReason,
+}
+
+/// ORDER 2778-rds6 (R12) — `answered_by`. `rung` and `model` are ids
+/// (`explain-small`, a model tag); `None` when no model answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnsweredBy {
+    pub stage: AnswerStage,
+    pub rung: Option<String>,
+    pub model: Option<String>,
+    pub device: AnswerDevice,
+    pub engine: AnswerEngine,
+    /// Explainer calls made (0 when none ran).
+    pub attempts: u8,
+    /// True only when the returned prose passed the code verifier.
+    pub verified: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<SkippedStage>,
+    /// Why each rejected explanation failed the verifier, in attempt order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejections: Vec<Rejection>,
+    /// ORDER 2778-zczq — the route the model calls took; `None` when the
+    /// caller did not resolve one (CLI paths, tests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<ModelRoute>,
+}
+
+/// ORDER 2778-rds6 (R10) — why the code verifier rejected an explanation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Rejection {
+    /// A number, identifier, path or quoted string occurs in no excerpt.
+    InventedToken,
+    /// A MUST / MUST NOT / never / at most (or a Yes/No) is inverted
+    /// against the supporting span.
+    InvertedModal,
+    /// No checkable token, and the excerpts lack the question's key terms.
+    Ungrounded,
+    /// No sentence could be attached to any excerpt.
+    NoSupport,
+}
+
+/// ORDER 1947-pnst — how far the served ledger lags the fetched trunk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaleLedger {
+    pub trunk_ref: String,
+    pub trunk_commit: String,
+    pub head_commit: String,
+    pub plan_commits_missing: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trunk_date: Option<String>,
+}
+
+/// The trunk a served ledger is compared with, overridable for other
+/// projects and fixtures.
+pub const DEFAULT_TRUNK_REF: &str = "refs/remotes/origin/linux-next";
+
+/// ORDER 1947-pnst — compare the checkout at `root` with `trunk_ref`.
+/// `None` when they agree on `plan/`, or when either cannot be resolved
+/// (no git, no fetched trunk): nothing is claimed that git cannot show.
+pub fn stale_ledger(root: &Path, trunk_ref: &str) -> Option<StaleLedger> {
+    let view = crate::gitref::GitView::new(root);
+    let head = view.head()?;
+    let trunk = view.resolve_commit(trunk_ref)?;
+    if head == trunk {
+        return None;
+    }
+    let missing = view.count_missing(&head, &trunk, "plan")?;
+    if missing == 0 {
+        return None;
+    }
+    Some(StaleLedger {
+        trunk_ref: trunk_ref.to_string(),
+        head_date: view.commit_date(&head),
+        trunk_date: view.commit_date(&trunk),
+        trunk_commit: trunk,
+        head_commit: head,
+        plan_commits_missing: missing,
+    })
 }
 
 impl Envelope {
@@ -682,9 +1061,13 @@ impl Envelope {
             citations,
             freshness,
             confidence,
+            verify: verify_line_for(confidence).to_string(),
             citation_root: None,
             skipped_sources: Vec::new(),
             caller_relation: None,
+            stale_ledger: None,
+            degraded: None,
+            answered_by: None,
         }
     }
 
@@ -697,9 +1080,13 @@ impl Envelope {
             citations: Vec::new(),
             freshness,
             confidence: Confidence::Unsupported,
+            verify: VERIFY_REFUSAL_LINE.to_string(),
             citation_root: None,
             skipped_sources: Vec::new(),
             caller_relation: None,
+            stale_ledger: None,
+            degraded: None,
+            answered_by: None,
         }
     }
 
@@ -745,6 +1132,16 @@ impl Envelope {
     pub fn freshness(&self) -> &Freshness {
         &self.freshness
     }
+    /// Derived from `confidence`, so a deserialized envelope cannot carry
+    /// the wrong line for its kind.
+    pub fn verify_line(&self) -> &'static str {
+        verify_line_for(self.confidence)
+    }
+    /// ORDER 2870-3339 — stamp the age against the forge's HEAD at `root`.
+    pub fn with_age_against(mut self, root: &Path) -> Self {
+        self.freshness = self.freshness.aged_against(root);
+        self
+    }
     pub fn confidence(&self) -> Confidence {
         self.confidence
     }
@@ -772,6 +1169,62 @@ impl Envelope {
             }
         }
         self
+    }
+
+    /// ORDER 2768-hdq8 — mark this answer as a fallback (R11: never cached).
+    pub fn with_degraded(mut self, reason: Degraded) -> Self {
+        self.degraded = Some(reason);
+        self
+    }
+
+    /// `Some` when this answer is a fallback rather than a complete synthesis.
+    pub fn degraded(&self) -> Option<Degraded> {
+        self.degraded
+    }
+
+    /// ORDER 2778-rds6 (R12) — stamp who answered.
+    pub fn with_answered_by(mut self, by: AnsweredBy) -> Self {
+        self.answered_by = Some(by);
+        self
+    }
+
+    /// ORDER 2778-rds6 (R12) — who answered, when a pipeline produced it.
+    pub fn answered_by(&self) -> Option<&AnsweredBy> {
+        self.answered_by.as_ref()
+    }
+
+    /// ORDER 1947-pnst — mark an answer computed from a ledger that lags
+    /// trunk. The verdict is the answer's second line, so a reader that never
+    /// looks past `answer` still sees it. `None` is a no-op.
+    pub fn with_stale_ledger(mut self, stale: Option<StaleLedger>) -> Self {
+        if let Some(s) = stale {
+            let short = |c: &str| c.chars().take(9).collect::<String>();
+            // Line 2, after the answer's own header line, which consumers
+            // pin (litmus-expert-groundtruth-harness reads line 1).
+            let (head_line, rest) = match self.answer.split_once('\n') {
+                Some((h, r)) => (h.to_string(), r.to_string()),
+                None => (self.answer.clone(), String::new()),
+            };
+            self.answer = format!(
+                "{head_line}\nSTALE LEDGER: this answer comes from {} ({}), which is missing {} \
+                 plan commit(s) that {} has ({}, {}). Rows shown may already be claimed or \
+                 closed; fetch and read trunk, and run tillandsias-plan script run \
+                 scripts/lua/check-claims-across-branches.lua -- <id> before claiming.\n{}",
+                short(&s.head_commit),
+                s.head_date.as_deref().unwrap_or("date unknown"),
+                s.plan_commits_missing,
+                s.trunk_ref,
+                short(&s.trunk_commit),
+                s.trunk_date.as_deref().unwrap_or("date unknown"),
+                rest
+            );
+            self.stale_ledger = Some(s);
+        }
+        self
+    }
+
+    pub fn stale_ledger(&self) -> Option<&StaleLedger> {
+        self.stale_ledger.as_ref()
     }
 
     /// ORDER 801-g9nn — attach the reader's position. See the field doc for why
@@ -1525,18 +1978,41 @@ pub fn answer_question(ledger: &Ledger, question: &str, source_rel: &str) -> Env
                 .unwrap_or(0);
             let rows = crate::forgotten::forgotten_rows(ledger, now, 0);
             let total = rows.len();
-            let packets: Vec<&serde_yaml::Value> = rows
-                .iter()
-                .take(*limit)
-                .filter_map(|(_, _, _, _, id, _)| ledger.resolve(id))
-                .collect();
+            // Order 1962-69mn: take `limit` CITABLE rows in rank order rather
+            // than truncating first, so uncitable top rows cannot crowd out
+            // citable ones; the skipped ones are named in the headline.
+            let mut packets: Vec<&serde_yaml::Value> = Vec::new();
+            let mut skipped: Vec<String> = Vec::new();
+            for (_, _, _, _, id, _) in &rows {
+                if packets.len() == *limit {
+                    break;
+                }
+                let Some(p) = ledger.resolve(id) else {
+                    continue;
+                };
+                let pid = ledger.id_of(p);
+                if packet_row_citations(ledger, &pid, Vec::new(), source_rel).is_some() {
+                    packets.push(p);
+                } else {
+                    skipped.push(pid);
+                }
+            }
+            let skipped_note = if skipped.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " {} higher-ranked row(s) skipped as uncitable: {}.",
+                    skipped.len(),
+                    skipped.join(", ")
+                )
+            };
             (
                 format!(
                     "the {} least-noticed ready packets of {total} (deterministic projection: \
                      age since last event, never-leased, low blocking weight). No inference \
                      endpoint was consulted, so this is the unphrased list rather than a refusal. \
                      Ranked at now-epoch {now}; `forgotten --now-epoch {now}` reproduces this \
-                     exact set.",
+                     exact set.{skipped_note}",
                     packets.len()
                 ),
                 packets,
@@ -1864,7 +2340,7 @@ pub enum OwnershipScope {
 ///
 /// ONE COMPUTATION, TWO READERS, on purpose. [`answer_next`] built this fold
 /// inline and consumed only the KEY SET; the arrival-routing check (order
-/// 831-ezea, `scripts/check-arrival-routing.sh`) needs the same fold plus the
+/// 831-ezea, `scripts/lua/check-arrival-routing.lua`) needs the same fold plus the
 /// owner names, and re-deriving "who owns this file" beside the selector is
 /// exactly how an invariant with two implementations acquires two answers.
 /// 831-ezea's own design note claims a second copy already exists at
@@ -1927,6 +2403,21 @@ pub fn answer_next(
     limit: Option<usize>,
     source_rel: &str,
 ) -> Envelope {
+    answer_next_excluding(ledger, role, release, limit, source_rel, &BTreeSet::new())
+}
+
+/// [`answer_next`] minus the orders in `overlaid`: the live coordinator claim
+/// overlays another host holds (1826-gi8e). An overlay is never authoritative
+/// (the git claim event still flips status), so it only hides a row from this
+/// answer; it never changes the ledger.
+pub fn answer_next_excluding(
+    ledger: &Ledger,
+    role: Option<&str>,
+    release: Option<&str>,
+    limit: Option<usize>,
+    source_rel: &str,
+    overlaid: &BTreeSet<String>,
+) -> Envelope {
     let freshness = ledger
         .source_path()
         .map(|p| Freshness::for_corpus(p, ledger.corpus_files()))
@@ -1972,6 +2463,13 @@ pub fn answer_next(
                 None => release_is_active,
             };
             release_ok
+                && !overlaid.contains(&id)
+                // An order may be a YAML number (`order: 903`), as rendered below.
+                && !p.get("order").is_some_and(|v| match v {
+                    serde_yaml::Value::Number(n) => overlaid.contains(&n.to_string()),
+                    serde_yaml::Value::String(s) => overlaid.contains(s),
+                    _ => false,
+                })
                 && crate::str_field(p, "kind") != Some("milestone")
                 && !criteria_holders.contains(&id)
                 && ledger.dependencies_of(&id).is_some_and(|d| d.is_empty())
@@ -1983,7 +2481,9 @@ pub fn answer_next(
         .collect();
     eligible.sort_by_key(|p| next_ranking_key(ledger, p));
     let total_eligible = eligible.len();
-    eligible.truncate(limit);
+    // Order 1962-69mn: no truncation here. Rows are offered in rank order
+    // until `limit` CITABLE rows are collected; an uncitable row is skipped
+    // and named, so five uncitable top rows cannot blank the answer.
 
     let role_part = role
         .map(|r| format!(" for pickup_role '{r}'"))
@@ -1999,13 +2499,14 @@ pub fn answer_next(
         );
     }
 
-    let mut body = format!(
-        "next claimable work{role_part} in desired_release '{release}' (top {} of {} eligible):\n",
-        eligible.len(),
-        total_eligible
-    );
+    let mut rows = String::new();
+    let mut offered = 0usize;
+    let mut uncitable: Vec<String> = Vec::new();
     let mut citations = Vec::new();
-    for (rank, p) in eligible.iter().enumerate() {
+    for p in eligible.iter() {
+        if offered == limit {
+            break;
+        }
         let id = ledger.id_of(p);
         let order = p
             .get("order")
@@ -2032,17 +2533,31 @@ pub fn answer_next(
         }
         let Some(row_citations) = packet_row_citations(ledger, &id, fields, source_rel) else {
             // Same rule as every other row surface: a row we cannot point at
-            // is a row we do not offer as a claim.
+            // is a row we do not offer as a claim. It is named, not lost.
+            uncitable.push(id);
             continue;
         };
         citations.extend(row_citations);
-        body.push_str(&format!(
+        offered += 1;
+        rows.push_str(&format!(
             "{}. {order}\t{id}\twhy: {}\n   next: {}\n",
-            rank + 1,
+            offered,
             why.join(", "),
             next_action_snippet(p)
         ));
     }
+
+    let mut body = format!(
+        "next claimable work{role_part} in desired_release '{release}' (top {offered} of {total_eligible} eligible):\n"
+    );
+    if !uncitable.is_empty() {
+        body.push_str(&format!(
+            "NOTE: {} higher-ranked row(s) skipped as uncitable — no source span could be located for them: {}\n",
+            uncitable.len(),
+            uncitable.join(", ")
+        ));
+    }
+    body.push_str(&rows);
 
     // The committed budget is structural (bounded rows x bounded snippets),
     // and enforced: a result that cannot fit is truncated at a row boundary
@@ -2252,7 +2767,12 @@ mod tests {
     use std::path::PathBuf;
 
     fn repo_root() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+        // Runtime read (1590-j20f, 1609-nay5): a compile-time env! path names the
+        // checkout that compiled this binary, which a shared target may reuse.
+        PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo test sets CARGO_MANIFEST_DIR"),
+        )
+        .join("../..")
     }
 
     fn live_ledger() -> Ledger {
@@ -2621,7 +3141,7 @@ events:
     /// the ref it names lives in the shared common directory.
     #[test]
     fn head_sha_resolves_through_a_worktree_commondir_layout() {
-        let d = std::env::temp_dir().join(format!("tilland-commondir-{}", std::process::id()));
+        let d = crate::test_scratch::path(format!("tilland-commondir-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let sha = "1234567890abcdef1234567890abcdef12345678";
         std::fs::create_dir_all(d.join("main/.git/refs/heads")).expect("mkdir");
@@ -2691,6 +3211,104 @@ events:
             a.answer()
         );
         assert!(a.answer().len() <= NEXT_ANSWER_BYTE_BUDGET);
+    }
+
+    /// ORDER 1826-gi8e — a live coordinator overlay on the top-ranked row
+    /// hides it from `next`, and nothing else changes. An empty overlay is
+    /// byte-identical to plain `answer_next`.
+    /// Order 1962-69mn: five uncitable ready p0 rows (a flow-style fragment
+    /// has no `- packet_id:` line to span) rank above one citable p1. Pre-fix:
+    /// FAILS — the top five were truncated before the citability check, so the
+    /// answer had no citations and downgraded to unsupported.
+    #[test]
+    fn plan_next_falls_through_past_uncitable_top_rows() {
+        let d = crate::test_scratch::path(format!("tilland-69mn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("plan/index.d")).unwrap();
+        std::fs::write(
+            d.join("plan/index.yaml"),
+            "plan_index:\n  steps:\n    - packet_id: citable-p1\n      order: 950\n      status: ready\n      desired_release: v9.9\n      priority: p1\n      pickup_role: linux\n      title: \"The citable one\"\n",
+        )
+        .unwrap();
+        let rows: Vec<String> = (0..5)
+            .map(|i| format!("{{packet_id: flow-p0-{i}, order: 94{i}, status: ready, desired_release: v9.9, priority: p0, pickup_role: linux, title: t}}"))
+            .collect();
+        std::fs::write(
+            d.join("plan/index.d/20261102t0900z-aaaa-h1.yaml"),
+            format!("packets: [{}]\n", rows.join(", ")),
+        )
+        .unwrap();
+        let ledger = Ledger::load_with_fragments(&d.join("plan/index.yaml")).expect("loads");
+        let r = answer_next(
+            &ledger,
+            Some("linux"),
+            Some("v9.9"),
+            None,
+            "plan/index.yaml",
+        );
+        let text = r.answer();
+        assert!(!text.starts_with("unsupported"), "{text}");
+        assert!(text.contains("950\tcitable-p1"), "cites the p1: {text}");
+        assert!(text.contains("(top 1 of 6 eligible)"), "{text}");
+        assert!(
+            text.contains("flow-p0-0") && text.contains("uncitable"),
+            "names the skipped rows: {text}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+
+        // With citable top rows the answer is byte-identical to before.
+        let fix = repo_root()
+            .join("openspec/litmus-tests/groundtruth/fixtures/plan-next/plan/index.yaml");
+        let ledger = Ledger::load_with_fragments(&fix).expect("fixture loads");
+        let a = answer_next(&ledger, None, None, None, "plan/index.yaml");
+        assert!(!a.answer().contains("uncitable"), "{}", a.answer());
+        assert!(
+            a.answer().contains("(top 5 of 6 eligible)"),
+            "{}",
+            a.answer()
+        );
+    }
+
+    #[test]
+    fn plan_next_omits_an_overlaid_order() {
+        let fix = repo_root()
+            .join("openspec/litmus-tests/groundtruth/fixtures/plan-next/plan/index.yaml");
+        let ledger = Ledger::load_with_fragments(&fix).expect("fixture loads");
+        let plain = answer_next(&ledger, None, None, None, "plan/index.yaml");
+        let top = plain
+            .answer()
+            .lines()
+            .find_map(|l| l.strip_prefix("1. "))
+            .and_then(|l| l.split('\t').next())
+            .expect("a first row")
+            .to_string();
+        let none = answer_next_excluding(
+            &ledger,
+            None,
+            None,
+            None,
+            "plan/index.yaml",
+            &BTreeSet::new(),
+        );
+        assert_eq!(plain.answer(), none.answer());
+        let hidden = answer_next_excluding(
+            &ledger,
+            None,
+            None,
+            None,
+            "plan/index.yaml",
+            &BTreeSet::from([top.clone()]),
+        );
+        assert!(
+            !hidden.answer().contains(&format!("{top}\t")),
+            "overlaid {top} still listed: {}",
+            hidden.answer()
+        );
+        assert!(
+            hidden.answer().contains("(top 5 of 5 eligible)"),
+            "{}",
+            hidden.answer()
+        );
     }
 
     /// THE LOAD-BEARING RULE. Zero citations renders as `unsupported`, and no
@@ -2775,7 +3393,7 @@ events:
     /// difference is load-bearing: the selector excludes ACTIVE CLAIMS, the
     /// arrival rule reads every OPEN row. A regression that collapsed
     /// `OpenRows` onto `ActiveClaims` would leave
-    /// `scripts/check-arrival-routing.sh` reporting green over an almost-empty
+    /// `scripts/lua/check-arrival-routing.lua` reporting green over an almost-empty
     /// set on any ledger where nothing happens to be in flight — the exact
     /// green-over-nothing failure 831-ezea was filed against.
     #[test]
@@ -2837,7 +3455,10 @@ events:
         let obj = v.as_object().expect("envelope is a JSON object");
         let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
         keys.sort();
-        assert_eq!(keys, vec!["answer", "citations", "confidence", "freshness"]);
+        assert_eq!(
+            keys,
+            vec!["answer", "citations", "confidence", "freshness", "verify"]
+        );
         assert_eq!(obj["confidence"], serde_json::json!("exact"));
         assert!(obj["freshness"]["source_commit"].is_string());
         assert!(obj["freshness"]["indexed_at"].is_string());
@@ -3744,6 +4365,182 @@ events:
                 .as_object()
                 .expect("citation object")
                 .contains_key("commit")
+        );
+    }
+
+    /// ORDER 1947-pnst, the lenovinha 2026-11-01 shape: the served checkout
+    /// sits on an old commit while the fetched trunk carries newer plan
+    /// commits (a claim on a row the selector still offers). The verdict
+    /// names both commits and the count; pre-fix the answer said nothing and
+    /// the envelope had no such field.
+    #[test]
+    fn a_ledger_behind_trunk_is_named_stale_and_a_current_one_is_not() {
+        let r = crate::gitref::testrepo::repo("pnst-stale");
+        r.write("plan/index.yaml", "packets: []\n");
+        let old = r.commit("ledger as of the parked checkout");
+        r.write("src/unrelated.rs", "fn main() {}\n");
+        let code_only = r.commit("a code-only commit");
+        r.write("plan/index.d/claim.yaml", "packets: []\n");
+        let trunk = r.commit("another host claims a row");
+        r.git(&["update-ref", "refs/remotes/origin/linux-next", &trunk]);
+        let trunk_ref = DEFAULT_TRUNK_REF;
+
+        // Parked 2 commits back: one of them touches plan/.
+        r.checkout(&old);
+        let stale = stale_ledger(r.path(), trunk_ref).expect("behind trunk on plan/");
+        assert_eq!(stale.head_commit, old);
+        assert_eq!(stale.trunk_commit, trunk);
+        assert_eq!(stale.plan_commits_missing, 1);
+        assert!(stale.head_date.is_some() && stale.trunk_date.is_some());
+
+        let env =
+            Envelope::unsupported("no claimable work", Freshness::new(old.clone(), "x".into()))
+                .with_stale_ledger(Some(stale));
+        let lines: Vec<&str> = env.answer().lines().collect();
+        assert!(
+            lines[0].starts_with("unsupported:"),
+            "line 1 stays the header"
+        );
+        assert!(lines[1].starts_with("STALE LEDGER:"), "{}", env.answer());
+        assert!(lines[1].contains(&old[..9]) && lines[1].contains(&trunk[..9]));
+        assert!(lines[1].contains("missing 1 plan commit"));
+        let v = serde_json::to_value(&env).unwrap();
+        assert_eq!(v["stale_ledger"]["plan_commits_missing"], 1);
+        assert_eq!(
+            v["confidence"], "unsupported",
+            "confidence is untouched (796-4ydb)"
+        );
+
+        // Missing only a code commit: the ledger is current.
+        r.git(&["update-ref", "refs/remotes/origin/linux-next", &code_only]);
+        assert_eq!(stale_ledger(r.path(), trunk_ref), None);
+        // On trunk itself: current, and the envelope serializes as before.
+        r.git(&["update-ref", "refs/remotes/origin/linux-next", &trunk]);
+        r.checkout(&trunk);
+        assert_eq!(stale_ledger(r.path(), trunk_ref), None);
+        let clean = Envelope::unsupported("x", Freshness::new(trunk.clone(), "x".into()))
+            .with_stale_ledger(None);
+        assert!(
+            serde_json::to_value(&clean)
+                .unwrap()
+                .get("stale_ledger")
+                .is_none()
+        );
+        // No fetched trunk: nothing is claimed.
+        assert_eq!(stale_ledger(r.path(), "refs/remotes/origin/absent"), None);
+    }
+}
+
+/// ORDER 2870-3339 — every answer states its index's age against HEAD and
+/// carries the verify line; unknowns are typed tokens, never omissions.
+#[cfg(test)]
+mod age_2870 {
+    use super::*;
+    use crate::gitref::testrepo;
+
+    fn env_with(commit: &str) -> Envelope {
+        Envelope::unsupported(
+            "fixture",
+            Freshness::new(commit.to_string(), "2026-12-14T00:00:00Z".to_string()),
+        )
+    }
+
+    #[test]
+    fn an_index_two_commits_behind_reports_two_and_the_verify_line() {
+        let r = testrepo::repo("age-behind");
+        r.write("a.txt", "a");
+        let src = r.commit("index built here");
+        r.write("a.txt", "b");
+        r.commit("one");
+        r.write("a.txt", "c");
+        let head = r.commit("two");
+        let v = serde_json::to_value(env_with(&src).with_age_against(r.path())).unwrap();
+        assert_eq!(v["freshness"]["source_commit"], src.as_str());
+        assert_eq!(v["freshness"]["indexed_at"], "2026-12-14T00:00:00Z");
+        assert_eq!(v["freshness"]["age"]["head_commit"], head.as_str());
+        assert_eq!(v["freshness"]["age"]["commits_behind"], 2);
+        assert_eq!(v["freshness"]["age"]["days_behind"], 0);
+        assert_eq!(v["verify"], VERIFY_REFUSAL_LINE);
+    }
+
+    /// Byte-exact lines by answer kind; negative control: a cited answer
+    /// never carries the refusal line, a refusal never the answer line.
+    #[test]
+    fn each_answer_kind_carries_its_exact_line_and_never_the_other() {
+        let f = || Freshness::new("abc".into(), "t".into());
+        let cite = Citation::new(
+            "plan/index.yaml".into(),
+            1,
+            1,
+            CitationKind::Plan,
+            Default::default(),
+        );
+        let cited = Envelope::supported("x", vec![cite], Confidence::Exact, f());
+        let refused = Envelope::unsupported("y", f());
+        let downgraded = Envelope::supported("x", vec![], Confidence::Exact, f());
+        let line = |e: &Envelope| serde_json::to_value(e).unwrap()["verify"].clone();
+        assert_eq!(line(&cited), VERIFY_ANSWER_LINE);
+        assert_ne!(line(&cited), VERIFY_REFUSAL_LINE);
+        assert_eq!(line(&refused), VERIFY_REFUSAL_LINE);
+        assert_ne!(line(&refused), VERIFY_ANSWER_LINE);
+        assert_eq!(line(&downgraded), VERIFY_REFUSAL_LINE);
+        assert_eq!(
+            VERIFY_ANSWER_LINE,
+            "Before you edit, claim or decide on this, open each cited path:line span (read_file) and confirm it says this; retrieved by a small model, may be stale."
+        );
+        assert_eq!(
+            VERIFY_REFUSAL_LINE,
+            "No answer from Local Experts. Do not guess: find the source with grep_code or find_files, then read it with read_file."
+        );
+    }
+
+    #[test]
+    fn negative_control_an_index_at_head_is_zero_behind() {
+        let r = testrepo::repo("age-at-head");
+        r.write("a.txt", "a");
+        let head = r.commit("only");
+        let v = serde_json::to_value(env_with(&head).with_age_against(r.path())).unwrap();
+        assert_eq!(v["freshness"]["age"]["commits_behind"], 0);
+        assert_eq!(v["freshness"]["age"]["days_behind"], 0);
+    }
+
+    #[test]
+    fn an_unknown_head_or_commit_is_a_typed_token_never_omitted() {
+        let not_repo = crate::test_scratch::path(format!("age-2870-norepo-{}", std::process::id()));
+        std::fs::create_dir_all(&not_repo).unwrap();
+        let v = serde_json::to_value(env_with("deadbeef").with_age_against(&not_repo)).unwrap();
+        assert_eq!(v["freshness"]["age"]["head_commit"], AGE_HEAD_UNRESOLVED);
+        assert_eq!(v["freshness"]["age"]["commits_behind"], AGE_HEAD_UNRESOLVED);
+        let _ = std::fs::remove_dir_all(&not_repo);
+
+        let r = testrepo::repo("age-unknown-src");
+        r.write("a.txt", "a");
+        r.commit("only");
+        let v = serde_json::to_value(env_with("unknown").with_age_against(r.path())).unwrap();
+        assert_eq!(
+            v["freshness"]["age"]["days_behind"],
+            AGE_SOURCE_COMMIT_UNKNOWN
+        );
+        let gone = "0123456789abcdef0123456789abcdef01234567";
+        let v = serde_json::to_value(env_with(gone).with_age_against(r.path())).unwrap();
+        assert_eq!(
+            v["freshness"]["age"]["commits_behind"],
+            AGE_SOURCE_NOT_IN_HISTORY
+        );
+        // Never aged at all: still present, typed.
+        let v = serde_json::to_value(env_with(gone)).unwrap();
+        assert_eq!(v["freshness"]["age"]["days_behind"], AGE_NOT_COMPUTED);
+    }
+
+    #[test]
+    fn an_envelope_from_outside_without_the_new_fields_still_carries_them() {
+        let raw = r#"{"answer":"unsupported: x","citations":[],"confidence":"unsupported",
+            "freshness":{"source_commit":"abc","indexed_at":"t"}}"#;
+        let e: Envelope = serde_json::from_str(raw).unwrap();
+        assert_eq!(e.verify_line(), VERIFY_REFUSAL_LINE);
+        assert_eq!(
+            e.freshness().age().days_behind(),
+            &AgeCount::Unknown(AGE_NOT_COMPUTED.into())
         );
     }
 }

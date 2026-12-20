@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga for the hourly fleet pass's shell-to-lua debt item (macuahuitl-fedora).
+packets:
+  - packet_id: port-check-running-image-freshness-sh-to-lua
+    order: 2669-gp3e
+    status: in_progress
+    kind: cleanup
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [shell-to-lua, podman]
+    size: S
+    title: |
+      Port scripts/check-running-image-freshness.sh (order 422) to scripts/lua and repoint its fixture, gate step 1010 and litmus
+    context: |
+      A shell-to-lua item: the gate behind order 422 (a running container serving a pre-fix image).
+      Callers: scripts/lua/test-running-image-freshness.lua (gate step 1010-2272-cuxh) and
+      litmus-running-image-freshness.yaml, whose shape steps grep the script's source.
+    exit_criteria:
+      - 'On yoga the Lua check prints the .sh output line for line, plus one verdict line, over the live containers and for usage, --require-running and a current image; exit codes 0/1/2/3 are kept.'
+      - 'The fixture runs the Lua check and passes; disabling the stale-tag detection fails its negative control (case 3).'
+      - 'The .sh is deleted; gate step 1010 and the litmus name the Lua file; the .sh leaves its floors.'
+    unscoreable: 'a port; the fixture is its own proof'
+    related: [2272-cuxh, 2607-9ffc, 2668-z9rn]
+    next_action: Land the work ref.

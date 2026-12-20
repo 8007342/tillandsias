@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo (linux-immutable, Silverblue) on 2026-12-01: one joining host's capability row wedged every host's plan pushes.
+packets:
+  - packet_id: fragments-to-trunk-strict-fold-wedges-on-a-pending-capability-row
+    order: 2509-qibr
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [plan, ledger, onboarding, testing]
+    estimated_hours: 2
+    owned_files:
+      - scripts/push-plan-fragments-to-trunk.sh
+      - crates/tillandsias-plan/src/fragments.rs
+    related: [1128-4ffr, 850-bif2, 846-idhn]
+    title: |
+      push-plan-fragments-to-trunk.sh --strict-fragments refuses a PENDING capability row, so one joining host blocks every host's plan pushes
+    context: |
+      On 2026-12-01, memo's first capability row landed as a fragment (#1801,
+      plan/index.d/20261201t011235z-capabilities-memo.yaml). Then memo's smoke-record fragment push was refused with
+      `refused:fragments-to-trunk:trunk-fold:refusing (--strict-fragments): 1 fragment entry the fold could not use`.
+      The dropped entry was "a capabilities: row for memo/bare-metal — the compacted base carries no row for that host and locus".
+      1128-4ffr classified exactly this drop as PENDING (not lost, not malformed) and made release-preflight let it
+      through (scripts/test-pending-capability-row-does-not-wedge.sh). The trunk-push path never got that allowance.
+      Every host's fragment push folds trunk, so all of them were refused until the row was moved into the base by hand (2509-qibr, this PR).
+    verifiable_closure: |
+      A fixture plants a first-ever host's capabilities fragment in a scaffold trunk, then pushes an unrelated
+      event fragment with scripts/push-plan-fragments-to-trunk.sh. It expects success, with the pending row named
+      as pending, not refused. A malformed row (no host.host_id) must still be refused. The first arm fails on today's script.
+    unscoreable: "unpinnable-until-the-guard-exists: the future litmus is scripts/test-fragments-to-trunk-pending-capability-row-does-not-wedge.sh, written red first in the same commit as the fix"
+    next_action: Write the scaffold fixture red, then apply 1128-4ffr's PENDING/MALFORMED split in the trunk-fold step.

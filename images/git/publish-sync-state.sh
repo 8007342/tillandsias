@@ -46,6 +46,10 @@
 #   heads-current                every exported head is at or ahead of its
 #                                tracking twin
 #   heads-behind/<n>             <n> exported heads are behind theirs
+#   heads-diverged/<n>           whole-mirror only (no branch named): <n> work
+#                                heads differ from their twins and the reconcile
+#                                pass could not prove upstream held them (1606-25nf);
+#                                each is named at refs/tillandsias/diverged/<ref>
 #   heads-unknown/no-tracking-data
 #                                the mirror has no tracking refs at all, so the
 #                                question CANNOT be answered here
@@ -119,16 +123,33 @@ behind_heads=0
 tracked_heads=0
 tracking_total=0
 diverged_work=0
+diverged_list=""
 
 for _tr in $(git -C "$MIRROR" for-each-ref --format='%(refname)' refs/remotes/origin 2>/dev/null); do
     tracking_total=$((tracking_total + 1))
 done
 
-for _ref in $(git -C "$MIRROR" for-each-ref --format='%(refname)' refs/heads 2>/dev/null); do
-    _short="${_ref#refs/heads/}"
+# 1977-xpus: both ref lists with their SHAs in two calls, joined here. A head
+# whose SHA equals its tracking twin is tracked and 0 behind with no git spawn;
+# only a differing pair takes the rev-list path below. The loop used to spawn
+# rev-parse and rev-list per head: ~3.5 s on the tillandsias mirror, ahead of
+# READY on every start (measured on yoga 2026-11-03).
+_pairs="$(
+    { git -C "$MIRROR" for-each-ref --format='T %(refname:lstrip=3) %(objectname)' refs/remotes/origin 2>/dev/null
+      git -C "$MIRROR" for-each-ref --format='H %(refname:lstrip=2) %(objectname)' refs/heads 2>/dev/null
+    } | awk '$1 == "T" { t[$2] = $3; next }
+             $1 == "H" && ($2 in t) { print $2, ($3 == t[$2] ? "same" : "differ") }'
+)"
+_old_ifs="$IFS"
+IFS='
+'
+for _pair in $_pairs; do
+    IFS="$_old_ifs"
+    _short="${_pair% *}"
+    _ref="refs/heads/${_short}"
     _track="refs/remotes/origin/${_short}"
-    git -C "$MIRROR" rev-parse --verify --quiet "$_track" >/dev/null 2>&1 || continue
     tracked_heads=$((tracked_heads + 1))
+    [ "${_pair##* }" = "differ" ] || continue
     _n="$(git -C "$MIRROR" rev-list --count "${_ref}..${_track}" 2>/dev/null)" || _n=0
     [ -n "$_n" ] || _n=0
     [ "$_n" -gt 0 ] || continue
@@ -138,13 +159,17 @@ for _ref in $(git -C "$MIRROR" for-each-ref --format='%(refname)' refs/heads 2>/
     case "$_short" in
         work/*) [ "$_ahead" -gt 0 ] && _diverged_work=1 ;;
     esac
-    [ "$_diverged_work" -eq 1 ] && diverged_work=$((diverged_work + 1))
+    if [ "$_diverged_work" -eq 1 ]; then
+        diverged_work=$((diverged_work + 1))
+        diverged_list="${diverged_list} ${_short}"
+    fi
     if [ -n "$BRANCH" ]; then
         [ "$_short" = "$BRANCH" ] && behind_heads=$((behind_heads + 1))
     elif [ "$_diverged_work" -eq 0 ]; then
         behind_heads=$((behind_heads + 1))
     fi
 done
+IFS="$_old_ifs"
 
 # A named branch with no tracking twin cannot be answered: that is unknown,
 # never current. The scope was the whole question.
@@ -159,6 +184,17 @@ if [ "$tracking_total" -eq 0 ]; then
 elif [ "$behind_heads" -gt 0 ]; then
     STATE="heads-behind"
     DETAIL="$behind_heads"
+# BEGIN-1606-DIVERGED
+elif [ -z "$BRANCH" ] && [ "$diverged_work" -gt 0 ]; then
+    # ORDER 1606-25nf: the whole-mirror verdict is never heads-current while a
+    # work head differs from its twin. The reconcile pass follows every
+    # rewrite upstream provably held, so what remains here is a head carrying
+    # commits no upstream value ever held, or one with no twin history to
+    # judge by. A push scoped to one branch (1350-ku7v) is still answered for
+    # that branch alone.
+    STATE="heads-diverged"
+    DETAIL="$diverged_work"
+# END-1606-DIVERGED
 else
     STATE="heads-current"
     DETAIL=""
@@ -185,6 +221,24 @@ else
     # stale sync-state the same way it treats an absent upstream-auth verdict:
     # as not-current, which fails closed.
     log_msg "WARNING: could not publish $NEW_REF in $MIRROR"
+fi
+
+# ORDER 1606-25nf: each diverged work ref is also named where a forge can read
+# it, refs/tillandsias/diverged/<work-ref> -> the exported head's commit, so
+# taken-by and forge scans can tell a dead or un-relayed tip from a live one.
+# Markers for refs no longer diverged are pruned in the same pass. A
+# branch-scoped call does not touch them: it answers for one branch.
+if [ -z "$BRANCH" ]; then
+    for _d in $diverged_list; do
+        _dh="$(git -C "$MIRROR" rev-parse --verify --quiet "refs/heads/${_d}" 2>/dev/null)" || continue
+        git -C "$MIRROR" update-ref "refs/tillandsias/diverged/${_d}" "$_dh" 2>/dev/null \
+            || log_msg "WARNING: could not publish refs/tillandsias/diverged/${_d}"
+    done
+    for _old in $(git -C "$MIRROR" for-each-ref --format='%(refname)' refs/tillandsias/diverged 2>/dev/null); do
+        _o="${_old#refs/tillandsias/diverged/}"
+        case " $diverged_list " in *" $_o "*) continue ;; esac
+        git -C "$MIRROR" update-ref -d "$_old" 2>/dev/null || true
+    done
 fi
 
 if [ "$diverged_work" -gt 0 ]; then

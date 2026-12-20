@@ -164,6 +164,19 @@ refuse. **Format:** nothing to change.
   project's landing tool); the default branch advances only by pull request
   from the integration branch.
 
+**Bundle pull requests at levels 1 and 2, because every landing pays a whole
+gate.** Group items that share readers, a domain or a gate step into one pull
+request:
+
+- one commit per item, each with its own test;
+- a title that names every item;
+- after a failure, split out only the failing commit.
+
+A landing tool may merge small pull requests only together (Tillandsias'
+`scripts/land-queue.sh` defers a tiny one as `deferred:tiny-awaiting-train`
+until it has a partner, and exempts `p0`/`p1` in the title). That is a wait,
+not a failure.
+
 ## 7 — When the answer looks wrong
 
 - `derived=0` on a project you know is busy → you have not fetched, or the

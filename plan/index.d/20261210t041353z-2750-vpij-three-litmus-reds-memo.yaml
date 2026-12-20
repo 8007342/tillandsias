@@ -1,0 +1,39 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+- packet_id: three-local-experts-router-litmus-red-on-linux-next
+  order: 2750-vpij
+  status: in_progress
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  owner_host: linux
+  pickup_role: linux
+  capability_tags: [forge, lemonade, router, litmus]
+  related: [2609-kncz, 2587-rbsy, 2207-vswc, 2749-mune]
+  title: "three Local Experts/router litmus red on linux-next"
+  context: |
+    Reproduced on linux-next b7443cba5 (toolbox for node):
+    1 test-local-experts-lemonade-backend arm 17 - STALE TEST. 2609-kncz deliberately moved both forge
+      builders from lemonade_relay_forge_env(armed()) to lemonade_relay_forge_env(relay_env_live())
+      (armed() || Linux host mode); linux_relay_tests.rs pins that and forbids the old call. The Lua arm still
+      counts the retired spelling, so it finds 0.
+    2 test-mcp-server-resilience - NOT RED. The script takes a mode (sigpipe|malformed); run bare it prints
+      fail:usage-sigpipe-or-malformed by design. Both modes pass; litmus:mcp-server-request-fault-isolation
+      always passes one. The earlier report ran it without a mode.
+    3 test-forge-opencode-router-mode arm 8 - STALE TEST FAKE. Since 2587-rbsy the router GETs <base>/health
+      (lemond's residency report) before routing; the fixture's fake Lemonade JSON.parse()s the empty body of
+      that GET, crashes, and every later request is ECONNREFUSED, so the route header reads none.
+  next_action: >-
+    Arm 17 counts relay_env_live() and asserts relay_env_live still includes armed(); the fake Lemonade answers
+    GET /health in lemond's shape and 404s other GETs. No assertion weakened.
+  exit_criteria:
+    - "Both reds shown red on linux-next and green after; the resilience script green in both modes."
+    - "The bound specs containing them pass, and ./build.sh --check."
+  verifiable_closure: "tillandsias-plan script run scripts/lua/test-local-experts-lemonade-backend.lua; scripts/lua/test-forge-opencode-router-mode.lua (toolbox, node)"
+  unscoreable: "fixture-scored: the two Lua fixtures above"
+  notes: |
+    size: S
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-10T04:13:53Z", host: memo, summary: "filed from the coordinator's brief: three reds that would block the next cut"}
+  - {type: claimed, ts: "2026-12-10T04:13:53Z", host: memo, summary: "claimed by memo on work/2750-vpij"}

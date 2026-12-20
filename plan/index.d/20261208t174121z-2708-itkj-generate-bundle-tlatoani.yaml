@@ -1,0 +1,20 @@
+packets:
+  - packet_id: port-generate-scripts-to-lua
+    order: 2708-itkj
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, telemetry]
+    estimated_hours: 3
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:generate-dashboard"
+    owned_files: [scripts/generate-dashboard.sh, scripts/lua/generate-dashboard.lua, scripts/lua/test-generate-dashboard.lua, scripts/generate-evidence-bundle.sh]
+    title: |
+      Port the generate-* scripts to Lua as one bundle: generate-dashboard.sh, then generate-evidence-bundle.sh (generate-repo-key.sh is credential work and out of this lane)
+    context: |
+      generate-dashboard measured byte-identical to the .sh on 2026-12-08 (tlatoanis-macbook-air) on a 26-row metrics file with floats, missing and null fields and other images, on an empty forge series, and in the 766-7zqf refusal case.
+    exit_criteria:
+      - both .sh are deleted and every caller runs the .lua
+      - each port has a fixture with a mutant arm

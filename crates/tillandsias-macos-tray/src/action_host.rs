@@ -266,6 +266,23 @@ fn spawn_and_reap(mut command: std::process::Command, what: &'static str) {
     }
 }
 
+/// 1642-cc54 (5b loop guard): the loud line for a second automatic rebuild in a
+/// row. It names the likely cause so the defect is visible in tray.log and in
+/// the record file `--diagnose` reports, instead of a silent loop that costs
+/// the sign-ins on every launch.
+fn consecutive_unclean_rebuild_line(image_root: &std::path::Path) -> String {
+    format!(
+        "[tillandsias-tray] DEFECT (1642-cc54): two unclean stops in a row, so the workspace \
+         was rebuilt again and the sign-ins lost again. Likely cause: the clean power-off \
+         path was not reached (no token-verified `tillandsias-clean-off` line on the console \
+         before the stop; check console.log and the `Quit:` lines). Every quit will keep \
+         rebuilding until it is fixed. Record: {}",
+        image_root
+            .join(tillandsias_vm_layer::vz::AUTO_REBUILD_RECORD_FILE)
+            .display()
+    )
+}
+
 // parity-surface: notification.provisioning-failed
 fn notify_provisioning_failed(reason: &str) {
     // AppleScript single-quote-escape so a `'` in the reason doesn't
@@ -393,7 +410,7 @@ fn secure_control_wire_mode() -> Result<SecureWireMode, String> {
 
 type GuestWireStream = Box<dyn tillandsias_control_wire::transport::AsyncReadWrite + Unpin + Send>;
 
-enum ControlWireStream {
+pub(crate) enum ControlWireStream {
     Plain(GuestWireStream),
     Secure(Box<EncryptedStream<GuestWireStream>>),
 }
@@ -478,7 +495,37 @@ where
     }
 }
 
-async fn open_control_wire_stream(
+/// Order 1925-tdlv: collect a pending Vault handover over a short connection
+/// of its own, so the push reader's client is never shared. Best-effort and
+/// loud: the status stream must not be lost to a failed collect.
+async fn collect_vault_handover_on_ready(vz: &VzRuntime) {
+    use tillandsias_control_wire::transport::{CONTROL_WIRE_VSOCK_PORT, Transport};
+    use tillandsias_host_shell::vsock_client::Client;
+    let stream =
+        match open_control_wire_stream(vz, CONTROL_WIRE_VSOCK_PORT, Duration::from_secs(5)).await {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("[tillandsias-tray] vault handover on Ready: connect: {e}");
+                return;
+            }
+        };
+    let mut client = Client::from_stream(
+        Box::new(stream),
+        Transport::Vsock {
+            cid: TILLANDSIAS_GUEST_CID,
+            port: CONTROL_WIRE_VSOCK_PORT,
+        },
+    );
+    if let Err(e) = client.handshake().await {
+        eprintln!("[tillandsias-tray] vault handover on Ready: handshake: {e}");
+        return;
+    }
+    if let Err(e) = crate::installation_uuid::capture_vault_handover(&mut client).await {
+        eprintln!("[tillandsias-tray] vault handover on Ready: {e}");
+    }
+}
+
+pub(crate) async fn open_control_wire_stream(
     vz: &VzRuntime,
     port: u32,
     timeout: Duration,
@@ -575,6 +622,45 @@ async fn open_control_wire_stream(
 ///
 /// @trace spec:vsock-transport,
 ///        plan/steps/20-macos-tray-v0_0_1.md (m4 sub-task B slice 4)
+/// Tell the guest where the host-native inference endpoint is, and read its
+/// ONE answer (order 1509-kf4d). The guest acks with
+/// `IssueAck { seq_acked }` or answers `Error`. Anything else means the frame
+/// belongs to someone else, so say so instead of treating it as success.
+/// Best-effort: every outcome is logged and none fails the caller.
+async fn set_vsock_forward_target(
+    client: &mut tillandsias_host_shell::vsock_client::Client,
+    port: u32,
+) {
+    use tillandsias_control_wire::{ControlEnvelope, ControlMessage, WIRE_VERSION};
+
+    let seq = client.allocate_seq();
+    let env = ControlEnvelope {
+        wire_version: WIRE_VERSION,
+        seq,
+        // CID 2 is the host as seen from the guest. Carried in the message
+        // rather than assumed guest-side so the value is greppable from one end.
+        body: ControlMessage::SetVsockForwardTarget { cid: 2, port },
+    };
+    match client.request(&env).await {
+        Ok(reply) => match reply.body {
+            ControlMessage::IssueAck { seq_acked } if seq_acked == seq => {}
+            ControlMessage::Error { code, message, .. } => tracing::warn!(
+                port,
+                error = %describe_wire_error(code, &message),
+                "the guest refused the host-native inference target"
+            ),
+            other => tracing::warn!(
+                port,
+                reply = ?other,
+                "unexpected reply to SetVsockForwardTarget (expected IssueAck for seq {seq})"
+            ),
+        },
+        Err(err) => {
+            tracing::warn!(%err, port, "could not set the guest's host-native inference target")
+        }
+    }
+}
+
 async fn poll_vm_status_once(
     vz: &VzRuntime,
 ) -> Result<(tillandsias_control_wire::VmPhase, bool, Option<String>), String> {
@@ -629,17 +715,7 @@ async fn poll_vm_status_once(
     if let Ok(port_s) = std::env::var("TILLANDSIAS_HOST_VSOCK_PORT")
         && let Ok(port) = port_s.trim().parse::<u32>()
     {
-        let set_env = ControlEnvelope {
-            wire_version: WIRE_VERSION,
-            seq: client.allocate_seq(),
-            // CID 2 is the host as seen from the guest. Carried in the
-            // message rather than assumed guest-side so the value is
-            // greppable from one end.
-            body: ControlMessage::SetVsockForwardTarget { cid: 2, port },
-        };
-        if let Err(err) = client.request(&set_env).await {
-            tracing::warn!(%err, port, "could not set the guest's host-native inference target");
-        }
+        set_vsock_forward_target(&mut client, port).await;
     }
 
     let envelope = ControlEnvelope {
@@ -694,14 +770,119 @@ async fn poll_vm_status_once(
 /// @trace spec:vsock-transport,
 ///        plan/issues/control-socket-protocol-convergence-2026-05-25.md (Q2),
 ///        plan/steps/20-macos-tray-v0_0_1.md (m4 sub-task B slice 20)
-async fn request_vm_shutdown(vz: &VzRuntime, drain_timeout: Duration) -> Result<(), String> {
+async fn request_vm_shutdown(
+    vz: &VzRuntime,
+    drain_timeout: Duration,
+    progress: &ShutdownProgress,
+) -> Result<(), String> {
+    use tillandsias_control_wire::transport::CONTROL_WIRE_VSOCK_PORT;
+
+    const RTT_BUDGET: Duration = Duration::from_secs(3);
+
+    shutdown_over(
+        open_control_wire_stream(vz, CONTROL_WIRE_VSOCK_PORT, RTT_BUDGET),
+        drain_timeout,
+        progress,
+        SHUTDOWN_HANDSHAKE_BUDGET,
+    )
+    .await
+}
+
+/// ORDER 1498-fn96. The step of the in-VM shutdown request in flight. Quit
+/// bounds the whole request at 10 s, and before this a timeout said only "no
+/// reply within 10s": every Quit during a forge build force-stopped the VM with
+/// no named cause. The marker lets the timeout line say WHICH step stalled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShutdownStage {
+    Connect = 0,
+    Handshake = 1,
+    Request = 2,
+    Reply = 3,
+}
+
+impl ShutdownStage {
+    fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Handshake,
+            2 => Self::Request,
+            3 => Self::Reply,
+            _ => Self::Connect,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Connect => "connect",
+            Self::Handshake => "handshake",
+            Self::Request => "request",
+            Self::Reply => "reply",
+        }
+    }
+
+    fn meaning(self) -> &'static str {
+        match self {
+            Self::Connect => "the vsock connect to the guest's control wire did not complete",
+            Self::Handshake => "connected, but the guest sent no HelloAck",
+            Self::Request => "the guest is not reading the shutdown request",
+            Self::Reply => "the guest took the shutdown request and sent no reply",
+        }
+    }
+}
+
+/// Shared between the bounded request and the caller that reports its timeout.
+#[derive(Clone, Default)]
+pub(crate) struct ShutdownProgress(Arc<std::sync::atomic::AtomicU8>);
+
+impl ShutdownProgress {
+    fn set(&self, stage: ShutdownStage) {
+        self.0
+            .store(stage as u8, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) fn get(&self) -> ShutdownStage {
+        ShutdownStage::from_u8(self.0.load(std::sync::atomic::Ordering::SeqCst))
+    }
+}
+
+/// The plain Hello/HelloAck is bounded on its own: it was unbounded, so a guest
+/// that accepted the connection and stayed silent ate the whole 10 s Quit budget.
+const SHUTDOWN_HANDSHAKE_BUDGET: Duration = Duration::from_secs(3);
+
+/// What the Quit drain logs when the whole request outruns its budget.
+pub(crate) fn shutdown_no_reply_line(budget: Duration, stage: ShutdownStage) -> String {
+    format!(
+        "[tillandsias-tray] Quit: in-VM shutdown request got no reply within {}s — stalled at \
+         stage {}: {} (proceeding to VZ.requestStop)",
+        budget.as_secs(),
+        stage.name(),
+        stage.meaning()
+    )
+}
+
+/// The guest's VmShutdownRequest arm closes the connection without replying
+/// (headless vsock_server.rs: "closing connection (drain happens via signal
+/// path)"). That is an ack in all but name, so it is named, not reported as a
+/// failed read.
+pub(crate) const SHUTDOWN_CLOSED_WITHOUT_ACK: &str = "the guest closed the control wire without an \
+     ack after taking the shutdown request (its VmShutdownRequest arm drains via the signal path)";
+
+/// The staged request over any opener, so a fake guest can drive every stage.
+async fn shutdown_over<F, S>(
+    open: F,
+    drain_timeout: Duration,
+    progress: &ShutdownProgress,
+    handshake_budget: Duration,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = Result<S, String>>,
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     use tillandsias_control_wire::transport::{CONTROL_WIRE_VSOCK_PORT, Transport};
     use tillandsias_control_wire::{ControlEnvelope, ControlMessage, WIRE_VERSION};
     use tillandsias_host_shell::vsock_client::Client;
 
-    const RTT_BUDGET: Duration = Duration::from_secs(3);
-
-    let stream = open_control_wire_stream(vz, CONTROL_WIRE_VSOCK_PORT, RTT_BUDGET).await?;
+    progress.set(ShutdownStage::Connect);
+    let stream = open.await.map_err(|e| format!("stage connect: {e}"))?;
 
     let mut client = Client::from_stream(
         Box::new(stream),
@@ -710,10 +891,17 @@ async fn request_vm_shutdown(vz: &VzRuntime, drain_timeout: Duration) -> Result<
             port: CONTROL_WIRE_VSOCK_PORT,
         },
     );
-    client
-        .handshake()
-        .await
-        .map_err(|e| format!("control-wire handshake: {e}"))?;
+    progress.set(ShutdownStage::Handshake);
+    match tokio::time::timeout(handshake_budget, client.handshake()).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => return Err(format!("stage handshake: control-wire handshake: {e}")),
+        Err(_) => {
+            return Err(format!(
+                "stage handshake: the guest sent no HelloAck within {}s",
+                handshake_budget.as_secs()
+            ));
+        }
+    }
 
     let seq = client.allocate_seq();
     let envelope = ControlEnvelope {
@@ -724,10 +912,19 @@ async fn request_vm_shutdown(vz: &VzRuntime, drain_timeout: Duration) -> Result<
             drain_timeout_ms: drain_timeout.as_millis().min(u32::MAX as u128) as u32,
         },
     };
-    let reply = client
-        .request(&envelope)
+    progress.set(ShutdownStage::Request);
+    client
+        .send_envelope(&envelope)
         .await
-        .map_err(|e| format!("VmShutdownRequest: {e}"))?;
+        .map_err(|e| format!("stage request: VmShutdownRequest: {e}"))?;
+    progress.set(ShutdownStage::Reply);
+    let reply = match client.next_envelope().await {
+        Ok(reply) => reply,
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+            return Err(SHUTDOWN_CLOSED_WITHOUT_ACK.to_string());
+        }
+        Err(e) => return Err(format!("stage reply: VmShutdownRequest: {e}")),
+    };
 
     match reply.body {
         // Per the wire convention (other handlers' shape): an Ok
@@ -841,6 +1038,110 @@ async fn poll_cloud_projects_once(
     }
 }
 
+/// Order 1719-83po: one-shot CloudflareLoginStatusRequest, asked only on an
+/// event (the login session closing). Every failure maps to Unknown: a guest
+/// that doesn't advertise the request, a wire error, or an Error reply. The
+/// item is then shown disabled, never as a login the tray hasn't ruled out.
+async fn poll_cloudflare_login_once(
+    vz: &VzRuntime,
+) -> tillandsias_host_shell::menu_state::CloudflareLoginState {
+    use tillandsias_control_wire::transport::{CONTROL_WIRE_VSOCK_PORT, Transport};
+    use tillandsias_control_wire::{ControlEnvelope, ControlMessage, WIRE_VERSION};
+    use tillandsias_host_shell::menu_state::CloudflareLoginState;
+    use tillandsias_host_shell::vsock_client::Client;
+    let Ok(stream) =
+        open_control_wire_stream(vz, CONTROL_WIRE_VSOCK_PORT, Duration::from_secs(5)).await
+    else {
+        return CloudflareLoginState::Unknown;
+    };
+    let mut client = Client::from_stream(
+        Box::new(stream),
+        Transport::Vsock {
+            cid: TILLANDSIAS_GUEST_CID,
+            port: CONTROL_WIRE_VSOCK_PORT,
+        },
+    );
+    if client.handshake().await.is_err()
+        || !client
+            .server_caps()
+            .iter()
+            .any(|c| c == "CloudflareLoginStatusRequest")
+    {
+        return CloudflareLoginState::Unknown;
+    }
+    let seq = client.allocate_seq();
+    let envelope = ControlEnvelope {
+        wire_version: WIRE_VERSION,
+        seq,
+        body: ControlMessage::CloudflareLoginStatusRequest { seq },
+    };
+    match client.request(&envelope).await.map(|r| r.body) {
+        Ok(ControlMessage::CloudflareLoginStatusReply { logged_in, .. }) => {
+            CloudflareLoginState::from_reply(logged_in)
+        }
+        _ => CloudflareLoginState::Unknown,
+    }
+}
+
+/// Order 1955-cfhf: hand the host-held loopback callback line to the guest's
+/// waiting `--cloudflare-login` (`CloudflareCallbackForward`, acked with
+/// `IssueAck`). Sent only when the guest advertises the variant. The line is
+/// a single-use code, never a token; it is not logged here.
+async fn forward_cloudflare_callback(
+    vz: &VzRuntime,
+    cb: &tillandsias_host_shell::cloudflare_callback::Callback,
+) -> Result<(), String> {
+    use tillandsias_control_wire::ControlMessage;
+    use tillandsias_control_wire::transport::{CONTROL_WIRE_VSOCK_PORT, Transport};
+    use tillandsias_host_shell::vsock_client::Client;
+    let stream = open_control_wire_stream(vz, CONTROL_WIRE_VSOCK_PORT, Duration::from_secs(5))
+        .await
+        .map_err(|e| format!("control wire: {e}"))?;
+    let mut client = Client::from_stream(
+        Box::new(stream),
+        Transport::Vsock {
+            cid: TILLANDSIAS_GUEST_CID,
+            port: CONTROL_WIRE_VSOCK_PORT,
+        },
+    );
+    client
+        .handshake()
+        .await
+        .map_err(|e| format!("handshake: {e}"))?;
+    if !client
+        .server_caps()
+        .iter()
+        .any(|c| c == "CloudflareCallbackForward")
+    {
+        return Err("the guest does not accept CloudflareCallbackForward (older headless)".into());
+    }
+    let seq = client.allocate_seq();
+    let envelope = tillandsias_host_shell::cloudflare_callback::forward_envelope(seq, cb);
+    match client.request(&envelope).await.map(|r| r.body) {
+        Ok(ControlMessage::IssueAck { .. }) => Ok(()),
+        Ok(other) => Err(format!("unexpected reply {}", other.kind())),
+        Err(e) => Err(format!("request: {e}")),
+    }
+}
+
+/// Order 1719-83po: write an observed Cloudflare login state; true when the
+/// menu must be rebuilt. Answers arrive only on events (Ready, the login
+/// session closing), each final, so a confirmed answer always replaces the
+/// local LoggingIn, and Unknown never overwrites a confirmed answer (the
+/// shared `CloudflareLoginState::settled_by`, also used by the Windows tray).
+fn apply_cloudflare_login_state(
+    observed: tillandsias_host_shell::menu_state::CloudflareLoginState,
+    menu_state: &Arc<Mutex<tillandsias_host_shell::menu_state::MenuState>>,
+) -> bool {
+    let mut guard = menu_state.lock().unwrap();
+    let next = guard.cloudflare_login.settled_by(observed);
+    if guard.cloudflare_login == next {
+        return false;
+    }
+    guard.cloudflare_login = next;
+    true
+}
+
 /// One-shot GithubLoginStatusRequest over the in-VM control wire. Mirrors
 /// `tillandsias-windows-tray::notify_icon::refresh_github_login` but
 /// drives the macOS-specific `GuestTransport` backend over VZ virtio-vsock.
@@ -912,7 +1213,7 @@ async fn poll_github_login_once(
 
 /// Default vsock CID for the Tillandsias guest. Matches what the
 /// in-VM headless binds; the host always connects to this CID.
-const TILLANDSIAS_GUEST_CID: u32 = 3;
+pub(crate) const TILLANDSIAS_GUEST_CID: u32 = 3;
 
 /// Status-chip text the wire-degradation branch of
 /// `spawn_vm_status_poller` writes when `poll_vm_status_once` fails
@@ -926,6 +1227,65 @@ const TILLANDSIAS_GUEST_CID: u32 = 3;
 /// sequence (windows-260722-5 Tlatoāni-approved wording: U+1F7E0
 /// LARGE ORANGE CIRCLE + " Reconnecting to your workspace…").
 const WIRE_UNREACHABLE_CHIP_TEXT: &str = "\u{1F7E0} Reconnecting to your workspace\u{2026}";
+
+/// Order 2641-m7qf: how long the VZ machine may sit Stopped/Error, while the
+/// status poll fails, before the tray declares it failed. v56.12.6.1 polled a
+/// stopped VM for an hour, logging only "no longer live" every 30 s, because a
+/// guest that died BEFORE it first answered never left the cold-boot
+/// "still connecting" path. Bounded well under the row's 5 minutes.
+pub(crate) const DEAD_VM_GRACE: Duration = Duration::from_secs(60);
+
+/// The chip once the VM is declared failed: what happened and what clears it.
+pub(crate) const VM_STOPPED_CHIP_TEXT: &str =
+    "\u{1F534} Workspace VM stopped \u{2014} quit and reopen Tillandsias";
+
+/// A VZ state that cannot come back on its own: Stopped (0) or Error (3).
+/// `None` (no handle: a deliberate stop took it) is not ours to judge.
+pub(crate) fn vz_state_is_dead(state: Option<isize>) -> bool {
+    matches!(state, Some(0) | Some(3))
+}
+
+/// 2641-m7qf: tracks how long the VM has been dead and fires ONCE when it
+/// crosses `DEAD_VM_GRACE`. Any live observation resets it.
+#[derive(Debug, Default)]
+pub(crate) struct DeadVmWatch {
+    since: Option<std::time::Instant>,
+    declared: bool,
+}
+
+impl DeadVmWatch {
+    /// `Some(dead_for)` exactly once: the first dead observation at or past the
+    /// grace. `None` otherwise, including every later observation.
+    pub(crate) fn observe(&mut self, dead: bool, now: std::time::Instant) -> Option<Duration> {
+        if !dead {
+            *self = Self::default();
+            return None;
+        }
+        let since = *self.since.get_or_insert(now);
+        let dead_for = now.saturating_duration_since(since);
+        if !self.declared && dead_for >= DEAD_VM_GRACE {
+            self.declared = true;
+            return Some(dead_for);
+        }
+        None
+    }
+
+    /// Once declared, the per-poll error line is noise: the failure was named.
+    pub(crate) fn declared(&self) -> bool {
+        self.declared
+    }
+}
+
+/// The one failure line, with the VZ state's name and how long it has held.
+pub(crate) fn vm_stopped_line(state: Option<isize>, dead_for: Duration) -> String {
+    let s = state.unwrap_or(-1);
+    format!(
+        "[tillandsias-tray] VM stopped: VZ state {} ({s}) for {}s while the status poll failed; \
+         the VM is marked failed. Quit and reopen Tillandsias to boot it again (2641-m7qf)",
+        tillandsias_vm_layer::vz::vz_state_name(s),
+        dead_for.as_secs()
+    )
+}
 
 /// Curated chip shown after the VM process starts, while the host waits for the
 /// in-VM headless to answer on vsock (spec vm-provisioning-lifecycle
@@ -1079,16 +1439,14 @@ pub(crate) fn request_graceful_quit(source: &str) -> bool {
             // A short bound keeps Quit well inside it; VZ.requestStop below still
             // gives the guest VM_STOP_DRAIN to shut down.
             let budget = Duration::from_secs(10);
-            match tokio::time::timeout(budget, request_vm_shutdown(&vm, VM_STOP_DRAIN)).await {
+            // 1498-fn96: the stage marker names WHICH step a timeout stalled at.
+            let progress = ShutdownProgress::default();
+            match tokio::time::timeout(budget, request_vm_shutdown(&vm, VM_STOP_DRAIN, &progress)).await {
                 Ok(Ok(())) => eprintln!("[tillandsias-tray] Quit: in-VM headless acked shutdown request"),
                 Ok(Err(e)) => eprintln!(
                     "[tillandsias-tray] Quit: in-VM shutdown request: {e} (proceeding to VZ.requestStop)"
                 ),
-                Err(_) => eprintln!(
-                    "[tillandsias-tray] Quit: in-VM shutdown request got no reply within {}s \
-                     (proceeding to VZ.requestStop)",
-                    budget.as_secs()
-                ),
+                Err(_) => eprintln!("{}", shutdown_no_reply_line(budget, progress.get())),
             }
             // VZ.requestStop ON THE MAIN THREAD. The VM lives on the main
             // dispatch queue, and VzRuntime::stop calls requestStopWithError and
@@ -1106,12 +1464,14 @@ pub(crate) fn request_graceful_quit(source: &str) -> bool {
                     Ok(()) => eprintln!("[tillandsias-tray] Quit: VM drained cleanly"),
                     Err(e) => eprintln!("[tillandsias-tray] Quit: drain failed: {e}"),
                 }
+                crate::guest_exec_relay::remove();
                 // Bypass AppKit cleanup: the VM drain is the only critical
                 // shutdown step; NSApplication owns nothing we must flush.
                 std::process::exit(0);
             });
         } else {
             eprintln!("[tillandsias-tray] Quit: no live VM, skipping drain");
+            crate::guest_exec_relay::remove();
             std::process::exit(0);
         }
     });
@@ -1320,8 +1680,84 @@ impl TrayActionHost {
             None => None,
         };
         eprintln!("[tillandsias-tray] {label}: spawning attach worker (project={project:?})");
+        let ask_cloudflare_after = matches!(
+            intent,
+            tillandsias_host_shell::pty::PtyIntent::CloudflareLogin
+        );
+        let menu_state = ivars.menu_state.clone();
+        let status_item = ivars.status_item.clone();
+        let status_menu_item = ivars.status_menu_item.clone();
+        let self_handle = ivars.self_handle.clone();
+        let vz_after = vz.clone();
+        // Order 1955-cfhf: for Cloudflare Login the HOST holds the loopback
+        // listener (the guest's 127.0.0.1 is unreachable from Safari) and
+        // tells the guest its port through the launch environment; the one
+        // callback is forwarded over the control wire. Bound BEFORE the
+        // guest launch so the redirect names a port that already listens.
+        let host_callback = if ask_cloudflare_after {
+            match tillandsias_host_shell::cloudflare_callback::HostCallbackListener::bind() {
+                Ok(l) => Some(l),
+                Err(e) => {
+                    eprintln!(
+                        "[tillandsias-tray] cloudflare-login: no host loopback listener ({e}); the guest falls back to the QR relay"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let extra_env: Vec<(String, String)> = host_callback.iter().map(|l| l.env_pair()).collect();
+        if let Some(listener) = host_callback {
+            let vz_forward = vz.clone();
+            runtime.spawn(async move {
+                let deadline = std::time::Instant::now() + Duration::from_secs(300);
+                let served =
+                    tokio::task::spawn_blocking(move || listener.serve_one(deadline)).await;
+                match served {
+                    Ok(Ok(cb)) => {
+                        if let Err(e) = forward_cloudflare_callback(&vz_forward, &cb).await {
+                            eprintln!(
+                                "[tillandsias-tray] cloudflare-login: callback forward failed ({e})"
+                            );
+                        }
+                    }
+                    Ok(Err(e)) => {
+                        eprintln!("[tillandsias-tray] cloudflare-login: host listener ended ({e})")
+                    }
+                    Err(e) => eprintln!(
+                        "[tillandsias-tray] cloudflare-login: host listener task failed ({e})"
+                    ),
+                }
+            });
+        }
         runtime.spawn(async move {
-            let result = run_pty_attach(vz, intent, project).await;
+            let result = match run_pty_attach(vz, intent, project, extra_env).await {
+                Ok((slave_path, pump_join)) => {
+                    if ask_cloudflare_after {
+                        // Order 1719-83po: when the login session closes, ask
+                        // the guest ONCE whether a Cloudflare login is now
+                        // stored. Event-driven: no poll, no timer.
+                        tokio::spawn(async move {
+                            let _ = pump_join.await;
+                            let cf = poll_cloudflare_login_once(&vz_after).await;
+                            eprintln!(
+                                "[tillandsias-tray] cloudflare-login: session closed; state {cf:?}"
+                            );
+                            if apply_cloudflare_login_state(cf, &menu_state) {
+                                dispatch_rebuild(
+                                    &menu_state,
+                                    &status_item,
+                                    &status_menu_item,
+                                    &self_handle,
+                                );
+                            }
+                        });
+                    }
+                    Ok(slave_path)
+                }
+                Err(e) => Err(e),
+            };
             dispatch_to_main_thread(move || {
                 let _project_launch_lease = project_launch_lease;
                 match result {
@@ -1368,7 +1804,8 @@ async fn run_pty_attach(
     vz: std::sync::Arc<VzRuntime>,
     intent: tillandsias_host_shell::pty::PtyIntent,
     project: Option<String>,
-) -> Result<String, String> {
+    extra_env: Vec<(String, String)>,
+) -> Result<(String, tokio::task::JoinHandle<()>), String> {
     use std::sync::Arc;
     use std::time::Duration;
     use tillandsias_control_wire::transport::CONTROL_WIRE_VSOCK_PORT;
@@ -1503,7 +1940,13 @@ async fn run_pty_attach(
     // A project name that cannot cross the guest launch path safely is REFUSED
     // here, before any PTY or socket exists — see `validate_project_name`.
     let opts = match launch_spec(&intent, project.as_deref(), seed.0, seed.1) {
-        Ok(o) => o,
+        Ok(mut o) => {
+            // 1955-cfhf: the guest child's environment is exactly `env`.
+            o.env.extend(extra_env);
+            // 2869-gbh4: the forge learns which Mac it runs on.
+            o.env.extend(crate::host_identity::env_pairs());
+            o
+        }
         Err(refused) => {
             eprintln!("[tillandsias-tray] pty-attach: {refused}");
             let _ = std::fs::remove_file(&sock_path);
@@ -1605,8 +2048,10 @@ async fn run_pty_attach(
         });
     }
 
-    let _pump_join = pump_io(session, master);
-    Ok(slave_path)
+    // Order 1719-83po: the pump ends when the guest closes the session, the
+    // event the Cloudflare login waits on (no timer).
+    let pump_join = pump_io(session, master);
+    Ok((slave_path, pump_join))
 }
 
 /// Worker body for `startVm:`. Constructs the VzRuntime, fails fast
@@ -1743,6 +2188,7 @@ async fn run_start(
             )
         })?;
         eprintln!("[tillandsias-tray] Start VM: Fedora Cloud image ready");
+        crate::diagnose::forget_stale_vault_credentials();
     }
 
     // Host-visible boot phases (parity with windows-tray's StartingVm/
@@ -1760,11 +2206,17 @@ async fn run_start(
     // while `on_phase` consumers were live on the same runtime. `VzRuntime` is
     // `Send + 'static` (compile-asserted below), so the contract is honourable
     // rather than merely documented.
+    // 1915-vzbt: the vz-boot span starts here and ends at the first
+    // Ready-with-podman status (apply_vm_status) or a start failure.
+    crate::bringup_timer::vz_boot_started();
     {
         let vz = Arc::clone(&vz);
         let handle = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || handle.block_on(vz.start()))
-            .await
+        let started = tokio::task::spawn_blocking(move || handle.block_on(vz.start())).await;
+        if !matches!(started, Ok(Ok(()))) {
+            crate::bringup_timer::vz_boot_finished(1);
+        }
+        started
             .map_err(|e| {
                 crate::provision_error::failure_text(
                     crate::provision_error::Stage::VmStart,
@@ -2020,6 +2472,38 @@ impl TrayActionHost {
                     None,
                 );
             }
+            MenuAction::CloudflareLogin => {
+                // Order 1719-83po: mirror GitHub Login. Flip to the local
+                // "Logging in…" state, rebuild, then open the VM terminal
+                // running the paste-mode login. The answer that clears it
+                // comes when the login session closes (attach_pty).
+                let flipped = {
+                    let mut state = self.ivars().menu_state.lock().unwrap();
+                    if state.cloudflare_login
+                        == tillandsias_host_shell::menu_state::CloudflareLoginState::LoggedOut
+                    {
+                        state.cloudflare_login =
+                            tillandsias_host_shell::menu_state::CloudflareLoginState::LoggingIn;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if flipped {
+                    let ivars = self.ivars();
+                    dispatch_rebuild(
+                        &ivars.menu_state,
+                        &ivars.status_item,
+                        &ivars.status_menu_item,
+                        &ivars.self_handle,
+                    );
+                }
+                self.attach_pty(
+                    "Cloudflare login",
+                    tillandsias_host_shell::pty::PtyIntent::CloudflareLogin,
+                    None,
+                );
+            }
             // NOTE: there is deliberately NO menu arm for the guest reset —
             // the `reset-guest` leaf was an UNAPPROVED UX surface, removed
             // by operator order 2026-07-22 (tray-ux "UX curation
@@ -2108,6 +2592,9 @@ impl TrayActionHost {
             }
             *busy = true;
         }
+        // Order 1919-keyc: a booting guest holds no credentials yet, so the
+        // next status poll must deliver them rather than skip the Keychain.
+        crate::installation_uuid::note_vm_boot();
         // Idempotency: if we already hold a live VM handle, just log
         // and bail (without touching the busy flag race).
         if ivars.vm.lock().unwrap().is_some() {
@@ -2205,13 +2692,57 @@ impl TrayActionHost {
         let bar_clear_menu_item = status_menu_item_slot.clone();
 
         runtime.spawn(async move {
-            let result = run_start(
-                image_root,
-                vm_slot.clone(),
-                on_phase.as_ref(),
-                on_progress.as_ref(),
-            )
-            .await;
+            // 1642-cc54 (5b, option C): never boot a disk whose previous run
+            // did not stop cleanly. Rebuild it first, as the operator chose.
+            let rebuilt = if tillandsias_vm_layer::vz::previous_stop_was_unclean(&image_root) {
+                on_phase(crate::reset_state::REBUILD_STATUS.trim_end_matches('\u{2026}'));
+                let vz = VzRuntime::new(TILLANDSIAS_GUEST_CID, image_root.clone());
+                // Asked BEFORE the wipe (1642-cc54): it decides whether the
+                // keychain's share is kept (store on the identity disk) or
+                // cleared (store on the rootfs being destroyed).
+                let store_survives = vz.vault_store_survives_rebuild();
+                let rebuilt = crate::reset_state::run_unclean_stop_rebuild_in(
+                    crate::installation_uuid::KEYCHAIN_SERVICE,
+                    &tillandsias_core::cache_root::cache_root(),
+                    store_survives,
+                    || vz.wipe_provisioned_artifacts().map_err(|e| e.to_string()),
+                );
+                if rebuilt.is_ok() {
+                    // Fresh guest => fresh crash-loop history.
+                    let _ = std::fs::remove_file(crate::diagnose::crashloop_state_path());
+                    // Loop guard: if the clean power-off ever regresses, every
+                    // quit is unclean and every launch silently costs the
+                    // sign-ins. Two in a row is made loud, never silent.
+                    match tillandsias_vm_layer::vz::note_auto_rebuild(&image_root) {
+                        Ok(true) => eprintln!("{}", consecutive_unclean_rebuild_line(&image_root)),
+                        Ok(false) => eprintln!(
+                            "[tillandsias-tray] rebuilt the workspace after an unclean stop \
+                             (recorded in {})",
+                            image_root
+                                .join(tillandsias_vm_layer::vz::AUTO_REBUILD_RECORD_FILE)
+                                .display()
+                        ),
+                        Err(e) => eprintln!(
+                            "[tillandsias-tray] could not record the unclean-stop rebuild: {e}"
+                        ),
+                    }
+                }
+                rebuilt
+            } else {
+                Ok(())
+            };
+            let result = match rebuilt {
+                Ok(()) => {
+                    run_start(
+                        image_root,
+                        vm_slot.clone(),
+                        on_phase.as_ref(),
+                        on_progress.as_ref(),
+                    )
+                    .await
+                }
+                Err(e) => Err(e),
+            };
             // 1420-v3zt: whatever the outcome, the icon stands alone again; the
             // chip below carries the result.
             dispatch_to_main_thread(move || {
@@ -2898,6 +3429,18 @@ fn note_crashloop_observation(
     }
 }
 
+/// The last VM status event written to the tray log (order 1571-lgex), shared
+/// by the poll and push surfaces like `last_logged_phase`.
+static LAST_LOGGED_EVENT: Mutex<Option<String>> = Mutex::new(None);
+
+/// The tray-log line for a VM status event change, or `None` when the event is
+/// unchanged or absent. Pure, so the "an expired sign-in is visible in the log"
+/// property is testable without AppKit (order 1571-lgex).
+fn event_change_line(logged: Option<&str>, current: Option<&str>) -> Option<String> {
+    let current = current.filter(|e| !e.is_empty())?;
+    (logged != Some(current)).then(|| format!("[tillandsias-tray] vm-status: event={current}"))
+}
+
 /// Apply a live `VmStatus` observation — from a poll reply or an unrequested
 /// `VmStatusPush` frame — to the shared `MenuState` and status chip. Returns
 /// whether the menu needs a rebuild (podman_ready / login gating changed).
@@ -2933,6 +3476,16 @@ fn apply_vm_status(
             );
         }
     }
+    {
+        // ORDER 1571-lgex: a phase-only log hid every event change inside
+        // Ready — an expired sign-in left "Building Forge" on the chip and
+        // nothing in this log. Log each distinct event once.
+        let mut logged_event = LAST_LOGGED_EVENT.lock().unwrap();
+        if let Some(line) = event_change_line(logged_event.as_deref(), last_event) {
+            eprintln!("{line}");
+            *logged_event = last_event.map(str::to_string);
+        }
+    }
     let mut base = vm_phase_status_text(phase, podman_ready);
     // 1420-inak: a guest that FAILED provisioning used to render a bare
     // "🔴 VM failed". The guest's own record names the failing step; read it
@@ -2962,12 +3515,20 @@ fn apply_vm_status(
         let mut guard = menu_state.lock().unwrap();
         let new_login_runtime_ready =
             matches!(phase, tillandsias_control_wire::VmPhase::Ready) && podman_ready;
+        // 2760-ehdr: wake any --exec-guest call the relay is holding.
+        crate::guest_exec_relay::note_guest_ready(matches!(
+            phase,
+            tillandsias_control_wire::VmPhase::Ready
+        ));
         if guard.podman_ready != podman_ready
             || guard.login_runtime_ready != new_login_runtime_ready
         {
             guard.podman_ready = podman_ready;
             guard.login_runtime_ready = new_login_runtime_ready;
             rebuild_needed = true;
+            if new_login_runtime_ready {
+                crate::bringup_timer::vz_boot_finished(0);
+            }
         }
         // The status row is re-rendered from MenuState on every rebuild
         // (render() reads state.status_text). Without this write the state
@@ -3110,17 +3671,22 @@ async fn run_push_listener(
             if let Ok(port_s) = std::env::var("TILLANDSIAS_HOST_VSOCK_PORT")
                 && let Ok(port) = port_s.trim().parse::<u32>()
             {
-                    let set_env = ControlEnvelope {
-                        wire_version: WIRE_VERSION,
-                        seq: client.allocate_seq(),
-                        body: ControlMessage::SetVsockForwardTarget { cid: 2, port },
-                    };
-                    // Best-effort: the subscription is what this connection is
-                    // for, and an inference lane that could not be configured
-                    // must not cost the operator their status pushes.
-                if let Err(err) = client.request(&set_env).await {
-                    tracing::warn!(%err, port, "could not set the guest's host-native inference target");
-                }
+                // Best-effort: the subscription is what this connection is
+                // for, and an inference lane that could not be configured
+                // must not cost the operator their status pushes.
+                set_vsock_forward_target(&mut client, port).await;
+            }
+
+            // Order 1925-tdlv: deliver the Vault credentials on EVERY
+            // (re)connection, for the same reason as the inference target
+            // above: SC-07 suppresses the polls that used to deliver, so a
+            // delivery living only there never fires on a healthy tray, and
+            // Vault holds Ready forever. Best-effort: the subscription must
+            // not be lost to a failed delivery, and the failure is loud.
+            if let Err(e) =
+                crate::installation_uuid::deliver_credentials_on_connect(&mut client).await
+            {
+                eprintln!("[tillandsias-tray] vault credential delivery on connect: {e}");
             }
 
             let sub = ControlEnvelope {
@@ -3209,8 +3775,29 @@ async fn run_push_listener(
             tracing::debug!(%err, "cloud-projects initial-sync request failed; reconnecting");
             continue;
         }
+        // Order 1719-83po: the Ready event asks once whether a Cloudflare login
+        // is stored, and ONLY a guest that advertises the request is asked, so
+        // an older guest never sees a variant it cannot decode (the item stays
+        // Unknown, shown disabled). The reply is read by the loop below.
+        if client
+            .server_caps()
+            .iter()
+            .any(|c| c == "CloudflareLoginStatusRequest")
+        {
+            let seq = client.allocate_seq();
+            let prime_cloudflare = ControlEnvelope {
+                wire_version: WIRE_VERSION,
+                seq: client.allocate_seq(),
+                body: ControlMessage::CloudflareLoginStatusRequest { seq },
+            };
+            if let Err(err) = client.send_envelope(&prime_cloudflare).await {
+                tracing::debug!(%err, "cloudflare-login initial-sync request failed; reconnecting");
+                continue;
+            }
+        }
 
         let mut progress_log = ProgressLog::default();
+        let mut was_ready = false;
         loop {
             match client.next_envelope().await {
                 Ok(env) => match env.body {
@@ -3227,6 +3814,26 @@ async fn run_push_listener(
                         ..
                     } => {
                         vm_ever_ready.store(true, Ordering::SeqCst);
+                        // Order 1925-tdlv: Ready means Vault is unsealed, and
+                        // a Vault the guest just initialised or healed holds a
+                        // handover the host must collect before the VM stops.
+                        // The polls that collected it are suppressed under
+                        // SC-07, so collect on the transition, once.
+                        let ready_now = matches!(phase, tillandsias_control_wire::VmPhase::Ready);
+                        if ready_now && !was_ready {
+                            collect_vault_handover_on_ready(&vz).await;
+                            // 2714-v64k: announce the host Lemonade relay to
+                            // this boot (a no-op unless opted in). Spawned, so
+                            // a slow guest never stalls the status stream.
+                            let relay_vz = vz.clone();
+                            tokio::spawn(async move {
+                                if let Err(e) = crate::lemonade_relay::vz::announce(relay_vz).await
+                                {
+                                    eprintln!("[tillandsias-tray] lemonade relay announce: {e}");
+                                }
+                            });
+                        }
+                        was_ready = ready_now;
                         let rebuild_needed = apply_vm_status(
                             phase,
                             podman_ready,
@@ -3238,6 +3845,20 @@ async fn run_push_listener(
                             &status_menu_item,
                         );
                         if rebuild_needed {
+                            dispatch_rebuild(
+                                &menu_state,
+                                &status_item,
+                                &status_menu_item,
+                                &self_handle,
+                            );
+                        }
+                    }
+                    ControlMessage::CloudflareLoginStatusReply { logged_in, .. } => {
+                        let cf =
+                            tillandsias_host_shell::menu_state::CloudflareLoginState::from_reply(
+                                logged_in,
+                            );
+                        if apply_cloudflare_login_state(cf, &menu_state) {
                             dispatch_rebuild(
                                 &menu_state,
                                 &status_item,
@@ -3504,6 +4125,34 @@ fn spawn_vm_status_poller(
     // CloudRefreshRequest); see the comment at the wait site.
     let poll_request = tokio::sync::Notify::new();
     spawn_host_clock_sync_on_wake(vz.clone());
+    // Order 1794-rf3a (b): this Mac's browser reaches a guest preview through
+    // the loopback listener and the guest's vsock relay.
+    let relay_vz = vz.clone();
+    crate::preview_relay::spawn(move || {
+        let vz = relay_vz.clone();
+        async move {
+            open_control_wire_stream(
+                &vz,
+                crate::preview_relay::PREVIEW_RELAY_VSOCK_PORT,
+                Duration::from_secs(10),
+            )
+            .await
+        }
+    });
+    // Order 1897-y7j2: `--exec-guest` reaches the guest through this tray
+    // instead of refusing while the tray owns the VM.
+    let exec_vz = vz.clone();
+    crate::guest_exec_relay::spawn(move || {
+        let vz = exec_vz.clone();
+        async move {
+            open_control_wire_stream(
+                &vz,
+                tillandsias_control_wire::transport::CONTROL_WIRE_VSOCK_PORT,
+                Duration::from_secs(30),
+            )
+            .await
+        }
+    });
     tokio::spawn(run_push_listener(
         vz.clone(),
         status_text.clone(),
@@ -3524,6 +4173,10 @@ fn spawn_vm_status_poller(
         // list is a slower-changing input than VmStatus so we don't
         // need every-tick granularity.
         let mut tick: u32 = 0;
+        // 2641-m7qf: how long the VZ machine has been dead while polls fail.
+        let mut dead_vm = DeadVmWatch::default();
+        // 2641-m7qf: the one 2449-kxrb kernel reboot this session may answer.
+        let mut kernel_rebooted = false;
         // Cold-boot warmup gate: the host marks the VM "running" the instant the
         // VZ process spawns, but the in-guest vsock agent only binds once the
         // guest OS finishes booting (~10s+ later). The projects/github pollers
@@ -3618,6 +4271,7 @@ fn spawn_vm_status_poller(
 
             match poll_vm_status_once(&vz).await {
                 Ok((phase, podman_ready, last_event)) => {
+                    dead_vm.observe(false, std::time::Instant::now());
                     // A successful VmStatus reply means the in-guest vsock agent
                     // is up; from here on the projects/github poll errors are
                     // real (mid-session) and worth logging — end cold-boot
@@ -3652,14 +4306,69 @@ fn spawn_vm_status_poller(
                     // podman naturally — bounded chip flicker only on
                     // actual error ticks, no flapping when the wire
                     // is steady-state ok or steady-state broken.
-                    eprintln!("[tillandsias-tray] vm-status poll: {e}");
+                    // 2641-m7qf: ask VZ whether the machine itself is still
+                    // live. A guest that died BEFORE it first answered never
+                    // leaves the cold-boot path below, so without this the tray
+                    // polled a stopped VM for an hour and said nothing.
+                    let mut vz_state = vz.vz_state().unwrap_or(None);
+                    // 2641-m7qf: a stop the guest ASKED for (2449-kxrb, the
+                    // in-place install's first boot found an upgraded kernel)
+                    // is answered by booting it again, once per tray session,
+                    // before the watcher may call it dead.
+                    if vz_state_is_dead(vz_state) && !kernel_rebooted {
+                        match vz
+                            .reboot_if_kernel_reboot_requested(false, "tray status poll")
+                            .await
+                        {
+                            Ok(true) => {
+                                kernel_rebooted = true;
+                                dead_vm = DeadVmWatch::default();
+                                vz_state = vz.vz_state().unwrap_or(None);
+                            }
+                            Ok(false) => {}
+                            Err(why) => {
+                                if !dead_vm.declared() {
+                                    eprintln!("[tillandsias-tray] {why}");
+                                }
+                            }
+                        }
+                    }
+                    if !dead_vm.declared() {
+                        eprintln!("[tillandsias-tray] vm-status poll: {e}");
+                    }
+                    if let Some(dead_for) =
+                        dead_vm.observe(vz_state_is_dead(vz_state), std::time::Instant::now())
+                    {
+                        eprintln!("{}", vm_stopped_line(vz_state, dead_for));
+                        {
+                            let mut guard = menu_state.lock().unwrap();
+                            guard.podman_ready = false;
+                            guard.login_runtime_ready = false;
+                            guard.status_text = VM_STOPPED_CHIP_TEXT.to_string();
+                        }
+                        rebuild_needed = true;
+                        let text = VM_STOPPED_CHIP_TEXT.to_string();
+                        let chip_status_text = status_text.clone();
+                        let chip_status_item = status_item.clone();
+                        let chip_status_menu_item = status_menu_item.clone();
+                        dispatch_to_main_thread(move || {
+                            *chip_status_text.lock().unwrap() = text.clone();
+                            apply_status_text_main_thread(
+                                &text,
+                                &chip_status_item,
+                                &chip_status_menu_item,
+                            );
+                        });
+                    }
                     // First-boot poll errors mean the guest vsock agent hasn't
                     // bound yet — that is "still Connecting…", NOT a lost
                     // connection. Only show the reconnecting chip once the guest
                     // has answered at least once (vm_ever_ready); before that,
                     // leave the curated Starting/Connecting chip in place so a
                     // slow first boot never looks unhealthy.
-                    if vm_ever_ready.load(std::sync::atomic::Ordering::SeqCst) {
+                    if vm_ever_ready.load(std::sync::atomic::Ordering::SeqCst)
+                        && !dead_vm.declared()
+                    {
                         {
                             let mut guard = menu_state.lock().unwrap();
                             if guard.podman_ready || guard.login_runtime_ready {
@@ -3729,6 +4438,380 @@ fn dispatch_rebuild(
 
 #[cfg(test)]
 mod tests {
+    // ── 2641-m7qf: a dead VM is declared once, after the grace ──────────
+    #[test]
+    fn dead_vm_states_are_stopped_and_error_only() {
+        assert!(vz_state_is_dead(Some(0)), "Stopped");
+        assert!(vz_state_is_dead(Some(3)), "Error");
+        for live in [1, 2, 4, 5, 6, 7, 8, 9] {
+            assert!(!vz_state_is_dead(Some(live)), "state {live} is not dead");
+        }
+        assert!(
+            !vz_state_is_dead(None),
+            "no handle (a deliberate stop) is not ours to judge"
+        );
+    }
+
+    #[test]
+    fn dead_vm_watch_fires_once_after_the_grace() {
+        let t0 = std::time::Instant::now();
+        let mut w = DeadVmWatch::default();
+        assert_eq!(
+            w.observe(true, t0),
+            None,
+            "first dead poll starts the clock"
+        );
+        assert_eq!(
+            w.observe(true, t0 + Duration::from_secs(30)),
+            None,
+            "inside the grace"
+        );
+        assert!(!w.declared());
+        let fired = w.observe(true, t0 + DEAD_VM_GRACE);
+        assert_eq!(fired, Some(DEAD_VM_GRACE), "fires at the grace");
+        assert!(w.declared());
+        assert_eq!(
+            w.observe(true, t0 + Duration::from_secs(3600)),
+            None,
+            "never twice (the hour of v56.12.6.1)"
+        );
+        assert!(
+            DEAD_VM_GRACE <= Duration::from_secs(300),
+            "the row's bound is 5 minutes"
+        );
+    }
+
+    #[test]
+    fn dead_vm_watch_resets_on_a_live_observation() {
+        let t0 = std::time::Instant::now();
+        let mut w = DeadVmWatch::default();
+        w.observe(true, t0);
+        assert_eq!(w.observe(false, t0 + Duration::from_secs(50)), None);
+        // the clock restarts: 50 s after the reset is still inside the grace
+        assert_eq!(w.observe(true, t0 + Duration::from_secs(55)), None);
+        assert_eq!(w.observe(true, t0 + Duration::from_secs(100)), None);
+        assert!(
+            w.observe(true, t0 + Duration::from_secs(55) + DEAD_VM_GRACE)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn vm_stopped_line_names_the_state_and_the_remedy() {
+        let l = vm_stopped_line(Some(0), Duration::from_secs(90));
+        assert!(
+            l.contains("VM stopped: VZ state Stopped (0) for 90s"),
+            "{l}"
+        );
+        assert!(
+            l.contains("quit and reopen") || l.contains("Quit and reopen"),
+            "{l}"
+        );
+        assert!(l.contains("2641-m7qf"), "{l}");
+    }
+
+    /// 2641-m7qf, v56.12.10.1 darwin smoke: the in-place install's first boot
+    /// powered off on purpose for its upgraded kernel (2449-kxrb) and the status
+    /// poll marked the VM failed. The poll must answer that stop (boot again,
+    /// once) BEFORE the dead-VM watcher sees the observation, and the answer
+    /// must reset the watcher. Pinned by source, like the drain below, because
+    /// the poll cannot run without AppKit and a signed VM; the verdict itself is
+    /// tested in tillandsias-vm-layer (guest_stopped_verdict).
+    /// The ordering check, separate so the negative controls below can prove
+    /// it rejects each broken wiring rather than passing on anything.
+    fn kernel_reboot_wiring(src: &str) -> Result<(), &'static str> {
+        let body = src
+            .split("let mut dead_vm = DeadVmWatch::default();")
+            .nth(1)
+            .ok_or("no poll-loop watcher")?;
+        let ask = body
+            .find(".reboot_if_kernel_reboot_requested(")
+            .ok_or("the poll never answers a guest-requested kernel reboot")?;
+        let observe = body
+            .find("dead_vm.observe(vz_state_is_dead(vz_state)")
+            .ok_or("no dead-VM watcher")?;
+        if ask > observe {
+            return Err("the kernel-reboot answer comes after the dead declaration");
+        }
+        let answered = &body[ask..observe];
+        if !answered.contains("dead_vm = DeadVmWatch::default();") {
+            return Err("a reboot does not reset the watcher");
+        }
+        if !answered.contains("kernel_rebooted = true;") {
+            return Err("a reboot does not spend the session's one reboot");
+        }
+        if !body[..ask].contains("&& !kernel_rebooted") {
+            return Err("more than one kernel reboot per session");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_status_poll_boots_a_kernel_reboot_before_declaring_the_vm_dead() {
+        let src = include_str!("action_host.rs");
+        assert_eq!(kernel_reboot_wiring(src), Ok(()));
+        // Negative controls: each broken wiring is refused, so the check above
+        // measures the wiring and not just the presence of this file.
+        // Mutate only the poll loop's span: after the watcher's declaration,
+        // before the declaring observe.
+        let decl = "let mut dead_vm = DeadVmWatch::default();";
+        let start = src.find(decl).expect("the poll-loop watcher") + decl.len();
+        let end = start
+            + src[start..]
+                .find("dead_vm.observe(vz_state_is_dead(vz_state)")
+                .expect("the dead-VM watcher");
+        for (from, to) in [
+            (
+                "dead_vm = DeadVmWatch::default();\n",
+                "/* watcher not reset */\n",
+            ),
+            ("kernel_rebooted = true;", "/* reboot not spent */"),
+            ("&& !kernel_rebooted", "&& true"),
+            (
+                ".reboot_if_kernel_reboot_requested(",
+                ".reboot_answer_removed(",
+            ),
+        ] {
+            let mutant = format!(
+                "{}{}{}",
+                &src[..start],
+                src[start..end].replacen(from, to, 1),
+                &src[end..]
+            );
+            assert_ne!(
+                mutant, src,
+                "mutant `{from}` did not apply, so it tests nothing"
+            );
+            assert!(
+                kernel_reboot_wiring(&mutant).is_err(),
+                "the check accepted a wiring without `{from}`"
+            );
+        }
+    }
+
+    /// ORDER 1498-fn96. Quit's no-reply timeout must name the stage that
+    /// stalled. Pre-fix it printed only "got no reply within 10s". The WORDING
+    /// is asserted on the line `shutdown_no_reply_line` builds (shutdown_stages
+    /// below); this arm pins only the drain's WIRING to it, by source, because
+    /// the drain cannot run without AppKit and a signed VM (the same reason as
+    /// the three-quit-routes test below). It compiles, and fails, pre-fix.
+    #[test]
+    fn the_quit_no_reply_timeout_names_the_stalled_stage() {
+        let host = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/action_host.rs"));
+        let production = host
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("production half");
+        let drain = production
+            .split("pub(crate) fn request_graceful_quit(")
+            .nth(1)
+            .expect("drain fn");
+        let drain = &drain[..drain.find("\n}\n").expect("end of drain fn")];
+        assert!(
+            // source-pin-ok: the drain is AppKit+VM-only, so its wiring to the stage marker is the contract and cannot be driven in a unit test
+            drain.contains("shutdown_no_reply_line(budget, progress.get())"),
+            "the Quit drain's timeout arm must report the stage marker (1498-fn96)"
+        );
+    }
+
+    /// ORDER 1498-fn96: a fake guest that stalls at each stage in turn.
+    mod shutdown_stages {
+        use super::super::{
+            SHUTDOWN_CLOSED_WITHOUT_ACK, ShutdownProgress, ShutdownStage, shutdown_no_reply_line,
+            shutdown_over,
+        };
+        use futures_util::{SinkExt, StreamExt};
+        use std::time::Duration;
+        use tillandsias_control_wire::{
+            ControlEnvelope, ControlMessage, WIRE_VERSION, decode, encode,
+        };
+        use tokio::io::DuplexStream;
+
+        type Io = tokio_util::codec::Framed<DuplexStream, tokio_util::codec::LengthDelimitedCodec>;
+
+        #[derive(Clone, Copy)]
+        enum Guest {
+            /// Reads the Hello and never answers it.
+            SilentAfterHello,
+            /// Acks the Hello, then never reads again.
+            DeafAfterAck,
+            /// Acks, reads the request, never replies.
+            MuteAfterRequest,
+            /// Acks, reads the request, closes (the real guest's arm).
+            CloseAfterRequest,
+            /// Acks and replies (any non-Error reply is an ack).
+            Acks,
+        }
+
+        async fn recv(io: &mut Io) -> ControlEnvelope {
+            let frame = io.next().await.expect("frame").expect("read");
+            decode(&frame).expect("decode")
+        }
+
+        async fn reply(io: &mut Io, body: ControlMessage) {
+            let env = ControlEnvelope {
+                wire_version: WIRE_VERSION,
+                seq: 1,
+                body,
+            };
+            io.send(encode(&env).expect("encode").into())
+                .await
+                .expect("send");
+        }
+
+        /// Spawn the fake guest; returns the host end. The pipe holds 4 bytes,
+        /// less than any frame, so a guest that stops reading stalls the send.
+        fn guest(kind: Guest) -> DuplexStream {
+            let (host, guest) = tokio::io::duplex(4);
+            tokio::spawn(async move {
+                let mut io: Io = tokio_util::codec::Framed::new(
+                    guest,
+                    tillandsias_control_wire::transport::control_frame_codec(),
+                );
+                let _hello = recv(&mut io).await;
+                if matches!(kind, Guest::SilentAfterHello) {
+                    std::future::pending::<()>().await;
+                }
+                reply(
+                    &mut io,
+                    ControlMessage::HelloAck {
+                        wire_version: WIRE_VERSION,
+                        server_caps: vec![],
+                        build_version: None,
+                    },
+                )
+                .await;
+                if matches!(kind, Guest::DeafAfterAck) {
+                    let _keep = io;
+                    std::future::pending::<()>().await;
+                    return;
+                }
+                let req = recv(&mut io).await;
+                assert!(matches!(req.body, ControlMessage::VmShutdownRequest { .. }));
+                match kind {
+                    Guest::MuteAfterRequest => {
+                        let _keep = io;
+                        std::future::pending::<()>().await;
+                    }
+                    Guest::CloseAfterRequest => drop(io),
+                    _ => reply(&mut io, ControlMessage::IssueAck { seq_acked: 2 }).await,
+                }
+            });
+            host
+        }
+
+        /// Run the request under a short outer bound, as Quit does with 10 s.
+        async fn stall_stage(
+            open: impl std::future::Future<Output = Result<DuplexStream, String>>,
+        ) -> ShutdownStage {
+            let progress = ShutdownProgress::default();
+            let outer = Duration::from_millis(400);
+            let r = tokio::time::timeout(
+                outer,
+                shutdown_over(
+                    open,
+                    Duration::from_secs(60),
+                    &progress,
+                    Duration::from_secs(30),
+                ),
+            )
+            .await;
+            assert!(r.is_err(), "the fake guest must stall the request: {r:?}");
+            let stage = progress.get();
+            let line = shutdown_no_reply_line(outer, stage);
+            assert!(line.contains(&format!("stage {}", stage.name())), "{line}");
+            stage
+        }
+
+        #[tokio::test]
+        async fn a_stall_at_each_stage_is_named() {
+            assert_eq!(
+                stall_stage(std::future::pending::<Result<DuplexStream, String>>()).await,
+                ShutdownStage::Connect
+            );
+            assert_eq!(
+                stall_stage(async { Ok(guest(Guest::SilentAfterHello)) }).await,
+                ShutdownStage::Handshake
+            );
+            assert_eq!(
+                stall_stage(async { Ok(guest(Guest::DeafAfterAck)) }).await,
+                ShutdownStage::Request
+            );
+            assert_eq!(
+                stall_stage(async { Ok(guest(Guest::MuteAfterRequest)) }).await,
+                ShutdownStage::Reply
+            );
+        }
+
+        /// The handshake has its own bound now, inside Quit's 10 s.
+        #[tokio::test]
+        async fn a_silent_handshake_is_bounded_on_its_own() {
+            let progress = ShutdownProgress::default();
+            let err = shutdown_over(
+                async { Ok(guest(Guest::SilentAfterHello)) },
+                Duration::from_secs(60),
+                &progress,
+                Duration::from_millis(200),
+            )
+            .await
+            .expect_err("a silent handshake must fail at its own bound");
+            assert!(err.starts_with("stage handshake:"), "{err}");
+        }
+
+        /// The real guest's arm closes without a reply; that is named, not a read error.
+        #[tokio::test]
+        async fn a_close_without_ack_is_named() {
+            let progress = ShutdownProgress::default();
+            let err = shutdown_over(
+                async { Ok(guest(Guest::CloseAfterRequest)) },
+                Duration::from_secs(60),
+                &progress,
+                Duration::from_secs(2),
+            )
+            .await
+            .expect_err("a close is not an ack");
+            assert_eq!(err, SHUTDOWN_CLOSED_WITHOUT_ACK);
+        }
+
+        /// NEGATIVE CONTROL: a guest that answers is an ack.
+        #[tokio::test]
+        async fn a_guest_that_answers_is_an_ack() {
+            let progress = ShutdownProgress::default();
+            shutdown_over(
+                async { Ok(guest(Guest::Acks)) },
+                Duration::from_secs(60),
+                &progress,
+                Duration::from_secs(2),
+            )
+            .await
+            .expect("an answered request is an ack");
+            assert_eq!(progress.get(), ShutdownStage::Reply);
+        }
+    }
+
+    /// ORDER 1571-lgex. An event change INSIDE one phase reaches the tray log.
+    /// Measured 2026-10-09: the chip moved nowhere and the log said nothing for
+    /// the 170 s between the expired sign-in and the user's quit, because only
+    /// phase changes were logged.
+    #[test]
+    fn an_event_change_inside_one_phase_is_logged_once() {
+        use super::event_change_line;
+        assert_eq!(
+            event_change_line(Some("Building Forge"), Some("Sign-in did not finish")).as_deref(),
+            Some("[tillandsias-tray] vm-status: event=Sign-in did not finish"),
+        );
+        assert_eq!(
+            event_change_line(None, Some("Building Forge")).as_deref(),
+            Some("[tillandsias-tray] vm-status: event=Building Forge"),
+        );
+        // Once: the same event again, an absent event and an empty one are silent.
+        assert_eq!(
+            event_change_line(Some("Building Forge"), Some("Building Forge")),
+            None
+        );
+        assert_eq!(event_change_line(Some("Building Forge"), None), None);
+        assert_eq!(event_change_line(Some("Building Forge"), Some("")), None);
+    }
 
     /// 1426-cb6g / 1244-9dx3. Before an action host exists there is nothing to
     /// drain, so the shared quit must report "not handled" and let the caller
@@ -4073,6 +5156,39 @@ mod tests {
     /// list that had quietly regained a fourth, which is the shape this pin
     /// exists to catch — the tray would resubscribe to a topic whose arm no
     /// longer exists and silently drop every frame.
+    /// Order 1925-tdlv: the push subscription delivers the Vault credentials
+    /// on every (re)connect, BEFORE it subscribes, and collects the handover on
+    /// the transition to Ready. SC-07 suppresses the polls that used to do
+    /// both, so a delivery living only in a poll never fires on a healthy tray
+    /// (v56.11.1.1: Vault held Ready for good on every tray launch).
+    #[test]
+    fn the_push_subscription_delivers_and_collects_vault_credentials() {
+        // source-pin-ok: the property is placement inside run_push_listener, which only the source shows
+        let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+        let source =
+            std::fs::read_to_string(std::path::Path::new(&manifest).join("src/action_host.rs"))
+                .expect("read action_host.rs");
+        let start = source
+            .find("async fn run_push_listener(")
+            .expect("run_push_listener exists");
+        let body = &source[start..];
+        let body = &body[..body.find("\n}\n").expect("function end")];
+        let deliver = body
+            .find("deliver_credentials_on_connect(&mut client)")
+            .expect("run_push_listener must deliver on (re)connect");
+        let subscribe = body
+            .find("ControlMessage::Subscribe {")
+            .expect("run_push_listener subscribes");
+        assert!(
+            deliver < subscribe,
+            "the delivery must precede the Subscribe"
+        );
+        assert!(
+            body.contains("collect_vault_handover_on_ready(&vz)"),
+            "run_push_listener must collect the handover on the Ready transition"
+        );
+    }
+
     #[test]
     fn push_subscribe_topics_has_no_local_projects() {
         assert_eq!(
@@ -4454,6 +5570,59 @@ mod tests {
 
     /// `apply_login_state` reports a rebuild exactly on change and is
     /// idempotent on repeat (order 155 slice 2 — shared by poll + push).
+    /// Order 1719-83po: answers arrive only on events and each is final, so
+    /// a confirmed answer always lands; an unreadable one (Unknown) never
+    /// overwrites a confirmed answer, but does end a LoggingIn whose session
+    /// closed. Rebuild only on change.
+    #[test]
+    fn apply_cloudflare_login_state_follows_confirmed_answers() {
+        use tillandsias_host_shell::menu_state::CloudflareLoginState as Cf;
+        let menu_state = Arc::new(Mutex::new(
+            tillandsias_host_shell::menu_state::MenuState::initial(),
+        ));
+        let now = |m: &Arc<Mutex<tillandsias_host_shell::menu_state::MenuState>>| {
+            m.lock().unwrap().cloudflare_login
+        };
+        assert_eq!(now(&menu_state), Cf::Unknown);
+        assert!(!apply_cloudflare_login_state(Cf::Unknown, &menu_state));
+        assert!(apply_cloudflare_login_state(Cf::LoggedOut, &menu_state));
+        assert!(!apply_cloudflare_login_state(Cf::LoggedOut, &menu_state));
+        assert!(
+            !apply_cloudflare_login_state(Cf::Unknown, &menu_state),
+            "an unreadable answer keeps a confirmed LoggedOut"
+        );
+        assert_eq!(now(&menu_state), Cf::LoggedOut);
+        // The click flips LoggedOut -> LoggingIn locally; the answer at session
+        // close is final either way.
+        menu_state.lock().unwrap().cloudflare_login = Cf::LoggingIn;
+        assert!(apply_cloudflare_login_state(Cf::LoggedIn, &menu_state));
+        assert_eq!(now(&menu_state), Cf::LoggedIn);
+        assert!(!apply_cloudflare_login_state(Cf::Unknown, &menu_state));
+        assert_eq!(
+            now(&menu_state),
+            Cf::LoggedIn,
+            "Unknown never hides a stored login's absence"
+        );
+        menu_state.lock().unwrap().cloudflare_login = Cf::LoggingIn;
+        assert!(apply_cloudflare_login_state(Cf::Unknown, &menu_state));
+        assert_eq!(
+            now(&menu_state),
+            Cf::Unknown,
+            "a closed session can't stay LoggingIn"
+        );
+        // The click maps to the paste-mode login intent.
+        let (intent, project) = tillandsias_host_shell::pty::intent_for_action(
+            &tillandsias_host_shell::menu_action::MenuAction::CloudflareLogin,
+            tillandsias_host_shell::menu_state::SelectedAgent::Claude,
+        )
+        .expect("an intent");
+        assert!(matches!(
+            intent,
+            tillandsias_host_shell::pty::PtyIntent::CloudflareLogin
+        ));
+        assert_eq!(project, None);
+    }
+
     #[test]
     fn apply_login_state_reports_rebuild_only_on_change() {
         use tillandsias_host_shell::menu_state::GithubLoginState;
@@ -4761,6 +5930,20 @@ mod tests {
     /// the windows-tray test `compose_chip_text_appends_last_event`
     /// (commit 8992652a) — divergence between the two trays' chip
     /// composition would fail either suite.
+    #[test]
+    fn a_vault_locked_guest_chip_still_says_vault_after_the_clamp() {
+        // ORDER 1752-nd3t: the guest's event for a rejected unseal key must
+        // survive the 37-character chip clamp on both phases it rides with.
+        let evt = "Vault locked: unseal key rejected; sign-ins are kept, not lost";
+        for phase in [
+            tillandsias_control_wire::VmPhase::Failed,
+            tillandsias_control_wire::VmPhase::Starting,
+        ] {
+            let chip = compose_chip_text(&vm_phase_status_text(phase, true), Some(evt));
+            assert!(chip.contains("Vault locked"), "{phase:?}: {chip}");
+        }
+    }
+
     #[test]
     fn compose_chip_text_appends_last_event() {
         let base = "\u{1F7E2} Ready";

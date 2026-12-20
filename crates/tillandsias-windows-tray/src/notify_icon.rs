@@ -71,7 +71,8 @@ use std::sync::Mutex;
 
 use tillandsias_host_shell::menu_action::{self, MenuAction};
 use tillandsias_host_shell::menu_state::{
-    self, GithubLoginState, MenuItem, MenuState, MenuStructure, ProjectEntry, SelectedAgent,
+    self, CloudflareLoginState, GithubLoginState, MenuItem, MenuState, MenuStructure, ProjectEntry,
+    SelectedAgent,
 };
 use tillandsias_host_shell::provisioning::{ProvisionPhase, ProvisionProgress};
 use tillandsias_host_shell::pty::{PtyIntent, intent_for_action, launch_spec};
@@ -89,9 +90,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
     RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN,
     TPM_LEFTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_COMMAND,
-    WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WM_DESTROY, WM_ENDSESSION, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{PCWSTR, w};
+
+use crate::tray_lifecycle::{ExitReason, format_age, format_unix_utc};
 
 use crate::wsl_lifecycle::WslLifecycle;
 
@@ -826,6 +829,8 @@ pub fn run() -> ! {
     // Route tracing to a file before anything logs — a GUI tray has no console.
     init_tracing();
     tracing::info!(log = %log_file_path().display(), "tillandsias tray starting");
+    // 783-eeii: report how the previous instance ended, then start ours.
+    tray_lifecycle_begin();
 
     // 663-64xi: reconcile this build's NotifyIconSettings entry BEFORE the icon
     // is registered, so the Settings list reflects the running version rather
@@ -849,11 +854,15 @@ pub fn run() -> ! {
             Ok(hwnd) => hwnd,
             Err(err) => {
                 eprintln!("failed to create tray window: {err:?}");
+                tracing::error!(?err, "failed to create tray window");
+                tray_lifecycle_exit(ExitReason::StartupFailure);
                 return 1;
             }
         };
         if let Err(err) = unsafe { add_tray_icon(hwnd) } {
             eprintln!("failed to register notify icon: {err:?}");
+            tracing::error!(?err, "failed to register notify icon");
+            tray_lifecycle_exit(ExitReason::StartupFailure);
             return 1;
         }
         // 1450-23if: Windows has just created (or found) this tray's entry;
@@ -905,12 +914,29 @@ pub fn run() -> ! {
             SetTimer(hwnd, TOKIO_DRAIN_TIMER_ID, 100, None);
         }
 
-        // Pump messages until WM_QUIT.
+        // Pump messages until WM_QUIT. The 100ms drain timer guarantees this
+        // loop turns, so it is also where the 783-eeii heartbeat lives: a
+        // heartbeat that stops while the singleton is held IS a wedged loop.
         let mut msg = MSG::default();
+        let mut last_heartbeat = std::time::Instant::now();
         loop {
             let r = unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0) };
-            if r.0 <= 0 {
+            if r.0 == -1 {
+                tracing::error!(
+                    err = ?windows::core::Error::from_win32(),
+                    "GetMessageW failed; the tray message loop cannot continue"
+                );
+                tray_lifecycle_exit(ExitReason::MessageLoopError);
                 break;
+            }
+            if r.0 == 0 {
+                break;
+            }
+            if last_heartbeat.elapsed()
+                >= std::time::Duration::from_secs(crate::tray_lifecycle::HEARTBEAT_INTERVAL_SECS)
+            {
+                tray_lifecycle_heartbeat();
+                last_heartbeat = std::time::Instant::now();
             }
             unsafe {
                 let _ = TranslateMessage(&msg);
@@ -933,6 +959,10 @@ pub fn run() -> ! {
             // Cooperative tokio drain.
             tokio::task::yield_now().await;
         }
+
+        // No-op when Quit / WM_ENDSESSION / the loop error already recorded a
+        // more specific route (first wins).
+        tray_lifecycle_exit(ExitReason::MessageLoopEnded);
 
         unsafe {
             let _ = KillTimer(hwnd, TOKIO_DRAIN_TIMER_ID);
@@ -1256,13 +1286,19 @@ pub fn help_text() -> String {
             (no flags)              Launch the interactive tray (GUI subsystem).\n    \
             --provision-once        Provision the WSL utility VM to Ready, print\n                            \
             progress, exit. Exit: 0 = Ready, 1 = failed.\n    \
-            --reset-state           EPHEMERAL RESET (canonical name, all platforms):\n                            \
-            wipe ALL local state and reprovision, exiting with the provision's\n                            \
-            status. Honors TILLANDSIAS_DESTRUCTIVE_RESET_OK=0, which skips the\n                            \
-            wipe and provisions the existing state. PRESERVES the installation\n                            \
-            identity (tillandsias-vm-uuid). Exit: 0 = Ready, 1 = failed.\n    \
-            --reset-guest           Alias for --reset-state, kept for scripts that\n                            \
-            already use it. Same body, so the two cannot drift.\n    \
+            --reset-state           SOFT RESET (canonical name, all platforms): keep the\n                            \
+            distro, the Vault store, Credential Manager and the downloads; wipe\n                            \
+            derived state inside the guest, inject this tray's headless binary\n                            \
+            and reprovision, exiting with the provision's status. No prompt.\n                            \
+            Honors TILLANDSIAS_DESTRUCTIVE_RESET_OK=0, which skips the wipe and\n                            \
+            provisions the existing state. Exit: 0 = Ready, 1 = failed.\n    \
+            --reset-guest           HARD RESET: unregister the distro, which destroys its\n                            \
+            Vault store and every sign-in, clear the store's Credential Manager\n                            \
+            share and token, and reprovision. Keeps tillandsias-vm-uuid and the\n                            \
+            downloads. Runs only with --approve-hard-reset (or\n                            \
+            TILLANDSIAS_HARD_RESET_APPROVED=1) on that invocation; otherwise\n                            \
+            it refuses before touching anything. It never prompts.\n                            \
+            Exit: 0 = Ready, 1 = failed or refused.\n    \
             --forge <project>       Open a forge PTY for <project> without a tray click.\n                            \
             Add --shell (default), --claude, --codex or --opencode to pick\n                            \
             the intent. Runs the SAME launch path as the tray menu item.\n                            \
@@ -1343,7 +1379,7 @@ pub fn provision_once() -> i32 {
             "starting recipe provisioning (live dress rehearsal)\u{2026}"
         )
     );
-    runtime.block_on(async {
+    let code = runtime.block_on(async {
         let lifecycle = WslLifecycle::new();
         let console = std::sync::Arc::new(PhaseConsole::for_process("provision"));
         match lifecycle.provision_via_recipe(console.clone()).await {
@@ -1368,6 +1404,33 @@ pub fn provision_once() -> i32 {
                 if let Ok(Some(uuid)) = crate::installation_uuid::read_installation_uuid() {
                     crate::wsl_lifecycle::write_guest_ready_record(&uuid.to_string());
                 }
+                // Order 1965-zrjq: the handshake above answers at phase
+                // Starting, before a fresh guest has initialised Vault. Exiting
+                // here let the guest stop mid-handover, and the next boot wiped
+                // the store it could not open (v56.11.1.1 cold smoke). Hold the
+                // VM open and collect the first handover on the Ready event
+                // before exiting: one deadline, no poll. A timeout is loud but
+                // does not fail a provision that succeeded.
+                let _keepalive = lifecycle.spawn_keepalive(false);
+                let collected = tokio::time::timeout(
+                    std::time::Duration::from_secs(180),
+                    collect_first_vault_handover(),
+                )
+                .await
+                .unwrap_or_else(|_| Err("no Ready event within 180 s".to_string()));
+                match collected {
+                    Ok(()) => {
+                        tracing::info!("provision-once: vault handover collected");
+                        println!("{}", console.line("vault handover collected \u{2713}"));
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "provision-once: vault handover not collected");
+                        eprintln!(
+                            "{}",
+                            console.line(&format!("WARNING: vault handover not collected: {err}"))
+                        );
+                    }
+                }
                 0
             }
             Err(err) => {
@@ -1380,7 +1443,286 @@ pub fn provision_once() -> i32 {
                 1
             }
         }
-    })
+    });
+    // 795-tb4a: a connect still parked must not hold the process past its result.
+    runtime.shutdown_background();
+    code
+}
+
+/// Order 1965-zrjq: wait for the guest to report Ready, event-driven. Subscribe
+/// to VmStatus FIRST, then ask for the current phase once: pushes come from a
+/// broadcast with no replay, so a guest already Ready would never push it, and
+/// subscribing before the query means a later transition cannot slip between
+/// the two. No cadence; the caller bounds the whole wait with one timeout.
+///
+/// The query goes out with `send_envelope`, not `request`: a push can arrive
+/// before the reply, and `request` would take it as the reply.
+async fn wait_for_vm_ready(
+    client: &mut tillandsias_host_shell::vsock_client::Client,
+) -> Result<(), String> {
+    use tillandsias_control_wire::{
+        ControlEnvelope, ControlMessage, SubscriptionTopic, VmPhase, WIRE_VERSION,
+    };
+
+    let seq = client.allocate_seq();
+    let ack = client
+        .request(&ControlEnvelope {
+            wire_version: WIRE_VERSION,
+            seq,
+            body: ControlMessage::Subscribe {
+                topics: vec![SubscriptionTopic::VmStatus],
+            },
+        })
+        .await
+        .map_err(|e| format!("subscribe: {e}"))?;
+    if !matches!(ack.body, ControlMessage::SubscribeAck) {
+        return Err(format!("expected SubscribeAck, got {}", ack.body.kind()));
+    }
+    let seq = client.allocate_seq();
+    client
+        .send_envelope(&ControlEnvelope {
+            wire_version: WIRE_VERSION,
+            seq,
+            body: ControlMessage::VmStatusRequest { seq },
+        })
+        .await
+        .map_err(|e| format!("VmStatusRequest: {e}"))?;
+    loop {
+        let env = client
+            .next_envelope()
+            .await
+            .map_err(|e| format!("status stream: {e}"))?;
+        match env.body {
+            ControlMessage::VmStatusReply {
+                phase: VmPhase::Ready,
+                ..
+            }
+            | ControlMessage::VmStatusPush {
+                phase: VmPhase::Ready,
+                ..
+            } => return Ok(()),
+            ControlMessage::Error { message, .. } => {
+                return Err(format!("guest error while waiting for Ready: {message}"));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Order 1965-zrjq: wait for Ready over one connection, then collect the Vault
+/// handover over a fresh one, so the reply cannot interleave with a push.
+async fn collect_first_vault_handover() -> Result<(), String> {
+    use tillandsias_control_wire::transport::{CONTROL_WIRE_VSOCK_PORT, Transport};
+    use tillandsias_host_shell::vsock_client::Client;
+
+    async fn connect() -> Result<Client, String> {
+        let stream = crate::hvsocket::open_and_wrap_hvsocket_stream(CONTROL_WIRE_VSOCK_PORT)
+            .await
+            .map_err(|e| format!("connect: {e}"))?;
+        let mut client = Client::from_stream(
+            stream,
+            Transport::Vsock {
+                cid: 0,
+                port: CONTROL_WIRE_VSOCK_PORT,
+            },
+        );
+        client
+            .handshake()
+            .await
+            .map_err(|e| format!("handshake: {e}"))?;
+        Ok(client)
+    }
+
+    let mut watch = connect().await?;
+    wait_for_vm_ready(&mut watch).await?;
+    drop(watch);
+    let mut client = connect().await?;
+    crate::installation_uuid::capture_vault_handover(&mut client).await
+}
+
+/// What a Windows SOFT reset announces about the Vault store, from what
+/// Credential Manager answered (order 1437-3iux; the three tokens are
+/// host-state-lifecycle's, an interface, shared with the Linux SOFT reset).
+/// "Verified" here means Credential Manager answered and holds a non-empty
+/// share; whether that share opens the store is the guest's to judge at
+/// delivery (890-y72v, `DeliverCredentialsOutcome::Rejected`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SoftResetDisposition {
+    VerifiedKeep,
+    UnverifiedKeep,
+    AbsentReinitAtInit,
+}
+
+impl SoftResetDisposition {
+    pub(crate) fn from_share_read(read: &Result<Option<String>, String>) -> Self {
+        match read {
+            Ok(Some(share)) if !share.trim().is_empty() => Self::VerifiedKeep,
+            Ok(_) => Self::AbsentReinitAtInit,
+            Err(_) => Self::UnverifiedKeep,
+        }
+    }
+
+    pub(crate) fn token(self) -> &'static str {
+        match self {
+            Self::VerifiedKeep => "Verified:KEEP",
+            Self::UnverifiedKeep => "Unverified:KEEP",
+            Self::AbsentReinitAtInit => "Absent:REINIT-AT-INIT",
+        }
+    }
+}
+
+/// The two announced sets of a Windows SOFT reset (order 1437-3iux). Pure, so
+/// the split is tested directly: the store, every Credential Manager target,
+/// the distro and the downloads are on the PRESERVED side under every
+/// disposition, because a SOFT reset deletes no store.
+pub(crate) fn soft_reset_plan(disposition: SoftResetDisposition) -> (Vec<String>, Vec<String>) {
+    use crate::installation_uuid::{TARGET_NAME, VAULT_ROOT_TOKEN_TARGET, VAULT_SHARE_TARGET};
+    let destroyed = vec![
+        "inside the distro: every podman container, image, volume, secret and network (podman system reset --force)".to_string(),
+        "inside the distro: the build markers init-build-state.json and cache_version".to_string(),
+    ];
+    let store_next = match disposition {
+        SoftResetDisposition::VerifiedKeep => "your sign-ins survive the reset",
+        SoftResetDisposition::UnverifiedKeep => {
+            "kept; Credential Manager could not be asked, so it unseals at the next init if the share is there"
+        }
+        SoftResetDisposition::AbsentReinitAtInit => {
+            "kept by this reset, but no share is in Credential Manager, so the next init re-initialises it"
+        }
+    };
+    let preserved = vec![
+        format!(
+            "the {DISTRO} distro and its disk (no wsl --unregister)",
+            DISTRO = crate::wsl_lifecycle::DISTRO_NAME
+        ),
+        format!(
+            "the Vault store inside the distro \u{2014} {}, {store_next}",
+            disposition.token()
+        ),
+        format!(
+            "Credential Manager {VAULT_SHARE_TARGET} and {VAULT_ROOT_TOKEN_TARGET} \u{2014} never cleared by a SOFT reset"
+        ),
+        format!("Credential Manager {TARGET_NAME} \u{2014} the installation anchor"),
+        "the download cache".to_string(),
+    ];
+    (destroyed, preserved)
+}
+
+/// The pre-flight both reset bodies share (1286-4437): refuse before
+/// destroying anything when this executable, the reprovisioner, is gone.
+fn reprovision_path_present() -> bool {
+    match std::env::current_exe() {
+        Ok(exe) if exe.is_file() => true,
+        Ok(exe) => {
+            eprintln!(
+                "{} {}",
+                tillandsias_core::reset_state::RESET_NO_REPROVISION_PATH,
+                exe.display()
+            );
+            false
+        }
+        Err(err) => {
+            eprintln!(
+                "{} could not resolve this executable: {err}",
+                tillandsias_core::reset_state::RESET_NO_REPROVISION_PATH
+            );
+            false
+        }
+    }
+}
+
+/// `--reset-state` is the SOFT reset on Windows (order 1437-3iux S1;
+/// host-state-lifecycle "Windows SOFT reset keeps the distro, the store and
+/// the downloads"; operator ruling 2026-09-27). The distro is KEPT; inside it,
+/// only derived state is wiped (`WslLifecycle::soft_wipe_guest`); the Vault
+/// store, every Credential Manager target and the download cache are kept;
+/// then the same recipe path re-provisions, which reconciles the guest binary
+/// to this tray's version, restarts the daemon and delivers the share before
+/// the vault bootstraps. No prompt, ever: SOFT is pre-authorised (1443-bs9z).
+///
+/// @trace spec:host-state-lifecycle, order:1437-3iux
+pub fn reset_state_once() -> i32 {
+    use crate::provision_console::{PhaseConsole, process_tier, render_line};
+
+    init_tracing();
+    let tier = process_tier();
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("[reset-state] failed to build tokio runtime: {err}");
+            return 1;
+        }
+    };
+    if !reprovision_path_present() {
+        return 1;
+    }
+
+    let wipe = tillandsias_core::reset_state::destructive_reset_allowed();
+    if wipe {
+        let disposition = SoftResetDisposition::from_share_read(
+            &crate::installation_uuid::read_credential_string(
+                crate::installation_uuid::VAULT_SHARE_TARGET,
+            ),
+        );
+        eprintln!("[tillandsias] reset: SOFT");
+        let (destroyed, preserved) = soft_reset_plan(disposition);
+        let destroyed: Vec<&str> = destroyed.iter().map(String::as_str).collect();
+        let preserved: Vec<&str> = preserved.iter().map(String::as_str).collect();
+        tillandsias_core::reset_state::announce_reset_plan(&destroyed, &preserved);
+        eprintln!("[tillandsias] reset disposition={}", disposition.token());
+    } else {
+        eprintln!("{}", tillandsias_core::reset_state::RESET_SKIPPED_LINE);
+    }
+
+    let code = runtime.block_on(async {
+        let lifecycle = WslLifecycle::new();
+        if wipe {
+            if let Err(err) = lifecycle.soft_wipe_guest().await {
+                eprintln!(
+                    "{}",
+                    render_line(tier, "reset-state", &format!("RESULT: FAILED \u{2014} soft wipe: {err}"))
+                );
+                tracing::error!(%err, "reset-state soft wipe failed");
+                return 1;
+            }
+            reset_crashloop_state();
+            println!(
+                "{}",
+                render_line(
+                    tier,
+                    "reset-state",
+                    "derived state wiped (SOFT) \u{2014} store and sign-ins kept; reprovisioning\u{2026}"
+                )
+            );
+        }
+        let console = std::sync::Arc::new(PhaseConsole::for_process("reset-state"));
+        match lifecycle.provision_via_recipe(console.clone()).await {
+            Ok(()) => {
+                console.finish_ok();
+                println!(
+                    "{}",
+                    console.line("RESULT: VM Ready \u{2014} control wire up \u{2713}")
+                );
+                tracing::info!("reset-state (SOFT): VM Ready");
+                0
+            }
+            Err(err) => {
+                console.finish_err(&err);
+                eprintln!(
+                    "{}",
+                    console.line(&format!("RESULT: FAILED \u{2014} provision: {err}"))
+                );
+                tracing::error!(%err, "reset-state (SOFT) provision failed");
+                1
+            }
+        }
+    });
+    // 795-tb4a: a connect still parked must not hold the process past its result.
+    runtime.shutdown_background();
+    code
 }
 
 /// `--reset-guest` CLI verb (windows-260717-4): intentional EPHEMERAL RESET —
@@ -1414,8 +1756,14 @@ pub fn provision_once() -> i32 {
 /// opt-out. When it says no we still provision, because an installer that
 /// declines to destroy must still leave a working install.
 ///
+/// ORDER 1437-3iux S1: THIS IS NOW THE HARD BODY, reached only by
+/// `--reset-guest`. `--reset-state` became SOFT (`reset_state_once` above),
+/// per the operator's SOFT/HARD ruling of 2026-09-27 (host-state-lifecycle).
+/// The per-run approval and the `reset: HARD` announcement are S2.
+///
 /// @trace plan/issues/guest-crashloop-detection-and-ephemeral-reset-2026-07-17.md
-pub fn reset_state_once() -> i32 {
+/// @trace spec:host-state-lifecycle, order:1559-9uvb
+pub fn reset_guest_once(approve_arg: bool) -> i32 {
     use crate::provision_console::{PhaseConsole, process_tier, render_line};
 
     init_tracing();
@@ -1450,42 +1798,62 @@ pub fn reset_state_once() -> i32 {
     // from a file that no longer exists. macneo measured the macOS shape of it
     // (the .app gone while 1.2 GiB of VM state survived). A repair tool that
     // assumes the thing it repairs with is present is not a repair tool.
-    match std::env::current_exe() {
-        Ok(exe) if exe.is_file() => {}
-        Ok(exe) => {
-            eprintln!(
-                "{} {}",
-                tillandsias_core::reset_state::RESET_NO_REPROVISION_PATH,
-                exe.display()
-            );
-            return 1;
-        }
-        Err(err) => {
-            eprintln!(
-                "{} could not resolve this executable: {err}",
-                tillandsias_core::reset_state::RESET_NO_REPROVISION_PATH
-            );
-            return 1;
-        }
+    if !reprovision_path_present() {
+        return 1;
     }
 
     let wipe = tillandsias_core::reset_state::destructive_reset_allowed();
 
     if wipe {
-        tillandsias_core::reset_state::announce_reset_plan(
+        // ORDER 1437-3iux S2 / 1559-9uvb (host-state-lifecycle; operator
+        // rulings 1443-bs9z and 2026-10-08). All three gates run BEFORE
+        // anything is destroyed, and each refusal exits 1 having touched
+        // nothing. NOTHING ASKS: operator, 2026-10-08, "No prompts like those
+        // ... A power user wanting to do a hard reset should be capable of
+        // figuring out where to place a flag and which flag".
+        use tillandsias_core::reset_state as rs;
+        // 1. Per-run, NON-INTERACTIVE approval: the argument or the variable
+        //    on THIS invocation. Never a prompt, a file or a prior run.
+        let approval = rs::hard_reset_approval(
+            approve_arg,
+            std::env::var(rs::HARD_APPROVAL_ENV).ok().as_deref(),
+        );
+        let Some(approval) = approval else {
+            eprintln!("{}", rs::HARD_REFUSED_NO_APPROVAL);
+            return 1;
+        };
+        // 2. HARD destroys the store, so the share for it must be clearable
+        //    afterwards; a share for a dead store delivered into the new guest
+        //    is the 803-49re incident. With Credential Manager unreachable that
+        //    cannot be promised. The refusal is the spec's OPEN QUESTION, kept
+        //    behind one named constant so the operator can flip it in one place.
+        if crate::installation_uuid::read_credential_string(
+            crate::installation_uuid::VAULT_SHARE_TARGET,
+        )
+        .is_err()
+        {
+            eprintln!("{}", rs::HARD_REFUSED_KEYRING_UNREACHABLE);
+            return 1;
+        }
+        // 3. Say what goes, naming the store loss, before it goes.
+        eprintln!("[tillandsias] reset: HARD (approved by {approval:?})");
+        rs::announce_reset_plan(
             &[
-                "the WSL2 distro and its disk",
+                "the WSL2 distro and its disk (wsl --unregister)",
+                "the Vault store inside the distro, and every sign-in it holds",
                 crate::installation_uuid::VAULT_SHARE_TARGET,
                 crate::installation_uuid::VAULT_ROOT_TOKEN_TARGET,
-                "the download cache",
             ],
-            &[crate::installation_uuid::TARGET_NAME],
+            &[
+                crate::installation_uuid::TARGET_NAME,
+                "the download cache (the rebuilt guest reuses it)",
+            ],
         );
     } else {
         eprintln!("{}", tillandsias_core::reset_state::RESET_SKIPPED_LINE);
     }
 
-    runtime.block_on(async {
+    let code = runtime.block_on(async {
         let lifecycle = WslLifecycle::new();
         if wipe {
             if let Err(err) = lifecycle.wipe_guest().await {
@@ -1528,27 +1896,10 @@ pub fn reset_state_once() -> i32 {
                     tracing::warn!(%err, "reset-state could not clear host vault credentials");
                 }
             }
-            // THE DOWNLOAD CACHE, AND ONLY IT. cache_root() is
-            // %LOCALAPPDATA%\tillandsias\cache, a SIBLING of wsl-build, which
-            // holds the BUILDER distro's disk on a developer host -- 142.9 GB of
-            // gate toolchain on yolanda (1295-b4i8). Removing the shared parent
-            // would take the builder with it, so this names the child.
-            let cache = WslLifecycle::cache_root();
-            match std::fs::remove_dir_all(&cache) {
-                Ok(()) => {
-                    println!("[reset-state] removed download cache {}", cache.display());
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    println!("[reset-state] no download cache to remove");
-                }
-                Err(err) => {
-                    eprintln!(
-                        "[reset-state] WARNING: could not remove download cache {}: {err}",
-                        cache.display()
-                    );
-                    tracing::warn!(%err, "reset-state could not remove download cache");
-                }
-            }
+            // The download cache (%LOCALAPPDATA%\tillandsias\cache) is KEPT:
+            // host-state-lifecycle preserves host downloads under HARD too,
+            // because the rebuilt guest reuses them (1437-3iux S2). This body
+            // used to remove it.
             println!(
                 "{}",
                 render_line(
@@ -1579,13 +1930,10 @@ pub fn reset_state_once() -> i32 {
                 1
             }
         }
-    })
-}
-
-/// Alias kept for the name operators and scripts already use. It delegates
-/// rather than duplicating, so the two cannot drift.
-pub fn reset_guest_once() -> i32 {
-    reset_state_once()
+    });
+    // 795-tb4a: a connect still parked must not hold the process past its result.
+    runtime.shutdown_background();
+    code
 }
 
 /// Structured `--status-once` report. Mirrors the JSON shape of the `wire`
@@ -2062,64 +2410,158 @@ fn guest_health_lines(state_path: &std::path::Path, now_unix: u64) -> String {
     )
 }
 
-/// `secs` as a coarse human age. Coarse deliberately: the question is "minutes
-/// or days", and a precise figure invites reading the number as freshness.
-fn format_age(secs: u64) -> String {
-    match secs {
-        s if s < 90 => format!("{s}s"),
-        s if s < 5400 => format!("{}m", s / 60),
-        s if s < 172_800 => format!("{}h", s / 3600),
-        s => format!("{}d", s / 86400),
-    }
-}
-
-/// Unix seconds as `YYYY-MM-DDTHH:MM:SSZ` without adding a date dependency.
-fn format_unix_utc(secs: u64) -> String {
-    let days = (secs / 86_400) as i64;
-    let tod = secs % 86_400;
-    let (mut y, mut d) = (1970i64, days);
-    loop {
-        let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-        let len = if leap { 366 } else { 365 };
-        if d < len {
-            break;
-        }
-        d -= len;
-        y += 1;
-    }
-    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let ml = [
-        31,
-        if leap { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    let mut m = 0usize;
-    while m < 12 && d >= ml[m] {
-        d -= ml[m];
-        m += 1;
-    }
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        y,
-        m + 1,
-        d + 1,
-        tod / 3600,
-        (tod % 3600) / 60,
-        tod % 60
-    )
-}
-
 fn crashloop_state_path() -> std::path::PathBuf {
     WslLifecycle::install_root().join("crashloop.state")
+}
+
+// ---------------------------------------------------------------------------
+// ORDER 783-eeii: the host tray's lifecycle record. The decisions (parse,
+// render, verdict) are portable and tested in tray_lifecycle.rs; this is the
+// IO and the call sites.
+// ---------------------------------------------------------------------------
+
+/// The record THIS process owns. Only the GUI tray begins one, so `--diagnose`,
+/// `--forge` and every other CLI mode read the file and never write it.
+static TRAY_LIFECYCLE: Mutex<Option<crate::tray_lifecycle::Record>> = Mutex::new(None);
+
+/// A failing write is warned about ONCE: the heartbeat runs every minute and
+/// the Event Log relays every WARN.
+static TRAY_LIFECYCLE_WRITE_WARNED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn write_tray_lifecycle(rec: &crate::tray_lifecycle::Record) {
+    let path = WslLifecycle::tray_lifecycle_record_path();
+    // Write-then-rename, so a reader (or the next start) never sees half a
+    // record; std's rename replaces the target on Windows.
+    let result = (|| -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("state.tmp");
+        std::fs::write(&tmp, rec.render())?;
+        std::fs::rename(&tmp, &path)
+    })();
+    if let Err(err) = result
+        && !TRAY_LIFECYCLE_WRITE_WARNED.swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        tracing::warn!(path = %path.display(), %err, "tray lifecycle record could not be written");
+    }
+}
+
+fn read_tray_lifecycle() -> Result<Option<crate::tray_lifecycle::Record>, String> {
+    let path = WslLifecycle::tray_lifecycle_record_path();
+    match std::fs::read_to_string(&path) {
+        Ok(text) => crate::tray_lifecycle::Record::parse(&text).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Called once by the GUI tray, AFTER it holds the singleton — so whatever
+/// the file says about the previous instance, that instance is gone. An
+/// instance that never wrote an exit line is reported here, at WARN, which
+/// reaches the Event Log: the successor is the only process that can observe
+/// a death no exit route saw.
+fn tray_lifecycle_begin() {
+    match read_tray_lifecycle() {
+        Ok(Some(prev)) => match crate::tray_lifecycle::previous_instance_finding(&prev) {
+            Some(finding) => tracing::warn!(previous_pid = prev.pid, "{finding}"),
+            None => {
+                if let Some((reason, at)) = prev.exit {
+                    tracing::info!(
+                        previous_pid = prev.pid,
+                        exit = reason.slug(),
+                        at = %format_unix_utc(at),
+                        "previous tray instance exited on a recorded route"
+                    );
+                }
+            }
+        },
+        Ok(None) => tracing::info!("no previous tray lifecycle record"),
+        Err(err) => tracing::warn!(%err, "previous tray lifecycle record unreadable"),
+    }
+    let rec = crate::tray_lifecycle::Record::started(
+        std::process::id(),
+        env!("WORKSPACE_VERSION"),
+        unix_now_secs(),
+    );
+    write_tray_lifecycle(&rec);
+    if let Ok(mut guard) = TRAY_LIFECYCLE.lock() {
+        *guard = Some(rec);
+    }
+}
+
+fn tray_lifecycle_heartbeat() {
+    if let Ok(mut guard) = TRAY_LIFECYCLE.lock()
+        && let Some(rec) = guard.as_mut()
+        && rec.exit.is_none()
+    {
+        rec.heartbeat_unix = unix_now_secs();
+        write_tray_lifecycle(rec);
+    }
+}
+
+/// Record the exit route. FIRST WINS: WM_ENDSESSION followed by the loop
+/// ending stays `session-end`, and Quit followed by WM_QUIT stays `quit-menu`.
+/// `try_lock`, not `lock`: this runs on the panic path, where the holder may be
+/// this very thread mid-heartbeat — skipping the record beats deadlocking the
+/// exit. A poisoned lock still yields its data.
+pub(crate) fn tray_lifecycle_exit(reason: crate::tray_lifecycle::ExitReason) {
+    use crate::tray_lifecycle::ExitReason;
+    let mut guard = match TRAY_LIFECYCLE.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    let Some(rec) = guard.as_mut() else { return };
+    if rec.exit.is_some() {
+        return;
+    }
+    let now = unix_now_secs();
+    rec.exit = Some((reason, now));
+    rec.heartbeat_unix = now;
+    write_tray_lifecycle(rec);
+    match reason {
+        ExitReason::QuitMenu | ExitReason::MessageLoopEnded | ExitReason::SessionEnd => {
+            tracing::info!(
+                exit = reason.slug(),
+                pid = rec.pid,
+                "tray exiting: {}",
+                reason.meaning()
+            )
+        }
+        ExitReason::MessageLoopError | ExitReason::Panic | ExitReason::StartupFailure => {
+            tracing::error!(
+                exit = reason.slug(),
+                pid = rec.pid,
+                "tray exiting: {}",
+                reason.meaning()
+            )
+        }
+    }
+}
+
+/// The `Tray process:` verdict for a process that is NOT the tray. The
+/// singleton decides running-or-not, whatever version holds it; the record
+/// explains how the last one ended. `try_acquire` takes the lock only when it
+/// is free and this process drops it at once; a tray starting in that instant
+/// waits up to 5s for it (SingletonGuard::acquire), so the probe cannot refuse
+/// a real start.
+pub(crate) fn tray_process_verdict() -> crate::tray_lifecycle::TrayVerdict {
+    use crate::tray_lifecycle::Holder;
+    let holder = if std::env::var_os("TILLANDSIAS_NO_SINGLETON").is_some() {
+        Holder::Unknown("TILLANDSIAS_NO_SINGLETON is set, so the singleton proves nothing".into())
+    } else {
+        match tillandsias_core::singleton::SingletonGuard::try_acquire("tray-windows") {
+            Ok(Some(guard)) => {
+                drop(guard);
+                Holder::Free
+            }
+            Ok(None) => Holder::Held,
+            Err(e) => Holder::Unknown(e),
+        }
+    };
+    crate::tray_lifecycle::verdict(&holder, &read_tray_lifecycle(), unix_now_secs())
 }
 
 /// Process-global live crash-loop detector, seeded once from the persisted
@@ -2378,6 +2820,8 @@ fn apply_github_login(logged_in: bool, handle: Option<String>) {
     if let Some((from, to)) = transition {
         tracing::info!(from, to, "github sign-in state resolved");
     }
+    // ORDER 2505-lrep: a sign-in owes a cloud answer; make sure one is asked.
+    cloud_retry_trigger();
 }
 
 /// Stable one-word label for a [`GithubLoginState`], for lifecycle logging.
@@ -2470,6 +2914,154 @@ fn apply_login_state(menu: &mut MenuState, state: GithubLoginState) {
     menu.login = state;
 }
 
+/// ORDER 2505-lrep: the cloud answer is OWED while the user is signed in and
+/// no confirmed reply has latched the submenu out of "(loading repos…)".
+fn cloud_answer_owed(menu: &MenuState) -> bool {
+    matches!(menu.login, GithubLoginState::LoggedIn { .. }) && !menu.cloud_projects_loaded
+}
+
+/// Backoff between re-asks of an owed cloud answer. Bounded on purpose: once
+/// it is spent, only the next event (login change, guest push frame) re-arms
+/// it — no standing timer poll.
+const CLOUD_RETRY_BACKOFF: [std::time::Duration; 5] = [
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(5),
+    std::time::Duration::from_secs(15),
+    std::time::Duration::from_secs(30),
+    std::time::Duration::from_secs(60),
+];
+
+/// Upper bound on one cloud refresh round trip. `gh repo list` behind a guest
+/// whose services are still starting could otherwise hold the request (and
+/// the shared live client) indefinitely.
+const CLOUD_REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// ORDER 2505-lrep: WHY THE MENU STUCK ON "(loading repos…)".
+///
+/// With a healthy push subscription the tray asks for cloud projects exactly
+/// once, right after subscribing; afterwards it waits for change-gated
+/// `CloudProjectsPush` frames. After a restart / re-sign-in that one ask lands
+/// while the guest's gh/vault path is still coming up: the reply is
+/// unconfirmed (or a wire error, or never returns) and is dropped with a log
+/// line, and a later sign-in transition resets the latch. The guest's list
+/// never changes, so no push comes, and nothing re-asks until the tray
+/// restarts.
+///
+/// This schedule is the re-ask: pure, with the clock passed in, so the rule
+/// is unit-testable without a VM.
+#[derive(Debug, Clone, Default)]
+struct CloudRefreshRetry {
+    /// Index into [`CLOUD_RETRY_BACKOFF`] for the next failure.
+    attempt: usize,
+    /// When the next ask is due; `None` = nothing scheduled (idle, or the
+    /// budget is spent and we wait for the next event).
+    next_at: Option<std::time::Instant>,
+}
+
+impl CloudRefreshRetry {
+    const fn new() -> Self {
+        Self {
+            attempt: 0,
+            next_at: None,
+        }
+    }
+
+    /// An event happened (sign-in change, guest push frame, (re)subscribe).
+    /// If an answer is owed and nothing is scheduled, ask now with a fresh
+    /// backoff budget. An already-scheduled retry is left alone.
+    fn on_trigger(&mut self, owed: bool, now: std::time::Instant) {
+        if !owed {
+            *self = Self::new();
+        } else if self.next_at.is_none() {
+            self.attempt = 0;
+            self.next_at = Some(now);
+        }
+    }
+
+    /// A fetch finished. Still owed: schedule the next backoff step, or
+    /// nothing once the budget is spent.
+    fn on_result(&mut self, owed: bool, now: std::time::Instant) {
+        if !owed {
+            *self = Self::new();
+            return;
+        }
+        self.next_at = CLOUD_RETRY_BACKOFF.get(self.attempt).map(|d| now + *d);
+        self.attempt = self.attempt.saturating_add(1);
+    }
+
+    fn next_deadline(&self) -> Option<std::time::Instant> {
+        self.next_at
+    }
+
+    fn due(&self, now: std::time::Instant) -> bool {
+        self.next_at.is_some_and(|t| now >= t)
+    }
+}
+
+/// One step of the retry driver with an injected fetcher: if a re-ask is due
+/// at `now`, run `fetch` (which applies its reply to `menu`) and reschedule.
+/// Returns whether a fetch ran.
+#[cfg_attr(not(test), allow(dead_code))]
+fn cloud_retry_step(
+    retry: &mut CloudRefreshRetry,
+    menu: &mut MenuState,
+    now: std::time::Instant,
+    fetch: impl FnOnce(&mut MenuState) -> bool,
+) -> bool {
+    if !retry.due(now) {
+        return false;
+    }
+    let _ = fetch(menu);
+    retry.on_result(cloud_answer_owed(menu), now);
+    true
+}
+
+static CLOUD_RETRY: std::sync::Mutex<CloudRefreshRetry> =
+    std::sync::Mutex::new(CloudRefreshRetry::new());
+static CLOUD_RETRY_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+fn cloud_owed_now() -> bool {
+    MENU_STATE
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(cloud_answer_owed))
+        .unwrap_or(false)
+}
+
+/// Event hook: re-arm the cloud re-ask if an answer is owed.
+fn cloud_retry_trigger() {
+    let owed = cloud_owed_now();
+    if let Ok(mut r) = CLOUD_RETRY.lock() {
+        r.on_trigger(owed, std::time::Instant::now());
+    }
+    CLOUD_RETRY_WAKE.notify_one();
+}
+
+/// Long-lived driver for [`CloudRefreshRetry`]: sleeps until the next
+/// deadline or an event, and never polls when nothing is owed.
+async fn run_cloud_refresh_retry(hwnd: HwndHandle) {
+    loop {
+        let deadline = CLOUD_RETRY.lock().ok().and_then(|r| r.next_deadline());
+        match deadline {
+            Some(at) if std::time::Instant::now() >= at => {
+                tracing::info!("cloud-projects: answer still owed; re-asking (2505-lrep)");
+                refresh_cloud_projects(hwnd).await;
+                let owed = cloud_owed_now();
+                if let Ok(mut r) = CLOUD_RETRY.lock() {
+                    r.on_result(owed, std::time::Instant::now());
+                }
+            }
+            Some(at) => {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(tokio::time::Instant::from_std(at)) => {}
+                    _ = CLOUD_RETRY_WAKE.notified() => {}
+                }
+            }
+            None => CLOUD_RETRY_WAKE.notified().await,
+        }
+    }
+}
+
 /// Apply a live cloud-projects observation — from a `CloudRefreshReply` poll
 /// or an unrequested `CloudProjectsPush` frame (order 154 slice 2; full
 /// replacement list per the wire doc) — to the shared
@@ -2548,6 +3140,16 @@ async fn run_vm_status_push_listener(hwnd: HwndHandle) {
                 .handshake()
                 .await
                 .map_err(|e| format!("handshake: {e}"))?;
+            // Order 1965-2fk8 (macOS 1925-tdlv): deliver on EVERY (re)connect,
+            // before Subscribe. SC-07 suppresses the polls whose fresh
+            // connections used to deliver, and a reconnect can mean the guest
+            // restarted and lost the share. Best-effort: the subscription must
+            // not be lost to a failed delivery, and the failure is loud.
+            if let Err(err) =
+                crate::installation_uuid::deliver_credentials_and_check_handover(&mut client).await
+            {
+                tracing::warn!(%err, "vault credential delivery on push connect failed");
+            }
             // ORDER 1439-p853: the topics come from the guest's HelloAck, so
             // Progress is asked for only by a guest that advertised it; an
             // older guest gets exactly the pre-change Subscribe.
@@ -2608,15 +3210,29 @@ async fn run_vm_status_push_listener(hwnd: HwndHandle) {
         // after Subscribe", and the tick loop's fallback poll already
         // covered it while the subscription was down.
         refresh_github_login(hwnd).await;
+        refresh_cloudflare_login(hwnd).await;
         refresh_cloud_projects(hwnd).await;
+        // ORDER 2456-lrly: (re)announce the Lemonade relay on every
+        // (re)subscribe; the guest's tmpfs target dies with each boot.
+        announce_lemonade_relay().await;
 
         // ORDER 1439-p853: guest progress through the 1420-9vpk renderer. The
         // GUI tray has no console, so its sink is plain lines into tray.log;
         // per connection, so a resubscribe starts a fresh task list.
         let mut guest_progress = crate::provision_console::GuestProgress::to_tray_log();
+        let mut was_ready = false;
+
+        // ORDER 2505-lrep: the initial ask may have been unconfirmed.
+        cloud_retry_trigger();
 
         loop {
-            match client.next_envelope().await {
+            let frame = client.next_envelope().await;
+            // ORDER 2505-lrep: every guest frame (guest ready, a push) is an
+            // event that re-asks a still-owed cloud answer.
+            if frame.is_ok() {
+                cloud_retry_trigger();
+            }
+            match frame {
                 Ok(env) => match env.body {
                     ControlMessage::VmStatusPush {
                         phase,
@@ -2624,6 +3240,15 @@ async fn run_vm_status_push_listener(hwnd: HwndHandle) {
                         last_event,
                         ..
                     } => {
+                        // Order 1965-2fk8: Ready means Vault is unsealed, and a
+                        // Vault the guest just initialised holds a handover the
+                        // host must collect before the guest stops. Collect on
+                        // the transition, once per transition.
+                        let ready_now = matches!(phase, tillandsias_control_wire::VmPhase::Ready);
+                        if ready_now && !was_ready {
+                            collect_vault_handover_on_ready().await;
+                        }
+                        was_ready = ready_now;
                         hwnd.apply_vm_status(phase, podman_ready, last_event.as_deref());
                         tracing::debug!(?phase, podman_ready, "vm status pushed");
                     }
@@ -2654,6 +3279,39 @@ async fn run_vm_status_push_listener(hwnd: HwndHandle) {
                 }
             }
         }
+    }
+}
+
+/// Order 1965-2fk8: collect a pending Vault handover over a short connection
+/// of its own, so the push reader's stream is never shared with a request.
+/// Best-effort and loud: the status stream must not be lost to a failed
+/// collect.
+async fn collect_vault_handover_on_ready() {
+    use tillandsias_control_wire::transport::{CONTROL_WIRE_VSOCK_PORT, Transport};
+    use tillandsias_host_shell::vsock_client::Client;
+
+    let stream = match crate::hvsocket::open_and_wrap_hvsocket_stream(CONTROL_WIRE_VSOCK_PORT).await
+    {
+        Ok(s) => s,
+        Err(err) => {
+            tracing::warn!(%err, "vault handover on Ready: connect failed");
+            return;
+        }
+    };
+    let mut client = Client::from_stream(
+        stream,
+        Transport::Vsock {
+            cid: 0,
+            port: CONTROL_WIRE_VSOCK_PORT,
+        },
+    );
+    if let Err(err) = client.handshake().await {
+        tracing::warn!(%err, "vault handover on Ready: handshake failed");
+        return;
+    }
+    match crate::installation_uuid::capture_vault_handover(&mut client).await {
+        Ok(()) => tracing::info!("vault handover collected on Ready"),
+        Err(err) => tracing::warn!(%err, "vault handover on Ready failed"),
     }
 }
 
@@ -2783,15 +3441,25 @@ fn cloud_entry_to_menu(entry: &tillandsias_control_wire::CloudProjectEntry) -> P
 async fn refresh_cloud_projects(hwnd: HwndHandle) {
     use tillandsias_control_wire::ControlMessage;
 
-    let reply = match live_client_request(
-        "cloud refresh",
-        |seq| ControlMessage::CloudRefreshRequest { seq },
-        hwnd,
+    let reply = match tokio::time::timeout(
+        CLOUD_REFRESH_TIMEOUT,
+        live_client_request(
+            "cloud refresh",
+            |seq| ControlMessage::CloudRefreshRequest { seq },
+            hwnd,
+        ),
     )
     .await
     {
-        Some(r) => r,
-        None => return,
+        Ok(Some(r)) => r,
+        Ok(None) => return,
+        Err(_) => {
+            // ORDER 2505-lrep: a dropped in-flight request leaves the live
+            // client mid-frame; discard it so the next ask reconnects.
+            *live_client_mutex().lock().await = None;
+            tracing::warn!("cloud refresh: no reply within {CLOUD_REFRESH_TIMEOUT:?}");
+            return;
+        }
     };
     match reply.body {
         ControlMessage::CloudRefreshReply {
@@ -2877,6 +3545,81 @@ async fn refresh_github_login(hwnd: HwndHandle) {
             );
         }
     }
+}
+
+/// Order 1719-83po slice 5: write an observed Cloudflare login state into the
+/// shared menu state with the rule every asking tray uses
+/// (`CloudflareLoginState::settled_by`).
+fn apply_cloudflare_login(observed: CloudflareLoginState) {
+    if let Ok(mut guard) = MENU_STATE.lock() {
+        let menu = guard.get_or_insert_with(MenuState::initial);
+        let next = menu.cloudflare_login.settled_by(observed);
+        if menu.cloudflare_login != next {
+            tracing::info!(from = ?menu.cloudflare_login, to = ?next, "cloudflare sign-in state resolved");
+            menu.cloudflare_login = next;
+        }
+    }
+}
+
+/// ORDER 2456-lrly: (re)arm the Lemonade relay dialer. Fetches the guest's
+/// lanes and boot id over the control wire; a new boot id (VM restart) re-arms
+/// the dialer and retires the old pool. Opt-in (`TILLANDSIAS_LEMONADE_RELAY=1`).
+async fn announce_lemonade_relay() {
+    if !crate::lemonade_relay::relay_opted_in() {
+        return;
+    }
+    if let Err(err) = crate::lemonade_relay::hv::announce().await {
+        tracing::warn!(%err, "lemonade relay: guest lanes unavailable; not dialing");
+    }
+    // ORDER 2557-qemb ruling (b): pre-load the embed model host-side with the
+    // pinned llamacpp_args (the relay keeps denying /load). Fail closed.
+    tokio::spawn(async {
+        crate::lemonade_models::tray_preload_embed().await;
+        // ORDER 2585-lmpl: then the role set, sequentially, never evicting.
+        // Dark: TILLANDSIAS_LEMONADE_ROLE_PRELOAD off sends nothing.
+        crate::role_preload::tray_preload_roles().await;
+    });
+}
+
+/// Order 1719-83po slice 5: ask the in-VM headless whether a Cloudflare login
+/// is stored. The token lives in the guest's Vault, so, like
+/// `refresh_github_login`, this asks over HvSocket. It runs only on events:
+/// the push subscription coming up, and the confirm round after the login
+/// console exits (or a fallback round while pushes are down). An older guest
+/// answers Error, which leaves the state Unknown (the row shown disabled),
+/// never "signed out".
+async fn refresh_cloudflare_login(hwnd: HwndHandle) {
+    use tillandsias_control_wire::ControlMessage;
+
+    let observed = match live_client_request(
+        "cloudflare login refresh",
+        |seq| ControlMessage::CloudflareLoginStatusRequest { seq },
+        hwnd,
+    )
+    .await
+    {
+        Some(reply) => match reply.body {
+            ControlMessage::CloudflareLoginStatusReply { logged_in, .. } => {
+                CloudflareLoginState::from_reply(logged_in)
+            }
+            ControlMessage::Error { code, message, .. } => {
+                tracing::debug!(
+                    "cloudflare login refresh: {}",
+                    describe_wire_error(code, &message)
+                );
+                CloudflareLoginState::Unknown
+            }
+            other => {
+                tracing::debug!(
+                    "cloudflare login refresh: unexpected reply variant {}",
+                    other.kind()
+                );
+                CloudflareLoginState::Unknown
+            }
+        },
+        None => CloudflareLoginState::Unknown,
+    };
+    apply_cloudflare_login(observed);
 }
 
 /// Parse the SHA-256 pin for `key` (e.g. `"x86_64.tar"`) out of the embedded
@@ -3113,14 +3856,23 @@ fn distro_running() -> bool {
         .any(|name| name == crate::wsl_lifecycle::DISTRO_NAME)
 }
 
+/// `cmd.exe` in the Windows system directory, or `None` where it is not there.
+fn system32_cmd() -> Option<std::path::PathBuf> {
+    let cmd = std::path::Path::new(&std::env::var_os("SystemRoot")?).join("System32\\cmd.exe");
+    (cmd.is_absolute() && cmd.is_file()).then_some(cmd)
+}
+
 /// Shell out to `cmd.exe /c ver` and return the first non-empty line of
 /// its stdout (e.g. `"Microsoft Windows [version 10.0.26200.8524]"`).
 /// Same shape as [`sniff_wsl_version`]: `None` on missing cmd / non-zero
 /// exit / empty output. Pure formatting via [`first_line`]; the bracketed
 /// version payload (`"10.0.26200.8524"`) is locale-neutral so the whole
 /// line is safe to surface as-is.
+///
+/// By its full path (2967-hqdp): a bare `cmd` is searched for, starting in the
+/// tray's own directory.
 fn sniff_windows_version() -> Option<String> {
-    let mut cmd = std::process::Command::new("cmd");
+    let mut cmd = std::process::Command::new(system32_cmd()?);
     cmd.args(["/c", "ver"]);
     // CREATE_NO_WINDOW: a console child spawned from the GUI tray otherwise
     // flashes a blank terminal (keepalive-terminal-visibility class).
@@ -3502,6 +4254,10 @@ fn print_human(r: &DiagnoseReport) {
         }
     }
 
+    // 783-eeii: the HOST tray, which the guest depends on for its VM pin.
+    println!("\n--- tray process (host supervision) ---");
+    println!("{}", tray_process_verdict().line);
+
     println!("\n--- guest health (crash-loop detection) ---");
     println!(
         "{}",
@@ -3868,6 +4624,22 @@ fn spawn_provisioning(hwnd: HWND) {
                         // TEARDOWN CONTRACT above — the explicit Quit drain
                         // stops the VM, not task cancellation.
                         tokio::spawn(run_vm_status_push_listener(hwnd));
+                        // ORDER 2505-lrep: bounded re-ask of an owed cloud answer.
+                        tokio::spawn(run_cloud_refresh_retry(hwnd));
+                        // ORDER 2515-wprv: this host's browser reaches a guest
+                        // preview through a loopback listener carried over
+                        // HvSocket. DARK: TILLANDSIAS_WINDOWS_PREVIEW_RELAY=1.
+                        let _preview_relay = crate::preview_relay::start(
+                            crate::preview_relay::opted_in(),
+                            || async {
+                                crate::hvsocket::open_and_wrap_hvsocket_stream(
+                                    crate::preview_relay::PREVIEW_RELAY_VSOCK_PORT,
+                                )
+                                .await
+                                .map_err(|e| e.to_string())
+                            },
+                        )
+                        .await;
                         // SC-16 (slice 4): hold a watch receiver so the tick
                         // wait ends early on a healthy→down transition and
                         // the fallback round runs immediately.
@@ -3901,6 +4673,10 @@ fn spawn_provisioning(hwnd: HWND) {
                                     // Linux in-process is_github_logged_in gate;
                                     // plan vault-flow/xplat-gating-parity).
                                     refresh_github_login(hwnd).await;
+                                    // 1719-83po slice 5: the Cloudflare login
+                                    // has no push, so this round is also how
+                                    // the login console's exit is confirmed.
+                                    refresh_cloudflare_login(hwnd).await;
                                 }
 
                                 if fast_poll > 0 {
@@ -4158,6 +4934,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 PostQuitMessage(0);
                 LRESULT(0)
             }
+            // 783-eeii: log-off or shutdown. Windows terminates the process
+            // once this returns (wParam TRUE), so the record is written HERE,
+            // synchronously; nothing after the message loop will run.
+            WM_ENDSESSION => {
+                if wparam.0 != 0 {
+                    tray_lifecycle_exit(ExitReason::SessionEnd);
+                }
+                LRESULT(0)
+            }
             m if m == wm_taskbarcreated => {
                 // Explorer restarted; re-add the icon.
                 let _ = add_tray_icon(hwnd);
@@ -4190,8 +4975,12 @@ unsafe fn show_context_menu(hwnd: HWND) {
         }
     };
 
+    // 2501-rmlm: no "Local models" submenu. The operator never approved it,
+    // and every tray menu change needs the operator's approval first.
+    let items: Vec<MenuItem> = menu.top_items().to_vec();
+
     let mut table = HashMap::<u16, String>::new();
-    let hmenu = match build_popup_menu(menu.top_items(), MENU_ID_BASE, &mut table) {
+    let hmenu = match build_popup_menu(&items, MENU_ID_BASE, &mut table) {
         Ok(h) => h,
         Err(err) => {
             eprintln!("failed to build popup menu: {err:?}");
@@ -4319,6 +5108,10 @@ unsafe fn handle_menu_command(hwnd: HWND, cmd_id: u16) {
 fn dispatch_action(hwnd: HWND, action: MenuAction) {
     match &action {
         MenuAction::Quit => unsafe {
+            // 783-eeii: recorded before the drain, because the drain is what
+            // stops the guest and the enclave — the 2026-08-16 "death 2" was
+            // this route, logged as a menu click nobody read as an exit.
+            tray_lifecycle_exit(ExitReason::QuitMenu);
             let _ = PostMessageW(hwnd, WM_DESTROY, WPARAM(0), LPARAM(0));
         },
         // Agent selection is fully wired: update the shared menu state so the
@@ -4338,8 +5131,9 @@ fn dispatch_action(hwnd: HWND, action: MenuAction) {
         | MenuAction::OpenOpenCodeWeb
         | MenuAction::ProjectObservatorium { .. }
         | MenuAction::ProjectOpenCodeWeb { .. } => {
-            // ShellExecute to the observatorium / OpenCode-Web URL lands with
-            // the router/VM (gui-passthrough); there is no URL until then.
+            // Order 1713-3v3f: these never open the host's browser. When they
+            // land they open in the dev browser (host-browser browser.open, a
+            // WSLg container window); until then there is nothing to open.
             tracing::info!(
                 ?action,
                 "browser action: no URL until the VM + router are up (gui-passthrough pending)"
@@ -4387,6 +5181,18 @@ fn dispatch_action(hwnd: HWND, action: MenuAction) {
                 request_fast_poll_burst(5);
             }
             launch_open_shell_terminal(&action);
+        }
+        // Order 1719-83po slice 5: the row is an action only while the guest
+        // said no login is stored (LoggedOut). Show "Logging in…" at once;
+        // the console's exit confirms the outcome (launch_cloudflare_login).
+        MenuAction::CloudflareLogin => {
+            if let Ok(mut guard) = MENU_STATE.lock() {
+                let state = guard.get_or_insert_with(MenuState::initial);
+                if state.cloudflare_login == CloudflareLoginState::LoggedOut {
+                    state.cloudflare_login = CloudflareLoginState::LoggingIn;
+                }
+            }
+            launch_cloudflare_login();
         }
         MenuAction::CloudOverflow | MenuAction::Inert => {}
     }
@@ -4493,7 +5299,8 @@ pub(crate) fn launch_pty(intent: &PtyIntent, project: Option<&str>) -> Result<()
     let argv = if matches!(intent, PtyIntent::GithubLogin) {
         vec!["/usr/local/lib/tillandsias/github-login.sh".to_string()]
     } else {
-        spec.argv.clone()
+        // 2869-gbh4: the guest launcher learns which Windows host it runs on.
+        crate::host_identity::with_env_prefix(&crate::host_identity::env_pairs(), spec.argv.clone())
     };
     let distro = crate::wsl_lifecycle::DISTRO_NAME;
     let title = terminal_title(intent, project);
@@ -4547,6 +5354,15 @@ pub(crate) fn launch_pty(intent: &PtyIntent, project: Option<&str>) -> Result<()
 /// verbatim via CreateProcess — no wt.exe command-line re-parse in the chain.
 /// Used for the login lane; identical to `spawn_wsl_terminal`'s fallback arm.
 fn spawn_wsl_console(distro: &str, in_vm_argv: &[String]) -> std::io::Result<()> {
+    spawn_wsl_console_child(distro, in_vm_argv).map(|_| ())
+}
+
+/// `spawn_wsl_console`, keeping the child so a caller can act when the console's
+/// command exits (the Cloudflare login's confirm round, 1719-83po slice 5).
+fn spawn_wsl_console_child(
+    distro: &str,
+    in_vm_argv: &[String],
+) -> std::io::Result<std::process::Child> {
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
     // Encoding policy from the shared constructor; the VISIBLE console is the
     // deliberate part here, so no no_window_sync.
@@ -4557,7 +5373,45 @@ fn spawn_wsl_console(distro: &str, in_vm_argv: &[String]) -> std::io::Result<()>
         .args(in_vm_argv)
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
-        .map(|_| ())
+}
+
+/// Order 1719-83po slice 5: open the Cloudflare login in its own console and
+/// confirm the outcome on the console's EXIT, not on a timer.
+///
+/// Like GitHub Login it runs an INJECTED wrapper by bare path
+/// (`wsl_lifecycle::CLOUDFLARE_LOGIN_WRAPPER_PATH`) in a plain conhost: the
+/// shared `bash -lc '<script>'` intent argv carries quotes and parentheses,
+/// which is the shape that arrived mangled on Windows before (Esmeralda,
+/// 2026-08-09). A waiter thread holds the child; when it exits, one
+/// fast-poll round asks the guest (`refresh_cloudflare_login`) and settles
+/// the row. A failed spawn ends the local LoggingIn at once.
+fn launch_cloudflare_login() {
+    let argv = [crate::wsl_lifecycle::CLOUDFLARE_LOGIN_WRAPPER_PATH.to_string()];
+    tracing::info!(
+        terminal = "conhost",
+        intent = ?PtyIntent::CloudflareLogin,
+        project = "-",
+        "spawning in-VM PTY"
+    );
+    match spawn_wsl_console_child(crate::wsl_lifecycle::DISTRO_NAME, &argv) {
+        Ok(mut child) => {
+            let spawned = std::thread::Builder::new()
+                .name("cloudflare-login-wait".into())
+                .spawn(move || {
+                    let status = child.wait();
+                    tracing::info!(?status, "cloudflare login console exited; confirming");
+                    request_fast_poll_burst(1);
+                });
+            if let Err(err) = spawned {
+                tracing::warn!(%err, "cloudflare login: no waiter thread; confirming now");
+                request_fast_poll_burst(1);
+            }
+        }
+        Err(err) => {
+            tracing::error!(%err, "failed to open the Cloudflare login console");
+            apply_cloudflare_login(CloudflareLoginState::Unknown);
+        }
+    }
 }
 
 fn terminal_title(intent: &PtyIntent, project: Option<&str>) -> String {
@@ -4657,7 +5511,189 @@ fn apply_menu_action_state(state: &mut MenuState, action: &MenuAction) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    // ── ORDER 2505-lrep: the Cloud menu must leave "(loading repos…)" on its
+    // own. Clock and fetcher are injected: `now` is a plain Instant the test
+    // advances, the fetcher is a closure returning the reply's confirmation.
+
+    fn signed_in() -> GithubLoginState {
+        GithubLoginState::LoggedIn {
+            handle: "octocat".into(),
+        }
+    }
+
+    /// RED (exit criterion 1): login change, then an unconfirmed refresh —
+    /// before this packet nothing was scheduled and the menu stayed on
+    /// loading until the tray was restarted.
+    #[test]
+    fn an_unconfirmed_refresh_after_sign_in_schedules_a_retry() {
+        let t0 = std::time::Instant::now();
+        let mut menu = MenuState::initial();
+        let mut retry = CloudRefreshRetry::new();
+        apply_login_state(&mut menu, signed_in());
+        retry.on_trigger(cloud_answer_owed(&menu), t0);
+        let mut calls = 0;
+        assert!(cloud_retry_step(&mut retry, &mut menu, t0, |_| {
+            calls += 1;
+            false
+        }));
+        assert!(
+            !menu.cloud_projects_loaded,
+            "still loading after the failure"
+        );
+        let next = retry
+            .next_deadline()
+            .expect("an unconfirmed refresh while signed in must schedule a re-ask");
+        assert!(next > t0, "with backoff, not a hot loop");
+        // Not due before the deadline; due at it.
+        assert!(!cloud_retry_step(
+            &mut retry,
+            &mut menu,
+            t0,
+            |_| unreachable!()
+        ));
+        assert!(cloud_retry_step(&mut retry, &mut menu, next, |m| {
+            calls += 1;
+            apply_cloud_projects_state(m, Vec::new(), true)
+        }));
+        assert_eq!(calls, 2);
+        assert!(
+            menu.cloud_projects_loaded,
+            "the retry reached the repo list"
+        );
+        assert!(
+            retry.next_deadline().is_none(),
+            "answered: nothing more owed"
+        );
+    }
+
+    /// Bounded: the backoff runs out, it does not poll forever.
+    #[test]
+    fn the_retry_is_bounded_and_backs_off() {
+        let mut now = std::time::Instant::now();
+        let mut menu = MenuState::initial();
+        let mut retry = CloudRefreshRetry::new();
+        apply_login_state(&mut menu, signed_in());
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        let mut gaps = Vec::new();
+        let mut fetches = 0;
+        while let Some(at) = retry.next_deadline() {
+            gaps.push(at.saturating_duration_since(now));
+            now = at;
+            assert!(cloud_retry_step(&mut retry, &mut menu, now, |_| {
+                fetches += 1;
+                false
+            }));
+            assert!(fetches < 50, "unbounded retry");
+        }
+        assert_eq!(fetches, CLOUD_RETRY_BACKOFF.len() + 1);
+        assert!(
+            gaps.windows(2).all(|w| w[1] >= w[0]),
+            "non-decreasing backoff"
+        );
+    }
+
+    /// GREEN (exit criterion 2): after the budget is spent, the next event
+    /// (guest ready, a push frame, a login change) re-asks.
+    #[test]
+    fn the_next_event_re_asks_after_the_budget_is_spent() {
+        let mut now = std::time::Instant::now();
+        let mut menu = MenuState::initial();
+        let mut retry = CloudRefreshRetry::new();
+        apply_login_state(&mut menu, signed_in());
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        while let Some(at) = retry.next_deadline() {
+            now = at;
+            cloud_retry_step(&mut retry, &mut menu, now, |_| false);
+        }
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        assert_eq!(retry.next_deadline(), Some(now), "an event re-asks at once");
+    }
+
+    /// Signed out, or already answered: nothing is owed, nothing is fetched.
+    #[test]
+    fn nothing_is_owed_when_signed_out_or_answered() {
+        let now = std::time::Instant::now();
+        let mut menu = MenuState::initial();
+        let mut retry = CloudRefreshRetry::new();
+        apply_login_state(&mut menu, GithubLoginState::LoggedOut);
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        assert!(retry.next_deadline().is_none());
+        apply_login_state(&mut menu, signed_in());
+        apply_cloud_projects_state(&mut menu, Vec::new(), true);
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        assert!(retry.next_deadline().is_none());
+    }
     use super::*;
+
+    /// ORDER 1437-3iux S1. Credential Manager's answer maps to the three
+    /// host-state-lifecycle tokens: a share present is Verified:KEEP, an
+    /// absent or empty one is Absent:REINIT-AT-INIT, and an unreachable store
+    /// is Unverified:KEEP. Never a deletion.
+    #[test]
+    fn soft_reset_disposition_follows_credential_manager() {
+        use SoftResetDisposition as D;
+        assert_eq!(
+            D::from_share_read(&Ok(Some("c2hhcmU=".into()))),
+            D::VerifiedKeep
+        );
+        assert_eq!(
+            D::from_share_read(&Ok(Some("  ".into()))),
+            D::AbsentReinitAtInit
+        );
+        assert_eq!(D::from_share_read(&Ok(None)), D::AbsentReinitAtInit);
+        assert_eq!(
+            D::from_share_read(&Err("CredReadW failed".into())),
+            D::UnverifiedKeep
+        );
+        assert_eq!(D::VerifiedKeep.token(), "Verified:KEEP");
+        assert_eq!(D::UnverifiedKeep.token(), "Unverified:KEEP");
+        assert_eq!(D::AbsentReinitAtInit.token(), "Absent:REINIT-AT-INIT");
+    }
+
+    /// ORDER 1437-3iux S1. Under EVERY disposition the store, all three
+    /// Credential Manager targets, the distro and the downloads are on the
+    /// PRESERVED side, and nothing preserved is also destroyed.
+    #[test]
+    fn soft_reset_plan_keeps_operator_data_under_every_disposition() {
+        use crate::installation_uuid::{TARGET_NAME, VAULT_ROOT_TOKEN_TARGET, VAULT_SHARE_TARGET};
+        for d in [
+            SoftResetDisposition::VerifiedKeep,
+            SoftResetDisposition::UnverifiedKeep,
+            SoftResetDisposition::AbsentReinitAtInit,
+        ] {
+            let (destroyed, preserved) = soft_reset_plan(d);
+            let kept = preserved.join("\n");
+            for must in [
+                VAULT_SHARE_TARGET,
+                VAULT_ROOT_TOKEN_TARGET,
+                TARGET_NAME,
+                "Vault store",
+                "download cache",
+                "no wsl --unregister",
+                d.token(),
+            ] {
+                assert!(
+                    kept.contains(must),
+                    "{d:?}: preserved set must name {must}: {kept}"
+                );
+            }
+            let gone = destroyed.join("\n");
+            for never in [
+                VAULT_SHARE_TARGET,
+                VAULT_ROOT_TOKEN_TARGET,
+                TARGET_NAME,
+                "Vault store",
+                "download cache",
+                "unregister",
+            ] {
+                assert!(
+                    !gone.contains(never),
+                    "{d:?}: SOFT must not destroy {never}: {gone}"
+                );
+            }
+        }
+    }
 
     /// ORDER 731-eupn, exit criterion 4: "confirmed-empty renders (no repos);
     /// failed-fetch does NOT."
@@ -5033,6 +6069,10 @@ mod tests {
             // Antigravity and Claude are the two lanes the operator actually
             // failed a device-code login in on 2026-08-17.
             ("antigravity", PtyIntent::Agent(SelectedAgent::Antigravity)),
+            // 2063-nfag
+            ("copilot", PtyIntent::Agent(SelectedAgent::Copilot)),
+            // 2573-lmlb
+            ("local-models", PtyIntent::Agent(SelectedAgent::LocalModels)),
         ];
         for (label, intent) in &lanes {
             for project in ["myapp", "8007342/tillandsias"] {
@@ -5227,6 +6267,230 @@ mod tests {
                  it, but this tray is no longer a consumer (997-e4v2)"
             );
         }
+    }
+
+    /// Order 1965-2fk8 (mirrors macOS 1925-tdlv): the push listener delivers
+    /// the Vault credentials on every (re)connect BEFORE it subscribes, and
+    /// collects the handover on the transition to Ready. SC-07 suppresses the
+    /// polls whose fresh connections did both, so a Vault the guest
+    /// initialised under a healthy subscription never reached Credential
+    /// Manager (v56.11.1.1 cold smoke on yolanda, 2026-11-02).
+    #[test]
+    fn push_subscription_delivers_and_collects_vault_credentials() {
+        // source-pin-ok: the property is placement inside run_vm_status_push_listener, which only the source shows
+        let source = include_str!("notify_icon.rs");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("the file has a production half");
+        let code: String = production
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let start = code
+            .find("async fn run_vm_status_push_listener(")
+            .expect("run_vm_status_push_listener exists");
+        let body = &code[start..];
+        let body = &body[..body.find("\n}\n").expect("function end")];
+        let deliver = body
+            .find("deliver_credentials_and_check_handover(&mut client)")
+            .expect("the push listener must deliver on (re)connect");
+        let subscribe = body
+            .find("ControlMessage::Subscribe {")
+            .expect("the push listener subscribes");
+        assert!(
+            deliver < subscribe,
+            "the delivery must precede the Subscribe"
+        );
+        // source-pin-ok: the Ready-transition collect inside run_vm_status_push_listener is placement, which only the source shows
+        assert!(
+            body.contains("collect_vault_handover_on_ready()"),
+            "the push listener must collect the handover on the Ready transition"
+        );
+    }
+
+    /// Order 1965-zrjq: a fake guest for the Ready wait. Acks the Subscribe,
+    /// answers the one VmStatusRequest with `reply`, sends `pushes` (an
+    /// optional push before the reply first), then holds the stream open.
+    async fn fake_status_guest(
+        io: tokio::io::DuplexStream,
+        early_push: Option<tillandsias_control_wire::VmPhase>,
+        reply: tillandsias_control_wire::VmPhase,
+        pushes: Vec<tillandsias_control_wire::VmPhase>,
+    ) {
+        use futures_util::{SinkExt, StreamExt};
+        use tillandsias_control_wire::{
+            ControlEnvelope, ControlMessage, SubscriptionTopic, WIRE_VERSION,
+        };
+        type Io = tokio_util::codec::Framed<
+            tokio::io::DuplexStream,
+            tokio_util::codec::LengthDelimitedCodec,
+        >;
+        let mut io: Io = tokio_util::codec::Framed::new(
+            io,
+            tillandsias_control_wire::transport::control_frame_codec(),
+        );
+        async fn recv(io: &mut Io) -> ControlEnvelope {
+            let frame = io.next().await.expect("frame").expect("frame ok");
+            tillandsias_control_wire::decode(&frame).expect("decode")
+        }
+        async fn send(io: &mut Io, seq: u64, body: ControlMessage) {
+            let bytes = tillandsias_control_wire::encode(&ControlEnvelope {
+                wire_version: WIRE_VERSION,
+                seq,
+                body,
+            })
+            .unwrap();
+            io.send(bytes.into()).await.unwrap();
+        }
+        let push = |phase| ControlMessage::VmStatusPush {
+            seq: 0,
+            phase,
+            podman_ready: true,
+            last_event: None,
+        };
+        let env = recv(&mut io).await;
+        let ControlMessage::Subscribe { topics } = env.body else {
+            panic!("expected Subscribe first, got {:?}", env.body)
+        };
+        assert!(topics.contains(&SubscriptionTopic::VmStatus));
+        send(&mut io, env.seq, ControlMessage::SubscribeAck).await;
+        let env = recv(&mut io).await;
+        let ControlMessage::VmStatusRequest { seq } = env.body else {
+            panic!(
+                "expected one VmStatusRequest after the Subscribe, got {:?}",
+                env.body
+            )
+        };
+        if let Some(phase) = early_push {
+            send(&mut io, 0, push(phase)).await;
+        }
+        send(
+            &mut io,
+            env.seq,
+            ControlMessage::VmStatusReply {
+                seq_in_reply_to: seq,
+                phase: reply,
+                podman_ready: true,
+                last_event: None,
+            },
+        )
+        .await;
+        for phase in pushes {
+            send(&mut io, 0, push(phase)).await;
+        }
+        // Hold the stream until the host hangs up. Any frame here is a second
+        // request, i.e. a poll, and fails the test through guest.await.
+        if let Some(Ok(frame)) = io.next().await {
+            let env = tillandsias_control_wire::decode(&frame).expect("decode");
+            panic!(
+                "the Ready wait sent a frame after its one query: {:?}",
+                env.body
+            );
+        }
+    }
+
+    async fn run_ready_wait(
+        early_push: Option<tillandsias_control_wire::VmPhase>,
+        reply: tillandsias_control_wire::VmPhase,
+        pushes: Vec<tillandsias_control_wire::VmPhase>,
+    ) -> Result<Result<(), String>, tokio::time::error::Elapsed> {
+        let (host, guest) = tokio::io::duplex(1 << 16);
+        let guest = tokio::spawn(fake_status_guest(guest, early_push, reply, pushes));
+        let mut client = tillandsias_host_shell::vsock_client::Client::from_stream(
+            Box::new(host),
+            tillandsias_control_wire::transport::Transport::Vsock { cid: 0, port: 0 },
+        );
+        let got = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            wait_for_vm_ready(&mut client),
+        )
+        .await;
+        drop(client);
+        guest.await.expect("fake guest did not panic");
+        got
+    }
+
+    /// Order 1965-zrjq: Ready arrives as a PUSH after the one query answered
+    /// Starting; the wait returns on that event.
+    #[tokio::test]
+    async fn ready_wait_returns_on_the_ready_push() {
+        use tillandsias_control_wire::VmPhase;
+        let got = run_ready_wait(None, VmPhase::Starting, vec![VmPhase::Ready]).await;
+        assert_eq!(got.ok(), Some(Ok(())));
+    }
+
+    /// Order 1965-zrjq: a guest already Ready at subscribe time pushes
+    /// nothing (broadcast, no replay); the one query's reply is the answer.
+    #[tokio::test]
+    async fn ready_wait_returns_when_already_ready() {
+        use tillandsias_control_wire::VmPhase;
+        let got = run_ready_wait(None, VmPhase::Ready, vec![]).await;
+        assert_eq!(got.ok(), Some(Ok(())));
+    }
+
+    /// Order 1965-zrjq: a push that lands before the reply is not taken as the
+    /// reply, and a later Ready push still ends the wait.
+    #[tokio::test]
+    async fn ready_wait_tolerates_a_push_before_the_reply() {
+        use tillandsias_control_wire::VmPhase;
+        let got = run_ready_wait(
+            Some(VmPhase::Starting),
+            VmPhase::Starting,
+            vec![VmPhase::Ready],
+        )
+        .await;
+        assert_eq!(got.ok(), Some(Ok(())));
+    }
+
+    /// Order 1965-zrjq: no Ready event means the wait does not return; the
+    /// caller's single deadline ends it, and no second request (a poll) is
+    /// sent meanwhile: the fake guest panics on any frame after the query.
+    #[tokio::test]
+    async fn ready_wait_without_a_ready_event_hits_the_deadline() {
+        use tillandsias_control_wire::VmPhase;
+        let got = run_ready_wait(None, VmPhase::Starting, vec![VmPhase::Starting]).await;
+        assert!(got.is_err(), "expected the deadline, got {got:?}");
+    }
+
+    /// Order 1965-zrjq: after a successful provision, provision-once holds a
+    /// keepalive and collects the first Vault handover BEFORE it exits. It
+    /// used to exit at phase=Starting; the guest stopped mid-handover and the
+    /// next boot wiped that store (v56.11.1.1 cold smoke, yolanda).
+    #[test]
+    fn provision_once_collects_the_first_handover_before_exit() {
+        // source-pin-ok: the property is ordering inside provision_once, which only the source shows
+        let source = include_str!("notify_icon.rs");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("the file has a production half");
+        let code: String = production
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let start = code
+            .find("pub fn provision_once() -> i32 {")
+            .expect("provision_once exists");
+        let body = &code[start..];
+        let body = &body[..body.find("\n}\n").expect("function end")];
+        let ready = body
+            .find("\"provision-once: VM Ready\"")
+            .expect("the Ready log line");
+        let keepalive = body
+            .find("spawn_keepalive(")
+            .expect("provision-once must hold a keepalive while it waits");
+        let collect = body
+            .find("collect_first_vault_handover()")
+            .expect("provision-once must collect the first handover");
+        assert!(ready < keepalive && keepalive < collect);
+        // source-pin-ok: the bound around the collect inside provision_once is placement, which only the source shows; the wait itself is driven in the ready_wait tests
+        assert!(
+            body.contains("tokio::time::timeout("),
+            "one deadline bounds the wait, not a poll loop"
+        );
     }
 
     /// SC-07: the steady-state VmStatusRequest poll is fallback-only —
@@ -5729,6 +6993,14 @@ mod tests {
     /// edge cases (empty / leading-blank / leading-whitespace / multi-line /
     /// no-newline) so a future refactor can't silently flip semantics that
     /// the cheatsheet's "first non-empty line, trimmed" promise relies on.
+    #[test]
+    fn the_windows_version_is_read_from_the_system_cmd() {
+        let cmd = system32_cmd().expect("a Windows host has cmd.exe");
+        assert!(cmd.is_absolute(), "{cmd:?}");
+        let version = sniff_windows_version().expect("a version");
+        assert!(version.contains("Windows"), "{version}");
+    }
+
     #[test]
     fn first_line_handles_all_cases() {
         // Empty input.

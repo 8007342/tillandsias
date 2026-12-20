@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with surface 3 of 2760-ehdr.
+events:
+  - packet_id: macos-cold-start-replies-advise-backoff
+    event:
+      type: note
+      ts: "2026-12-10T14:40:10Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        surface 3 done: a converging --diagnose (exit 3) now says how long to wait. The human text prints the 2755-8jmx wait_advice line instead of "re-run in a few moments", and --json gains retry_after_s (10) and wait_advice only on the converging verdict. Pinned by a_converging_report_advises_how_long_to_wait, with negative controls for degraded and healthy (red under a mutant that advises on any non-zero exit). Surface 2 (guest_exec_relay holds instead of dropping) remains, so the row stays open.

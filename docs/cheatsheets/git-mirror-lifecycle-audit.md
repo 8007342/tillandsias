@@ -497,7 +497,7 @@ forge:$ git push origin main
    - delete uses `:<refname>` only for refs explicitly deleted by the forge push
    - bulk deletes above 10 refs are refused unless `TILLANDSIAS_ALLOW_BULK_DELETE=1`
    - Outbound HTTPS traffic goes through proxy (port 3128) due to env `https_proxy=http://proxy:3128`
-   - Proxy's allowlist permits `.github.com`; SSL bump disabled for `.github.com`
+   - Proxy's allowlist permits `.github.com`; the connection is spliced (no SSL bump exists for any host since 2026-12-05)
    - Result: commits land on GitHub
 
 7. **Wipe credentials from memory** (line 83):
@@ -639,7 +639,10 @@ podman logs tillandsias-git-<PROJECT> --tail 30
   - Post-receive's explicit-refspec HTTPS push uses proxy
   - Outbound: proxy:3128 → GitHub.com HTTPS
 
-**SSL bump configuration:**
+**SSL bump configuration (as audited; superseded):**
+
+> Superseded 2026-12-05 (order 2609-gt7x): Squid bumps nothing and caches nothing. Every TLS connection, GitHub included, is spliced after the SNI peek, and the proxy holds no CA. The block below is the configuration this audit read at the time.
+
 ```
 acl no_bump_domains dstdomain .github.com .githubusercontent.com
 ssl_bump peek all

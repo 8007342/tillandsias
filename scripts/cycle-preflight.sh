@@ -66,6 +66,10 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# 1247-amcu: every refusal says why and what clears it, on stderr, so the
+# verdict line on stdout stays what callers match.
+_afford() { printf '  why: %s\n  remedy: %s\n' "$1" "$2" >&2; }
+
 # Resolve the DEVELOPMENT ENVIRONMENT declaration before anything reads an
 # expert. The resolver exports TILLANDSIAS_HOST_EXPERTS only on a host that has
 # declared itself, refuses inside a forge (the enclave's END USER RUNTIME owns
@@ -136,6 +140,8 @@ if [ "${CYCLE_PREFLIGHT_SKIP_BUILD:-0}" != "1" ]; then
             # Name the fault. A cycle that can neither rebuild its instrument
             # nor find one should say so rather than proceed on nothing.
             echo "blocked:preflight:plan:cargo-absent"
+            _afford "no cargo to build tillandsias-plan with, and no plan binary to use instead (TILLANDSIAS_PLAN_BIN when it is set, which then must exist; otherwise CARGO_TARGET_DIR and ./target/release)" \
+                "install a Rust toolchain and re-run, or point TILLANDSIAS_PLAN_BIN at a current tillandsias-plan built on another host of this platform"
             exit 1
         fi
     fi
@@ -152,6 +158,8 @@ if [ "${CYCLE_PREFLIGHT_SKIP_BUILD:-0}" != "1" ]; then
             reason="$(grep -m1 '^error' "$build_log" | cut -c1-120)"
             rm -f "$build_log"
             echo "blocked:preflight:plan:${reason:-build-failed}"
+            _afford "cargo build --release -p tillandsias-plan failed, so the cycle has no instrument it built from this tree" \
+                "run cargo build --release -p tillandsias-plan here and fix the first error it prints (the verdict carries it), then re-run"
             exit 1
         fi
         rm -f "$build_log"
@@ -171,6 +179,8 @@ if [ "${CYCLE_PREFLIGHT_SKIP_BUILD:-0}" != "1" ]; then
     . "$ROOT/scripts/plan-binary-probe.sh"
     if ! plan_bin="$(resolve_plan_binary)"; then
         echo "blocked:preflight:plan:capabilities-refused"
+        _afford "the build succeeded but no tillandsias-plan the shared probe can find answers 'capabilities' (scripts/plan-binary-probe.sh)" \
+            "run \"\${CARGO_TARGET_DIR:-target}/release/tillandsias-plan\" capabilities to see why it fails; if the binary is elsewhere, set TILLANDSIAS_PLAN_BIN to it"
         exit 1
     fi
 
@@ -256,9 +266,14 @@ if [ "${CYCLE_PREFLIGHT_SKIP_BUILD:-0}" != "1" ]; then
     expert_bin="${HOME}/.local/bin/tillandsias-plan"
     # ORDER 1060-wxdh: the decision lives in the probe, which runs the binary
     # before installing it. See refresh_plan_binary_copy for what this cost.
-    expert_report="$(refresh_plan_binary_copy "$plan_bin" "$expert_bin")"
+    # ORDER 2217-ab8h: and only a build of TRUNK, so a work-branch build never
+    # becomes the host's PATH copy that other fixtures fall through to.
+    expert_report="$(refresh_plan_binary_copy "$plan_bin" "$expert_bin" "$ROOT")"
     if [ "$expert_report" = "refresh-refused-not-runnable" ]; then
         echo "warn:preflight:plan:expert-refresh-refused: $plan_bin does not run here, so it was NOT installed over $expert_bin (1060-wxdh)"
+    fi
+    if [ "$expert_report" = "refresh-skipped-off-trunk" ]; then
+        echo "warn:preflight:plan:expert-refresh-skipped-off-trunk: $(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD) is not contained in ${TILLANDSIAS_PLAN_COPY_TRUNK_REF:-${TILLANDSIAS_GATE_DIFF_BASE:-origin/linux-next}}, so its build was NOT installed over $expert_bin (2217-ab8h)"
     fi
     plan_verdict="${plan_verdict}+expert-${expert_report}"
 
@@ -268,7 +283,8 @@ if [ "${CYCLE_PREFLIGHT_SKIP_BUILD:-0}" != "1" ]; then
     # colon-free so the pinned line arity is preserved.
     case "$(uname -s 2>/dev/null)" in
         MINGW* | MSYS* | CYGWIN*)
-            wsl_verdict="$(bash "$ROOT/scripts/wsl-plan-expert-ensure.sh" 2>/dev/null | tail -1)"
+            # 2421-7wvs: the outer lane is Lua; it re-execs the .sh's inner lane in the guest.
+            wsl_verdict="$(cd "$ROOT" && "$plan_bin" script run scripts/lua/wsl-plan-expert-ensure.lua 2>/dev/null | tail -1)"
             case "$wsl_verdict" in
                 ok:wsl-plan-expert:*) wsl_report="wsl-ok" ;;
                 skip:* | degraded:*) wsl_report="wsl-$(printf '%s' "$wsl_verdict" | tr ':' '-' | cut -c1-60)" ;;
@@ -297,7 +313,10 @@ fi
 # its detail would let a service die between the two calls and print a detail
 # block that disagrees with the summary beside it.
 services_report="skipped"
-if [ -x "$ROOT/scripts/check-enclave-service-health.sh" ]; then
+# 2822-9jcv: the reporter is Lua now; the skip-build path never set plan_bin, so resolve here.
+_svc_runner="${plan_bin:-}"
+[ -n "$_svc_runner" ] || _svc_runner="$(. "$ROOT/scripts/plan-binary-probe.sh" && resolve_plan_binary 2>/dev/null)" || _svc_runner=""
+if [ -n "$_svc_runner" ] && [ -f "$ROOT/scripts/lua/check-enclave-service-health.lua" ]; then
     # ORDER 994-8r3w. TELL THE CHECK WHAT TO EXPECT, or its absent= counter is a
     # structural constant. The absent-detection loop has always been correct and
     # has never been given an expectation: EXPECTED defaults to empty and no
@@ -320,7 +339,7 @@ if [ -x "$ROOT/scripts/check-enclave-service-health.sh" ]; then
     # fails if a future edit stops preflight exporting the variable."
     #
     # A guard whose answer depends on its caller is not a guard, so the default
-    # and the anchor moved into check-enclave-service-health.sh, where every
+    # and the anchor moved into check-enclave-service-health.lua, where every
     # invocation gets them. Preflight now just CONSUMES the verdict.
     #
     # Nothing is passed deliberately: an explicit --expect here would restore
@@ -330,7 +349,7 @@ if [ -x "$ROOT/scripts/check-enclave-service-health.sh" ]; then
     # FIX what it can prove needs fixing — four yoga cycles re-noted one
     # stopped proxy for nine hours. The acting ladder never fights an
     # operator (hold marker, grace window, whole-stack-down all refuse).
-    services_line="$(bash "$ROOT/scripts/check-enclave-service-health.sh" --act 2>"$_svc_err" | tail -1)"
+    services_line="$(cd "$ROOT" && "$_svc_runner" script run scripts/lua/check-enclave-service-health.lua -- --act 2>"$_svc_err" | tail -1)"
     case "$services_line" in
         ok:enclave-service-health:*) services_report="ok" ;;
         degraded:enclave-service-health:*)
@@ -349,33 +368,6 @@ if [ -x "$ROOT/scripts/check-enclave-service-health.sh" ]; then
 fi
 plan_verdict="${plan_verdict}+services-${services_report}"
 
-# ORDER 975-rsgm. The service check answers "are the containers running?" and
-# cannot see a proxy that will START and then DIE because its certificate and
-# its private key no longer match. That is a real state this host sat in: five
-# cycles of `fail:enclave-service-start-failed:...:action=operator`, where the
-# cause was a CA regenerated without rotating the `tillandsias-ca-key` secret,
-# and squid's own last words named neither file.
-#
-# ADVISORY, never a gate — a desynced CA degrades egress, it does not make the
-# cycle unsafe, and a preflight that refuses on it would strand a host that can
-# still do most of its work.
-ca_report="skip"
-if [ -x "$ROOT/scripts/check-enclave-ca-consistency.sh" ]; then
-    _ca_err="$(mktemp)"
-    ca_line="$(bash "$ROOT/scripts/check-enclave-ca-consistency.sh" 2>"$_ca_err" | tail -1)"
-    case "$ca_line" in
-        ok:enclave-ca-consistent) ca_report="ok" ;;
-        desync:*|absent:*)
-            ca_report="${ca_line%%:*}"
-            cat "$_ca_err" >&2
-            ;;
-        skip:*) ca_report="skip" ;;
-        *) ca_report="no-verdict" ;;
-    esac
-    rm -f "$_ca_err"
-fi
-[ "$ca_report" = "ok" ] || [ "$ca_report" = "skip" ] && : || plan_verdict="${plan_verdict}+ca-${ca_report}"
-
 # Host-state security migration (order 791-swxt). Runs SILENTLY and never
 # touches this script's verdict line, so the pinned arity is unaffected.
 #
@@ -390,8 +382,10 @@ fi
 # Best-effort by construction: a failure here must never block a cycle (the
 # key being 0644 is bad, but refusing to work is worse), and the script is
 # idempotent, so the common path is two stat calls.
-if [ -x "$ROOT/scripts/clamp-ca-material.sh" ]; then
-    bash "$ROOT/scripts/clamp-ca-material.sh" --fix >/dev/null 2>&1 || true
+# 2623-f35p: a Lua door script now, run by the plan binary this preflight
+# already resolved; absent a binary it is skipped, as a missing .sh was.
+if [ -n "${plan_bin:-}" ] && [ -f "$ROOT/scripts/lua/clamp-ca-material.lua" ]; then
+    ( cd "$ROOT" && "$plan_bin" script run scripts/lua/clamp-ca-material.lua -- --fix ) >/dev/null 2>&1 || true
 fi
 
 # A guard/asset skew advisory used to run here (783-6rik,

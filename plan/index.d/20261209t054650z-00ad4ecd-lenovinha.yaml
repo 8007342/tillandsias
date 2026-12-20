@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: check-committable-branch-moves-to-lua-without-breaking-the-foreign-checkouts-and-standalone-copies-that-run-it
+    field: status
+    value: in_progress
+    ts: "2026-12-09T05:46:50Z"
+    host: lenovinha
+
+events:
+  - packet_id: check-committable-branch-moves-to-lua-without-breaking-the-foreign-checkouts-and-standalone-copies-that-run-it
+    event:
+      type: note
+      ts: "2026-12-09T05:46:50Z"
+      host: lenovinha
+      summary: |-
+        claimed for cycle 20261209T054649Z by linux-lenovinha-claude-20261209t054649z: the port landed (665868237, 2100-vkpg); pin criterion 2, the no-plan-binary behaviour

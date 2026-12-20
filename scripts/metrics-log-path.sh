@@ -17,7 +17,7 @@
 #
 # The defect is a WRITER and a READER disagreeing about a path. Fixing it in one
 # script and not the others would have re-created it between the health PROBE
-# (`check-mcp-expert-health.sh`, writer) and the health REPORT
+# (`check-mcp-expert-health.lua`, writer) and the health REPORT
 # (`cycle-metrics.sh`, reader) — the same bug, one subsystem over. So the path
 # rule lives in exactly one file and every participant asks it.
 #
@@ -31,7 +31,7 @@
 #
 # NOT `target/`, AND THIS IS LOAD-BEARING (macuahuitl, 2026-08-26). `target/`
 # was the first choice and it is wrong: daily maintenance runs `cargo clean`
-# (`check-build-cache-sweep.sh` fires above 40 GiB or a 14-day-old marker, from
+# (`check-build-cache-sweep.lua` fires above 40 GiB or a 14-day-old marker, from
 # Finalization 9c and Start-Of-Day), and `cargo clean` removes the target
 # directory WHOLESALE — taking `target/metrics/` with it. Measured in a
 # throwaway crate: `target/metrics` 1 -> 0 across a clean, `.cache/metrics`
@@ -98,6 +98,16 @@ _metrics_is_checkout() {
 # evidence about where they were written.
 metrics_root_fields() {
     _mrf_path="${1:-}"
+    # 1966-ubsw: inside a gate the resolver's fallback is the gate's PRIVATE
+    # dir, not /tmp (metrics_default_log). A record there is still a fallback
+    # record and must carry root_unusable, so judge it as the /tmp shape.
+    _mrf_fb="${TILLANDSIAS_METRICS_FALLBACK_DIR:-}"
+    if [ -n "$_mrf_fb" ] && [ "$_mrf_fb" != /tmp ]; then
+        case "$_mrf_path" in
+            "$_mrf_fb"/*/*) ;;
+            "$_mrf_fb"/*) _mrf_path="/tmp/${_mrf_path#"$_mrf_fb"/}" ;;
+        esac
+    fi
     case "$_mrf_path" in
         */.cache/metrics/*)
             _mrf_root="${_mrf_path%/.cache/metrics/*}"
@@ -198,6 +208,10 @@ metrics_default_log() {
         *usage*)  _mdl_label="usage-log" ;;
         *)        _mdl_label="metrics-log" ;;
     esac
-    printf '%s: fallback:/tmp:no-checkout-from:%s\n' "$_mdl_label" "$PWD" >&2
-    printf '/tmp/%s' "$_mdl_base"
+    # ORDER 1966-ubsw: a gate gives its own tree a PRIVATE fallback, so a host
+    # process writing the shared /tmp file can never land in the file the
+    # gate checks for its steps' leaks, and its steps cannot split the host.
+    _mdl_fb="${TILLANDSIAS_METRICS_FALLBACK_DIR:-/tmp}"
+    printf '%s: fallback:%s:no-checkout-from:%s\n' "$_mdl_label" "$_mdl_fb" "$PWD" >&2
+    printf '%s/%s' "$_mdl_fb" "$_mdl_base"
 }

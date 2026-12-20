@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: 2457-lcat implemented on work/2457-lcat, dark behind TILLANDSIAS_LEMONADE_RELAY.
+packets:
+  - packet_id: lemonade-model-catalog-first-use-pull
+    order: 2457-lcat
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [tray, models, consent, local-inference]
+    estimated_hours: 6
+    owned_files:
+      - images/models/lemonade-catalog.tsv
+      - crates/tillandsias-windows-tray/src/lemonade_models.rs
+      - crates/tillandsias-windows-tray/src/lemonade_models_tests.rs
+    related: [2454-lhar, 2456-lrly, 2458-whel, 968-mp4e]
+    title: |
+      A tracked model catalog per role, with a tray-side first-use pull behind consent
+    context: |
+      The catalog is images/models/lemonade-catalog.tsv (role, Lemonade id, device gpu|npu|cpu, size_gb,
+      open:<spdx> | gated:<name>), rows in preference order per role. lemonade_models::recommend takes the first row
+      whose device is present and, for gpu, fits the discrete VRAM budget. ensure_role: flag off -> Dark (no list, ask
+      or pull); a downloaded row -> Ready; a gated row -> refused:model-pull:licence-gated:<id>:<licence> (never
+      offered until 2458-whel); otherwise a single-use host-minted token bound to role+id is offered once, its yes is
+      a standing host grant (persisted under %LOCALAPPDATA%\tillandsias), then POST /api/v1/pull and polling
+      GET /api/v1/downloads on host loopback 127.0.0.1:13305, never via the forge relay. No delete, no backend change.
+      Licences not yet read are gated:unverified. No tray menu item yet; no gate step added.
+    verifiable_closure: |
+      cargo test -p tillandsias-windows-tray lemonade_models: 14 tests incl.
+      a_missing_model_asks_once_and_pulls_once_and_a_second_use_does_not_ask,
+      a_gated_licence_without_approval_is_refused_by_name and dark_without_the_flag_nothing_is_asked_or_pulled
+      (injected admin + stub HTTP server, no real network); green on Windows and in the WSL build guest.
+    unscoreable: "unpinnable-until-the-guard-exists: the catalog ships its own fixture"
+    next_action: Land; wire a tray caller and prove one live pull on a release with the relay on.

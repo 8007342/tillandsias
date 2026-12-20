@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga for the hourly fleet pass's shell-to-lua debt item (macuahuitl-fedora).
+packets:
+  - packet_id: port-test-plan-binary-copy-refresh-sh-to-lua
+    order: 2662-qd4b
+    status: in_progress
+    kind: cleanup
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua]
+    size: S
+    title: |
+      Port scripts/test-plan-binary-copy-refresh.sh (1060-wxdh, 2217-ab8h) to scripts/lua/test-plan-binary-copy-refresh.lua and repoint its build.sh step
+    context: |
+      159 lines, the smallest unclaimed item in the shell-to-lua population (check-/test-/verify-/guard-/audit-/census-*.sh)
+      after check-enclave-ca-consistency.sh, which #2035 retires. It pins refresh_plan_binary_copy in
+      scripts/plan-binary-probe.sh (bootstrap shell, stays) and that cycle-preflight refreshes only through it.
+      Claimed with lenovinha and macbookair, who both released it.
+    exit_criteria:
+      - 'The Lua fixture has the .sh arms 1:1 (10), passes on yoga, and fails the matching arms when the runnability check or the off-trunk check in refresh_plan_binary_copy is disabled.'
+      - 'The .sh is deleted, build.sh runs the Lua fixture, and its rows leave shell-decider-floor and pipe-site-floor.'
+    unscoreable: 'a port; the fixture is its own proof'
+    related: [1060-wxdh, 2217-ab8h, 2660-mw2c]
+    next_action: Land the work ref.

@@ -24,7 +24,7 @@
 # is not evidence, it is decoration.
 #
 # Four things are pinned:
-#   (a) the envelope SCHEMA — exactly the four ratified keys, the closed
+#   (a) the envelope SCHEMA — exactly the ratified keys (verify added 2026-12-15), the closed
 #       `confidence` vocabulary, and citation fields including a line range;
 #   (b) a fixture query returns >=1 citation whose path+line-range resolves and
 #       whose span CONTAINS the claimed packet_id — re-derived here with sed,
@@ -39,7 +39,7 @@ spec: forge-environment-discoverability
 phase: pre-build
 description: >
   Pin the order-394b cited answer envelope: the ratified
-  {answer, citations[], freshness, confidence} schema, citations whose
+  {answer, citations[], freshness, confidence, citation_root, verify} schema, citations whose
   path+line-range resolve and whose span contains the packet they are offered
   as evidence for, the zero-citations-renders-unsupported rule on both the
   engine and the MCP wrapper side, and — the falsifiability half — that a
@@ -55,7 +55,10 @@ preconditions:
 
 critical_path:
   # ── (a) the envelope schema ──────────────────────────────────────────────
-  - step: "the engine emits EXACTLY the four ratified envelope keys"
+  - step: "the engine emits EXACTLY the ratified envelope keys"
+    # RATIFIED 2026-12-15 by operator (order 2870-3339): `verify` joins the
+    # top-level keys -- the fixed read-the-span instruction every answer carries --
+    # and `freshness` gains `age` (head_commit, days_behind, commits_behind).
     # Extra keys are as much a contract break as missing ones: every consumer
     # (MCP client, harness 394d, renderer 457) parses this shape.
     #
@@ -63,7 +66,7 @@ critical_path:
     # file, so a stale copy from a previous run would let them all pass while
     # the engine emitted nothing at all — the dead-check trap order 256/267
     # closed for exit codes, applied to fixture state.
-    command: "rm -f /tmp/.litmus-394b-env.json /tmp/.litmus-394b-uns.json /tmp/.litmus-394b-mcp.json /tmp/.litmus-394b-f1 /tmp/.litmus-394b-f2 /tmp/.litmus-394b-f3 /tmp/.litmus-394b-f4; cargo run -q -p tillandsias-plan -- --index plan/index.yaml answer 'what is blocked by 394a' > /tmp/.litmus-394b-env.json && test \"$(jq -r 'keys | join(\",\")' /tmp/.litmus-394b-env.json)\" = 'answer,citation_root,citations,confidence,freshness' && echo 'ok: envelope-keys-exact'"
+    command: "rm -f /tmp/.litmus-394b-env.json /tmp/.litmus-394b-uns.json /tmp/.litmus-394b-mcp.json /tmp/.litmus-394b-f1 /tmp/.litmus-394b-f2 /tmp/.litmus-394b-f3 /tmp/.litmus-394b-f4; cargo run -q -p tillandsias-plan -- --index plan/index.yaml answer 'what is blocked by 394a' > /tmp/.litmus-394b-env.json && test \"$(jq -r 'keys | join(\",\")' /tmp/.litmus-394b-env.json)\" = 'answer,citation_root,citations,confidence,freshness,verify' && echo 'ok: envelope-keys-exact'"
     timeout_ms: 240000
     expected_behavior: "ok: envelope-keys-exact"
 
@@ -80,8 +83,8 @@ critical_path:
     timeout_ms: 10000
     expected_behavior: "ok: citation-shape"
 
-  - step: "freshness carries source_commit + indexed_at, and the sha is the real HEAD"
-    command: "test \"$(jq -r '.freshness | keys | join(\",\")' /tmp/.litmus-394b-env.json)\" = 'indexed_at,source_commit' && test \"$(jq -r '.freshness.source_commit' /tmp/.litmus-394b-env.json)\" = \"$(git rev-parse HEAD)\" && echo 'ok: freshness-real'"
+  - step: "freshness carries age + indexed_at + source_commit, and the sha is the real HEAD"
+    command: "test \"$(jq -r '.freshness | keys | join(\",\")' /tmp/.litmus-394b-env.json)\" = 'age,indexed_at,source_commit' && test \"$(jq -r '.freshness.source_commit' /tmp/.litmus-394b-env.json)\" = \"$(git rev-parse HEAD)\" && echo 'ok: freshness-real'"
     timeout_ms: 10000
     expected_behavior: "ok: freshness-real"
 
@@ -214,9 +217,19 @@ critical_path:
     # adds test N+1, and a bare `0 failed` passes on an empty run. This
     # requires the envelope suite to be present AND the span pin — the
     # substrate every citation's resolvability rests on — to be green.
-    command: "out=$(cargo test -p tillandsias-plan 2>&1); printf '%s' \"$out\" | grep -q 'FAILED' && exit 1; n=$(printf '%s' \"$out\" | grep -c '^test answer::tests::.* ok$'); test \"$n\" -ge 8 || exit 1; printf '%s' \"$out\" | grep -q 'every_live_packet_has_a_span_that_contains_its_own_id ... ok' && echo \"ok: envelope-unit-pins-green n=$n\""
+    # ORDER 1799-5kvy: every failing branch says what failed. This step went
+    # red on the v56.10.19.1 release gate with EMPTY output, because a FAILED
+    # run exited 1 without printing a line, so nobody could tell which test it
+    # was.
+    # ORDER 1800-nvsc: the first adopter of the parameterised decider. The
+    # piped bash above became `litmus-decide.lua cargo-test`: a FAILED run is
+    # refused:envelope-unit-pins-green:failed=<k> with every failing test and
+    # panic named on stderr; zero tests is could-not-run, never ok; the cargo
+    # run is cached per tree state so every step judging this crate in one
+    # gate shares it (cache=hit|miss|off on the ok line).
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --min-ok 'answer::tests::' 8 --require-ok every_live_packet_has_a_span_that_contains_its_own_id --name envelope-unit-pins-green"
     timeout_ms: 300000
-    expected_behavior: "ok: envelope-unit-pins-green"
+    expected_behavior: "ok:envelope-unit-pins-green"
 
   - step: "NO-PYTHON: the envelope path never INVOKES python"
     # Matches an interpreter at a command position — start of line, or after

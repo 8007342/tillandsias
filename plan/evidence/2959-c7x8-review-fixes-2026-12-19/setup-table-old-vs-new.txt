@@ -1,0 +1,30 @@
+== old
+ok:   lake new proofs math                                    link=true disk-check=true (want true)
+FAIL: lake +leanprover/lean4:v4.36.0 new proofs math          link=false disk-check=false (want true)
+FAIL: lake +v4.24.0 new my_project math                       link=false disk-check=false (want true)
+FAIL: lake new proofs math-lax                                link=true disk-check=false (want true)
+FAIL: lake new proofs math.toml                               link=true disk-check=false (want true)
+ok:   lake new plain (no Mathlib)                             link=true disk-check=false (want false)
+FAIL: lake -d p exe cache get (from ~/src)                    link=false disk-check=false (want true)
+FAIL: lake --dir p update (from ~/src)                        link=false disk-check=false (want true)
+FAIL: lake --dir=p update (from ~/src)                        link=false disk-check=true (want true)
+FAIL: lake exe cache get! (Mathlib project)                   link=true disk-check=false (want true)
+FAIL: lake exe cache get (Mathlib already unpacked)           link=true disk-check=true (want false)
+FAIL: lake update (project without Mathlib)                   link=true disk-check=true (want false)
+2/12 rows ok
+rc=1
+== new
+ok:   lake new proofs math                                    link=true disk-check=true (want true)
+ok:   lake +leanprover/lean4:v4.36.0 new proofs math          link=true disk-check=true (want true)
+ok:   lake +v4.24.0 new my_project math                       link=true disk-check=true (want true)
+ok:   lake new proofs math-lax                                link=true disk-check=true (want true)
+ok:   lake new proofs math.toml                               link=true disk-check=true (want true)
+ok:   lake new plain (no Mathlib)                             link=true disk-check=false (want false)
+ok:   lake -d p exe cache get (from ~/src)                    link=true disk-check=true (want true)
+ok:   lake --dir p update (from ~/src)                        link=true disk-check=true (want true)
+ok:   lake --dir=p update (from ~/src)                        link=true disk-check=true (want true)
+ok:   lake exe cache get! (Mathlib project)                   link=true disk-check=true (want true)
+ok:   lake exe cache get (Mathlib already unpacked)           link=true disk-check=false (want false)
+ok:   lake update (project without Mathlib)                   link=true disk-check=false (want false)
+12/12 rows ok
+rc=0

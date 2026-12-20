@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga from doris's measurement (2026-12-08), at doris's suggestion. Unclaimed.
+packets:
+  - packet_id: experts-qwen3-query-instruction-and-floor-recalibration
+    order: "2693-masq"
+    status: ready
+    kind: enhancement
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [local-experts, retrieval, calibration]
+    estimated_hours: 6
+    title: "expert-serve applies the embedding model's query instruction (Qwen3-Embedding) and recalibrates that embedder's refusal floor in the same change"
+    context: |
+      doris 2026-12-08, tlatoani.net index (Qwen3-Embedding-0.6B, docs unprefixed, .prefix empty), 4 questions, query
+      instruction "Instruct: Given a question about a software project, retrieve passages that answer it\nQuery: ":
+        QR (project)        want-rank 7->3, spread(top1-top100) .103->.129, top1 .550->.505
+        link-page nav       rank 1->1,      spread .170->.234,             top1 .609->.589
+        jq filter (sheet)   rank 2->2,      spread .342->.417,             top1 .751->.756
+        WSL hop (sheet)     rank 2->2,      spread .169->.151,             top1 .725->.681
+      The instruction sharpens ranking (a wider spread in 3 of 4, and the project answer moves up) but LOWERS
+      absolute scores by about .02-.05, so under a fixed floor it refuses more. Small sample, taken before 2692-afz3
+      (#2105) indexed README chunks; re-measure after it lands.
+    exit_criteria:
+      - "Queries to a Qwen3-Embedding index carry the model's query instruction (documents stay unprefixed), selected by the index's .model, not hard-coded per host."
+      - "The same change adds a spec::EMBEDDER_FLOORS row for Qwen3-Embedding with its cited measurement; until then it stays default-unmeasured."
+      - "Measured on the C2 groundtruth (openspec/groundtruth/local-experts/) with and without the instruction: recall@k and false-accept reported for both, and the instruction adopted only if recall does not drop."
+    unscoreable: "pinned-elsewhere: the C2 grader and unit tests in the same PR."
+    next_action: "Unclaimed. Re-measure after 2692-afz3 (#2105) lands."
+    provenance: "doris-windows measurement 2026-12-08, relayed to yoga; filed by yoga."
+    events:
+      - type: filed
+        ts: "2026-12-08T02:58:02Z"
+        host: yoga
+        summary: "filed ready (unclaimed)"

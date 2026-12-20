@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: spec-index-pid-alive-off-proc
+    order: 2819-zayw
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [spec-index, darwin, gate]
+    related: [2812-hm9s]
+    title: "spec_index pid_alive answers unknown off /proc, so darwin treats a dead builder as live (darwin gate red)"
+    context: |
+      macbookair (via the coordinator, 2026-12-12): spec_index::not_ready_tests::dead_pid_progress_older_than_current_is_ignored
+      (#2362) fails deterministically on darwin and reds the darwin gate on trunk. pid_alive() reads /proc, which macOS lacks,
+      so it answers None, and build_in_progress() maps unknown to live, which never reaches the mtime rule.
+    next_action: "ask the kernel with kill(pid, 0) on unix (as coordinator_client::pid_alive does; EPERM counts as alive), keep None off unix"
+    exit_criteria:
+      - "the dead-pid test passes on darwin and Linux"
+    verifiable_closure: "macbookair re-runs the spec_index tests on darwin green; a unit test pins kill(own pid)=alive and a huge pid=dead"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: XS
+    events:
+    - {type: filed, ts: "2026-12-12T04:56:47Z", host: memo, summary: "darwin gate red on #2362's test"}
+    - {type: claimed, ts: "2026-12-12T04:56:47Z", host: memo, summary: "memo claims"}

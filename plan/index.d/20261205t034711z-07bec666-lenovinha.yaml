@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: vault-blocking-watch
+    field: status
+    value: obsoleted
+    ts: "2026-12-05T03:47:11Z"
+    host: lenovinha
+
+events:
+  - packet_id: vault-blocking-watch
+    event:
+      type: completed
+      ts: "2026-12-05T03:47:11Z"
+      host: lenovinha
+      summary: |-
+        status 'obsoleted' with evidence_refs: c15a9fd1c (re-audit at HEAD) + superseded by 690-xeda, 679-rp9m, 995-srbf
+  - packet_id: vault-blocking-watch
+    event:
+      type: note
+      ts: "2026-12-05T03:47:11Z"
+      host: lenovinha
+      summary: |-
+        obsoleted on coordinator ruling (macuahuitl 2026-12-05): community Vault 1.18 KV v2 has no blocking GET ?wait=; intent served by 690-xeda idle park, 679-rp9m producer notify, 995-srbf periodic revalidation. 151 SC-01/SC-14 left untouched pending operator.

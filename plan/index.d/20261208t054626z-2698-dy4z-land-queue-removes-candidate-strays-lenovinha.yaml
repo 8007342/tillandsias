@@ -1,0 +1,20 @@
+packets:
+  - packet_id: land-queue-removes-untracked-files-a-candidate-gate-left
+    order: 2698-dy4z
+    status: ready
+    kind: defect
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, gate]
+    estimated_hours: 2
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:land-queue-removes-candidate-strays"
+    owned_files: [scripts/land-queue.sh, scripts/lua/test-land-queue-candidate-strays.lua]
+    title: |
+      A candidate's gate leaves untracked outputs in the queue checkout (run268: #2078's images/default/policy-bin/source-commit, ignored on its branch, not on trunk), the next candidate's gate reds on them, and the queue calls it trunk-red and holds everything; after each candidate the queue removes only the files that became untracked during it, outside target/, and names them
+    context: |
+      Reported by the coordinator (macuahuitl-fedora) as p1: it cost all of run268. Snapshot git status --porcelain --untracked-files=all before and after each candidate; delete only the new untracked entries outside target/; print one line naming them. Never git clean -X (it would wipe target/ and the cache).
+    exit_criteria:
+      - a candidate that leaves a stray untracked file does not red the next candidate; the queue prints a line naming the removed file
+      - nothing under target/ is touched, and an untracked file present before the candidate is kept

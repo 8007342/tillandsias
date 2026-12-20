@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-forge-expert-index-retries-a-late-endpoint-and-embeds-the-role-maps-served-model
+    order: 2691-th2s
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [local-models, local-experts, forge, lemonade]
+    size: M
+    related: [2657-2i7f, 2690-ac8s]
+    title: |
+      The forge's expert index is never skipped for a forge's life, and embeds only with the role map's EMBED model that Lemonade lists
+    context: |
+      Coordinator bundle from the doris 2026-12-08 tlatoani.net proof. (1) ensure_forge_spec_index re-probed the embed
+      endpoint for 60 s, then skipped the index for the forge's life; the Windows relay forwarder can answer later.
+      It now keeps retrying in its background lane with capped backoff (FORGE_EMBED_RETRY_INITIAL/CAP; MAX only for
+      fixtures). (2) TILLANDSIAS_EMBED_MODEL on the Lemonade path is the active profile's roles.EMBED[0] in
+      local-models-roles.json (the router's profile rule), not a hard-coded constant; with no map it is unset and
+      named. forge-expert-corpus.sh refuses refused:expert-corpus:embed-model-not-served:<id> before embedding when
+      Lemonade's /models does not list the model. The corpus fingerprint and .model already carry the model id; an arm
+      now pins it. Note: in that doris run the background build did succeed (Qwen3-Embedding-0.6B); the skip-forever
+      path and the hard-coded model were latent.
+    exit_criteria:
+      - 'a late embed endpoint still gets the forge index built; an unlisted embed model is refused with nothing embedded (gate step 1035)'
+    verifiable_closure: 'tillandsias-plan script run scripts/lua/test-forge-expert-index-retry-and-role-embed.lua prints ok:forge-expert-index-retry-and-role-embed:4 arms.'
+    unscoreable: 'pinned by gate step 1035 (a Lua fixture, not a litmus)'
+    next_action: Land; live re-check on doris with the relay armed late.
+events:
+  - packet_id: the-forge-expert-index-retries-a-late-endpoint-and-embeds-the-role-maps-served-model
+    event: {type: note, ts: "2026-12-08T02:37:25Z", host: doris-forge, summary: "claimed at filing by doris-forge"}

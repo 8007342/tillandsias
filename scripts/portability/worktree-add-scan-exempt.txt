@@ -1,0 +1,3 @@
+# Files whose `git worktree add` is NOT executed, so check-worktree-add-cleanup.lua
+# does not hold them to the trap rule (1600-nn5b). `<path> <reason>`; a line whose file
+# is gone or no longer mentions an add is refused as stale.

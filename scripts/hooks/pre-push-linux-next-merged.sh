@@ -46,7 +46,7 @@
 #   ok:no-linux-next-ref                     no origin/linux-next tracking ref here
 #   blocked:linux-next-not-merged:<br>       exit 1 — merge origin/linux-next first
 #
-# Pinned by scripts/test-pre-push-linux-next-merged.sh (hermetic fixture with
+# Pinned by scripts/lua/test-pre-push-linux-next-merged.lua (hermetic fixture with
 # a mutation-control arm) via litmus:pre-push-linux-next-merged-shape.
 #
 # stdin: the git pre-push ref list, "<local ref> <local sha> <remote ref>
@@ -108,6 +108,8 @@ while read -r _lref lsha rref _rsha; do
             echo "  Resolve conflicts locally, re-run the local gate, then push again."
             echo "  Never --no-verify past this: an unmerged platform push is the divergence"
             echo "  hazard the rule exists to prevent (version_divergence_hazard)."
+            echo "  why: $branch does not contain origin/linux-next, and every non-linux-next push must contain it first"
+            echo "  remedy: git fetch origin && git merge origin/linux-next, re-run the local gate, push again"
         } >&2
         echo "blocked:linux-next-not-merged:$branch"
         exit 1

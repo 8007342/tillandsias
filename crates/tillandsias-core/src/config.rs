@@ -131,6 +131,15 @@ pub struct ForgeConfig {
     /// @trace spec:cheatsheets-license-tiered
     #[serde(default)]
     pub pull_cache_ram_mb: Option<u32>,
+
+    /// Cap (GB) on each project's Mathlib download cache in the opt-in Lean
+    /// sibling (project cache `lean/mathlib/`, never shared). Before a cache
+    /// fetch the oldest files are removed until the cache is under it. One
+    /// Mathlib revision is ~0.45 GB compressed (measured 2026-12-18).
+    /// Default: `None` (5 GB, about ten revisions).
+    /// @trace order:2959-c7x8
+    #[serde(default)]
+    pub lean_cache_cap_gb: Option<u32>,
 }
 
 impl Default for ForgeConfig {
@@ -139,6 +148,7 @@ impl Default for ForgeConfig {
             hot_path_max_mb: default_hot_path_max_mb(),
             hot_path_inflation: default_hot_path_inflation(),
             pull_cache_ram_mb: None,
+            lean_cache_cap_gb: None,
         }
     }
 }
@@ -262,6 +272,70 @@ pub fn compute_hot_budget(pack_size_kb: u64, config: &ForgeConfig) -> u32 {
         .min(config.hot_path_max_mb)
 }
 
+/// The `/home/forge/src` floor before the memory clamp (order 1729-kg5q).
+///
+/// 256 MB fits the source but not a build. Measured 2026-10-15 in a forge on
+/// visual-chess: a 57 MB checkout plus `npm ci` (169 MB of node_modules)
+/// filled the 256 MB tmpfs in 4 s, and `./build.sh --dev` then needed another
+/// 169 MB for dist/. Moving build directories one by one does not work
+/// (they are project-specific, and a symlinked node_modules broke the
+/// project's own install check), so the source tmpfs gets room for a build.
+/// A tmpfs `size=` is a CAP, not a reservation: pages exist only as files are
+/// written, and they count in the forge's memory cgroup.
+pub const HOT_PATH_SOURCE_FLOOR_MB: u32 = 1536;
+
+/// The source tmpfs floor for a forge whose cgroup `memory.max` is
+/// `memory_max_mib`: [`HOT_PATH_SOURCE_FLOOR_MB`], never more than half of
+/// `memory.max`, so on a small host the cap cannot look like headroom the
+/// cgroup does not have.
+pub fn hot_path_source_floor_mb(memory_max_mib: u64) -> u32 {
+    let half = u32::try_from(memory_max_mib / 2).unwrap_or(u32::MAX);
+    HOT_PATH_SOURCE_FLOOR_MB.min(half)
+}
+
+/// [`compute_hot_budget`] for `/home/forge/src`: the same pack × inflation
+/// recipe, with the build-sized floor clamped to the forge's memory.
+pub fn compute_source_budget(pack_size_kb: u64, config: &ForgeConfig, memory_max_mib: u64) -> u32 {
+    let pack_size_mb = (pack_size_kb / 1024) as u32;
+    pack_size_mb
+        .saturating_mul(config.hot_path_inflation)
+        .max(hot_path_source_floor_mb(memory_max_mib))
+        .min(config.hot_path_max_mb)
+}
+
+/// ORDER 2006-srcr: [`compute_source_budget`] that also takes the project's
+/// recorded `/home/forge/src` high-water mark (MB, written by the previous
+/// forge) and its declared need (`[forge] src_mb`). The budget is the largest
+/// of today's recipe, the high-water mark plus 25% headroom, and the declared
+/// need, clamped to the SAME ceiling as before (`hot_path_max_mb`) and to half
+/// the forge's memory: a tmpfs size is a cap counted in the forge's memory
+/// cgroup, so growth from history never raises the RAM limit. With neither
+/// input it is exactly `compute_source_budget`.
+pub fn compute_source_budget_with(
+    pack_size_kb: u64,
+    config: &ForgeConfig,
+    memory_max_mib: u64,
+    high_water_mb: Option<u32>,
+    declared_mb: Option<u32>,
+) -> u32 {
+    let base = compute_source_budget(pack_size_kb, config, memory_max_mib);
+    let from_history = high_water_mb.map_or(0, |hw| hw.saturating_add(hw / 4));
+    let want = from_history.max(declared_mb.unwrap_or(0));
+    if want <= base {
+        return base;
+    }
+    let half = u32::try_from(memory_max_mib / 2).unwrap_or(u32::MAX);
+    want.min(config.hot_path_max_mb).min(half).max(base)
+}
+
+/// The `[forge]` section of per-project config (order 2006-srcr).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ProjectForgeConfig {
+    /// The `/home/forge/src` room this project needs, in MB: a checkout plus
+    /// its worktrees and builds. Raised to, never past, the hot-path ceiling.
+    pub src_mb: Option<u32>,
+}
+
 /// Global configuration loaded from `~/.config/tillandsias/config.toml`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GlobalConfig {
@@ -287,6 +361,24 @@ pub struct GlobalConfig {
     /// @trace spec:forge-hot-cold-split
     #[serde(default)]
     pub forge: ForgeConfig,
+
+    /// Developer-checkout settings (order 2118-u675).
+    #[serde(default)]
+    pub dev: DevConfig,
+}
+
+/// Developer-checkout settings.
+///
+/// ORDER 2118-u675: dev-tier services that need the Tillandsias checkout's own
+/// scripts (the nix cache's `scripts/nix-cache-service.sh prepare`) resolve it
+/// from CONFIGURATION, never from the process's cwd, because an installed tray
+/// is not started from a checkout. Resolution: `TILLANDSIAS_ROOT`, then
+/// `checkout` here, then `<watch_path>/tillandsias` for each scanner path.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct DevConfig {
+    /// Absolute path of this host's Tillandsias checkout, if it has one.
+    #[serde(default)]
+    pub checkout: Option<PathBuf>,
 }
 
 /// Scanner settings.
@@ -361,6 +453,39 @@ pub struct ProjectConfig {
 
     /// Web server configuration for "Serve Here".
     pub web: Option<WebConfig>,
+
+    /// The `[browser]` section (order 1655-urz9).
+    pub browser: Option<BrowserConfig>,
+
+    /// The `[imagegen]` section (order 1874-zry8).
+    pub imagegen: Option<ImagegenConfig>,
+
+    /// The `[forge]` section (order 2006-srcr).
+    pub forge: Option<ProjectForgeConfig>,
+}
+
+/// The `[imagegen]` section of per-project config.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ImagegenConfig {
+    /// Opt in to the ComfyUI studio sibling. Absent or false: the studio image
+    /// is never built and its container never runs (order 1874-zry8).
+    #[serde(default)]
+    pub studio: bool,
+    /// Opt in to the CorridorKey 2.0 proof of concept, `studio.key_footage`
+    /// (order 1956-ucix). Absent or false: the tool is not listed and the
+    /// imagegen-corridorkey image is never built. No automatic wiring ships
+    /// to other users until Corridor has seen the demo (operator ruling on
+    /// 1954-xy5m).
+    #[serde(default)]
+    pub corridorkey: bool,
+}
+
+/// The `[browser]` section of per-project config.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct BrowserConfig {
+    /// The device `browser.open` emulates when the call names none, as a
+    /// device query (`"iphone 12 pro max"`, `"galaxy s24"`). Absent: desktop.
+    pub device: Option<String>,
 }
 
 /// Web server configuration for the `[web]` section of per-project config.
@@ -400,6 +525,7 @@ impl Default for GlobalConfig {
             agent: AgentConfig::default(),
             i18n: I18nConfig::default(),
             forge: ForgeConfig::default(),
+            dev: DevConfig::default(),
         }
     }
 }
@@ -866,62 +992,48 @@ fn true_val() -> bool {
     true
 }
 
-/// Detect the host operating system.
-/// Returns a human-readable string like "Fedora Silverblue 43" or "macOS 15.4".
-pub fn detect_host_os() -> String {
-    if cfg!(target_os = "macos") {
-        // macOS has no /etc/os-release — use sw_vers instead
-        if let Ok(output) = std::process::Command::new("sw_vers")
-            .arg("-productVersion")
-            .output()
-        {
-            let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !version.is_empty() {
-                return format!("macOS {version}");
-            }
-        }
-        return "macOS".to_string();
-    }
-
-    if cfg!(target_os = "windows") {
-        // Windows: use `ver` or environment variables
-        if let Ok(output) = std::process::Command::new("cmd")
-            .args(["/c", "ver"])
-            .output()
-        {
-            let ver = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !ver.is_empty() {
-                return ver;
-            }
-        }
-        return "Windows".to_string();
-    }
-
-    if let Ok(content) = std::fs::read_to_string("/etc/os-release") {
-        let mut name = String::new();
-        let mut version = String::new();
-        let mut variant = String::new();
-        for line in content.lines() {
-            if let Some(val) = line.strip_prefix("NAME=") {
-                name = val.trim_matches('"').to_string();
-            } else if let Some(val) = line.strip_prefix("VERSION_ID=") {
-                version = val.trim_matches('"').to_string();
-            } else if let Some(val) = line.strip_prefix("VARIANT=") {
-                variant = val.trim_matches('"').to_string();
-            }
-        }
-        if !variant.is_empty() {
-            format!("{name} {variant} {version}")
-        } else {
-            format!("{name} {version}")
-        }
-    } else {
-        "Unknown OS".to_string()
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    /// 2006-srcr: a project whose last forge came near the limit gets room at
+    /// the next launch, from its recorded high-water mark (plus headroom) or
+    /// its declared need, never past the existing ceiling nor half the forge's
+    /// memory. No history and no declaration keeps today's budget exactly.
+    /// Pre-fix: FAILS, the budget knew only the pack size.
+    #[test]
+    fn the_source_budget_follows_the_recorded_high_water_and_the_declared_need() {
+        let cfg = ForgeConfig::default();
+        let mem = 16 * 1024; // a 16 GiB forge memory.max
+        let today = compute_source_budget(10 * 1024, &cfg, mem);
+        assert_eq!(
+            compute_source_budget_with(10 * 1024, &cfg, mem, None, None),
+            today
+        );
+        // A forge that reached 1500 MB of a 1536 MB tmpfs: 1500 x 1.25 = 1875.
+        assert_eq!(
+            compute_source_budget_with(10 * 1024, &cfg, mem, Some(1500), None),
+            1875
+        );
+        // A declared need wins when it is larger.
+        assert_eq!(
+            compute_source_budget_with(10 * 1024, &cfg, mem, Some(1500), Some(3000)),
+            3000
+        );
+        // Never past the configured ceiling (4096), nor half the memory.
+        assert_eq!(
+            compute_source_budget_with(0, &cfg, mem, Some(9000), None),
+            4096
+        );
+        assert_eq!(
+            compute_source_budget_with(0, &cfg, 4096, Some(3000), Some(3000)),
+            2048
+        );
+        // A small high-water never lowers today's budget.
+        assert_eq!(
+            compute_source_budget_with(10 * 1024, &cfg, mem, Some(10), None),
+            today
+        );
+    }
+
     use super::*;
     use std::path::Path;
 
@@ -1040,6 +1152,29 @@ hot_path_inflation = 6
         );
     }
 
+    // @trace order:1729-kg5q, spec:forge-hot-cold-split
+    #[test]
+    fn the_source_floor_fits_a_build_but_never_exceeds_half_the_cgroup() {
+        let config = ForgeConfig::default();
+        // The default forge budget (6144 MiB) leaves the full floor.
+        assert_eq!(hot_path_source_floor_mb(6144), HOT_PATH_SOURCE_FLOOR_MB);
+        assert_eq!(compute_source_budget(0, &config, 6144), 1536);
+        // A small host: half of memory.max wins over the floor.
+        assert_eq!(hot_path_source_floor_mb(2048), 1024);
+        assert_eq!(compute_source_budget(0, &config, 2048), 1024);
+        // A big pack still follows pack × inflation, and the ceiling holds.
+        assert_eq!(compute_source_budget(500 * 1024, &config, 6144), 2000);
+        assert_eq!(
+            compute_source_budget(u64::MAX / 1024, &config, 6144),
+            config.hot_path_max_mb
+        );
+        // The measured failure: 57 MB checkout + 169 MB node_modules + 169 MB
+        // dist does not fit the old 256 MB floor, and fits the new one.
+        let need = 57 + 169 + 169;
+        assert!(need > HOT_PATH_BUDGET_FLOOR_MB);
+        assert!(need < compute_source_budget(0, &config, 6144));
+    }
+
     // @trace spec:forge-hot-cold-split (Scenario "Budget exceeds
     //   max_mb → clamped at ceiling")
     #[test]
@@ -1119,6 +1254,24 @@ size-garbage: 0
         assert_eq!(parse_size_pack_kb("size-pack: not-a-number"), 0);
         // Negative-looking value (u64 parse fails).
         assert_eq!(parse_size_pack_kb("size-pack: -1"), 0);
+    }
+
+    /// Order 1655-urz9: `[browser] device` is the project's default device.
+    #[test]
+    fn project_browser_device_is_read_from_the_project_config() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(load_project_config(dir.path()).browser.is_none());
+        std::fs::create_dir_all(dir.path().join(".tillandsias")).unwrap();
+        std::fs::write(
+            dir.path().join(".tillandsias/config.toml"),
+            "[browser]\ndevice = \"iphone 12 pro max\"\n",
+        )
+        .unwrap();
+        let config = load_project_config(dir.path());
+        assert_eq!(
+            config.browser.and_then(|b| b.device).as_deref(),
+            Some("iphone 12 pro max")
+        );
     }
 
     #[test]

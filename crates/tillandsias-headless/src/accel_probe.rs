@@ -262,6 +262,15 @@ pub struct DeviceRecord {
     /// to pick one and be wrong about the other.
     #[serde(default)]
     pub memory_model: Option<String>,
+
+    /// A DISCRETE GPU's own memory in GiB (order 1903-6hkw): `nvidia-smi
+    /// --query-gpu=memory.total` on NVIDIA, `mem_info_vram_total` on amdgpu.
+    /// `None` when unknown, when the reading is 0, and for every device whose
+    /// `memory_model` is not `discrete`: an iGPU's carve-out is system RAM
+    /// with a VRAM label (yolanda's 860M: 512 MB), and a tier earned from it
+    /// would be offered to a card that cannot place it.
+    #[serde(default)]
+    pub vram_gb: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -515,7 +524,7 @@ pub fn load_or_probe(effective_tier: &str) -> CapabilityDocument {
 }
 
 /// Order 852-dk9z. Publication must never be able to emit a cached document.
-/// `scripts/host-capability-probe.sh` takes this path, so a published capability
+/// `scripts/lua/host-capability-probe.lua` takes this path, so a published capability
 /// row is fresh BY CONSTRUCTION rather than by the operator having remembered to
 /// clear a cache directory first.
 // @trace order:852-dk9z, spec:accel-capability-probe
@@ -541,6 +550,9 @@ pub fn load_or_probe_at(
     freshness: Freshness,
 ) -> CapabilityDocument {
     let identity = probe_identity();
+    // ORDER 793-a8e7 S2: a cached opted-in document that predates its
+    // container is re-probed, and its MEASUREMENTS travel to the new one.
+    let mut carried_measurements = None;
     if freshness == Freshness::Cached
         && let Ok(content) = fs::read_to_string(cache_file)
         && let Ok(mut doc) = serde_json::from_str::<CapabilityDocument>(&content)
@@ -550,16 +562,37 @@ pub fn load_or_probe_at(
         // predecessor's document as if it had probed.
         && doc.probe_identity.as_deref() == Some(identity.as_str())
     {
-        // THE STAMP GOES ON THE COPY BEING RETURNED, not on the cache. The
-        // document is otherwise returned verbatim, `timestamp` included, so
-        // this field is the only thing distinguishing it from the run that
-        // produced it (order 1139-xe5m).
-        doc.envelope_source = Some(EnvelopeSource::Served);
-        return doc;
+        if !opted_in_doc_predates_its_container(&doc) {
+            // THE STAMP GOES ON THE COPY BEING RETURNED, not on the cache. The
+            // document is otherwise returned verbatim, `timestamp` included, so
+            // this field is the only thing distinguishing it from the run that
+            // produced it (order 1139-xe5m).
+            doc.envelope_source = Some(EnvelopeSource::Served);
+            return doc;
+        }
+        // Same tier, same probe code: the measurements still describe this
+        // configuration. Dropping them here would make the decode crossover
+        // (793-qc6q), which only record_measurement writes, impossible to keep
+        // on an opted-in host, since every probe before the container exists
+        // leaves the gap this re-probe exists to close.
+        carried_measurements = Some(doc.measurements);
     }
-    let doc = run_probe(effective_tier);
+    let mut doc = run_probe(effective_tier);
+    if let Some(measurements) = carried_measurements {
+        doc.measurements = measurements;
+    }
     let _ = write_capability_cache(cache_file, &doc);
     doc
+}
+
+/// ORDER 793-a8e7 S2. An opted-in (`gpu-vulkan`) document probed before the
+/// inference container existed carries the `container-lane` gap and therefore
+/// no container-side dxg verdict. Serving it would pin the lane at cpu-only
+/// for as long as the cache lives, so such a document is re-probed instead.
+/// Scoped to the opted-in tier ON PURPOSE: on every other tier the cache
+/// behaves exactly as before, including on hosts that never run inference.
+fn opted_in_doc_predates_its_container(doc: &CapabilityDocument) -> bool {
+    doc.legacy_tier == "gpu-vulkan" && doc.enumeration_gaps.iter().any(|g| g == "container-lane")
 }
 
 /// Persist a capability document, WITHOUT its [`CapabilityDocument::envelope_source`].
@@ -709,6 +742,15 @@ pub fn run_probe(effective_tier: &str) -> CapabilityDocument {
     // proof this document already carries, BEFORE the fingerprint is computed
     // over it, so the identity covers the record as it will be read.
     promote_proven_container_lanes(&mut doc);
+    // ORDER 793-a8e7 S2. Only on the opted-in lane: the dxg device is passed
+    // into every WSL2 inference container (793-zumy), but only gpu-vulkan
+    // installs the backend that uses it, so reporting it usable on any other
+    // tier would promise agents a GPU their inference does not run on.
+    if effective_tier == "gpu-vulkan"
+        && let Some(container) = container_lane.asked.as_deref()
+    {
+        promote_dxg_from_container(&mut doc, container);
+    }
     doc.hardware_fingerprint = hardware_fingerprint_checked(&doc).ok();
     doc
 }
@@ -795,7 +837,7 @@ fn promote_proven_container_lanes(doc: &mut CapabilityDocument) {
 pub fn probe_identity() -> String {
     format!(
         "{}+{}",
-        env!("CARGO_PKG_VERSION"),
+        crate::VERSION.trim(), // 1993-cver: the release version, from VERSION
         env!("TILLANDSIAS_PROBE_REVISION")
     )
 }
@@ -1168,6 +1210,7 @@ fn enumerate_cpu() -> DeviceRecord {
             logical: logical_cores,
         }),
         system_ram_gb: ram_gb,
+        vram_gb: None,
         memory_model: None,
         name_source: Some(name_source),
     }
@@ -1441,6 +1484,124 @@ fn wsl2_vulkan_verdict_from(
         },
     }
 }
+
+/// ORDER 793-a8e7 S2: the devices `vulkaninfo --summary` lists, reduced to
+/// what `is_software_rasterizer` decides on. The summary prints one `GPU<n>:`
+/// block per physical device with `key = value` lines; only `deviceType`,
+/// `deviceName` and `driverID` are read. A block without a recognisable
+/// `deviceType` or a `deviceName` is DROPPED rather than guessed: an unknown
+/// type must never be counted as a GPU.
+#[cfg(any(target_os = "linux", test))]
+fn parse_vulkaninfo_summary(text: &str) -> Vec<VulkanPhysicalDevice> {
+    fn value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+        let rest = line.trim_start().strip_prefix(key)?;
+        let rest = rest.trim_start().strip_prefix('=')?;
+        Some(rest.trim())
+    }
+    let mut out = Vec::new();
+    let mut current: Option<(Option<u32>, Option<String>, u32)> = None;
+    let mut flush = |cur: Option<(Option<u32>, Option<String>, u32)>| {
+        if let Some((Some(device_type), Some(name), driver_id)) = cur {
+            out.push(VulkanPhysicalDevice {
+                device_type,
+                driver_id,
+                name,
+            });
+        }
+    };
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("GPU")
+            && t.ends_with(':')
+            && t[3..t.len() - 1].chars().all(|c| c.is_ascii_digit())
+        {
+            flush(current.take());
+            current = Some((None, None, 0));
+            continue;
+        }
+        let Some(cur) = current.as_mut() else {
+            continue;
+        };
+        if let Some(v) = value(t, "deviceType") {
+            cur.0 = match v {
+                "PHYSICAL_DEVICE_TYPE_OTHER" => Some(0),
+                "PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU" => Some(1),
+                "PHYSICAL_DEVICE_TYPE_DISCRETE_GPU" => Some(2),
+                "PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU" => Some(3),
+                "PHYSICAL_DEVICE_TYPE_CPU" => Some(VK_PHYSICAL_DEVICE_TYPE_CPU),
+                _ => None,
+            };
+        } else if let Some(v) = value(t, "deviceName") {
+            if !v.is_empty() {
+                cur.1 = Some(v.to_string());
+            }
+        } else if let Some(v) = value(t, "driverID") {
+            cur.2 = match v {
+                "DRIVER_ID_MESA_LLVMPIPE" => VK_DRIVER_ID_MESA_LLVMPIPE,
+                "DRIVER_ID_MESA_DOZEN" => 23,
+                _ => 0,
+            };
+        }
+    }
+    flush(current.take());
+    out
+}
+
+/// ORDER 793-a8e7 S2: the WSL2 dxg device, seen from INSIDE the inference
+/// container. The guest has no Vulkan loader, so the in-process enumeration
+/// answers "nobody asked" there, and that was the verdict the opted-in lane
+/// reported (`engine-missing:no-vulkan-loader`, side wsl2-guest) while the
+/// container could reach the GPU. When the container's own enumeration lists a
+/// non-software device, the dxg record gains the `container` lane, is usable,
+/// and loses its unusable reason; it takes the enumerated name only where it
+/// still carried the placeholder.
+///
+/// Only ever ADDS evidence. A list with nothing but llvmpipe, or an empty one,
+/// leaves the record exactly as the guest-side enumeration wrote it, because
+/// a software rasterizer is not the GPU (793-zumy criterion 3). Returns whether
+/// it promoted.
+#[cfg(any(target_os = "linux", test))]
+fn promote_dxg_from_container_enumeration(
+    doc: &mut CapabilityDocument,
+    container_devices: &[VulkanPhysicalDevice],
+) -> bool {
+    let Some(real) = container_devices
+        .iter()
+        .find(|d| !d.is_software_rasterizer())
+    else {
+        return false;
+    };
+    let Some(device) = doc
+        .devices
+        .iter_mut()
+        .find(|d| d.device_class == "gpu" && d.device_node.as_deref() == Some("/dev/dxg"))
+    else {
+        return false;
+    };
+    if !device.lanes.iter().any(|l| l == "container") {
+        device.lanes.insert(0, "container".to_string());
+    }
+    device.usable = true;
+    device.unusable_reason = None;
+    if device.name_source.as_deref() != Some("enumerated") {
+        device.name = real.name.clone();
+        device.name_source = Some("enumerated".to_string());
+    }
+    true
+}
+
+/// ORDER 793-a8e7 S2, the IO half: ask the inference container's own loader.
+/// Bounded and read-only through `inference_container_exec`; a failed exec
+/// (no vulkaninfo in an older image, a dead container) changes nothing.
+#[cfg(target_os = "linux")]
+fn promote_dxg_from_container(doc: &mut CapabilityDocument, container: &str) {
+    if let Some(summary) = inference_container_exec(container, &["vulkaninfo", "--summary"]) {
+        promote_dxg_from_container_enumeration(doc, &parse_vulkaninfo_summary(&summary));
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn promote_dxg_from_container(_doc: &mut CapabilityDocument, _container: &str) {}
 
 /// ORDER 793-zumy — the IO half: actually enumerate.
 ///
@@ -2406,7 +2567,7 @@ impl std::fmt::Display for FingerprintRefusal {
 /// identifiable. The bar is that SOMETHING beyond a placeholder CPU name
 /// separates this host from another.
 ///
-/// @trace scripts/hardware-fingerprint.sh (the sibling implementation, whose
+/// @trace scripts/lua/hardware-fingerprint.lua (the sibling implementation, whose
 /// `compare` mode exists to REFUSE a twin claim rather than bless one)
 pub fn hardware_fingerprint_checked(
     doc: &CapabilityDocument,
@@ -2967,8 +3128,13 @@ const INFERENCE_CONTAINER_CANDIDATES: [&str; 2] =
 /// and it under-claimed, which is the direction this file already warns is the
 /// one that gets missed, because the wasted work it causes looks like
 /// diligence.
-fn resolve_inference_container() -> Option<String> {
+pub(crate) fn resolve_inference_container() -> Option<String> {
     let exists = |name: &str| -> bool {
+        // 2755-qxiv: off the podman seam a test thread never reaches a binary.
+        #[cfg(test)]
+        if !crate::runtime_assets::holds_podman_seam() {
+            return false;
+        }
         tillandsias_podman::podman_cmd_sync()
             .args(["container", "exists", name])
             .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
@@ -3013,7 +3179,14 @@ fn inference_container_override(raw: Option<&str>) -> Option<String> {
 /// wedge a one-shot launch forever absorbing SIGTERM, which `main.rs`'s
 /// readiness probe already learned. Any non-success exit reads as "could not
 /// ask" - `None`, not an empty answer.
-fn inference_container_exec(container: &str, args: &[&str]) -> Option<String> {
+pub(crate) fn inference_container_exec(container: &str, args: &[&str]) -> Option<String> {
+    // 2755-qxiv: off the podman seam a test thread never reaches a binary
+    // (the 2696-sz78 rule). build_opencode_forge_args probes from argv tests
+    // that hold no lock, and TILLANDSIAS_PODMAN_BIN may be another test's stub.
+    #[cfg(test)]
+    if !crate::runtime_assets::holds_podman_seam() {
+        return None;
+    }
     let mut cmd = tillandsias_podman::podman_cmd_sync();
     cmd.args(["exec", container]);
     cmd.args(args);
@@ -3102,6 +3275,142 @@ fn spec_file_delivers_nvidia(path: &std::path::Path) -> bool {
     std::fs::read_to_string(path)
         .map(|b| spec_body_delivers_nvidia(&b))
         .unwrap_or(false)
+}
+
+/// 2001-bwgl: the `--device` values for a visible browser window. The image
+/// carries Mesa only, so NVIDIA arrives through CDI, which injects the host's
+/// matching driver libraries. Raw NVIDIA nodes without them crash Chromium's
+/// GPU process until it disables WebGL altogether; with no deliverable CDI the
+/// window gets no NVIDIA device and takes software rendering. Mesa drives every
+/// other render node. Compute-only nodes such as /dev/kfd stay out.
+fn browser_gpu_device_list(
+    nvidia_present: bool,
+    nvidia_cdi: bool,
+    render_nodes: &[(String, bool)],
+) -> Vec<String> {
+    let mut devices = Vec::new();
+    if nvidia_present && nvidia_cdi {
+        devices.push("nvidia.com/gpu=all".to_string());
+    }
+    devices.extend(
+        render_nodes
+            .iter()
+            .filter(|(_, is_nvidia)| !is_nvidia)
+            .map(|(node, _)| node.clone()),
+    );
+    devices
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn browser_gpu_devices() -> Vec<String> {
+    let mut nodes: Vec<(String, bool)> = std::fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("renderD") {
+                return None;
+            }
+            let driver = std::fs::read_link(format!("/sys/class/drm/{name}/device/driver")).ok();
+            let is_nvidia = driver
+                .as_deref()
+                .and_then(std::path::Path::file_name)
+                .is_some_and(|d| d == "nvidia");
+            Some((format!("/dev/dri/{name}"), is_nvidia))
+        })
+        .collect();
+    nodes.sort();
+    let nvidia_present = std::path::Path::new("/dev/nvidiactl").exists();
+    let nvidia_cdi = nvidia_cdi_deliverable();
+    if nvidia_present && !nvidia_cdi {
+        eprintln!(
+            "[tillandsias] warn:browser-gpu-software: this NVIDIA host has no usable CDI spec, so \
+             browser windows render in software; remedy: generate one with nvidia-ctk cdi generate"
+        );
+    }
+    browser_gpu_device_list(nvidia_present, nvidia_cdi, &nodes)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn browser_gpu_devices() -> Vec<String> {
+    browser_gpu_device_list(false, false, &[])
+}
+
+/// ORDER 2842-kahu: what a visible browser window needs on a WSL2 host to
+/// render on the GPU through D3D12 instead of llvmpipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WslBrowserGpu {
+    /// `/dev/dxg` plus every `/dev/dri/card*` node.
+    pub devices: Vec<String>,
+    /// The gids that own those card nodes, read from the VM (never constants).
+    pub gids: Vec<u32>,
+}
+
+/// ORDER 2842-kahu, pure. MEASURED on doris 2026-12-12 (Radeon 890M, rootful
+/// podman in the tillandsias VM, chromium-framework v56.12.12.1 headless, ANGLE
+/// gl-egl, the window's hardening flags, uid 1000, with and without keep-id):
+///
+/// ```text
+///   renderD128 only (today)                          -> llvmpipe
+///   + /dev/dxg + /usr/lib/wsl:ro + LD_LIBRARY_PATH   -> GPU process exit 11
+///   + card0, no group                                 -> GPU process exit 11
+///   + card0 + the gid owning card0 (video)            -> D3D12 (AMD Radeon 890M)
+///   dxg + tree with no /dev/dri at all                -> GPU process exit 11
+/// ```
+///
+/// So the delivery is all-or-nothing: `/dev/dxg`, the `/usr/lib/wsl` tree and
+/// at least one card node, or nothing. A half delivery crashes the GPU process
+/// and loses WebGL, which is worse than today's software rendering. Detection
+/// is the two WSL paths themselves, never a host-OS flag (793-zumy's rule):
+/// neither exists on bare-metal Linux or in the macOS VM.
+pub(crate) fn wsl_browser_gpu_from(
+    dxg_present: bool,
+    wsl_tree_present: bool,
+    cards: &[(String, u32)],
+) -> Option<WslBrowserGpu> {
+    if !(dxg_present && wsl_tree_present) || cards.is_empty() {
+        return None;
+    }
+    let mut devices = vec!["/dev/dxg".to_string()];
+    let mut gids = Vec::new();
+    for (node, gid) in cards {
+        devices.push(node.clone());
+        if *gid != 0 && !gids.contains(gid) {
+            gids.push(*gid);
+        }
+    }
+    Some(WslBrowserGpu { devices, gids })
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn wsl_browser_gpu() -> Option<WslBrowserGpu> {
+    use std::os::unix::fs::MetadataExt;
+    let mut cards: Vec<(String, u32)> = std::fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("card") {
+                return None;
+            }
+            let path = format!("/dev/dri/{name}");
+            let gid = std::fs::metadata(&path).ok()?.gid();
+            Some((path, gid))
+        })
+        .collect();
+    cards.sort();
+    wsl_browser_gpu_from(
+        std::path::Path::new("/dev/dxg").exists(),
+        std::path::Path::new("/usr/lib/wsl").is_dir(),
+        &cards,
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn wsl_browser_gpu() -> Option<WslBrowserGpu> {
+    wsl_browser_gpu_from(false, false, &[])
 }
 
 #[cfg(target_os = "linux")]
@@ -3271,6 +3580,134 @@ fn read_gpu_memory_evidence(pci_addr: &str) -> GpuMemoryEvidence {
     }
 }
 
+/// The first NVIDIA card's memory model, from its PCI evidence (964-r98h).
+#[cfg(target_os = "linux")]
+pub(crate) fn nvidia_memory_model() -> Option<&'static str> {
+    drm_cards()
+        .into_iter()
+        .find(|(_, vendor_id, _)| vendor_id == "0x10de")
+        .and_then(|(pci, _, _)| memory_model_from_evidence(&read_gpu_memory_evidence(&pci)))
+}
+
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+/// A device's own VRAM in GiB, or `None` (order 1903-6hkw).
+///
+/// Only a `discrete` device has VRAM of its own. An integrated part's
+/// `mem_info_vram_total` is a carve-out of system RAM (this host's Vega: 2 GiB;
+/// yolanda's 860M: 512 MB), so reporting it would let an iGPU earn a tier
+/// meant for a card with its own memory. A zero or missing reading is
+/// unknown, never 0.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn discrete_vram_gb(memory_model: Option<&str>, total_bytes: Option<u64>) -> Option<f64> {
+    if memory_model != Some("discrete") {
+        return None;
+    }
+    total_bytes.filter(|&b| b > 0).map(|b| b as f64 / GIB)
+}
+
+/// What one DXGI adapter says about its memory (order 968-mp4e).
+///
+/// Filled on a Windows host from `IDXGIAdapter1::GetDesc1` and, when the
+/// adapter is an `IDXGIAdapter3`, `QueryVideoMemoryInfo` for both segment
+/// groups. Kept platform-neutral so the classifier is tested everywhere.
+///
+/// `Win32_VideoController.AdapterRAM` IS DELIBERATELY ABSENT and must stay so.
+/// It is a uint32 that saturates at 4 GiB (an 8 GiB or 16 GiB board reports
+/// 4095 MB), and on an integrated part it reports the shared-memory
+/// reservation rather than any heap of the device's own. A number that is
+/// present, plausible, and answers a different question; there is no field
+/// here to put it in, pinned by
+/// `dxgi_evidence_has_no_adapter_ram_input`.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub struct DxgiAdapterEvidence {
+    /// PCI vendor / device id, to match the adapter to a CIM row.
+    pub vendor_id: u32,
+    pub device_id: u32,
+    /// `DXGI_ADAPTER_DESC1.DedicatedVideoMemory` (a SIZE_T, not saturated).
+    pub dedicated_video_memory: u64,
+    /// `DXGI_ADAPTER_DESC1.SharedSystemMemory`.
+    pub shared_system_memory: u64,
+    /// `DXGI_ADAPTER_FLAG_SOFTWARE`: the Basic Render Driver / WARP.
+    pub software: bool,
+    /// `QueryVideoMemoryInfo(LOCAL).Budget`, `None` without IDXGIAdapter3.
+    pub local_budget: Option<u64>,
+    /// `QueryVideoMemoryInfo(NON_LOCAL).Budget`, `None` without IDXGIAdapter3.
+    pub non_local_budget: Option<u64>,
+}
+
+/// Classify a Windows GPU's memory from DXGI (order 968-mp4e).
+///
+/// Returns `(memory_model, own_memory_bytes)`. `own_memory_bytes` is the
+/// DedicatedVideoMemory of a `discrete` device and `None` otherwise, so
+/// [`discrete_vram_gb`] reports the real size of a board above 4 GiB.
+///
+/// THE SIGNAL is the segment-group split, not the size of a number. On a UMA
+/// adapter Windows puts all of the GPU's memory in the LOCAL segment group and
+/// the NON_LOCAL group is empty (budget 0); a discrete adapter has its VRAM as
+/// LOCAL and system memory reachable over PCIe as NON_LOCAL. The desc sizes
+/// alone do not separate the two: an APU with a large UMA frame buffer set in
+/// firmware has a DedicatedVideoMemory the size of a small discrete card.
+///
+/// - no DXGI evidence, or the software adapter => `None`, never a guess;
+/// - NON_LOCAL budget 0 and a LOCAL budget => `unified`;
+/// - NON_LOCAL budget > 0 and DedicatedVideoMemory > 0 => `discrete`;
+/// - anything else (no IDXGIAdapter3) => `None`.
+// @trace order:968-mp4e, spec:accel-capability-probe
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn memory_model_from_dxgi(
+    e: Option<&DxgiAdapterEvidence>,
+) -> (Option<&'static str>, Option<u64>) {
+    let Some(e) = e.filter(|e| !e.software) else {
+        return (None, None);
+    };
+    match (e.local_budget, e.non_local_budget) {
+        (Some(local), Some(0)) if local > 0 => (Some("unified"), None),
+        (Some(_), Some(nl)) if nl > 0 && e.dedicated_video_memory > 0 => {
+            (Some("discrete"), Some(e.dedicated_video_memory))
+        }
+        _ => (None, None),
+    }
+}
+
+/// The first NVIDIA GPU's total memory in bytes, from
+/// `nvidia-smi --query-gpu=memory.total` (MiB), or `None`.
+#[cfg(target_os = "linux")]
+fn nvidia_memory_total_bytes() -> Option<u64> {
+    let out = Command::new("nvidia-smi")
+        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    parse_nvidia_memory_total_mib(&String::from_utf8_lossy(&out.stdout))
+        .map(|mib| mib * 1024 * 1024)
+}
+
+/// The first line of `nvidia-smi --query-gpu=memory.total
+/// --format=csv,noheader,nounits` ("8192"), or `None` for anything else
+/// (an "[N/A]", an empty answer).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn parse_nvidia_memory_total_mib(stdout: &str) -> Option<u64> {
+    stdout
+        .lines()
+        .next()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|&m| m > 0)
+}
+
+/// An envelope cell for a GiB figure: whole numbers bare ("8"), anything
+/// else to one decimal ("7.8").
+fn gb_cell(gb: f64) -> String {
+    if (gb - gb.round()).abs() < 0.05 {
+        format!("{}", gb.round() as u64)
+    } else {
+        format!("{gb:.1}")
+    }
+}
+
 /// The largest prefetchable BAR in a sysfs `resource` file, in bytes.
 ///
 /// Each line is `<start> <end> <flags>` in hex. A zero-sized BAR reads
@@ -3285,7 +3722,7 @@ fn read_gpu_memory_evidence(pci_addr: &str) -> GpuMemoryEvidence {
 /// an honest `None`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // @trace order:964-r98h, spec:accel-capability-probe
-fn largest_prefetchable_bar(resource_file: &str) -> u64 {
+pub(crate) fn largest_prefetchable_bar(resource_file: &str) -> u64 {
     const PCI_PREFETCHABLE: u64 = 0x8;
     let hex = |t: &str| u64::from_str_radix(t.trim_start_matches("0x"), 16).ok();
     resource_file
@@ -3367,6 +3804,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
             // DRAM between CPU and GPU" is an architectural invariant of every
             // machine that can run it, not a measurement standing in for one.
             system_ram_gb: macos_system_ram_gb(),
+            vram_gb: None,
             memory_model: Some("unified".to_string()),
             // ORDER 1137-rgfm. "Apple Metal GPU" is a FAMILY literal, identical
             // on every Apple silicon Mac, so the fingerprint's
@@ -3410,13 +3848,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
             // one that shows why that matters — the NVIDIA card exports no
             // `mem_info_vram_total` at all, so it is classified from its 8 GiB
             // prefetchable BAR, which is evidence, or it is not classified.
-            let nvidia_memory_model = drm_cards()
-                .into_iter()
-                .find(|(_, vendor_id, _)| vendor_id == "0x10de")
-                .and_then(|(pci_addr, _, _)| {
-                    memory_model_from_evidence(&read_gpu_memory_evidence(&pci_addr))
-                })
-                .map(|m| m.to_string());
+            let nvidia_memory_model = nvidia_memory_model().map(|m| m.to_string());
             gpus.push(DeviceRecord {
                 device_class: "gpu".to_string(),
                 vendor: "nvidia".to_string(),
@@ -3436,6 +3868,10 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
                 cpu_flags: None,
                 cpu_cores: None,
                 system_ram_gb: None,
+                vram_gb: discrete_vram_gb(
+                    nvidia_memory_model.as_deref(),
+                    nvidia_memory_total_bytes(),
+                ),
                 memory_model: nvidia_memory_model,
             });
         }
@@ -3445,7 +3881,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
         // NVIDIA dGPU was invisible to the matrix — and hardcoded vendor
         // "amd" for whatever it hit. /sys/class/drm/card*/device carries the
         // real vendor id and driver, so nothing here substring-matches prose
-        // (the comp-ATI-ble trap; see scripts/derive-host-identity.sh).
+        // (the comp-ATI-ble trap; see lib/lua/common/host_identity.lua).
         let rocm_gfx = rocm_gfx_present();
         let kfd = Path::new("/dev/kfd").exists();
         let intel_rt = intel_compute_runtime_present();
@@ -3461,8 +3897,9 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
                     // ORDER 1011-zp59. Computed BEFORE the record is built so
                     // the memory model is read once and used for both the
                     // `memory_model` field and the integrated/discrete test.
-                    let this_mm = memory_model_from_evidence(&read_gpu_memory_evidence(&pci_addr))
-                        .map(|m| m.to_string());
+                    let this_evidence = read_gpu_memory_evidence(&pci_addr);
+                    let this_mm = memory_model_from_evidence(&this_evidence).map(|m| m.to_string());
+                    let this_vram = discrete_vram_gb(this_mm.as_deref(), this_evidence.vram_total);
                     // "Discrete AND schedulable" is read off the records the
                     // NVIDIA arm already pushed — usable, with at least one
                     // lane. A present-but-unusable discrete card deprioritises
@@ -3500,6 +3937,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
                         cpu_flags: None,
                         cpu_cores: None,
                         system_ram_gb: None,
+                        vram_gb: this_vram,
                         memory_model: this_mm,
                     });
                 }
@@ -3537,6 +3975,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
                         cpu_flags: None,
                         cpu_cores: None,
                         system_ram_gb: None,
+                        vram_gb: None,
                         memory_model: memory_model_from_evidence(&read_gpu_memory_evidence(
                             &pci_addr,
                         ))
@@ -3581,6 +4020,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
                         cpu_flags: None,
                         cpu_cores: None,
                         system_ram_gb: None,
+                        vram_gb: None,
                         memory_model: memory_model_from_evidence(&read_gpu_memory_evidence(
                             &pci_addr,
                         ))
@@ -3738,6 +4178,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
                 cpu_flags: None,
                 cpu_cores: None,
                 system_ram_gb: None,
+                vram_gb: None,
                 memory_model: None,
             });
         }
@@ -3800,6 +4241,73 @@ fn pci_pair(instance_id: &str) -> Option<String> {
     ))
 }
 
+/// Enumerate DXGI adapters with their memory evidence (order 968-mp4e).
+///
+/// `None` when DXGI itself is unavailable (no factory), so the caller reports
+/// `memory_model: None` rather than a guess. The software adapter (Basic Render
+/// Driver) is returned flagged, and the classifier excludes it.
+#[cfg(target_os = "windows")]
+// @trace order:968-mp4e, spec:accel-capability-probe
+fn dxgi_adapters() -> Option<Vec<DxgiAdapterEvidence>> {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_MEMORY_SEGMENT_GROUP,
+        DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+        DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3, IDXGIFactory1,
+    };
+    use windows::core::Interface;
+
+    // SAFETY: plain COM calls on interfaces the windows crate owns and
+    // releases; the out-pointer is a live local.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        let mut out = Vec::new();
+        let mut i = 0u32;
+        while let Ok(adapter) = factory.EnumAdapters1(i) {
+            i += 1;
+            let Ok(desc) = adapter.GetDesc1() else {
+                continue;
+            };
+            let a3 = adapter.cast::<IDXGIAdapter3>().ok();
+            let budget = |g: DXGI_MEMORY_SEGMENT_GROUP| -> Option<u64> {
+                let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+                a3.as_ref()?.QueryVideoMemoryInfo(0, g, &mut info).ok()?;
+                Some(info.Budget)
+            };
+            out.push(DxgiAdapterEvidence {
+                vendor_id: desc.VendorId,
+                device_id: desc.DeviceId,
+                dedicated_video_memory: desc.DedicatedVideoMemory as u64,
+                shared_system_memory: desc.SharedSystemMemory as u64,
+                software: desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0,
+                local_budget: budget(DXGI_MEMORY_SEGMENT_GROUP_LOCAL),
+                non_local_budget: budget(DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL),
+            });
+        }
+        Some(out)
+    }
+}
+
+/// The DXGI evidence for a CIM row's `vvvv:dddd` pair, or `None` when no
+/// hardware adapter matches or two match with different evidence (an
+/// ambiguous match is no answer, not the first one).
+// @trace order:968-mp4e
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn dxgi_evidence_for_pair<'a>(
+    adapters: &'a [DxgiAdapterEvidence],
+    pair: Option<&str>,
+) -> Option<&'a DxgiAdapterEvidence> {
+    let (v, d) = pair?.split_once(':')?;
+    let (v, d) = (
+        u32::from_str_radix(v, 16).ok()?,
+        u32::from_str_radix(d, 16).ok()?,
+    );
+    let mut hits = adapters
+        .iter()
+        .filter(|a| !a.software && a.vendor_id == v && a.device_id == d);
+    let first = hits.next()?;
+    hits.all(|a| a == first).then_some(first)
+}
+
 /// Enumerate GPUs on native Windows via `Win32_VideoController`.
 ///
 /// HOST-NATIVE LANE ONLY, deliberately. Presence of a display adapter says
@@ -3814,6 +4322,7 @@ fn windows_gpus() -> Option<Vec<DeviceRecord>> {
         "Get-CimInstance Win32_VideoController -ErrorAction Stop | \
          ForEach-Object { $_.Name + '|' + $_.PNPDeviceID + '|' + $_.DriverVersion }",
     )?;
+    let dxgi = dxgi_adapters();
     Some(
         lines
             .iter()
@@ -3826,6 +4335,13 @@ fn windows_gpus() -> Option<Vec<DeviceRecord>> {
                 let instance = f.next().unwrap_or("").trim();
                 let driver = f.next().unwrap_or("").trim();
                 let pair = pci_pair(instance);
+                // Order 968-mp4e: memory model from DXGI, NEVER from
+                // Win32_VideoController's 4 GiB-saturating uint32 RAM field
+                // (see DxgiAdapterEvidence). No DXGI => None.
+                let (memory_model, own_bytes) = memory_model_from_dxgi(
+                    dxgi.as_deref()
+                        .and_then(|a| dxgi_evidence_for_pair(a, pair.as_deref())),
+                );
                 Some(DeviceRecord {
                     device_class: "gpu".to_string(),
                     vendor: match pair.as_deref().and_then(|p| p.split(':').next()) {
@@ -3850,7 +4366,8 @@ fn windows_gpus() -> Option<Vec<DeviceRecord>> {
                     cpu_flags: None,
                     cpu_cores: None,
                     system_ram_gb: None,
-                    memory_model: None,
+                    vram_gb: discrete_vram_gb(memory_model, own_bytes),
+                    memory_model: memory_model.map(str::to_string),
                 })
             })
             .collect(),
@@ -3931,6 +4448,7 @@ fn windows_npus() -> Option<Vec<DeviceRecord>> {
                     cpu_flags: None,
                     cpu_cores: None,
                     system_ram_gb: None,
+                    vram_gb: None,
                     memory_model: None,
                 })
             })
@@ -4020,6 +4538,7 @@ fn enumerate_npus() -> Vec<DeviceRecord> {
                     cpu_flags: None,
                     cpu_cores: None,
                     system_ram_gb: None,
+                    vram_gb: None,
                     memory_model: None,
                 });
             }
@@ -4224,7 +4743,7 @@ fn resolve_host_id() -> (String, String) {
 /// nothing wrong in the tree. Taking the input here deletes the shared global
 /// from the tests instead of scheduling around it; production reads the
 /// environment exactly once, in `resolve_host_id`.
-fn resolve_host_id_from(input: Option<&str>) -> (String, String) {
+pub(crate) fn resolve_host_id_from(input: Option<&str>) -> (String, String) {
     if let Some(v) = input
         && let Some(id) = normalize_node_name(v)
     {
@@ -4295,6 +4814,13 @@ fn enumerate_engines() -> Vec<EngineRecord> {
 /// (order 850-bif2). `podman` absent or failing reads as "no image" — an
 /// engine we cannot prove is an engine we do not claim.
 fn inference_image_present() -> bool {
+    // 2755-qxiv: off the podman seam a test thread never reaches a binary
+    // (the 2696-sz78 rule). build_opencode_forge_args probes from argv tests
+    // that hold no lock, and TILLANDSIAS_PODMAN_BIN may be another test's stub.
+    #[cfg(test)]
+    if !crate::runtime_assets::holds_podman_seam() {
+        return false;
+    }
     tillandsias_podman::podman_cmd_sync()
         .args(["images", "--format", "{{.Repository}}"])
         .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
@@ -4556,7 +5082,8 @@ pub fn accel_envelope(doc: &CapabilityDocument) -> String {
          accel_side={} accel_gpu_path={} accel_gpu_engine={} \
          accel_mem_model={} accel_mem_budget_gb={} \
          accel_prefill_dev={} accel_decode_dev={} accel_decode_crossover_b={} \
-         accel_source={}",
+         accel_source={} accel_decode_floor_b={} accel_decode_floor_source={} \
+         accel_vram_gb={}",
         class,
         gpu_state,
         gpu.map(|d| slug(&d.name))
@@ -4602,6 +5129,20 @@ pub fn accel_envelope(doc: &CapabilityDocument) -> String {
             Some(EnvelopeSource::Served) => "served",
             None => "unknown",
         },
+        // ORDER 1647-fb52, APPENDED after accel_source for the same reason:
+        // the floor the opt-in lane's engine enforces (`-` wherever no engine
+        // enforces one) and whether it is measured, cpu-wins or provisional.
+        // With accel_decode_dev=gpu it reads: models at or above this many
+        // billion parameters decode on the GPU, smaller ones on the CPU.
+        routing.floor_b,
+        routing.floor_source,
+        // ORDER 1903-6hkw, APPENDED LAST for the same reason: a DISCRETE GPU's
+        // own memory, `-` when unknown or when the reported GPU is not
+        // discrete. The imagegen ceiling (1874-bair) offers GPU tiers on it.
+        gpu.and_then(|d| d.vram_gb)
+            .filter(|_| mem_model == "discrete")
+            .map(gb_cell)
+            .unwrap_or_else(|| "-".to_string()),
     )
 }
 
@@ -5129,6 +5670,35 @@ struct RoutingSummary {
     prefill: &'static str,
     decode: &'static str,
     crossover: String,
+    /// ORDER 1647-fb52: the floor the ENGINE enforces, and where it came from.
+    floor_b: String,
+    floor_source: &'static str,
+}
+
+/// ORDER 1647-fb52 (793-a8e7 S3): the decode floor the opt-in lane's inference
+/// container pins models below (images/inference/decode-floor-pin.sh), and its
+/// source. `None` off the opt-in lane: nothing enforces a per-model floor there.
+///
+/// ollama cannot split a model by phase (measured on yolanda 2026-10-12: with
+/// num_gpu=0 prefill falls to CPU speed), so the per-phase policy is applied per
+/// model. A measured crossover is used as is, `all` means the CPU won at every
+/// size, and an unmeasured host gets 3, the smallest size MEASURED to gain on
+/// this stack (qwen2.5:3b decode 1.37x; 0.5b regressed 1.23x), a PROVISIONAL
+/// floor by coordinator ruling (2026-10-12), labelled so wherever it travels.
+/// The launcher passes this pair to the container and the envelope renders the
+/// same pair, so what agents read is what the engine does.
+pub fn engine_decode_floor(
+    effective_tier: &str,
+    crossover: DecodeCrossover,
+) -> Option<(String, &'static str)> {
+    if effective_tier != "gpu-vulkan" {
+        return None;
+    }
+    Some(match crossover {
+        DecodeCrossover::AtOrAbove(b) => (format!("{b}"), "measured"),
+        DecodeCrossover::CpuWinsThroughout => ("all".to_string(), "cpu-wins"),
+        DecodeCrossover::Unmeasured => ("3".to_string(), "provisional"),
+    })
 }
 
 /// WHY `accel_decode_dev` IS NOT A PER-MODEL ANSWER: the envelope is rendered
@@ -5149,9 +5719,21 @@ fn routing_summary(doc: &CapabilityDocument) -> RoutingSummary {
     let locus = RoutingLocus::Container;
     let prefill = route_phase(doc, Phase::Prefill, None, locus).device;
     let crossover = decode_crossover_b(doc);
+    // ORDER 1647-fb52: on the opt-in lane the engine pins models below a floor
+    // to the CPU and lets the rest decode on the GPU, a provisional floor
+    // included. Saying `cpu` there would undersell exactly as `workstation-gpu`
+    // oversells an iGPU (1645-pu4d): agents choose models from this line, so
+    // it states the floor the engine enforces.
+    let floor = engine_decode_floor(&doc.legacy_tier, crossover);
+    let gpu_usable = phase_device_usable(doc, "gpu", locus);
     let decode = match crossover {
-        DecodeCrossover::AtOrAbove(_) if phase_device_usable(doc, "gpu", locus) => "gpu",
+        DecodeCrossover::AtOrAbove(_) if gpu_usable => "gpu",
+        DecodeCrossover::Unmeasured if gpu_usable && floor.is_some() => "gpu",
         _ => "cpu",
+    };
+    let (floor_b, floor_source) = match &floor {
+        Some((b, src)) if gpu_usable => (b.clone(), *src),
+        _ => ("-".to_string(), "-"),
     };
     let crossover = match crossover {
         DecodeCrossover::Unmeasured => "unmeasured".to_string(),
@@ -5162,6 +5744,8 @@ fn routing_summary(doc: &CapabilityDocument) -> RoutingSummary {
         prefill,
         decode,
         crossover,
+        floor_b,
+        floor_source,
     }
 }
 
@@ -5875,6 +6459,27 @@ mod tests {
         assert_eq!(super::parse_pci_id("0xffff"), Some(0xffff));
     }
 
+    /// 2001-bwgl: raw NVIDIA nodes without their libraries killed WebGL.
+    /// Pre-fix: the window received /dev/nvidia* and the NVIDIA render node.
+    #[test]
+    fn a_browser_window_gets_only_a_gpu_it_has_a_driver_for() {
+        let nvidia = ("/dev/dri/renderD128".to_string(), true);
+        let amd = ("/dev/dri/renderD129".to_string(), false);
+        assert_eq!(
+            browser_gpu_device_list(true, true, std::slice::from_ref(&nvidia)),
+            vec!["nvidia.com/gpu=all"]
+        );
+        assert!(browser_gpu_device_list(true, false, std::slice::from_ref(&nvidia)).is_empty());
+        assert_eq!(
+            browser_gpu_device_list(false, false, std::slice::from_ref(&amd)),
+            vec!["/dev/dri/renderD129"]
+        );
+        assert_eq!(
+            browser_gpu_device_list(true, true, &[nvidia, amd]),
+            vec!["nvidia.com/gpu=all", "/dev/dri/renderD129"]
+        );
+    }
+
     /// ORDER 935-jhh5. The old `cdi_ok = effective_tier == "gpu-cuda"` was
     /// CIRCULAR — the tier derives from the same `nvidia-smi` the caller already
     /// ran — so it could never report a missing spec on a host with a working
@@ -5965,7 +6570,7 @@ mod tests {
         }
     }
     struct PodmanSeamGuard {
-        _lock: std::sync::MutexGuard<'static, ()>,
+        _lock: crate::runtime_assets::PodmanSeamLock,
         _env: std::sync::MutexGuard<'static, ()>,
         prev: Option<std::ffi::OsString>,
     }
@@ -6172,6 +6777,7 @@ mod tests {
             cpu_flags: None,
             cpu_cores: None,
             system_ram_gb: None,
+            vram_gb: None,
             memory_model: None,
             // 1137-rgfm: None = this fixture states no provenance, so the
             // pre-field deny-list still judges it, exactly as before.
@@ -6376,7 +6982,7 @@ mod tests {
     /// string is IDENTICAL on both hosts and a fingerprint resting on it would
     /// bless a false twin — and every accel number keyed on that control would
     /// have silently inherited a hardware difference. The CPU fields are what
-    /// actually separate them. `scripts/hardware-fingerprint.sh` documents the
+    /// actually separate them. `scripts/lua/hardware-fingerprint.lua` documents the
     /// same trap; this is the Rust side of it.
     #[test]
     fn fingerprint_separates_the_hosts_the_fleet_called_twins() {
@@ -6717,6 +7323,133 @@ mod tests {
         assert!(env.contains("accel_gpu=usable"), "{env}");
     }
 
+    /// ORDER 1903-6hkw. A GPU with `memory_model` and `vram_gb` set as the
+    /// probe arms set them.
+    fn gpu_with_memory(mm: Option<&str>, total_bytes: Option<u64>) -> DeviceRecord {
+        let mut d = device(
+            "gpu",
+            "NVIDIA GeForce RTX 3070 Laptop GPU",
+            &["container", "host-native"],
+            None,
+        );
+        d.memory_model = mm.map(str::to_string);
+        d.vram_gb = discrete_vram_gb(mm, total_bytes);
+        d
+    }
+
+    fn vram_cell(env: &str) -> &str {
+        env.split_whitespace()
+            .find_map(|kv| kv.strip_prefix("accel_vram_gb="))
+            .expect("accel_vram_gb is in the envelope")
+    }
+
+    #[test]
+    fn a_discrete_8_gib_card_renders_accel_vram_gb_8_as_the_last_key() {
+        let mib = parse_nvidia_memory_total_mib("8192\n").unwrap();
+        let env = accel_envelope(&doc_with(vec![gpu_with_memory(
+            Some("discrete"),
+            Some(mib * 1024 * 1024),
+        )]));
+        assert_eq!(vram_cell(&env), "8", "{env}");
+        assert!(
+            env.split_whitespace()
+                .last()
+                .unwrap()
+                .starts_with("accel_vram_gb="),
+            "appended last, so every existing key keeps its position: {env}"
+        );
+    }
+
+    /// ORDER 1903-6hkw, the operator-facing case (macuahuitl, 2026-11-01):
+    /// the demon_attack forge on an RTX A5000 (24 GB) was capped at image
+    /// tier I1, because its envelope (accel_gpu=usable, cuda) carried no
+    /// VRAM key and the ceiling fell through to the RAM floor. Rendered by
+    /// the probe and classified by the real ladder, it now reaches I3;
+    /// stripped of accel_vram_gb, as the pre-fix probe rendered it, I1.
+    #[test]
+    fn a_24_gib_cuda_card_reaches_image_tier_i3_and_without_vram_stays_at_i1() {
+        let mib = parse_nvidia_memory_total_mib("24564\n").unwrap();
+        let env = accel_envelope(&doc_with(vec![gpu_with_memory(
+            Some("discrete"),
+            Some(mib * 1024 * 1024),
+        )]));
+        // The fixture document records no RAM; a workstation like
+        // macuahuitl has well over I1's 16 GB floor, which is what earned it
+        // I1 before the fix. I2 and up need VRAM, so RAM alone stops at I1.
+        assert!(env.contains("accel_ram_gb=-"), "{env}");
+        let env = env.replace("accel_ram_gb=-", "accel_ram_gb=64");
+        assert!(env.contains("accel_gpu=usable"), "{env}");
+        assert_eq!(vram_cell(&env), "24", "{env}");
+        let ladder = crate::imagegen_tiers::ladder();
+        assert_eq!(
+            crate::imagegen_tiers::ceiling(&ladder, &env).tier,
+            "I3",
+            "{env}"
+        );
+        let pre_fix: String = env
+            .split_whitespace()
+            .filter(|kv| !kv.starts_with("accel_vram_gb="))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(
+            crate::imagegen_tiers::ceiling(&ladder, &pre_fix).tier,
+            "I1",
+            "{pre_fix}"
+        );
+    }
+
+    /// An iGPU's carve-out is system RAM, not VRAM (this host's Vega: 2 GiB;
+    /// yolanda's 860M: 512 MB).
+    #[test]
+    fn an_integrated_gpus_carve_out_is_not_vram() {
+        let env = accel_envelope(&doc_with(vec![gpu_with_memory(
+            Some("unified"),
+            Some(2 * 1024 * 1024 * 1024),
+        )]));
+        assert_eq!(vram_cell(&env), "-", "{env}");
+        assert_eq!(
+            discrete_vram_gb(Some("unified"), Some(512 * 1024 * 1024)),
+            None
+        );
+        assert_eq!(discrete_vram_gb(None, Some(2 * 1024 * 1024 * 1024)), None);
+    }
+
+    #[test]
+    fn an_unknown_or_zero_reading_is_absent_never_0() {
+        for total in [None, Some(0)] {
+            let env = accel_envelope(&doc_with(vec![gpu_with_memory(Some("discrete"), total)]));
+            assert_eq!(vram_cell(&env), "-", "{total:?}: {env}");
+        }
+        assert_eq!(parse_nvidia_memory_total_mib("[N/A]\n"), None);
+        assert_eq!(parse_nvidia_memory_total_mib(""), None);
+        assert_eq!(parse_nvidia_memory_total_mib("0\n"), None);
+        assert_eq!(gb_cell(7.8), "7.8");
+    }
+
+    /// The consumer: with the key, the 3070's envelope reaches the I2 ceiling
+    /// in the imagegen ladder; without it, it could earn only what RAM earns.
+    #[test]
+    fn the_3070_envelope_reaches_the_i2_imagegen_ceiling() {
+        let mut cpu = device(
+            "cpu",
+            "AMD Ryzen 7 5800H",
+            &["container", "host-native"],
+            None,
+        );
+        cpu.system_ram_gb = Some(16.0);
+        let d = doc_with(vec![
+            cpu,
+            gpu_with_memory(Some("discrete"), Some(8192 * 1024 * 1024)),
+        ]);
+        let env = accel_envelope(&d);
+        let ladder = crate::imagegen_tiers::ladder();
+        assert_eq!(
+            crate::imagegen_tiers::ceiling(&ladder, &env).tier,
+            "I2",
+            "{env}"
+        );
+    }
+
     #[test]
     // @trace spec:accel-capability-probe
     fn envelope_refuses_to_call_a_gpu_usable_when_only_the_host_lane_is_open() {
@@ -6876,8 +7609,12 @@ mod tests {
                 "accel_prefill_dev",
                 "accel_decode_dev",
                 "accel_decode_crossover_b",
-                // Order 1139-xe5m, appended last.
+                // Order 1139-xe5m, appended.
                 "accel_source",
+                // Order 1647-fb52, appended last.
+                "accel_decode_floor_b",
+                "accel_decode_floor_source",
+                "accel_vram_gb",
             ],
             "every field must survive a hostile name: {env}"
         );
@@ -7073,6 +7810,160 @@ mod tests {
             driver_id,
             name: name.to_string(),
         }
+    }
+
+    /// ORDER 793-a8e7 S2: `vulkaninfo --summary` as the inference container
+    /// prints it. The two blocks are the ones measured on esmeraldinha
+    /// (Dozen over /dev/dxg beside llvmpipe), in the tool's tab-indented shape.
+    const DOZEN_AND_LLVMPIPE_SUMMARY: &str = "\
+Devices:
+========
+GPU0:
+\tapiVersion         = 1.2.354
+\tvendorID           = 0x8086
+\tdeviceID           = 0x46d1
+\tdeviceType         = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+\tdeviceName         = Microsoft Direct3D12 (Intel(R) UHD Graphics)
+\tdriverID           = DRIVER_ID_MESA_DOZEN
+\tdriverName         = Dozen
+GPU1:
+\tapiVersion         = 1.4.318
+\tvendorID           = 0x10005
+\tdeviceType         = PHYSICAL_DEVICE_TYPE_CPU
+\tdeviceName         = llvmpipe (LLVM 22.1.8, 256 bits)
+\tdriverID           = DRIVER_ID_MESA_LLVMPIPE
+";
+
+    #[test]
+    fn vulkaninfo_summary_parses_each_gpu_block_and_drops_undecidable_ones() {
+        let devices = super::parse_vulkaninfo_summary(DOZEN_AND_LLVMPIPE_SUMMARY);
+        assert_eq!(
+            devices,
+            vec![
+                vk_device(1, 23, "Microsoft Direct3D12 (Intel(R) UHD Graphics)"),
+                vk_device(4, 13, "llvmpipe (LLVM 22.1.8, 256 bits)"),
+            ]
+        );
+        // An unknown type or a missing name is dropped, never guessed as a GPU.
+        let odd = "GPU0:\n\tdeviceType = PHYSICAL_DEVICE_TYPE_FUTURE\n\tdeviceName = X\n\
+                   GPU1:\n\tdeviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU\n";
+        assert!(super::parse_vulkaninfo_summary(odd).is_empty());
+        // Lines before the first GPU block (the header) are not a device.
+        assert!(
+            super::parse_vulkaninfo_summary(
+                "deviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU\ndeviceName = X\n"
+            )
+            .is_empty()
+        );
+        assert!(super::parse_vulkaninfo_summary("").is_empty());
+    }
+
+    /// The dxg record exactly as a WSL2 guest with no Vulkan loader writes it
+    /// (yolanda, v56.10.12.1): placeholder name, no lane, the loader reason.
+    fn guest_view_dxg_doc() -> CapabilityDocument {
+        let mut dxg = device(
+            "gpu",
+            "WSL2 paravirtual GPU (/dev/dxg)",
+            &[],
+            Some("engine-missing:no-vulkan-loader"),
+        );
+        dxg.device_node = Some("/dev/dxg".to_string());
+        dxg.usable = false;
+        dxg.name_source = Some("placeholder".to_string());
+        let mut doc = doc_with(vec![dxg]);
+        doc.legacy_tier = "gpu-vulkan".to_string();
+        doc.host.side = Some("wsl2-guest".to_string());
+        doc
+    }
+
+    /// ORDER 793-a8e7 S2, the probe criterion: on the opted-in lane the
+    /// container's enumeration decides, and the class is no longer cpu-only.
+    /// Pre-fix the same document read cpu-only with the guest's loader reason.
+    #[test]
+    fn container_enumeration_of_dozen_makes_the_dxg_gpu_usable_in_the_container_lane() {
+        let mut doc = guest_view_dxg_doc();
+        let before = accel_envelope(&doc);
+        assert!(before.contains("accel_class=cpu-only"), "{before}");
+
+        let promoted = super::promote_dxg_from_container_enumeration(
+            &mut doc,
+            &super::parse_vulkaninfo_summary(DOZEN_AND_LLVMPIPE_SUMMARY),
+        );
+        assert!(promoted);
+        let gpu = &doc.devices[0];
+        assert_eq!(gpu.lanes, vec!["container".to_string()]);
+        assert!(gpu.usable && gpu.unusable_reason.is_none(), "{gpu:?}");
+        assert_eq!(gpu.name, "Microsoft Direct3D12 (Intel(R) UHD Graphics)");
+        assert_eq!(gpu.name_source.as_deref(), Some("enumerated"));
+        let after = accel_envelope(&doc);
+        assert!(!after.contains("accel_class=cpu-only"), "{after}");
+        assert!(after.contains("accel_gpu=usable"), "{after}");
+    }
+
+    /// A software rasterizer is not the GPU (793-zumy criterion 3), and an
+    /// empty answer is not one either: neither changes the record.
+    #[test]
+    fn container_enumeration_of_llvmpipe_only_or_nothing_promotes_nothing() {
+        for listing in [
+            vec![vk_device(4, 13, "llvmpipe (LLVM 22.1.8, 256 bits)")],
+            vec![],
+        ] {
+            let mut doc = guest_view_dxg_doc();
+            let untouched = doc.devices.clone();
+            assert!(!super::promote_dxg_from_container_enumeration(
+                &mut doc, &listing
+            ));
+            assert_eq!(doc.devices, untouched);
+            assert!(accel_envelope(&doc).contains("accel_class=cpu-only"));
+        }
+        // No dxg record (a native host): nothing to promote.
+        let mut native = doc_with(vec![device(
+            "gpu",
+            "renderD128 GPU",
+            &["host-native"],
+            None,
+        )]);
+        let untouched = native.devices.clone();
+        assert!(!super::promote_dxg_from_container_enumeration(
+            &mut native,
+            &super::parse_vulkaninfo_summary(DOZEN_AND_LLVMPIPE_SUMMARY),
+        ));
+        assert_eq!(native.devices, untouched);
+    }
+
+    /// ORDER 793-a8e7 S2: only an opted-in document probed before its
+    /// container existed is re-probed; every other cached document is served
+    /// exactly as before.
+    #[test]
+    fn only_an_opted_in_doc_without_a_container_view_is_reprobed() {
+        let mut doc = guest_view_dxg_doc();
+        assert!(!super::opted_in_doc_predates_its_container(&doc));
+        doc.enumeration_gaps.push("container-lane".to_string());
+        assert!(super::opted_in_doc_predates_its_container(&doc));
+        doc.legacy_tier = "cpu".to_string();
+        assert!(!super::opted_in_doc_predates_its_container(&doc));
+    }
+
+    /// ORDER 793-a8e7 S2: the re-probe keeps the measurements. Without this an
+    /// opted-in host could never hold a decode crossover: record_measurement
+    /// writes into the cached document, and the next load re-probed it away.
+    #[test]
+    fn reprobing_an_opted_in_doc_keeps_its_measurements() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cache = dir.path().join("capabilities.json");
+        let mut stale = run_probe("gpu-vulkan");
+        stale.enumeration_gaps.push("container-lane".to_string());
+        stale.host.host_id = "STALE-CACHE-MARKER".to_string();
+        let rows = vec![decode_row("cpu", 3.0, 19.6), decode_row("gpu", 3.0, 27.0)];
+        stale.measurements = rows.clone();
+        fs::write(&cache, serde_json::to_string_pretty(&stale).unwrap()).unwrap();
+
+        let got = load_or_probe_at(&cache, "gpu-vulkan", Freshness::Cached);
+        assert_ne!(got.host.host_id, "STALE-CACHE-MARKER", "it must re-probe");
+        assert_eq!(got.measurements, rows, "and keep the measurements");
+        let written: CapabilityDocument =
+            serde_json::from_str(&fs::read_to_string(&cache).unwrap()).unwrap();
+        assert_eq!(written.measurements, rows, "in the cache it writes too");
     }
 
     /// 793-zumy CRITERION 3, pinned: "Devices of type PHYSICAL_DEVICE_TYPE_CPU
@@ -7340,6 +8231,7 @@ mod tests {
             cpu_flags: None,
             cpu_cores: None,
             system_ram_gb: None,
+            vram_gb: None,
             memory_model: None,
             // 1137-rgfm: None = this fixture states no provenance, so the
             // pre-field deny-list still judges it, exactly as before.
@@ -7525,7 +8417,16 @@ mod tests {
     #[test]
     // @trace order:803-rbqf, spec:accel-capability-probe
     fn the_macos_arm_cannot_advertise_the_container_lane() {
-        let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/accel_probe.rs"));
+        // Runtime read (1590-j20f, 1610-d6ra): the source of THIS checkout, not the
+        // one an embedded include_str! captured when a shared target built it.
+        let source = std::fs::read_to_string(
+            std::path::Path::new(
+                &std::env::var("CARGO_MANIFEST_DIR").expect("cargo test sets CARGO_MANIFEST_DIR"),
+            )
+            .join("src/accel_probe.rs"),
+        )
+        .expect("read src/accel_probe.rs");
+        let source = source.as_str();
 
         // ANCHOR FIRST. A scan that silently finds nothing is a guard that
         // never fires, and it looks exactly like a guard that passes.
@@ -7867,7 +8768,7 @@ mod tests {
     /// something.
     ///
     /// The packet names scripts/test-capability-row-check.sh as the home for
-    /// this. It is not: that fixture drives check-capability-row.sh and tests
+    /// this. It is not: that fixture drives check-capability-row.lua and tests
     /// whether a row is PRESENT and FRESH, which is a different property from
     /// how a device is CLASSIFIED, and it cannot reach this decision without
     /// fabricating a sysfs tree for the Rust probe to walk. The discriminator
@@ -7937,6 +8838,7 @@ mod tests {
                 cpu_flags: None,
                 cpu_cores: None,
                 system_ram_gb: None,
+                vram_gb: None,
                 memory_model: Some(mm.to_string()),
                 // 1137-rgfm: None = this fixture states no provenance, so the
                 // pre-field deny-list still judges it, exactly as before.
@@ -8846,6 +9748,61 @@ mod tests {
         assert_eq!(field(&env, "accel_side"), "wsl2-guest", "{env}");
     }
 
+    #[test]
+    // @trace order:1647-fb52, spec:accel-capability-probe
+    /// ORDER 1647-fb52: on the opt-in lane the envelope states the floor the
+    /// engine enforces. Pre-fix an opted-in, unmeasured host read
+    /// accel_decode_dev=cpu while every model of 3B and up decoded on the GPU.
+    fn the_opt_in_envelope_states_the_floor_the_engine_enforces() {
+        // Off the opt-in lane: unchanged, and no floor.
+        let env = accel_envelope(&schedulable_gpu_doc());
+        assert_eq!(field(&env, "accel_decode_dev"), "cpu", "{env}");
+        assert_eq!(field(&env, "accel_decode_floor_b"), "-", "{env}");
+        assert_eq!(field(&env, "accel_decode_floor_source"), "-", "{env}");
+
+        // Opted in, unmeasured: the provisional floor, said as provisional,
+        // and the crossover key still reports only what was measured.
+        let mut opted = schedulable_gpu_doc();
+        opted.legacy_tier = "gpu-vulkan".to_string();
+        let env = accel_envelope(&opted);
+        assert_eq!(field(&env, "accel_decode_dev"), "gpu", "{env}");
+        assert_eq!(field(&env, "accel_decode_floor_b"), "3", "{env}");
+        assert_eq!(
+            field(&env, "accel_decode_floor_source"),
+            "provisional",
+            "{env}"
+        );
+        assert_eq!(
+            field(&env, "accel_decode_crossover_b"),
+            "unmeasured",
+            "{env}"
+        );
+
+        // Opted in, measured: the floor IS the crossover.
+        let mut measured = opted.clone();
+        measured.measurements = vec![decode_row("cpu", 1.5, 30.0), decode_row("gpu", 1.5, 33.0)];
+        let env = accel_envelope(&measured);
+        assert_eq!(field(&env, "accel_decode_floor_b"), "1.5", "{env}");
+        assert_eq!(
+            field(&env, "accel_decode_floor_source"),
+            "measured",
+            "{env}"
+        );
+
+        // Opted in, but the GPU is not usable in the container: no floor is
+        // claimed, because nothing decodes on the GPU.
+        let mut unusable = opted.clone();
+        for d in &mut unusable.devices {
+            if d.device_class == "gpu" {
+                d.lanes.clear();
+                d.unusable_reason = Some("engine-missing:no-vulkan-loader".to_string());
+            }
+        }
+        let env = accel_envelope(&unusable);
+        assert_eq!(field(&env, "accel_decode_dev"), "cpu", "{env}");
+        assert_eq!(field(&env, "accel_decode_floor_b"), "-", "{env}");
+    }
+
     // ================================================================
     // Order 964-r98h — a device says whether its memory is its own.
     // ================================================================
@@ -9069,6 +10026,160 @@ mod tests {
                     .count(),
                 1,
                 "exactly one budget, nothing to add it to: {env}"
+            );
+        }
+    }
+
+    // ── order 968-mp4e: the Windows DXGI memory-model arm ──────────────────
+    const DX_GIB: u64 = 1024 * 1024 * 1024;
+
+    /// A discrete 16 GiB board: above the 4 GiB AdapterRAM saturation, and it
+    /// must report its TRUE size.
+    // @trace order:968-mp4e
+    #[test]
+    fn dxgi_discrete_16gib_board_reports_its_real_size() {
+        let e = DxgiAdapterEvidence {
+            vendor_id: 0x10de,
+            device_id: 0x2782,
+            dedicated_video_memory: 16 * DX_GIB,
+            shared_system_memory: 16 * DX_GIB,
+            software: false,
+            local_budget: Some(15 * DX_GIB),
+            non_local_budget: Some(15 * DX_GIB),
+        };
+        let (mm, own) = memory_model_from_dxgi(Some(&e));
+        assert_eq!(mm, Some("discrete"));
+        assert_eq!(own, Some(16 * DX_GIB));
+        assert_eq!(discrete_vram_gb(mm, own), Some(16.0));
+    }
+
+    /// An APU (doris's Radeon 860M shape): small dedicated carve-out, large
+    /// shared, NON_LOCAL empty => unified, and no "own" memory reported.
+    // @trace order:968-mp4e
+    #[test]
+    fn dxgi_apu_with_small_dedicated_and_large_shared_is_unified() {
+        let e = DxgiAdapterEvidence {
+            vendor_id: 0x1002,
+            device_id: 0x1114,
+            dedicated_video_memory: 512 * 1024 * 1024,
+            shared_system_memory: 15 * DX_GIB,
+            software: false,
+            local_budget: Some(14 * DX_GIB),
+            non_local_budget: Some(0),
+        };
+        assert_eq!(memory_model_from_dxgi(Some(&e)), (Some("unified"), None));
+    }
+
+    /// An APU whose firmware UMA frame buffer is large (8 GiB) is STILL
+    /// unified: the segment split decides, not the size of DedicatedVideoMemory.
+    // @trace order:968-mp4e
+    #[test]
+    fn dxgi_apu_with_a_large_uma_frame_buffer_is_still_unified() {
+        let e = DxgiAdapterEvidence {
+            dedicated_video_memory: 8 * DX_GIB,
+            shared_system_memory: 12 * DX_GIB,
+            local_budget: Some(18 * DX_GIB),
+            non_local_budget: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(memory_model_from_dxgi(Some(&e)).0, Some("unified"));
+    }
+
+    /// DXGI unavailable => None; an adapter without IDXGIAdapter3 (no budgets)
+    /// => None as well, never a guess from the desc sizes.
+    // @trace order:968-mp4e
+    #[test]
+    fn dxgi_absent_or_without_budgets_is_none() {
+        assert_eq!(memory_model_from_dxgi(None), (None, None));
+        let no_adapter3 = DxgiAdapterEvidence {
+            dedicated_video_memory: 16 * DX_GIB,
+            shared_system_memory: 16 * DX_GIB,
+            ..Default::default()
+        };
+        assert_eq!(memory_model_from_dxgi(Some(&no_adapter3)), (None, None));
+    }
+
+    /// The Basic Render Driver (DXGI_ADAPTER_FLAG_SOFTWARE) is excluded even
+    /// though it reports a UMA-looking split.
+    // @trace order:968-mp4e
+    #[test]
+    fn dxgi_software_adapter_is_excluded() {
+        let warp = DxgiAdapterEvidence {
+            vendor_id: 0x1414,
+            device_id: 0x008c,
+            shared_system_memory: 16 * DX_GIB,
+            software: true,
+            local_budget: Some(16 * DX_GIB),
+            non_local_budget: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(memory_model_from_dxgi(Some(&warp)), (None, None));
+    }
+
+    /// AdapterRAM is never an input: the Windows arm must not read it. It is a
+    /// uint32 saturating at 4 GiB, and on an iGPU it is the shared reservation.
+    // @trace order:968-mp4e
+    #[test]
+    fn dxgi_evidence_has_no_adapter_ram_input() {
+        let src = include_str!("accel_probe.rs");
+        let needle = ["Adapter", "RAM"].concat();
+        for (i, line) in src.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            assert!(
+                !code.contains(&needle) || code.contains("let needle"),
+                "line {}: the saturating CIM field is used as code: {line}",
+                i + 1
+            );
+        }
+    }
+
+    /// A CIM pair matches only a hardware adapter, and two hardware adapters
+    /// with one pair but different evidence are ambiguous => None.
+    // @trace order:968-mp4e
+    #[test]
+    fn dxgi_pair_match_skips_software_and_refuses_ambiguity() {
+        let apu = DxgiAdapterEvidence {
+            vendor_id: 0x1002,
+            device_id: 0x1114,
+            local_budget: Some(1),
+            non_local_budget: Some(0),
+            ..Default::default()
+        };
+        let warp = DxgiAdapterEvidence {
+            vendor_id: 0x1002,
+            device_id: 0x1114,
+            software: true,
+            ..Default::default()
+        };
+        let both = [warp.clone(), apu.clone()];
+        assert_eq!(dxgi_evidence_for_pair(&both, Some("1002:1114")), Some(&apu));
+        assert_eq!(dxgi_evidence_for_pair(&both, Some("10de:2782")), None);
+        assert_eq!(dxgi_evidence_for_pair(&both, None), None);
+        let mut other = apu.clone();
+        other.dedicated_video_memory = 1;
+        assert_eq!(
+            dxgi_evidence_for_pair(&[apu, other], Some("1002:1114")),
+            None
+        );
+    }
+
+    /// Host measurement, not a gate: prints what DXGI says on this machine.
+    /// `cargo test -p tillandsias-headless --bin tillandsias dxgi_measure_this_host -- --ignored --nocapture`
+    // @trace order:968-mp4e
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore]
+    fn dxgi_measure_this_host() {
+        for a in dxgi_adapters().expect("DXGI factory") {
+            println!("{a:?} => {:?}", memory_model_from_dxgi(Some(&a)));
+        }
+        for g in windows_gpus().unwrap_or_default() {
+            println!(
+                "{} {:?} mm={:?} vram_gb={:?}",
+                g.name, g.device_node, g.memory_model, g.vram_gb
             );
         }
     }

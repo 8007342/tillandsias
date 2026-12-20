@@ -26,6 +26,8 @@ const ANTIGRAVITY_FORGE_HCL: &str =
     include_str!("../../../images/vault/policies/antigravity-forge.hcl");
 const ANTIGRAVITY_LOGIN_HCL: &str =
     include_str!("../../../images/vault/policies/antigravity-login.hcl");
+const COPILOT_FORGE_HCL: &str = include_str!("../../../images/vault/policies/copilot-forge.hcl");
+const COPILOT_LOGIN_HCL: &str = include_str!("../../../images/vault/policies/copilot-login.hcl");
 const OPENCODE_FORGE_HCL: &str = include_str!("../../../images/vault/policies/opencode-forge.hcl");
 
 /// Named policy bound to a Vault token.
@@ -59,6 +61,9 @@ pub enum Policy {
     ClaudeForge,
     AntigravityForge,
     AntigravityLogin,
+    /// ORDER 2063-nfag: the copilot lane (forge restore) and its login container.
+    CopilotForge,
+    CopilotLogin,
     OpenCodeForge,
 }
 
@@ -78,6 +83,8 @@ impl Policy {
             Policy::ClaudeForge => "claude-forge-policy",
             Policy::AntigravityForge => "antigravity-forge-policy",
             Policy::AntigravityLogin => "antigravity-login-policy",
+            Policy::CopilotForge => "copilot-forge-policy",
+            Policy::CopilotLogin => "copilot-login-policy",
             Policy::OpenCodeForge => "opencode-forge-policy",
         }
     }
@@ -98,6 +105,8 @@ impl Policy {
             Policy::ClaudeForge => "images/vault/policies/claude-forge.hcl",
             Policy::AntigravityForge => "images/vault/policies/antigravity-forge.hcl",
             Policy::AntigravityLogin => "images/vault/policies/antigravity-login.hcl",
+            Policy::CopilotForge => "images/vault/policies/copilot-forge.hcl",
+            Policy::CopilotLogin => "images/vault/policies/copilot-login.hcl",
             Policy::OpenCodeForge => "images/vault/policies/opencode-forge.hcl",
         }
     }
@@ -118,6 +127,8 @@ impl Policy {
             Policy::ClaudeForge => CLAUDE_FORGE_HCL,
             Policy::AntigravityForge => ANTIGRAVITY_FORGE_HCL,
             Policy::AntigravityLogin => ANTIGRAVITY_LOGIN_HCL,
+            Policy::CopilotForge => COPILOT_FORGE_HCL,
+            Policy::CopilotLogin => COPILOT_LOGIN_HCL,
             Policy::OpenCodeForge => OPENCODE_FORGE_HCL,
         }
     }
@@ -136,6 +147,8 @@ impl Policy {
             Policy::ClaudeForge,
             Policy::AntigravityForge,
             Policy::AntigravityLogin,
+            Policy::CopilotForge,
+            Policy::CopilotLogin,
             Policy::OpenCodeForge,
         ]
     }
@@ -149,7 +162,11 @@ mod tests {
 
     fn repo_root() -> PathBuf {
         // crates/tillandsias-vault-client/ -> repo root
-        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        // Runtime read (1590-j20f, 1610-d6ra): a compile-time env! path names the
+        // checkout that compiled this binary, which a shared target may reuse.
+        let manifest = PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo test sets CARGO_MANIFEST_DIR"),
+        );
         manifest.parent().unwrap().parent().unwrap().to_path_buf()
     }
 
@@ -201,6 +218,75 @@ mod tests {
         );
     }
 
+    /// The paths an HCL policy names.
+    fn policy_paths(hcl: &str) -> Vec<String> {
+        hcl.lines()
+            .filter_map(|l| l.trim().strip_prefix("path \"")?.split('"').next())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Vault's path match: a trailing `*` is a prefix, a `+` is one segment.
+    fn path_covers(pattern: &str, path: &str) -> bool {
+        let (pat, prefix) = match pattern.strip_suffix('*') {
+            Some(p) => (p, true),
+            None => (pattern, false),
+        };
+        let (want, have): (Vec<_>, Vec<_>) = (pat.split('/').collect(), path.split('/').collect());
+        if have.len() < want.len() || (!prefix && have.len() != want.len()) {
+            return false;
+        }
+        want.iter().enumerate().all(|(i, seg)| {
+            *seg == "+"
+                || *seg == have[i]
+                || (prefix && i + 1 == want.len() && have[i].starts_with(seg))
+        })
+    }
+
+    fn reaches_github_token(hcl: &str) -> bool {
+        policy_paths(hcl).iter().any(|p| {
+            path_covers(p, "secret/data/github/token")
+                || path_covers(p, "secret/metadata/github/token")
+        })
+    }
+
+    /// Order 2357-5quw. The text test above reads only for the literal path, so a
+    /// `secret/*` grant, which names no token, passed it. The behavioural half
+    /// asks a real vault: litmus:vault-policy-forge-cannot-read-github-token.
+    #[test]
+    fn no_forge_lane_policy_covers_the_github_token() {
+        for planted in [
+            "secret/*",
+            "*",
+            "secret/data/git*",
+            "secret/data/+/token",
+            "secret/metadata/github/token",
+        ] {
+            let hcl = format!("path \"{planted}\" {{\n  capabilities = [\"read\"]\n}}\n");
+            assert!(reaches_github_token(&hcl), "planted {planted} was not seen");
+        }
+        for other in [
+            "secret/data/ca/proxy-cert",
+            "secret/data/github",
+            "secret/data/+",
+        ] {
+            let hcl = format!("path \"{other}\" {{\n  capabilities = [\"read\"]\n}}\n");
+            assert!(!reaches_github_token(&hcl), "{other} does not cover it");
+        }
+        assert!(reaches_github_token(Policy::GitMirror.hcl()), "control");
+        let mut lanes = 0;
+        for p in Policy::all() {
+            if p.name() == "forge-policy" || p.name().ends_with("-forge-policy") {
+                lanes += 1;
+                assert!(
+                    !reaches_github_token(p.hcl()),
+                    "{p:?} covers the GitHub token"
+                );
+            }
+        }
+        assert!(lanes >= 6, "only {lanes} forge lanes were read");
+    }
+
     #[test]
     fn codex_forge_policy_is_session_write_capable_and_provider_scoped() {
         let hcl = Policy::CodexForge.hcl();
@@ -208,6 +294,26 @@ mod tests {
         assert!(hcl.contains("capabilities = [\"create\", \"update\", \"read\"]"));
         assert!(!hcl.contains("github/token"));
         assert!(!hcl.contains("claude/oauth") && !hcl.contains("antigravity/oauth"));
+    }
+
+    /// ORDER 2063-nfag: the copilot token (secret/copilot/oauth) is readable
+    /// only by its own lane and login container, never by another lane's
+    /// policy or the generic forge policy.
+    #[test]
+    fn only_the_copilot_policies_reach_the_copilot_token() {
+        for p in Policy::all() {
+            // Tray reaches every path through its host-resident `secret/*`
+            // (rotation); no lane holds it. Every other policy is literal.
+            if *p == Policy::Tray {
+                continue;
+            }
+            let own = matches!(p, Policy::CopilotForge | Policy::CopilotLogin);
+            assert_eq!(
+                p.hcl().contains("copilot/oauth"),
+                own,
+                "{p:?} copilot/oauth reach"
+            );
+        }
     }
 
     #[test]
@@ -225,6 +331,13 @@ mod tests {
             (
                 Policy::AntigravityForge,
                 "antigravity/oauth",
+                ["codex/oauth", "claude/oauth"],
+            ),
+            // 2063-nfag: other lanes cannot read the copilot token, and the
+            // copilot lane cannot read theirs.
+            (
+                Policy::CopilotForge,
+                "copilot/oauth",
                 ["codex/oauth", "claude/oauth"],
             ),
         ] {

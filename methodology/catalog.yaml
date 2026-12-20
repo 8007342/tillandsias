@@ -42,7 +42,7 @@ methodology_catalog:
       provides: "Knowledge cache operations and provenance requirements."
     convergence:
       file: methodology/convergence.yaml
-      provides: "Objective, metrics, drift control, convergence signals."
+      provides: "Objective, metrics, drift control, convergence signals, bar raises, carried obligations (advisory -> gentle -> enforced backlogs)."
     proximity:
       file: methodology/proximity.yaml
       provides: "CentiColon residual obligation model."
@@ -64,6 +64,9 @@ methodology_catalog:
     unknown_event_register:
       file: methodology/event/index.yaml
       provides: "Unknown intake and semantic distillation closure."
+    work_selection:
+      file: methodology/work-selection.yaml
+      provides: "MinMax work selection: direction, score, randomization, due-diligence follow-up."
 
   constraints:
     methodology_complexity_ratio:

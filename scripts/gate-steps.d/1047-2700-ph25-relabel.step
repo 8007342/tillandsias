@@ -1,0 +1,10 @@
+# Gate step 2700-ph25 — the 561-question relabel projection (port of
+# scripts/refusal-calibration/apply-relabelled-561.sh) still takes bands from
+# the baseline, drops questions the relabelling dropped, and its --verify still
+# reproduces the recorded nomic baseline. Hermetic.
+STEP_DESC="Checking the 561-question relabel projection (2700-ph25)"
+STEP_LUA="scripts/lua/test-apply-relabelled-561.lua"
+STEP_ERROR="scripts/lua/apply-relabelled-561.lua no longer reproduces the relabelled ground truth (2700-ph25) — see the FAIL lines above"
+STEP_OK="relabel projection fixture passed"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-08 darwin ok:apply-relabelled-561-fixture:7 arms"
+STEP_READS="scripts/lua/test-apply-relabelled-561.lua scripts/lua/apply-relabelled-561.lua scripts/refusal-calibration/results-relabelled-561-nomic.tsv scripts/refusal-calibration/results-wide-579-nomic.tsv"

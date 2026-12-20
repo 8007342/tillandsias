@@ -57,10 +57,10 @@ The line to look for, and the one that names the cause:
       - package akmods-...-noarch requires (kernel-devel-matched if kernel-core),
         but none of the providers can be installed
 
-Or run the probe, which reports `skew:` / `ok:no-skew` / `could-not-run:` and
+Or run the probe, which reports `degraded:silverblue-update-skew:` / `ok:no-skew` / `could-not-run:` and
 changes nothing:
 
-    scripts/probe-silverblue-update-skew.sh
+    tillandsias-plan script run scripts/lua/probe-silverblue-update-skew.lua
 
 ## The three remedies — the operator's choice, not an agent's
 

@@ -1,0 +1,175 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo (Linux, Radeon 780M iGPU), 2026-12-04, from the operator's direction:
+# "for the local models collisions look at the shared specs and plans; we should have plans for
+# monitoring resources from the tray and allowing the babysitter watchdog to limit some concurrent
+# requests; it can apply heuristics at the tray/monitoring level, so agents can have educated
+# guesses of how the system host will respond to new workloads, which might evict previous work."
+#
+# What already exists (read before picking up):
+# - openspec/changes/job-admission-and-host-watch (2094-65yz): a memory-aware queue for declared
+#   jobs. Memory pressure arrives as a kernel event. By design it does NOT arbitrate the GPU, and
+#   a model load is not a job there.
+# - crates/tillandsias-headless/src/gpu_queue.rs (1955-rjv3, 1957-emar, 1972-phye): one GPU ticket
+#   queue plus an arbiter, with gpu.status and gpu.unload_model.
+#   * It sees ollama's resident models only (/api/ps); Lemonade's are invisible.
+#   * free_bytes reads nvidia-smi or dedicated-VRAM sysfs. On an iGPU, model memory is GTT carved
+#     from system RAM, so the arbiter misjudges it.
+# - crates/tillandsias-headless/src/host_devices.rs already computes an iGPU budget as
+#   carveout + GTT. Nothing feeds it to the arbiter.
+# - 2557-9tjn: one runtime per container and three resident slots are in the lane. Its open
+#   load-rate floor moves here (2568-ghcn), to the tray, instead of a proxy in the container.
+# Ruling to respect: polling-cadence-needs-operator-approval. Every meter below is event-driven,
+# or sampled only on a call, unless the operator approves a cadence (question Q1 on the story).
+packets:
+- packet_id: local-model-resources-are-monitored-and-forecast-by-the-tray
+  order: 2568-tj5m
+  status: ready
+  kind: story
+  priority: p1
+  desired_release: v0.5
+  pickup_role: linux
+  capability_tags: [inference, lemonade, ollama, gpu, tray, watchdog, design]
+  size: L
+  implementer_tier: opus
+  title: 'DESIGN FIRST - the tray monitors local-model resources across ollama and Lemonade, forecasts what a new load would evict, and the babysitter limits concurrent model requests by that forecast'
+  context: >-
+    Local models collide in three ways. (a) Two clients alternate models on one slot, which forces
+    load/evict churn; on 2026-12-01 that froze memo's display (2557-9tjn). (b) An image job evicts a
+    resident LLM; this is handled for ollama only (1957-emar). (c) Too many concurrent requests on an
+    iGPU starve the desktop of shared RAM. One tray-level layer serves all three. It keeps a ledger of
+    residents per device (ollama plus Lemonade plus image engines). It holds a unified budget per
+    device (dedicated VRAM, or carveout + GTT less a display reserve on an iGPU). It applies admission
+    heuristics: a load-rate floor, a churn breaker, and per-lane concurrency. It answers a
+    forecast an agent can ask before it starts work. The babysitter (2081/2094 judge) calls the same
+    forecast and holds or spaces requests; it never kills work, and never routes local->cloud.
+    Questions for the operator:
+    Q1. May the tray sample GPU/GTT meters on a cadence while a model is resident (proposed: 5 s,
+    only while any model is loaded)? Otherwise a sample is taken only on a call.
+    Q2. Display reserve on an iGPU that drives the screen (proposed: the larger of 2 GiB and 10% of
+    the GTT budget).
+    Q3. Load-rate floor per device (proposed: 20 s between loads that evict; loads that fit
+    free memory are not limited).
+  exit_criteria:
+  - 'A design (openspec change local-model-resource-forecast) amends job-admission-and-host-watch, names the gaps above, and records the operator rulings on Q1-Q3.'
+  unscoreable: 'a design packet; its evidence is the reviewed change and the recorded rulings, not a pass/fail guard.'
+  next_action: 'Write the openspec change and put Q1-Q3 to the operator.'
+  provenance: 'memo 2026-12-04, operator direction in session.'
+  events:
+  - {type: filed, ts: '2026-12-04T00:00:00Z', host: memo, summary: 'filed from operator direction; gap analysis against 2094-65yz and gpu_queue.rs'}
+- packet_id: gpu-status-lists-lemonade-residents
+  order: 2568-w65c
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: linux
+  capability_tags: [inference, lemonade, gpu, tray]
+  size: S
+  implementer_tier: opus
+  title: 'gpu.status lists Lemonade-resident models beside ollama''s, and gpu.unload_model unloads either, through the arbiter'
+  context: >-
+    The arbiter reads ollama /api/ps only. Lemonade answers its loaded models and their backends at
+    /api/v1/health, and unloads at /api/v1/unload. The tray reaches both through podman exec into
+    the inference container (a socket channel, never a published port). On Windows it uses the relay.
+  exit_criteria:
+  - 'With an embedder loaded in Lemonade and a chat model in ollama, gpu.status lists both with kind llm and engine lemonade|ollama, and gpu.unload_model removes either.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is gpu-status-two-engines with a fixture LlmEngine per engine.'
+  next_action: 'Blocked on 2568-tj5m design.'
+  provenance: 'memo 2026-12-04.'
+  events:
+  - {type: filed, ts: '2026-12-04T00:00:00Z', host: memo, summary: filed}
+- packet_id: igpu-budget-is-carveout-plus-gtt-less-a-display-reserve
+  order: 2568-rnzy
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: linux
+  capability_tags: [gpu, amd, igpu, tray]
+  size: S
+  implementer_tier: opus
+  title: 'The arbiter''s free memory on an iGPU is carveout + GTT less what is in use and a display reserve, from host_devices.rs, not nvidia-smi'
+  context: >-
+    On the 780M a model's weights live in GTT (system RAM), so dedicated-VRAM free memory says
+    nothing. Read mem_info_gtt_used/total and mem_info_vram_used under /sys/class/drm/card*/device.
+    Count system MemAvailable too, since GTT and the admission queue's RAM budget are the same RAM.
+  exit_criteria:
+  - 'On memo, free_bytes falls by about the model size when Qwen3-4B loads on Vulkan, and never reports more than MemAvailable minus the display reserve.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is igpu-budget-fixture with sysfs fixtures for a 780M and an A5000.'
+  next_action: 'Blocked on the 2568-tj5m Q2 ruling.'
+  provenance: 'memo 2026-12-04.'
+  events:
+  - {type: filed, ts: '2026-12-04T00:00:00Z', host: memo, summary: filed}
+- packet_id: model-load-admission-rate-floor-and-churn-breaker
+  order: 2568-ghcn
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: linux
+  capability_tags: [inference, lemonade, gpu, watchdog, safety]
+  size: M
+  implementer_tier: opus
+  title: 'A model load that would evict waits for the per-device load-rate floor; a churn breaker holds lanes that alternate models; lanes have a concurrency limit per device'
+  context: >-
+    This replaces 2557-9tjn's open load-rate floor, at the tray rather than in a proxy in the
+    container. It uses gpu_queue tickets, so loads are serialised with image jobs. Heuristics are
+    data in a TOML file beside job_classes.toml:
+    floor_seconds, the churn window and threshold (proposed: 3 evictions in 60 s puts the newest lane
+    on hold until the window clears), and concurrent requests per lane per device.
+    A held request is answered with reason and retry_after_seconds, in the queue's one refusal shape.
+  exit_criteria:
+  - 'The 2557 repro (two clients alternating two models on one slot), run with Vulkan on memo, completes without a desktop hang, and the loads are spaced at least floor_seconds apart.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is lemonade-load-churn-rate-floor (from 2557-9tjn), run first with fixture engines and only then on the GPU.'
+  next_action: 'Blocked on the 2568-tj5m Q3 ruling and 2568-w65c.'
+  provenance: 'memo 2026-12-04.'
+  events:
+  - {type: filed, ts: '2026-12-04T00:00:00Z', host: memo, summary: 'filed; supersedes the rate-floor half of 2557-9tjn'}
+- packet_id: resources-forecast-tool-gives-agents-an-educated-guess
+  order: 2568-tyqn
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: linux
+  capability_tags: [inference, tray, mcp, watchdog]
+  size: M
+  implementer_tier: opus
+  title: 'resources.forecast answers, before work starts, whether a model or job class fits, which residents it would evict, and the expected load time and throughput, with its basis'
+  context: >-
+    Inputs: the residents ledger (w65c), the device budget (rnzy), the admission queue's memory view
+    (2094-ay52), and a measured table per host and model (load s, tok/s, docs/s; seeded from
+    cheatsheets/runtime/lemonade-linux-igpu-benchmark.md and doris' 2553-lxbn). Output: fits,
+    would_evict [{name, engine, gib}], would_wait_seconds, expected {load_s, tok_s}, and
+    confidence measured|interpolated|unknown, with the rows it used. It is read-only, sampled on
+    call, and on the forge and host lanes. The babysitter calls it before it admits a model
+    request, and its descriptions tell agents to call it before a heavy model job.
+  exit_criteria:
+  - 'On memo with Qwen3-Embedding-0.6B resident and one slot full, forecasting gpt-oss-20b returns fits=true, would_evict=[Qwen3-Embedding-0.6B-GGUF], expected load_s within 50% of the table, and confidence measured.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is resources-forecast-affordance (descriptions state cost, basis and limits; 2095-kgdj style).'
+  next_action: 'Blocked on 2568-w65c and 2568-rnzy.'
+  provenance: 'memo 2026-12-04.'
+  events:
+  - {type: filed, ts: '2026-12-04T00:00:00Z', host: memo, summary: filed}
+- packet_id: tray-shows-local-model-resources
+  order: 2568-fb9c
+  status: ready
+  kind: feature
+  priority: p2
+  desired_release: v0.5
+  pickup_role: linux
+  capability_tags: [tray, ui, inference, gpu]
+  size: S
+  implementer_tier: opus
+  title: 'The tray shows, per device, the resident models, used/free memory against its budget, and the recent load/evict rate, and says when it held a request and why'
+  context: >-
+    This is the operator's view of the same ledger the forecast reads. It refreshes on events (a
+    load, an eviction, a hold), plus the Q1 cadence only if the operator approves one. Plain words,
+    no raw addresses.
+  exit_criteria:
+  - 'Loading and evicting a model on memo updates the tray''s Local models entry within one event, and a held request shows its reason.'
+  unscoreable: 'unpinnable-until-the-guard-exists. A UI packet; the litmus follows the tray-menu snapshot pattern once the ledger exists.'
+  next_action: 'Blocked on 2568-w65c.'
+  provenance: 'memo 2026-12-04.'
+  events:
+  - {type: filed, ts: '2026-12-04T00:00:00Z', host: memo, summary: filed}

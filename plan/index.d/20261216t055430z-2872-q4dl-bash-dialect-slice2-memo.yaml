@@ -1,0 +1,29 @@
+packets:
+  - packet_id: port-check-bash-dialect-slice2-regex-groups
+    order: 2872-q4dl
+    title: "port(2872-q4dl): check-bash-dialect slice 2 -- regex groups gnu-date..awk-v into Rust"
+    status: in_progress
+    kind: port
+    priority: p2
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [lua-to-rust, plan-binary, gate-speed, linux]
+    related: [2872-79zg]
+    parent: 2872-79zg
+    estimated_hours: 3
+    observed_by: memo
+    unscoreable: "its closure is scripts/lua/test-check-bash-dialect.lua (EQUIV arms per ported group), a gate step no litmus wraps"
+    context: |
+      coordinator-assigned 2026-12-15. Slice 2 of the 2872-79zg slice plan: port gnu-date, gnu-du, gnu-sed,
+      bash4-builtin, procsub-source, empty-array and awk-v from the embedded delegate into Rust, output
+      byte-identical to the frozen Lua (post-#2418 baseline). Also: the EQUIV real-tree arm compares over ONE
+      snapshot of the file list (yoga's flake: population 168 vs 167 under parallel guards), with a control.
+    next_action: "Port the seven groups; snapshot-based EQUIV real-tree arm plus control; EQUIV arms per group."
+    exit_criteria:
+      - "the seven groups run in Rust and are gone from bash_dialect_unported.lua"
+      - "EQUIV arms per ported group over the real tree (one snapshot) and a fixture corpus; EQUIV-CONTROL stays"
+      - "a file added between the two runs does not split populations (control)"
+    events:
+    - {type: filed, ts: "2026-12-16T05:54:30Z", host: memo, summary: "coordinator-assigned 2026-12-15; slice 2 of 2872-79zg"}
+    - {type: claim, ts: "2026-12-16T05:54:30Z", host: memo, summary: "claimed by memo at filing"}

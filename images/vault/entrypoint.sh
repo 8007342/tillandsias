@@ -23,6 +23,12 @@
 # All stderr is duplicated to /vault/audit/entrypoint.log for tray-side
 # tailing, then re-emitted on stdout so `podman logs` and the
 # `--log-enclave` stream both capture it.
+# 1922-rann: keep the launcher's notify socket for notify_ready ONLY, and hide it
+# from every child. Vault and Vault Agent sd_notify READY=1 on their own start
+# (measured: an event before unseal, and a mirror event before its seed), which
+# would announce this service before it is ready.
+TILLANDSIAS_NOTIFY_SOCKET="${NOTIFY_SOCKET:-}"
+unset NOTIFY_SOCKET
 
 set -euo pipefail
 
@@ -36,6 +42,27 @@ log() {
     echo "$msg" >&2
     echo "$msg" >> "$ENTRYPOINT_LOG" 2>/dev/null || true
 }
+
+# BEGIN unseal_error_detail (1751-ipuw; run by vault_bootstrap's fixture)
+# What Vault itself said when /v1/sys/unseal failed. Every unseal failure used
+# to log only "HTTP 400: wrong key", an assumption: Vault answers 400 for other
+# refusals too, and its own reason was discarded with the response body. Prints
+# Vault's errors array, joined, one line. Key-shaped runs (32+ hex characters,
+# 40+ base64 characters) are redacted first, though Vault's errors do not echo
+# the key, so this line can never carry key material.
+unseal_error_detail() {
+    local body="$1" detail
+    detail="$(printf '%s' "$body" | jq -r 'if type == "object" and (.errors | type) == "array" then (.errors | map(tostring) | join("; ")) else empty end' 2>/dev/null || true)"
+    [ -n "$detail" ] || detail="(no errors array in Vault's response)"
+    # Newline-exact on GNU and BSD alike: GNU `cut` (and some seds) end the
+    # last line with a newline that BSD's do not, so the text is captured with
+    # $(...), its trailing whitespace trimmed, and cut with a bash substring.
+    detail="$(printf '%s' "$detail" | tr '\n' ' ' \
+        | sed -E 's/[0-9A-Fa-f]{32,}/<redacted:hex>/g; s/[A-Za-z0-9+\/]{40,}={0,2}/<redacted:b64>/g')"
+    detail="${detail%"${detail##*[![:space:]]}"}"
+    printf '%s' "${detail:0:300}"
+}
+# END unseal_error_detail
 
 UNSEAL_SECRET_PATH="/run/secrets/tillandsias-vault-unseal"
 VAULT_CONFIG="/vault/config/vault.hcl"
@@ -144,6 +171,16 @@ _vault_wait_and_exit() {
     exit "$rc"
 }
 
+# 1922-rann: announce readiness to the launcher. The launcher runs this
+# container with `--sdnotify=container` and its own NOTIFY_SOCKET; podman/conmon
+# relay this datagram there, so readiness is an event, not a probe. socat because
+# BusyBox nc has no unix-socket mode. No socket = an older launcher.
+notify_ready() {
+    [ -n "$TILLANDSIAS_NOTIFY_SOCKET" ] || return 0
+    printf 'READY=1\nSTATUS=%s' "$1" | socat -t1 - "UNIX-SENDTO:$TILLANDSIAS_NOTIFY_SOCKET" 2>/dev/null \
+        || echo "[tillandsias] READY=1 not delivered to $TILLANDSIAS_NOTIFY_SOCKET" >&2
+}
+
 # Wait for the API to respond.
 i=0
 until curl -fsS "$VAULT_ADDR/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200" >/dev/null 2>&1; do
@@ -212,11 +249,13 @@ if [ "$SEALED" = "true" ]; then
         2*) ;;
         400)
             log "FATAL: unseal request returned HTTP 400: wrong key"
+            log "vault said: $(unseal_error_detail "$RESPONSE")"
             kill "$VAULT_PID" 2>/dev/null || true
             exit 1
             ;;
         *)
             log "FATAL: unseal request returned HTTP $UNSEAL_HTTP_CODE"
+            log "vault said: $(unseal_error_detail "$RESPONSE")"
             kill "$VAULT_PID" 2>/dev/null || true
             exit 1
             ;;
@@ -224,6 +263,7 @@ if [ "$SEALED" = "true" ]; then
     NOW_SEALED="$(echo "$RESPONSE" | jq -r '.sealed')"
     if [ "$NOW_SEALED" != "false" ]; then
         log "FATAL: unseal call returned sealed=$NOW_SEALED: wrong key"
+        log "vault said: $(unseal_error_detail "$RESPONSE")"
         kill "$VAULT_PID" 2>/dev/null || true
         exit 1
     fi
@@ -238,6 +278,7 @@ fi
 # unnecessary. Skip straight to serving.
 if [ -z "$ROOT_TOKEN" ]; then
     log "vault is unsealed and serving (provisioning persisted from a prior boot)"
+    notify_ready "vault unsealed"
     _vault_wait_and_exit
 fi
 
@@ -316,4 +357,5 @@ log "vault is fully configured (unsealed, policies loaded, approle+kv2+audit+ssh
 # ---------------------------------------------------------------------------
 unset VAULT_TOKEN UNSEAL_KEY_HEX UNSEAL_HEX ROOT_TOKEN ENVELOPED_HEX SHAMIR_KEY_HEX
 
+notify_ready "vault unsealed and provisioned"
 _vault_wait_and_exit

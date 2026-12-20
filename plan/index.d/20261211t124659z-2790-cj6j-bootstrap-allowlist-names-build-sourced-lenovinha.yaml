@@ -1,0 +1,31 @@
+packets:
+  - packet_id: the-bootstrap-shell-allowlist-names-every-file-build-sh-sources-before-a-binary-exists
+    order: 2790-cj6j
+    status: ready
+    kind: fix
+    priority: p2
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T12:46:59Z'
+    title: |
+      Triage R13: the bootstrap shell allowlist names the eight files build.sh
+      sources before any binary exists, and a decider derives that set from
+      build.sh so it cannot drift again
+    owned_files:
+      - scripts/portability/bootstrap-shell-allowlist.txt
+      - scripts/lua/check-bootstrap-sourced-allowlisted.lua
+      - scripts/lua/test-check-bootstrap-sourced-allowlisted.lua
+      - openspec/litmus-tests/litmus-bootstrap-sourced-allowlisted.yaml
+      - openspec/litmus-bindings.yaml
+    exit_criteria:
+      - 'scripts/portability/bootstrap-shell-allowlist.txt lists with-tillandsias-builder.sh, with-wsl2-builder.sh, with-nix-builder.sh, common.sh, timing-log.sh, change-class.sh, shared-target.sh and plan-binary-probe.sh (whichever build.sh sources), each with its reason'
+      - 'scripts/lua/check-bootstrap-sourced-allowlisted.lua reads build.sh, derives every scripts/*.sh it sources, and refuses naming any that the allowlist omits; it prints ok: on the fixed tree'
+      - 'A fixture: a scratch build.sh sourcing an unlisted file is refused by name; the fixed list passes; a mutant that ignores one source form is caught'
+      - 'build.sh is read, never edited (build.sh stays with yoga)'
+    unscoreable: "unpinnable-until-the-guard-exists: the future pin is litmus:bootstrap-sourced-allowlisted, running scripts/lua/test-check-bootstrap-sourced-allowlisted.lua; both are written in the closing commit"
+    notes: |
+      Triage report R13 (plan/issues/triage-scripts-libraries-2026-12-10.md on
+      origin/work/triage-scripts-and-caching). Picked after the coordinator queue
+      emptied: R7 collides with yoga's open PR #1213 (2135-z6gh) on
+      cycle-metrics.sh, R3 is yoga's, R8 waits on R2.

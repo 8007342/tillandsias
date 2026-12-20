@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: mirror-agent-relogin-capped-below-vault-lockout
+    field: status
+    value: in_progress
+    ts: "2026-12-09T21:55:43Z"
+    host: memo
+events:
+  - packet_id: mirror-agent-relogin-capped-below-vault-lockout
+    event: {type: claimed, ts: "2026-12-09T21:55:43Z", host: memo, summary: "claimed by memo on work/2568-k3yk: bound the mirror Vault Agent's AppRole re-logins below Vault's lockout threshold"}

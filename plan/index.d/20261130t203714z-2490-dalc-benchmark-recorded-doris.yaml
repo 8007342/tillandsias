@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: the host-side benchmark and fidelity result for 2490-dalc (2026-11-30).
+packets:
+  - packet_id: forge-local-inference-contract-on-host-lemonade
+    order: 2490-dalc
+    next_action: |
+      Host-side benchmark and fidelity result recorded in plan/issues/local-inference-benchmark-doris-2026-11-30.md:
+      ~123 s per 512² 3-reference edit (warm), x4 upscale 24 s; 1024² with 3 references exceeds Lemonade's 600 s cap
+      on the 890M; IoU passes on all 4 candidates, while the anchors fail on a resolution-scaled tolerance. Still left: the
+      same calls from inside a forge through the relay on a release carrying #1775, and a vision /chat/completions review.

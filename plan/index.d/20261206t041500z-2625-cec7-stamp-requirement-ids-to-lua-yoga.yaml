@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt (coordinator macuahuitl-fedora; claim acked by lenovinha and macbookair).
+packets:
+  - packet_id: port-stamp-requirement-ids-sh-to-lua
+    order: 2625-cec7
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, spec-traceability]
+    size: S
+    title: |
+      Port scripts/stamp-requirement-ids.sh to scripts/lua/stamp-requirement-ids.lua, selecting the corpus exactly as check-requirement-ids.lua does
+    exit_criteria:
+      - 'scripts/stamp-requirement-ids.sh is deleted and off the floors; check-requirement-ids.lua names the Lua stamper in its remedy.'
+      - 'test-requirement-ids.lua drives the Lua stamper (8 arms); making it reassign existing ids reds arms 3, 5 and 8. On the live corpus it stamps 0 and rewrites nothing.'
+    unscoreable: |
+      No litmus runs test-requirement-ids.lua by name. It is a Lua fixture the door's roster runs under ./build.sh --preflight and the gate, so a landed sha whose gate passed has run its 8 arms.
+    next_action: Land the PR from work/2625-cec7.

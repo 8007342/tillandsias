@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 699-usxc).
+#
+# smoke-finding/destructive-smoke-wipes-host-dev-toolbox.status was ALREADY 'completed', so no field changed — but the caller
+# supplied a note, and discarding it silently is what this packet is about.
+events:
+  - packet_id: smoke-finding/destructive-smoke-wipes-host-dev-toolbox
+    event:
+      type: note
+      ts: "2026-12-07T20:58:54Z"
+      host: linux
+      summary: |-
+        verify resolve

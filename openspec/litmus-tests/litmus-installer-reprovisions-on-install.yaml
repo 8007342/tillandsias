@@ -39,7 +39,7 @@ critical_path:
     # zero READS, not zero mentions: the first draft asserted zero OCCURRENCES and failed against 2 doc comments recording the rejection, which are exactly what stops reintroduction.
 
     # A FIXTURE THAT GUARDS THE NAME IS NOT A READ OF IT. macneo's
-    # scripts/test-reset-state-contract.sh both greps for this variable and PLANTS
+    # scripts/test-reset-state-contract.sh (now scripts/lua/test-reset-state-contract.lua, which composes the name) both greps for this variable and PLANTS
     # it in fixture text, so this step counted its guard as the violation — a false
     # RED on trunk from the moment 66f952eed landed, on the arm whose own note warns
     # that asserting the MENTION would force deleting the warnings that prevent the
@@ -76,3 +76,23 @@ critical_path:
     expected_behavior: "ok:ordered"
     # the order IS the contract. Two earlier drafts reported UNORDERED against a correctly ordered file - first awk's GNU-only \\s, then a BRE containing $ and a leading ! matching nothing. grep -F fixes it; both drafts were false REDs from the matcher, not the tree.
 
+
+  # ORDER 1738-wqmt. The Linux installer runs the SOFT reset only (on Linux
+  # --reset-state keeps the Vault store and the sign-ins, 1437-qza3), with no
+  # --debug and its output in the setup log, matching install-windows.ps1
+  # (1559-sqzp) and install-macos.sh (1437-8c6p). The fixture RUNS the
+  # installer's own reset block against a stub binary.
+  - step: "install.sh runs the SOFT reset quietly into its setup log (1738-wqmt)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-install-linux-setup-is-quiet.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:install-linux-setup-is-quiet:7 arms"
+
+  # ORDER 1247-ert9 (1247-amcu Windows slice). Every fatal Die message of
+  # install-windows.ps1 says what happened AND what the user can do next, in one
+  # plain sentence with no command, flag or env var; the log path stays as the
+  # secondary " Details:" tail. The fixture self-checks its judge, counts every
+  # Die call, and FAILED on the pre-fix installer at :239 :790 :913 :959 :1061.
+  - step: "every Windows installer fatal message carries a plain next step (1247-ert9)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-installer-fatal-messages-carry-a-next-step.lua 2>&1"
+    timeout_ms: 30000
+    expected_behavior: "ok:installer-fatal-next-step:9 arms"

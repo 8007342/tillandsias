@@ -12,6 +12,9 @@ set -uo pipefail
 # run the probe unbounded: an unbounded probe is the 860-g798 incident itself
 # (a push that hung >10 minutes on an interactive prompt). Return 127 so the
 # caller sees "could not run" rather than a fabricated answer.
+# The keyring-bounded runner (1903-djsq) lives in scripts/credential-keyring-probes.sh,
+# sourced at the end of the definitions, before dispatch (2851-kzra).
+
 _ccc_timeout() {
   local _secs="$1"; shift
   if command -v timeout >/dev/null 2>&1; then
@@ -48,8 +51,10 @@ fi
 # constraint).
 #
 # A usable git push credential channel is present when ANY of these holds:
-#   - <common-git-dir>/.gh-credentials exists and is non-empty (repo-local store,
-#     shared by every linked worktree; 1409-65d5), or
+#   - (2222-xjgu: a non-empty <common-git-dir>/.gh-credentials is NOT a channel:
+#     it is a plaintext credential at rest and answers blocked:plaintext-credential-store;
+#     the former repo-local store arm,
+#     1409-65d5, is gone), and the channel is one of:
 #   - GH_TOKEN or GITHUB_TOKEN is set in the environment, or
 #   - `gh auth status` succeeds (reachable, unlocked keyring).
 #
@@ -57,7 +62,9 @@ fi
 #   ^(ok:[a-z0-9-]+|blocked:[a-z0-9-]+|missing:no-credential-channel)$
 # and exits 0 (channel present) or 1 (channel absent or blocked).
 #
-#   ok:gh-credentials-store        repo-local store helper file present + non-empty
+#   blocked:credential-guard-incomplete  scripts/credential-keyring-probes.sh is not beside
+#                                  this file, so nothing can be probed (2851-kzra)
+#   blocked:plaintext-credential-store  a store file is on disk (2222-xjgu; was ok:gh-credentials-store)
 #   ok:gh-token-env                GH_TOKEN set
 #   ok:github-token-env            GITHUB_TOKEN set
 #   ok:gh-keyring-push-verified    `gh auth status` green AND a bounded
@@ -468,23 +475,24 @@ _ccc_common_dir() {
   git rev-parse --path-format=absolute --git-common-dir 2>/dev/null
 }
 
-# A helper configured by the pre-1409 remedy carries a RELATIVE store path.
-# It works in the main checkout and fails in every linked worktree, so name it
-# and print the one-line migration (stderr; the verdict line is unchanged).
+# ORDER 2222-xjgu (was 1409-65d5's relative-path migration): ANY `store` helper
+# points git at a plaintext credential file, relative or absolute, so it is
+# named and its removal printed (stderr; the verdict line is unchanged). The old
+# note told hosts to MIGRATE the helper to an absolute store, which kept the
+# plaintext file and spread it to every worktree.
 _ccc_note_relative_store_helper() {
   local all h="" _h
   all="$(git config --local --get-all credential.helper 2>/dev/null)" || true
   while IFS= read -r _h; do
     case "$_h" in
-      ("store --file=/"*) ;;
-      ("store --file="?*) h="$_h"; break ;;
+      ("store"|"store "*) h="$_h"; break ;;
     esac
   done <<< "$all"
   [ -n "$h" ] || return 0
-  echo "note:credential-helper-relative-store:$h" >&2
-  echo "  A RELATIVE store path resolves against the CWD, so a push from a linked" >&2
-  echo "  worktree cannot open it (1409-65d5). MIGRATE (keeps the stored credential):" >&2
-  echo "    git config --local --replace-all credential.helper \"store --file=\$(git rev-parse --path-format=absolute --git-common-dir)/.gh-credentials\" '^store --file=[^/]'" >&2
+  echo "note:credential-helper-plaintext-store:$h" >&2
+  echo "  a store helper keeps a GitHub token in plaintext on disk (credentials_at_rest)." >&2
+  echo "  The operator removes it after signing in to the keyring:" >&2
+  _ccc_store_removal_lines >&2
 }
 
 credential_channel_verdict() {
@@ -502,8 +510,9 @@ credential_channel_verdict() {
   # "Cannot run" is: TILLANDSIAS_CRED_SKIP_GH=1, or no `origin` remote, with no
   # TILLANDSIAS_CRED_PROBE_CMD override (the fixture's stub always runs).
   #
-  # It is defined INSIDE credential_channel_verdict() on purpose: the fixture
-  # asserts every probe site lives in this function (1083-gzqj), so reverify
+  # It is CALLED only inside credential_channel_verdict() on purpose: the fixture
+  # asserts every call lives in this function and every push site in the
+  # helper's _ccc_push_probe (1083-gzqj, restated by 2851-kzra), so reverify
   # inherits it and the default path carries none.
   #
   # A PROBE THAT IS REFUSED MAY ERASE THE STORE ENTRY. git runs `credential
@@ -512,160 +521,8 @@ credential_channel_verdict() {
   # token was already dead, so nothing usable is lost, but the NEXT run reads
   # an empty store and falls through to the arms below; the refusal this run
   # prints is the one to act on.
-  # A CHECK MUST NOT BE ABLE TO DESTROY WHAT IT CHECKS (1004-8p76, coordinator
-  # 2026-09-28). A refused push makes git run `credential reject`, and the store
-  # helper ERASES the entry: one transient refusal (network, proxy, a hook)
-  # would delete a GOOD credential and leave the operator to re-seed by hand.
-  # So every probe runs with the helper chain REPLACED: the credential is
-  # resolved once, read-only (`git credential fill`, bounded, never prompting),
-  # and the probe's only helper answers `get` from that answer and drops
-  # `store` and `erase`. The generic list AND every URL-scoped helper
-  # (credential.<url>.helper, e.g. gh's) are cleared, since either could erase.
-  _ccc_ro_git_args() {
-    local _url _k _cred
-    _ccc_ro=(-c credential.helper=)
-    while read -r _k _; do
-      [ -n "$_k" ] && _ccc_ro+=(-c "$_k=")
-    done < <(git config --get-regexp '^credential\..+\.helper$' 2>/dev/null)
-    _ccc_ro+=(-c 'credential.helper=!f() { cat >/dev/null; [ "$1" = get ] || exit 0; [ -n "${CCC_PROBE_PASS:-}" ] || exit 0; printf "username=%s\npassword=%s\n" "${CCC_PROBE_USER:-x-access-token}" "$CCC_PROBE_PASS"; }; f')
-    CCC_PROBE_USER=""; CCC_PROBE_PASS=""
-    _url="$(git remote get-url origin 2>/dev/null)"
-    case "$_url" in
-      http://*|https://*)
-        _cred="$(printf 'url=%s\n\n' "$_url" | GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never \
-                 GIT_ASKPASS=/bin/false _ccc_timeout 20 git credential fill 2>/dev/null)"
-        CCC_PROBE_USER="$(printf '%s\n' "$_cred" | sed -n 's/^username=//p' | head -n 1)"
-        CCC_PROBE_PASS="$(printf '%s\n' "$_cred" | sed -n 's/^password=//p' | head -n 1)"
-        ;;
-    esac
-    export CCC_PROBE_USER CCC_PROBE_PASS
-  }
-  _ccc_push_probe() {
-      local _ccc_ro
-      _ccc_ro_git_args
-      _probe_cmd="${TILLANDSIAS_CRED_PROBE_CMD:-git push --dry-run origin HEAD}"
-      # `git …` gets the read-only helper chain spliced in after `git`; a
-      # fixture stub (true/false) runs as given.
-      set -- $_probe_cmd
-      if [ "$1" = git ]; then shift; set -- git "${_ccc_ro[@]}" "$@"; fi
-      if GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never GIT_ASKPASS=/bin/false \
-         _ccc_timeout 45 "$@" >/dev/null 2>&1; then
-        echo ""
-        return 0
-      fi
-      # ORDER 876-exg2. THE PROBE RUNS OUR OWN PRE-PUSH HOOK, AND THAT HOOK
-      # REFUSES FOR REASONS THAT HAVE NOTHING TO DO WITH CREDENTIALS.
-      #
-      # 860-g798 was right to stop trusting `gh auth status` and start proving an
-      # authenticated push. What it did not account for is that `git push` — even
-      # `--dry-run` — executes the local pre-push chain first, and
-      # pre-push-local-gate.sh refuses whenever the worktree has changed since
-      # `./build.sh --check` last stamped it. Every one of these leaves the tree
-      # in that state, and all of them are NORMAL:
-      #
-      #   - a fetch/fast-forward, which is what Start-Of-Cycle does immediately
-      #     BEFORE running this guard (skill step 2);
-      #   - the previous cycle's own Finalization step 9, which commits
-      #     plan/mo-full-attestations.d/<host>.md through the hook's plan-only
-      #     lane and therefore never refreshes the stamp;
-      #   - minting a claim fragment, which the skill mandates before any work.
-      #
-      # So the guard reported `blocked:gh-cli-only` — "seed the repo-local store"
-      # — on a host whose credential was fine, and the skill hard-stops the cycle
-      # on any `blocked:*`. Measured on pirria 2026-08-25 on two consecutive
-      # cycles (clean tree, HEAD == origin, the stale path being the attestation
-      # file the previous cycle was REQUIRED to write), and independently on yoga
-      # ten minutes before the first of those. The printed remedy could not have
-      # helped in any of these cases.
-      #
-      # THE FIX IS TO ASK THE QUESTION THIS GUARD IS ACTUALLY ASKING. "Can this
-      # credential authenticate to the remote" is answered by a probe with the
-      # local hook out of the way; "would this tree pass the gate" is a DIFFERENT
-      # question, asked and enforced at Finalization step 4, and it must stay
-      # asked there. A guard that conflates them fails the cycle for the wrong
-      # reason and names a remedy that does not apply.
-      #
-      # The retry runs ONLY on the failure path, so the healthy case costs
-      # nothing and the true positive 860-g798 caught is untouched: an
-      # interactive-helper hang fails BOTH probes and still reaches the verdicts
-      # below.
-      if [ -z "${TILLANDSIAS_CRED_PROBE_CMD:-}" ]; then
-        if GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never GIT_ASKPASS=/bin/false \
-           _ccc_timeout 45 git "${_ccc_ro[@]}" push --dry-run --no-verify origin HEAD >/dev/null 2>&1; then
-          # The credential authenticated. The refusal was ours.
-          echo "  note: the push probe was refused by this checkout's own pre-push" >&2
-          echo "  hook, not by the remote — the credential authenticated fine with" >&2
-          echo "  the hook out of the way. Usually a gate stamp gone stale behind a" >&2
-          echo "  fetch, a claim fragment, or the previous cycle's attestation" >&2
-          echo "  commit. This is NOT a credential fault and must not stop the" >&2
-          echo "  cycle; the tree is validated at Finalization by:" >&2
-          echo "    TILLANDSIAS_SKIP_VERSION_BUMP=1 ./build.sh --check" >&2
-          echo "-hook-refused"
-          return 0
-        fi
-      fi
-      # The push cannot authenticate non-interactively. Name the interactive
-      # helper if one is configured — the failure must be legible the FIRST
-      # time, not on the second diagnosis pass (exit criterion 2).
-      # ORDER 886-qmdz. THE PROBE ALSO CARRIES THE REF STATE OF THE BRANCH,
-      # AND A BEHIND BRANCH IS REJECTED FOR REASONS THAT HAVE NOTHING TO DO
-      # WITH CREDENTIALS.
-      #
-      # 876-exg2 took the local pre-push hook out of the probe, on the
-      # principle that this guard asks ONE question — can this credential
-      # authenticate a push — and must not fail the cycle for any other.
-      # The same conflation survives one layer down: `git push origin HEAD`
-      # names a CONCRETE branch, so it is refused as a non-fast-forward
-      # whenever the local branch is behind its remote counterpart. That
-      # refusal happens AFTER the credential authenticated, and it is the
-      # single most normal state a cycle can be in: Start-Of-Cycle runs
-      # `git fetch` (skill step 2) and this guard IMMEDIATELY after it,
-      # before the fast-forward in step 5. Any host whose siblings pushed
-      # since its last cycle enters this arm by construction.
-      #
-      # Measured on lenovinha 2026-08-25: the guard printed
-      # `blocked:gh-cli-only` with a clean tree and a green keyring; the
-      # remote had answered `Updates were rejected because the tip of your
-      # current branch is behind its remote counterpart` — which only a
-      # remote that had ALREADY authenticated us could say. Fast-forwarding
-      # and re-running the same guard returned `ok:gh-keyring-push-verified`
-      # with nothing about the credential having changed. The 876-exg2
-      # retry does not rescue this: `--no-verify` removes the hook, not the
-      # non-fast-forward, so both probes fail and the cycle hard-stops on a
-      # `blocked:*` whose printed remedy (seed the repo-local store) is
-      # inert.
-      #
-      # THE FIX IS TO TAKE THE REF STATE OUT OF THE QUESTION. Probe a
-      # unique ref under refs/tillandsias/cred-probe/ that cannot already
-      # exist: a CREATE is always fast-forwardable, so the only thing left
-      # that can fail it is authentication — exactly what this guard is for.
-      # `--dry-run` means the ref is never created; verified on lenovinha
-      # that `git ls-remote origin refs/tillandsias/cred-probe/*` stays
-      # empty after the probe returns 0.
-      #
-      # Like 876-exg2 this runs ONLY on the failure path, so the healthy
-      # case costs nothing, and it weakens no true positive: a credential
-      # that cannot authenticate fails a create exactly as it fails an
-      # update.
-      if [ -z "${TILLANDSIAS_CRED_PROBE_CMD:-}" ]; then
-        _cred_probe_ref="refs/tillandsias/cred-probe/$(hostname -s 2>/dev/null | tr "A-Z" "a-z" || echo host)-$$"
-        if GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never GIT_ASKPASS=/bin/false \
-           _ccc_timeout 45 git "${_ccc_ro[@]}" push --dry-run --no-verify origin "HEAD:$_cred_probe_ref" >/dev/null 2>&1; then
-          # The credential authenticated. The refusal was this branch's ref state.
-          echo "  note: the push probe was refused by the REMOTE's ref state, not by" >&2
-          echo "  the credential — a create to a fresh ref authenticated fine. Usually" >&2
-          echo "  this branch is behind origin because Start-Of-Cycle fetched before" >&2
-          echo "  fast-forwarding it (skill step 2 runs before step 5). This is NOT a" >&2
-          echo "  credential fault and must not stop the cycle; update the branch with:" >&2
-          echo "    git merge --ff-only origin/\$(git symbolic-ref --short HEAD)" >&2
-          echo "-refstate-refused"
-          return 0
-        fi
-      fi
-    # END-OF-PROBE-RETRIES (the fixture's mutation controls cut to this line)
-    unset CCC_PROBE_USER CCC_PROBE_PASS
-    return 1
-  }
+  # _ccc_ro_git_args and _ccc_push_probe (the read-only helper chain and the
+  # push probe itself, 1004-8p76) are in scripts/credential-keyring-probes.sh.
   # _ccc_probe_arm <arm>: the verdict for a presence-detected channel.
   _ccc_probe_arm() {
     local _sfx _prc
@@ -694,33 +551,23 @@ credential_channel_verdict() {
   if git_dir="$(_ccc_common_dir)" && [ -n "$git_dir" ]; then
     cred_file="${git_dir}/.gh-credentials"
     if [ -s "$cred_file" ]; then
-      # ORDER 1092-uv3k. `unverified:`, not `ok:`. THIS ARM VERIFIES NOTHING —
-      # it reports that a store file EXISTS and is non-empty. The string was
-      # always narrow and truthful; the prefix was not, because every consumer
-      # pattern-matches on the prefix rather than reading the noun.
-      #
-      # MEASURED: `gh-keyring-push-verified` is referenced in exactly three
-      # files — this check, its fixture, and one comment in check-host-tools.sh
-      # — and NONE requires it. The dispatch preflight every host runs triggers
-      # on `blocked:*` (advance-work-from-plan/SKILL.md:247), so an unverified
-      # arm sails through silently and reads as a credential green.
-      #
-      # esmeraldinha's dead token was never caught by this check for exactly
-      # that reason: their host had a non-empty store file, so arm 4 — the only
-      # arm that probes anything — had never run there.
-      #
-      # THIS RENAME CHANGES NO CONTROL FLOW, deliberately. It cannot false-red
-      # any host, which is why it is safe to land before the real work: arm 1
-      # needs a bounded probe of ITS OWN channel (yoga measured a host where the
-      # store credential authenticates while the keyring token is invalid, so a
-      # fall-through to arm 4 would block a host over a channel git is not
-      # using). Tightening the dispatch rule to require a verified verdict comes
-      # only after that, or it strands store-file hosts with no arm to satisfy.
-      #
-      # ORDER 1004-8p76: the bounded probe of ITS OWN channel now exists, so the
-      # arm probes; `unverified:` remains only for a probe that cannot run.
-      _ccc_probe_arm gh-credentials-store
-      return $?
+      # ORDER 2222-xjgu: A PLAINTEXT STORE IS REFUSED, NOT RANKED. This arm used
+      # to probe the store and answer ok:gh-credentials-store, the highest-ranked
+      # channel. The file is a GitHub token in plaintext on durable disk, which
+      # methodology/philosophy.yaml credentials_at_rest forbids on every host
+      # ("Lost credentials are a better outcome than unencrypted credentials").
+      # Refused even when another channel works: the defect is the file at rest,
+      # not the push. The guard never reads or deletes it; removal is the
+      # operator's. (The 1409-65d5/1004-8p76/1092-uv3k history of this arm is in
+      # git log; it measured a real channel, which is exactly the problem.)
+      echo "  a plaintext GitHub credential store is on disk: $cred_file" >&2
+      echo "  (contents not read). The rule: methodology/philosophy.yaml credentials_at_rest." >&2
+      echo "  REMEDY (the operator; an agent neither signs in nor deletes credentials):" >&2
+      _ccc_seed_remedy_line >&2
+      _ccc_store_removal_lines >&2
+      _afford "a GitHub token is stored in plaintext on durable disk (credentials_at_rest forbids it on every host)" "the operator signs in to the OS keyring (tillandsias --github-login), then removes the store helper and file with the two commands printed above"
+      echo "blocked:plaintext-credential-store"
+      return 1
     fi
   fi
   if [ -n "${GH_TOKEN:-}" ]; then
@@ -765,7 +612,7 @@ credential_channel_verdict() {
   # give. "I could not bound the probe" is not "you have no credential".
   _ccc_gh_auth_ok() {
     if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; then
-      GH_PROMPT_DISABLED=1 _ccc_timeout 15 gh auth status >/dev/null 2>&1
+      GH_PROMPT_DISABLED=1 _ccc_keyring_bounded 15 gh auth status >/dev/null 2>&1
       return $?
     fi
     # No bounding tool. Say so once, loudly, and fall back to the pre-1189-2ra5
@@ -877,11 +724,10 @@ credential_channel_verdict() {
         echo "blocked:interactive-credential-helper:${_helpers:-unknown}" >&2
         echo "  gh holds a token but git's helper chain is interactive-only — an" >&2
         echo "  unattended push hangs forever on a prompt. REMEDY:" >&2
-        echo "    # seed repo-local (1052-548e: a bare token is REFUSED and ECHOED)" >&2
-        _ccc_seed_remedy_line >&2
+        echo "    # git asks gh, which reads the OS keyring (2222-xjgu: never a plaintext store)" >&2
         echo "    git config --local --replace-all credential.helper ''         # empty entry DROPS the system manager" >&2
-        echo "    git config --local --add credential.helper \"store --file=\$(git rev-parse --path-format=absolute --git-common-dir)/.gh-credentials\"" >&2
-        _afford "git's credential helper chain is interactive-only, so an unattended push would hang on a prompt" "seed the repo-local credential store and helper with the commands printed above, then re-run"
+        echo "    git config --local --add credential.helper '!gh auth git-credential'" >&2
+        _afford "git's credential helper chain is interactive-only, so an unattended push would hang on a prompt" "point git at gh (keyring-backed) with the commands printed above, then re-run; never a plaintext store (2222-xjgu)"
         echo "blocked:interactive-credential-helper"
         return 1
         ;;
@@ -925,7 +771,7 @@ credential_channel_verdict() {
       # Does GitHub accept the stored credential? This is the discriminator and
       # nothing else is.
       local _api_err _api_rc=0
-      _api_err="$(GH_PROMPT_DISABLED=1 _ccc_timeout 20 gh api user 2>&1 >/dev/null)" || _api_rc=$?
+      _api_err="$(GH_PROMPT_DISABLED=1 _ccc_keyring_bounded 20 gh api user 2>&1 >/dev/null)" || _api_rc=$?
       if [ "$_api_rc" -eq 0 ]; then
         printf 'accepted'
         return 0
@@ -1060,9 +906,9 @@ credential_channel_verdict() {
     # explains it: a distinct verdict the cycle must RESOLVE before any
     # committable work, never a bare ok (exit criterion 1).
     echo "  gh auth is green but a bounded non-interactive push probe failed" >&2
-    echo "  (${TILLANDSIAS_CRED_PROBE_CMD:-git push --dry-run origin HEAD}). Seed the repo-local store before committable work:" >&2
+    echo "  (${TILLANDSIAS_CRED_PROBE_CMD:-git push --dry-run origin HEAD}). The operator re-signs in before committable work:" >&2
     _ccc_seed_remedy_line >&2
-    _afford "gh holds a working token but git's non-interactive push probe failed, so git is not using it" "seed the repo-local credential store with the command printed above, then re-run this guard"
+    _afford "gh holds a working token but git's non-interactive push probe failed, so git is not using it" "the operator re-signs in (tillandsias --github-login, OS keyring), then re-run this guard; never a plaintext store (2222-xjgu)"
     echo "blocked:gh-cli-only"
     return 1
   fi
@@ -1424,14 +1270,24 @@ _ccc_verdict_with_lane() {
 _afford() { printf '  why: %s\n  remedy: %s\n' "$1" "$2" >&2; }
 
 _ccc_seed_remedy_line() {
-    # QUOTED heredoc: every $( ) and every backslash-n must survive verbatim
-    # into the operator's terminal. The `\n` are for THEIR printf, not ours —
-    # an unquoted form expands them here and emits a multi-line broken command,
-    # which is a second way to print a remedy that cannot be run.
+    # ORDER 2222-xjgu: NO REMEDY WRITES A PLAINTEXT STORE. This used to print a
+    # `git credential-store ... store` line seeding <common-git-dir>/.gh-credentials,
+    # a GitHub token in plaintext on durable disk, which methodology/philosophy.yaml
+    # credentials_at_rest forbids ("Lost credentials are a better outcome than
+    # unencrypted credentials", the Tlatoani 2026-10-19). The channel is the OS
+    # keyring, seeded by the OPERATOR (agents_never_sign_in). QUOTED heredoc so
+    # every $( ) reaches the operator's terminal verbatim.
     cat <<'REMEDY'
-    printf 'protocol=https\nhost=github.com\nusername=%s\npassword=%s\n\n' \
-      "$(gh api user --jq .login)" "$(gh auth token)" \
-      | git credential-store --file "$(git rev-parse --path-format=absolute --git-common-dir)/.gh-credentials" store
+    tillandsias --github-login   # the OPERATOR signs in (OS keyring); an agent never does (agents_never_sign_in)
+REMEDY
+}
+
+# ORDER 2222-xjgu: the one remedy for a plaintext store already on disk. Printed
+# for the operator; the guard never deletes it (removal of a credential is theirs).
+_ccc_store_removal_lines() {
+    cat <<'REMEDY'
+    git config --local --unset-all credential.helper '^store'
+    rm -f "$(git rev-parse --path-format=absolute --git-common-dir)/.gh-credentials"
 REMEDY
 }
 
@@ -1444,6 +1300,24 @@ _ccc_record_pass() {
     [ -n "$f" ] || return 0
     printf '%s %s\n' "$(date -u +%s)" "$1" > "$f" 2>/dev/null || true
 }
+
+# ── the stays-shell keyring probes (2851-kzra) ─────────────────────────────────
+# _ccc_keyring_bounded, _ccc_ro_git_args and _ccc_push_probe live in
+# scripts/credential-keyring-probes.sh, beside this file, and nothing else does.
+# They stay shell (bootstrap-shell-allowlist.txt): a timed-out keyring client is
+# abandoned, never killed (1903-djsq), which no Lua door can do, and the push
+# probe hands the resolved token to its get-only helper through CCC_PROBE_PASS,
+# which the runner's child env refuses by name (2847-6u6c). A guard without its
+# helper fails closed: it cannot probe, so it must not answer as if it had.
+_ccc_probes="$(dirname "${BASH_SOURCE[0]}")/credential-keyring-probes.sh"
+if [ ! -r "$_ccc_probes" ]; then
+  echo "[check-credential-channel] the keyring-probe helper is missing: $_ccc_probes" >&2
+  _afford "this guard sources its keyring probes from that file and cannot probe any channel without it" "restore it from the same checkout (git checkout -- scripts/credential-keyring-probes.sh), then re-run this guard"
+  echo "blocked:credential-guard-incomplete"
+  exit 1
+fi
+# shellcheck source=scripts/credential-keyring-probes.sh
+. "$_ccc_probes"
 
 case "${1:-}" in
   print-remedy)

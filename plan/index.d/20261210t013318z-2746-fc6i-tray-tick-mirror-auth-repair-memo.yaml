@@ -1,0 +1,42 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: tray-tick-runs-mirror-auth-repair-behind-no-live-lanes
+    order: 2746-fc6i
+    status: ready
+    kind: feature
+    priority: p3
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [rust, tray, vault, git-mirror]
+    related: [2568-ut8k, 2568-k3yk]
+    title: "the tray tick runs the mirror auth repair behind the no-live-lanes rule"
+    context: |
+      2568-ut8k (#2211) repairs a mirror whose Vault Agent published agent-unauthenticated
+      (clear the AppRole lockout, recreate with fresh SecretID material), but only from
+      `tillandsias --ensure-enclave`. A tray that never runs ensure-enclave leaves a capped
+      mirror (2568-k3yk refused:relogin-capped) broken until someone does.
+    next_action: >-
+      Call ensure_mirrors_authenticated (mirror_auth_repair::repair_mirror) from an existing
+      minutes-scale tray tick or a lane-exit event, keeping the no-live-lanes rule; add no
+      new timer.
+    exit_criteria:
+      - "A capped mirror (agent-unauthenticated verdict) is repaired by the tray tick with no --ensure-enclave run (fake RepairOps driven through the tick entry)."
+      - "No new timer: the repair rides an existing minutes-scale tick or an event (source pin)."
+      - "An outage during the repair yields deferred and the next tick retries and repairs."
+    verifiable_closure: "cargo test -p tillandsias-headless tray_tick_repairs_unauthenticated_mirror"
+    unscoreable: "fixture-scored: cargo test tray_tick_repairs_unauthenticated_mirror"
+    notes: |
+      size: S
+      refs: 2568-ut8k, PR #2211
+    events:
+    - {type: filed, ts: "2026-12-10T01:33:18Z", host: memo, summary: "filed at the coordinator's request as the 2568-ut8k (#2211) follow-up"}
+status:
+  - packet_id: tillandsias-headless-does-not-compile-without-default-features-and-no-gate-builds-that-feature-set-so-the-error-count-grows-unseen
+    field: status
+    value: in_progress
+    ts: "2026-12-10T01:33:18Z"
+    host: memo
+events:
+  - packet_id: tillandsias-headless-does-not-compile-without-default-features-and-no-gate-builds-that-feature-set-so-the-error-count-grows-unseen
+    event: {type: claimed, ts: "2026-12-10T01:33:18Z", host: memo, summary: "claimed by memo on work/1488-m96k: cfg-gate the vault-only call sites so headless clippy --no-default-features passes, and add that arm to the gate (the coordinator's requested row A duplicates this one, so it was claimed instead of refiled)"}

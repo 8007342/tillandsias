@@ -1,4 +1,4 @@
-# Tests allowed to be red on a clean tree (scripts/check-test-baseline.sh).
+# Tests allowed to be red on a clean tree (scripts/lua/check-test-baseline.lua).
 # Each entry needs a filed issue; an unexplained name here is how a baseline
 # stops meaning anything.
 #

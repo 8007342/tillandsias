@@ -1,0 +1,12 @@
+# Gate step 2753-ndx6 — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. A forge router that cannot read which models Lemonade holds
+# (a 429, 404 or malformed /health) waits and then answers busy; it never sends
+# a request that could evict a model, and never asks the classifier. Red before
+# 2753-ndx6: 6 of 8 arms (doris 2026-12-10).
+STEP_DESC="Checking the router never admits on unknown residency (2753-ndx6)"
+STEP_LUA="scripts/lua/test-router-unknown-residency.lua"
+STEP_ERROR="the forge router sent a request, or asked the classifier, without knowing which models are loaded (2753-ndx6); see which arm failed above"
+STEP_OK="the forge router refuses when residency is unknown"
+STEP_READS="images/default/opencode-router.mjs scripts/lua/test-router-unknown-residency.lua"
+STEP_SECOND_REGIME="doris 2026-12-10 msys ok:router-unknown-residency:8 arms"

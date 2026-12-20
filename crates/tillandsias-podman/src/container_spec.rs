@@ -102,16 +102,32 @@ pub struct ContainerSpec {
     // ORDER 1375-xxzj: a forge cgroup budget. Typed rather than a passthrough
     // option, so the anti-bypass allowlist stays `--device=` only.
     memory_budget: Option<tillandsias_core::forge_budget::ForgeBudget>,
+    /// 1913-ebv8: the systemd slice the container's scope is placed in.
+    cgroup_parent: Option<String>,
     network: Option<String>,
     env: Vec<(String, String)>,
     /// Names passed as `--env NAME`: podman copies the value from ITS OWN
     /// environment at run time, and sets nothing when the name is unset there
     /// (measured, 1457-r8yi). The builder never reads the process env.
     env_passthrough: Vec<String>,
+    /// `--label key=value` (order 1859-v5iv: the tray run that launched it).
+    labels: Vec<(String, String)>,
     secrets: Vec<String>,
     mounts: Vec<MountSpec>,
     tmpfs: Vec<String>,
     devices: Vec<String>,
+    /// ORDER 2842-kahu: supplementary group ids, typed (numbers only) rather
+    /// than a passthrough option. A WSL browser window needs the gid that owns
+    /// /dev/dri/card0 to reach the D3D12 GPU.
+    group_adds: Vec<u32>,
+    /// `--add-host` entries, typed rather than a passthrough option (order
+    /// 1656-tjv4): a WebKit window maps exactly its project's names to its
+    /// forwarder. Only a validated hostname and a parsed IP get here.
+    hosts: Vec<(String, std::net::IpAddr)>,
+    /// No IPv6 in the container's network namespace (order 1725-cgh2), typed
+    /// rather than a sysctl passthrough: the one sysctl a container may ask
+    /// for, and it only removes capability.
+    ipv6_disabled: bool,
     options: Vec<String>,
     publish: Vec<String>,
     entrypoint: Option<String>,
@@ -137,13 +153,18 @@ impl ContainerSpec {
             label_disable: true,
             pids_limit: None,
             memory_budget: None,
+            cgroup_parent: None,
             network: None,
             env: Vec::new(),
             env_passthrough: Vec::new(),
+            labels: Vec::new(),
             secrets: Vec::new(),
             mounts: Vec::new(),
             tmpfs: Vec::new(),
             devices: Vec::new(),
+            group_adds: Vec::new(),
+            hosts: Vec::new(),
+            ipv6_disabled: false,
             options: Vec::new(),
             publish: Vec::new(),
             entrypoint: None,
@@ -203,6 +224,13 @@ impl ContainerSpec {
         self
     }
 
+    /// 1913-ebv8: place the container's scope in this slice (`None` leaves
+    /// podman's default).
+    pub fn cgroup_parent(mut self, slice: Option<String>) -> Self {
+        self.cgroup_parent = slice;
+        self
+    }
+
     pub fn network(mut self, value: impl Into<String>) -> Self {
         self.network = Some(value.into());
         self
@@ -210,6 +238,19 @@ impl ContainerSpec {
 
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.env.push((key.into(), value.into()));
+        self
+    }
+
+    /// `env` when `value` is `Some`; otherwise unchanged.
+    pub fn env_opt(self, key: impl Into<String>, value: Option<impl Into<String>>) -> Self {
+        match value {
+            Some(v) => self.env(key, v),
+            None => self,
+        }
+    }
+
+    pub fn label(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.labels.push((key.into(), value.into()));
         self
     }
 
@@ -272,6 +313,49 @@ impl ContainerSpec {
 
     pub fn device(mut self, spec: impl Into<String>) -> Self {
         self.devices.push(spec.into());
+        self
+    }
+
+    /// ORDER 2842-kahu: `--group-add=<gid>`. Numeric only, so no group NAME
+    /// (or `keep-groups`) can reach the argv through this method.
+    pub fn group_add(mut self, gid: u32) -> Self {
+        self.group_adds.push(gid);
+        self
+    }
+
+    /// Map one hostname to one IP in the container's /etc/hosts. A name that
+    /// is not a plain DNS hostname is refused, so nothing but `name:ip` can
+    /// reach the argv.
+    pub fn add_host(mut self, host: &str, ip: std::net::IpAddr) -> Result<Self, String> {
+        let valid = !host.is_empty()
+            && host.len() <= 253
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+            });
+        if !valid {
+            return Err(format!("add_host: not a hostname: {host:?}"));
+        }
+        self.hosts.push((host.to_ascii_lowercase(), ip));
+        Ok(self)
+    }
+
+    /// Disable IPv6 in the container (`net.ipv6.conf.all.disable_ipv6=1`).
+    ///
+    /// Order 1725-cgh2: an interface's IPv6 link-local address is TENTATIVE
+    /// for ~2.5-3 s after the container starts (duplicate address detection,
+    /// measured on an --internal network), and its turn to valid reads to
+    /// Chromium as a new address: it aborts every in-flight request with
+    /// net::ERR_NETWORK_CHANGED. With the sysctl, the runtime applies it
+    /// before the process starts and eth0 never carries IPv6 (measured: no
+    /// address from t=0 to 3 s). For a container that needs no IPv6.
+    pub fn disable_ipv6(mut self) -> Self {
+        self.ipv6_disabled = true;
         self
     }
 
@@ -344,6 +428,9 @@ impl ContainerSpec {
         if self.tty {
             args.push("--tty".to_string());
         }
+        if let Some(slice) = &self.cgroup_parent {
+            args.push(format!("--cgroup-parent={slice}"));
+        }
         if let Some(budget) = self.memory_budget {
             args.extend(budget.podman_args());
         } else if let Some(limit) = self.pids_limit {
@@ -358,6 +445,10 @@ impl ContainerSpec {
         for key in &self.env_passthrough {
             args.push("--env".to_string());
             args.push(key.clone());
+        }
+        for (key, value) in &self.labels {
+            args.push("--label".to_string());
+            args.push(format!("{key}={value}"));
         }
 
         for secret in &self.secrets {
@@ -382,6 +473,17 @@ impl ContainerSpec {
         for device in &self.devices {
             args.push("--device".to_string());
             args.push(device.clone());
+        }
+        for gid in &self.group_adds {
+            args.push(format!("--group-add={gid}"));
+        }
+
+        for (host, ip) in &self.hosts {
+            args.push(format!("--add-host={host}:{ip}"));
+        }
+
+        if self.ipv6_disabled {
+            args.push("--sysctl=net.ipv6.conf.all.disable_ipv6=1".to_string());
         }
 
         args.extend(self.options.iter().cloned());
@@ -696,5 +798,38 @@ mod tests {
         assert_eq!(handle.name(), "tillandsias-example");
         assert_eq!(handle.image(), "example:v1");
         assert_eq!(handle.spec(), &spec);
+    }
+
+    #[test]
+    fn disable_ipv6_is_one_typed_sysctl_and_off_by_default() {
+        let off = ContainerSpec::new("img").build_run_args();
+        assert!(!off.iter().any(|a| a.starts_with("--sysctl")), "{off:?}");
+        let spec = ContainerSpec::new("img").disable_ipv6();
+        let args = spec.build_run_args();
+        assert_eq!(
+            args.iter()
+                .filter(|a| a.starts_with("--sysctl"))
+                .collect::<Vec<_>>(),
+            vec!["--sysctl=net.ipv6.conf.all.disable_ipv6=1"]
+        );
+        // The `=` spelling keeps the policy's image boundary where it is.
+        let argv = spec.build_run_argv().expect("policy accepts it");
+        assert_eq!(argv.iter().filter(|a| *a == "img").count(), 1);
+    }
+
+    #[test]
+    fn add_host_takes_only_a_hostname_and_an_ip() {
+        let ip: std::net::IpAddr = "10.89.1.2".parse().unwrap();
+        let args = ContainerSpec::new("img")
+            .add_host("www.Demo.localhost", ip)
+            .unwrap()
+            .build_run_args();
+        assert!(args.contains(&"--add-host=www.demo.localhost:10.89.1.2".to_string()));
+        for bad in ["", "a b", "x:1.2.3.4", "-x.localhost", "a..b", "x;rm"] {
+            assert!(
+                ContainerSpec::new("img").add_host(bad, ip).is_err(),
+                "{bad:?}"
+            );
+        }
     }
 }

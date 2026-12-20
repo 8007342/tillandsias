@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: linux-relay-host-mode-test-asserts-behaviour-not-main-rs-text
+    field: status
+    value: in_progress
+    ts: "2026-12-10T07:55:19Z"
+    host: memo
+events:
+  - packet_id: linux-relay-host-mode-test-asserts-behaviour-not-main-rs-text
+    event: {type: claimed, ts: "2026-12-10T07:55:19Z", host: memo, summary: "claimed by memo on work/2697-2ysz: drive both real forge-arg builders in host mode through a test-only host-mode seam and drop the main.rs text read"}

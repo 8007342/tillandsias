@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: inference-container-runs-lemonade-on-the-enclave
+    event:
+      type: progress
+      ts: "2026-12-05T20:00:46Z"
+      agent_id: linux-memo-claude-20261205t200045z
+      host: memo
+      summary: |-
+        LIVE on memo v56.12.5.1 (non-destructive smoke, 2026-12-05): the enclave Lemonade cannot load ANY model. First load installs llama-server b12233 from github.com/ggml-org/llama.cpp releases with lemond's own HttpClient, which fails CURL 60 (SSL peer certificate) through the enclave proxy; SSL_CERT_FILE and CURL_CA_BUNDLE do not change it. System curl in the same container verifies the same URL (302, verify 0) and HF model pulls through lemond succeed. Fix (next pass, memo): lemonade-lane.sh installs the pinned llama-server per backend at first run with system curl + digest check, into lemond's bin dir, like lemond itself (#1871). Also measured: gpu.status answers on the lane socket (both engines, free_vram 31.02 GB); ollama in the enclave runs on CPU (size_vram 0) so it is correctly not a GPU holder.

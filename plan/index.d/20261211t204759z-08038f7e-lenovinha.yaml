@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: cycle-metrics-to-lua-slice-4-compose-repoint-callers-and-home-the-emit-modes
+    field: status
+    value: in_progress
+    ts: "2026-12-11T20:47:59Z"
+    host: lenovinha
+
+events:
+  - packet_id: cycle-metrics-to-lua-slice-4-compose-repoint-callers-and-home-the-emit-modes
+    event:
+      type: note
+      ts: "2026-12-11T20:47:59Z"
+      host: lenovinha
+      summary: |-
+        claimed 2026-12-11T20:47:57Z by linux-lenovinha-claude-20261211t204757z; carries 2135-z6gh (usage window goes live here) and the timing-log split guard missed by 2796-cetj

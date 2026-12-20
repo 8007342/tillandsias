@@ -16,15 +16,15 @@ size: instant
 
 preconditions:
   - workspace contains the git image Vault Agent config and bootstrap
-  - workspace contains scripts/test-git-mirror-vault-agent-auto-auth.sh
+  - workspace contains scripts/lua/test-git-mirror-vault-agent-auto-auth.lua and a runnable tillandsias-plan
   - bash, git, jq, sed, and standard POSIX utilities are available
 
 critical_path:
   - step: "relay survives original client-token expiry through in-place Agent re-auth"
-    command: "scripts/test-git-mirror-vault-agent-auto-auth.sh"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-git-mirror-vault-agent-auto-auth.lua 2>&1"
     timeout_ms: 15000
-    expected_behavior: "PASS: git-mirror Vault Agent auto-auth survives max_ttl fixture (order 424)"
-    assert_output_contains: "PASS: git-mirror Vault Agent auto-auth survives max_ttl fixture (order 424)"
+    expected_behavior: "ok:git-mirror-vault-agent-auto-auth:7 arms"
+    assert_output_contains: "ok:git-mirror-vault-agent-auto-auth:7 arms"
 
   - step: "Agent role crosses max_ttl but crash-orphans are finite; ordinary SecretIDs remain one-use/30s"
     command: "grep -Fq 'create_approle_agent_role' crates/tillandsias-vault-client/src/lib.rs && grep -Fq '\"token_num_uses\": 0' crates/tillandsias-vault-client/tests/http_roundtrip.rs && grep -Fq '\"secret_id_num_uses\": 0' crates/tillandsias-vault-client/tests/http_roundtrip.rs && grep -Fq '\"secret_id_ttl\": \"48h\"' crates/tillandsias-vault-client/tests/http_roundtrip.rs && grep -Fq '\"secret_id_num_uses\": 1' crates/tillandsias-vault-client/tests/http_roundtrip.rs && grep -Fq '\"secret_id_ttl\": \"30s\"' crates/tillandsias-vault-client/tests/http_roundtrip.rs && grep -Fq 'crash_orphan_secret_id_lifetime LE 48h' openspec/specs/tillandsias-vault/spec.md && echo 'ok: bounded split SecretID lifecycle'"
@@ -61,4 +61,4 @@ rollback:
     Do not restore a fixed client-token mount or weaken the stdin/stdout
     credential helper. Inspect the dedicated git-mirror-agent role body,
     Vault Agent file sink, and issuance-unique accessor registry.
-  command: "scripts/test-git-mirror-vault-agent-auto-auth.sh"
+  command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-git-mirror-vault-agent-auto-auth.lua 2>&1"

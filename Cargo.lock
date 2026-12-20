@@ -3317,7 +3317,7 @@ dependencies = [
 
 [[package]]
 name = "tillandsias-core"
-version = "56.9.27"
+version = "0.0.0"
 dependencies = [
  "async-trait",
  "dirs",
@@ -3336,6 +3336,22 @@ dependencies = [
  "tokio",
  "toml 0.8.2",
  "tracing",
+]
+
+[[package]]
+name = "tillandsias-embed"
+version = "56.10.20"
+
+[[package]]
+name = "tillandsias-enclave-fetch"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -3360,7 +3376,7 @@ dependencies = [
 
 [[package]]
 name = "tillandsias-headless"
-version = "56.9.27"
+version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3373,6 +3389,8 @@ dependencies = [
  "keyring",
  "libc",
  "nix 0.29.0",
+ "notify",
+ "png 0.18.1",
  "qrcode",
  "reqwest",
  "serde",
@@ -3384,7 +3402,9 @@ dependencies = [
  "tillandsias-browser-mcp",
  "tillandsias-control-wire",
  "tillandsias-core",
+ "tillandsias-embed",
  "tillandsias-host-shell",
+ "tillandsias-lemonade-relay",
  "tillandsias-logging",
  "tillandsias-metrics",
  "tillandsias-msg",
@@ -3401,6 +3421,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "uuid",
+ "windows 0.58.0",
  "wiremock",
  "zbus",
  "zeroize",
@@ -3426,6 +3447,18 @@ dependencies = [
  "toml 0.8.2",
  "tracing",
  "windows 0.58.0",
+]
+
+[[package]]
+name = "tillandsias-lemonade-relay"
+version = "0.1.0"
+dependencies = [
+ "httparse",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -3467,7 +3500,9 @@ dependencies = [
 name = "tillandsias-macos-tray"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "block2",
+ "chrono",
  "futures-util",
  "libc",
  "objc2",
@@ -3478,9 +3513,11 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tillandsias-browser-mcp",
  "tillandsias-control-wire",
  "tillandsias-core",
  "tillandsias-host-shell",
+ "tillandsias-lemonade-relay",
  "tillandsias-progress-tty",
  "tillandsias-secure-channel",
  "tillandsias-vm-layer",
@@ -3498,6 +3535,7 @@ dependencies = [
  "filetime",
  "serde",
  "serde_json",
+ "sha2",
  "sysinfo",
  "tempfile",
  "thiserror",
@@ -3541,6 +3579,7 @@ dependencies = [
  "proptest",
  "redb",
  "regex",
+ "reqwest",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -3554,7 +3593,7 @@ dependencies = [
 
 [[package]]
 name = "tillandsias-podman"
-version = "56.9.27"
+version = "0.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3625,7 +3664,7 @@ dependencies = [
 
 [[package]]
 name = "tillandsias-scanner"
-version = "56.9.27"
+version = "0.0.0"
 dependencies = [
  "dirs",
  "notify",
@@ -3679,6 +3718,7 @@ dependencies = [
  "flate2",
  "fs2",
  "futures-util",
+ "getrandom 0.4.2",
  "objc2",
  "objc2-foundation",
  "objc2-virtualization",
@@ -3705,6 +3745,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "embed-resource",
+ "futures-util",
+ "httparse",
  "png 0.17.16",
  "resvg",
  "serde",
@@ -3714,11 +3756,13 @@ dependencies = [
  "tillandsias-control-wire",
  "tillandsias-core",
  "tillandsias-host-shell",
+ "tillandsias-lemonade-relay",
  "tillandsias-progress-tty",
  "tillandsias-secure-channel",
  "tillandsias-vm-layer",
  "tiny-skia",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",

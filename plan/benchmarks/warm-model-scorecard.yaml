@@ -1,0 +1,93 @@
+# Warm-model scorecard (order 2609-kncz, task 8.1 of linux-host-lemonade-relay).
+# @trace order:2609-kncz
+#
+# FIXED so results compare across weeks (design.md "Choosing and re-measuring
+# the warm model"). Bump `version` for any change to a metric, its unit or its
+# method; a table records the scorecard version it was measured against.
+# Harness: scripts/lua/bench-warm-model-scorecard.lua. Schema test:
+# scripts/lua/test-warm-model-scorecard.lua.
+schema: tillandsias.warm-model-scorecard/v1
+version: 1
+prompt_set: plan/benchmarks/warm-model-routing-prompts.yaml
+
+# Fallback order for the warm models (design.md "Device placement"). CPU is
+# last unless a measurement on that host shows otherwise. The harness itself
+# defaults to cpu (bench rules: CPU first, one model at a time, no churn).
+device_order: [npu, igpu, gpu, cpu]
+harness_default_device: cpu
+
+metrics:
+  - id: routing_accuracy
+    unit: fraction
+    better: higher
+    measured_by: harness
+    method: >-
+      Each prompt in the prompt set is sent once to /chat/completions with
+      temperature 0 and max_tokens 8 and the router's classify shape (a
+      system prompt naming the routable roles). The first role name in the
+      reply is compared with the prompt's label. Score = correct / total.
+  - id: spec_rung1
+    unit: fraction
+    better: higher
+    measured_by: external
+    method: >-
+      The spec-rung1 query set through `tillandsias-plan ask` (full grounded
+      pipeline, same index for every model), graded at file level: the
+      expected spec file is cited. Score = queries graded correct / total.
+  - id: recall_at_5
+    unit: fraction
+    better: higher
+    measured_by: external
+    method: >-
+      Embedding retrieval on the spec corpus: fraction of ground-truth
+      chunks found in the top 5 results (memo baseline: Qwen3-Embedding-0.6B
+      R@5 .89).
+  - id: first_token_latency
+    unit: seconds
+    better: lower
+    measured_by: harness
+    method: >-
+      Median over the prompt set of curl time_starttransfer for the routing
+      request (non-streamed, max_tokens 8), after one discarded warm-up.
+  - id: tokens_per_second
+    unit: tokens/s
+    better: higher
+    measured_by: harness
+    method: >-
+      Sum of usage.completion_tokens over the prompt set divided by the sum
+      of total request times. Recorded as null when the server reports no usage.
+  - id: resident_memory
+    unit: GiB
+    better: lower
+    measured_by: external
+    method: >-
+      Resident memory of the model on its device after the run: VRAM/GTT
+      delta for gpu and igpu, process RSS delta for cpu, the NPU driver's
+      reported allocation for npu. Lemonade /health reports no per-model memory.
+  - id: watts
+    unit: W
+    better: lower
+    measured_by: external
+    optional: true
+    method: >-
+      Mean package/device power during the routing pass where the platform
+      reports it (RAPL, amdgpu power1_average, NPU telemetry); null otherwise.
+
+# The NPU is chosen on a measured bar, never by default; it is preferred for
+# energy, not speed. A model on the NPU clears the bar only against the iGPU
+# result for the SAME model class on the SAME host:
+npu_bar:
+  relative_to: igpu
+  same_host: true
+  require:
+    - { metric: routing_accuracy, rule: ">=", of_baseline: 1.0 }
+    - { metric: recall_at_5, rule: ">=", of_baseline: 1.0 }
+    - { metric: first_token_latency, rule: "<=", of_baseline: 2.0 }
+    - { metric: resident_memory, rule: "<=", of_baseline: 1.0 }
+  if_none_clear: next device in device_order
+
+# A challenger replaces the incumbent only if better on routing accuracy and
+# recall, and no worse on latency and memory (design.md).
+challenger_rule:
+  better: [routing_accuracy, recall_at_5]
+  no_worse: [first_token_latency, resident_memory]

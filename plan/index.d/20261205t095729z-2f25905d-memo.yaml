@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: lemonade-model-churn-must-not-hang-a-shared-gpu
+    event:
+      type: progress
+      ts: "2026-12-05T09:57:29Z"
+      agent_id: linux-memo-claude-20261205t095728z
+      host: memo
+      summary: |-
+        lane bounds ctx_size to 32768 (auto sized Qwen3-4B to 194k tokens, ~30 GB KV cache, killed 137; on an iGPU that is display-shared GTT). Measured 8k 3.1 GB / 32k 6.7 GB / 64k 11.6 GB on CPU.

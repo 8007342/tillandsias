@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air on the coordinator's assignment: ./build.sh --check cannot pass on a Mac because the workspace tests leave three entries in the gate's temp dir.
+packets:
+  - packet_id: darwin-workspace-tests-leave-three-entries-in-the-gate-temp-dir
+    order: 2764-gub9
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.5
+    owner_host: macos
+    pickup_role: macos
+    capability_tags: [macos, testing, gate]
+    related: [2408-rkvd, 2407-aana]
+    title: "on darwin the workspace tests leave tillandsias-embedded, storage-run-501 and a TemporaryDirectory.* in the gate's TMPDIR, so check-test-tmp-leftovers refuses every ./build.sh --check on a Mac"
+    context: |
+      Measured on tlatoanis-macbook-air 2026-12-10 (./build.sh --check on draft #2262: 4070/4070 tests green, then REFUSED by check-test-tmp-leftovers with 3 entries).
+      (1) tillandsias-embedded: crates/tillandsias-headless main.rs and mcp_socket.rs fall back to temp_dir()/tillandsias-embedded when neither XDG_RUNTIME_DIR nor /run/user/<uid> exists, which is every Mac; tests writing the router Caddyfile, push-event, mcp and control sockets created it. A fresh-TMPDIR run of the headless suite alone reproduces it.
+      (2) storage-run-501: also reproduced by the headless suite alone, so a headless test runs the REAL podman CLI (podman makes $TMPDIR/storage-run-<uid> as its rundir when XDG_RUNTIME_DIR is unset). That is a test reaching a real tool, not a system-owned entry to allow.
+      (3) TemporaryDirectory.*: not produced by the headless suite alone; the name is the shape macOS Foundation uses for NSFileManager item-replacement dirs, so another crate's test reaches a system API that makes one. Not yet attributed.
+    next_action: >-
+      (1) done in this PR: embedded_fallback_base() is a per-process test_scratch path under cfg(test); production unchanged. Next: (2) find the headless test that runs real podman (TMPDIR-scoped run with a PATH podman that records its caller) and route it through the podman seam; (3) attribute TemporaryDirectory.* per crate, and only if it is truly made by the OS, teach check-test-tmp-leftovers that one darwin shape by name, with an arm that a non-system name is still refused.
+    exit_criteria:
+      - "A fresh-TMPDIR run of the headless suite on darwin leaves no tillandsias-embedded* and no storage-run-*."
+      - "./build.sh --check on a Mac passes check-test-tmp-leftovers, with any system-owned shape named in the check and a red arm that an unnamed entry is still refused."
+    unscoreable: "measured: ls of a fresh TMPDIR after the suite on darwin, plus the check's own arms; no scorable litmus yet"
+    notes: |
+      size: S
+      work ref: work/2764-gub9.
+    events:
+    - {type: filed, ts: "2026-12-10T19:20:55Z", host: tlatoanis-macbook-air, summary: "filed on the coordinator's assignment from the --check refusal on draft #2262"}
+    - {type: claimed, ts: "2026-12-10T19:20:55Z", host: tlatoanis-macbook-air, agent_id: macos-tlatoanis-macbook-air-claude-20261210t192055z, summary: "claimed; work ref work/2764-gub9"}
+    - {type: note, ts: "2026-12-10T19:20:55Z", host: tlatoanis-macbook-air, summary: "slice 1: tillandsias-embedded routed through embedded_fallback_base() (cfg(test): test_scratch per-process path, removed at exit). Headless suite 1702/1702 with nothing new under $TMPDIR/tillandsias-embedded."}
