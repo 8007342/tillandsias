@@ -78,10 +78,22 @@ sibling image, with `lean_leansearch`, `lean_loogle`, `lean_leanfinder` and
 server SHALL answer as an MCP server with no tools whose instructions say how
 to start a Lean project, and SHALL NOT build the image.
 
+In a Lean project the server SHALL answer `initialize` and the list requests at
+once, whether or not the image is ready, from the pinned server's own replies.
+A tool call that comes before the real server is up SHALL be answered within a
+bounded wait with the preparation progress or the reason it failed. Once the
+real server is up, the same session SHALL use it.
+
 #### Scenario: a project without Lean
 
 - **WHEN** an agent harness starts `lean-mcp` in a project with no `lean-toolchain` file
 - **THEN** it lists no tools, its instructions name `lake new <name> math`, and no image is built
+
+#### Scenario: the first session of a Lean project
+
+- **WHEN** an agent harness starts `lean-mcp` while the image is being built
+- **THEN** `initialize` is answered in under 2 s, and a tool call gets the progress line and is not an error
+- **AND** once the image is ready, the next tool call in that session is answered by `lean-lsp-mcp`
 
 #### Scenario: the tool list
 

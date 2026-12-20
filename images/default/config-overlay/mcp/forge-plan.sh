@@ -1037,8 +1037,8 @@ mcp_embed_pair() {
 # The binary reads TILLANDSIAS_EMBED_ENDPOINT and nothing else, so this server
 # used to exec it bare and answer "unsupported: no embedding endpoint" in every
 # forge whose env did not already carry the endpoint (the stock one), while the
-# same call with the endpoint set retrieved at 0.733. When the variable is
-# unset, the pair now comes from mcp_embed_pair -> lib-embed-endpoint.sh
+# same call with the endpoint set retrieved at 0.733. The pair always comes
+# from mcp_embed_pair -> lib-embed-endpoint.sh
 # resolve_embed_pair, the one resolver expert-serve and expert_capability use
 # (2749-mune), and is exported for the exec. A pair that cannot be resolved is
 # refused with the RESOLVER's verdict and remedy, never a bare "unsupported".
@@ -1136,12 +1136,13 @@ experts_retrieve_envelope() {
         unsupported_envelope "this tillandsias-plan (${PLAN_BIN}) predates experts-retrieve (2677-iicq) — why: the binary this server resolved cannot serve the subcommand; remedy: install a current one (cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}) and call again, since this server re-resolves the binary on every call; if it still answers this, restart the MCP server (or the agent session) — experts state: $(experts_state_line)"
         return 0
     fi
-    if [ -z "${TILLANDSIAS_EMBED_ENDPOINT:-}" ]; then
-        sidx="$(sed -n 2p <<< "$(_tillandsias_spec_index_paths)")"
-        if ! mcp_embed_pair "$sidx"; then
-            unsupported_envelope "no embedding pair for the index model $(embed_index_model "$sidx" 2>/dev/null || printf 'backend-default') — why: ${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-unreachable:embed-pair:none} (lib-embed-endpoint.sh resolve_embed_pair); remedy: ${TILLANDSIAS_EMBED_REMEDY:-start-the-inference-service-or-set-TILLANDSIAS_EMBED_ENDPOINT} — experts state: $(experts_state_line)"
-            return 0
-        fi
+    # ORDER 2998-gz4j: always pair, as spec_answer does. A forge's launch exports
+    # an endpoint, so pairing only when it was unset sent the index's Lemonade
+    # model to ollama (404). An endpoint that lists the model is still used first.
+    sidx="$(sed -n 2p <<< "$(_tillandsias_spec_index_paths)")"
+    if ! mcp_embed_pair "$sidx"; then
+        unsupported_envelope "no embedding pair for the index model $(embed_index_model "$sidx" 2>/dev/null || printf 'backend-default') — why: ${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-unreachable:embed-pair:none} (lib-embed-endpoint.sh resolve_embed_pair); remedy: ${TILLANDSIAS_EMBED_REMEDY:-start-the-inference-service-or-set-TILLANDSIAS_EMBED_ENDPOINT} — experts state: $(experts_state_line)"
+        return 0
     fi
     "$PLAN_BIN" experts-retrieve --root "${TILLANDSIAS_REPO_ROOT:-.}" ${shape[@]+"${shape[@]}"} -- "$question" 2>/dev/null \
         || unsupported_envelope "tillandsias-plan experts-retrieve exited non-zero — why: the binary failed after the embed pair resolved (${TILLANDSIAS_EMBED_ENDPOINT:-?} ${TILLANDSIAS_EMBED_MODEL:-?}); remedy: run tillandsias-plan experts-retrieve -- <question> by hand and fix what it prints — experts state: $(experts_state_line)"

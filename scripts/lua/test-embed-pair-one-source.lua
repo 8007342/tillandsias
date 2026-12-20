@@ -25,6 +25,11 @@
 --     the stub lists nomic nowhere on Lemonade)
 --   5 MCP, no index, ollama only: endpoint and model from the same backend
 --   6 MCP, nothing serves the index model: no endpoint is paired with it
+--   13 (below, after 6) experts_retrieve with the same inherited ollama pair as 3:
+--     the binary is handed the Lemonade pair (it got Lemonade's model name with
+--     ollama's endpoint, a 404, because an endpoint was already set)
+--   14 experts_retrieve, nothing serves the index model: a typed refusal, and
+--     the binary is never run
 --   7 (2764-kezp) a VM guest's typed reason, nothing answering: each of
 --     relay-off / lemonade-not-running / lemonade-not-installed gives
 --     unreachable:embed-pair:host-lemonade-<reason> and its own host remedy,
@@ -59,9 +64,13 @@ fs.write(W.rel .. "/bin/curl", table.concat({
 fs.write(W.rel .. "/bin/plan", table.concat({
     "#!/bin/sh",
     "case \"$1\" in",
-    "  capabilities) printf '%s\\n' ask spec-retrieve spec-envelope capabilities ;;",
+    "  capabilities) printf '%s\\n' ask spec-retrieve spec-envelope capabilities experts-retrieve ;;",
     "  ask) printf 'ask endpoint=%s model=%s\\n' \"${TILLANDSIAS_EMBED_ENDPOINT:-<unset>}\" \"${TILLANDSIAS_EMBED_MODEL:-<unset>}\" >> '" .. A .. "/plan.log'",
     "       printf '%s\\n' '{\"answer\":\"stub\",\"citations\":[],\"freshness\":{\"source_commit\":\"x\",\"indexed_at\":\"x\"},\"confidence\":\"unsupported\"}' ;;",
+    -- experts_retrieve's arguments are read with the plan binary's own json verb.
+    "  json) exec '" .. (fixture.plan_binary():gsub("\\", "/")) .. "' \"$@\" ;;",
+    "  experts-retrieve) printf 'retrieve endpoint=%s model=%s\\n' \"${TILLANDSIAS_EMBED_ENDPOINT:-<unset>}\" \"${TILLANDSIAS_EMBED_MODEL:-<unset>}\" >> '" .. A .. "/plan.log'",
+    "       printf '%s\\n' '{\"answer\":\"stub\",\"citations\":[],\"confidence\":\"grounded\"}' ;;",
     "esac", "exit 0", "" }, "\n"))
 T:run{ "chmod", "+x", A .. "/bin/curl", A .. "/bin/plan" }
 fs.write(W.rel .. "/idx/current", "h1\n")
@@ -127,9 +136,9 @@ T:arm("2 capability line: a down endpoint is unreachable with a remedy, never un
         and line:find("embed_endpoint=unset", 1, true) == nil, line)
 
 -- The MCP half: one real forge-plan.sh process fed one spec_answer call.
-local function mcp(tag, extra)
+local function mcp(tag, extra, tool)
     if not fixture.which("jq") then return nil end
-    for _, f in ipairs({ "curl.log", "plan.log", "cache-" .. tag }) do T:run{ "rm", "-f", A .. "/" .. f } end
+    for _, f in ipairs({ "curl.log", "plan.log", "mcp.out", "cache-" .. tag }) do T:run{ "rm", "-f", A .. "/" .. f } end
     local lines = { "#!/bin/sh" }
     for _, l in ipairs(BASE) do lines[#lines + 1] = l end
     lines[#lines + 1] = "export TILLANDSIAS_PLAN_BIN='" .. A .. "/bin/plan'"
@@ -138,9 +147,9 @@ local function mcp(tag, extra)
     lines[#lines + 1] = "{"
     lines[#lines + 1] = "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"0\"}}}'"
     lines[#lines + 1] = "  sleep 1"
-    lines[#lines + 1] = "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"spec_answer\",\"arguments\":{\"question\":\"which model\"}}}'"
+    lines[#lines + 1] = "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"" .. (tool or "spec_answer") .. "\",\"arguments\":{\"question\":\"which model\"}}}'"
     lines[#lines + 1] = "  sleep 1"
-    lines[#lines + 1] = "} | bash '" .. MCP .. "' >/dev/null 2>&1"
+    lines[#lines + 1] = "} | bash '" .. MCP .. "' >'" .. A .. "/mcp.out' 2>/dev/null"
     fs.write(W.rel .. "/mcp-" .. tag .. ".sh", table.concat(lines, "\n") .. "\n")
     T:run{ SH, A .. "/mcp-" .. tag .. ".sh", cwd = ROOT, timeout_ms = 120000 }
     if not fs.exists(W.rel .. "/plan.log") then return "" end
@@ -188,6 +197,24 @@ else
     })
     T:arm("6 MCP: no endpoint is paired with a model it does not serve",
         log:find("endpoint=" .. OLLAMA_V1 .. " model=Qwen3-Embedding-4B-GGUF", 1, true) == nil, log)
+
+    -- 13, 14: experts_retrieve in a forge whose launch already exported an endpoint.
+    models("lemonade.invalid", { "Qwen3-Embedding-4B-GGUF" })
+    local INHERITED = {
+        "export TILLANDSIAS_EMBED_ENDPOINT=" .. OLLAMA_V1,
+        "export TILLANDSIAS_EMBED_MODEL=Qwen3-Embedding-4B-GGUF",
+        "export TILLANDSIAS_LEMONADE_URL=" .. LEMONADE,
+        "export FORGE_SPEC_INDEX_ROOT='" .. A .. "/idx'",
+    }
+    log = mcp("retrieve", INHERITED, "experts_retrieve")
+    T:arm("13 experts_retrieve: an inherited endpoint is paired with the index model like spec_answer's",
+        log == "retrieve endpoint=" .. LEMONADE .. " model=Qwen3-Embedding-4B-GGUF\n", log)
+    models("lemonade.invalid", nil)
+    log = mcp("retrieve-unserved", INHERITED, "experts_retrieve")
+    local said = fs.read(W.rel .. "/mcp.out") or ""
+    T:arm("14 experts_retrieve: nothing serves the index model, so it refuses by name and runs nothing",
+        log == "" and said:find("no embedding pair for the index model Qwen3-Embedding-4B-GGUF", 1, true) ~= nil,
+        log .. said)
 end
 
 -- 7, 8: resolve_embed_pair directly, nothing answering anywhere.
