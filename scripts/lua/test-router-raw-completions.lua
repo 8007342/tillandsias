@@ -22,6 +22,7 @@
 --  10 ERROR   an error from Lemonade keeps its status and hides the id
 --  11 SPAN    router.decision records the lane and the model that answered
 --  12 SHIPPED the linux-cuda profile has the bfs-prover lane
+--  13 REMEDY  every refusal names the request to send instead
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-raw-completions.lua
 -- Verdict: ok:router-raw-completions:<n> arms | violation:router-raw-completions:<n>-failed
@@ -38,7 +39,7 @@ end
 local ID = "user.Prover-7B-Q4"
 local dir = T:scratch()
 fs.write(dir.rel .. "/roles.json", json.encode({ profiles = { test = { max_resident = 3, fat = { "Big" },
-    raw_lanes = { prover = ID }, roles = { CODE = { "Big" }, FAST = { "Big" } } } } }))
+    raw_lanes = { prover = ID, missing = "user.Not-Downloaded" }, roles = { CODE = { "Big" }, FAST = { "Big" } } } } }))
 
 -- One node driver holds the stub, starts the router and runs every case.
 -- Prints one JSON line of results.
@@ -100,11 +101,14 @@ out.list = await (await fetch(at + "/v1/models")).text();
 posts = []; out.names = [];
 for (const model of [ID, "code", "nobody", ""]) out.names.push((await ask({ model, prompt: "x" })).status);
 out.namesSent = posts.length;
+out.nameText = await (await ask({ model: "nobody", prompt: "x" })).text();
 out.chat = { ...await read(await ask({ model: "prover", messages: [{ role: "user", content: "x" }] }, { path: "/v1/chat/completions" })), sent: posts.length };
 most = 0; out.slot = { ok: (await Promise.all(["a", "b"].map(p => ask({ model: "prover", prompt: p })))).map(x => x.status) }; out.slot.most = most;
 { posts = []; const c = new AbortController(); const gone = ask({ model: "prover", prompt: "silent" }, { signal: c.signal }).catch(() => null);
   await until(() => posts.length); const t = Date.now(); c.abort(); await gone; await until(() => left, 2000); out.leaves = { left, ms: Date.now() - t }; }
-loaded = ["Big"]; posts = []; out.cold = { ...await read(await ask({ model: "prover", prompt: "x" })), sent: posts.length }; loaded = ["Big", ID];
+loaded = ["Big"]; posts = []; out.cold = { ...await read(await ask({ model: "prover", prompt: "x" })), sent: posts.length };
+out.gone = await read(await ask({ model: "missing", prompt: "x" }));
+loaded = ["Big", ID];
 try { const x = await ask({ model: "prover", prompt: "cut", stream: true }); out.broken = { ended: true, text: await x.text() }; } catch (e) { out.broken = { ended: false }; }
 out.error = await read(await ask({ model: "prover", prompt: "bad" }));
 await wait(100); try { out.spans = readFileSync(roles + ".dec", "utf8").trim().split("\n").map(l => JSON.parse(l)); } catch { out.spans = []; }
@@ -142,4 +146,9 @@ T:arm("11 SPAN the record names the lane, the model and the tokens",
     span.class == "raw:prover" and span.model == ID and span.outcome == "ok" and span.tokens_in == 7 and span.tokens_out == 3, got(span))
 local shipped = json.parse(fs.read("images/default/local-models-roles.json")).profiles["linux-cuda"].raw_lanes or {}
 T:arm("12 SHIPPED linux-cuda has the bfs-prover lane", type(shipped["bfs-prover"]) == "string", got(shipped))
+T:arm("13 REMEDY every refusal names the request to send instead",
+    has(r.nameText, "prover") and has(r.nameText, "POST /v1/chat/completions")
+        and has(r.chat.text, "POST /v1/completions") and has(r.chat.text, 'prompt')
+        and has(r.cold.text, "try again") and r.gone.status == 404 and has(r.gone.text, "GET /v1/models"),
+    got({ r.gone, r.cold.text:sub(1, 120) }))
 T:finish()
