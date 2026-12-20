@@ -1,4 +1,4 @@
--- @trace spec:ci-release, plan 698-7n6q, order:2223-afpl
+-- @trace spec:ci-release, plan 698-7n6q, order:2223-afpl, order:2452-lpth
 -- @env TILLANDSIAS_FRAGMENT_PARSE_BASE TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 --
 -- check-added-fragments-parse.lua — refuse a push that ADDS a ledger fragment
@@ -19,6 +19,12 @@
 -- plan/index.yaml, where Ruby's safe_load reads it as Time and the 440 status
 -- gate can no longer load the base.
 --
+-- A NEW NAME OVER 120 CHARACTERS IS REFUSED (2452-lpth), counted from the repo
+-- root. Windows stops a path at 260, and a 156-character name made
+-- `git worktree add` fail with "Filename too long" (doris). New means absent
+-- from the commit this branch left the base at: a fragment is never renamed, so
+-- the long names already on trunk pass, edited or folded away since.
+--
 -- THE VALIDATOR is the runner itself (`validate-yaml`, 1454-ssg3): the .sh
 -- preferred tillandsias-policy, then the plan binary, then yq; a Lua decider
 -- always runs on a plan binary, so that binary is the one every host has. With
@@ -28,6 +34,7 @@
 --   ok:added-fragments-parse:<n> checked
 --   violation:added-fragment-unparseable:<n>       exit 1
 --   violation:added-fragment-bare-timestamp:<n>    exit 1
+--   violation:added-fragment-name-too-long:<n>     exit 1
 --   blocked:added-fragments-parse:no-validator     exit 1
 --
 -- The repo is the CALLER's checkout (git in its PWD), as the .sh's was the
@@ -89,12 +96,22 @@ for _, r in ipairs({
 end
 table.sort(cands)
 
-local checked, violations, bare_ts = 0, 0, 0
+local MAX_NAME = 120
+local mb = git("merge-base", base, "HEAD")
+local fork = okr(mb) and text.trim(mb.stdout or "") or base
+
+local checked, violations, bare_ts, long = 0, 0, 0, 0
 for _, f in ipairs(cands) do
     local abs = ROOT .. "/" .. f
     local cat = run({ "cat", abs }, 30000)
     if okr(cat) then -- deleted (e.g. folded by compaction): nothing to parse
         checked = checked + 1
+        if #f > MAX_NAME and not okr(git("cat-file", "-e", fork .. ":" .. f)) then
+            long = long + 1
+            log.raw("REFUSED: " .. f .. "\n"
+                .. "         is " .. #f .. " characters long; a new fragment name may have " .. MAX_NAME .. ".\n"
+                .. "         A Windows checkout cannot create a path over 260. Shorten the name.\n")
+        end
         -- grep -nE '^[[:space:]]*ts:[[:space:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}' minus quoted values
         local bare = {}
         for n, l in ipairs(split(cat.stdout)) do
@@ -122,4 +139,5 @@ end
 
 if violations > 0 then verdict.emit("violation:added-fragment-unparseable:" .. violations, 1) end
 if bare_ts > 0 then verdict.emit("violation:added-fragment-bare-timestamp:" .. bare_ts, 1) end
+if long > 0 then verdict.emit("violation:added-fragment-name-too-long:" .. long, 1) end
 verdict.emit("ok:added-fragments-parse:" .. checked .. " checked", 0)
