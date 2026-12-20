@@ -777,6 +777,7 @@ specs:
   - litmus:inference-model-warm-timing
   - litmus:inference-readiness-probe-shape
   - litmus:inference-tier-probe-shape
+  - litmus:lane-teardown-keeps-aggregate-summary
   - litmus:npu-vendor-tier-line
   coverage_ratio: 85
   last_verified: '2026-07-29'
@@ -788,6 +789,7 @@ specs:
   - litmus:inference-engine-slot-boundary-shape
   - litmus:inference-llama-server-lane-shape
   - litmus:inference-policy-router-implementation
+  - litmus:inference-slot-no-silent-cpu-fallback
   - litmus:inference-tier-table-migration
   coverage_ratio: 100
   last_verified: '2026-07-30'
