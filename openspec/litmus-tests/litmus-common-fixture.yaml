@@ -1,8 +1,9 @@
 # @trace order:2158-vrb7
+# @trace order:2535-cmlu
 name: litmus:common-fixture
 spec: ci-release
 phase: pre-build
-description: the shared Lua test kit (lib/lua/common/fixture.lua) resolves through require, refuses a bad module name, gives a valid repo_root cwd, builds a one-commit git repo, hands out scratch .abs paths that git (remote add + push) and rm -rf accept on every host (plain C:/ on Windows, never the \?\ verbatim form), and cleans its scratch
+description: the shared Lua test kit (lib/lua/common/fixture.lua) resolves through require, refuses a bad module name, gives a valid repo_root cwd, builds a one-commit git repo, hands out scratch .abs paths that git (remote add + push) and rm -rf accept on every host (plain C:/ on Windows, never the \?\ verbatim form), cleans its scratch, and common.verdict prints each verdict line with its exit code
 severity: high
 size: quick
 
@@ -14,12 +15,12 @@ critical_path:
   - step: "the arms of the fixture kit, including .abs as a git remote and as an rm -rf target"
     command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; \"$MFPLAN\" script run scripts/lua/test-common-fixture.lua"
     timeout_ms: 300000
-    expected_behavior: "ok:common-fixture:17 arms"
+    expected_behavior: "ok:common-fixture:18 arms"
 
 observability:
   traces:
     - "@trace order:2158-vrb7"
-  expected_log: "ok:common-fixture:17 arms"
+  expected_log: "ok:common-fixture:18 arms"
   log_fields:
     spec: "ci-release"
     test: "common-fixture"
