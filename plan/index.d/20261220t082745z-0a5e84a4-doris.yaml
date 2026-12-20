@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: proc-run-truncation-is-an-error
+    field: status
+    value: completed
+    ts: "2026-12-20T08:27:45Z"
+    host: doris
+
+events:
+  - packet_id: proc-run-truncation-is-an-error
+    event:
+      type: completed
+      ts: "2026-12-20T08:27:45Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 859a691a9
+  - packet_id: proc-run-truncation-is-an-error
+    event:
+      type: note
+      ts: "2026-12-20T08:27:45Z"
+      host: doris
+      summary: |-
+        criteria 1 and 3: test-proc-run-truncation-refuses.lua passes 8 arms on trunk. Criterion 2, audited on trunk 2026-12-20: a bare proc.run raises on clipped output; the seven deciders reading git through common.proc, and the users of common.git, refuse on could-not-run. Calls inside pcall fail on the blocking side: the promote gate reads no records, and the citation check reads unresolved. The tree copy's git listing is ignored paths collapsed to directories, and a short one only prunes less. No decider passes allow_truncated
