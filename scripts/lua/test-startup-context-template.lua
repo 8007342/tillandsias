@@ -1,4 +1,4 @@
--- @trace order:2710-q7tg, order:2863-wyby
+-- @trace order:2710-q7tg, order:2863-wyby, order:1645-pu4d
 -- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-startup-context-template.lua — .forge-startup-context.md, now rendered
@@ -122,6 +122,9 @@ end
 -- not named here is still compared byte for byte. Add an entry only with the
 -- commit that edited the template.
 local TEMPLATE_EDITS = {
+    -- 1645-pu4d: the class an integrated GPU reads.
+    { "larger models are cheap here), ",
+      "larger models are cheap here), \\`integrated-gpu\\` (a GPU that shares the host's memory is deliverable to this container — do not assume larger models are cheap), " },
     -- 9c79ff5a1 (2761-h4fg): the .sh was retired; the template names the Lua.
     { "scripts/check-forge-findings-persisted.sh   #",
       "tillandsias-plan script run scripts/lua/check-forge-findings-persisted.lua   #" },
