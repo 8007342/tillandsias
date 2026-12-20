@@ -1,0 +1,22 @@
+packets:
+  - packet_id: embed-regime-test-gate-only-flake
+    order: 2984-hbht
+    status: ready
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [ci, build, test-flake]
+    unscoreable: "unpinnable-until-the-guard-exists: the fix names the guard (the test made hermetic, or a litmus pinning its precondition)"
+    related: [2975-a53i, 2981-b55g]
+    title: "tillandsias_embed embedded_regime_serves_every_asset_without_the_source_tree fails only inside ./build.sh --check"
+    context: |
+      2026-12-19 on memo: the test failed in the full gate of two unrelated branches (work/2975-a53i, router-only
+      work/2981-b55g) and passed when run alone in each worktree (cargo test -p tillandsias-embed embedded_regime).
+      Neither diff touches tillandsias-embed. Suspects: ordering or parallelism with another gate step, the source tree
+      being visible or not depending on the gate's cwd/env, or an asset staged by an earlier step (e.g. build-sidecar).
+    next_action: "Reproduce under the gate's env and test threading; find the hidden dependency; make the test hermetic."
+    events:
+    - {type: filed, ts: "2026-12-19T21:55:12Z", host: memo, summary: "p2 bug: embed regime test fails only in full gates"}
