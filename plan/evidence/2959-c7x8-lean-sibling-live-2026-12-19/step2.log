@@ -1,0 +1,18 @@
+Decompressing 9210 already-cached file(s) (1 already decompressed)
+No files to download
+Decompressed 9210 already-cached file(s)
+Completed successfully in 58436 ms!
+TIMING rc=0 secs=109.764820108 :: lake new proofs math
+Note: This linter can be disabled with `set_option linter.style.header false`
+info: Proofs/Demo.lean:10:0: 'demo_sq_nonneg' depends on axioms: [propext, Classical.choice, Quot.sound]
+⚠ [18448/18448] Ran Proofs.Demo:irArts
+warning: Proofs/Demo.lean: imports `Mathlib` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+Build completed successfully (18448 jobs).
+TIMING rc=0 secs=35.540583546 :: lake build Proofs.Demo
+'demo_sq_nonneg' depends on axioms: [propext, Classical.choice, Quot.sound]
+TIMING rc=0 secs=2.903998729 :: lake env lean Proofs/Demo.lean
+lrwxrwxrwx. 1 forge forge 61 Dec 19 03:59 /s/demo/proofs/.lake -> /home/forge/.cache/tillandsias-project/lean/lake/demo__proofs
+7.7G	/c/lean/lake/demo__proofs
+479M	/l/mathlib
+8.0K	/l/elan
+done-step2

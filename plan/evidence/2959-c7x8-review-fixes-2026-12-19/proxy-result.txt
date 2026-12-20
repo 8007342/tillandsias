@@ -1,0 +1,5 @@
+https://release.lean-lang.org/ 200 rc=0
+https://mathlib4.lean-cache.cloud/ 404 rc=0
+https://lakecache.blob.core.windows.net/mathlib4 404 rc=0
+https://loogle.lean-lang.org/ 000 rc=56
+https://a09a7664adc082e00f294ac190827820.r2.cloudflarestorage.com/ 400 rc=0

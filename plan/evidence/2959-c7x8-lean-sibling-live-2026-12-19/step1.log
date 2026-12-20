@@ -1,0 +1,58 @@
+info: proofs: no previous manifest, creating one from scratch
+info: leanprover-community/mathlib: materializing new dependency
+info: leanprover-community/mathlib: fetching revision 'v4.37.1' from https://github.com/leanprover-community/mathlib4
+info: leanprover-community/mathlib: checking out revision '58f6e1abecd1dd1ec62c854c5c1d0aa266502bcf'
+info: plausible: materializing new dependency
+info: plausible: fetching revision 'a8bf4891aaf66ddc65658bd750547a9bf92d24e9' from https://github.com/leanprover-community/plausible
+info: plausible: checking out revision 'a8bf4891aaf66ddc65658bd750547a9bf92d24e9'
+info: LeanSearchClient: materializing new dependency
+info: LeanSearchClient: fetching revision 'bb1df0f7eae8bd95584b37b5f6bd33c6440d2e3c' from https://github.com/leanprover-community/LeanSearchClient
+info: LeanSearchClient: checking out revision 'bb1df0f7eae8bd95584b37b5f6bd33c6440d2e3c'
+info: importGraph: materializing new dependency
+info: importGraph: fetching revision 'f0ec96a5dd1e6b3bc30b24b8d4a8654f44400fb4' from https://github.com/leanprover-community/import-graph
+info: importGraph: checking out revision 'f0ec96a5dd1e6b3bc30b24b8d4a8654f44400fb4'
+info: proofwidgets: materializing new dependency
+info: proofwidgets: fetching revision 'b73b2425e20b658d63cd5ae2ed30be6348834470' from https://github.com/leanprover-community/ProofWidgets4
+info: proofwidgets: checking out revision 'b73b2425e20b658d63cd5ae2ed30be6348834470'
+info: aesop: materializing new dependency
+info: aesop: fetching revision 'ca855b22e68cfea2e5c1c10cc7df40ed293e1cc2' from https://github.com/leanprover-community/aesop
+info: aesop: checking out revision 'ca855b22e68cfea2e5c1c10cc7df40ed293e1cc2'
+info: Qq: materializing new dependency
+info: Qq: fetching revision '18f91fdfbd847b5caa9f53cab0431d61a070bb7e' from https://github.com/leanprover-community/quote4
+info: Qq: checking out revision '18f91fdfbd847b5caa9f53cab0431d61a070bb7e'
+info: batteries: materializing new dependency
+info: batteries: fetching revision '18769424d1fbdc9c879be31a1c59d2f3aa5622b1' from https://github.com/leanprover-community/batteries
+info: batteries: checking out revision '18769424d1fbdc9c879be31a1c59d2f3aa5622b1'
+info: Cli: materializing new dependency
+info: Cli: fetching revision '34f029c3662d55f9d83b8231c636030769aaa555' from https://github.com/leanprover/lean4-cli
+info: Cli: checking out revision '34f029c3662d55f9d83b8231c636030769aaa555'
+info: mathlib: running post-update hooks
+Current branch: HEAD
+Using cache from origin: (some leanprover-community/mathlib4)
+Attempting to download 9211 file(s) from leanprover-community/mathlib4 cache at https://cache.mathlib.org/mathlib4-master
+
+Still decompressing downloaded files...
+Decompressed 9211 file(s)
+Already decompressed 9211 file(s)
+TIMING rc=0 secs=89.540592096 :: lake new proofs math
+leanprover/lean4:v4.37.1
+total 24
+drwxr-xr-x. 6 forge forge  183 Dec 19 03:57 .
+drwxr-xr-x. 3 forge forge   20 Dec 19 03:56 ..
+drwxr-xr-x. 7 forge forge  119 Dec 19 03:56 .git
+drwxr-xr-x. 3 forge forge   23 Dec 19 03:56 .github
+-rw-r--r--. 1 forge forge    7 Dec 19 03:56 .gitignore
+drwxr-xr-x. 4 forge forge   36 Dec 19 03:56 .lake
+drwxr-xr-x. 2 forge forge   24 Dec 19 03:56 Proofs
+-rw-r--r--. 1 forge forge   20 Dec 19 03:56 Proofs.lean
+-rw-r--r--. 1 forge forge  483 Dec 19 03:56 README.md
+-rw-r--r--. 1 forge forge 3140 Dec 19 03:57 lake-manifest.json
+-rw-r--r--. 1 forge forge  347 Dec 19 03:56 lakefile.toml
+-rw-r--r--. 1 forge forge   25 Dec 19 03:56 lean-toolchain
+lean (tillandsias): /home/forge/src/demo/proofs/.lake is a directory on the ~/src tmpfs (RAM, lost with the forge); move it with: mv /home/forge/src/demo/proofs/.lake /home/forge/.cache/tillandsias-project/lean/lake/demo__proofs && ln -s /home/forge/.cache/tillandsias-project/lean/lake/demo__proofs /home/forge/src/demo/proofs/.lake
+Current branch: HEAD
+Using cache from origin: (some leanprover-community/mathlib4)
+No files to download
+Already decompressed 9211 file(s)
+TIMING rc=0 secs=4.707193893 :: lake exe cache get
+done-step1

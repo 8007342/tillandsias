@@ -276,6 +276,8 @@ pub(crate) fn image_context_rel(image_name: &str) -> Result<&'static str, String
         "webkit" => Ok("images/webkit"),
         // 1637-5765: the opt-in Flutter toolchain, built on first use.
         "flutter" => Ok("images/flutter"),
+        // 2959-c7x8: the opt-in Lean 4 toolchain, built on first use.
+        "lean" => Ok("images/lean"),
         // 1874-b9tg: local image generation, built on first use.
         "imagegen" => Ok("images/imagegen"),
         // 1874-zry8: the opt-in ComfyUI studio, built only when a project enables it.
@@ -511,6 +513,7 @@ mod tests {
             ("images/vault/Containerfile", "images/vault"),
             ("images/webkit/Containerfile", "images/webkit"),
             ("images/flutter/Containerfile", "images/flutter"),
+            ("images/lean/Containerfile", "images/lean"),
             ("images/imagegen/Containerfile", "images/imagegen"),
             ("images/imagegen/Containerfile.cuda", "images/imagegen"),
             (
