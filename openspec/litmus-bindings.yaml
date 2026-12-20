@@ -927,6 +927,7 @@ specs:
   litmus_tests:
   - litmus:a-claim-names-a-workstation
   - litmus:agent-identity-canonical-source-shape
+  - litmus:agent-roles-check
   - litmus:append-event-rejects-unknown-flags-shape
   - litmus:base-ledger-status-loss-shape
   - litmus:build-test-timing-telemetry-shape

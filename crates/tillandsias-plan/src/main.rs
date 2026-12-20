@@ -99,6 +99,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "decompose",
     "disk-preflight",
     "discipline",
+    "roles",
     "policy",
     "expert-context-pack",
     "expert-serve",
@@ -535,6 +536,9 @@ const USAGE: &str = concat!(
     "                                     enforcement, integration branch per platform, ref grammar.\n",
     "                                     No seed = level 0 advised: nothing is refused. check-ref exits\n",
     "                                     1 only when an ENFORCED rule refuses the ref.\n",
+    "           roles check [--root D]\n",
+    "                                     Check .tillandsias/agent-roles.yaml and show which limits each\n",
+    "                                     harness enforces.\n",
     "           policy eval [--host-kind bare-metal|forge|ci] [--regime R] [--caller C] [--cwd D]\n",
     "                       [--root D] [--seed F] -- <argv...>  |  policy show [--root D] [--seed F]\n",
     "                                     ORDER 1443-isrk. The command policy: allow | deny | consent for\n",
@@ -5600,6 +5604,26 @@ fn run_predicate_cli(args: &[String]) {
     }
 }
 
+/// Order 3001-ff4f: `roles check [--root D]`. Exit 0 for a valid or absent
+/// file, 1 for a refused one, 2 for usage.
+fn run_roles(args: &[String]) -> ! {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let root = match args[..] {
+        ["check"] => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            tillandsias_plan::branch_discipline::find_root(&cwd).unwrap_or(cwd)
+        }
+        ["check", "--root", root] => PathBuf::from(root),
+        _ => {
+            eprintln!("usage: tillandsias-plan roles check [--root D]");
+            std::process::exit(2);
+        }
+    };
+    let (out, code) = tillandsias_plan::agent_roles::check(&root);
+    print!("{out}");
+    std::process::exit(code);
+}
+
 /// ORDER 1443-w79y — `discipline show [--json] | target --platform <p> |
 /// check-ref <ref>`, each accepting `--root <dir>` and `--seed <path>`.
 /// Every answer names its source, level and the rule's enforcement. Exit 0
@@ -6635,6 +6659,10 @@ fn main() {
     // checkout, else the nearest ancestor of the cwd holding .git.
     if args[0] == "discipline" {
         run_discipline(&args[1..], index_explicit.then_some(index.as_path()));
+    }
+    // Order 3001-ff4f: early, like discipline: it reads one project file.
+    if args[0] == "roles" {
+        run_roles(&args[1..]);
     }
     // ORDER 1443-isrk — the command policy evaluator. Early, like discipline: it
     // reads a seed and the host's evidence, never the ledger.
