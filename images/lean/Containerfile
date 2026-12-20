@@ -47,9 +47,11 @@ LABEL io.tillandsias.lean.version="${LEAN_VERSION}"
 # python3 for lean-lsp-mcp (a third-party tool, named in the operator decision;
 # no Tillandsias script is Python), Lua 5.4 for the in-image glue (operator
 # ruling 2026-11-26).
+# bubblewrap: `lake check` and `lake comparator` build the code they judge inside
+# its sandbox and refuse to start without it (2998-96qj).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git zstd ripgrep \
-         python3 python3-venv lua5.4 lua-filesystem \
+         python3 python3-venv lua5.4 lua-filesystem bubblewrap \
     && rm -rf /var/lib/apt/lists/* \
     && ln -sf lua5.4 /usr/bin/lua \
     && lua -e 'require "lfs"' \
