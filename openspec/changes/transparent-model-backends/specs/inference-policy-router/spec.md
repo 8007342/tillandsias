@@ -75,3 +75,50 @@ input length.
 
 - **WHEN** a chunk holds more tokens than the NPU model's input length
 - **THEN** the index build fails with the chunk named, and the previous index stays in use
+
+### Requirement: BACKEND-7 — A backend on another host is reached only with a pinned host key
+
+A host SHALL serve models to another host only after both ends prove a key that a landed file in `plan/fleet/peers/`
+pins. The link SHALL run between the two hosts' routing containers, and the serving host's model server SHALL stay
+unpublished. Both hosts SHALL open their connection outwards, and what passes between them SHALL be encrypted so that
+nothing on the path can read it. With the feature off on either host, nothing SHALL listen or dial for it.
+
+#### Scenario: an unknown host
+
+- **WHEN** a host whose key is in no landed peer file connects
+- **THEN** the connection ends before any request byte is read
+
+#### Scenario: the feature is off
+
+- **WHEN** either host starts with its flag unset
+- **THEN** that host opens no listener and no connection for it, and no forge gets a second chat backend
+
+### Requirement: BACKEND-8 — The serving host's own work comes first
+
+A peer SHALL be able to ask only for the list of models offered to it and for chat completions on those models. A peer's request
+SHALL NOT load, unload or reconfigure a model, and SHALL wait or be answered busy while local work needs the GPU.
+
+#### Scenario: a model that is not listed
+
+- **WHEN** a peer asks for a model the serving host has but does not list for it
+- **THEN** the request is refused and the model server receives nothing
+
+#### Scenario: a local user is working
+
+- **WHEN** a peer's request arrives while a local lane is using the GPU
+- **THEN** the local turn is not slowed by it, and the peer's request waits or is answered busy
+
+#### Scenario: the caller goes away
+
+- **WHEN** the agent cancels a turn that a peer is answering
+- **THEN** the serving host's model server stops generating that answer
+
+### Requirement: BACKEND-9 — A turn stays local unless its role is assigned to the peer
+
+When both hosts have a role's model, the local host SHALL serve the turn unless that role is assigned to the peer. When
+the peer is away or busy, the turn SHALL run locally.
+
+#### Scenario: the peer is away
+
+- **WHEN** a role assigned to the peer gets a turn and no peer connection is up
+- **THEN** the local host serves the turn and the agent gets no error

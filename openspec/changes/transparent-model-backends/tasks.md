@@ -25,3 +25,15 @@
 ## 5. The reranker
 - [ ] 5.1 Probe `bge-reranker-v2-m3` on the NPU against the CPU on a sample
 - [ ] 5.2 Use it in retrieval, with the gain on the golden set
+
+## 6. A backend on another host (order 3006-bqxi)
+- [ ] 6.1 Operator OK for the design and its two decisions; the operator creates the relay Worker once
+- [ ] 6.2 On doris: time a 16k-token answer and a 32k-token prompt with Qwen4-35B-A3B
+- [ ] 6.3 Bring `work/1506-32k5` up to date and land it; add the two hosts' public keys
+- [ ] 6.4 The relay Worker, tested locally with two stub routers
+- [ ] 6.5 Serving host: its router dials the relay and serves it through the relay policy, local user first. Flag off
+- [ ] 6.6 Using host: its router finds a pinned peer on the relay and offers `TILLANDSIAS_FLEET_URL` to the forge. Flag off
+- [ ] 6.7 A cancelled turn stops the generation on the serving host
+- [ ] 6.8 Router: a role assigned to the peer goes there, and runs locally when the peer is away or busy
+- [ ] 6.9 Live: one Lean proof turn on macuahuitl answered by doris, then lenovinha as a second host
+- [ ] 6.10 A launch finds the relay and its peers with nothing typed, from the log of the first run
