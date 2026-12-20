@@ -72,8 +72,8 @@ du -sh ~/.local/share/tillandsias/tools-overlay/current/
 # Check model cache size
 du -sh ~/.local/share/tillandsias/models/
 
-# Check podman machine disk (macOS/Windows)
-podman machine inspect --format '{{.Resources.DiskSize}}'
+# On Windows podman runs in the tillandsias WSL2 distro; run the commands above there
+wsl -d tillandsias --exec podman system df
 
 # Reclaim space — remove stopped containers, unused networks, dangling images
 podman system prune

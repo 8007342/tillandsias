@@ -48,3 +48,22 @@ async fn a_shebang_script_found_on_path_runs() {
         .expect("a #! script found on the command's PATH must spawn");
     assert_eq!(out.stdout_lossy().trim(), "stub:ps");
 }
+
+/// 2974-q53a: a stub that writes beside itself finds its own directory in `$0`.
+#[tokio::test]
+async fn a_shebang_script_found_on_path_can_find_its_own_directory() {
+    let d = tempfile::tempdir().unwrap();
+    let s = stub(d.path(), "fake-systemctl-2974");
+    std::fs::write(&s, "#!/usr/bin/env bash\nprintf '%s' \"${0##*/}\"\n").unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(d.path().to_path_buf())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let out = Command::new(["fake-systemctl-2974"])
+        .env("PATH", &path)
+        .run()
+        .await
+        .expect("a #! script found on the command's PATH must spawn");
+    assert_eq!(out.stdout_lossy().trim(), "fake-systemctl-2974");
+}

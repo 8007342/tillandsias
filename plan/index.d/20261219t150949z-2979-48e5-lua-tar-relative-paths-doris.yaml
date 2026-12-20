@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: lua-scripts-give-tar-relative-paths-for-native-windows
+    order: 2979-48e5
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, lua, testing]
+    related: [2974-q53a, 2970-zb52]
+    title: "Three Lua scripts give Git's tar a C:/ path, which it reads as the name of a remote host"
+    context: |
+      From the tar group of 2974-q53a, on doris, 2026-12-19. Of the Lua tar calls on trunk, these three pass an absolute path
+      and fail on native Windows: lib/lua/common/retrieval_set_b.lua (the set B corpus rebuild), test-plan-field-get.lua and
+      test-forge-copilot-harness.lua. 2970-zb52 fixes the fourth, check-append-vs-origin-fold.lua.
+      Behind the tar error the two fixtures had more: one called out.line after naming a variable `out`, and allowed 60 s for a
+      first read that takes 70 s here; the other passed PATH as an argument and ran a bare bash.
+    next_action: "use relative names with a cwd, then fix what each fixture hits next"
+    exit_criteria:
+      - "both fixtures and the set B corpus step pass on native Windows, and still pass on Linux"
+    verifiable_closure: "both fixtures and `experts-retrieval-b-set.lua corpus` on native Windows and Linux"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-19T15:09:49Z", host: doris, summary: "split from 2974-q53a"}

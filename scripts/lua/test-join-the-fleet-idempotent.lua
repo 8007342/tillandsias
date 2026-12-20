@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:1311-ajpm, order:1317-9ugn, order:1255-s4im, order:2392-dn3f, spec:methodology-accountability
+-- @trace order:1311-ajpm, order:1317-9ugn, order:1255-s4im, order:2392-dn3f, order:2980-8nsj, spec:methodology-accountability
 --
 -- test-join-the-fleet-idempotent.lua — pins the contract of scripts/lua/check-fleet-membership.lua,
 -- the verifier behind ./skills/join-the-fleet. Ported from the .sh of the same name; same arms, plus
@@ -12,9 +12,11 @@
 --   7  MASKED: a hook in .git/hooks under an empty core.hooksPath is a todo (1255-s4im)
 --   7m MUTATION a checker that reads .git/hooks unconditionally says ok there (arm 7 has teeth)
 --   8  FORGE: a hook only in a shared core.hooksPath is ok
+--   9  RULE: methodology carries scratch_inside_checkout (2980-8nsj)
+--   10 SCRATCH: a worktree outside <checkout>/target/ is noted (report only); one inside is not
 --   6  AFFORDANCE: the skill's §3 block is byte-identical to what the pre-push hook prints
 --
--- Arms 2-8 run with JOIN_FLEET_PROBES=0, so they never execute the other guards; arm 1 runs the
+-- Arms 2-10 run with JOIN_FLEET_PROBES=0, so they never execute the other guards; arm 1 runs the
 -- real probes, because idempotence is a property of the whole walk.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-join-the-fleet-idempotent.lua
@@ -102,6 +104,19 @@ fs.mkdir(w.rel .. "/shared-hooks"); fs.write(w.rel .. "/shared-hooks/pre-push", 
 T:must{ "git", "-C", g.abs, "config", "core.hooksPath", w.abs .. "/shared-hooks" }
 x = in_scratch()
 T:arm("8 a hook only in a shared core.hooksPath is ok", has(x, "ok:join-the-fleet:hooks:tillandsias-pre-push-v9"), x.why)
+
+-- ---- arms 9, 10 (2980-8nsj: scratch_inside_checkout, operator ruling 2026-12-19) --
+T:arm("9 methodology carries the scratch_inside_checkout rule",
+    text.contains(fs.read("methodology/distributed-work.yaml") or "", "\n  scratch_inside_checkout:\n"), "rule missing")
+T:must{ "git", "-C", g.abs, "config", "--unset", "core.hooksPath" }
+T:must{ "git", "-C", g.abs, "worktree", "add", "-q", "--detach", g.abs .. "/target/scratch/inside" }
+x = in_scratch()
+T:arm("10a a worktree inside <checkout>/target/ is not noted", not x.out:find("\nnote:join%-the%-fleet:scratch%-outside%-checkout:"), x.why)
+T:must{ "git", "-C", g.abs, "worktree", "add", "-q", "--detach", w.abs .. "/outside-wt" }
+x = in_scratch()
+T:arm("10b a worktree outside the checkout is noted, never a todo, and still exists",
+    text.contains(x.out, "\nnote:join-the-fleet:scratch-outside-checkout:1:") and not x.out:find("\ntodo:join%-the%-fleet:scratch")
+    and fs.exists(w.rel .. "/outside-wt"), x.why)
 
 -- ---- arm 6: the skill's affordance block is the pre-push hook's, word for word -
 local function block(s, from, to)

@@ -1174,7 +1174,22 @@ impl PodmanClient {
         let status = self
             .run_container_attached_status(stage, container_name, args, debug_enabled)
             .await?;
+        observe_attached_status(stage, container_name, status, debug_enabled)
+    }
+}
 
+/// The reporting half of [`PodmanClient::run_container_attached_observed`]:
+/// emit the launch event and log/format a non-zero status into the same error
+/// text. Public so a caller that needs the raw status (2985-5hq4: the
+/// `--prompt` lane passes the container's exit code through) keeps the
+/// identical report.
+pub fn observe_attached_status(
+    stage: &str,
+    container_name: &str,
+    status: std::process::ExitStatus,
+    debug_enabled: bool,
+) -> Result<(), String> {
+    {
         if status.success() {
             emit_launch_event(
                 debug_enabled,
@@ -1205,7 +1220,9 @@ impl PodmanClient {
         );
         Err(detail)
     }
+}
 
+impl PodmanClient {
     /// Run an attached container and hand back its REAL exit status.
     ///
     /// This is the spawn-and-wait half of

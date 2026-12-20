@@ -512,6 +512,34 @@ impl VmStateHandle {
         }
     }
 
+    /// ORDER 805-yc3r: apply a credential observation and answer with the state
+    /// now known. One that got no answer changes nothing and is not pushed; a
+    /// tray that asked 3 s after a sign-in used to be told "signed out".
+    pub async fn apply_login_observation<F>(
+        &self,
+        observed: crate::remote_projects::CredentialObservation,
+        fetch: F,
+    ) -> (bool, Option<String>)
+    where
+        F: FnOnce() -> (Vec<CloudProjectEntry>, CloudRefreshOutcome) + Send + 'static,
+    {
+        use crate::remote_projects::CredentialObservation::{Invalid, Unreachable, Valid};
+        match observed {
+            Valid(login) => self.apply_login_transition(true, Some(login), fetch).await,
+            Invalid(_) => self.apply_login_transition(false, None, fetch).await,
+            Unreachable(reason) => warn!(
+                spec = "github-credential-health",
+                reason = %reason,
+                "could not check the GitHub sign-in; holding the current login state"
+            ),
+        }
+        self.login_state
+            .read()
+            .ok()
+            .and_then(|known| known.clone())
+            .unwrap_or((false, None))
+    }
+
     /// Record the latest cloud project list and push `CloudProjectsPush`
     /// (full replacement) to all `CloudProjects` subscribers IFF the list
     /// differs from the previous one (order 231). The first fetch always
@@ -1685,19 +1713,20 @@ async fn serve_ready_stream(
             ControlMessage::GithubLoginStatusRequest { seq } => {
                 // Probe GitHub auth end-to-end inside a container — no raw
                 // token is read into the vsock server process.
-                let handle = tokio::task::spawn_blocking(|| {
-                    crate::remote_projects::probe_github_username(false)
+                let observed = tokio::task::spawn_blocking(|| {
+                    crate::remote_projects::resolve_github_login(false)
                 })
                 .await
-                .unwrap_or(None);
-                let logged_in = handle.is_some();
+                .unwrap_or_else(|e| {
+                    crate::remote_projects::CredentialObservation::Unreachable(e.to_string())
+                });
                 // Order 230: every explicit probe doubles as a push source so
                 // LoginState subscribers on other connections converge without
                 // waiting for the periodic vault probe. Change-gated inside.
                 // Order 276: a logged-in flip also refreshes + pushes the
                 // auth-gated cloud list through the shared transition funnel.
-                state
-                    .apply_login_transition(logged_in, handle.clone(), fetch_cloud_projects)
+                let (logged_in, handle) = state
+                    .apply_login_observation(observed, fetch_cloud_projects)
                     .await;
                 let reply = ControlEnvelope {
                     wire_version: WIRE_VERSION,
@@ -4043,6 +4072,43 @@ mod tests {
     /// Order 276: an observation that does NOT flip into logged-in must not
     /// invoke the cloud fetch at all (logged-in -> logged-in is a no-op;
     /// logged-in -> logged-out pushes LoginState only).
+    /// ORDER 805-yc3r: "could not ask" used to be answered, and pushed, as
+    /// signed out, so a fresh sign-in flipped the tray's icon off and on.
+    #[tokio::test]
+    async fn a_sign_in_check_with_no_answer_keeps_the_known_state() {
+        use crate::remote_projects::CredentialObservation::{Invalid, Unreachable, Valid};
+        let no_fetch = || (Vec::new(), CloudRefreshOutcome::default());
+        let away = || Unreachable("vault-read-failed".to_string());
+        let state = VmStateHandle::new();
+        let mut rx = state.subscribe_login_state();
+        assert_eq!(
+            state.apply_login_observation(away(), no_fetch).await,
+            (false, None),
+            "nothing known yet"
+        );
+        assert!(rx.try_recv().is_err(), "no answer is not an observation");
+        let octocat = (true, Some("octocat".to_string()));
+        assert_eq!(
+            state
+                .apply_login_observation(Valid("octocat".to_string()), no_fetch)
+                .await,
+            octocat
+        );
+        assert!(rx.try_recv().is_ok(), "a sign-in is pushed");
+        assert_eq!(
+            state.apply_login_observation(away(), no_fetch).await,
+            octocat
+        );
+        assert!(rx.try_recv().is_err(), "a held state is not pushed");
+        assert_eq!(
+            state
+                .apply_login_observation(Invalid("no-token-in-vault".to_string()), no_fetch)
+                .await,
+            (false, None)
+        );
+        assert!(rx.try_recv().is_ok(), "a real sign-out is pushed");
+    }
+
     #[tokio::test]
     async fn login_transition_fetches_only_on_the_logged_in_flip() {
         let state = VmStateHandle::new();

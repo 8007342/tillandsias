@@ -11,8 +11,8 @@
 -- holding this" without a new channel. NOT A LOCK: it narrows an hours-wide race to one fetch, and
 -- the claim timestamp still arbitrates.
 --
--- THE EXTRACT DIES WITH ITS FOLD (1423-ydy3). Each sibling's plan/ (~19 MB) is extracted and folded
--- inside ONE short shell child whose own EXIT/INT/TERM trap removes it, so a killed run leaks nothing
+-- THE EXTRACT DIES WITH ITS FOLD (1423-ydy3). Each sibling's ledger is written as one folded file
+-- (fold-at, 2982-uq5h: unpacking its fragments cost over a minute on Windows) and read inside ONE short shell child whose own EXIT/INT/TERM trap removes it, so a killed run leaks nothing
 -- the shell version did not (SIGKILL still cannot be trapped). This file never holds an extract.
 --
 -- Usage: tillandsias-plan script run scripts/lua/check-claims-across-branches.lua -- <packet> [--no-fetch]
@@ -126,7 +126,11 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/xbranch.$$.XXXXXX")" || { echo FOLD=fail; exit
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if ! git archive "origin/$B" plan/index.yaml plan/index.d 2>/dev/null | tar -x -C "$tmp" 2>/dev/null; then echo FOLD=fail; exit 0; fi
+unpack() { git archive "origin/$B" plan/index.yaml plan/index.d 2>/dev/null | tar -x -C "$tmp" 2>/dev/null; }
+mkdir -p "$tmp/plan"
+"$BIN" fold-at "origin/$B" "$tmp/plan/index.yaml" >/dev/null 2>&1 || rm -f "$tmp/plan/index.yaml"
+# A binary without fold-at leaves no file: unpack the ledger instead.
+[ -s "$tmp/plan/index.yaml" ] || unpack || { echo FOLD=fail; exit 0; }
 if [ "$CHK" = 1 ]; then
     case "$("$BIN" --index "$tmp/plan/index.yaml" capabilities 2>&1 >/dev/null)" in
         *"unknown subcommand '--index'"*) echo OVERRIDE=drop; exit 0 ;;
@@ -148,6 +152,8 @@ $id
 else
     st="$("$BIN" --index "$tmp/plan/index.yaml" status "$1" 2>/dev/null | awk '{print $2}')"
     printf 'ST %s %s\n' "$1" "$st"
+    # The claimant's host is read from the fragments themselves.
+    [ "$st" != in_progress ] || [ -d "$tmp/plan/index.d" ] || unpack
     [ "$st" = in_progress ] && printf 'HOST %s\n' "$(_claim_host_on_branch "$tmp" "$1")"
 fi
 ]==]

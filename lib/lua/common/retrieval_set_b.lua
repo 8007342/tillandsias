@@ -146,7 +146,7 @@ local function spec_index_builder(commit, plan_bin, root, base)
     _, err = must_run({ argv = { "git", "archive", "--format=tar", "-o", root .. "/" .. tar, commit }, cwd = root,
         timeout_ms = 300000 }, "git-archive")
     if err then return err end
-    _, err = must_run({ argv = { "tar", "-xf", root .. "/" .. tar, "-C", root .. "/" .. tree }, cwd = root,
+    _, err = must_run({ argv = { "tar", "-xf", tar, "-C", tree }, cwd = root, -- relative: Git's tar reads C:/ as a host
         timeout_ms = 300000 }, "tar-extract")
     if err then return err end
     _, err = must_run({ argv = { plan_bin, "spec-index", "--root", root .. "/" .. tree, "--out", root .. "/" .. base .. "/index" },

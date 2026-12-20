@@ -1,0 +1,12 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: cpu-classifier-cache-ram-2048
+    field: verifiable_closure
+    value: 'litmus:router-resident-guard arm 21 CLASSIFIER-CACHE-RAM passes (ok:router-resident-guard:21 arms): the linux-cuda CPU classifier (Qwen3-4B-Instruct-2507-GGUF, ngl 0) carries cache_ram 2048 in its role-map param_set AND --cache-ram 2048 on the lane resident line; check-lane-param-sets.lua holds the two copies to the same param_set id (d99e4fff21b3). pre-fix result: FAILS (no cache_ram on the classifier in either copy). NEGATIVE CONTROL: removing the flag from either copy reds arm 21. Provisional: the 2048 value is from one macuahuitl run (2026-12-19).'
+    ts: "2026-12-20T00:01:15Z"
+    host: memo

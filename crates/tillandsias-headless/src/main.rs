@@ -199,6 +199,7 @@ mod tray_presence;
 // The in-VM guest service serves it too: there is no Linux tray in a guest.
 #[cfg(all(unix, any(feature = "tray", feature = "listen-vsock")))]
 mod curated_socket;
+mod lane_logs;
 // RAM-only source-volume identity is needed by default CLI launchers too.
 mod launch_images;
 mod local_projects;
@@ -810,6 +811,10 @@ fn main() {
                     Ok(ready) => {
                         println!("inference-slot: ensure ready={ready}");
                         std::process::exit(0);
+                    }
+                    Err(e) if e.starts_with("refused:") => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
                     }
                     Err(e) => {
                         eprintln!("[tillandsias] --internal-inference-slot ensure failed: {e}");
@@ -1873,9 +1878,12 @@ fn main() {
             if one_shot::timed_out() {
                 std::process::exit(one_shot::TIMEOUT_EXIT);
             }
-            if let Err(e) = result {
+            if let Err(e) = &result {
                 eprintln!("Error: {}", e);
-                std::process::exit(1);
+                std::process::exit(prompt_lane_exit_code(
+                    &result,
+                    recorded_forge_container_exit(),
+                ));
             }
             return;
         } else {
@@ -4343,6 +4351,16 @@ pub(crate) fn ensure_image_exists(
                 attempts = attempts.saturating_add(1);
                 let retry = (attempts <= image_ensure_marker::RETRY_BUDGET)
                     .then(|| image_ensure_marker::retry_delay_ms(attempts, base_ms));
+                // 2106-xvqu: the network was away; the inputs may be fine.
+                if retry.is_none() && image_ensure_marker::is_resolver_failure(&e) {
+                    if let Some(d) = marker_dir.as_deref() {
+                        let _ = image_ensure_marker::clear(d, image_name);
+                    }
+                    eprintln!(
+                        "[tillandsias] image-ensure {image_name}: build failed {attempts}×; a host name did not resolve, so the next launch builds again"
+                    );
+                    return Err(format_on_demand_image_build_error(image_tag, &e));
+                }
                 let failed_at = unix_now_secs();
                 // Remember these inputs failed, so a later ensure resumes the
                 // budget or refuses in seconds instead of building again.
@@ -8033,12 +8051,89 @@ fn launch_failure_cause(err: &str) -> &str {
         .trim()
 }
 
+/// @trace order:2975-a53i, spec:inference-engine-slots
+/// ORDER 2975-a53i: why a start that carried a GPU failed BECAUSE of the GPU,
+/// as a short token, or `None` when the failure is about something else (a
+/// missing CA file, a missing image, a bad mount). Only a GPU cause earns the
+/// CPU retry: macuahuitl 2026-12-19, an empty ca dir failed the bind mount
+/// and the lane quietly retried without the GPU, a fallback nobody asked for.
+fn gpu_failure_cause(err: &str) -> Option<&'static str> {
+    let e = launch_failure_cause(err).to_ascii_lowercase();
+    if e.contains("cdi") {
+        Some("cdi")
+    } else if [
+        "nvidia",
+        "/dev/dri",
+        "/dev/kfd",
+        "/dev/dxg",
+        "gpu",
+        "no such device",
+    ]
+    .iter()
+    .any(|k| e.contains(k))
+    {
+        Some("gpu-device")
+    } else {
+        None
+    }
+}
+
+/// ORDER 2975-a53i: the loud line a CPU fallback always prints.
+fn cpu_fallback_note(cause: &str) -> String {
+    format!("note:inference-slot:cpu-fallback:{cause}")
+}
+
+/// ORDER 2975-a53i: where the last start's fallback note is kept for the tray:
+/// `<cache_root>/inference-slot.status`, one line, removed by a start that
+/// keeps its GPU. Never written from a unit test.
+#[cfg(not(test))]
+fn inference_slot_status_path() -> PathBuf {
+    tillandsias_core::cache_root::cache_root().join("inference-slot.status")
+}
+
+fn record_inference_slot_status(note: Option<&str>) {
+    #[cfg(test)]
+    let _ = note;
+    #[cfg(not(test))]
+    {
+        let path = inference_slot_status_path();
+        match note {
+            Some(line) => {
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(&path, format!("{line}\n"));
+            }
+            None => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// ORDER 2975-a53i: the inference container bind-mounts
+/// `<certs_dir>/intermediate.crt` at /etc/tillandsias/ca.crt. A launch mints it
+/// first (ensure_ca_bundle); a caller that hands a dir without it gets a named
+/// refusal here, before podman is asked, never a failed mount.
+fn inference_ca_guard(certs_dir: &Path) -> Result<(), String> {
+    let crt = certs_dir.join("intermediate.crt");
+    if crt.is_file() {
+        return Ok(());
+    }
+    Err(format!(
+        "refused:inference-slot:ca-missing:{}\n  remedy: start Tillandsias once (it creates the CA), \
+         or pass the directory that holds intermediate.crt",
+        crt.display()
+    ))
+}
+
 /// ORDER 2283-u8m6 (coordinator p0, 2026-11-24). Start inference; when it fails
-/// with a GPU device attached, retry ONCE without it and say so in one line.
+/// BECAUSE of the GPU device attached, retry ONCE without it and say so.
 /// v56.11.23.1 on lenovinha: crun refused a CDI mount under --userns=keep-id and
 /// the whole lane exited 1 for an optional accelerator. A failure with no GPU in
-/// the argv is returned as it always was. `build` is called again for the retry
-/// so the tier, the engine library and the device agree.
+/// the argv, or one whose cause is not the GPU (2975-a53i), is returned as it
+/// always was. `build` is called again for the retry so the tier, the engine
+/// library and the device agree.
 async fn start_inference_with<B, R, F>(build: B, mut run: R) -> Result<String, String>
 where
     B: Fn() -> Vec<String>,
@@ -8048,12 +8143,15 @@ where
     let args = build();
     let gpu = argv_carries_gpu(&args);
     match run(args).await {
-        Err(err) if gpu => {
+        Err(err) if gpu && gpu_failure_cause(&err).is_some() => {
+            let cause = gpu_failure_cause(&err).unwrap_or("gpu-device");
             withhold_inference_gpu();
+            let note = cpu_fallback_note(cause);
             eprintln!(
-                "[tillandsias] inference could not start with the GPU ({}); running it on CPU for this session",
+                "{note}\n[tillandsias] inference could not start with the GPU ({}); running it on CPU for this session",
                 launch_failure_cause(&err)
             );
+            record_inference_slot_status(Some(&note));
             run(build()).await.map_err(|cpu_err| {
                 format!(
                     "{cpu_err}\n(first attempt, with the GPU: {})",
@@ -8061,18 +8159,41 @@ where
                 )
             })
         }
+        Ok(id) => {
+            if gpu {
+                record_inference_slot_status(None);
+            }
+            Ok(id)
+        }
         other => other,
     }
 }
 
+/// ORDER 2975-a53i: the CA guard, then the start. Split from the podman client
+/// so the litmus drives it with a stub runner.
+async fn start_inference_checked<B, R, F>(
+    certs_dir: &Path,
+    build: B,
+    run: R,
+) -> Result<String, String>
+where
+    B: Fn() -> Vec<String>,
+    R: FnMut(Vec<String>) -> F,
+    F: std::future::Future<Output = Result<String, String>>,
+{
+    inference_ca_guard(certs_dir)?;
+    start_inference_with(build, run).await
+}
+
 async fn start_inference_container(
     client: &PodmanClient,
+    certs_dir: &Path,
     stage: &str,
     container_name: &str,
     build: impl Fn() -> Vec<String>,
     debug: bool,
 ) -> Result<String, String> {
-    start_inference_with(build, |args| async move {
+    start_inference_checked(certs_dir, build, |args| async move {
         client
             .run_container_observed(stage, container_name, &args, debug)
             .await
@@ -11788,6 +11909,10 @@ async fn cleanup_shared_stack_if_no_running_forge(
         );
         return;
     }
+    // 2949-5itv: fold the lane's router.decision spans into ONE aggregate
+    // summary line (counts only; operator 2026-12-19 "summary only") and
+    // destroy the per-turn files before the shared stack goes.
+    lane_logs::capture_before_teardown(project_name);
     remove_shared_stack_containers(client).await;
 }
 
@@ -12521,6 +12646,30 @@ fn build_opencode_forge_args(
                     forge_curated_metrics_socket()
                 ),
             ]);
+        }
+        // 2949-5itv: without the metrics socket, the router's spans go to a
+        // per-forge host dir that the lane teardown folds into one aggregate
+        // summary and then removes; an orphan from a crash is swept here.
+        else {
+            let lane_dir = lane_logs::host_dir(project_name);
+            let instance = lane_logs::instance_name(raw_instance.as_deref());
+            lane_logs::sweep_orphan(&lane_dir, &instance);
+            let dir = lane_logs::forge_decisions_dir(&lane_dir, &instance);
+            if std::fs::create_dir_all(&dir).is_ok() {
+                args.extend([
+                    "--mount".into(),
+                    format!(
+                        "type=bind,source={},target={}",
+                        dir.display(),
+                        lane_logs::FORGE_LANE_LOG_DIR
+                    ),
+                    "--env".into(),
+                    format!(
+                        "OPENCODE_ROUTER_DECISION_FILE={}",
+                        lane_logs::forge_decisions_file()
+                    ),
+                ]);
+            }
         }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
         #[cfg(feature = "host-services")]
@@ -15542,35 +15691,18 @@ fn ensure_inference_current(debug: bool) -> Result<&'static str, String> {
     }
     let version = VERSION.trim();
     let want = versioned_image_tag("inference", version);
-    let (state, removed) = inference_freshness::retire_stale_inference(&want);
-    if !state.needs_recreate() {
-        return Ok(state.token());
-    }
-    eprintln!(
-        "[tillandsias] tillandsias-inference is {} ({state:?}); recreating it as {want}",
-        state.token()
-    );
-    if !removed {
-        return Err(format!(
-            "refused:inference-ensure:remove-failed:{}\n  \
-             why: tillandsias-inference is {} and podman did not remove it, so a recreate \
-             would reuse the stale container.\n  \
-             remedy: read `podman inspect tillandsias-inference` and `podman logs \
-             tillandsias-inference`, remove it with `podman rm --force tillandsias-inference`, \
-             then re-run `tillandsias --ensure-enclave`.",
-            state.token(),
-            state.token()
-        ));
-    }
-    let root = resolve_runtime_asset_root(version, debug)?;
-    ensure_versioned_images(&root, &["inference"], version, debug)?;
-    let rt = podman_runtime()?;
-    let client = PodmanClient::new();
-    let certs_dir = PathBuf::from(ca_dir());
-    rt.block_on(ensure_inference_for_launch(
-        &client, &certs_dir, version, debug,
-    ))?;
-    Ok("recreated")
+    // 2975-gvgd: absent -> create, unknown -> named refusal, never ok:.
+    inference_freshness::ensure_with(&want, || {
+        let root = resolve_runtime_asset_root(version, debug)?;
+        ensure_versioned_images(&root, &["inference"], version, debug)?;
+        let rt = podman_runtime()?;
+        let client = PodmanClient::new();
+        let certs_dir = PathBuf::from(ca_dir());
+        rt.block_on(ensure_inference_for_launch(
+            &client, &certs_dir, version, debug,
+        ))
+        .map(|_| ())
+    })
 }
 
 /// The STATE token out of the publisher's `sync-state:<state>:<epoch>` line.
@@ -16039,6 +16171,7 @@ fn run_status_check(debug: bool) -> Result<(), String> {
         } else {
             start_inference_container(
                 &client,
+                &certs_dir,
                 "status-inference",
                 "tillandsias-inference",
                 || build_inference_run_args(&certs_dir, &inference_image, true),
@@ -19596,6 +19729,9 @@ async fn run_delegated_agent_container(
             {
                 infrastructure_errors.push(err);
             }
+            // 2987-fmev: the json report path records the container's code
+            // the same way, so main maps it identically.
+            record_forge_container_status(&output.status);
             let transcript = String::from_utf8_lossy(&output.stdout);
             if output.stdout_truncated {
                 infrastructure_errors.push(
@@ -19842,9 +19978,12 @@ async fn run_agent_container_attached(
 
     let attached = attached_run_args(args);
     let Some(config) = delegated else {
-        return client
-            .run_container_attached_observed(stage, container_name, &attached, debug)
-            .await;
+        let status = client
+            .run_container_attached_status(stage, container_name, &attached, debug)
+            .await?;
+        // 2985-5hq4: keep the container's own code for main's exit status.
+        record_forge_container_status(&status);
+        return tillandsias_podman::observe_attached_status(stage, container_name, status, debug);
     };
 
     let report = run_delegated_agent_container(
@@ -19938,6 +20077,108 @@ mod lane_stop_at_forge_launch_tests {
         assert!(
             body[agent..].contains("cleanup_shared_stack_if_no_running_forge("),
             "cleanup runs after both branches"
+        );
+    }
+}
+
+/// 2985-5hq4: the forge container's own non-zero exit, recorded by
+/// `run_agent_container_attached` so main can pass it through.
+static FORGE_CONTAINER_EXIT: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+
+fn record_forge_container_exit(code: Option<i32>, signal: Option<i32>) {
+    if let Some(c) = code.or(signal.map(|n| 128 + n)).filter(|c| *c != 0) {
+        let _ = FORGE_CONTAINER_EXIT.set(c);
+    }
+}
+
+/// 2987-fmev: the one recorder both attached paths (plain and
+/// `TILLANDSIAS_AGENT_RESULT_FORMAT=json`) call with the container's status.
+fn record_forge_container_status(status: &std::process::ExitStatus) {
+    record_forge_container_exit(status.code(), {
+        #[cfg(unix)]
+        {
+            std::os::unix::process::ExitStatusExt::signal(status)
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    });
+}
+
+fn recorded_forge_container_exit() -> Option<i32> {
+    FORGE_CONTAINER_EXIT.get().copied()
+}
+
+/// Process exit status of an `--opencode [--prompt]` run.
+///
+/// | code  | meaning                                             |
+/// |-------|-----------------------------------------------------|
+/// | 0     | success                                             |
+/// | 1     | host-side failure (podman, image, stack, cleanup);  |
+/// |       | also a recorded 125/126/127 (see below)             |
+/// | 2     | usage error                                         |
+/// | 4     | supervisor idle-continue cap / stall                |
+/// | 5     | agent reported BLOCKED                              |
+/// | 75    | provider usage limit                                |
+/// | 128+n | forge killed by signal n                            |
+///
+/// `container` is the forge container's recorded non-zero exit; a failure
+/// with none (the container never ran, or exited 0) is host-side → 1.
+/// 125/126/127 are podman's own "could not run" codes (125 podman error,
+/// 126 not executable, 127 not found) → 1. The harness inside the container
+/// can also exit 126/127 itself; that too is a "couldn't run" failure, so 1
+/// is consistent. podman's code stays visible in the existing error text
+/// ("attached command exited with status N"). Plain and json delegated runs
+/// record the code through the same `record_forge_container_status`.
+/// Out-of-range codes clamp to 1..=255.
+fn prompt_lane_exit_code(outcome: &Result<(), String>, container: Option<i32>) -> i32 {
+    match (outcome, container) {
+        (Ok(()), _) => 0,
+        (Err(_), Some(125..=127)) => 1,
+        (Err(_), Some(c)) if c > 0 => c.min(255),
+        (Err(_), _) => 1,
+    }
+}
+
+#[cfg(test)]
+mod prompt_lane_exit_code_tests {
+    use super::prompt_lane_exit_code;
+
+    /// litmus:headless-prompt-exit-code-passthrough (2985-5hq4).
+    #[test]
+    fn headless_prompt_exit_code_passthrough() {
+        let failed: Result<(), String> = Err("[OpenCode] forge session exited".into());
+        assert_eq!(prompt_lane_exit_code(&Ok(()), None), 0);
+        for code in [4, 5, 75, 137] {
+            assert_eq!(prompt_lane_exit_code(&failed, Some(code)), code);
+        }
+        // Host-side failure: no container exit recorded.
+        assert_eq!(prompt_lane_exit_code(&failed, None), 1);
+        // Defensive clamps.
+        assert_eq!(prompt_lane_exit_code(&failed, Some(300)), 255);
+        assert_eq!(prompt_lane_exit_code(&failed, Some(-3)), 1);
+        // 2987-fmev: podman's own "could not run" codes are host-side.
+        for code in [125, 126, 127] {
+            assert_eq!(prompt_lane_exit_code(&failed, Some(code)), 1, "{code}");
+        }
+        // 2987-fmev: the json delegated path records through the same
+        // recorder as the plain attached path.
+        let src = include_str!("main.rs");
+        let body_of = |name: &str| {
+            let b = src
+                .split(&["async fn ", name, "("].concat())
+                .nth(1)
+                .unwrap_or_else(|| panic!("{name}"));
+            b[..b.find("\n}\n").expect("end of fn")].to_string()
+        };
+        let call = ["record_forge_container_status", "(&"].concat();
+        assert!(
+            body_of("run_delegated_agent_container")
+                .contains(&[call.as_str(), "output.status)"].concat())
+        );
+        assert!(
+            body_of("run_agent_container_attached").contains(&[call.as_str(), "status)"].concat())
         );
     }
 }
@@ -20274,6 +20515,7 @@ fn run_opencode_mode(
         } else {
             start_inference_container(
                 &client,
+                &certs_dir,
                 "opencode-inference",
                 "tillandsias-inference",
                 || build_inference_run_args(&certs_dir, &versioned_image_tag("inference", version), false),
@@ -22328,6 +22570,7 @@ pub(crate) fn run_opencode_web_mode(
         } else {
             start_inference_container(
                 &client,
+                &certs_dir,
                 "opencode-web-inference",
                 "tillandsias-inference",
                 || {
@@ -23531,6 +23774,7 @@ async fn ensure_inference_for_launch(
     } else {
         start_inference_container(
             client,
+            certs_dir,
             "forge-launch-inference",
             "tillandsias-inference",
             || {
@@ -23543,7 +23787,14 @@ async fn ensure_inference_for_launch(
             debug,
         )
         .await
-        .map_err(|e| format!("[forge-launch] failed to start inference: {e}"))?;
+        .map_err(|e| {
+            // 2975-a53i: a named refusal stays at the start of the line.
+            if e.starts_with("refused:") {
+                e
+            } else {
+                format!("[forge-launch] failed to start inference: {e}")
+            }
+        })?;
     }
     Ok(())
 }
@@ -25616,17 +25867,15 @@ fn maybe_spawn_vsock_listener(
                     // run the transition funnel (LoginStatePush + cloud
                     // refresh on the logged-in flip). Baseline resets so the
                     // next heavy tick re-derives presence cleanly.
-                    let handle = tokio::task::spawn_blocking(|| {
-                        remote_projects::probe_github_username(false)
+                    let observed = tokio::task::spawn_blocking(|| {
+                        remote_projects::resolve_github_login(false)
                     })
                     .await
-                    .unwrap_or(None);
+                    .unwrap_or_else(|e| {
+                        remote_projects::CredentialObservation::Unreachable(e.to_string())
+                    });
                     login_probe_state
-                        .apply_login_transition(
-                            handle.is_some(),
-                            handle,
-                            vsock_server::fetch_cloud_projects,
-                        )
+                        .apply_login_observation(observed, vsock_server::fetch_cloud_projects)
                         .await;
                     last_presence = None;
                     continue;
@@ -25732,18 +25981,16 @@ fn maybe_spawn_vsock_listener(
                 // Presence changed (or first observation): resolve the handle
                 // with the containerized probe, then push (change-gated in
                 // set_login_state).
-                let handle =
-                    tokio::task::spawn_blocking(|| remote_projects::probe_github_username(false))
+                let observed =
+                    tokio::task::spawn_blocking(|| remote_projects::resolve_github_login(false))
                         .await
-                        .unwrap_or(None);
+                        .unwrap_or_else(|e| {
+                            remote_projects::CredentialObservation::Unreachable(e.to_string())
+                        });
                 // Order 276: the transition funnel also refreshes + pushes
                 // cloud projects when this observation flips to logged-in.
                 login_probe_state
-                    .apply_login_transition(
-                        handle.is_some(),
-                        handle,
-                        vsock_server::fetch_cloud_projects,
-                    )
+                    .apply_login_observation(observed, vsock_server::fetch_cloud_projects)
                     .await;
                 last_presence = Some(presence);
             }
@@ -28283,6 +28530,90 @@ mod tests {
             err.contains("cpu start failed too") && err.contains("crun: mount_setattr"),
             "{err}"
         );
+    }
+
+    /// ORDER 2975-a53i litmus arm 1: an empty ca dir is the named refusal, and
+    /// podman (the stub runner) is never asked, so there is no GPU-less retry.
+    #[tokio::test]
+    async fn inference_slot_empty_ca_dir_is_refused_with_no_cpu_retry() {
+        let ca = tempfile::tempdir().unwrap();
+        let mut n = 0;
+        let err = start_inference_checked(ca.path(), fake_inference_argv, |_| {
+            n += 1;
+            async { Ok::<_, String>("id".to_string()) }
+        })
+        .await
+        .unwrap_err();
+        assert!(
+            err.starts_with(&format!(
+                "refused:inference-slot:ca-missing:{}",
+                ca.path().join("intermediate.crt").display()
+            )),
+            "{err}"
+        );
+        assert!(err.contains("remedy:"), "{err}");
+        assert_eq!(n, 0, "podman is not asked");
+        assert!(!inference_gpu_withheld(), "no CPU fallback");
+        // And a non-GPU failure WITH a GPU argv (the old shape of this bug: the
+        // ca bind mount failing) is returned untouched, never retried on CPU.
+        let mut calls = 0;
+        let mount = "stage 'x' failed\nstderr: Error: statfs /home/u/.cache/tillandsias/ca/intermediate.crt: no such file or directory";
+        let err = start_inference_with(fake_inference_argv, |_| {
+            calls += 1;
+            async move { Err::<String, _>(mount.to_string()) }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!((err.as_str(), calls), (mount, 1));
+        assert!(!inference_gpu_withheld());
+    }
+
+    /// ORDER 2975-a53i litmus arm 2: a GPU device error falls back once, with
+    /// the note naming its cause.
+    #[tokio::test]
+    async fn inference_slot_gpu_device_error_falls_back_with_the_note() {
+        let ca = tempfile::tempdir().unwrap();
+        std::fs::write(ca.path().join("intermediate.crt"), "pem").unwrap();
+        let cdi = "stage 'x' failed\nstderr: Error: setting up CDI devices: unresolvable CDI devices nvidia.com/gpu=all";
+        let mut calls = Vec::new();
+        let out = start_inference_checked(ca.path(), fake_inference_argv, |args| {
+            calls.push(argv_carries_gpu(&args));
+            async move {
+                if argv_carries_gpu(&args) {
+                    Err(cdi.to_string())
+                } else {
+                    Ok("id".to_string())
+                }
+            }
+        })
+        .await;
+        assert_eq!(out.as_deref(), Ok("id"));
+        assert_eq!(calls, [true, false]);
+        assert_eq!(gpu_failure_cause(cdi), Some("cdi"));
+        assert_eq!(gpu_failure_cause(CRUN_REFUSAL), Some("gpu-device"));
+        assert_eq!(
+            cpu_fallback_note("cdi"),
+            "note:inference-slot:cpu-fallback:cdi"
+        );
+        assert_eq!(effective_inference_tier(), "cpu");
+    }
+
+    /// ORDER 2975-a53i litmus arm 3 (control): CA present, GPU starts, one call,
+    /// the GPU kept.
+    #[tokio::test]
+    async fn inference_slot_normal_path_is_unchanged() {
+        let ca = tempfile::tempdir().unwrap();
+        std::fs::write(ca.path().join("intermediate.crt"), "pem").unwrap();
+        let mut calls = Vec::new();
+        let out = start_inference_checked(ca.path(), fake_inference_argv, |args| {
+            calls.push(argv_carries_gpu(&args));
+            async { Ok::<_, String>("id".to_string()) }
+        })
+        .await;
+        assert_eq!(out.as_deref(), Ok("id"));
+        assert_eq!(calls, [true]);
+        assert!(!inference_gpu_withheld());
+        assert!(inference_ca_guard(ca.path()).is_ok());
     }
 
     /// The REAL builder, withheld: no accelerator, and the tier it states (the
@@ -33465,6 +33796,54 @@ mod tests {
             2,
             "vault and no-vault login builders must both mount the provider cache"
         );
+    }
+
+    /// ORDER 805-r5ik: closing the sign-in terminal (SIGHUP) removes the login
+    /// container. The guard exits the process, so a child of this test holds it.
+    #[cfg(unix)]
+    #[test]
+    fn closing_the_sign_in_terminal_removes_the_login_container() {
+        use std::os::unix::fs::PermissionsExt;
+        const CHILD: &str = "TILLANDSIAS_FIXTURE_LOGIN_GUARD_READY";
+        if let Some(ready) = std::env::var_os(CHILD) {
+            let _guard = LoginContainerCleanup::new("fixture-login-1".to_string(), false);
+            std::fs::write(ready, "").unwrap();
+            std::thread::sleep(Duration::from_secs(60));
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (shim, calls, ready) = (
+            dir.path().join("podman"),
+            dir.path().join("calls"),
+            dir.path().join("ready"),
+        );
+        std::fs::write(
+            &shim,
+            format!("#!/bin/sh\necho \"$*\" >> '{}'\n", calls.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let module = module_path!().split_once("::").unwrap().1;
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(format!(
+                "{module}::closing_the_sign_in_terminal_removes_the_login_container"
+            ))
+            .env(CHILD, &ready)
+            .env("TILLANDSIAS_PODMAN_BIN", &shim)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !ready.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ready.exists(), "the child never took the guard");
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGHUP) };
+        let status = child.wait().unwrap();
+        let calls = std::fs::read_to_string(&calls).unwrap_or_default();
+        assert!(calls.contains("rm -f fixture-login-1"), "{status}: {calls}");
+        assert_eq!(status.code(), Some(128 + libc::SIGHUP));
     }
 
     #[test]

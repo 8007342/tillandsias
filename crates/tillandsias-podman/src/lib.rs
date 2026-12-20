@@ -56,6 +56,7 @@ pub use client::ServiceHealth;
 pub use client::container_exists_sync;
 pub use client::image_exists_sync;
 pub use client::network_exists_sync;
+pub use client::observe_attached_status;
 pub use client::podman_available_sync;
 pub use client::stop_container_sync;
 pub use container_spec::ContainerHandle;

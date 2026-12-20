@@ -31,6 +31,10 @@ SWAP_SIZE_GB="${SWAP_SIZE_GB:-}"
 SYSTEMCTL="${TILLANDSIAS_SWAP_SYSTEMCTL:-systemctl}"
 PROC_SWAPS="${TILLANDSIAS_SWAP_PROC_SWAPS:-/proc/swaps}"
 LEASE_GLOB="${TILLANDSIAS_SWAP_LEASE_GLOB:-/run/user/*/tillandsias}"
+MEMINFO="${TILLANDSIAS_SWAP_MEMINFO:-/proc/meminfo}"
+# 2981-3ueb: the TOTAL of every per-launch swapfile is capped, by default at
+# twice the RAM: macuahuitl held 23 files of 8-24 GB (352 GB) at once.
+SWAP_TOTAL_CAP_GB="${SWAP_TOTAL_CAP_GB:-}"
 
 valid_id() {
     [[ "${1:-}" =~ ^[A-Za-z0-9-]{1,64}$ ]] && return 0
@@ -56,7 +60,51 @@ size_for_free_gb() {
 }
 
 free_gb() { df -B1 --output=avail "$1" 2>/dev/null | awk 'NR == 2 { print int($1 / 1000000000) }'; }
-active() { awk -v f="$1" '$1 == f { found = 1 } END { exit !found }' "$PROC_SWAPS"; }
+
+# 2981-3ueb: /proc/swaps names a swapfile by its path INSIDE the mount it lives
+# on (/swap/tillandsias-x for /srv/fastbuild/swap/tillandsias-x), so comparing
+# the full path never matched and every stop, reap and gc skipped swapoff. Our
+# files are named tillandsias-<id> and live only in $SWAP_DIR: match by name.
+active() {
+    awk -v n="${1##*/}" 'NR > 1 { b = $1; sub(/.*\//, "", b); if (b == n) found = 1 } END { exit !found }' "$PROC_SWAPS"
+}
+
+# swapoff, treating only "this is not an active swap" as already off.
+swap_off() {
+    local err
+    err="$(swapoff "$1" 2>&1)" && return 0
+    case "$err" in *"Invalid argument"*|*"not a swap"*|*"No such file"*) return 0 ;; esac
+    echo "refused:swapoff:$1:${err//$'\n'/ }"
+    return 4
+}
+
+total_cap_gb() {
+    if [ -n "$SWAP_TOTAL_CAP_GB" ]; then echo "$SWAP_TOTAL_CAP_GB"; return; fi
+    awk '/^MemTotal:/ { print int($2 * 1024 * 2 / 1000000000) }' "$MEMINFO" 2>/dev/null
+}
+
+used_gb() { # every per-launch swapfile in $SWAP_DIR, rounded up
+    local f t=0
+    for f in "$SWAP_DIR"/tillandsias-*; do
+        [ -e "$f" ] || continue
+        t=$(( t + ( $(stat -c %s -- "$f" 2>/dev/null || echo 0) + 999999999 ) / 1000000000 ))
+    done
+    echo "$t"
+}
+
+# The tier for this free space, stepped down until the total stays under the cap.
+size_capped() {
+    local free="$1" size cap used t1 t2 t3 s
+    size="$(size_for_free_gb "$free")" || return 3
+    cap="$(total_cap_gb)"; used="$(used_gb)"
+    [ -n "$cap" ] && [ "$cap" -gt 0 ] || { echo "$size"; return 0; }
+    IFS=: read -r t1 t2 t3 <<<"$SWAP_TIERS_GB"
+    for s in $size $t3 $t2 $t1; do
+        [ "$s" -le "$size" ] && [ $(( used + s )) -le "$cap" ] && { echo "$s"; return 0; }
+    done
+    echo "refused:swap-total-cap:used=${used}GB cap=${cap}GB smallest=${t1}GB" >&2
+    return 3
+}
 
 cmd_start() {
     valid_id "$1" || return 2
@@ -64,7 +112,7 @@ cmd_start() {
     mkdir -p "$SWAP_DIR" && chmod 700 "$SWAP_DIR"
     if active "$f"; then echo "ok:swap-start:$1:already-active"; return 0; fi
     rm -f "$f"
-    size="$(size_for_free_gb "$(free_gb "$SWAP_DIR")")" || return 3
+    size="$(size_capped "$(free_gb "$SWAP_DIR")")" || return 3
     fs="$(stat -f -c %T "$SWAP_DIR" 2>/dev/null)"
     if [ "$fs" = btrfs ] && btrfs filesystem mkswapfile --help >/dev/null 2>&1; then
         # sets NODATACOW and allocates fully (verified, design §9.1)
@@ -85,18 +133,21 @@ cmd_start() {
 cmd_stop() {
     valid_id "$1" || return 2
     local f="$SWAP_DIR/tillandsias-$1"
-    if active "$f"; then swapoff "$f" || { echo "refused:swapoff:$f"; return 4; }; fi
-    rm -f "$f"
+    # Unconditionally: a missed match left 23 files active and unremovable.
+    swap_off "$f" || return 4
+    if [ -e "$f" ] && ! rm -f "$f" 2>/dev/null; then echo "refused:swap-stop:rm:$f"; return 4; fi
     echo "ok:swap-stop:$1"
 }
 
 cmd_reap() {
-    local f n=0
+    local f n=0 bad=0
     for f in "$SWAP_DIR"/tillandsias-*; do
         [ -e "$f" ] || continue
         active "$f" && continue
-        rm -f "$f" && n=$((n + 1))
+        if rm -f "$f" 2>/dev/null; then n=$((n + 1)); else bad=$((bad + 1)); fi
     done
+    # A failed rm is never an ok: (it hid 352 GB for days, 2981-3ueb).
+    if [ "$bad" -gt 0 ]; then echo "refused:swap-reap:rm-failed=$bad:removed=$n"; return 4; fi
     echo "ok:swap-reap:removed=$n"
 }
 
@@ -126,15 +177,20 @@ cmd_gc() {
     # systemd still knows in ANY state counts as live; so does a held lease.
     # Only "$SWAP_DIR/tillandsias-<valid id>" is ever considered.
     units="$("$SYSTEMCTL" list-units 'tillandsias-swap@*' --all --no-legend --plain 2>/dev/null)" || { echo "refused:swap-gc:list-units:stopped=$n"; return 4; }
+    local bad=0
     while read -r f _; do
-        case "$f" in "$SWAP_DIR"/tillandsias-*) ;; *) continue ;; esac
+        # /proc/swaps is mount-relative (2981-3ueb): ours by NAME, in $SWAP_DIR.
+        case "${f##*/}" in tillandsias-*) ;; *) continue ;; esac
+        f="$SWAP_DIR/${f##*/}"
+        [ -e "$f" ] || continue
         id="${f#"$SWAP_DIR"/tillandsias-}"
         valid_id "$id" >/dev/null || continue
         awk -v u="tillandsias-swap@$id.service" '$1 == u { found = 1 } END { exit !found }' <<<"$units" && continue
         lease_held "$id" && continue
-        swapoff "$f" || { echo "refused:swapoff:$f"; continue; }
-        rm -f "$f" && o=$((o + 1))
+        swap_off "$f" || { bad=$((bad + 1)); continue; }
+        if rm -f "$f" 2>/dev/null; then o=$((o + 1)); else echo "refused:swap-gc:rm:$f"; bad=$((bad + 1)); fi
     done < <(awk 'NR > 1 { print $1 }' "$PROC_SWAPS")
+    if [ "$bad" -gt 0 ]; then echo "refused:swap-gc:failed=$bad:stopped=$n:orphans=$o"; return 4; fi
     echo "ok:swap-gc:stopped=$n:orphans=$o"
 }
 
@@ -144,5 +200,6 @@ case "${1:-}" in
     reap) cmd_reap ;;
     gc) cmd_gc ;;
     size-for-free-gb) size_for_free_gb "${2:-0}" ;;  # test seam: pure policy
+    size-capped) size_capped "${2:-0}" ;;            # test seam: policy + total cap
     *) echo "usage: tillandsias-swap start|stop <id> | reap | gc"; exit 64 ;;
 esac

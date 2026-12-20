@@ -1,5 +1,5 @@
 # @trace spec:inference-policy-router
-# @trace order:2935-w5e4, order:2953-a6cq
+# @trace order:2935-w5e4, order:2953-a6cq, order:2976-aghe
 #
 # Operator incident 2026-12-17 21:38 macuahuitl (linux-cuda, A5000 24.5 GB):
 # the router cold-loaded Qwen3.6-35B-A3B-MTP beside a resident Qwen4-35B-A3B;
@@ -21,12 +21,12 @@ critical_path:
   - step: "resident-only large routing, re-apply after drift, bounded retries before streaming"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-resident-guard.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:router-resident-guard:20 arms"
+    expected_behavior: "ok:router-resident-guard:21 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "twenty arms: OVERFLOW, NO-SECOND, BUSY, SMALL-NOFIT, EVICT-ALL, WRONG-CTX, RETRY-OK, EXHAUSTED, STREAM, IDENTICAL, UNKNOWN-CTX, KVU-SEQ, NO-CLASSIFIER, RELAY-FITS, KV-NOFIT, KV-Q8, RAM-SHORT, RELAY-NULL, KV-SHARED, KV-PARITY"
+  expected_log: "twenty-one arms: OVERFLOW, NO-SECOND, BUSY, SMALL-NOFIT, EVICT-ALL, WRONG-CTX, RETRY-OK, EXHAUSTED, STREAM, IDENTICAL, UNKNOWN-CTX, KVU-SEQ, NO-CLASSIFIER, RELAY-FITS, KV-NOFIT, KV-Q8, RAM-SHORT, RELAY-NULL, KV-SHARED, KV-PARITY, CLASSIFIER-CACHE-RAM"
   log_fields:
     spec: "inference-policy-router"
     test: "router-resident-guard"

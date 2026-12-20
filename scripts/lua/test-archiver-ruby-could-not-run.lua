@@ -27,7 +27,7 @@ local stub = T:scratch()
 fs.write(stub.rel .. "/ruby", "#!/usr/bin/env bash\necho \"tillandsias: brew install ruby failed (attestation verification is REQUIRED).\" >&2\necho \"tillandsias: 'ruby' is not installed.\" >&2\nexit 127\n")
 fs.write(stub.rel .. "/toolbox", "#!/usr/bin/env bash\nexit 1\n")
 local r = proc.run{ argv = { SH, "-s", "--", stub.abs }, cwd = ROOT, env = E, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 300000,
-    stdin = 'chmod +x "$1"/ruby "$1"/toolbox\nPATH="$1:$PATH"\nexec ./scripts/archive-plan-packets.sh --check </dev/null 2>&1\n' }
+    stdin = 'chmod +x "$1"/ruby "$1"/toolbox\nPATH="$(cd "$1" && pwd):$PATH"\nexec ./scripts/archive-plan-packets.sh --check </dev/null 2>&1\n' }
 local o = (r.stdout or "") .. (r.stderr or "")
 local why = "rc=" .. tostring(r.code) .. " " .. o:sub(1, 500)
 T:arm("1 an unusable ruby is could-not-run, exit 3", r.code == 3, why)

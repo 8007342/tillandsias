@@ -21,7 +21,8 @@ use tillandsias_core::experts_probe::{
     ProbeTask, RunResult, RuntimeFault, classify_runtime, demote,
 };
 use tillandsias_core::experts_rungs::{
-    CatalogRole, DeviceKind, MeasuredDevice, Measurement, default_catalog,
+    Availability, CatalogRole, DeviceKind, MeasuredDevice, Measurement, ModelInventory,
+    default_catalog,
 };
 
 /// Where the probe records live on this host.
@@ -39,16 +40,59 @@ pub(crate) fn load_cache() -> ProbeCache {
         .unwrap_or_default()
 }
 
+/// Pure (2978-9rkv): the llama.cpp backend the host Lemonade serves a GPU of
+/// `vendor` with, from its system-info: the default one, else any installed
+/// one, that lists that vendor's GPU. Vulkan on an NVIDIA host can list only
+/// `cpu`. Without an answer it is vulkan, as before.
+fn gpu_backend(system_info: Option<&str>, vendor: &str) -> String {
+    let v: serde_json::Value = system_info
+        .and_then(|b| serde_json::from_str(b).ok())
+        .unwrap_or_default();
+    let llama = &v["recipes"]["llamacpp"];
+    let gpu = ["nvidia", "amd", "intel"]
+        .iter()
+        .find(|v| vendor.contains(**v))
+        .map(|v| format!("{v}_gpu"));
+    let serves = |b: &serde_json::Value| {
+        b["state"] == "installed"
+            && b["devices"]
+                .as_array()
+                .is_some_and(|ds| ds.iter().any(|d| d.as_str() == gpu.as_deref()))
+    };
+    let default = llama["default_backend"].as_str().unwrap_or("");
+    let backends = llama["backends"].as_object();
+    backends
+        .filter(|bs| bs.get(default).is_some_and(serves))
+        .map(|_| default)
+        .or_else(|| {
+            backends?
+                .iter()
+                .find(|(_, b)| serves(b))
+                .map(|(k, _)| k.as_str())
+        })
+        .unwrap_or("vulkan")
+        .to_string()
+}
+
+/// The host Lemonade's system-info body, when it answers.
+fn read_system_info() -> Option<String> {
+    crate::lemonade_host::lemonade_call("GET", "/api/v1/system-info", None, Duration::from_secs(5))
+        .ok()
+        .filter(|(c, _)| *c == 200)
+        .map(|(_, b)| b)
+}
+
 /// The engine that serves a device class (design 4.4).
-pub(crate) fn engine_for(d: &MeasuredDevice) -> &'static str {
+pub(crate) fn engine_for(d: &MeasuredDevice, system_info: Option<&str>) -> String {
     match (d.kind, d.vendor.as_str()) {
         (DeviceKind::Cpu, _) => "llama.cpp-cpu",
         (DeviceKind::Metal, _) => "llama.cpp-metal",
         (DeviceKind::Npu, v) if v.contains("intel") => "openvino",
         (DeviceKind::Npu, v) if v.contains("amd") => "fastflowlm",
         (DeviceKind::Npu, _) => "npu-unknown",
-        _ => "llama.cpp-vulkan",
+        (_, v) => return format!("llama.cpp-{}", gpu_backend(system_info, v)),
     }
+    .into()
 }
 
 /// The kernel module whose version keys a device's records.
@@ -83,13 +127,15 @@ pub(crate) fn engine_version(health: Option<&str>) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-/// The versions in force now, per device. Reads files only; loads nothing.
+/// The versions in force now, per device. Reads files, and asks the host
+/// Lemonade for its system-info when it answered health; loads nothing.
 pub(crate) fn versions_now(
     m: &Measurement,
     health: Option<&str>,
 ) -> BTreeMap<String, DeviceVersions> {
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
     let ev = engine_version(health);
+    let si = health.and_then(|_| read_system_info());
     m.devices
         .iter()
         .map(|d| {
@@ -99,7 +145,7 @@ pub(crate) fn versions_now(
             (
                 d.id.clone(),
                 DeviceVersions {
-                    engine: engine_for(d).into(),
+                    engine: engine_for(d, si.as_deref()),
                     engine_version: ev.clone(),
                     driver_version: driver_version(module.as_deref(), &kernel),
                 },
@@ -242,6 +288,7 @@ pub(crate) fn save_cache(cache: &ProbeCache) -> Result<(), String> {
 /// on its licence): `engine-missing`.
 struct LemonadeBackend {
     health: Option<String>,
+    system_info: Option<String>,
 }
 
 /// Pure: the process that serves `model`, from the host Lemonade's health body.
@@ -265,9 +312,8 @@ fn real_load_s(before: Option<&str>, after: &str, model: &str, took_s: f64) -> O
 
 impl LemonadeBackend {
     fn call(&self, method: &str, path: &str, body: Option<&str>) -> Result<String, BackendError> {
-        match crate::lemonade_host::http_call(
-            crate::lemonade_host::PROBE_HOST,
-            crate::lemonade_host::PROBE_PORT,
+        // 2977-45dt: the host port, else inside the inference container.
+        match crate::lemonade_host::lemonade_call(
             method,
             path,
             body,
@@ -332,10 +378,15 @@ impl ProbeBackend for LemonadeBackend {
         let backend = match d.kind {
             DeviceKind::Cpu => "cpu",
             DeviceKind::Metal => "metal",
-            DeviceKind::IntegratedGpu | DeviceKind::DiscreteGpu => "vulkan",
+            DeviceKind::IntegratedGpu | DeviceKind::DiscreteGpu => {
+                &gpu_backend(self.system_info.as_deref(), &d.vendor)
+            }
             DeviceKind::Npu => {
                 return Err(BackendError::EngineMissing {
-                    detail: format!("{} has no engine through the host Lemonade", engine_for(d)),
+                    detail: format!(
+                        "{} has no engine through the host Lemonade",
+                        engine_for(d, None)
+                    ),
                 });
             }
         };
@@ -455,7 +506,19 @@ pub(crate) fn run_cli(args: &[String], tier: &str) -> i32 {
         Ok(x) => x,
         Err(code) => return code,
     };
-    let backend = LemonadeBackend { health };
+    // 2978-9rkv: name the missing model here; otherwise its failed load reads as
+    // an engine that is not running.
+    let inventory = crate::experts_inventory::read_host_inventory();
+    if inventory.sources.contains(&"lemonade")
+        && inventory.availability(&model) == Availability::NeedsDownload
+    {
+        eprintln!("refused:experts-probe:model-not-downloaded ({model})");
+        return 4;
+    }
+    let backend = LemonadeBackend {
+        health,
+        system_info: read_system_info(),
+    };
     let now = chrono::Utc::now().to_rfc3339();
     match (ProbeRunner { backend: &backend }).probe(&m, &device, &model, task, &now) {
         Ok((dev, cpu)) => {
@@ -496,6 +559,38 @@ mod tests {
         assert_eq!(driver_version(Some(" "), "7.3.6"), "kernel-7.3.6");
         assert_eq!(engine_version(Some(r#"{"version":"9.1.0"}"#)), "9.1.0");
         assert_eq!(engine_version(None), "unknown");
+    }
+
+    /// 2978-9rkv. The llamacpp recipe as Lemonade 2026.50.5 answers it on an NVIDIA host.
+    #[test]
+    fn the_gpu_backend_is_the_one_lemonade_serves_that_gpu_with() {
+        let nv = r#"{"recipes":{"llamacpp":{"default_backend":"cuda","backends":{
+            "cpu":{"state":"installed","devices":["cpu"]},
+            "cuda":{"state":"installed","devices":["nvidia_gpu"]},
+            "rocm":{"state":"unsupported","devices":["amd_gpu"]},
+            "vulkan":{"state":"installed","devices":["cpu"]}}}}}"#;
+        assert_eq!(gpu_backend(Some(nv), "nvidia"), "cuda");
+        let no_default = nv.replace(r#""default_backend":"cuda","#, "");
+        assert_eq!(gpu_backend(Some(&no_default), "nvidia"), "cuda");
+        // Unsupported, so not used; and nothing else lists that GPU.
+        assert_eq!(gpu_backend(Some(nv), "amd"), "vulkan");
+        // An AMD host: both list the AMD GPU, and Lemonade's default is vulkan.
+        let amd = r#"{"recipes":{"llamacpp":{"default_backend":"vulkan","backends":{
+            "rocm":{"state":"installed","devices":["amd_gpu"]},
+            "vulkan":{"state":"installed","devices":["amd_gpu","cpu"]}}}}}"#;
+        assert_eq!(gpu_backend(Some(amd), "amd"), "vulkan");
+        assert_eq!(gpu_backend(None, "nvidia"), "vulkan");
+        // The record names it, so a Vulkan number never reads as a CUDA one.
+        let d = MeasuredDevice {
+            id: "gpu0".into(),
+            kind: DeviceKind::DiscreteGpu,
+            vendor: "nvidia".into(),
+            vram_total_mib: None,
+            vram_free_mib: None,
+            shared_ceiling_mib: None,
+            delivered: true,
+        };
+        assert_eq!(engine_for(&d, Some(nv)), "llama.cpp-cuda");
     }
 
     /// 2918-exrb: only a new server process is a load; a warm `/load` is not.
@@ -613,7 +708,7 @@ mod tests {
                 (
                     d.id.clone(),
                     DeviceVersions {
-                        engine: engine_for(d).into(),
+                        engine: engine_for(d, None),
                         engine_version: "1".into(),
                         driver_version: "d1".into(),
                     },
