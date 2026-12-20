@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lane-command-fixture-falls-back-to-the-installed-plan-binary
+    field: next_action
+    value: in test-bare-metal-lane-command-is-runnable.lua use fixture.named_plan_binary() in place of fixture.plan_binary(), whose probe can end at a tillandsias-plan on PATH; criterion 1 is done (0c76bbd40)
+    ts: "2026-12-20T07:21:46Z"
+    host: doris
+
+events:
+  - packet_id: lane-command-fixture-falls-back-to-the-installed-plan-binary
+    event:
+      type: note
+      ts: "2026-12-20T07:21:46Z"
+      host: doris
+      summary: |-
+        criterion 2 no longer holds: the shared kit's probe brought the PATH fallback back

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-models-menu-surfaces-need-tray-parity-matrix-rows
+    field: status
+    value: completed
+    ts: "2026-12-20T07:21:43Z"
+    host: doris
+
+events:
+  - packet_id: local-models-menu-surfaces-need-tray-parity-matrix-rows
+    event:
+      type: completed
+      ts: "2026-12-20T07:21:43Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: d96fbeb04
+  - packet_id: local-models-menu-surfaces-need-tray-parity-matrix-rows
+    event:
+      type: note
+      ts: "2026-12-20T07:21:43Z"
+      host: doris
+      summary: |-
+        both Local Models surfaces have rows; their columns say unknown because no launch had been shown working, as the coordinator ruled. tillandsias-policy parity-surfaces exits 0 on trunk (Windows)
