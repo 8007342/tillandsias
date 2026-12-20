@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: no-fixture-issues-an-unscoped-image-removal
+    field: status
+    value: completed
+    ts: "2026-12-20T19:19:59Z"
+    host: doris
+
+events:
+  - packet_id: no-fixture-issues-an-unscoped-image-removal
+    event:
+      type: completed
+      ts: "2026-12-20T19:19:59Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: b7cc8c14f11ac46f18dc375583f2ae6a184ba6a5
+  - packet_id: no-fixture-issues-an-unscoped-image-removal
+    event:
+      type: note
+      ts: "2026-12-20T19:19:59Z"
+      host: doris
+      summary: |-
+        Merged in PR 2691. check-fixture-store-wide-podman.lua passes on trunk and its fixture passes 9 arms, including the refused unscoped rmi -a and the admitted scratch store.
