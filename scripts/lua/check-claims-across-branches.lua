@@ -122,7 +122,9 @@ _claim_host_on_branch() { # _claim_host_on_branch <archived-tree> <packet-id-or-
 local FOLD = PARSER .. [==[
 ROOT="$1"; BIN="$2"; B="$3"; MODE="$4"; CHK="$5"; shift 5
 cd "$ROOT" || exit 9
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/xbranch.$$.XXXXXX")" || { echo FOLD=fail; exit 0; }
+# Inside the checkout, never the system temp folder (scratch_inside_checkout, 2980-8nsj).
+X="$ROOT/target/scratch/claims-across-branches"; mkdir -p "$X"
+tmp="$(mktemp -d "$X/xbranch.$$.XXXXXX")" || { echo FOLD=fail; exit 0; }
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -210,9 +212,9 @@ local function is_me(h) return h ~= nil and h ~= "" and NAMES[h] == true end
 -- stale. A name without a pid (the older xbranch.XXXXXX form) is stale after 60 minutes, which is
 -- longer than any fold's own 600 s deadline.
 do
-    local r = proc.run{ argv = { SH, "-s" }, timeout_ms = 60000, stdin = [==[
+    local r = proc.run{ argv = { SH, "-s", "--", ROOT }, timeout_ms = 60000, stdin = [==[
 n=0
-for d in "${TMPDIR:-/tmp}"/xbranch.*; do
+for d in "$1"/target/scratch/claims-across-branches/xbranch.*; do
     [ -d "$d" ] || continue
     pid="${d##*/xbranch.}"; pid="${pid%%.*}"
     case "$pid" in
