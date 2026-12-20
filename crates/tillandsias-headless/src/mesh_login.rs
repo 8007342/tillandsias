@@ -53,7 +53,6 @@ pub(crate) trait MeshHost {
     ) -> Result<(i32, String, String), String>;
     /// One line from the terminal with echo off.
     fn read_token(&self) -> Result<String, String>;
-    fn open_url(&self, url: &str);
     fn now_unix(&self) -> u64;
     fn sleep_secs(&self, s: u64);
 }
@@ -194,7 +193,6 @@ pub(crate) fn login(h: &dyn MeshHost, image: &str, accept_terms: bool, out: &mut
         out,
         "Add this host as a Mesh node, then paste its token here:\n  {ADD_NODE_URL}"
     );
-    h.open_url(ADD_NODE_URL);
     let _ = write!(out, "Mesh node token (not shown): ");
     let _ = out.flush();
     let Some(token) = h.read_token().ok().as_deref().and_then(clean_token) else {
@@ -419,13 +417,6 @@ impl MeshHost for LiveHost {
     fn read_token(&self) -> Result<String, String> {
         crate::cloudflare_login::read_paste_line_from_terminal()
     }
-    fn open_url(&self, url: &str) {
-        let _ = std::process::Command::new("xdg-open")
-            .arg(url)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-    }
     fn now_unix(&self) -> u64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -531,7 +522,6 @@ mod tests {
             *self.reads.borrow_mut() += 1;
             Ok(self.token_line.clone())
         }
-        fn open_url(&self, _: &str) {}
         fn now_unix(&self) -> u64 {
             1_800_000_000
         }

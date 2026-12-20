@@ -165,8 +165,8 @@ OWN network namespace, not the router's (see design Decision 5, amendment of
 2026-12-20).
 
 `tillandsias --mesh-login` SHALL:
-- print, and open with the desktop opener when one exists, the Cloudflare
-  One dashboard page where a Mesh node is added, and ask for exactly one
+- print the Cloudflare One dashboard page where a Mesh node is added
+  (never launching a host browser, 1713-3v3f), and ask for exactly one
   input, the node token, read from the terminal with echo off;
 - store the token only in Vault at `secret/cloudflare/mesh-node`
   (`token`, `stored_at`), and write it to no file, environment variable,
