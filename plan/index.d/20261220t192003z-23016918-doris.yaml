@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: should-an-experts-index-build-have-its-own-relay-lane
+    field: status
+    value: completed
+    ts: "2026-12-20T19:20:03Z"
+    host: doris
+
+events:
+  - packet_id: should-an-experts-index-build-have-its-own-relay-lane
+    event:
+      type: completed
+      ts: "2026-12-20T19:20:03Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: b7cc8c14f11ac46f18dc375583f2ae6a184ba6a5
+  - packet_id: should-an-experts-index-build-have-its-own-relay-lane
+    event:
+      type: note
+      ts: "2026-12-20T19:20:03Z"
+      host: doris
+      summary: |-
+        Merged in PR 2693. Evidence: three busy replies stopped the index build until the next forge start; no text was silently lost. Decision: the indexer stays inside the cap and waits, because the embedder gives about 16 inputs a second however many requests run. Not run live in a forge with a chat.

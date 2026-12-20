@@ -30,7 +30,7 @@ preconditions:
   - a runnable tillandsias-plan that knows `script`, or the fixture answers could-not-run
 
 critical_path:
-  - step: "mid-batch, publish, published, negative, stale-lock and agreement arms all hold"
+  - step: "mid-batch, publish, published, negative, stale-lock, agreement, dead-forge, heartbeat and embed-owner arms all hold"
     command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && \"$P\" script run scripts/lua/test-forge-expert-corpus-build-window.lua"
     timeout_ms: 240000
-    expected_behavior: "ok:forge-expert-corpus-build-window:6 arms"
+    expected_behavior: "ok:forge-expert-corpus-build-window:9 arms"

@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-forge-router-serves-raw-completions-on-a-named-lane
+    order: 3011-bx8e
+    status: in_progress
+    kind: enhancement
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [router, inference]
+    related: [3006-bqxi, 2753-q6mt]
+    owned_files: [images/default/opencode-router.mjs, images/default/local-models-roles.json]
+    title: "the forge router serves /v1/completions on a named lane, so BFS-Prover can be pooled"
+    context: |
+      BFS-Prover takes a bare proof state and returns one tactic, so it needs /v1/completions with no chat template. The
+      forge router answers 404 there. Lean workers call Lemonade directly today and will move to the router, which is
+      where peers on other hosts will be added (3006-bqxi). Asked for by macuahuitl on 2026-12-20.
+    next_action: "Add the endpoint: the caller names a lane from the host profile's raw_lanes, the router waits for a slot, sends the prompt unchanged and passes a cancel on."
+    exit_criteria:
+      - "POST /v1/completions on a listed lane returns the model's answer, whole or streamed, with the prompt unchanged (trunk: 404)"
+      - "no reply and no GET /v1/models entry contains the model id"
+      - "a caller that leaves ends the request to Lemonade; a model that is not loaded and does not fit is refused and evicts nothing"
+    unscoreable: "proven by the Lua fixture test-router-raw-completions.lua, which its own gate step runs; no litmus names it"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T19:30:41Z", host: doris, summary: "filed on the coordinator's request"}
+    - {type: claim, ts: "2026-12-20T19:30:41Z", host: doris, summary: "building now"}
