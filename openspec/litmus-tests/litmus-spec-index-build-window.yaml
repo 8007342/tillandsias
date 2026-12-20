@@ -26,7 +26,7 @@ preconditions:
   - a runnable tillandsias-plan that knows `script`, or the fixture answers could-not-run
 
 critical_path:
-  - step: "window, negative, dead-lock, foreign-stale, foreign-fresh, old-rule and staging arms all hold"
+  - step: "window, negative, dead-lock, foreign-stale, foreign-fresh, old-rule, staging and same-name arms all hold"
     command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && \"$P\" script run scripts/lua/test-spec-index-build-window.lua"
     timeout_ms: 180000
-    expected_behavior: "ok:spec-index-build-window:7 arms"
+    expected_behavior: "ok:spec-index-build-window:9 arms"

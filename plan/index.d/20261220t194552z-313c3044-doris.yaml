@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-linux-forge-can-load-and-unload-models-on-the-enclave-lemonade
+    field: next_action
+    value: 'The operator decides whether to put a relay in front of the enclave Lemonade, or accepts that a forge can change which models are loaded. Refusing /load alone is not enough: lean-forge reports that a plain chat request to inference:13305 for a model that was not loaded made Lemonade load it (Goedel V3 showed as ready after a short chat request; its best explanation, not traced in the log). Loading one model can evict another: Lemonade dropped Qwen3-4B when Bonsai-8B was loaded. So a relay there must also refuse a request for a model that is not loaded.'
+    ts: "2026-12-20T19:45:52Z"
+    host: doris
+    replaces_sha256: "cfbe3f198d416bb160f1823feae07a53c5bede022910b6dec8745321e79c4a84"
+
+events:
+  - packet_id: a-linux-forge-can-load-and-unload-models-on-the-enclave-lemonade
+    event:
+      type: note
+      ts: "2026-12-20T19:45:52Z"
+      host: doris
+      summary: |-
+        Second way in, reported by macuahuitl on 2026-12-20
