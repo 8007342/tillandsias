@@ -1,0 +1,32 @@
+packets:
+  - packet_id: windows-small-profile-limits-the-llamacpp-prompt-cache
+    order: 3013-ym4n
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [local-models, lemonade, windows]
+    related: [2962-xts7, 2963-qydd, 2921-xsns]
+    owned_files: [images/default/local-models-roles.json]
+    title: "windows-small sets no llama.cpp prompt cache limit, so each new prompt takes more RAM on a 15 GB host until models no longer fit"
+    context: |
+      Asked for by the coordinator, 2026-12-20. The request was "--parallel 1 --cache-ram 0"; the measurement below
+      supports --cache-ram 1024 instead. llama.cpp keeps old prompts in RAM, up to 8192 MiB per model by default
+      (2962-xts7). The windows profile has a limit; windows-small has none.
+      Measured on yolanda (15.2 GB, Radeon 860M, Vulkan, Lemonade 2026.51.5), Qwen3-4B-Instruct-2507-GGUF, ctx 8192,
+      five different prompts of about 2727 tokens, then back to the fourth. llama-server private memory after p1 and p5,
+      and time for the return to p4:
+        no flags            4210 -> 6130 MB   0.3 s
+        --parallel 1        4209 -> 6129 MB   0.3 s   (no effect on memory)
+        --cache-ram 0       4208 -> 4207 MB   8.3 s
+        --cache-ram 1024    4208 -> 5362 MB   0.3 s   (flat from p3 on)
+      One run each. Agents return to earlier prompts often, so the limit keeps most of the gain of the cache.
+    next_action: "Set llamacpp_args with --cache-ram 1024 for the llama.cpp chat models in windows-small, with a _cache_ram_why; check that it fits beside the embedder."
+    exit_criteria:
+      - "on a windows-small host, llama-server private memory stays flat from the third to the fifth new prompt, with the profile's own settings"
+      - "returning to a recent prompt still reuses it"
+    verifiable_closure: "a five-prompt run on a windows-small host quoting private memory per prompt and the time to return to an earlier one"
+    unscoreable: "needs a real Lemonade host with an iGPU"
+    events:
+    - {type: filed, ts: "2026-12-20T19:45:49Z", host: yolanda, summary: "measured on yolanda, filed at the coordinator's request"}
