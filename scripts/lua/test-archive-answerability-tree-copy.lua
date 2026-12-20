@@ -37,8 +37,11 @@ sh({ "git", "-C", R, "init", "-q" })
 sh({ "ln", "-s", "plan/index.yaml", R .. "/tracked-link" })
 sh({ "ln", "-s", "/nonexistent/nix/store/aatc-tillandsias-0.0.0", R .. "/result" })
 sh({ "git", "-C", R, "add", ".gitignore", "plan/index.yaml", "tracked-link" })
-local found = C.dangling_ignored(R)
-if #found == 1 and found[1] == "result" then
+local LINKS = fixture.makes_links()
+if not LINKS then log.raw("skip: premise cp tar mutant: this host makes no symlinks (Windows)") end
+local found = LINKS and C.dangling_ignored(R) or {}
+if not LINKS then -- named above
+elseif #found == 1 and found[1] == "result" then
     ok("premise: the module finds exactly the ignored dangling result, and not the tracked link")
 else
     bad("premise: dangling_ignored=[" .. table.concat(found, ",") .. "]")
@@ -53,7 +56,7 @@ local function drive(name, o)
 end
 local function present(p) return sh({ "test", "-L", p }).ok end
 
-for _, arm in ipairs({ { "cp", false }, { "tar", true } }) do
+for _, arm in ipairs(LINKS and { { "cp", false }, { "tar", true } } or {}) do
     local T, done, why = drive(arm[1], { force_tar = arm[2] })
     if done and not present(T .. "/result") and present(T .. "/tracked-link")
         and sh({ "test", "-f", T .. "/plan/index.yaml" }).ok then
@@ -64,6 +67,7 @@ for _, arm in ipairs({ { "cp", false }, { "tar", true } }) do
     end
 end
 
+if LINKS then
 local real = C.dangling_ignored
 C.dangling_ignored = function() return {} end
 local MT = drive("mutant", {})
@@ -72,6 +76,7 @@ if present(MT .. "/result") then
     ok("mutant: without the prune the dangling result is copied again (the arms are not vacuous)")
 else
     bad("mutant: the link was skipped without the prune, so the arms prove nothing")
+end
 end
 
 -- ORDER 2390-kivc. The budget counted .git's LOOSE objects: #1599 was evicted at

@@ -1,0 +1,35 @@
+# @trace spec:inference-policy-router
+# @trace order:2961-ahdu, order:2918-ciqi
+#
+# The router half of 2918-ciqi (the host half is doris's #2571). When a GPU job
+# needs the room, the host relay unloads the big chat model, keeps a small
+# stand-in loaded and reports tillandsias_gpu_job.displaced in /health. Operator
+# ruling: "that's a model/router thing" -- no wording about it reaches the user
+# or the model. Arms 1-4 and 6 are red on linux-next before 2961-ahdu.
+name: litmus:router-gpu-job-displacement
+spec: inference-policy-router
+phase: pre-build
+description: The forge router never selects or loads a model /health names displaced by a GPU job (the class falls through to the resident stand-in, noted), re-routes the 503 pool_busy:displaced-by-gpu-job race once, holds a turn no resident model holds (SSE comment keepalives) until the model is back or a bounded wait ends in the existing final upstream-busy refusal, and is byte-identical when the field is absent.
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH and the plan binary (resolve_plan_binary); a stub Lemonade on an OS-assigned localhost port, no network
+
+critical_path:
+  - step: "route around a displaced model, re-route the race, hold oversize turns, return after"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-gpu-job-displacement.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:router-gpu-job-displacement:6 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "six arms: STAND-IN, RACE, HELD, MAX-WAIT, CONTROL, RETURN"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-gpu-job-displacement"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is readGpuJob, holdFor and routeTurn's Held/DisplacedRace loop in images/default/opencode-router.mjs"
+  command: "grep -nE 'function readGpuJob|function holdFor|DisplacedRace' images/default/opencode-router.mjs"

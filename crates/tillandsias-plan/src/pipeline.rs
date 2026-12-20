@@ -2004,6 +2004,9 @@ fn run_retrieve_inner(
                 "tier": crate::project_corpus::tier_of(&c.kind),
                 "authority": authority(*idx).0,
                 "score": score,
+                // 2964-b9pq (from 2960-yzyf): the ordering value, score x
+                // authority; `score` stays the raw similarity the floors read.
+                "rank_score": score * authority(*idx).1,
                 "above_floor": *score >= thresholds.min_score,
                 "excerpt": ex,
             });
@@ -2087,7 +2090,21 @@ fn exact_answer(
         })
     };
     let name = |c: &crate::spec::Chunk| format!("{}#{}", c.path, c.key);
-    match exact_pick(entry, top, thresholds.min_score) {
+    // 2966-kgdw: close sections are ambiguous only when no one of them states
+    // the answer (or the ones that do disagree); see `stated_answer`.
+    let mut stated: Option<StatedAnswer> = None;
+    let pick = match exact_pick(entry, top, thresholds.min_score) {
+        ExactPick::Ambiguous(hits) => match stated_answer(entry, query, &hits) {
+            Some(s) => {
+                let one = ExactPick::One(s.idx, s.score);
+                stated = Some(s);
+                one
+            }
+            None => ExactPick::Ambiguous(hits),
+        },
+        p => p,
+    };
+    match pick {
         ExactPick::NoHit => {
             let best = top.iter().map(|(_, s)| *s).fold(0.0f32, f32::max);
             let mut v = base("unsupported");
@@ -2144,7 +2161,28 @@ fn exact_answer(
                 "text": text,
                 "truncated": truncated,
             });
+            let mut result = result;
+            let (tier, _) = source_authority(&c.path, &c.kind);
+            result["authority"] = serde_json::json!(tier);
+            let canonical = (tier == "pointer")
+                .then(|| canonical_named(&text))
+                .flatten();
+            if let Some(src) = &canonical {
+                result["canonical_source"] = serde_json::json!(src);
+            }
             let mut v = base("retrieved");
+            if let Some(s) = &stated {
+                result["stated"] = serde_json::json!({ "line": s.line, "text": s.text });
+                let from = match (tier, &canonical) {
+                    ("pointer", Some(src)) => {
+                        format!("from a pointer file; the canonical source is {src}")
+                    }
+                    ("pointer", None) => "from a pointer file; no canonical source named".into(),
+                    (t, _) => format!("from a {t} source"),
+                };
+                v["answer"] =
+                    serde_json::json!(format!("{} — {}:{} ({from})", s.text, c.path, s.line));
+            }
             v["result"] = result.clone();
             v["results"] = serde_json::json!([result]);
             v["relevance"] = serde_json::json!({ "verdict": "relevant" });
@@ -2152,6 +2190,160 @@ fn exact_answer(
             v
         }
     }
+}
+
+// ── ORDER 2966-kgdw: a span that states the answer beats `ambiguous:` ─────
+//
+// yoga 2026-12-19: "which branch do Linux hosts checkpoint to" ranked the
+// AGENTS.md section saying "Linux checkpoints to `linux-next`" first, but two
+// methodology sections scored within EXACT_AMBIGUITY_MARGIN, so the exact
+// answer was `ambiguous:` although only one close section states anything.
+// Deterministic rule over the close sections only (scores are untouched):
+//   - a STATING unit is a line (or a sentence of one) that carries a value
+//     (a `code span`, a "quoted" string, or a token like linux-next, a/b, x_y)
+//     and covers at least two, and at least half, of the query's content
+//     words (light plural stemming, stopwords dropped);
+//   - each section's best unit is its widest-covering one, earliest first;
+//   - the best units of ALL stating sections must share a value: they agree
+//     and the best-ranked stating section is answered, cited with its line.
+//     Different values stay `ambiguous:`, as do sections that state nothing.
+
+/// The unit of a close section that states the answer to an exact query.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatedAnswer {
+    pub idx: usize,
+    pub score: f32,
+    pub line: usize,
+    pub text: String,
+}
+
+const STATED_STOPWORDS: &[&str] = &[
+    "a", "an", "and", "are", "be", "by", "can", "could", "did", "do", "doe", "does", "for", "how",
+    "i", "in", "into", "is", "it", "my", "of", "on", "or", "our", "should", "that", "the", "this",
+    "to", "wa", "was", "we", "what", "when", "where", "which", "who", "why", "will", "with",
+    "would",
+];
+
+fn stated_stem(w: &str) -> String {
+    let w = w.to_ascii_lowercase();
+    let es = ["ches", "shes", "sses", "xes"];
+    if w.len() > 5 && es.iter().any(|e| w.ends_with(e)) {
+        return w[..w.len() - 2].to_string();
+    }
+    if w.len() > 3 && w.ends_with('s') && !w.ends_with("ss") {
+        return w[..w.len() - 1].to_string();
+    }
+    w
+}
+
+fn stated_words(text: &str) -> std::collections::BTreeSet<String> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(stated_stem)
+        .filter(|w| !STATED_STOPWORDS.contains(&w.as_str()))
+        .collect()
+}
+
+/// The values a unit states: code spans, quoted strings and identifier-like
+/// tokens (an inner `-`, `/`, `_` or `.` between letters or digits).
+fn stated_values(unit: &str) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for q in ['`', '"'] {
+        for (n, part) in unit.split(q).enumerate() {
+            if n % 2 == 1 && !part.trim().is_empty() && n < unit.split(q).count() - 1 {
+                out.insert(part.trim().to_ascii_lowercase());
+            }
+        }
+    }
+    for tok in unit.split(|c: char| c.is_whitespace() || ",;:()[]{}`\"'".contains(c)) {
+        let t = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        let inner = t
+            .char_indices()
+            .any(|(k, c)| "-/_.".contains(c) && k > 0 && k + 1 < t.len());
+        if inner && t.chars().any(|c| c.is_ascii_alphabetic()) {
+            out.insert(t.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+/// Pick the close section that states the answer, or `None` (keep
+/// `ambiguous:`). `hits` are the close sections, best first.
+pub fn stated_answer(
+    entry: &SpecIndexEntry,
+    query: &str,
+    hits: &[(usize, f32)],
+) -> Option<StatedAnswer> {
+    let terms = stated_words(query);
+    let need = 2.max(terms.len().div_ceil(2));
+    // (coverage, unit, values) of each stating section's best unit.
+    let mut best: Vec<(usize, StatedAnswer, std::collections::BTreeSet<String>)> = Vec::new();
+    for &(i, score) in hits {
+        let hit = &entry.chunks[i];
+        let mut parts: Vec<&crate::spec::Chunk> = entry
+            .chunks
+            .iter()
+            .filter(|c| c.path == hit.path && c.key == hit.key)
+            .collect();
+        parts.sort_by_key(|c| (c.line_start, c.line_end));
+        let mut top: Option<(usize, StatedAnswer, std::collections::BTreeSet<String>)> = None;
+        for c in parts {
+            // A `§ path > key` breadcrumb heads some chunks: it is not a line
+            // of the file, and its path and key words state nothing.
+            let crumb = usize::from(c.text.starts_with("§ "));
+            for (n, line) in c.text.lines().enumerate().skip(crumb) {
+                for unit in line.split(". ") {
+                    let unit = unit.trim().trim_start_matches(['-', '*', ' ']).trim();
+                    let cover = stated_words(unit).intersection(&terms).count();
+                    let values = stated_values(unit);
+                    if cover < need || values.is_empty() {
+                        continue;
+                    }
+                    if top.as_ref().is_none_or(|(k, _, _)| cover > *k) {
+                        let text = unit.to_string();
+                        let line = c.line_start + n - crumb;
+                        top = Some((
+                            cover,
+                            StatedAnswer {
+                                idx: i,
+                                score,
+                                line,
+                                text,
+                            },
+                            values,
+                        ));
+                    }
+                }
+            }
+        }
+        best.extend(top);
+    }
+    // Every stating section must agree: one disagreeing statement, however
+    // weakly worded, keeps the answer `ambiguous:`.
+    let mut at = best;
+    if at.is_empty() {
+        return None;
+    }
+    let shared = at.iter().skip(1).fold(at[0].2.clone(), |acc, (_, _, v)| {
+        acc.intersection(v).cloned().collect()
+    });
+    if shared.is_empty() {
+        return None;
+    }
+    Some(at.remove(0).1)
+}
+
+/// The canonical source a pointer section names ("Canonical details:
+/// `methodology/x.yaml`"), if it names one.
+fn canonical_named(text: &str) -> Option<String> {
+    text.lines()
+        .filter(|l| l.to_ascii_lowercase().contains("canonical"))
+        .find_map(|l| {
+            l.split('`')
+                .nth(1)
+                .filter(|s| s.contains('/') || s.contains('.'))
+        })
+        .map(str::to_string)
 }
 
 /// ORDER 2761-kb3f. The order a retrieve answer lists its hits in. The tiers
@@ -3840,6 +4032,139 @@ mod tests {
             !v["result"]["also_in"].is_null() || v["result"]["path"] != "AGENTS.md",
             "{v}"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2966-kgdw: a span that states the answer beats `ambiguous:` ──
+
+    fn exact_opts() -> RetrieveOptions {
+        RetrieveOptions {
+            mode: RetrieveMode::Exact,
+            ..RetrieveOptions::default()
+        }
+    }
+
+    const YOGA_Q: &str = "which branch do Linux hosts checkpoint to";
+
+    /// yoga 2026-12-19: a pointer-tier section states the answer verbatim,
+    /// two close methodology sections only share its words, and no canonical
+    /// section states it. The answer is given from the pointer span, cited
+    /// with path and line, and its authority is stated, not discarded.
+    #[test]
+    fn exact_verbatim_pointer_span_is_answered_with_its_authority() {
+        let root = fixture_root("kgdw-verbatim");
+        let agents = "## Platform Branch Coordination\n\n- Linux checkpoints to `linux-next`.\n\
+            - Windows checkpoints to `windows-next`.\n\
+            - Before EVERY push of a non-linux-next branch, merge `origin/linux-next` into it.\n\n\
+            Canonical details: `methodology/multi-host-development.yaml`.";
+        let entry = authority_entry(
+            &root.join("entry"),
+            &[
+                ("project", "AGENTS.md", agents.to_string(), 0.700),
+                (
+                    "methodology",
+                    "methodology/multi-host-development.yaml",
+                    "§ methodology/multi-host-development.yaml > multi_host_development > purpose\n\
+                     purpose: >\n  Coordinate Linux, Windows, and macOS hosts working on sibling branches"
+                        .to_string(),
+                    0.695,
+                ),
+                (
+                    "methodology",
+                    "methodology/multi-host-development.yaml",
+                    "§ methodology/multi-host-development.yaml > pull_merge_cadence > before_checkpoint_push\n\
+                     before_checkpoint_push: true"
+                        .to_string(),
+                    0.690,
+                ),
+            ],
+        );
+        let (synth, calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve_with(&entry, &cfg, YOGA_Q, &exact_opts());
+        assert_eq!(v["confidence"], "retrieved", "{v}");
+        let r = &v["result"];
+        assert_eq!(r["path"], "AGENTS.md", "{v}");
+        assert_eq!(r["authority"], "pointer", "{v}");
+        assert_eq!(
+            r["canonical_source"], "methodology/multi-host-development.yaml",
+            "{v}"
+        );
+        assert_eq!(r["stated"]["line"], 3, "{v}");
+        assert_eq!(
+            r["stated"]["text"], "Linux checkpoints to `linux-next`.",
+            "{v}"
+        );
+        assert_eq!(
+            v["answer"],
+            "Linux checkpoints to `linux-next`. — AGENTS.md:3 (from a pointer file; the canonical source is methodology/multi-host-development.yaml)",
+            "{v}"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "no chat call"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// True ambiguity: two close sections state DIFFERENT answers. It stays
+    /// `ambiguous:` naming both.
+    #[test]
+    fn exact_two_spans_stating_different_answers_stay_ambiguous() {
+        let root = fixture_root("kgdw-conflict");
+        let entry = authority_entry(
+            &root.join("entry"),
+            &[
+                (
+                    "project",
+                    "docs/a.md",
+                    "## Branches\n- Linux checkpoints to `linux-next`.".to_string(),
+                    0.700,
+                ),
+                (
+                    "project",
+                    "docs/b.md",
+                    "## Old branches\n- Linux hosts checkpoint to `main`.".to_string(),
+                    0.695,
+                ),
+            ],
+        );
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve_with(&entry, &cfg, YOGA_Q, &exact_opts());
+        assert_eq!(v["confidence"], "ambiguous", "{v}");
+        assert_eq!(v["candidates"].as_array().map(Vec::len), Some(2), "{v}");
+        assert!(v["result"].is_null(), "{v}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Close sections that state nothing (no value on a covering line) keep
+    /// the pre-2966 `ambiguous:` answer.
+    #[test]
+    fn exact_close_sections_stating_nothing_stay_ambiguous() {
+        let root = fixture_root("kgdw-nothing");
+        let entry = authority_entry(
+            &root.join("entry"),
+            &[
+                (
+                    "project",
+                    "docs/a.md",
+                    "Linux hosts checkpoint often.".to_string(),
+                    0.700,
+                ),
+                (
+                    "project",
+                    "docs/b.md",
+                    "Every branch has Linux hosts.".to_string(),
+                    0.695,
+                ),
+            ],
+        );
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve_with(&entry, &cfg, YOGA_Q, &exact_opts());
+        assert_eq!(v["confidence"], "ambiguous", "{v}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

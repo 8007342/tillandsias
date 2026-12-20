@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lane-teardown-keeps-inference-logs
+    field: unscoreable
+    value: ''
+    ts: "2026-12-19T13:01:28Z"
+    host: memo
+    replaces_sha256: "b0a8b2d72ac8766e52592be65edab0b7ce1e3745f196017dc64ecc64fc4ac9ac"
+
+events:
+  - packet_id: lane-teardown-keeps-inference-logs
+    event:
+      type: note
+      ts: "2026-12-19T13:01:28Z"
+      host: memo
+      summary: |-
+        replaced by verifiable_closure litmus:lane-teardown-keeps-inference-logs

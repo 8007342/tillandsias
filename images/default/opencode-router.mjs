@@ -882,6 +882,8 @@ class UpstreamBusy extends Error {
   constructor(after) { super("lane-concurrency-cap"); this.after = Number.isFinite(after) && after >= 0 ? after : -1; }
 }
 class FinalBusy extends Busy {}
+// 2961-ahdu: a turn held past GPU_HOLD_S; message is the hold in seconds.
+class HeldFinal extends FinalBusy {}
 // Releases the turn's model slot, waits, and takes a place in the line again.
 // Throws FinalBusy once the next wait would pass BUSY_BOUND_S.
 async function requeueBusy(e, q, span, signal) {
@@ -958,13 +960,19 @@ async function probe(path, timeoutMs, signal) {
 // capAware (2956-pgqh, chat sends only): a 429 lane-concurrency-cap from the
 // host relay throws UpstreamBusy at once, so the turn gives up its model slot
 // and queues again (requeueBusy) instead of spending this back-off.
-async function upstreamFetch(url, init, signal, perTryMs = 0, capAware = false) {
+async function upstreamFetch(url, init, signal, perTryMs = 0, capAware = false, gpuAware = false) {
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(url, { ...init, signal: perTryMs ? AbortSignal.any([signal, AbortSignal.timeout(perTryMs)]) : signal });
     if (r.ok) return r;
     const text = await r.text();
     let body = null;
     try { body = JSON.parse(text); } catch {}
+    // 2961-ahdu: the race (a chat send only): marked at once, re-routed by routeTurn.
+    if (gpuAware && r.status === 503 && String(body?.reason ?? "").startsWith(GPU_DISPLACED)) {
+      const id = String(body.reason).slice(GPU_DISPLACED.length);
+      markDisplaced(id, false);
+      throw new DisplacedRace(id);
+    }
     if (capAware && r.status === 429 && LANE_CAP.test(text)) throw new UpstreamBusy(r.headers.has("retry-after") ? Number(r.headers.get("retry-after")) : -1);
     const after = busyRetryAfter(r, body);
     if (after === null) return new Response(text, { status: r.status, headers: r.headers });
@@ -1032,13 +1040,57 @@ function poolOf(m) {
   }
   return "llm";
 }
+// 2961-ahdu (router half of 2918-ciqi; the host half is doris's #2571): when a
+// GPU job (image, studio) needs the room on a unified-memory host, the host
+// relay unloads the big chat model and keeps a small one, and /health carries
+//   tillandsias_gpu_job: { active, displaced: [<model>], since_ms, until_hint_ms }
+// only while its flag is on. `displaced` (not `active`) is what counts: it names
+// the model from the moment the host refuses it until it is loaded again
+// (about 30 s plus the load after the job ends). A displaced model is NOT
+// resident and is never loaded from here: residency() drops it from `loaded`
+// and admits() refuses it, so its class falls through the existing chain to
+// the next resident model that fits (the stand-in, e.g. qwen3-it-4b-FLM at 8192,
+// gpu_job_chat in the role map) with the note router:displaced-by-gpu-job:<model>.
+// Operator ruling 2918-ciqi: "that's a model/router thing" -- nothing about it
+// is ever said to the user or the model; notes and the log only.
+// The race between two /health reads: the relay answers a send to a displaced
+// model 503 reason pool_busy:displaced-by-gpu-job:<model>; that marks the model
+// at once and the turn is re-routed ONCE (routeTurn). A mark stands until a
+// /health read begun PROBE_FRESH_S + PROBE_TIMEOUT_MS after it answers without
+// the model (reads go through #2566's shared probe and its stale cache).
+// A turn NO resident model holds is held (holdFor), never refused, until the
+// model is back; field absent: nothing here runs (byte-identical turns).
+const GPU_DISPLACED = "pool_busy:displaced-by-gpu-job:";
+const displaced = new Map(); // model -> { at, fromHealth }
+const isDisplaced = id => displaced.has(id);
+function markDisplaced(id, fromHealth, at = Date.now()) {
+  if (!displaced.has(id)) console.error(`Lemonade router: note=router:displaced-by-gpu-job:${id} source=${fromHealth ? "health" : "busy-503"}`);
+  displaced.set(id, { at, fromHealth });
+}
+function readGpuJob(b, begun) {
+  const job = b?.tillandsias_gpu_job;
+  const now = new Set(job && Array.isArray(job.displaced) ? job.displaced.map(String) : []);
+  // A race mark outlives any cached or shared /health answer that may predate
+  // it (#2566's probe serves one up to PROBE_FRESH_S old, plus one attempt).
+  const raceStale = (PROBE_FRESH_S * 1000 + PROBE_TIMEOUT_MS);
+  for (const [id, m] of displaced) if (!now.has(id) && (m.fromHealth || begun - m.at > raceStale)) {
+    displaced.delete(id);
+    console.error(`Lemonade router: note=router:displaced-cleared:${id}`);
+  }
+  for (const id of now) markDisplaced(id, true);
+}
+class Held extends Error { constructor(model) { super(`held:${model}`); this.model = model; } }
+class DisplacedRace extends Error { constructor(model) { super(`race:${model}`); this.model = model; } }
 async function residency(signal) {
+  const begun = Date.now();
   try {
     const r = await probe("/health", PROBE_TIMEOUT_MS, signal);
     if (!r.ok) return null;
     const b = await r.json();
     if (!Array.isArray(b.all_models_loaded)) return null;
-    const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status, ctx: Number(m.recipe_options?.ctx_size) || 0 })).filter(m => m.id);
+    readGpuJob(b, begun);
+    const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status, ctx: Number(m.recipe_options?.ctx_size) || 0 }))
+      .filter(m => m.id && !isDisplaced(m.id));
     const unsettled = loaded.some(l => !serving(l)) ||
       (!loaded.length && Date.now() - lastNonEmptyAt < SETTLE_MS);
     if (loaded.length) lastNonEmptyAt = Date.now();
@@ -1056,7 +1108,7 @@ async function residency(signal) {
 // evicts: it is loaded, or its pool has a free slot. A pool with no bound
 // (none in max_models, and no profile max_resident) is free.
 function admits(h, model, catalog) {
-  if (!h) return false;
+  if (!h || isDisplaced(model.id)) return false;
   if (h.loaded.some(l => l.id === model.id && serving(l))) return true;
   if (h.unsettled) return false;
   const pool = poolOf(model);
@@ -1075,6 +1127,7 @@ async function awaitSlot(model, catalog, signal, instead = () => null) {
     if (admits(h, model, catalog)) return model;
     const other = h && instead(h);
     if (other) return other;
+    if (h && isDisplaced(model.id)) throw new Held(model.id);
     if (attempt >= backoffTries()) {
       throw new Busy(h ? `the ${poolOf(model)} pool is full and ${model.id} is not loaded; loading it would evict another model`
         : `could not read which models are loaded from ${upstream}/health, so ${model.id} may not be; loading it could evict another model`);
@@ -1230,7 +1283,7 @@ function driftOf(h, catalog) {
   for (const l of h.loaded) if (serving(l)) seenResident.add(l.id);
   const preload = PROFILE.preload || [];
   const stray = h.loaded.filter(l => !preload.includes(l.id) && isLarge(catalog.find(m => m.id === l.id) ?? { id: l.id })).map(l => l.id);
-  const missing = preload.filter(id => !isResident(h, id) && (seenResident.has(id) || stray.length));
+  const missing = preload.filter(id => !isResident(h, id) && !isDisplaced(id) && (seenResident.has(id) || stray.length));
   const wrongCtx = preload.filter(id => {
     const l = h.loaded.find(x => x.id === id);
     const want = profileCtx(id);
@@ -1286,7 +1339,12 @@ async function inventory(signal) {
     const now = h?.loaded.find(l => l.id === m.id)?.ctx;
     if (now > 0) m.context_length = now;
     // 2875-3w9v: a model's own param_set ctx_size, else the profile's.
-    else if (hosted.has(m.id) && (seqShape(m.id).ctx || PROFILE.chat_ctx_size)) m.context_length = seqShape(m.id).ctx || PROFILE.chat_ctx_size;
+    else if (hosted.has(m.id) && (seqShape(m.id).ctx || PROFILE.chat_ctx_size)) {
+      m.context_length = seqShape(m.id).ctx || PROFILE.chat_ctx_size;
+      // 2965-g4cx: no param_set and no llamacpp_args: the role map does not say
+      // how this model loads, so chat_ctx_size as ONE slot is a guess.
+      m.ctxGuessed = !seqShape(m.id).ctx && !Object.hasOwn(PROFILE.llamacpp_args || {}, m.id);
+    }
   }
   return chat;
 }
@@ -1360,17 +1418,25 @@ async function limits(signal) {
     // 2917-tgbj: --kv-unified-per-slot caps one sequence (common/arg.cpp:1641 at b12973).
     const seq = seqCap(ctx, shape);
     per[m.id] = { context: seq, input: inputLimit(seq), output: outputLimit(seq), ctx_size: ctx, np: shape.np, kv_unified: shape.unified,
-      source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && (shape.ctx || PROFILE.chat_ctx_size) ? "profile" : "models" };
+      source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && (shape.ctx || PROFILE.chat_ctx_size) ? "profile" : "models",
+      guessed: Boolean(m.ctxGuessed) && !(loaded.get(m.id) > 0) };
   }
-  const roleCtx = Object.entries(per).filter(([id]) => hosted.has(id)).map(([, v]) => v);
-  const pool = roleCtx.length ? roleCtx : Object.values(per);
-  let context = Math.max(0, ...pool.map(v => v.context));
-  let source = pool.find(v => v.context === context)?.source ?? "none";
-  if (!context && PROFILE.chat_ctx_size) { context = PROFILE.chat_ctx_size; source = "profile"; }
   // 2875-3w9v: below first_turn_tokens a model is not an agent model (agent: false).
   const floor = PROFILE.first_turn_tokens || 0;
   const anyFits = Object.values(per).some(v => v.context >= floor);
   for (const v of Object.values(per)) v.agent = !floor || !anyFits || v.context >= floor;
+  const roleCtx = Object.entries(per).filter(([id]) => hosted.has(id)).map(([, v]) => v);
+  const pool = roleCtx.length ? roleCtx : Object.values(per);
+  // 2965-g4cx (macuahuitl 2026-12-19 06:34Z): the top-level limit is what the
+  // routed aliases (auto and the pinned roles) get in OpenCode: the widest
+  // agent model whose limit is KNOWN. A non-resident model whose limit is a
+  // guess (inventory ctxGuessed: no param_set, no llamacpp_args, chat_ctx_size
+  // taken as one slot) never sets it: Qwen3.6-35B-A3B-MTP's guessed 262144 made
+  // OpenCode compact at ~229k while Qwen4's slot holds 131072.
+  const agents = pool.filter(v => v.agent && v.context > 0 && !v.guessed);
+  let context = Math.max(0, ...(agents.length ? agents : pool).map(v => v.context));
+  let source = (agents.length ? agents : pool).find(v => v.context === context)?.source ?? "none";
+  if (!context && PROFILE.chat_ctx_size) { context = PROFILE.chat_ctx_size; source = "profile"; }
   return { profile: PROFILE.name, context, input: inputLimit(context), output: context ? outputLimit(context) : 0, source, models: per,
     first_turn_tokens: floor, first_turn_exempt: PROFILE.first_turn_exempt || "" };
 }
@@ -1850,11 +1916,25 @@ async function route(req, res, payload, controller) {
   } catch (e) {
     if (e instanceof FinalBusy) {
       span.outcome = "busy";
-      span.refusal = `router:upstream-busy:${e.message}`;
-      return finalReply(res, `refused:router:upstream-busy:${e.message}`,
-        `Router LemonadeLocal refused this turn (refused:router:upstream-busy:${e.message}): the host relay answered lane-concurrency-cap ` +
+      // 2961-ahdu: a held turn past GPU_HOLD_S has its own sentence (wording
+      // approved by the operator 2026-12-19); a held streamed turn has sent its
+      // 200, so the refusal goes as one error event.
+      const held = e instanceof HeldFinal;
+      const token = held ? `held-${e.message}s` : e.message;
+      span.refusal = `router:upstream-busy:${token}`;
+      const message = held
+        ? `Router LemonadeLocal refused this turn (refused:router:upstream-busy:${token}): no loaded model could take a turn this large ` +
+          `within ${e.message} s. Remedy: wait for the turns already running to finish, then ask again.`
+        : `Router LemonadeLocal refused this turn (refused:router:upstream-busy:${e.message}): the host relay answered lane-concurrency-cap ` +
         `${e.message} times in ${BUSY_BOUND_S} s, so every slot on this lane stayed busy. Remedy: wait for the turns already running to finish, ` +
-        "then ask again; on the host, check the Tillandsias relay log for a stalled lane refresh.");
+        "then ask again; on the host, check the Tillandsias relay log for a stalled lane refresh.";
+      if (!res.headersSent) return finalReply(res, `refused:router:upstream-busy:${token}`, message);
+      res.write(`data: ${JSON.stringify({ error: { message: retrySafe(message), type: "invalid_request_error", code: "router_refused_final" } })}\n\n`);
+      return void res.end();
+    }
+    if (e instanceof DisplacedRace) {
+      span.outcome = "busy";
+      return transient(res, payload, 503, busyText(`${e.model} is not loaded`));
     }
     if (e instanceof Busy) {
       span.outcome = "busy";
@@ -1929,17 +2009,83 @@ function stripSubagentPrompt(payload, span) {
 }
 async function routeTurn(res, payload, controller, span) {
   const queued = Date.now();
-  // Null: selection already answered the turn (unreachable, no fit, over budget).
-  const turn = await serial(() => selectTurn(res, payload, controller, span));
-  if (!turn) return;
-  // q.release is replaced each time the turn queues again (2956-pgqh).
-  const q = { id: turn.selected.id, n: 0, started: null, release: await takeSlot(turn.selected.id, controller.signal) };
+  // 2961-ahdu: a displaced model is held for (Held) outside serial(), so other
+  // turns select meanwhile; the 503 race re-routes the same turn once.
+  let raced = false;
+  const hold = { started: null, polls: 0, keepalive: null };
   try {
-    return await sendTurn(res, payload, controller, span, turn, queued, q);
+    for (;;) {
+      try {
+        // Null: selection already answered the turn (unreachable, no fit, over budget).
+        const turn = await serial(() => selectTurn(res, payload, controller, span));
+        if (!turn) return;
+        // q.release is replaced each time the turn queues again (2956-pgqh).
+        const q = { id: turn.selected.id, n: 0, started: null, release: await takeSlot(turn.selected.id, controller.signal) };
+        try {
+          return await sendTurn(res, payload, controller, span, turn, queued, q);
+        } finally {
+          q.release();
+          span.queueDepth = slotGates.get(turn.selected.id).waiting.length;
+        }
+      } catch (e) {
+        if (e instanceof DisplacedRace && !raced) {
+          raced = true;
+          addNote(span, `router:displaced-by-gpu-job:${e.model}`);
+          continue;
+        }
+        if (!(e instanceof Held)) throw e;
+        addNote(span, `router:displaced-by-gpu-job:${e.model}`);
+        await holdFor(e.model, res, payload, controller.signal, span, hold);
+      }
+    }
   } finally {
-    q.release();
-    span.queueDepth = slotGates.get(turn.selected.id).waiting.length;
+    if (hold.keepalive) clearInterval(hold.keepalive);
   }
+}
+// 2961-ahdu: a turn that fits no resident model while its model is displaced
+// waits in that model's line (takeSlot) until /health shows it back and
+// resident, read every HOLD_POLL_S, for at most GPU_HOLD_S in all, then ONE
+// final refusal (HeldFinal: refused:router:upstream-busy:held-<s>s, its own sentence). GPU_HOLD_S = 600:
+// doris measured 90-164 s per 1024x1024 image and a job is several images, plus
+// the host's 30 s linger and the reload; past ten minutes the job is not short.
+// The swap itself is cheap and exact (macuahuitl, A5000: Qwen4 unloads in about
+// 2.85 s and loads in 2.4-2.7 s, about 5.5 s a round trip, restored as it was),
+// so after a job ends a held turn waits about 30 s plus about 3 s of load; the
+// bound is set by the job, not by the swap.
+// OpenCode's own 503 retries (at most 5) are never relied on. A streamed turn
+// is kept alive meanwhile by SSE comment lines (": keepalive"): OpenCode 1.19.6
+// reads the stream with @ai-sdk/provider-utils' EventSourceParserStream
+// (eventsource-parser), which drops any line starting with ":" as a comment, as
+// the SSE spec says, so no event, text or error reaches the session. Read in
+// the pinned binary (forge cache harness-release/opencode/1.19.6/opencode,
+// near byte 123057000): `if(d===58){if(m){...m(comment)}return}` -- a line
+// starting with ':' (58) goes only to onComment, which the stream wrapper
+// leaves unset. OPENCODE_ROUTER_GPU_HOLD_KEEPALIVE=0 turns the comments off.
+const GPU_HOLD_S = () => Math.max(0, Number(process.env.OPENCODE_ROUTER_GPU_HOLD_S ?? 600));
+const HOLD_POLL_S = 2, KEEPALIVE_S = 15;
+async function holdFor(id, res, payload, signal, span, hold) {
+  const unit = backoffUnit();
+  hold.started ??= Date.now();
+  // OPENCODE_ROUTER_GPU_HOLD_KEEPALIVE=0: no early 200 and no comments.
+  if (payload.stream && !res.headersSent && process.env.OPENCODE_ROUTER_GPU_HOLD_KEEPALIVE !== "0") {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+    res.write(": keepalive\n\n");
+    hold.keepalive = setInterval(() => { if (!res.writableEnded) res.write(": keepalive\n\n"); }, KEEPALIVE_S * unit);
+  }
+  console.error(`Lemonade router: note=router:held-for-displaced:${id}`);
+  const release = await takeSlot(id, signal);
+  try {
+    for (;;) {
+      if (Date.now() - hold.started >= GPU_HOLD_S() * unit) throw new HeldFinal(String(GPU_HOLD_S()));
+      await sleep(HOLD_POLL_S * unit, signal);
+      hold.polls++;
+      const h = lastHealth = await residency(signal);
+      if (h && !isDisplaced(id) && isResident(h, id)) break;
+    }
+  } finally {
+    release();
+  }
+  console.error(`Lemonade router: note=router:hold-ended:${id} held_ms=${Date.now() - hold.started}`);
 }
 async function selectTurn(res, payload, controller, span) {
   let models;
@@ -2029,7 +2175,9 @@ async function selectTurn(res, payload, controller, span) {
     selected = widest;
     need = ctx;
   }
+  const wanted = selected;
   selected = await pickResident(selected, models, fitsFor(tools, need), models.catalog ?? models, controller.signal);
+  if (wanted && selected !== wanted && isDisplaced(wanted.id)) addNote(span, `router:displaced-by-gpu-job:${wanted.id}`);
   // 2935-w5e4 (a): never a cold load that does not fit the free memory beside a
   // resident large model. The turn goes to a resident model that holds it (the
   // class's own resident model first), else it is refused by name; a busy
@@ -2076,7 +2224,12 @@ async function selectTurn(res, payload, controller, span) {
       // With fit_by_seq off a wider model's sequence may still hold it: then
       // the legacy send stands (litmus:router-turn-knobs SEQFIT); only a turn
       // NO model's sequence holds is refused here.
-      !models.some(m => m.id !== selected.id && Number(m.context_length) > 0 && agentLimit(m) >= cons + MIN_OUTPUT_ROOM);
+      // 2965-g4cx: a model that is not resident and whose limit is GUESSED
+      // (inventory: chat_ctx_size as one slot, the role map gives no shape)
+      // never waives the guard. Qwen3.6-35B-A3B-MTP's guessed 262144 let Qwen4 turns past
+      // 131072 go out untrimmed (macuahuitl 2026-12-19 06:34Z).
+      !models.some(m => m.id !== selected.id && Number(m.context_length) > 0 && agentLimit(m) >= cons + MIN_OUTPUT_ROOM &&
+        !(m.ctxGuessed && !isResident(lastHealthForLimits, m.id)));
   if (seqOver() && !span.turn?.compaction) {
     const fixed = JSON.stringify(payload.tools ?? []).length;
     const target = seqLim - Math.max(MIN_OUTPUT_ROOM, Math.min(outputLimit(seqLim), 8192));
@@ -2148,7 +2301,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     span.queueWait = sent - queued;
     return upstreamFetch(`${upstream}/chat/completions`, {
       method: "POST", headers: jsonHeaders, body: JSON.stringify(body)
-    }, controller.signal, 0, Boolean(q) && !onExpertLane());
+    }, controller.signal, 0, Boolean(q) && !onExpertLane(), !onExpertLane());
   };
   const catalog = models.catalog ?? models;
   const started = Date.now();
@@ -2174,7 +2327,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
         }
       }
     } catch (e) {
-      if (controller.signal.aborted || e instanceof Busy) throw e;
+      if (controller.signal.aborted || e instanceof Busy || e instanceof Held || e instanceof DisplacedRace) throw e;
       reason = "reset"; cause = e.cause?.code || e.message; closedCode = e.cause?.code;
     }
     if (!reason && !response.ok) {
@@ -2283,7 +2436,8 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
   span.outcome = response.ok ? "ok" : "upstream_err";
   // 2943-f7su: a served turn ends the "just compacted" window of its session.
   if (response.ok && span.turn?.session && !span.turn.compaction) compactedSessions.delete(span.turn.session);
-  res.writeHead(response.status, {
+  // 2961-ahdu: a held streamed turn already sent its 200 and keepalives.
+  if (!res.headersSent) res.writeHead(response.status, {
     "content-type": response.headers.get("content-type") || "application/json",
     "x-local-route-model": selected.id,
     "x-local-route-class": task,

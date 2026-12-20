@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: plan-binaries-rebuild-themselves-when-stale
+    field: status
+    value: completed
+    ts: "2026-12-19T08:24:23Z"
+    host: windows
+
+events:
+  - packet_id: plan-binaries-rebuild-themselves-when-stale
+    event:
+      type: completed
+      ts: "2026-12-19T08:24:23Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: e215fb33e next_order_rebuilds 5 tests ok on Linux, plan-binary-probe 17 arms ok on Linux and 19 on Windows
+  - packet_id: plan-binaries-rebuild-themselves-when-stale
+    event:
+      type: note
+      ts: "2026-12-19T08:24:23Z"
+      host: windows
+      summary: |-
+        next-order rebuilds and mints when a terminal or TILLANDSIAS_PLAN_SELF_REBUILD=1 asks for it; a script still gets the refusal (memo's review of PR 2583). Real run on doris: two callers at once, one build, both minted. A linked worktree resolves the main checkout's release binary. The pre-push hook still refuses a stale binary by design.

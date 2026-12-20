@@ -1,0 +1,16 @@
+packets:
+  - packet_id: forge-snapshot-survives-wrapper-kill
+    order: 2971-74u4
+    title: "A forge killed outright (SIGKILL, OOM of the wrapper, stop grace exceeded) still has its unsaved work saved: a --snapshot-only run via podman exec before podman rm"
+    status: ready
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: [forge-exit-snapshot-pushes-unsaved-work]
+    owned_files:
+      - images/default/forge-exit-snapshot.sh
+    verifiable_closure: "litmus:forge-exit-snapshot (gains a --snapshot-only arm run by exec into a live container)"
+    context: |
+      memo's review of #2599 (2026-12-19): forge-exit-snapshot runs in the container, so a SIGKILL or OOM of
+      the wrapper itself cannot snapshot (OOM of the agent alone still does). Follow-up: the tray/headless runs
+      `podman exec <forge> forge-exit-snapshot --snapshot-only` before `podman rm`, bounded inside the stop grace.

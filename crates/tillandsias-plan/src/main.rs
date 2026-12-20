@@ -37,6 +37,7 @@ mod mo_full_attestations;
 mod shell_ratchet;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
 // the runtime hash are one implementation.
+mod self_rebuild;
 #[path = "validator_surface.rs"]
 mod validator_surface;
 
@@ -141,6 +142,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "project-embed",
     "query",
     "ready",
+    "fold-at",
     "forgotten",
     "select-rows",
     "split-parents",
@@ -371,6 +373,7 @@ const USAGE: &str = concat!(
     "                                     packets each id blocks, counted over EVERY ready packet\n",
     "                                     rather than one role's, because a packet in another column\n",
     "                                     is frequently the thing this one waits on.\n",
+    "           fold-at <rev> <out.yaml>  write that commit's folded ledger as one file\n",
     "           forgotten [--limit N] [--min-age-days N] [--now-epoch S]\n",
     "                                     ORDER 718-jqt5. READY packets the fleet has stopped\n",
     "                                     noticing, as TSV: order, packet_id, age_days, leased,\n",
@@ -507,6 +510,9 @@ const USAGE: &str = concat!(
     "                                     then answer it. Unrouted questions are unsupported.\n",
     "           methodology-index [--root D]\n",
     "                                     every indexed path with its file:line (the query surface)\n",
+    "           push-row <plan/index.d/FRAGMENT.yaml>...\n",
+    "                                     ORDER 2525-prow. Push fragments to trunk through the lane, and\n",
+    "                                     remove each untracked copy once trunk holds the same bytes.\n",
     "           lock run [--name N] [--timeout SECS|none] [--root DIR] [--log FILE] -- CMD...\n",
     "                                     ORDER 2115-jkdv. Run CMD under a host-wide named flock\n",
     "                                     (replaces scripts/with-smoke-lock.sh). CMD inherits the TTY and\n",
@@ -666,7 +672,7 @@ const USAGE: &str = concat!(
     "                                     capability_tags, depends_on, owned_files, related) with\n",
     "                                     the whole new list. The latest replace by (ts, host) is\n",
     "                                     the folded value; the declaration is never edited.\n",
-    "           set-field <id|order> <field> <value> [--ts ISO] [--host H] [--reason TEXT]\n",
+    "           set-field <id|order> <field> <value> [--ts ISO] [--host H] [--agent A] [--reason TEXT]\n",
     "                                     ORDER 636-9m79. Correct a packet field by writing the LWW\n",
     "                                     channel as a NEW fragment. USE THIS instead of hand-authoring:\n",
     "                                     re-declaring a packet under `packets:` is a G-Set no-op that\n",
@@ -4328,7 +4334,8 @@ fn json_query_dispatch(subcommand: &str, args: &[String]) {
                 }
                 s
             } else {
-                match std::fs::read_to_string(src) {
+                match std::fs::read_to_string(&*tillandsias_plan::lua_predicate::host_path_str(src))
+                {
                     Ok(s) => s,
                     Err(e) => {
                         eprintln!("{subcommand} get: cannot read {src}: {e}");
@@ -6516,7 +6523,9 @@ fn main() {
         if args.is_empty() {
             usage();
         }
-        index = PathBuf::from(args.remove(0));
+        index = PathBuf::from(&*tillandsias_plan::lua_predicate::host_path_str(
+            &args.remove(0),
+        ));
         index_explicit = true;
     }
     if args.is_empty() {
@@ -6571,6 +6580,10 @@ fn main() {
     // ORDER 2115-jkdv — `lock run`: early, it never reads the ledger.
     if args[0] == "lock" {
         std::process::exit(tillandsias_plan::lock_run::main(&args[1..]));
+    }
+    // ORDER 2525-prow — `push-row`: the lane reads the ledger, this does not.
+    if args[0] == "push-row" {
+        std::process::exit(tillandsias_plan::push_row::main(&args[1..]));
     }
     if args[0] == "session-tokens" {
         let mut since = std::env::var("TILLANDSIAS_CYCLE_START_TS")
@@ -7238,6 +7251,23 @@ fn main() {
             std::process::exit(4);
         }
         println!("{embedded}");
+        return;
+    }
+
+    // ORDER 2971-4pq2. `fold-at <rev> <out.yaml>`: a commit's folded ledger as
+    // one index file. Before the ledger load, which reads the worktree's.
+    if args[0] == "fold-at" {
+        let (Some(rev), Some(out)) = (args.get(1), args.get(2)) else {
+            usage()
+        };
+        let out = tillandsias_plan::lua_predicate::host_path_str(out);
+        let done = fragments::fold_at(&root_for(&index), rev)
+            .and_then(|doc| std::fs::write(&*out, doc).map_err(|e| format!("write {out}: {e}")));
+        if let Err(e) = done {
+            eprintln!("could-not-run:fold-at: {e}");
+            std::process::exit(3);
+        }
+        println!("ok:fold-at:{rev}");
         return;
     }
 
@@ -8617,8 +8647,13 @@ fn main() {
         "next-order" => {
             // ORDER 1287-h6qn output (2): refuse to mint from a binary the lane
             // will refuse. Checked BEFORE any parsing, so a stale binary cannot
-            // hand out a token even on the flag paths.
+            // hand out a token even on the flag paths. ORDER 2527-pbin: when
+            // asked to, rebuild and let the fresh binary mint; otherwise refuse.
             if let Some(complaint) = plan_binary_currency_complaint() {
+                if let Some(code) = surface_root().and_then(|r| self_rebuild::rebuild_and_rerun(&r))
+                {
+                    std::process::exit(code);
+                }
                 eprintln!("{complaint}");
                 std::process::exit(3);
             }
@@ -8947,9 +8982,15 @@ fn main() {
             // build on a file they did not write. `--strict-fragments` arms the
             // refusal for callers that cannot tolerate a partial write.
             let dropped = tillandsias_plan::fragments::overlay_coverage_gaps(&index);
+            // ORDER 2509-qibr: a pending capability row is named apart and is not a
+            // loss, so one joining host does not refuse every host's plan push.
+            let mut dropped_entries = 0usize;
             for (path, gaps) in &dropped {
                 for gap in gaps {
-                    emit(&format!("dropped-entry: {}: {gap}", path.display()));
+                    let pending = tillandsias_plan::fragments::gap_is_pending(gap);
+                    dropped_entries += usize::from(!pending);
+                    let kind = if pending { "pending" } else { "dropped" };
+                    emit(&format!("{kind}-entry: {}: {gap}", path.display()));
                 }
             }
             // ORDER 920-eqjr. A fragment the fold can read NOTHING from is the
@@ -8992,7 +9033,6 @@ fn main() {
             // one is repaired by fixing a parse error, the other by rewriting an
             // entry the fold cannot use, and a reader who confuses them repairs
             // the wrong thing.
-            let dropped_entries: usize = dropped.iter().map(|(_, g)| g.len()).sum();
             if skipped.is_empty() && dropped_entries == 0 {
                 // `emit`, not `println!`: this line is routinely piped
                 // (litmus:parked-blocks-visibility-shape does `check | grep -q`),
@@ -11186,6 +11226,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 "--value-file",
                 "--story",
                 "--over-wip",
+                "--agent",
             ];
             const BOOL_FLAGS: &[&str] = &["--append", "--replace", "--backfill"];
 
@@ -11209,7 +11250,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                                  \n\
                                  set-field accepts:\n\
                                    with a value: --ts --host --reason --evidence --reopen-evidence --value-file\n\
-                                                 --story --over-wip\n\
+                                                 --story --over-wip --agent\n\
                                    on their own: --append --replace --backfill\n\
                                  \n\
                                  For long prose use --value-file <path>, so no shell ever sees the text."
@@ -11234,6 +11275,13 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             // this reason; set-field offering only a positional <value> is what
             // pushed long-form writes through shell quoting in the first place,
             // and a long-form field is where a mangled value does the most harm.
+            // ORDER 2525-prow: optional, and held to append-event's grammar.
+            let agent = args.iter().any(|a| a == "--agent").then(|| {
+                writer_agent_from(flagged("--agent"), None).unwrap_or_else(|msg| {
+                    eprintln!("{msg}");
+                    std::process::exit(2);
+                })
+            });
             let value_file = flagged("--value-file");
             if let Some(ref vf) = value_file {
                 if positional.len() > 2 {
@@ -11686,6 +11734,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 body.push_str(&format!("      ts: \"{ts}\"\n"));
                 body.push_str(&format!("      host: {host}\n"));
                 body.push_str(&format!("      summary: {}", prose_block_scalar(&note, 8)));
+                let body = fragments::with_agent(&body, agent.as_deref());
                 if let Err(e) = std::fs::write(&path, body) {
                     eprintln!("error: write {}: {e}", path.display());
                     std::process::exit(1);
@@ -11982,6 +12031,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             }
             let body =
                 fragments::set_field_fragment_body(&pid, &field, &value, &ts, &host, &event_blocks);
+            let body = fragments::with_agent(&body, agent.as_deref());
             let body = match claim_story {
                 Some(ref st) => fragments::with_claim_story(&body, st),
                 None => body,

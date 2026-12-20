@@ -138,3 +138,27 @@ fn the_queue_window_is_bounded() {
     // The old slow samples left the window: p90 is 10, within a 100 ms SLO.
     assert!(u.prewarm_advice("m", 100.0).is_none());
 }
+
+#[test]
+fn the_book_is_bounded_and_drops_the_model_reported_longest_ago() {
+    let mut u = Usage::default();
+    for i in 0..MODELS_KEPT as u64 + 1 {
+        assert!(u.observe(&serde_json::json!({"kind": "router.decision",
+            "outcome": "ok", "model": format!("m{i}"), "ts_ms": 1000 + i})));
+    }
+    assert_eq!(u.models.len(), MODELS_KEPT);
+    assert!(!u.models.contains_key("m0"));
+    assert!(u.models.contains_key(&format!("m{MODELS_KEPT}")));
+}
+
+#[test]
+fn a_model_is_idle_from_the_end_of_its_last_turn() {
+    let mut u = Usage::default();
+    assert!(u.observe(
+        &serde_json::json!({"kind": "router.decision", "outcome": "ok",
+        "model": "m", "ts_ms": 100_000, "total": 400_000})
+    ));
+    let idle_at = |now_ms| u.unload_advice(now_ms, 1, &[("m", Some(5.0))]);
+    assert!(idle_at(501_000).is_empty(), "it answered a second ago");
+    assert_eq!(idle_at(700_000).len(), 1);
+}

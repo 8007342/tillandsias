@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: two-windows-cheatsheets-still-describe-podman-machine
+    order: 2988-du97
+    status: ready
+    kind: documentation
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [docs, windows]
+    related: [2080-kmbn]
+    owned_files: [docs/cheatsheets/windows-setup.md, docs/cheatsheets/windows-networking.md]
+    title: "windows-setup.md and windows-networking.md still tell agents that Tillandsias uses podman machine on Windows"
+    context: |
+      Found while closing 2080-kmbn, which fixed only wsl-bash.md. Read on trunk by doris, 2026-12-20:
+      windows-setup.md names an installer that is not in the repo (install.ps1, NSIS), tells the reader to install Podman
+      and run podman machine, builds with cargo tauri and Node, and gives install paths the current installer does not use.
+      windows-networking.md says the enclave network is skipped on Windows and macOS in favour of localhost port mapping.
+      The files it cites under src-tauri are gone, and needs_podman_machine and use_port_mapping have no callers. On doris
+      the tillandsias distro has the tillandsias-enclave and tillandsias-egress networks, and vault, proxy and router are
+      attached to them.
+      Also stale, not in this row: cheatsheets/runtime/windows-native-dev-build.md, cheatsheets/runtime/admin-console.md,
+      docs/cheatsheets/storage-budget.md.
+    next_action: "rewrite both sheets around the project's own WSL2 distro, from the installer script and a live host"
+    exit_criteria:
+      - "neither sheet presents podman machine, cargo tauri or an installer that is not in the repo as the Tillandsias path"
+      - "every file and path the sheets cite exists in the repo or on an installed Windows host"
+      - "last_verified is refreshed, with fetched sources in the provenance"
+    verifiable_closure: "grep both sheets for podman machine, src-tauri and cargo tauri, and check each cited repo path with git cat-file"
+    unscoreable: "documentation only"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+    - {type: filed, ts: "2026-12-20T02:46:47Z", host: doris, summary: "split from 2080-kmbn when it closed"}
