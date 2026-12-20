@@ -19729,6 +19729,9 @@ async fn run_delegated_agent_container(
             {
                 infrastructure_errors.push(err);
             }
+            // 2987-fmev: the json report path records the container's code
+            // the same way, so main maps it identically.
+            record_forge_container_status(&output.status);
             let transcript = String::from_utf8_lossy(&output.stdout);
             if output.stdout_truncated {
                 infrastructure_errors.push(
@@ -19979,16 +19982,7 @@ async fn run_agent_container_attached(
             .run_container_attached_status(stage, container_name, &attached, debug)
             .await?;
         // 2985-5hq4: keep the container's own code for main's exit status.
-        record_forge_container_exit(status.code(), {
-            #[cfg(unix)]
-            {
-                std::os::unix::process::ExitStatusExt::signal(&status)
-            }
-            #[cfg(not(unix))]
-            {
-                None
-            }
-        });
+        record_forge_container_status(&status);
         return tillandsias_podman::observe_attached_status(stage, container_name, status, debug);
     };
 
@@ -20097,6 +20091,21 @@ fn record_forge_container_exit(code: Option<i32>, signal: Option<i32>) {
     }
 }
 
+/// 2987-fmev: the one recorder both attached paths (plain and
+/// `TILLANDSIAS_AGENT_RESULT_FORMAT=json`) call with the container's status.
+fn record_forge_container_status(status: &std::process::ExitStatus) {
+    record_forge_container_exit(status.code(), {
+        #[cfg(unix)]
+        {
+            std::os::unix::process::ExitStatusExt::signal(status)
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    });
+}
+
 fn recorded_forge_container_exit() -> Option<i32> {
     FORGE_CONTAINER_EXIT.get().copied()
 }
@@ -20106,7 +20115,8 @@ fn recorded_forge_container_exit() -> Option<i32> {
 /// | code  | meaning                                             |
 /// |-------|-----------------------------------------------------|
 /// | 0     | success                                             |
-/// | 1     | host-side failure (podman, image, stack, cleanup)   |
+/// | 1     | host-side failure (podman, image, stack, cleanup);  |
+/// |       | also a recorded 125/126/127 (see below)             |
 /// | 2     | usage error                                         |
 /// | 4     | supervisor idle-continue cap / stall                |
 /// | 5     | agent reported BLOCKED                              |
@@ -20115,10 +20125,17 @@ fn recorded_forge_container_exit() -> Option<i32> {
 ///
 /// `container` is the forge container's recorded non-zero exit; a failure
 /// with none (the container never ran, or exited 0) is host-side → 1.
+/// 125/126/127 are podman's own "could not run" codes (125 podman error,
+/// 126 not executable, 127 not found) → 1. The harness inside the container
+/// can also exit 126/127 itself; that too is a "couldn't run" failure, so 1
+/// is consistent. podman's code stays visible in the existing error text
+/// ("attached command exited with status N"). Plain and json delegated runs
+/// record the code through the same `record_forge_container_status`.
 /// Out-of-range codes clamp to 1..=255.
 fn prompt_lane_exit_code(outcome: &Result<(), String>, container: Option<i32>) -> i32 {
     match (outcome, container) {
         (Ok(()), _) => 0,
+        (Err(_), Some(125..=127)) => 1,
         (Err(_), Some(c)) if c > 0 => c.min(255),
         (Err(_), _) => 1,
     }
@@ -20141,6 +20158,28 @@ mod prompt_lane_exit_code_tests {
         // Defensive clamps.
         assert_eq!(prompt_lane_exit_code(&failed, Some(300)), 255);
         assert_eq!(prompt_lane_exit_code(&failed, Some(-3)), 1);
+        // 2987-fmev: podman's own "could not run" codes are host-side.
+        for code in [125, 126, 127] {
+            assert_eq!(prompt_lane_exit_code(&failed, Some(code)), 1, "{code}");
+        }
+        // 2987-fmev: the json delegated path records through the same
+        // recorder as the plain attached path.
+        let src = include_str!("main.rs");
+        let body_of = |name: &str| {
+            let b = src
+                .split(&["async fn ", name, "("].concat())
+                .nth(1)
+                .unwrap_or_else(|| panic!("{name}"));
+            b[..b.find("\n}\n").expect("end of fn")].to_string()
+        };
+        let call = ["record_forge_container_status", "(&"].concat();
+        assert!(
+            body_of("run_delegated_agent_container")
+                .contains(&[call.as_str(), "output.status)"].concat())
+        );
+        assert!(
+            body_of("run_agent_container_attached").contains(&[call.as_str(), "status)"].concat())
+        );
     }
 }
 
