@@ -1,0 +1,9 @@
+# Gate step 2997-fh7r — data, not code (order 1072-b7eq).
+#
+# The evidence credits in methodology/proximity.yaml add up to 1.00. Hermetic:
+# the real file, and scratch files under target/plan-scratch.
+STEP_DESC="Checking the evidence credits add up to 1.00 (2997-fh7r)"
+STEP_LUA="scripts/lua/test-evidence-credit-sum.lua"
+STEP_ERROR="the evidence credits in methodology/proximity.yaml do not add up to 1.00, or the check can no longer fail: see the FAIL lines above"
+STEP_OK="evidence credits add up to 1.00"
+STEP_READS="methodology/proximity.yaml scripts/lua/check-evidence-credit-sum.lua scripts/lua/test-evidence-credit-sum.lua"
