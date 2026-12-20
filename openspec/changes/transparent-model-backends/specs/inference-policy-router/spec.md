@@ -79,14 +79,20 @@ input length.
 ### Requirement: BACKEND-7 — A backend on another host is reached only with a pinned host key
 
 A host SHALL serve models to another host only after both ends prove a key that a landed file in `plan/fleet/peers/`
-pins. The link SHALL run between the two hosts' routing containers, and the serving host's model server SHALL stay
-unpublished. Both hosts SHALL open their connection outwards, and what passes between them SHALL be encrypted so that
-nothing on the path can read it. With the feature off on either host, nothing SHALL listen or dial for it.
+pins, and what passes between them SHALL be encrypted so that nothing on the path can read it. Only the link's port SHALL
+be reachable from the other host. The container that joins the hosts' network SHALL have no route into the enclave, and
+the serving host's model server SHALL stay unpublished. With the feature off on either host, nothing SHALL listen or dial
+for it.
 
 #### Scenario: an unknown host
 
 - **WHEN** a host whose key is in no landed peer file connects
 - **THEN** the connection ends before any request byte is read
+
+#### Scenario: another port
+
+- **WHEN** a host on the same network connects to any other port of the joining container
+- **THEN** the connection is dropped, and no address of the enclave answers
 
 #### Scenario: the feature is off
 

@@ -123,9 +123,8 @@ there is one backend. A ledger row with a decision date records the flag.
 ## A backend on another host (order 3006-bqxi)
 
 Draft. On 2026-12-20 the operator approved sharing resources with the Lean forge and asked for the hosts to be joined
-through Cloudflare, where they are already signed in. The coordinator adds, from the operator: no SSH and no LAN port.
-They then chose the relay Worker for now, with
-Mesh and wider sharing later, and only the models API between routers. This design still needs their OK before it lands.
+through Cloudflare, where they are already signed in. The coordinator relays the rest from the operator: no SSH, no LAN port, and Cloudflare Mesh as the transport, for the
+models API between routers and nothing else. This design still needs the operator's OK before it lands.
 
 **First use.** The Lean forge runs on macuahuitl. doris serves it `Qwen4-35B-A3B-GGUF` and nothing else. doris has
 61.6 GB of RAM and a Radeon 890M, which shares that RAM. No model is downloaded and no forge runs on doris.
@@ -133,20 +132,22 @@ Mesh and wider sharing later, and only the models API between routers. This desi
 ### The path
 
 ```
-forge on macuahuitl -> its router container ==> relay Worker <== doris's router container -> tray relay -> Lemonade
-                       dials out                in the operator's  dials out                 exists today  loopback
-                                                account
+forge on macuahuitl -> its router -> link ==> Cloudflare Mesh ==> link -> doris's tray relay -> Lemonade
+                                     in the Mesh node's           in the Mesh node's  exists today  loopback
+                                     network namespace            network namespace
 ```
 
-Enclaves connect through their routing containers. Both ends dial out, so no host opens a port, needs a firewall rule
-or an administrator. A forge sees a peer's model as if it were in its own enclave.
+Each host runs two new containers:
 
-The relay is one small Worker with one Durable Object (`cloud/fleet-relay`). Each router keeps one connection to it, and
-the relay passes frames from one to the other. The two routers encrypt end to end with their own keys, so Cloudflare
-carries text it cannot read. It does see which host talks to which, when, and how much.
+- **`tillandsias-mesh`**: Cloudflare's node (`cloudflare/mesh`, pinned by digest). It has its own network namespace, with
+  a way out through `tillandsias-egress` and no connection to the enclave network.
+- **`tillandsias-fleet-link`**: our program, in the node's network namespace. It listens on the Mesh address on one port,
+  48650, and dials the same port on the peers. It reaches the enclave only through a unix socket, the way a forge's
+  Lemonade forwarder does today.
 
-The relay admits a host only after a one-time challenge that needs that host's private key. It holds the public keys
-(`src/peers.json`, the same ones as `plan/fleet/peers/`) and no secret. With no key landed it admits nobody.
+So the node, which holds extra capabilities, has no route into the enclave, and the enclave has no route onto the Mesh.
+The router reaches a peer's models through the link and nothing else. A forge sees them as if they were in its own
+enclave.
 
 On doris the request then enters the path every local forge already uses, as one more lane of the tray's relay.
 
@@ -158,8 +159,9 @@ On doris the request then enters the path every local forge already uses, as one
 | From doris's enclave to its Lemonade | exists, the WSL relay, behind `TILLANDSIAS_LEMONADE_RELAY` |
 | A key per host in its own Vault, and Noise XX pinned to `plan/fleet/peers/` | written on `work/1506-32k5` in October, never landed |
 | A second backend in the router | exists for embeddings (#2679) |
-| The relay Worker, `cloud/fleet-relay` | written with this design, not deployed |
-| The link between two router containers, in `tillandsias-router-sidecar` | new |
+| A Cloudflare client in a rootless container | measured up to enrolment in October (1506-euvq), with the older package |
+| `tillandsias-mesh`, the node container | new |
+| `tillandsias-fleet-link`, the link program | new |
 | Router: a chat role may go to a peer, `TILLANDSIAS_FLEET_URL` | new; #2679 left chat on Lemonade |
 
 ### Who may connect
@@ -176,7 +178,8 @@ On doris the request then enters the path every local forge already uses, as one
 ### What a peer may do
 
 - The list of models offered to it, and chat completions on those. No load, unload, pull or configuration. The
-  serving host declares how many requests it takes at once; the default is 1. Embeddings can be added when a host needs them; an index must keep one engine (BACKEND-4).
+  serving host declares how many requests it takes at once; the default is 1. Embeddings can be added when a host needs
+  them; an index must keep one engine (BACKEND-4).
 - **The serving host's own user comes first.** A peer's request never unloads a model, and it waits while a local
   lane or a GPU job needs the GPU. A peer that has to wait gets the busy answer the router already handles.
 - The serving host uses its own settings. doris runs this model with a 65536-token context, which holds the 32768 asked
@@ -195,37 +198,61 @@ it tries FAST first and asks for THINK when Lean rejects the result. The router 
 If the peer is away or busy, the turn runs locally. If the link breaks after text has reached the agent, the turn ends
 as an error the caller can retry. It is never passed off as a finished answer.
 
-### Cloudflare
+### Cloudflare Mesh
 
-**The sign-in cannot create the relay.** Today's sign-in can read the account and run Workers Builds. It cannot create
-a Worker or a tunnel. doris's tray reports that it is signed in; the limit is in what the sign-in asks for.
+**The node container.** Cloudflare documents it for Docker and Kubernetes, not for podman or rootless use. Its guide asks
+for `NET_ADMIN`, `NET_RAW`, `/dev/net/tun`, a state volume at `/var/lib/cloudflare-warp` and IP forwarding. This design
+differs in three ways:
 
-So the operator creates the Worker once, in the Cloudflare dashboard, connected to this repository. After that:
+- **No IP forwarding and `SRCNAT_ENABLED=false`.** Forwarding is for a node that routes to other machines. Ours must not.
+- **Every other capability is dropped**, with `no-new-privileges` and a read-only root if the image allows it.
+- **SELinux:** in October the TUN device opened only with `label=disable`. That turns off SELinux separation for this
+  container, which is one more reason to keep it out of the enclave.
 
-- updates deploy through Workers Builds, which the sign-in already covers;
-- a host needs no Cloudflare credential to use the relay, only its own pinned key, so no sign-in gets more power.
+**The token.** The operator creates one node per host and gets a token for each. Anyone with it can register as that
+node.
 
-| Alternative | Why not first |
-|---|---|
-| Cloudflare Tunnel | Needs tunnel and DNS rights on every host's sign-in, or a tunnel token copied to each host. It adds a daemon and a public hostname, and a plain request fails if the first byte takes over 125 seconds. It is the product made for this, so it is the fallback. |
-| Mesh | The operator's choice for later. It needs a Zero Trust organisation, a token per host that today's sign-in cannot create, and a container with NET_ADMIN, the TUN device and SELinux separation off on every host. The encrypted link works over it unchanged. |
-| A LAN port | Ruled out by the operator. |
+- The operator types it into a hidden prompt on that host. It goes into that host's Vault, and from there into a podman
+  secret that only the node container gets. It is never in a file, a command line, a log or a commit.
+- It is needed once. After that the state volume holds the node's identity, so the podman secret is removed. The volume
+  is then as sensitive as the token.
+- Cloudflare does not document how to revoke a token. If one leaks, the operator deletes the node. The thief still has no
+  pinned host key, so the link refuses them.
+- No agent sees or handles it. The prompt does not exist yet.
 
-**Limits on the free plan.** 13,000 GB-s a day, about 28 hours of active relay at 128 MB. Incoming messages count
-towards 100,000 requests a day, so streamed text is sent in batches. The relay must use the hibernation API, or it is
-charged for every hour a connection is open. Past a limit the link is down and turns run locally.
+**What may pass.** By default every Mesh participant can reach every other, and Gateway allows what no policy matches. So
+the block has to be explicit. Three layers:
 
-**Two decisions for the operator.**
+1. Two Gateway network policies, in this order: allow Mesh to Mesh on TCP 48650, then block Mesh to Mesh. They cover the
+   whole account, so the operator checks first that nothing else uses Mesh. They cannot name a node, only an address.
+2. A firewall in the node's namespace that drops everything from the Mesh except that port. This one is ours, so it holds
+   even if a policy is changed. The client may override rules in its namespace, so it is tested after enrolment.
+3. On that port, the link accepts only a pinned host key.
 
-- A ruling of 2026-10-03 keeps bulk data off Cloudflare. Model text is small, but this is an exception to it.
-- Cloudflare's self-serve agreement forbids using the services "to provide a virtual private network or other similar
-  proxy services" (2.2.1(j)). Whether a private relay between one person's own hosts counts is unclear.
+**Still encrypted end to end.** Mesh traffic passes through Cloudflare; it is not peer to peer. Cloudflare does not say
+whether it can read it. The link's own encryption settles that. Cloudflare still sees which host talks to which, when,
+and how much.
+
+**Windows and macOS.** The same two containers run inside the WSL distro or the Mac's VM, beside the enclave. The
+Cloudflare client app is not used: it needs an administrator, and it would put the whole computer on the Mesh instead of
+one port. The WSL kernel has what the node needs; running it there is not tested. A Mac has not been checked.
+
+**Alternatives dropped.** A relay Worker was written and tested but not deployed (commit 4e78c0014). Cloudflare Tunnel
+needs a public hostname. A LAN port was ruled out by the operator.
+
+**For the operator**
+
+- The `cloudflare/mesh` image runs Cloudflare's own client, and Docker Hub names no licence for it. Its terms are the
+  operator's to accept.
+- Mesh is in beta, on the Free plan too. No limit on nodes or traffic is documented.
+- A ruling of 2026-10-03 keeps bulk data off Cloudflare. Model text is small, but it is an exception to record.
 
 ### Finding each other
 
-The relay URL and the peer keys are landed files, so a launch needs nothing typed. A router that starts with the flag on
-dials the relay, names its project, and offers its models to the peers it has keys for. Every step done by hand in the
-first run is logged with how to automate it, and that log is the input for this part.
+Each host's landed file in `plan/fleet/peers/` gets its Mesh address next to its key. A launch with the flag on starts the
+two containers, and the link dials every peer it has a key and an address for. Every step done by hand in the first run
+is logged with how to automate it, and that log is the input for this part. The step that cannot be automated yet is
+creating the node: today's Cloudflare sign-in has no right to do it.
 
 ### To measure before it is relied on
 
@@ -234,8 +261,10 @@ first run is logged with how to automate it, and that log is the input for this 
 | How fast is a 16k-token answer on the 890M? | Measured on 2026-12-20 over 1,500 and 600 tokens: 17 and 16 tokens a second, so about 16 minutes. The relay policy allows 30. |
 | How long until the first token of a long prompt? | Measured: 126 seconds for 26,586 tokens. The relay policy drops a stream that is silent for 120, so this limit must change or prompts must stay under about 20,000 tokens. |
 | Is doris still usable meanwhile? | The GPU shares RAM with everything else on that host. |
-| What does the relay add to each streamed token? | Two trips to Cloudflare instead of none. |
-| Does a relay connection survive 30 minutes? | Cloudflare may restart an object; the limit is not documented. |
+| Does the node run in rootless podman, and get a Mesh address? | Not documented, and October's test stopped before enrolment. lenovinha tests it first. |
+| Is the Mesh address the same after a restart? | Not documented. The peer file names it. |
+| Does a connection stay up for 30 minutes, with minutes of silence? | No limit is documented. The link sends a keep-alive. |
+| What does Mesh add to each token? | Traffic goes to Cloudflare and back. |
 
 ### Rollout
 
