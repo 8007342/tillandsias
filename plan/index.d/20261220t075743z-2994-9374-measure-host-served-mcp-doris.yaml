@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-launch-step-can-measure-mcp-servers-whose-tools-come-from-the-host
+    order: 2994-9374
+    status: ready
+    kind: enhancement
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [local-models, opencode]
+    related: [2993-cs4f, 2959-c7x8, 2882-23cm]
+    owned_files: [images/default/opencode-first-turn.mjs, images/default/local-models-roles.json, scripts/lua/test-router-first-turn-guard.lua]
+    title: "Local agents on slim-32k cannot use the Lean server, because the launch step cannot measure tools the host provides"
+    context: |
+      opencode-first-turn.mjs measures an MCP server by starting it with bash and reading its tool list. That gives no
+      answer for lean, a Lua program whose Lean tools come from the host, or for host-browser, which the tray serves.
+      2993-cs4f therefore switches lean off on both slim tiers. slim-32k may have room for it: its worst first turn
+      measured 21518 of 29789 tokens on 2026-12-20 without lean.
+      Starting the real Lean server at launch is not an answer: its first use builds an image.
+    next_action: "choose how the size of a host-served tool list is known at launch, for example a recorded size checked by a fixture, then turn lean back on for slim-32k if it fits"
+    exit_criteria:
+      - "a project with a lean-toolchain file on the slim-32k tier has the Lean tools, and its measured first turn fits the budget"
+      - "the launch step starts no host image to measure a server"
+      - "a server whose size is not known is still reported as unmeasured"
+    verifiable_closure: "litmus:router-first-turn-guard"
+    notes: |
+      size: M
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T07:57:43Z", host: doris, summary: "follow-up of 2993-cs4f, asked for by the coordinator"}

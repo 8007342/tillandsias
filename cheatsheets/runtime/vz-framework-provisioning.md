@@ -218,7 +218,7 @@ If a forge container needs to run an x86_64 binary on an arm64 guest, we mount t
 
 Three gaps to be aware of:
 
-1. **No display passthrough out of the box.** VZ does not include a Wayland/X11 compositor on the host side. `VZGraphicsDeviceConfiguration` is macOS-guest-only. For a Linux guest, displaying a GUI requires VNC, virtio-gpu + Spice, or a custom path. **Deferred to v2** per the host-shell plan (decision #9). See `macos-vz-gui-research-v2.md`.
+1. **No display passthrough out of the box.** VZ does not include a Wayland/X11 compositor on the host side. For a Linux guest, macOS 13 and later offer a Virtio graphics device ([`VZVirtioGraphicsDeviceConfiguration`](https://developer.apple.com/documentation/virtualization/vzvirtiographicsdeviceconfiguration), read 2026-12-20). It shows the guest's whole desktop in one view, not one window per app. **Deferred to v2** per the host-shell plan (decision #9). See `macos-vz-gui-research-v2.md`.
 2. **No `virtio-balloon`.** VZ uses a different mechanism (`VZMemoryBalloonDeviceConfiguration`). Tillandsias does not enable ballooning in Phase 1.
 3. **Snapshots are not supported.** VZ has no `vm.snapshot()` equivalent. Persistent state must live on the root disk; the host's expectation is "VM disk survives reboots; in-VM state survives `vm.stop()` + `vm.start()`".
 

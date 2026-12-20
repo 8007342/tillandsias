@@ -57,7 +57,9 @@ T:run{ "chmod", "+x", A .. "/bin/curl", A .. "/bin/plan" }
 fs.write(W.rel .. "/idx/current", "h1\n")
 fs.write(W.rel .. "/idx/h1/.model", "stub-embed-2681\n")
 
--- One MCP process; `calls` is a list of { sleep_before_s, question }.
+-- One call takes over 2 s on native Windows, so its window is longer.
+local WINDOW = fixture.posix_shell() == "bash" and 2 or 10
+
 -- One MCP process; `calls` is a list of { sleep_before_s, question, shell_before }.
 -- Before each request the driver appends `--- call <n>` to the curl log, so an
 -- arm judges only the probes that call made (the server also probes at launch).
@@ -66,15 +68,18 @@ local function scenario(tag, calls, extra)
     local lines = {
         "#!/bin/sh",
         "unset TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_EMBED_MODEL TILLANDSIAS_HOST_KIND OLLAMA_HOST TILLANDSIAS_LEMONADE_TRANSPORT TILLANDSIAS_LEMONADE_URL",
-        "export PATH='" .. A .. "/bin':\"$PATH\"",
+        "export PATH=\"$(cd '" .. A .. "/bin' && pwd):$PATH\"",
         "export TILLANDSIAS_PLAN_BIN='" .. A .. "/bin/plan'",
         "export FORGE_SPEC_INDEX_ROOT='" .. A .. "/idx' TILLANDSIAS_SPEC_INDEX_NO_PODMAN=1",
         "export TILLANDSIAS_INFERENCE_ENDPOINT='http://alive.invalid'",
-        "export FP_EMBED_REPROBE_SECS=2 FP_EMBED_CACHE='" .. A .. "/cache-" .. tag .. "'",
+        "export FP_EMBED_REPROBE_SECS=" .. WINDOW .. " FP_EMBED_CACHE='" .. A .. "/cache-" .. tag .. "'",
         extra or "",
+        -- Wait for the answer itself: how long the server takes differs by host.
+        "answered() { i=0; while ! grep -q \"\\\"id\\\":$1[,}]\" '" .. A .. "/out-" .. tag .. "' 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; }",
+        ": > '" .. A .. "/out-" .. tag .. "'",
         "{",
         "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"0\"}}}'",
-        "  sleep 1",
+        "  answered 1",
     }
     for i, c in ipairs(calls) do
         if c[1] > 0 then lines[#lines + 1] = "  sleep " .. c[1] end
@@ -82,9 +87,9 @@ local function scenario(tag, calls, extra)
         lines[#lines + 1] = "  printf -- '--- call " .. i .. "\\n' >> '" .. A .. "/curl.log'"
         lines[#lines + 1] = "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":" .. (i + 1)
             .. ",\"method\":\"tools/call\",\"params\":{\"name\":\"spec_answer\",\"arguments\":{\"question\":\"" .. c[2] .. "\"}}}'"
-        lines[#lines + 1] = "  sleep 1"
+        lines[#lines + 1] = "  answered " .. (i + 1)
     end
-    lines[#lines + 1] = "} | bash '" .. MCP .. "' >/dev/null 2>&1"
+    lines[#lines + 1] = "} | bash '" .. MCP .. "' >> '" .. A .. "/out-" .. tag .. "' 2>/dev/null"
     lines[#lines + 1] = ""
     fs.write(W.rel .. "/drive-" .. tag .. ".sh", table.concat(lines, "\n"))
     T:run{ SH, A .. "/drive-" .. tag .. ".sh", cwd = ROOT, timeout_ms = 120000 }
@@ -125,12 +130,12 @@ T:arm("4 a success is cached: with the base now refusing, call 2 is still handed
     (asks[2] or ""):find("endpoint=http://alive.invalid/v1", 1, true) ~= nil, asks[2] or "")
 
 -- Dead base.
-probes, asks = scenario("down", { { 0, "first" }, { 0, "inside the window" }, { 2, "after the window" } },
+probes, asks = scenario("down", { { 0, "first" }, { 0, "inside the window" }, { WINDOW, "after the window" } },
     "export TILLANDSIAS_INFERENCE_ENDPOINT='http://dead.invalid'")
 T:arm("5 dead: call 1 probes it and is handed no endpoint",
     count(probes[1], "dead.invalid/v1/models") >= 1 and (asks[1] or ""):find("endpoint=<unset>", 1, true) ~= nil,
     show(probes[1]) .. " / " .. (asks[1] or ""))
-T:arm("6 a call inside the 2 s window does not re-derive",
+T:arm("6 a call inside the window does not re-derive",
     count(probes[2], "dead.invalid/v1/models") == 0, show(probes[2]))
 T:arm("7 a call after the window derives again",
     count(probes[3], "dead.invalid/v1/models") >= 1, show(probes[3]))
