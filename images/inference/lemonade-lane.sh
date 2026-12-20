@@ -848,13 +848,13 @@ _tll_fit_filter() {
 #                 that ctx, f16 KV) plus headroom (max 1024 MiB, a tenth of free)
 #                 fits the free VRAM measured now; otherwise none: with an unknown
 #                 fit a guessed -ngl 99 that fails makes lemond evict EVERY model.
-# Resident models (their param_sets) are not touched. DARK: runs only when
-# TILLANDSIAS_LANE_ONDEMAND_OPTIONS is 1/on/true (flag row 3020-2es6's follow-up). Each decision is one note:lane line.
+# Resident models (their param_sets) are not touched. On by default (operator,
+# 2026-12-20); off with TILLANDSIAS_LANE_ONDEMAND_OPTIONS=0/off/false. Each decision is one note:lane line.
 tillandsias_lemonade_ondemand_options() {
-    # Dark landing (fleet rule): OFF unless the operator turns it on (1/on/true).
+    # ON by default: the operator's decision on lenovinha, 2026-12-20 (flag row
+    # 3021-z3t9 closed as decided). Off with 0/off/false.
     case "$(printf '%s' "${TILLANDSIAS_LANE_ONDEMAND_OPTIONS:-}" | tr 'A-Z' 'a-z')" in
-        1 | on | true) ;;
-        *) return 0 ;;
+        0 | off | false) return 0 ;;
     esac
     _tll_base="http://${LEMONADE_HOST:-localhost}:$LEMONADE_PORT/api/v1"
     _tll_dir="${TILLANDSIAS_LANE_REAPPLY_STATE:-/tmp/tillandsias-lane-reapply}"

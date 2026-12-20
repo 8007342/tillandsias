@@ -22,7 +22,7 @@
 --   7 RESIDENT      a model on the resident list gets no request
 --   8 NON-CHAT      an embedder gets no request
 --   9 OFF           TILLANDSIAS_LANE_ONDEMAND_OPTIONS=0 sends nothing
---  12 DARK-DEFAULT  unset sends nothing: off until the operator turns it on
+--  12 DEFAULT-ON    unset runs the step (operator decision 2026-12-20)
 --  10 WIRED         provision runs it once, after the residency, before the watch
 --  11 ONE-RULE      the fit guard and this step both call _tll_need_mib
 --
@@ -80,7 +80,7 @@ function scenario(name, o = {}) {
   const env = { PATH, HOME: `${d}/home`, LANG: "C", LEMONADE_HOST: "localhost", LEMONADE_PORT: String(port),
     TILLANDSIAS_LANE_REAPPLY_STATE: `${d}/state`, TILLANDSIAS_INFERENCE_TIER: "gpu-cuda",
     TILLANDSIAS_LEMONADE_CUDA_RESIDENT: "Resident-GGUF|32768|-ngl 99",
-    TILLANDSIAS_LANE_NVIDIA_SMI: "false", TILLANDSIAS_LANE_ONDEMAND_OPTIONS: "1", ...(o.env || {}) };
+    TILLANDSIAS_LANE_NVIDIA_SMI: "false", ...(o.env || {}) };
   for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
   const sh = `. "$1"; command -v tillandsias_lemonade_ondemand_options >/dev/null || { echo NO-FUNCTION; exit 3; }
     tillandsias_lemonade_ondemand_options; echo DONE`;
@@ -144,10 +144,10 @@ arm("8 NON-CHAT an embedder and a model not downloaded get no request",
 local offcalls = 0
 for _, c in ipairs((R.off or {}).calls or {}) do if c.u:find("/options", 1, true) or c.u == "/models" then offcalls = offcalls + 1 end end
 arm("9 OFF TILLANDSIAS_LANE_ONDEMAND_OPTIONS=0 sends nothing", offcalls == 0 and text.contains(R.off.log, "DONE"), show("off"))
-local unsetcalls = 0
-for _, c in ipairs((R.unset or {}).calls or {}) do if c.u:find("/options", 1, true) or c.u == "/models" then unsetcalls = unsetcalls + 1 end end
-arm("12 DARK-DEFAULT with the flag unset nothing is sent (dark landing: off until the operator turns it on)",
-    unsetcalls == 0 and text.contains(R.unset.log, "DONE"), show("unset"))
+local unset14 = nil
+for _, c in ipairs((R.unset or {}).calls or {}) do if c.u == "/models/Qwen3-14B-GGUF/options" then unset14 = c.b end end
+arm("12 DEFAULT-ON with the flag unset the step runs (operator decision 2026-12-20): the 14B gets its options",
+    unset14 ~= nil and unset14.ctx_size == 32768, show("unset"))
 
 local lane = fs.read("images/inference/lemonade-lane.sh")
 local res_at = lane:find("\n        tillandsias_lemonade_cuda_residency\n", 1, true)

@@ -25,7 +25,7 @@ critical_path:
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "twelve arms: FITS, TIGHT, UNKNOWN-FREE, UNKNOWN-SIZE, KEPT, PARTIAL, RESIDENT, NON-CHAT, OFF, WIRED, ONE-RULE, DARK-DEFAULT; note:lane:ondemand-options:<model>:ctx=<n>:<ngl99|no-ngl>:<need>/<free>"
+  expected_log: "twelve arms: FITS, TIGHT, UNKNOWN-FREE, UNKNOWN-SIZE, KEPT, PARTIAL, RESIDENT, NON-CHAT, OFF, WIRED, ONE-RULE, DEFAULT-ON; note:lane:ondemand-options:<model>:ctx=<n>:<ngl99|no-ngl>:<need>/<free>"
   log_fields:
     spec: "inference-policy-router"
     test: "litmus-inference-lemonade-ondemand-options"
