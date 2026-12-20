@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-score-regime-is-judged-against-the-previous-run
+    order: 2997-8se3
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [rust, gates]
+    related: [2996-8ddx, 977-j6qu, 977-56fd]
+    owned_files: [crates/tillandsias-plan/src/obligation.rs, crates/tillandsias-plan/src/main.rs, scripts/local-ci.sh]
+    title: "score-checks says monotone even when checks were added, removed or given another weight"
+    context: |
+      methodology/math-foundations.yaml calls the score monotone only while obligation ids and the denominator stay the
+      same. The code sees one run, so only a tombstone sets the regime to broken, and no input of the command can
+      tombstone anything. Adding a check, deleting one or changing its weight still prints monotone, and the reader
+      compares two scores that cannot be compared. Reported by the coordinator from the Lean forge on 2026-12-20
+      (8007342/lean, openspec/changes/proof-provenance/centicolons.md, finding F5).
+      target/convergence/centicolon-signature.jsonl holds the totals of earlier runs, but not their ids and weights.
+    next_action: "have local-ci.sh store each run's ids and weights in its signature record, and pass the last record of the same phase to score-checks"
+    exit_criteria:
+      - "an added id, a removed id and a changed weight each give a broken regime that names the change"
+      - "the same ids and weights with other verdicts stay monotone"
+      - "with no earlier run of the same phase, the regime says there is no baseline"
+    verifiable_closure: "litmus:score-checks-refusals"
+    notes: |
+      size: M
+      implementer_tier: opus
+      Phases have different check lists, so a run is compared only with its own phase.
+    events:
+    - {type: filed, ts: "2026-12-20T09:06:13Z", host: doris, summary: "split from 2996-8ddx, which refuses input that has no score"}

@@ -20,7 +20,7 @@
     "_doc": "Order 2882-23cm. The OpenCode first-turn prompt a SMALL tier gets, named by a profile's first_turn_prompt and applied by opencode_first_turn_prompt (images/default/lib-local-models.sh -> images/default/opencode-first-turn.mjs) after every agent exists: instructions REPLACES the instruction files; mcp_off disables those MCP servers; mcp_only keeps ONLY the named tools of a server on the local agents (each other tool denied by name: in OpenCode 1.19.6 a wildcard deny plus a later allow removes them all; the Local Experts' experts_retrieve stays on every lane, operator direction); deny denies those built-in tools on the local agents (model lemonade*); local_prompt replaces those agents' prompts (by agent name, else *). At LAUNCH the step measures each local agent's first turn WITH the project's AGENTS.md (else CLAUDE.md); over chat_ctx_size / 1.10 it logs first-turn-over-budget:<n> and drops drop_order pieces (lowest priority first) until it fits, else first-turn-over-budget:unfixable:<n>. The step project:agents-md (order 2916-irmp, coordinator + operator 2026-12-16) never truncates the project file: the local agents' first turn carries ONE pointer line in its place (the Local Experts first where the local agents keep experts_retrieve, else read the file), logged first-turn-over-budget:agents-md-deferred:<n>; the router applies it from first-turn-defer.json beside the OpenCode config. The forge facts sit after it in drop_order, so they are never dropped before it. A profile with no first_turn_prompt keeps the full prompt, byte-identical. A profile that names one also carries its own first_turn_tokens (the slim first turn plus 10 percent), which the router and opencode_router_limits read instead of the top-level one. scripts/lua/test-router-first-turn-guard.lua MEASURES each profile's generated prompt (chars/3 + 2048, the router's rule; OpenCode's own pieces from images/default/opencode-first-turn.json) and requires it to fit the profile's best agent model / 1.10. _saves records what each dropped piece costs, measured 2026-12-16 with OpenCode 1.19.6 against a stub (order 2882-23cm).",
     "slim-8k": {
       "instructions": ["/home/forge/.config-overlay/opencode/instructions/forge-slim-facts.md"],
-      "mcp_off": ["project-info", "git-tools", "host-browser"],
+      "mcp_off": ["project-info", "git-tools", "host-browser", "lean"],
       "mcp_only": { "forge-plan": ["experts_retrieve"] },
       "deny": ["skill", "todowrite", "webfetch", "glob", "grep"],
       "deny_by_agent": { "Router LemonadeLocal": ["bash", "edit", "write"], "*": ["task"] },
@@ -35,7 +35,7 @@
     },
     "slim-32k": {
       "instructions": ["/home/forge/.config-overlay/opencode/instructions/forge-quick-intro.md"],
-      "mcp_off": ["host-browser"],
+      "mcp_off": ["host-browser", "lean"],
       "mcp_only": { "forge-plan": ["experts_retrieve"] },
       "drop_order": ["deny:skill", "deny:webfetch", "deny:todowrite", "mcp:git-tools", "mcp:project-info", "project:agents-md", "instruction:forge-quick-intro.md", "deny:task", "mcp-tool:forge-plan_experts_retrieve", "mcp:forge-plan"],
       "_drop_order_doc": "lowest priority first, dropped at launch only while the measured first turn (with the project's AGENTS.md/CLAUDE.md) is over chat_ctx_size / 1.10: the skills listing, webfetch, todowrite, the git-tools and project-info servers, the project's AGENTS.md/CLAUDE.md (deferred to one pointer line that offers the Local Experts first, order 2916-irmp), forge-quick-intro.md, subagents (task), then the Local Experts.",
