@@ -25,7 +25,7 @@
       "deny": ["skill", "todowrite", "webfetch", "glob", "grep"],
       "deny_by_agent": { "Router LemonadeLocal": ["bash", "edit", "write"], "*": ["task"] },
       "_deny_doc": "Order 2916-irmp (operator 2026-12-17 via coordinator: agents chatty with the Local Experts, using targeted sub-agents; context never cut). Every local agent keeps experts_retrieve. task (1674 tokens) fits only on the orchestrator, Router LemonadeLocal, which delegates to the lemon-* sub-agents and so gives up bash, edit and write (2753 tokens); every other local agent gives up task. glob and grep (765 tokens) are denied on every local agent: bash runs both. Measured with the real overlay files: Router LemonadeLocal 6194, the others 7283, of 7447 (8192 / 1.10).",
-      "drop_order": ["project:agents-md", "instruction:forge-slim-facts.md"],
+      "drop_order": ["roles", "project:agents-md", "instruction:forge-slim-facts.md"],
       "_drop_order_doc": "lowest priority first, dropped at launch only while the measured first turn (with the project's AGENTS.md/CLAUDE.md) is over chat_ctx_size / 1.10: the project's AGENTS.md/CLAUDE.md is deferred first (order 2916-irmp: one pointer line in its place, never truncated), then the forge facts, which outrank it.",
       "local_prompt": {
         "Router LemonadeLocal": "You are Router LemonadeLocal, the orchestrator of the Local Models lane: every model you reach runs on this host. Never call a cloud agent.",
@@ -37,7 +37,7 @@
       "instructions": ["/home/forge/.config-overlay/opencode/instructions/forge-quick-intro.md"],
       "mcp_off": ["host-browser"],
       "mcp_only": { "forge-plan": ["experts_retrieve"] },
-      "drop_order": ["deny:skill", "deny:webfetch", "deny:todowrite", "mcp:git-tools", "mcp:project-info", "mcp:lean", "project:agents-md", "instruction:forge-quick-intro.md", "deny:task", "mcp-tool:forge-plan_experts_retrieve", "mcp:forge-plan"],
+      "drop_order": ["roles", "deny:skill", "deny:webfetch", "deny:todowrite", "mcp:git-tools", "mcp:project-info", "mcp:lean", "project:agents-md", "instruction:forge-quick-intro.md", "deny:task", "mcp-tool:forge-plan_experts_retrieve", "mcp:forge-plan"],
       "_drop_order_doc": "lowest priority first, dropped at launch only while the measured first turn (with the project's AGENTS.md/CLAUDE.md) is over chat_ctx_size / 1.10: the skills listing, webfetch, todowrite, the git-tools and project-info servers, the Lean server (order 2994-9374: it has tools only in a project with a lean-toolchain file), the project's AGENTS.md/CLAUDE.md (deferred to one pointer line that offers the Local Experts first, order 2916-irmp), forge-quick-intro.md, subagents (task), then the Local Experts.",
       "_saves": "tokens per first turn (ceil(chars/3)), OpenCode 1.19.6, empty project: 8 instruction files dropped, forge-quick-intro.md kept -15769 (methodology 581, forge-discovery 1871, cache-discipline 3040, nix-first 1758, openspec-workflow 2730, flutter 238, model-routing 2182, web-services 3369); forge-plan reduced to experts_retrieve -5345 (experts_retrieve alone +508); host-browser MCP (tray-served, not measurable offline) all of it. Kept: task and the lemon-* subagents, skills, project-info, git-tools. Result: worst local agent (local-build, OpenCode base prompt) 21232 of 29789 (32768 / 1.10)."
     }

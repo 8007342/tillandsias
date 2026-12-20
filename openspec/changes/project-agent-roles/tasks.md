@@ -10,7 +10,7 @@ Nothing is built. Rows are filed from this list.
 - [ ] 3. `tillandsias-plan roles render` for Claude Code and OpenCode, as a pure function with recorded outputs. Size M.
 - [ ] 4. The two entrypoints write the rendered roles at start, behind a host-only flag that is off, with an off-proof
       test and a row that carries the flag's deadline. Size M.
-- [ ] 5. First-turn cost: count roles in the OpenCode first-turn measurement and put them first in each slim tier's drop
+- [x] 5. First-turn cost: count roles in the OpenCode first-turn measurement and put them first in each slim tier's drop
       order. Size S.
 - [ ] 6. The Lean project declares its planner and prover, and one problem is run with them. The operator turns the flag
       on or the feature is removed. Size S.
