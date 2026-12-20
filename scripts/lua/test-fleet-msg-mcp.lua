@@ -96,10 +96,16 @@ if fixture.posix_shell() ~= "bash" then
 else
 fs.write(W.rel .. "/bin/stub-plan", "#!/usr/bin/env bash\ncase \"${1:-}\" in\n    capabilities) printf 'answer\\ncheck\\nstatus\\n' ;;\n    *) exit 1 ;;\nesac\n")
 T:must{ "chmod", "+x", W.abs .. "/bin/stub-plan" }
+-- Both with and without a tillandsias-plan on PATH: without one the capability helper has
+-- nothing to run on, and the server used to pass the old binary's empty output off as an answer.
+local bare = {}
+for d in env.get("PATH"):gmatch("[^:]+") do if T:run{ "test", "-e", d .. "/tillandsias-plan" }.code ~= 0 then bare[#bare + 1] = d end end
 local bad = {}
+for where, path in pairs{ with = W.abs .. "/bin:" .. env.get("PATH"), without = table.concat(bare, ":") } do
 for tool, args in pairs{ msg_send = '{"to":["h/b"],"body":"FYI:x:y"}', msg_recv = "{}", msg_list = "{}", msg_status = '{"id":"m-x"}' } do
-    local t = call(tool, args, lane(W.abs, "a-default", { TILLANDSIAS_PLAN_BIN = W.abs .. "/bin/stub-plan", TILLANDSIAS_PLAN_INDEX = ROOT .. "/plan/index.yaml" }))
-    if parse(t).confidence ~= "unsupported" then bad[#bad + 1] = tool .. "=[" .. t .. "]" end
+    local t = call(tool, args, lane(W.abs, "a-default", { PATH = path, TILLANDSIAS_PLAN_BIN = W.abs .. "/bin/stub-plan", TILLANDSIAS_PLAN_INDEX = ROOT .. "/plan/index.yaml" }))
+    if parse(t).confidence ~= "unsupported" then bad[#bad + 1] = tool .. " " .. where .. "=[" .. t .. "]" end
+end
 end
 T:arm("4 degraded: without the msg capability every msg tool answers confidence=unsupported", #bad == 0, table.concat(bad, " "))
 end

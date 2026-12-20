@@ -157,6 +157,16 @@ expert_capability_refresh() {
 capability_gap() {
     _cg_sub="$1"
     expert_capability_refresh
+    # 2974-q53a: `none` also means the probe had nothing to run its helper on (no
+    # tillandsias-plan on PATH, and PLAN_BIN too old for `script run`). Reading
+    # that as "no gap" called the old binary and passed its empty output off as an
+    # answer. A binary that is here is asked for its own manifest.
+    if [ "${TILLANDSIAS_EXPERT_CAP_NOW:-none}" = none ] && [ -n "$PLAN_BIN" ]; then
+        TILLANDSIAS_EXPERT_CAP_NOW="$("$PLAN_BIN" capabilities </dev/null 2>/dev/null \
+            | awk '/^[a-z][a-z0-9-]*\r?$/ { sub(/\r$/, ""); printf "%s%s", s, $0; s = "," }' || true)"
+        [ -n "$TILLANDSIAS_EXPERT_CAP_NOW" ] || TILLANDSIAS_EXPERT_CAP_NOW="stale-binary"
+        [ "${TILLANDSIAS_EXPERT_CAP_BLOCKED:--}" != "-" ] || TILLANDSIAS_EXPERT_CAP_BLOCKED="$_cg_sub"
+    fi
     case "${TILLANDSIAS_EXPERT_CAP_NOW:-none}" in
         none)
             # No binary at all — binary_missing_error / the envelope constructors
