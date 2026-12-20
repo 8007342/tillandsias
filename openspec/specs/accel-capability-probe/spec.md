@@ -144,6 +144,8 @@ NPU list and a successful probe.
   `PHYSICAL_DEVICE_TYPE_CPU`, not `DRIVER_ID_MESA_LLVMPIPE`) MUST make the
   `/dev/dxg` record usable in the `container` lane, so `accel_class` is not
   `cpu-only`
+- **AND** a listed `PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU` MUST read
+  `accel_class=integrated-gpu`, never `workstation-gpu` (order 1645-pu4d)
 - **AND** a listing with only llvmpipe, or none, MUST leave the record as the
   guest wrote it
 - **AND** on any other tier the container is not asked, and a cached
@@ -152,6 +154,7 @@ NPU list and a successful probe.
 - Measurable: `accel_probe` tests
   `container_enumeration_of_dozen_makes_the_dxg_gpu_usable_in_the_container_lane`,
   `container_enumeration_of_llvmpipe_only_or_nothing_promotes_nothing`,
+  `an_integrated_gpu_in_the_container_lane_is_not_a_workstation`,
   `vulkaninfo_summary_parses_each_gpu_block_and_drops_undecidable_ones`.
 
 ### Requirement: PROBE-3 — Engine inventory gates usability
