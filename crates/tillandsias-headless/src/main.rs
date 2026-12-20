@@ -40194,6 +40194,9 @@ esac
 
     #[test]
     fn forge_src_is_a_hot_tmpfs_sized_by_compute_hot_budget() {
+        // The sizing runs podman. Off the seam that was whatever stub another
+        // test had installed, and its calls landed in that test's log.
+        let _podman = podman_false_seam();
         let spec = forge_hot_src_tmpfs("a-project-with-no-mirror-on-this-host");
 
         let (path, opts) = spec
