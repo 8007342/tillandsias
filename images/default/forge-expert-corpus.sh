@@ -147,6 +147,9 @@ fec_root() {
 # node:http, not fetch: undici's fetch died on this endpoint with
 # "AssertionError: assert(!this.paused)" after ~1,600 chunks (measured
 # 2026-12-06, node 22.23.1), so each batch is one plain non-keep-alive POST.
+# 2757-yndk: a busy host (the relay lane cap, or its 503 busy) ran nothing, so
+# patient() waits it out with growing pauses: 3 s to 60 s, 600 s in all, below
+# the 900 s after which the lock counts as abandoned.
 FEC_EMBED_JS='
 const fs=require("fs"),http=require("http");const [ep,model,prefix,maxc,batch,cin,vout,prog,started,beat,prev]=process.argv.slice(1);
 const rd=f=>fs.readFileSync(f,"utf8").split("\n").filter(l=>l.trim());const lines=rd(cin);
@@ -158,9 +161,13 @@ const r=http.request({hostname:u.hostname,port:u.port||80,path:u.pathname,method
 headers:{"content-type":"application/json","content-length":Buffer.byteLength(body)}},res=>{let d="";res.setEncoding("utf8");
 res.on("data",c=>d+=c);res.on("end",()=>res.statusCode<400?ok(d):no(new Error("HTTP "+res.statusCode+" "+d.slice(0,200))))});
 r.on("timeout",()=>r.destroy(new Error("timeout")));r.on("error",no);r.end(body)})}
+const step=+process.env.TILLANDSIAS_EMBED_RETRY_STEP_MS||3000;let spent=0;
+async function patient(body){for(let pause=step;;pause*=2){try{const d=await post(body);spent=0;return d}catch(e){
+if(!/HTTP (429 .*lane-concurrency-cap|503 .*"error":"busy")/.test(e.message)||spent>=200*step)throw e;
+const p=Math.min(pause,20*step,200*step-spent);await new Promise(s=>setTimeout(s,p));spent+=p}}}
 (async()=>{const B=+batch;
 for(let i=0;i<N.length;i+=B){let tries=0;for(;;){try{const ix=N.slice(i,i+B);
-const j=JSON.parse(await post(JSON.stringify({model,input:ix.map(n=>texts[n])})));const d=(j.data||[]).sort((a,b)=>a.index-b.index);
+const j=JSON.parse(await patient(JSON.stringify({model,input:ix.map(n=>texts[n])})));const d=(j.data||[]).sort((a,b)=>a.index-b.index);
 if(d.length!==ix.length)throw new Error("got "+d.length+" vectors");
 d.forEach((v,k)=>{vec[ix[k]]=JSON.stringify(v.embedding)});
 const done=R+Math.min(i+B,N.length);if(prog){try{fs.writeFileSync(prog+".tmp",done+" "+texts.length+" "+texts.length+" "+started+"\n");fs.renameSync(prog+".tmp",prog)}catch(e){}}

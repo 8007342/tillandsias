@@ -239,6 +239,8 @@ pub(crate) fn runtime_secret_volume(name: &str, opts: &str) -> String {
 }
 
 pub(crate) fn container_exit_state(name: &str) -> Option<(String, i64)> {
+    #[cfg(test)]
+    let _turn = crate::runtime_assets::podman_turn()?;
     let out = podman_cmd_sync()
         .args([
             "inspect",
@@ -265,6 +267,8 @@ pub(crate) fn container_exit_state(name: &str) -> Option<(String, i64)> {
 /// v56.10.17.1 smoke a wedged podman made a live Vault read as dead and the
 /// supervisor re-ensured it.
 pub(crate) fn container_running_answer(name: &str) -> Option<bool> {
+    #[cfg(test)]
+    let _turn = crate::runtime_assets::podman_turn()?;
     let out = podman_cmd_sync()
         .args(["inspect", "--format", "{{.State.Running}}", name])
         .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
@@ -281,6 +285,10 @@ pub(crate) fn inspect_says_absent(stderr: &str) -> bool {
 }
 
 pub(crate) fn container_running(name: &str) -> bool {
+    #[cfg(test)]
+    let Some(_turn) = crate::runtime_assets::podman_turn() else {
+        return false;
+    };
     let out = podman_cmd_sync()
         .args(["inspect", "--format", "{{.State.Running}}", name])
         .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget());
