@@ -76,7 +76,7 @@ fi
 # ============================================================================
 
 # 830-t4qp: Git's bin/bash.exe starts bash with a C:/ PWD, which `pwd` repeats and a ":" list cannot hold.
-readonly PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && case "$(pwd)" in [A-Za-z]:*) pwd -P ;; *) pwd ;; esac)"
+readonly PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && case "$(pwd)" in ([A-Za-z]:*) pwd -P ;; (*) pwd ;; esac)"
 # ORDER 1268-m2ir. EXPORTED so child processes resolve metrics logs against the
 # checkout this runner KNOWS it is in, rather than guessing from their own path.
 # A step shells out to cycle-metrics.sh --emit-timing, which resolves the timing
