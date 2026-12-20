@@ -24,9 +24,9 @@ spec: vsock-transport
 phase: pre-build
 description: >
   Pin the raw frame-length decode ratchet for order 795-5itp: the scan and
-  its committed per-file baseline exist and agree with the tree, a NEW
-  hand-rolled `u32::from_be_bytes` decode is refused, a count above a file's
-  recorded ceiling is refused, and a ceiling left stale after a slice landed
+  its committed per-function list exist and agree with the tree, a NEW
+  hand-rolled `u32::from_be_bytes` decode is refused, a count above a function's
+  listed count is refused, and a ceiling left stale after a slice landed
   is refused with equal loudness. Also pins that the one correct
   LengthDelimitedCodec use the packet cites is still in tree, so the ratchet
   cannot be satisfied by deleting the target rather than reaching it.
@@ -64,16 +64,26 @@ critical_path:
     timeout_ms: 20000
     expected_behavior: "ok: fails-closed"
 
-  - step: "every KEEP row carries its reason in the baseline, and the migration TARGET the packet cites is still in tree (the ratchet must be reachable by migrating, not by deleting)"
-    command: "grep -qE '^[0-9]+[[:space:]]+crates/.*[[:space:]]+keep$' scripts/framing-raw-decode-baseline.tsv && grep -q 'KEEP REASONS' scripts/framing-raw-decode-baseline.tsv && grep -q 'LengthDelimitedCodec' crates/tillandsias-router-sidecar/src/main.rs && echo 'ok: keeps-explained-target-present'"
+  - step: "NEGATIVE CONTROL — a decode in a function the list does not name is refused, even when the file itself is listed (counting per file let this through)"
+    command: "b=scripts/framing-raw-decode-baseline.tsv; t=$(mktemp); cp \"$b\" \"$t\"; awk -F'\\t' 'BEGIN{OFS=\"\\t\"} $4 == \"read_control_frame_blocking\" { $4 = \"another_function\" } { print }' \"$t\" > \"$b\"; . scripts/plan-binary-probe.sh; out=$(\"$(resolve_plan_binary)\" script run scripts/lua/check-framing-raw-decodes.lua 2>&1); rc=$?; cp \"$t\" \"$b\"; rm -f \"$t\"; [ \"$rc\" != 0 ] && printf '%s' \"$out\" | grep -qE '^blocked:framing-ratchet-new-site:' && echo 'ok: unlisted-function-refused' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
+    timeout_ms: 20000
+    expected_behavior: "ok: unlisted-function-refused"
+
+  - step: "NEGATIVE CONTROL — a listed decode without a reason is refused"
+    command: "b=scripts/framing-raw-decode-baseline.tsv; t=$(mktemp); cp \"$b\" \"$t\"; awk -F'\\t' 'BEGIN{OFS=\"\\t\"} $4 == \"be32\" { $5 = \"\" } { print }' \"$t\" > \"$b\"; . scripts/plan-binary-probe.sh; out=$(\"$(resolve_plan_binary)\" script run scripts/lua/check-framing-raw-decodes.lua 2>&1); rc=$?; cp \"$t\" \"$b\"; rm -f \"$t\"; [ \"$rc\" != 0 ] && printf '%s' \"$out\" | grep -qE '^blocked:framing-ratchet-no-reason:' && echo 'ok: missing-reason-refused' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
+    timeout_ms: 20000
+    expected_behavior: "ok: missing-reason-refused"
+
+  - step: "the migration TARGET the packet cites is still in tree (the ratchet must be reachable by migrating, not by deleting)"
+    command: "grep -q 'LengthDelimitedCodec' crates/tillandsias-router-sidecar/src/main.rs && echo 'ok: target-present'"
     timeout_ms: 8000
-    expected_behavior: "ok: keeps-explained-target-present"
+    expected_behavior: "ok: target-present"
 
 observability:
   traces:
     - "@trace spec:vsock-transport"
     - "@trace order:795-5itp"
-  expected_log: "raw frame-length decode ratchet pinned (tree agrees with baseline; new-site, regressed, stale and no-baseline all refused)"
+  expected_log: "raw frame-length decode ratchet pinned (tree agrees with the list; new-site, regressed, stale, no-reason and no-baseline all refused)"
   log_fields:
     spec: "vsock-transport"
     test: "one-length-delimited-framing-impl"
