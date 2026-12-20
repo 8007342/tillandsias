@@ -108,6 +108,7 @@ local setup = table.concat({
     "mkdir -p '" .. repo .. "/scripts'",
     "cp '" .. ROOT .. "/" .. PURGE .. "' '" .. repo .. "/" .. GUARD_NAME .. "'",
     "printf 'pub fn reset_state_once() -> i32 {\\n    keep();\\n}\\npub fn reset_guest_once() {}\\n' > '" .. repo .. "/soft.rs'",
+    -- store-wide-podman: written to a scratch file for a grep to find; nothing runs it
     "printf '#!/bin/sh\\npodman system reset --force\\n' > '" .. repo .. "/scripts/wipe.sh'",
     "cd '" .. repo .. "' && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm fixture",
     "chmod 000 '" .. repo .. "/scripts/wipe.sh'",
