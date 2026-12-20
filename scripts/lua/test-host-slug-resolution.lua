@@ -116,7 +116,9 @@ for _, s in ipairs(SUBJECTS) do
     local o = run(d, s, false)
     T:arm("7a " .. s .. " silent-resolver refusal names agent-identity.sh node-name", affords(o, "agent-identity.sh node-name"),
         "no why:/remedy: naming scripts/agent-identity.sh node-name (1247-hun3)")
-    if s == "salvage-dirty-worktree.sh" then
+    if s == "salvage-dirty-worktree.sh" and not fixture.keeps_modes() then
+        out.line("skip: 7b this host keeps no unix file modes (Windows)")
+    elseif s == "salvage-dirty-worktree.sh" then
         T:must{ "chmod", "-x", d.abs .. "/scripts/agent-identity.sh" }
         o = run(d, s, false)
         T:arm("7b " .. s .. " not-executable refusal names chmod +x", affords(o, "chmod +x"),

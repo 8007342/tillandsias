@@ -36,7 +36,7 @@ chmod +x "$W/shim/tillandsias-plan"
 export HOME="$W/home" GIT_CONFIG_NOSYSTEM=1; mkdir -p "$HOME" "$C/plan" "$C/target"; unset CARGO_TARGET_DIR
 cp -R "$R/scripts" "$R/lib" "$C/" && cp -R "$R/plan/index.yaml" "$R/plan/index.d" "$R/plan/archive" "$C/plan/" && cp "$R/.gitignore" "$C/" || exit 90
 mkdir -p "$C/.tillandsias"; cp -R "$R/.tillandsias/." "$C/.tillandsias/" 2>/dev/null
-G="git -C $C -c user.email=f@example.invalid -c user.name=f -c commit.gpgsign=false"
+G="git -C $C -c core.longpaths=true -c user.email=f@example.invalid -c user.name=f -c commit.gpgsign=false"
 git -C "$C" init -q && $G add -A && $G commit -qm seed || exit 91
 cd "$C" || exit 92
 export TILLANDSIAS_PLAN_BIN="$W/shim/tillandsias-plan"

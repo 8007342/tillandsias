@@ -83,8 +83,13 @@ local function sh(script, home, extra)
     local r = T:run{ fixture.posix_shell(), "-s", stdin = script, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 30000 }
     return r.code, text.trim(r.stdout or ""), text.trim(r.stderr or "")
 end
+-- Git Bash's ln -s leaves a copy on Windows; there the copied skill is what the loader can be judged on.
+local LINKS = fixture.makes_links()
+if not LINKS then out.line("note: no symlinks on this host; a linked skill is judged by its SKILL.md") end
 local function linked(d)
-    return T:run{ "test", "-L", d .. "/home/.claude/skills/project-discipline" }.code == 0
+    local p = d .. "/home/.claude/skills/project-discipline"
+    if LINKS then return T:run{ "test", "-L", p }.code == 0 end
+    return T:run{ "test", "-f", p .. "/SKILL.md" }.code == 0
 end
 local SHOW = 'printf "AGENT_PROFILE=%s\\n" "${AGENT_PROFILE:-}"\n'
 local function got(rc, o, e) return "rc=" .. tostring(rc) .. " out=[" .. o .. "] err=[" .. e:sub(1, 300) .. "]" end
@@ -127,7 +132,7 @@ for _, c in ipairs({ { "mid", "false; export AGENT_PROFILE=x" },
     fs.write(W.rel .. "/" .. d .. "/.config-overlay/mcp/agent-profile.sh", "#!/usr/bin/env bash\nset -euo pipefail\n" .. c[2] .. "\n")
     rc, o, e = sh("set -e\n" .. loader .. "load_agent_profile\necho survived\n", W.abs .. "/" .. d)
     if not has(o, "survived") then bad[#bad + 1] = c[1] .. ": the caller died " .. got(rc, o, e)
-    elseif c[1] ~= "mid" and not has(e, "agent profile at " .. W.abs .. "/" .. d .. "/.config-overlay/mcp/agent-profile.sh failed") then
+    elseif c[1] ~= "mid" and not (has(e, "agent profile at ") and has(e, "/" .. d .. "/.config-overlay/mcp/agent-profile.sh failed")) then
         bad[#bad + 1] = c[1] .. ": no warning naming the path " .. got(rc, o, e)
     end
 end

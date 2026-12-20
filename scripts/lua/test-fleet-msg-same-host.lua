@@ -31,6 +31,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("fleet-msg-same-host")
+if fixture.posix_shell() ~= "bash" then T:skip("windows-has-no-unix-sockets-for-the-mover") end
 local SH = fixture.posix_shell()
 local BIN, PLAN = env.get("TILLANDSIAS_MSG_SERVE_BIN") or "", fixture.named_plan_binary() or ""
 if BIN == "" then

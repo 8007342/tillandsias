@@ -15,7 +15,9 @@ if not BASH then T:refuse("no-bash") end
 if not JQ then T:skip("no-jq") end
 local W = T:scratch()
 fs.mkdir(W.rel .. "/bin")
-local function stub(name, body) fs.write(W.rel .. "/bin/" .. name, "#!" .. BASH .. "\n" .. body); T:must{ "chmod", "+x", W.abs .. "/bin/" .. name } end
+-- The tools print the path a shell sees: on Windows /c/..., not C:/...
+local SEEN = W.abs:gsub("^(%a):", function(d) return "/" .. d:lower() end)
+local function stub(name, body) fs.write(W.rel .. "/bin/" .. name, "#!" .. (BASH:find(" ", 1, true) and "/usr/bin/bash" or BASH) .. "\n" .. body); T:must{ "chmod", "+x", W.abs .. "/bin/" .. name } end
 stub("java", 'printf "openjdk  17\\t  \\"x\\" \\nsecond line\\n" >&2\n')
 stub("git", "exit 0\n")
 stub("nc", '[ "$4" = proxy ]\n')
@@ -65,7 +67,7 @@ end
 
 local o, err, rc = call("tillandsias-inventory", { TILLANDSIAS_IMAGE_VERSION = "1.2" })
 T:arm("inventory lists what is there, with its version and path, and nothing else", rc == 0 and o:find("^Tillandsias forge inventory — image v1%.2\n\nLanguages\n  java ") and o:find('openjdk 17 "x"', 1, true)
-    and o:find(W.abs .. "/bin/java\n", 1, true) and not o:find("cargo", 1, true) and not o:find("\nBuild\n", 1, true), err .. o)
+    and o:find(SEEN .. "/bin/java\n", 1, true) and not o:find("cargo", 1, true) and not o:find("\nBuild\n", 1, true), err .. o)
 T:arm("inventory says (unknown) for a tool that prints no version", o:find("\n  git +%(unknown%)"), o)
 o, err, rc = call("tillandsias-inventory", {}, "--json")
 T:arm("inventory --json: every category, empty ones too, and the image unset", rc == 0

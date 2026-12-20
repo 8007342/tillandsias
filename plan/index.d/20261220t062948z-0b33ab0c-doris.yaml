@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: check-tracked-files-unwritten-silently-skips-every-tracked-symlink-to-a-directory
+    field: status
+    value: completed
+    ts: "2026-12-20T06:29:48Z"
+    host: doris
+
+events:
+  - packet_id: check-tracked-files-unwritten-silently-skips-every-tracked-symlink-to-a-directory
+    event:
+      type: completed
+      ts: "2026-12-20T06:29:48Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 5978c0383
+  - packet_id: check-tracked-files-unwritten-silently-skips-every-tracked-symlink-to-a-directory
+    event:
+      type: note
+      ts: "2026-12-20T06:29:48Z"
+      host: doris
+      summary: |-
+        a symlink is recorded by its link target, retargeting it is named, and an unhashable path refuses. The guard's fixture passes 14 arms on trunk. The unreadable-file arm is skipped on Windows and as root, so for that one I rely on the passing run in the commit message

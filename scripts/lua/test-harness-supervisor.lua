@@ -33,7 +33,8 @@
 local fixture = require "common.fixture"
 local T = fixture.new("harness-supervisor")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
+-- Git's bin/bash.exe is a launcher that reports a child killed by a signal as 0.
+local SH = fixture.direct_shell()
 local SUP = ROOT .. "/images/default/harness-supervisor.sh"
 local W = T:scratch()
 -- A gate's (or a forge's) own TILLANDSIAS_* names would reach the supervisor.
@@ -90,12 +91,16 @@ local function signalled(ev, who)
         env = { TILLANDSIAS_CRASH_EVIDENCE_DIR = W.abs .. "/" .. ev } }
     return text.trim(s.stdout or ""), fs.exists(W.rel .. "/" .. ev .. ".out") and fs.read(W.rel .. "/" .. ev .. ".out") or ""
 end
+if not fixture.which("pgrep") then
+    out.line("skip: 4 5 no pgrep on this host to find the supervised child (Git Bash has none)")
+else
 local how, text4 = signalled("ev4", "supervisor")
 T:arm("4 SIGTERM is forwarded, the exit is bounded, and an ordered shutdown is no crash",
     how:find("^rc=") ~= nil and not text4:find("harness-crashed", 1, true) and not fs.exists(W.rel .. "/ev4"), how .. " " .. text4)
 local how5, text5 = signalled("ev4b", "child")
 T:arm("5 an external SIGKILL of the child alone is still loud (rc 137)",
     how5 == "rc=137" and text5:find("fail:harness-crashed:harness=testh:signal=9:rc=137", 1, true) ~= nil, how5 .. " " .. text5)
+end
 
 -- 8 (2952-5rcx) a recoverable exit 1 (the router's marker is newer than the run)
 --   is continued with --continue <prompt>, announced on both streams, at most

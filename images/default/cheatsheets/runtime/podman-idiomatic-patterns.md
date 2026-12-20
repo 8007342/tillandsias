@@ -615,6 +615,9 @@ ls -la $XDG_RUNTIME_DIR/podman/podman.sock
 
 ### macOS/Windows: Requires Setup
 
+This is plain podman on those systems. Tillandsias does not use it: there podman runs inside
+its own Linux guest (the `tillandsias` WSL2 distro on Windows, a VM on macOS).
+
 ```bash
 # Create lightweight Linux VM
 podman machine init

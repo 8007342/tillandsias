@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: tray-presence-the-enclave-owner-is-the-lock-holder-flakes-because-the-released-lock-is-still-read-as-owned
+    field: status
+    value: in_progress
+    ts: "2026-12-20T05:54:57Z"
+    host: doris
+
+events:
+  - packet_id: tray-presence-the-enclave-owner-is-the-lock-holder-flakes-because-the-released-lock-is-still-read-as-owned
+    event:
+      type: note
+      ts: "2026-12-20T05:54:57Z"
+      host: doris
+      summary: |-
+        the probe takes the flock itself, and a forked child can keep the copy

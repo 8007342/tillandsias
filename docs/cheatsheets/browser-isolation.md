@@ -1,5 +1,12 @@
 # Browser Isolation for OpenCode Web
 
+> **RETIRED 2026-12-20 (order 2990-hzcs). History, not the running system.**
+>
+> This describes the first tray, built with Tauri under `src-tauri/`. That folder is gone.
+> Windows are now opened by `crates/tillandsias-headless/src/browser_open.rs`,
+> which explains the isolation at the top of the file. The images are still built
+> from `images/chromium/`. Read `cheatsheets/runtime/browser-isolation.md` instead.
+
 **Provenance**: `@trace spec:browser-isolation-core, spec:browser-isolation-framework`  
 **Spec**: `openspec/specs/opencode-web-session/spec.md`  
 **Change**: `openspec/changes/design-chromium-browser-isolation/`  
