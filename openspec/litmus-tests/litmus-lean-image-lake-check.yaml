@@ -1,0 +1,31 @@
+# @trace spec:local-web-preview
+name: litmus:lean-image-lake-check
+spec: local-web-preview
+phase: runtime
+status: active
+description: >
+  Order 2998-96qj. `lake check` judges a project's proofs by building it in a
+  bubblewrap sandbox, and refuses to start without one. Runs it in the
+  tillandsias-lean image with the confinement flags read from build_exec_args:
+  it accepts a sound project and refuses one that adds an axiom.
+severity: medium
+size: long
+preconditions:
+  - podman with a versioned localhost/tillandsias-lean image (else could-not-run)
+critical_path:
+  - step: "Req: lake check accepts a sound project and refuses an added axiom, confined as the host confines a Lean session (pre-fix: bwrap was not found)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lean-image-lake-check.lua 2>&1"
+    timeout_ms: 1800000
+    success_pattern: "ok:lean-image-lake-check:5 arms"
+observability:
+  traces:
+    - "@trace spec:local-web-preview"
+  expected_log: "ok:lean-image-lake-check:5 arms"
+  log_fields:
+    spec: "local-web-preview"
+    test: "lean-image-lake-check"
+rollback:
+  on_failure: >
+    lake check cannot run in a forge's Lean container. The note lines of the
+    fixture name the sandbox step the container refuses.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lean-image-lake-check.lua"
