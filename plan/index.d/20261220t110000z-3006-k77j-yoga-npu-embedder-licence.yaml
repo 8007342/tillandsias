@@ -1,0 +1,23 @@
+packets:
+  - packet_id: yoga-xdna2-npu-embedder-needs-a-licence-ruling
+    order: 3006-k77j
+    title: "yoga's XDNA2 NPU is supported by FLM, but its only NPU embedder is Embedding-Gemma-300M (Gemma Terms): a licence ruling is needed before the pool embeds on it"
+    status: blocked
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    verifiable_closure: "litmus:experts-embed-pair (an embedder served from yoga's NPU answering the pool's embed pair)"
+    context: |
+      Measured on yoga 2026-12-20 for the coordinator's embedding-pool row (no model loaded, nothing downloaded):
+      - FLM's model_list.json marks embed-gemma 300m as supported_platforms [aie2p] (XDNA2, Krackan). The Qwen3 LLM NPU2 builds
+        (0.6B-4B) are local and have run here before. The NPU2 builds include no Qwen3-Embedding or other permissively licensed embedder.
+      - The FLM binary licence (LICENSE_BINARY.txt) is free for any use including commercial, and asks for no acceptance.
+      - Embedding-Gemma-300M-NPU2 carries Google's Gemma Terms of Use, which sit outside the permissive list. The coordinator's rule
+        was to stop and report on any licence, so nothing was loaded or measured.
+    next_action: "the operator decides: accept the Gemma terms via /accept-licence and measure Embedding-Gemma-300M-NPU2, or keep the pool's embeddings on CPU/GPU Qwen3-Embedding-0.6B"
+    exit_criteria:
+      - "an operator ruling on Embedding-Gemma-300M-NPU2"
+      - "if accepted: embeddings/s at 512-token chunks on the NPU vs Qwen3-Embedding-0.6B on CPU, with CPU load during each run"
+    events:
+    - {type: filed, ts: "2026-12-20T11:00:00Z", host: yoga, summary: "NPU embed path is Gemma-only; blocked on a licence ruling"}
