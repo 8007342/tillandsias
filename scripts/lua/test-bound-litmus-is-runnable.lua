@@ -9,6 +9,8 @@
 --   3 --parse-only executes nothing         4 a missing file is named
 --   5 naming no file is refused             6 the gate refuses a newly bound unrunnable file
 --   7 CONTROL and accepts a runnable one   8 a relative and an absolute path get one answer (1334-vcf5)
+--   9 an already bound file with no step is counted in the advisory, never refused
+--  10 the gate asks the runner about all the bound files in one call
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-bound-litmus-is-runnable.lua
 -- Verdict: ok:bound-litmus-is-runnable:<n> arms | violation:...
@@ -74,4 +76,17 @@ rc, o, why = gate(BAD)
 T:arm("6 the gate refuses a newly bound file with no step", rc ~= 0 and text.contains(o, "violation:bound-but-unrunnable"), why)
 rc, o, why = gate(GOOD)
 T:arm("7 CONTROL and accepts a runnable one", rc == 0, why)
+
+-- Three files bound at the base, one with no step; the change touches another one.
+local three = { "\n  - " .. L .. "fixture-one", "\n  - " .. L .. "fixture-three", "\n  - " .. L .. "fixture-two" }
+fs.write(g.rel .. "/openspec/litmus-bindings.yaml", BIND .. table.concat(three) .. "\n")
+fs.write(g.rel .. "/openspec/litmus-tests/litmus-fixture-two.yaml", (BAD:gsub("fixture%-one", "fixture-two")))
+fs.write(g.rel .. "/openspec/litmus-tests/litmus-fixture-three.yaml", litmus("fixture-three", "echo 'ok: fixture'"))
+fs.write(g.rel .. "/scripts/run-litmus-test.sh", "#!/bin/bash\necho call >> '" .. D.abs .. "/calls'\n" .. fs.read("scripts/run-litmus-test.sh"))
+T:must{ "chmod", "+x", g.abs .. "/scripts/run-litmus-test.sh" }
+T:must{ "git", "-C", g.abs, "add", "-A" }; T:must{ "git", "-C", g.abs, "commit", "-qm", "three" }; T:must{ "git", "-C", g.abs, "branch", "-f", "base-ref" }
+rc, o, why = gate(GOOD .. "# touched\n")
+T:arm("9 an already bound file with no step is counted, not refused", rc == 0 and text.contains(o, "advisory:bound-but-unrunnable-existing=1 "), why)
+local calls = fs.exists(D.rel .. "/calls") and #text.lines(text.trim(fs.read(D.rel .. "/calls"))) or 0
+T:arm("10 the gate asks the runner about all bound files in one call", calls == 1, calls)
 T:finish()

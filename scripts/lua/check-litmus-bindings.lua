@@ -280,7 +280,7 @@ if base_ok and runner_ok then
     -- only when the corpus could have moved (~36 s otherwise paid every gate).
     local touched = git({ "diff", "--name-only", BASE, "--", BINDINGS, TESTS_DIR })
     if text.trim(touched.stdout or "") ~= "" then
-        local bad = 0
+        local asked = {}
         for _, b in ipairs(bound) do
             local f = file_named(b)
             if f then
@@ -289,9 +289,20 @@ if base_ok and runner_ok then
                     if text.is_match(l, [=[^phase:[[:space:]]*retired[[:space:]]*$]=]) then is_retired = true; break end
                 end
                 -- a retired file is deliberately never executed (946-pdpi)
-                if not is_retired and not parses(f) then bad = bad + 1 end
+                if not is_retired then asked[#asked + 1] = at(f) end
             end
         end
+        -- One runner call takes many files; one call per file was ~140 ms each.
+        -- The runner prints one ok line for each file it can run, so a batch that
+        -- died leaves its files counted as bad, as a failed call per file did.
+        local said = {}
+        local r = require("common.argv_batch").run({ RUNNER, "--parse-only" }, asked, { timeout_ms = 300000 })
+        for _, l in ipairs(text.lines(r.stdout)) do
+            local f = l:match("^ok:litmus%-parseable:(.*):%d+ step%(s%)$")
+            if f then said[f] = true end
+        end
+        local bad = 0
+        for _, f in ipairs(asked) do if not said[f] then bad = bad + 1 end end
         if bad > 0 then
             log.raw("advisory:bound-but-unrunnable-existing=" .. bad .. " (not gating; find them with scripts/run-litmus-test.sh --parse-only)")
         end
