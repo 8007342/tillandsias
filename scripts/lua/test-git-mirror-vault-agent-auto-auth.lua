@@ -1,5 +1,5 @@
 -- @trace spec:git-mirror-service, spec:tillandsias-vault, spec:podman-secrets-integration, order:2785-pn35
--- @env PATH
+-- @env PATH OS
 --
 -- test-git-mirror-vault-agent-auto-auth.lua — hermetic order-424 fixture, ported
 -- from scripts/test-git-mirror-vault-agent-auto-auth.sh (retired, 2785-pn35).
@@ -36,6 +36,12 @@ local T = fixture.new("git-mirror-vault-agent-auto-auth")
 local ROOT = fixture.repo_root()
 local SH = fixture.posix_shell()
 local PATH0 = env.get("PATH") or "/usr/bin:/bin"
+-- Windows runs no #! script by itself, and its PATH is a ";" list (830-t4qp).
+local WIN = env.get("OS") == "Windows_NT"
+local function runnable(argv)
+    if WIN and argv[1]:sub(1, #ROOT + 1) == ROOT .. "/" then table.insert(argv, 1, fixture.direct_shell()) end
+    return argv
+end
 
 local BOOTSTRAP = ROOT .. "/images/git/vault-agent-bootstrap.sh"
 local AGENT_CONFIG = ROOT .. "/images/git/vault-agent.hcl"
@@ -49,9 +55,9 @@ end
 
 local function run(argv, o)
     o = o or {}
-    return proc.run({ argv = argv, env = o.env, cwd = o.cwd, stdin = o.stdin, timeout_ms = o.timeout_ms or 60000 })
+    return proc.run({ argv = runnable(argv), env = o.env, cwd = o.cwd, stdin = o.stdin, timeout_ms = o.timeout_ms or 60000 })
 end
-local REAL_GIT = fixture.which("git", PATH0) or ""
+local REAL_GIT = fixture.which("git", not WIN and PATH0 or nil) or ""
 if REAL_GIT == "" then T:refuse("no git on PATH") end
 
 local W = T:scratch("vault-agent")
@@ -95,7 +101,7 @@ while true; do sleep 1; done
 wwrite("launch-bootstrap.sh", '#!/bin/sh\nprintf "%s" "$$" > "$1"\nshift\nexec "$@"\n', true)
 
 local E = {
-    PATH = W.abs .. "/bin:" .. PATH0,
+    PATH = W.abs .. "/bin" .. (WIN and ";" or ":") .. PATH0,
     HOME = W.abs .. "/home",
     REAL_GIT = REAL_GIT,
     VAULT_APPROLE_DOCUMENT = wpath("vault-approle.json"),
@@ -112,7 +118,7 @@ local E = {
     GIT_PASSWORD_LOG = wpath("state/git-passwords"),
 }
 
-local agent = proc.spawn({ argv = { wpath("launch-bootstrap.sh"), wpath("state/bootstrap.pid"), BOOTSTRAP },
+local agent = proc.spawn({ argv = runnable({ wpath("launch-bootstrap.sh"), wpath("state/bootstrap.pid"), BOOTSTRAP }),
     env = E, timeout_ms = 600000 })
 local function stop_agent()
     local pid = wread("state/bootstrap.pid")
@@ -335,6 +341,7 @@ T:arm("6 SHUTDOWN Agent stops before revoke, the EXIT trap precedes its start, a
 -- host, with the token never printed; the allowlisted host is the negative
 -- control that keeps the refusal from passing for a helper that refuses all.
 local pin = run({ HELPER, "get" }, { env = E, stdin = "protocol=https\nhost=github.example.invalid\n\n" })
+run({ "chmod", "u+w", wpath("state/client-token") })  -- the Agent left it 0400, which Windows enforces
 wwrite("state/client-token", "agent-token-generation-4\n")
 local okh = run({ HELPER, "get" }, { env = E, stdin = "protocol=https\nhost=github.com\n\n" })
 T:arm("7 HOST-PIN the helper refuses a non-allowlisted host (1118-bscs) and still serves github.com",

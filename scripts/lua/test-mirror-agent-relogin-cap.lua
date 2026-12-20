@@ -1,5 +1,5 @@
 -- @trace spec:git-mirror-service, spec:tillandsias-vault, order:2568-k3yk, order:2854-k636
--- @env PATH
+-- @env PATH OS
 --
 -- test-mirror-agent-relogin-cap.lua — hermetic fixture for 2568-k3yk, ported
 -- from scripts/test-mirror-agent-relogin-cap.sh (2854-k636) with the same arms.
@@ -153,6 +153,13 @@ local function run_until_token(arm, plan)
     errs[arm] = err
     -- Killed by us, not exited on its own: an early exit carries its own rc.
     local alive = r.signal ~= nil or r.code == nil or r.code > 128
+    -- A kill on Windows reads as exit 1; a bootstrap that ended by itself has said why (830-t4qp).
+    if env.get("OS") == "Windows_NT" and r.code == 1 then
+        alive = true
+        for _, s in ipairs{ "not restarting", "relogin-capped", "bootstrap failed", "cannot create" } do
+            if has(out, s) or has(err, s) then alive = false end
+        end
+    end
     return { token = got_token, alive = alive, n = n, out = out, err = err, rc = r.code, signal = r.signal }
 end
 local function last_start_count(out)
