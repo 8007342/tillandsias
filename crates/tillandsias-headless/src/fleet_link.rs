@@ -369,13 +369,44 @@ fn body_length(headers: &[httparse::Header<'_>]) -> Result<usize, Refusal> {
     }
 }
 
+/// What to do instead, for each refusal a caller can read. The operator's rule
+/// (2026-12-20): a refusal names the way that works, not only the failure.
+fn remedy(token: &str) -> &'static str {
+    match token {
+        "refused:fleet:busy" => {
+            "this host is using that model for its own work. Try again after the Retry-After seconds, or run the turn on your own host"
+        }
+        "refused:fleet:peer-away" => {
+            "the other host cannot be reached now. Run the turn on this host"
+        }
+        "refused:fleet:model-not-offered" => {
+            "this host does not offer that model to you. Pick one from GET /v1/models"
+        }
+        "refused:fleet:model-server-down" => {
+            "this host's model server is not answering. Try another host, or run the turn on your own"
+        }
+        "refused:fleet:route" => {
+            "this link carries only GET /v1/models, POST /v1/chat/completions and POST /v1/completions. Load and unload models on your own host"
+        }
+        "refused:fleet:too-large" => "the body is over 1 MiB. Send a shorter prompt",
+        "refused:fleet:one-request" => {
+            "send one request per connection, and open a new connection for the next"
+        }
+        "refused:fleet:body" => {
+            "send a JSON body with one \"model\" field naming a model from GET /v1/models"
+        }
+        _ => "send one HTTP/1.1 request with a single Content-Length and no Transfer-Encoding",
+    }
+}
+
 async fn refuse<S: AsyncWrite + Unpin>(link: &mut S, r: &Refusal) {
     let extra = if r.retry {
         format!("Retry-After: {RETRY_AFTER_S}\r\n")
     } else {
         String::new()
     };
-    let body = serde_json::json!({ "error": { "type": r.token, "message": r.token } }).to_string();
+    let message = format!("{}: {}", r.token, remedy(r.token));
+    let body = serde_json::json!({ "error": { "type": r.token, "message": message } }).to_string();
     let _ = send(link, r.status, &extra, &body).await;
 }
 

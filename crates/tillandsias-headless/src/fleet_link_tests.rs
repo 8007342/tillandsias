@@ -239,6 +239,16 @@ async fn what_is_not_offered_is_refused_and_the_model_server_sees_nothing() {
             reply.contains(&format!("refused:fleet:{token}\"")),
             "{raw}: {reply}"
         );
+        let body: serde_json::Value =
+            serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let message = body["error"]["message"].as_str().unwrap();
+        let remedy = message.split_once(": ").map(|(_, r)| r).unwrap_or("");
+        assert!(
+            ["GET /v1/models", "POST /v1/", "send ", "Send "]
+                .iter()
+                .any(|w| remedy.contains(w)),
+            "{raw}: a refusal must name what to send instead: {message}"
+        );
         assert!(matches!(served.outcome, Outcome::Refused(_)));
         assert_eq!(served.model, "-");
     }
