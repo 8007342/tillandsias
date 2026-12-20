@@ -65,12 +65,12 @@ critical_path:
     expected_behavior: "ok: fails-closed"
 
   - step: "NEGATIVE CONTROL — a decode in a function the list does not name is refused, even when the file itself is listed (counting per file let this through)"
-    command: "b=scripts/framing-raw-decode-baseline.tsv; t=$(mktemp); cp \"$b\" \"$t\"; awk -F'\\t' 'BEGIN{OFS=\"\\t\"} $4 == \"read_control_frame_blocking\" { $4 = \"another_function\" } { print }' \"$t\" > \"$b\"; . scripts/plan-binary-probe.sh; out=$(\"$(resolve_plan_binary)\" script run scripts/lua/check-framing-raw-decodes.lua 2>&1); rc=$?; cp \"$t\" \"$b\"; rm -f \"$t\"; [ \"$rc\" != 0 ] && printf '%s' \"$out\" | grep -qE '^blocked:framing-ratchet-new-site:' && echo 'ok: unlisted-function-refused' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
+    command: "b=scripts/framing-raw-decode-baseline.tsv; t=$(mktemp); cp \"$b\" \"$t\"; awk -F'\\t' 'BEGIN{OFS=\"\\t\"} $4 == \"read_control_frame_blocking\" { $4 = \"another_function\" } { print }' \"$t\" > \"$b\"; . scripts/plan-binary-probe.sh; out=$(\"$(resolve_plan_binary)\" script run scripts/lua/check-framing-raw-decodes.lua 2>&1); rc=$?; cp \"$t\" \"$b\"; rm -f \"$t\"; [ \"$rc\" != 0 ] && grep -qE '^blocked:framing-ratchet-new-site:' <<<\"$out\" && echo 'ok: unlisted-function-refused' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
     timeout_ms: 20000
     expected_behavior: "ok: unlisted-function-refused"
 
   - step: "NEGATIVE CONTROL — a listed decode without a reason is refused"
-    command: "b=scripts/framing-raw-decode-baseline.tsv; t=$(mktemp); cp \"$b\" \"$t\"; awk -F'\\t' 'BEGIN{OFS=\"\\t\"} $4 == \"be32\" { $5 = \"\" } { print }' \"$t\" > \"$b\"; . scripts/plan-binary-probe.sh; out=$(\"$(resolve_plan_binary)\" script run scripts/lua/check-framing-raw-decodes.lua 2>&1); rc=$?; cp \"$t\" \"$b\"; rm -f \"$t\"; [ \"$rc\" != 0 ] && printf '%s' \"$out\" | grep -qE '^blocked:framing-ratchet-no-reason:' && echo 'ok: missing-reason-refused' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
+    command: "b=scripts/framing-raw-decode-baseline.tsv; t=$(mktemp); cp \"$b\" \"$t\"; awk -F'\\t' 'BEGIN{OFS=\"\\t\"} $4 == \"be32\" { $5 = \"\" } { print }' \"$t\" > \"$b\"; . scripts/plan-binary-probe.sh; out=$(\"$(resolve_plan_binary)\" script run scripts/lua/check-framing-raw-decodes.lua 2>&1); rc=$?; cp \"$t\" \"$b\"; rm -f \"$t\"; [ \"$rc\" != 0 ] && grep -qE '^blocked:framing-ratchet-no-reason:' <<<\"$out\" && echo 'ok: missing-reason-refused' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
     timeout_ms: 20000
     expected_behavior: "ok: missing-reason-refused"
 
