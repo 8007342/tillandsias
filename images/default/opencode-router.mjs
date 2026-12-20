@@ -49,6 +49,20 @@ import { freemem, totalmem } from "node:os";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://localhost:13305/api/v1").replace(/\/+$/, "");
+// 2999-w5cj: a second model backend (OpenVINO Model Server, for an Intel NPU).
+// A model goes to the backend that has it. Unset: one backend, as before.
+const openvino = (process.env.TILLANDSIAS_OPENVINO_URL || "").replace(/\/+$/, "");
+async function openvinoHas(model, signal) {
+  if (!openvino) return false;
+  try {
+    const r = await fetch(`${openvino}/models/${encodeURIComponent(model)}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
+    await r.arrayBuffer();
+    return r.ok;
+  } catch (e) {
+    if (signal.aborted) throw e;
+    return false;
+  }
+}
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
 // Local Experts (2679-ssp7, lane W2 of hybrid-cloud-frontier-local-experts):
 // tillandsias-experts/<domain> is served by expert-serve, the grounded
@@ -110,11 +124,20 @@ async function embeddings(res, payload, controller) {
   const model = String(payload.model || roleModel("EMBED") || "");
   if (!model) { span.outcome = "fit_fail"; emitDecision(span); return fail(res, 404, "No EMBED model is set for this host; set OPENCODE_ROUTER_MODEL_EMBED."); }
   span.model = model;
+  span.provider = "lemonade";
+  const notServed = () => fail(res, 502, `model-not-served:${model}`);
   let r;
   try {
-    const catalog = await inventory(controller.signal).then(c => c.catalog ?? c, () => []);
-    await awaitSlot(catalog.find(m => m.id === model) ?? { id: model, labels: ["embeddings"] }, catalog, controller.signal);
-    r = await upstreamFetch(`${upstream}/embeddings`, { method: "POST", headers: jsonHeaders, body: JSON.stringify({ ...payload, model }) }, controller.signal);
+    // 2999-w5cj: Lemonade is asked nothing about the other backend's model, so
+    // it neither loads nor unloads for it.
+    const other = await openvinoHas(model, controller.signal);
+    if (other) span.provider = "openvino";
+    else {
+      const catalog = await inventory(controller.signal).then(c => c.catalog ?? c, () => []);
+      if (openvino && catalog.length && !catalog.some(m => m.id === model)) { span.provider = undefined; emitDecision(span); return notServed(); }
+      await awaitSlot(catalog.find(m => m.id === model) ?? { id: model, labels: ["embeddings"] }, catalog, controller.signal);
+    }
+    r = await upstreamFetch(`${other ? openvino : upstream}/embeddings`, { method: "POST", headers: jsonHeaders, body: JSON.stringify({ ...payload, model }) }, controller.signal);
     span.outcome = r.ok ? "ok" : "upstream_err";
   } catch (e) {
     if (e instanceof Busy) {
@@ -123,6 +146,7 @@ async function embeddings(res, payload, controller) {
     }
     span.outcome = controller.signal.aborted ? "cancelled" : "upstream_err"; emitDecision(span);
     if (controller.signal.aborted) return;
+    if (span.provider === "openvino") return notServed();
     return fail(res, 502, unreachable(e.cause?.code || e.message));
   }
   res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store" });
@@ -572,7 +596,7 @@ function decisionEvent(span) {
     tok_out: count(span.tokOut), tok_s_x100: span.tokOut && gen > 0 ? count(span.tokOut * 100000 / gen) : undefined,
     outcome: span.outcome,
     // 2891-v9mr: the per-turn decision, named for OpenTelemetry (see OTEL_MAP).
-    ts_ms: count(span.t0), provider: span.model !== "-" && span.lane !== "expert" ? "lemonade" : undefined,
+    ts_ms: count(span.t0), provider: span.provider ?? (span.model !== "-" && span.lane !== "expert" ? "lemonade" : undefined),
     model_version: span.model !== "-" ? curatedToken(span.modelVersion || "unknown") : undefined,
     // 2943-f7su: class is a short enum (CODE, delegate:TRANSCRIBE, expert); capped at
     // 20 (2918-gnyp: queue_depth took the room) so a full span with the 2943 fields stays under the 2048-byte event cap.

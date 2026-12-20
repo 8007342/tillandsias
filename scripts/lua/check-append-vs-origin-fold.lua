@@ -27,7 +27,8 @@
 -- fragments write are folded. `--all` folds the whole $FRAG_DIR. A bare run
 -- narrows itself to pairs named by a fragment that DIFFERS from origin (new,
 -- changed, or on origin and missing here), kept only where a fragment of this
--- tree names them; a differing plan file outside plan/index.d and plan/issues,
+-- tree names them; a differing plan file outside plan/index.d, plan/issues and
+-- plan/evidence (neither of the last two is read by a fold),
 -- a FRAG_DIR of its own, or a git that cannot answer, falls back to the whole
 -- corpus. BOUND: past TILLANDSIAS_APPEND_FOLD_DEADLINE seconds (default 300) it
 -- stops and answers could-not-run, exit 3, rather than hanging a push.
@@ -141,7 +142,7 @@ else
         if ok1 and ok2 then
             narrow = true
             for f in (differs .. "\n" .. untracked):gmatch("[^\n]+") do
-                if f:sub(1, 11) == "plan/issues" then
+                if f:sub(1, 11) == "plan/issues" or f:sub(1, 14) == "plan/evidence/" then
                 elseif f:match("^plan/index%.d/.*%.yaml$") then changed[#changed + 1] = f
                 elseif f:sub(1, 13) == "plan/index.d/" then
                 else narrow = false end
