@@ -35,7 +35,7 @@ critical_path:
     expected_behavior: "ok: gates present"
 
   - step: "Req: the fragment gate emits its pinned verdict grammar on this tree"
-    command: "MFPLAN=\"$(mf_plan_binary)\" || { echo 'FAIL: no runnable tillandsias-plan'; exit 1; }; mf_stage prod 0 OUT -- env TILLANDSIAS_REPO_ROOT=\"$PWD\" TILLANDSIAS_SCRIPT_RUNNER_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/check-added-fragments-parse.lua && mf_holds_ere OUT '^(ok:added-fragments-parse:[0-9]+ checked|violation:added-fragment-(unparseable|bare-timestamp):[0-9]+)$' && echo 'ok: fragment gate grammar pinned'"
+    command: "MFPLAN=\"$(mf_plan_binary)\" || { echo 'FAIL: no runnable tillandsias-plan'; exit 1; }; mf_stage prod 0 OUT -- env TILLANDSIAS_REPO_ROOT=\"$PWD\" TILLANDSIAS_SCRIPT_RUNNER_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/check-added-fragments-parse.lua && mf_holds_ere OUT '^(ok:added-fragments-parse:[0-9]+ checked|violation:added-fragment-(unparseable|bare-timestamp|name-too-long):[0-9]+)$' && echo 'ok: fragment gate grammar pinned'"
     timeout_ms: 30000
     expected_behavior: "ok: fragment gate grammar pinned"
 
@@ -53,6 +53,11 @@ critical_path:
     command: "d=$(mktemp -d); mkdir -p \"$d/scripts\" \"$d/plan/index.d\" \"$d/target/release\"; mkdir -p \"$d/scripts/lua\"; cp scripts/lua/check-added-fragments-parse.lua \"$d/scripts/lua/\"; cp target/release/tillandsias-policy \"$d/target/release/\" 2>/dev/null || true; MFPLAN=\"$(mf_plan_binary)\" && cp \"$MFPLAN\" \"$d/target/release/tillandsias-plan\" 2>/dev/null || true; ( cd \"$d\" && git init -q . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m base && git branch -q -f linux-next && printf 'events:\\n  - packet_id: p\\n    event:\\n      type: note\\n      ts: \"2026-08-12T15:31:54Z\"\\n      summary: quoted\\n' > plan/index.d/good.yaml && out=$(TILLANDSIAS_REPO_ROOT=\"$d\" TILLANDSIAS_FRAGMENT_PARSE_BASE=linux-next TILLANDSIAS_SCRIPT_RUNNER_BIN=\"$d/target/release/tillandsias-plan\" \"$d/target/release/tillandsias-plan\" script run scripts/lua/check-added-fragments-parse.lua 2>/dev/null); rc=$?; [ \"$rc\" -eq 0 ] && printf '%s' \"$out\" | grep -qE '^ok:added-fragments-parse:[0-9]+ checked$' && echo 'ok: quoted timestamp accepted' ); rm -rf \"$d\""
     timeout_ms: 30000
     expected_behavior: "ok: quoted timestamp accepted"
+
+  - step: "Req: a new fragment name over 120 characters is refused; the long names already on trunk pass (2452-lpth)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-added-fragment-name-length.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:added-fragment-name-length:5 arms"
 
   - step: "NEGATIVE CONTROL: an unloadable index reports index-load-failed, NOT a vocabulary divergence (720-24u6)"
     # The two lists in this fixture are identical, so a gate that blamed
