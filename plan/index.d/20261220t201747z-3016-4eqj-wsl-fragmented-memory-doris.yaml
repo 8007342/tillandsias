@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-small-wsl-vm-stops-taking-connections-when-its-memory-is-fragmented
+    order: 3016-4eqj
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [windows, wsl, reliability]
+    related: [2581-wmem, 2956-4v9z]
+    owned_files: [crates/tillandsias-windows-tray/]
+    title: "a 4 GB WSL VM stops taking new connections when its free memory is in small pieces"
+    context: |
+      On doris, 2026-12-20, neither distro took a new connection from about 11:41 to at least 11:53 local time: wsl.exe
+      ended after 30 s with WSAETIMEDOUT. It worked again at 12:12 with no restart, and the containers had kept running.
+      The guest kernel logged 22 page allocation failures of order 7 (512 KB in one piece) since 01:36 that day. The five
+      stacks read are in vmbus_add_channel_work, which opens the channel for a new connection. At 11:53 the DMA32 zone had
+      222 MB free but only one piece of 512 KB or more, and that one was reserved. No process was killed for memory. The
+      VM has 4 GB, the limit the tray sets (2581-wmem). Cargo builds had run in the same VM earlier that day.
+      2956-4v9z met the same kernel failure on 2026-12-19, when the tray's own connections timed out. It made the tray
+      survive a hang and reuse one connection; the guest still runs out of 512 KB pieces, and then new terminals, forges
+      and commands cannot start. Nothing in the repo sets the guest's memory-compaction settings. On doris they read
+      vm.compaction_proactiveness=20 and vm.min_free_kbytes=45056.
+    next_action: "Reproduce it on a WSL VM with no forge in use, then try vm.compaction_proactiveness, a larger vm.min_free_kbytes, or one write to vm.compact_memory, set in the guest by the tray. Measure which one keeps 512 KB pieces free."
+    exit_criteria:
+      - "a test that fragments guest memory shows new connections failing before the change and working after it"
+      - "the chosen setting's memory and CPU cost at 4 GB is recorded"
+      - "if a connection still times out, the tray's log names this cause"
+    unscoreable: "needs a live WSL VM under memory pressure; the fixture is named when the fix is chosen"
+    notes: |
+      size: M
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T20:17:47Z", host: doris, summary: "found in the guest kernel log after WSL stopped answering"}
