@@ -103,7 +103,8 @@ pub struct GuestWiringRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GuestWiringOutcome {
-    /// Versions matched, so nothing was injected. The guest's binary is
+    /// Version and, when this tray embeds a guest binary, its digest matched,
+    /// so nothing was injected. The guest's binary is
     /// whatever some EARLIER tray put there — this run did not touch it.
     /// Distinguishing this from `Reinjected` is the entire reason the record
     /// exists.
@@ -1107,15 +1108,43 @@ impl WslLifecycle {
         }
     }
 
+    /// SHA-256 of the adopted guest's installed headless binary, read in the
+    /// guest. `None` when the probe fails or times out.
+    async fn adopted_guest_headless_digest(&self) -> Option<[u8; 32]> {
+        let mut cmd = wsl_cmd();
+        cmd.kill_on_drop(true);
+        let fut = cmd
+            .args([
+                "-d",
+                self.distro_name(),
+                "-u",
+                "root",
+                "--",
+                "sha256sum",
+                "/usr/local/bin/tillandsias-headless",
+            ])
+            .output();
+        match tokio::time::timeout(Duration::from_secs(30), fut).await {
+            Ok(Ok(output)) if output.status.success() => {
+                parse_sha256sum(&String::from_utf8_lossy(&output.stdout))
+            }
+            _ => None,
+        }
+    }
+
     /// Re-run the (idempotent) bootstrap injection when the adopted guest's
-    /// headless version differs from this tray's `WORKSPACE_VERSION` or the
-    /// binary is missing entirely. Heals every stale-wiring lane at once:
+    /// headless version differs from this tray's `WORKSPACE_VERSION`, the
+    /// binary is missing entirely, or its digest is not the embedded one's. Heals every stale-wiring lane at once:
     /// the guest binary (embedded asset or version-pinned fetch script), the
     /// systemd units (retired `NoNewPrivileges` hardening made rootful podman
     /// select rootless mode and fail uid_map writes), and the
     /// `vsock_loopback` modules-load entry the non-elevated socat bridge
-    /// requires. Version-equal guests are left untouched, so the fast path
-    /// stays fast on healthy installs.
+    /// requires. Guests equal in version and digest are left untouched, so the
+    /// fast path stays fast on healthy installs.
+    ///
+    /// Why the digest too (1559-e8m7): the control wire is keyed to the embedded
+    /// binary's digest, so a guest built earlier at the same version can never
+    /// complete the handshake, and the version cannot tell the two apart.
     async fn reconcile_adopted_guest(
         &self,
         progress: &Arc<dyn ProvisionProgress>,
@@ -1135,13 +1164,20 @@ impl WslLifecycle {
                 error,
             });
         };
-        if guest.as_deref() == Some(workspace) {
+        let same_version = guest.as_deref() == Some(workspace);
+        let embedded = crate::hvsocket::EMBEDDED_GUEST_SHA256;
+        let guest_digest = match embedded {
+            Some(_) if same_version => self.adopted_guest_headless_digest().await,
+            _ => None,
+        };
+        if same_version && !is_another_build(embedded, guest_digest) {
             record(GuestWiringOutcome::SkippedVersionMatch, None);
             return Ok(GuestWiringOutcome::SkippedVersionMatch);
         }
         tracing::info!(
             guest_version = guest.as_deref().unwrap_or("<absent>"),
             tray_version = %workspace,
+            another_build_of_this_version = same_version,
             "adopted guest wiring is stale — re-injecting bootstrap logic"
         );
         // Order 648-772y criterion 2: the skew and the rewrite go to the
@@ -1150,7 +1186,10 @@ impl WslLifecycle {
         // the tray at the time saw a generic "updating components" and then a
         // three-minute stall. Naming both versions is what lets "I just rolled
         // back to stable" connect to what they are seeing.
-        progress.report_message(&format!(
+        //
+        // Another build of the same version has no skew to name: log only.
+        if !same_version {
+            progress.report_message(&format!(
             "\u{1F504} Guest wiring is {} (guest {}, this build {}) \u{2014} re-injecting\u{2026}",
             if guest.is_some() {
                 "version-skewed"
@@ -1160,6 +1199,7 @@ impl WslLifecycle {
             guest.as_deref().unwrap_or("<absent>"),
             workspace
         ));
+        }
         let injected = self.inject_stale_guest_wiring(progress).await;
         match &injected {
             Ok(()) => record(GuestWiringOutcome::Reinjected, None),
@@ -2442,6 +2482,27 @@ fn parse_headless_version(stdout: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
+/// The digest in `sha256sum <one file>` output. GNU prefixes the line with a
+/// backslash when it escaped the file name.
+fn parse_sha256sum(stdout: &str) -> Option<[u8; 32]> {
+    let hex = stdout.split_whitespace().next()?.trim_start_matches('\\');
+    if !is_sha256_hex(hex) {
+        return None;
+    }
+    let mut digest = [0u8; 32];
+    for (byte, pair) in digest.iter_mut().zip(hex.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(digest)
+}
+
+/// Whether a guest of this tray's version holds another build's binary. Only
+/// two known digests can say so: a tray that embeds no guest has none, and a
+/// failed probe is no evidence against a healthy guest.
+fn is_another_build(embedded: Option<[u8; 32]>, guest: Option<[u8; 32]>) -> bool {
+    matches!((embedded, guest), (Some(e), Some(g)) if e != g)
+}
+
 /// ORDER 2580-wnol: the guest-unit line that keeps ollama out of the WSL VM.
 const WINDOWS_GUEST_NO_LOCAL_INFERENCE_LINE: &str = "Environment=TILLANDSIAS_NO_LOCAL_INFERENCE=1
 ";
@@ -2849,6 +2910,30 @@ mod tests {
         );
         assert_eq!(parse_headless_version(""), None);
         assert_eq!(parse_headless_version("   \n \n"), None);
+    }
+
+    /// 1559-e8m7: a same-version rebuild is another build; an equal digest, an
+    /// unknown one, or a tray without an embedded guest is not.
+    #[test]
+    fn only_two_known_and_different_digests_are_another_build() {
+        let (a, b) = ([0x5a; 32], [0xa5; 32]);
+        assert!(is_another_build(Some(a), Some(b)));
+        assert!(!is_another_build(Some(a), Some(a)));
+        assert!(!is_another_build(Some(a), None));
+        assert!(!is_another_build(None, Some(b)));
+    }
+
+    #[test]
+    fn parse_sha256sum_reads_one_digest_or_nothing() {
+        let hex = "00ff".to_string() + &"5a".repeat(30);
+        let mut want = [0x5a; 32];
+        (want[0], want[1]) = (0x00, 0xff);
+        let path = "/usr/local/bin/tillandsias-headless";
+        assert_eq!(parse_sha256sum(&format!("{hex}  {path}\n")), Some(want));
+        assert_eq!(parse_sha256sum(&format!("\\{hex}  {path}\n")), Some(want));
+        assert_eq!(parse_sha256sum(""), None);
+        assert_eq!(parse_sha256sum(&format!("{}  {path}\n", &hex[2..])), None);
+        assert_eq!(parse_sha256sum(&"z".repeat(64)), None);
     }
 
     #[test]

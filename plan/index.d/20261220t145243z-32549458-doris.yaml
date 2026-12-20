@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 699-usxc).
+#
+# tray-restart-orphaned-launch-releases-the-mirror-bringup-lock.status was ALREADY 'ready', so no field changed — but the caller
+# supplied a note, and discarding it silently is what this packet is about.
+events:
+  - packet_id: tray-restart-orphaned-launch-releases-the-mirror-bringup-lock
+    event:
+      type: note
+      ts: "2026-12-20T14:52:43Z"
+      host: doris
+      summary: |-
+        The fix landed in PR 2682 (bc6ba7bf1). Still owed: the criterion itself, a tray restart in the middle of a launch followed by a second launch, on a real host. On doris it needs a tray restart with no forge in use.

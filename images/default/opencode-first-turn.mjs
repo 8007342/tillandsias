@@ -34,6 +34,7 @@
 // */delegate). See subagent() below.
 // Prints note: lines and the measurement as one `measure:` JSON line.
 import { readFileSync, writeFileSync, renameSync, readdirSync, existsSync, rmSync } from "node:fs";
+import { dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 
 const env = process.env;
@@ -59,13 +60,31 @@ if (!fp) { say(`note:first-turn-prompt:not-set (profile ${env.OC_PROFILE} names 
 const FX = JSON.parse(readFileSync(env.OC_PIECES, "utf8"));
 let cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
 
+// Order 2994-9374: a server whose tools come from the host is never started to
+// be measured (lean's first start builds an image). recorded_mcp_tools in
+// opencode-first-turn.json names the tools/list recorded for it, and the file
+// that must be in the project, as cli/lean looks for it: without that file the
+// server offers no tools. null: the record is missing, so it stays unmeasured.
+function recordedTools({ file, project_file: wanted }) {
+  const has = (dir, depth) => {
+    let all = []; try { all = readdirSync(dir, { withFileTypes: true }); } catch {}
+    return all.some(d => d.name === wanted) || (depth > 1 && all.some(d => d.isDirectory() && d.name !== ".lake" && has(`${dir}/${d.name}`, depth - 1)));
+  };
+  if (!has(PROJECT, 3)) return [];
+  const at = dirname(env.OC_PIECES);
+  for (const f of [`${at}/${file}`, `${at}/cli/${file}`]) { // the image, the repository
+    try { return JSON.parse(readFileSync(f, "utf8").split("\n").find(l => l.startsWith("tools/list\t")).split("\t")[1]).tools; } catch {}
+  }
+  return null;
+}
 // Live tools/list of an MCP server the config starts (a local command). null:
 // it did not answer (host-browser is served by the tray).
 const mcpCache = {};
 function mcpTools(server) {
   if (server in mcpCache) return mcpCache[server];
   let tools = null;
-  const cmd = cfg.mcp?.[server]?.command;
+  const cmd = cfg.mcp?.[server]?.command, recorded = FX.recorded_mcp_tools?.[server];
+  if (recorded) return (mcpCache[server] = recordedTools(recorded));
   if (Array.isArray(cmd) && cmd.length) {
     const init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"first-turn","version":"1"}}}\n{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n';
     const e = { ...env }; delete e.TILLANDSIAS_SCRIPT_RUNNER_BIN; delete e.TILLANDSIAS_CONTROL_SOCKET;

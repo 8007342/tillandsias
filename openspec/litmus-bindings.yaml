@@ -951,6 +951,7 @@ specs:
   - litmus:integration-strategy-consistency
   - litmus:join-the-fleet-idempotent
   - litmus:large-packet-eligibility-doctrine-shape
+  - litmus:ledger-core-matches-its-model
   - litmus:ledger-fragment-convergence
   - litmus:loop-status-append-input-shape
   - litmus:loop-status-count-advisory-shape
