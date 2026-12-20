@@ -149,20 +149,21 @@ end
 
 -- The file that declares `name: <id>` (substring, as the .sh's grep -rlF),
 -- first in byte order.
+local NAMED -- name -> file, built on the first use; the corpus is read once, not once per name
 local function file_named(nm)
     -- 2792-7j8a: a WHOLE line, not a substring: "name: litmus:select-work-batch"
     -- also occurs inside "name: litmus:select-work-batch-refusals-carry-affordance",
     -- and that file sorts first, so the check read the wrong spec: line.
-    local needle = "name: " .. nm
-    for _, f in ipairs(all_files) do
-        local c = read(f)
-        if c then
-            for _, l in ipairs(text.lines(c)) do
-                if text.trim(l) == needle then return f end
+    if not NAMED then
+        NAMED = {}
+        for _, f in ipairs(all_files) do
+            for _, l in ipairs(text.lines(read(f) or "")) do
+                local id = text.trim(l):match("^name: (.+)$")
+                if id and not NAMED[id] then NAMED[id] = f end
             end
         end
     end
-    return nil
+    return NAMED[nm]
 end
 
 -- ── the base ref, and the bindings ADDED since it (data, not a pipeline) ───
