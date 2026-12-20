@@ -198,9 +198,39 @@ pub fn check_ttl(ttl: u64) -> Result<u64, String> {
     }
 }
 
+/// 2995-5qfh: `value` when it is a W3C Trace Context `traceparent`, else None.
+/// Version 00 only, the one the standard defines: 55 characters, lowercase hex,
+/// and neither id all zeros. The fixed form is also why no secret check is
+/// needed: the field holds two ids and a flag byte, never free text.
+pub fn valid_traceparent(value: &str) -> Option<&str> {
+    static TP: OnceLock<Regex> = OnceLock::new();
+    let pat = r"\A00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}\z";
+    let ids = re(&TP, pat).captures(value)?;
+    let zero = |i: usize| ids[i].bytes().all(|b| b == b'0');
+    (!zero(1) && !zero(2)).then_some(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_traceparent_is_taken_only_in_its_exact_w3c_form() {
+        let good = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        assert_eq!(valid_traceparent(good), Some(good));
+        for bad in [
+            "",
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7",
+            "00-4BF92F3577B34DA6A3CE929D0E0E4736-00F067AA0BA902B7-01",
+            "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
+            "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\n",
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-more",
+        ] {
+            assert_eq!(valid_traceparent(bad), None, "{bad:?}");
+        }
+    }
 
     const GOOD: &str =
         "FYI:1506-nvqt:store landed\n- crates/tillandsias-plan/src/msg_store.rs\n- abc1234";
