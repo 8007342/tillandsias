@@ -821,6 +821,7 @@ specs:
   - litmus:local-models-experts-context
   - litmus:local-models-role-map
   - litmus:macos-local-chat-profile
+  - litmus:model-backend-table
   - litmus:opencode-local-lanes-parallel-experts
   - litmus:render-surfaces-from-cap
   - litmus:router-ab-verdict
@@ -948,6 +949,7 @@ specs:
   - litmus:integration-strategy-consistency
   - litmus:join-the-fleet-idempotent
   - litmus:large-packet-eligibility-doctrine-shape
+  - litmus:ledger-core-matches-its-model
   - litmus:ledger-fragment-convergence
   - litmus:loop-status-append-input-shape
   - litmus:loop-status-count-advisory-shape
@@ -1277,6 +1279,7 @@ specs:
   - litmus:device-catalogue-shape
   - litmus:flutter-shim-falls-back-or-refuses-typed
   - litmus:forge-listen-page
+  - litmus:lean-mcp-answers-while-preparing
   - litmus:local-web-preview
   - litmus:local-web-preview-requirements
   - litmus:preview-leaf-key-only-on-tmpfs

@@ -1,0 +1,33 @@
+# @trace spec:local-web-preview
+name: litmus:lean-mcp-answers-while-preparing
+spec: local-web-preview
+phase: pre-build
+status: active
+description: >
+  Order 2998-pend. The host builds the Lean image on first use, which takes
+  minutes, and an agent harness drops an MCP server that does not answer within
+  about 30 s. `lean-mcp` now answers at once from the pinned server's own
+  replies, says how far the image is when a tool is called, and hands over to
+  the real server in the same session.
+severity: high
+size: instant
+preconditions:
+  - workspace contains images/default/cli/lean-mcp-front.lua
+  - Lua 5.4 on Linux, or a versioned forge base image (else could-not-run)
+critical_path:
+  - step: "Req: initialize under 2 s while preparing, the real tool list, progress for a call, handover in the same session, and no client left behind (pre-fix: no answer until the image is built)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lean-mcp-answers-while-preparing.lua 2>&1"
+    timeout_ms: 240000
+    success_pattern: "ok:lean-mcp-answers-while-preparing:12 arms"
+observability:
+  traces:
+    - "@trace spec:local-web-preview"
+  expected_log: "ok:lean-mcp-answers-while-preparing:12 arms"
+  log_fields:
+    spec: "local-web-preview"
+    test: "lean-mcp-answers-while-preparing"
+rollback:
+  on_failure: >
+    The first agent session of a Lean project loses its Lean tools again.
+    Restore images/default/cli/lean-mcp-front.lua and its snapshot.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lean-mcp-answers-while-preparing.lua"
