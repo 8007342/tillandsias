@@ -1,105 +1,53 @@
 ---
-tags: [windows, macos, networking, enclave, podman-machine, nat, hyper-v]
-languages: [powershell, rust]
+tags: [windows, macos, networking, enclave, podman, wsl2]
+languages: [powershell]
 since: 2024-01-01
-last_verified: 2026-04-27
+last_verified: 2026-12-20
 sources:
-  - https://learn.microsoft.com/en-us/virtualization/hyper-v-on-windows/user-guide/setup-nat-network
-  - https://docs.podman.io/en/stable/
+  - https://learn.microsoft.com/en-us/windows/wsl/about
 authority: high
 status: current
 ---
 
 # Windows/macOS Enclave Networking
 
-@trace spec:enclave-network
+@trace spec:enclave-network, spec:wsl-runtime
 
-## Problem
+**Use when**: a container on a Windows host cannot reach another one, or you need to know how the enclave network differs from Linux.
 
-On Linux, `podman network create --internal tillandsias-enclave` creates an internal network with aardvark-dns. Containers resolve aliases like `proxy`, `git-service`, `inference` via internal DNS.
+It does not differ. Podman runs inside a Linux guest: the `tillandsias` WSL2 distro on Windows, a VM on macOS. The guest creates the same networks as a Linux host, and containers find each other by the same names. `podman machine` is not used, and no port mapping stands in for the enclave.
 
-On Windows and macOS (podman machine / WSL2), the internal DNS **does not work** through gvproxy. All health checks fail and containers get `unable to look up git-service` errors.
+| Network | Internal | Who is on it |
+|---|---|---|
+| `tillandsias-enclave` | yes, no way out | every Tillandsias container |
+| `tillandsias-egress` | no | the proxy, which is on both |
 
-## Solution: Localhost Port Mapping
+Containers reach services by alias, for example `http://proxy:3128`, and not through `localhost`. The list of members is in `openspec/specs/enclave-network/spec.md`.
 
-When running on podman machine, Tillandsias skips the enclave network entirely and uses the default podman network with explicit port mapping.
+## Check it on Windows
 
-| Linux (enclave DNS) | podman machine (port mapping) |
-|---------------------|-------------------------------|
-| `--network=tillandsias-enclave:alias=proxy` | No `--network` flag + `-p 3128:3128 -p 3129:3129` |
-| `--network=tillandsias-enclave:alias=git-service` | No `--network` flag + `-p 9418:9418` |
-| `--network=tillandsias-enclave:alias=inference` | No `--network` flag + `-p 11434:11434` |
-| `HTTP_PROXY=http://proxy:3128` | `HTTP_PROXY=http://localhost:3128` |
-| `TILLANDSIAS_GIT_SERVICE=git-service` | `TILLANDSIAS_GIT_SERVICE=localhost` |
-| `OLLAMA_HOST=http://inference:11434` | `OLLAMA_HOST=http://localhost:11434` |
+These commands only read:
 
-## Detection
-
-The detection is automatic via `Os::detect().needs_podman_machine()`:
-
-- **Linux**: `false` -- uses enclave network with DNS aliases
-- **macOS**: `true` -- uses localhost port mapping
-- **Windows**: `true` -- uses localhost port mapping
-
-## Verification
-
-On Windows/macOS, after launching an enclave, verify connectivity:
-
-```bash
-# Proxy is reachable
-podman exec tillandsias-proxy sh -c "nc -z localhost 3128"
-
-# Git service is reachable
-podman exec tillandsias-git-<project> sh -c "nc -z localhost 9418"
-
-# Inference is reachable
-podman exec tillandsias-inference curl -sf http://localhost:11434/api/version
+```powershell
+wsl -d tillandsias --exec podman network ls
+wsl -d tillandsias --exec podman network inspect tillandsias-enclave
+wsl -d tillandsias --exec podman ps --format "{{.Names}} {{.Networks}} {{.Ports}}"
 ```
 
-From a forge container:
+| If you see | Then |
+|---|---|
+| `tillandsias-enclave` is missing | No container has been launched yet. The network is made at the first launch |
+| `"internal": false` on `tillandsias-enclave` | Containers could get out directly. Report it; do not work around it |
+| A service has no address on `127.0.0.1` | Expected. Only the router publishes a port to the host |
 
-```bash
-# Proxy responds (via localhost port mapping)
-curl -x http://localhost:3128 http://example.com
+## What Windows does share
 
-# Git clone works (via localhost port mapping)
-git clone git://localhost/<project>
-
-# Ollama responds (via localhost port mapping)
-curl http://localhost:11434/api/version
-```
-
-## Health Check Timeouts
-
-Podman machine containers take longer to start than native Linux containers. Health check timeouts are doubled on podman machine:
-
-| Service | Linux | podman machine |
-|---------|-------|----------------|
-| Proxy | 15 attempts (15s) | 30 attempts (30s) |
-| Git service | 10 attempts (5s) | 20 attempts (10s) |
-| Inference | 30 attempts (30s) | 60 attempts (60s) |
-
-## Known Limitations
-
-- **Less isolation**: On podman machine, all containers share the default network. On Linux, the enclave network provides true network isolation (forge containers cannot reach the internet directly).
-- **Port conflicts**: Service ports (3128, 3129, 9418, 11434) are published to the host. Other applications using these ports will conflict.
-- **Single instance**: Only one enclave can run at a time on podman machine (port conflicts between instances).
-
-## Implementation
-
-Key files:
-
-| File | What it does |
-|------|-------------|
-| `crates/tillandsias-core/src/state.rs` | `Os::needs_podman_machine()` detection |
-| `crates/tillandsias-core/src/container_profile.rs` | `LaunchContext.use_port_mapping` field |
-| `src-tauri/src/handlers.rs` | Enclave network skip, port mapping, health check timeouts |
-| `src-tauri/src/launch.rs` | `rewrite_enclave_env()` for env var rewriting |
-| `src-tauri/src/runner.rs` | CLI mode port mapping support |
-| `scripts/build-tools-overlay.sh` | `TILLANDSIAS_PORT_MAPPING=1` env var |
+All WSL2 distros on a host share one network namespace. So a port the router publishes on `127.0.0.1` in this distro is also taken for the user's other distros. See `docs/cheatsheets/runtime/wsl/architecture-isolation.md`.
 
 ## Provenance
 
-- https://learn.microsoft.com/en-us/virtualization/hyper-v-on-windows/user-guide/setup-nat-network — Hyper-V NAT setup: `New-VMSwitch -SwitchType Internal`, `New-NetIPAddress` for NAT gateway, `New-NetNat` for NAT network; only one NAT network (WinNAT) supported per host; Windows 10 Anniversary Update or later
-- https://docs.podman.io/en/stable/ — Podman overview: daemonless, rootless, OCI-compliant; `podman machine` provides the Linux VM on Windows/macOS; network aliasing via gvproxy is why enclave DNS does not work on podman machine (port mapping is required instead)
-- **Last updated:** 2026-04-27
+- `openspec/specs/enclave-network/spec.md`: the network, its members, and the proxy on two networks.
+- `crates/tillandsias-vm-layer/src/vz.rs`: podman is installed inside the macOS guest. Read, not checked on a Mac.
+- Checked on an installed Windows 11 host on 2026-12-20: both networks and their `internal` setting, the proxy on both, vault and router on the enclave only, and the router's port on `127.0.0.1`.
+- https://learn.microsoft.com/en-us/windows/wsl/about: WSL 2 distros share one network namespace. Fetched 2026-12-20.
+- **Last updated:** 2026-12-20
