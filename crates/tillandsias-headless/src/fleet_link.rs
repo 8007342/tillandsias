@@ -1,4 +1,4 @@
-//! One fleet host's models, offered to another (order 3006-bqxi).
+//! One fleet host's models, offered to another (order 3014-tgqs).
 //!
 //! DARK: nothing calls this yet, so no host listens or dials because of it.
 //!
@@ -22,7 +22,7 @@
 //!
 //! What is logged is [`Served`]: who, which model, how much. Never the text.
 //!
-//! @trace order:3006-bqxi, spec:inference-policy-router
+//! @trace order:3014-tgqs, order:3006-bqxi, spec:inference-policy-router
 
 #![cfg_attr(not(test), allow(dead_code))]
 
