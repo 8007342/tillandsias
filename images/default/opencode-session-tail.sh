@@ -15,6 +15,12 @@
 # parent_id) created since <since>, nothing when there is none. `tools` counts
 # tool parts since <since> in any session (a subagent's work is still work).
 #
+# 2980-spf4 decisions: a child session (parent_id non-NULL) never supplies the
+# text, even when it is newer. An assistant message with several text parts
+# prints ALL of them, in (time_created, id) order, one per line, synthetic
+# parts left out; the supervisor reads the last non-empty line, so the token
+# counts only when it ends the LAST text part.
+#
 # Exit 0 with the answer; exit 3 when the store cannot be read (no sqlite3, no
 # db, a schema it does not know): the supervisor then does NOT continue, since
 # a blind re-run cannot tell finished from unfinished.

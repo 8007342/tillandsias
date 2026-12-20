@@ -197,9 +197,9 @@ if ($Uninstall -or $Purge) {
     if ($Purge) {
         $wsl = Get-Command wsl -ErrorAction SilentlyContinue
         if ($wsl) {
-            $listed = (& wsl --list --quiet 2>$null) | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ }
+            $listed = (& cmd.exe /c "wsl --list --quiet 2>nul") | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ }
             if ($listed -contains 'tillandsias') {
-                & wsl --unregister tillandsias 2>$null
+                & cmd.exe /c "wsl --unregister tillandsias 2>nul" | Out-Null
                 Log "  unregistered WSL distro 'tillandsias'"
             }
         }
@@ -289,7 +289,7 @@ switch ($WslState) {
         SayWn "WSL is not installed. Running the one-time platform install now"
         SayWn "(idempotent; you may see a Windows approval prompt)..."
         try {
-            & wsl --install --no-distribution 2>&1 | ForEach-Object { Log ($_ -replace "`0", '') }
+            & cmd.exe /c "wsl --install --no-distribution 2>&1" | ForEach-Object { Log ($_ -replace "`0", '') }
         } catch {
             Log "wsl --install did not complete ($_)."
         }
@@ -642,10 +642,10 @@ try {
         # that stops nothing but our own distro.
         $prevUtf8 = $env:WSL_UTF8
         $env:WSL_UTF8 = '1'
-        $running = @(& wsl.exe --list --running --quiet 2>$null | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ })
+        $running = @(& cmd.exe /c "wsl.exe --list --running --quiet 2>nul" | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ })
         $env:WSL_UTF8 = $prevUtf8
         switch (Get-WslRestartDecision -Running $running) {
-            'restart'  { & wsl.exe --shutdown 2>$null; Log "  wsl-swap: only the tillandsias distro was running; restarted WSL so the keys apply now." }
+            'restart'  { & cmd.exe /c "wsl.exe --shutdown 2>nul"; Log "  wsl-swap: only the tillandsias distro was running; restarted WSL so the keys apply now." }
             'deferred' { Log "  wsl-swap: other WSL distros are running ($($running -join ', ')); the keys apply at the next WSL restart." }
             default    { Log "  wsl-swap: no WSL distro running; the keys apply when WSL next starts." }
         }

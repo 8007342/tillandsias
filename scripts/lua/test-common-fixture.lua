@@ -159,4 +159,23 @@ do
         fixture.direct_shell() .. " ran " .. tostring(r.stdout) .. tostring(r.stderr))
 end
 
+-- 16 ORDER 2974-q53a: an arm that skips on these two never skips off Windows.
+T:arm("16 makes_links and keeps_modes are true everywhere but Windows",
+    fixture.posix_shell() ~= "bash" or (fixture.makes_links() and fixture.keeps_modes()),
+    "links=" .. tostring(fixture.makes_links()) .. " modes=" .. tostring(fixture.keeps_modes()))
+
+-- 17 ORDER 2974-q53a: which() searches the directory it is given in the kit's own spelling
+-- (C:/x on Windows), alone and second in a list. It found nothing there, so an "absent" arm passed.
+do
+    local w = T:scratch("which")
+    fs.write(w.rel .. "/only-here-too", "#!/bin/sh\nexit 0\n")
+    T:must{ "chmod", "+x", w.abs .. "/only-here-too" }
+    local one, two = fixture.which("only-here-too", w.abs), fixture.which("only-here-too", "/usr/bin:" .. w.abs)
+    -- A native Windows PATH, as a runner not started from Git's bash has it.
+    local native = fixture.posix_shell() == "bash"
+        or fixture.which("only-here-too", "C:\\Windows;" .. w.abs:gsub("/", "\\")) ~= nil
+    T:arm("17 which searches a scratch directory, alone and in a list", one ~= nil and two ~= nil and native,
+        tostring(one) .. " " .. tostring(two) .. " native=" .. tostring(native))
+end
+
 T:finish()

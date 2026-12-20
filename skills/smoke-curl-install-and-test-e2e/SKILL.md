@@ -239,25 +239,8 @@ blocked/UNMEASURED until they have signed in from the tray. Read-only
    Then read this release's README ledger row:
    ```bash
    test -n "${SMOKE_TAG:-}" || { echo 'FAIL: SMOKE_TAG is empty — run the resolve block above'; exit 2; }
-   awk -v tag="${SMOKE_TAG}" '
-       # 1. An exact row for this tag.
-       $0 ~ "^\\| " tag "( |\\()" { print; found=1; next }
-       # 2. A DISTILLED SPAN covering it (order 380). Old series are collapsed
-       #    into one `first … last` row, so a tag inside that range HAS been
-       #    described — just not individually. Without this arm a distilled tag
-       #    is indistinguishable from an undescribed one, and the finding below
-       #    fires falsely on every release old enough to have been compressed.
-       /^\| v[0-9].* … v[0-9].*DISTILLED/ {
-           split($0, c, "|"); split(c[2], span, "…")
-           lo = span[1]; hi = span[2]
-           gsub(/[^0-9A-Za-z.]/, "", lo); gsub(/ .*/, "", hi); gsub(/[^0-9A-Za-z.]/, "", hi)
-           if (tag >= lo && tag <= hi) { print; found=1; distilled=1 }
-       }
-       END {
-           if (!found) print "NO LEDGER ROW for " tag
-           else if (distilled) print "(row is a DISTILLED span, not a per-release row — claims are series-level)"
-       }
-   ' README.md | tee target/smoke-e2e/00-ledger-row.txt
+   "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/release-ledger-row.lua -- "${SMOKE_TAG}" \
+     | tee target/smoke-e2e/00-ledger-row.txt
    ```
    Note the tag — every filed finding cites it so issues are attributable to a
    specific published artifact AND channel.
@@ -266,25 +249,8 @@ blocked/UNMEASURED until they have signed in from the tray. Read-only
    row for `$SMOKE_TAG` is the release stating **what it claims to have fixed**:
 
    ```bash
-   awk -v tag="${SMOKE_TAG}" '
-       # 1. An exact row for this tag.
-       $0 ~ "^\\| " tag "( |\\()" { print; found=1; next }
-       # 2. A DISTILLED SPAN covering it (order 380). Old series are collapsed
-       #    into one `first … last` row, so a tag inside that range HAS been
-       #    described — just not individually. Without this arm a distilled tag
-       #    is indistinguishable from an undescribed one, and the finding below
-       #    fires falsely on every release old enough to have been compressed.
-       /^\| v[0-9].*DISTILLED/ {
-           row = $0
-           sub(/^\| /, "", row); split(row, parts, " … ")
-           lo = parts[1]; hi = parts[2]; sub(/ .*$/, "", hi)
-           if (tag >= lo && tag <= hi) { print; found=1; distilled=1 }
-       }
-       END {
-           if (!found) print "NO LEDGER ROW for " tag
-           else if (distilled) print "(DISTILLED span — claims are series-level, not per-release)"
-       }
-   ' README.md | tee target/smoke-e2e/00-ledger-row.txt
+   "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/release-ledger-row.lua -- "${SMOKE_TAG}" \
+     | tee target/smoke-e2e/00-ledger-row.txt
    ```
 
    **Why this is a step and not a courtesy.** Without it the smoke validates a
@@ -615,7 +581,7 @@ V="${SMOKE_TAG#v}"
 printf 'run_start=%s\nlane=in-place\nsubject=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SMOKE_TAG" > "$E/00-run-start.txt"
 BASE="https://github.com/8007342/tillandsias/releases/download/$SMOKE_TAG"
 curl -fsSL "$BASE/SHA256SUMS-macos" -o "$E/.sums" || { echo "refused:in-place-macos:no-sums"; exit 1; }
-sums_line() { awk -v n="$1" '$2 == n || $2 == "*" n' "$E/.sums" | head -1; }
+sums_line() { awk -v n="${1}" '$(2) == n || $(2) == "*" n' "$E/.sums" | head -1; }
 
 # 1: the installer, pinned; keep the console and both digests.
 curl -fsSL "$BASE/install-macos.sh" -o "$E/.install-macos.sh" || { echo "refused:in-place-macos:no-installer"; exit 1; }
@@ -719,7 +685,7 @@ V="${SMOKE_TAG#v}"
 printf 'run_start=%s\nlane=in-place\nsubject=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SMOKE_TAG" > "$E/00-run-start.txt"
 BASE="https://github.com/8007342/tillandsias/releases/download/$SMOKE_TAG"
 curl -fsSL "$BASE/SHA256SUMS" -o "$E/.sums" || { echo "refused:in-place-linux:no-sums"; exit 1; }
-sums_line() { awk -v n="$1" '$2 == n || $2 == "*" n' "$E/.sums" | head -1; }
+sums_line() { awk -v n="${1}" '$(2) == n || $(2) == "*" n' "$E/.sums" | head -1; }
 
 # 1: the installer, pinned; keep its log and both digests. The lock is §1's.
 curl -fsSL "$BASE/install.sh" -o "$E/.install.sh" || { echo "refused:in-place-linux:no-installer"; exit 1; }
@@ -1171,7 +1137,7 @@ written without a scope it is WRONG in a way that reads as a failure:
 ```bash
 # CORRECT: locally BUILT images only.
 podman images --format '{{.CreatedAt}}\t{{.Repository}}' \
-  | grep 'localhost/' | awk -F'\t' -v rs="$RUN_START_LOCAL" '$1 < rs' \
+  | grep 'localhost/' | awk -F'\t' -v rs="$RUN_START_LOCAL" '$(1) < rs' \
   | tee target/smoke-e2e/01-images-predating.txt
 test ! -s target/smoke-e2e/01-images-predating.txt
 ```
@@ -1635,8 +1601,8 @@ done | tee target/smoke-e2e/3b-shutdown.txt
 # per container, not a run-level FAIL — the enclave is already destroyed and
 # rebuilt by this point, so §4 may still proceed on a clean §3.
 awk '{
-  split($2, e, "="); split($3, g, "="); split($4, x, "=")
-  if (x[2] != 0 || e[2] + 0 >= g[2] + 0) { print "FINDING: " $0; bad++ }
+  split($(2), e, "="); split($(3), g, "="); split($(4), x, "=")
+  if (x[2] != 0 || e[2] + 0 >= g[2] + 0) { print "FINDING: " $(0); bad++ }
 } END { printf "3b: %d container(s) did not stop cleanly\n", bad + 0 }' \
   target/smoke-e2e/3b-shutdown.txt | tee target/smoke-e2e/3b-verdict.txt
 ```
@@ -2161,7 +2127,7 @@ git fetch -q origin "refs/tags/${SMOKE_TAG}:refs/tags/${SMOKE_TAG}"
 SMOKE_RC_SHA="$(git rev-parse "${SMOKE_TAG}^{commit}")"
 test -n "${SMOKE_SUMS:-}" || { echo 'FAIL: set SMOKE_SUMS (SHA256SUMS, SHA256SUMS-windows or SHA256SUMS-macos) — do not attest'; exit 2; }
 gh release download "$SMOKE_TAG" -p "$SMOKE_SUMS" -O target/smoke-e2e/.sums-attest --clobber || { echo "FAIL: no $SMOKE_SUMS — do not attest"; exit 2; }
-SMOKE_ASSET_SHA256="$(awk -v a="$SMOKE_ASSET" '$2 == a || $2 == "*" a { print $1 }' target/smoke-e2e/.sums-attest)"
+SMOKE_ASSET_SHA256="$(awk -v a="$SMOKE_ASSET" '$(2) == a || $(2) == "*" a { print $(1) }' target/smoke-e2e/.sums-attest)"
 rm -f target/smoke-e2e/.sums-attest
 test -n "$SMOKE_RC_SHA" && test -n "$SMOKE_ASSET_SHA256" || { echo 'FAIL: no RC sha or asset sha256 — do not attest'; exit 2; }
 [ "$(printf '%s\n' "$SMOKE_ASSET_SHA256" | wc -l)" -eq 1 ] || { echo "FAIL: more than one $SMOKE_SUMS line names $SMOKE_ASSET — do not attest"; exit 2; }

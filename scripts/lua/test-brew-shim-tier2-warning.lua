@@ -20,7 +20,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("brew-shim-tier2-warning-fixture")
-local SH = fixture.posix_shell()
+local SH = fixture.direct_shell()
 local REL = "images/default/brew-shim-exec.sh"
 local SHIM = fixture.repo_root() .. "/" .. REL
 local S = T:scratch()

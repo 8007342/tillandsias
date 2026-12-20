@@ -37,6 +37,9 @@ if not proc.run{ argv = { "git", "--version" } }.ok then
     out.line("SKIP: git unavailable")
     verdict.skip("forge-packed-refs-split-brain:git-unavailable")
 end
+if not require("common.fixture").makes_links() then
+    verdict.skip("forge-packed-refs-split-brain:no-symlinks")
+end
 
 local ID = { "-c", "user.email=t@t", "-c", "user.name=t" }
 local function git(dir, args, e)

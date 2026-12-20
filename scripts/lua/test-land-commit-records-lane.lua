@@ -16,6 +16,10 @@
 -- Verdict: ok:land-commit-records-lane:<n> arms | violation:...
 
 local fixture = require "common.fixture"
+local u = text.trim((proc.run({ argv = { "uname", "-s" }, timeout_ms = 10000 }).stdout) or "")
+if u ~= "Linux" and u ~= "Darwin" then
+    verdict.emit("skip:land-commit-records-lane:" .. u .. "-land-queue-fixtures-need-a-posix-host", 0)
+end
 local LQ = require "common.land_queue_fixture"
 local T = fixture.new("land-commit-records-lane")
 for _, t in ipairs({ "git", "jq" }) do
