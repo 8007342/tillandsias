@@ -1,0 +1,36 @@
+# @trace spec:methodology-accountability
+name: litmus:score-checks-refusals
+spec: methodology-accountability
+phase: pre-build
+description: >
+  Order 2996-8ddx. `tillandsias-plan score-checks` prints a score only for
+  input it can score. A repeated id, a weight of 0, weights that overflow, an
+  unknown verdict, a line that is not text and an empty list each exit 2 with a
+  verdict naming the cause. On linux-next b72c2b469 each of them exited 0 with
+  regime monotone, and four of them could hide a failed check.
+severity: high
+size: quick
+
+preconditions:
+  - cargo is available
+
+critical_path:
+  - step: "The command refuses what it cannot score and scores the rest as before"
+    command: "cargo test -q -p tillandsias-plan --test score_checks && echo 'ok: score-checks refusals'"
+    timeout_ms: 600000
+    expected_behavior: "ok: score-checks refusals"
+
+observability:
+  traces:
+    - "@trace spec:methodology-accountability"
+  expected_log: "ok: score-checks refusals"
+  log_fields:
+    spec: "methodology-accountability"
+    test: "score-checks-refusals"
+    artifact: "crates/tillandsias-plan/src/obligation.rs"
+
+rollback:
+  on_failure: >
+    Make obligation::score_checks refuse the input named by the failing test.
+    Never turn a refusal into a score.
+  command: "cargo test -p tillandsias-plan --test score_checks"

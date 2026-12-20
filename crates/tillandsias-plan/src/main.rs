@@ -625,7 +625,9 @@ const USAGE: &str = concat!(
     "                                     monotone band (a tombstone changes the denominator),\n",
     "                                     because a bare number cannot say which side it is on.\n",
     "                                     A malformed line REFUSES rather than scoring a partial\n",
-    "                                     denominator, which would raise the percentage.\n",
+    "                                     denominator, which would raise the percentage. So\n",
+    "                                     do a repeated id, a weight of 0, an overflow and an\n",
+    "                                     empty list (2996-8ddx): exit 2 and no score.\n",
     "           spec-refusal-calibrate --index-dir D --questions F [--k N]\n",
     "                                     ORDER 1820-m2kq. Embed a labelled question set\n",
     "                                     (JSONL {band,corpus,q} or a measure-bands TSV) against\n",
@@ -7117,63 +7119,22 @@ fn main() {
         // the shell through the model so there is ONE ranking function.
         //
         // INPUT is one `<check-id> <weight> <pass|fail>` per line on
-        // stdin, which is what local-ci.sh already has in hand. Each
-        // check becomes an obligation: a PASS establishes
-        // PositivelyTested, a FAIL leaves it Absent.
-        //
-        // WHY PositivelyTested AND NOT THE TOP OF THE CHAIN, which is
-        // the honest part: a green check witnesses that a test passed.
-        // It says nothing about RuntimeObserved or EvidenceBundled, and
-        // scoring it as though it did would be the model agreeing with
-        // whatever the shell already believed. The numbers are
-        // UNCHANGED today because every weight is earned at exactly the
-        // bar a passing check reaches — so this wiring is verifiable
-        // against the previous behaviour rather than a silent
-        // re-definition of what percent_closed means.
-        use tillandsias_plan::obligation::{
-            ObligationState, Regime, SpecState, Weights, centicolon_function,
-        };
-        let mut state = SpecState::new();
-        let mut weights = Weights::new();
-        let mut malformed = 0usize;
-        let stdin = std::io::stdin();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match std::io::BufRead::read_line(&mut stdin.lock(), &mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            let t = line.trim();
-            if t.is_empty() {
-                continue;
-            }
-            let parts: Vec<&str> = t.split_whitespace().collect();
-            if parts.len() != 3 {
-                malformed += 1;
-                continue;
-            }
-            let Ok(w) = parts[1].parse::<u64>() else {
-                malformed += 1;
-                continue;
-            };
-            weights = weights.with(parts[0], w, ObligationState::PositivelyTested);
-            if parts[2] == "pass" {
-                state.set(parts[0], ObligationState::PositivelyTested);
-            }
-        }
-        // A MALFORMED LINE IS NOT A ZERO. Silently dropping it would
-        // shrink the denominator and RAISE the percentage, which is the
-        // direction nobody audits.
-        if malformed > 0 {
-            eprintln!(
-                "blocked:score-checks:malformed-input:{malformed} line(s) were not \
-                     `<id> <weight> <pass|fail>` — refusing rather than scoring a \
-                     partial denominator"
-            );
+        // stdin, which is what local-ci.sh already has in hand.
+        // obligation::score_checks turns each line into an obligation, and
+        // refuses input that has no score (order 2996-8ddx).
+        use tillandsias_plan::obligation::{Regime, score_checks};
+        let mut input = Vec::new();
+        if let Err(e) = std::io::Read::read_to_end(&mut std::io::stdin(), &mut input) {
+            eprintln!("blocked:score-checks:unreadable-input:{e}");
             std::process::exit(2);
         }
-        let score = centicolon_function(&state, &weights);
+        let score = match score_checks(&input) {
+            Ok(score) => score,
+            Err(why) => {
+                eprintln!("{why}");
+                std::process::exit(2);
+            }
+        };
         let regime = match &score.regime {
             Regime::Monotone => "monotone".to_string(),
             Regime::Broken(why) => format!("broken:{why}"),
