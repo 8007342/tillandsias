@@ -27,16 +27,14 @@
 - [ ] 5.2 Use it in retrieval, with the gain on the golden set
 
 ## 6. A backend on another host (order 3006-bqxi)
-- [ ] 6.1 Operator OK for the design, the image's terms and the data exception
+- [ ] 6.1 Operator OK for the design and the data exception
 - [x] 6.2 On doris: time Qwen4-35B-A3B on a short and a long prompt (design.md has the numbers)
 - [ ] 6.3 Bring `work/1506-32k5` up to date and land it; add the two hosts' public keys
-- [ ] 6.4 Operator: one Mesh node per host and the two network policies
-- [ ] 6.4a The node container, rootless, on one Linux host: it enrols and has a Mesh address after a restart
-- [ ] 6.4b A hidden prompt that puts the node token in the host's Vault
-- [ ] 6.4c The same container inside the WSL distro on doris
+- [ ] 6.4 Agree the interface with `--mesh-login`: container name, own namespace, Mesh address, up and down events
+- [ ] 6.4a The two network policies, and a test that no other port answers from a peer
 - [ ] 6.5 The link, serving side: a pinned peer, the relay policy, local user first. Flag off
 - [ ] 6.6 The link, using side: `TILLANDSIAS_FLEET_URL` for the router. Flag off
 - [ ] 6.7 A cancelled turn stops the generation on the serving host
 - [ ] 6.8 Router: a role assigned to the peer goes there, and runs locally when the peer is away or busy
 - [ ] 6.9 Live: one Lean proof turn on macuahuitl answered by doris, then lenovinha as a second host
-- [ ] 6.10 A launch joins the Mesh and finds its peers with nothing typed, from the log of the first run
+- [ ] 6.10 A launch on a joined host finds its peers with nothing typed, from the log of the first run
