@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: test-plan-binary-locus-native-asserts-probe-ORDERING-but-an-inherited-tillandsias-plan-bin-override-short-circuits-the-probe-by-design-so-the-fixture-reds-a-healthy-tree-on-exactly-the-hosts-that-must-set-it
+    field: next_action
+    value: 'MEASURED by doris, 2026-12-20, trunk 2474b2fea, Linux (tillandsias-build): test-plan-binary-locus-native.lua passes 3 of 3 arms with TILLANDSIAS_PLAN_BIN set and with it unset, its pre-fix control included, so criteria 1 to 3 hold. Survey: of 102 Lua fixtures that use the plan-binary probe, 29 were run both ways and none changed its result; 73 that mention build.sh, the preflight, WSL, cargo or a landing script were not run. LEFT: those 73, and one full ./build.sh --check on a host with no Rust toolchain.'
+    ts: "2026-12-20T05:42:07Z"
+    host: doris
+    replaces_sha256: "c87a9f383ba0d5b82e5e89624305cf807a803086cd5639935d92877644a0e938"
+
+events:
+  - packet_id: test-plan-binary-locus-native-asserts-probe-ORDERING-but-an-inherited-tillandsias-plan-bin-override-short-circuits-the-probe-by-design-so-the-fixture-reds-a-healthy-tree-on-exactly-the-hosts-that-must-set-it
+    event:
+      type: note
+      ts: "2026-12-20T05:42:07Z"
+      host: doris
+      summary: |-
+        the reported contamination no longer happens; the survey is partly done

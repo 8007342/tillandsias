@@ -7,10 +7,17 @@ sources:
   - https://docs.rs/open/latest/open/
   - https://wiki.freedesktop.org/www/Software/xdg-utils/
 authority: high
-status: current
+status: retired
 ---
 
 # Native Browser Launch — Cheatsheet
+
+> **RETIRED 2026-12-20 (order 2990-hzcs). History, not the running system.**
+>
+> This describes the first tray, built with Tauri under `src-tauri/`. That folder is gone.
+> Tillandsias no longer looks for a browser on the host. A window is a Chromium
+> container: see `crates/tillandsias-headless/src/browser_open.rs` and
+> `cheatsheets/runtime/opencode-web-launch.md`.
 
 @trace spec:opencode-web-session
 

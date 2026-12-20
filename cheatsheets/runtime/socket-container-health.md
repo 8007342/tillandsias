@@ -86,7 +86,7 @@ HEALTHCHECK --interval=5s --timeout=3s --retries=3 --start-period=15s \
 
 ### Tier 1: Runtime Blocking (Orchestrator)
 
-The Tillandsias tray handler (`src-tauri/src/handlers.rs`) blocks on health state using `podman wait`:
+`PodmanClient::wait_healthy` in `crates/tillandsias-podman/src/client.rs` blocks on health state using `podman wait`. Vault's start uses it. Other enclave services, such as the proxy, announce readiness themselves through sd_notify: see `crates/tillandsias-podman/src/readiness.rs`.
 
 ```bash
 # Block until container becomes healthy (returns immediately if already healthy)
@@ -102,7 +102,7 @@ timeout 15 podman wait --condition=healthy tillandsias-proxy || {
 @trace spec:socket-container-orchestration
 
 ```rust
-// In handlers.rs::ensure_enclave_ready()
+// A sketch of the pattern, not the code in the repo
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -326,7 +326,7 @@ podman wait --condition=healthy my-app  # Returns immediately (already unhealthy
 The tray handler uses `podman wait` to coordinate startup:
 
 ```rust
-// Pseudo-code from handlers.rs::ensure_enclave_ready()
+// Pseudo-code, not the code in the repo
 
 // 1. Start proxy (critical path)
 log::info!("Starting proxy"; spec="socket-container-orchestration");
