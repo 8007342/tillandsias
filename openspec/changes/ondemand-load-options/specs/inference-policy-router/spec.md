@@ -18,7 +18,9 @@ downloaded chat model that is not on the resident list. These rules apply:
 - When the model's size or the free VRAM is unknown, no `-ngl` SHALL be
   saved.
 
-Resident models keep their param_sets.
+Resident models keep their param_sets. The step SHALL be off unless
+`TILLANDSIAS_LANE_ONDEMAND_OPTIONS` is `1`, `on` or `true` (dark landing;
+only the operator turns it on).
 
 #### Scenario: a 14B on a card with room
 

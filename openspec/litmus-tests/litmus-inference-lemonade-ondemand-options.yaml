@@ -5,7 +5,7 @@
 # resident list loaded on demand with lemond's global defaults (ctx 32768, no -ngl),
 # and a 14B and a 4B spilled to RAM. At preload the lane now saves options for every
 # such model: only missing fields, -ngl 99 only when the fit is known with headroom.
-# Red on linux-next before 3020-2es6 (9 of 11 arms: no such function).
+# Red on linux-next before 3020-2es6 (9 of 12 arms: no such function).
 name: litmus:inference-lemonade-ondemand-options
 spec: inference-policy-router
 phase: pre-build
@@ -20,12 +20,12 @@ critical_path:
   - step: "the lane's on-demand options step against a stub Lemonade (ample, tight and unknown free VRAM; kept, partial, resident, non-chat and unsized models; off switch) plus the wiring and the one fit rule"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-inference-lemonade-ondemand-options.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:inference-lemonade-ondemand-options:11 arms"
+    expected_behavior: "ok:inference-lemonade-ondemand-options:12 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "eleven arms: FITS, TIGHT, UNKNOWN-FREE, UNKNOWN-SIZE, KEPT, PARTIAL, RESIDENT, NON-CHAT, OFF, WIRED, ONE-RULE; note:lane:ondemand-options:<model>:ctx=<n>:<ngl99|no-ngl>:<need>/<free>"
+  expected_log: "twelve arms: FITS, TIGHT, UNKNOWN-FREE, UNKNOWN-SIZE, KEPT, PARTIAL, RESIDENT, NON-CHAT, OFF, WIRED, ONE-RULE, DARK-DEFAULT; note:lane:ondemand-options:<model>:ctx=<n>:<ngl99|no-ngl>:<need>/<free>"
   log_fields:
     spec: "inference-policy-router"
     test: "litmus-inference-lemonade-ondemand-options"
