@@ -310,6 +310,20 @@ impl Publisher<'_> {
     }
 }
 
+/// The lock forge-expert-corpus.sh holds in the entry while this runs.
+const LOCK: &str = ".embed.lock";
+
+/// 2995-u4dq: refresh that lock, which is reclaimed once its heartbeat is old.
+/// No lock (a run by hand) is fine.
+fn heartbeat(entry: &Path) {
+    if let Ok(f) = std::fs::OpenOptions::new()
+        .write(true)
+        .open(entry.join(LOCK).join("pid"))
+    {
+        let _ = f.set_modified(std::time::SystemTime::now());
+    }
+}
+
 fn embed_text(opts: &Opts, t: &str) -> String {
     let t: String = t.chars().take(opts.max_chars).collect();
     format!("{}{}", opts.prefix, if t.is_empty() { " " } else { &t })
@@ -407,6 +421,7 @@ pub fn run(
                         rep.paused_polls += 1;
                     }
                 }
+                heartbeat(entry);
                 sleep(opts.poll);
             }
             let texts: Vec<String> = need
@@ -982,6 +997,44 @@ mod tests {
         // No embed while any of the busy polls were pending.
         assert_eq!(first_embed, 6, "{l:?}");
         assert_eq!(l[4..6], ["poll Idle".to_string(), "poll Idle".to_string()]);
+    }
+
+    /// 2995-u4dq: a lock is stale once its heartbeat is old, so a run that only
+    /// waits for a chat turn must keep refreshing it.
+    #[test]
+    fn project_embed_refreshes_its_lock_while_it_waits() {
+        let d = entry("beat", &queue()[..1]);
+        let pid = d.join(LOCK).join("pid");
+        std::fs::create_dir_all(d.join(LOCK)).unwrap();
+        std::fs::write(&pid, "1\n").unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(7200);
+        let backdate = || {
+            let f = std::fs::OpenOptions::new().write(true).open(&pid).unwrap();
+            f.set_modified(old).unwrap();
+        };
+        backdate();
+        let mut busy = Script {
+            states: vec![Busy::Turn("chat in_use".into()), Busy::Idle, Busy::Idle],
+            log: Default::default(),
+        };
+        let mut waits = 0;
+        let mut on_wait = |_: Duration| {
+            let m = std::fs::metadata(&pid).unwrap().modified().unwrap();
+            assert!(m > old + Duration::from_secs(3600), "wait {waits}");
+            waits += 1;
+            backdate();
+        };
+        run(
+            &d,
+            None,
+            &mut Stub::default(),
+            &mut busy,
+            &mut on_wait,
+            &opts(4, 4),
+        )
+        .unwrap();
+        assert_eq!(waits, 3);
+        assert_eq!(std::fs::read_to_string(&pid).unwrap(), "1\n");
     }
 
     /// Arm 4b: the Lemonade /health classifier.
