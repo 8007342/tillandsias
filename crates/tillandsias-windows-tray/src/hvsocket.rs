@@ -5,8 +5,10 @@
 //! `open_hvsocket_stream`) now live in
 //! `tillandsias_vm_layer::transport_windows` — the canonical home for the
 //! `GuestTransport` backend (order 127). This module re-exports them so
-//! existing tray call sites need no changes, and adds the protocol-level helpers
-//! (`hvsocket_handshake`, `hvsocket_request`, …) that are tray-specific.
+//! existing tray call sites need no changes, and adds the secure wrapper
+//! (`open_and_wrap_hvsocket_stream`). Envelopes are framed by the shared
+//! `tillandsias_host_shell::vsock_client::Client`, which bounds both directions
+//! (828-r2ek); do not frame by hand here.
 //!
 //! @trace spec:host-guest-transport, plan/issues/tray-convergence-coordination.md (F2)
 
@@ -89,136 +91,6 @@ pub async fn open_and_wrap_hvsocket_stream(
     } else {
         Ok(Box::new(stream))
     }
-}
-
-#[cfg(target_os = "windows")]
-pub async fn hvsocket_handshake(port: u32) -> std::io::Result<(tokio::net::TcpStream, u16)> {
-    use std::io::{Error, ErrorKind};
-    use tillandsias_control_wire::{
-        ControlEnvelope, ControlMessage, MAX_MESSAGE_BYTES, WIRE_VERSION, decode, encode,
-    };
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    let mut stream = open_hvsocket_stream(port).await?;
-
-    let hello = ControlEnvelope {
-        wire_version: WIRE_VERSION,
-        seq: 1,
-        body: ControlMessage::Hello {
-            from: "tillandsias-windows-tray".to_string(),
-            capabilities: tillandsias_host_shell::vsock_client::STANDARD_HOST_CAPABILITIES
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
-            build_version: None,
-        },
-    };
-    let bytes = encode(&hello).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
-    stream
-        .write_all(&(bytes.len() as u32).to_be_bytes())
-        .await?;
-    stream.write_all(&bytes).await?;
-    stream.flush().await?;
-
-    let mut len_buf = [0u8; 4];
-    stream.read_exact(&mut len_buf).await?;
-    let len = u32::from_be_bytes(len_buf) as usize;
-    if len > MAX_MESSAGE_BYTES {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "inbound frame too large",
-        ));
-    }
-    let mut body = vec![0u8; len];
-    stream.read_exact(&mut body).await?;
-    let ack = decode(&body).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
-    match ack.body {
-        ControlMessage::HelloAck { wire_version, .. } => {
-            if wire_version != WIRE_VERSION {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    format!("wire version mismatch: local={WIRE_VERSION} server={wire_version}"),
-                ));
-            }
-            Ok((stream, wire_version))
-        }
-        other => Err(Error::new(
-            ErrorKind::InvalidData,
-            format!("expected HelloAck, got {other:?}"),
-        )),
-    }
-}
-
-/// Send one control-wire request envelope over a connected stream and read the
-/// next reply envelope (same 4-byte-length + postcard framing as the handshake).
-/// The building block for w9 menu-action routing (VmStatus / EnumerateLocalProjects
-/// / PTY-attach) over the live HvSocket control wire.
-///
-/// @trace plan/issues/tray-convergence-coordination.md (w9), spec:vsock-transport
-#[cfg(target_os = "windows")]
-pub async fn hvsocket_request(
-    stream: &mut tokio::net::TcpStream,
-    seq: u64,
-    body: tillandsias_control_wire::ControlMessage,
-) -> std::io::Result<tillandsias_control_wire::ControlEnvelope> {
-    hvsocket_send(stream, seq, body).await?;
-    hvsocket_read_envelope(stream).await
-}
-
-/// Send one control-wire request envelope over a connected stream (no reply
-/// read). Used for fire-and-forward frames like `PtyOpen` / `PtyData{ToGuest}`
-/// (stdin) / `PtyClose`, where replies arrive asynchronously and are pumped
-/// separately via [`hvsocket_read_envelope`].
-///
-/// @trace plan/issues/tray-convergence-coordination.md (w9), spec:vsock-transport
-#[cfg(target_os = "windows")]
-pub async fn hvsocket_send(
-    stream: &mut tokio::net::TcpStream,
-    seq: u64,
-    body: tillandsias_control_wire::ControlMessage,
-) -> std::io::Result<()> {
-    use std::io::{Error, ErrorKind};
-    use tillandsias_control_wire::{ControlEnvelope, WIRE_VERSION, encode};
-    use tokio::io::AsyncWriteExt;
-
-    let env = ControlEnvelope {
-        wire_version: WIRE_VERSION,
-        seq,
-        body,
-    };
-    let bytes = encode(&env).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
-    stream
-        .write_all(&(bytes.len() as u32).to_be_bytes())
-        .await?;
-    stream.write_all(&bytes).await?;
-    stream.flush().await
-}
-
-/// Read one control-wire envelope from a connected stream (4-byte length +
-/// postcard). The streaming-read counterpart to [`hvsocket_request`], used to
-/// pump multi-frame exchanges like a PTY session (`PtyData` … `PtyClose`).
-///
-/// @trace plan/issues/tray-convergence-coordination.md (w9), spec:vsock-transport
-#[cfg(target_os = "windows")]
-pub async fn hvsocket_read_envelope(
-    stream: &mut tokio::net::TcpStream,
-) -> std::io::Result<tillandsias_control_wire::ControlEnvelope> {
-    use std::io::{Error, ErrorKind};
-    use tillandsias_control_wire::{MAX_MESSAGE_BYTES, decode};
-    use tokio::io::AsyncReadExt;
-
-    let mut len_buf = [0u8; 4];
-    stream.read_exact(&mut len_buf).await?;
-    let len = u32::from_be_bytes(len_buf) as usize;
-    if len > MAX_MESSAGE_BYTES {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "inbound frame too large",
-        ));
-    }
-    let mut body = vec![0u8; len];
-    stream.read_exact(&mut body).await?;
-    decode(&body).map_err(|e| Error::new(ErrorKind::InvalidData, e))
 }
 
 #[cfg(test)]
@@ -359,6 +231,36 @@ mod tests {
         println!("HvSocket connected to in-VM headless: {stream:?}");
     }
 
+    /// A handshaken shared client on the live guest, opened the way the tray
+    /// opens it. Also returns the negotiated wire version.
+    #[cfg(target_os = "windows")]
+    async fn live_client() -> (tillandsias_host_shell::vsock_client::Client, u16) {
+        let stream = open_and_wrap_hvsocket_stream(42420)
+            .await
+            .expect("open the control wire");
+        let mut client = tillandsias_host_shell::vsock_client::Client::from_stream(
+            stream,
+            tillandsias_control_wire::transport::Transport::Vsock {
+                cid: 0,
+                port: 42420,
+            },
+        );
+        let (wire_version, _) = client.handshake().await.expect("Hello/HelloAck");
+        (client, wire_version)
+    }
+
+    #[cfg(target_os = "windows")]
+    fn envelope(
+        seq: u64,
+        body: tillandsias_control_wire::ControlMessage,
+    ) -> tillandsias_control_wire::ControlEnvelope {
+        tillandsias_control_wire::ControlEnvelope {
+            wire_version: tillandsias_control_wire::WIRE_VERSION,
+            seq,
+            body,
+        }
+    }
+
     /// Full host→guest control-wire proof: HvSocket connect + `Hello`/`HelloAck`
     /// against the live in-VM headless. Run explicitly with a distro up:
     /// `cargo test -p tillandsias-windows-tray -- --ignored hvsocket_handshake`.
@@ -366,9 +268,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a running WSL distro with the headless listening on vsock 42420"]
     async fn e2e_hvsocket_handshake() {
-        let (_stream, wire_version) = hvsocket_handshake(42420)
-            .await
-            .expect("control-wire Hello/HelloAck over HvSocket");
+        let (_client, wire_version) = live_client().await;
         println!("control wire UP over HvSocket; negotiated wire_version={wire_version}");
         assert_eq!(wire_version, tillandsias_control_wire::WIRE_VERSION);
     }
@@ -382,8 +282,9 @@ mod tests {
     #[ignore = "needs a running WSL distro with the headless listening on vsock 42420"]
     async fn e2e_vm_status_over_hvsocket() {
         use tillandsias_control_wire::ControlMessage;
-        let (mut stream, _) = hvsocket_handshake(42420).await.expect("handshake");
-        let reply = hvsocket_request(&mut stream, 2, ControlMessage::VmStatusRequest { seq: 2 })
+        let (mut client, _) = live_client().await;
+        let reply = client
+            .request(&envelope(2, ControlMessage::VmStatusRequest { seq: 2 }))
             .await
             .expect("VmStatusRequest round-trip");
         println!("VmStatusRequest reply over HvSocket: {:?}", reply.body);
@@ -399,22 +300,22 @@ mod tests {
     async fn e2e_pty_attach_over_hvsocket() {
         use tillandsias_control_wire::{ControlMessage, PtyDirection};
 
-        let (mut stream, _) = hvsocket_handshake(42420).await.expect("handshake");
+        let (mut client, _) = live_client().await;
         // Open a PTY running a command that prints a marker and exits.
-        let first = hvsocket_request(
-            &mut stream,
-            2,
-            ControlMessage::PtyOpen {
-                session_id: 1,
-                rows: 24,
-                cols: 80,
-                argv: vec!["/bin/echo".into(), "tillandsias-pty-ok".into()],
-                env: vec![("TERM".into(), "xterm-256color".into())],
-                cwd: None,
-            },
-        )
-        .await
-        .expect("PtyOpen round-trip");
+        let first = client
+            .request(&envelope(
+                2,
+                ControlMessage::PtyOpen {
+                    session_id: 1,
+                    rows: 24,
+                    cols: 80,
+                    argv: vec!["/bin/echo".into(), "tillandsias-pty-ok".into()],
+                    env: vec![("TERM".into(), "xterm-256color".into())],
+                    cwd: None,
+                },
+            ))
+            .await
+            .expect("PtyOpen round-trip");
 
         let mut output = Vec::new();
         let mut env = first;
@@ -435,9 +336,7 @@ mod tests {
                 }
                 other => println!("PTY frame: {other:?}"),
             }
-            env = hvsocket_read_envelope(&mut stream)
-                .await
-                .expect("read PTY frame");
+            env = client.next_envelope().await.expect("read PTY frame");
         }
         assert!(
             String::from_utf8_lossy(&output).contains("tillandsias-pty-ok"),
@@ -741,43 +640,41 @@ mod tests {
     async fn e2e_pty_bidirectional_over_hvsocket() {
         use tillandsias_control_wire::{ControlMessage, PtyDirection, PtyExit};
 
-        let (mut stream, _) = hvsocket_handshake(42420).await.expect("handshake");
+        let (mut client, _) = live_client().await;
         // `cat` echoes stdin → stdout.
-        hvsocket_send(
-            &mut stream,
-            2,
-            ControlMessage::PtyOpen {
-                session_id: 1,
-                rows: 24,
-                cols: 80,
-                argv: vec!["/bin/cat".into()],
-                env: vec![("TERM".into(), "xterm-256color".into())],
-                cwd: None,
-            },
-        )
-        .await
-        .expect("PtyOpen cat");
+        client
+            .send_envelope(&envelope(
+                2,
+                ControlMessage::PtyOpen {
+                    session_id: 1,
+                    rows: 24,
+                    cols: 80,
+                    argv: vec!["/bin/cat".into()],
+                    env: vec![("TERM".into(), "xterm-256color".into())],
+                    cwd: None,
+                },
+            ))
+            .await
+            .expect("PtyOpen cat");
 
         // Host → guest stdin.
         let marker = "tillandsias-stdin-ok\n";
-        hvsocket_send(
-            &mut stream,
-            3,
-            ControlMessage::PtyData {
-                session_id: 1,
-                direction: PtyDirection::ToGuest,
-                bytes: marker.as_bytes().to_vec(),
-            },
-        )
-        .await
-        .expect("PtyData ToGuest (stdin)");
+        client
+            .send_envelope(&envelope(
+                3,
+                ControlMessage::PtyData {
+                    session_id: 1,
+                    direction: PtyDirection::ToGuest,
+                    bytes: marker.as_bytes().to_vec(),
+                },
+            ))
+            .await
+            .expect("PtyData ToGuest (stdin)");
 
         // Read echoed stdout until the marker round-trips.
         let mut out = Vec::new();
         while !String::from_utf8_lossy(&out).contains("tillandsias-stdin-ok") {
-            let env = hvsocket_read_envelope(&mut stream)
-                .await
-                .expect("read frame");
+            let env = client.next_envelope().await.expect("read frame");
             if let ControlMessage::PtyData {
                 direction: PtyDirection::ToHost,
                 bytes,
@@ -792,17 +689,17 @@ mod tests {
             String::from_utf8_lossy(&out)
         );
         // Terminate the session (host-initiated close).
-        let _ = hvsocket_send(
-            &mut stream,
-            4,
-            ControlMessage::PtyClose {
-                session_id: 1,
-                exit: PtyExit {
-                    code: 0,
-                    signal: None,
+        let _ = client
+            .send_envelope(&envelope(
+                4,
+                ControlMessage::PtyClose {
+                    session_id: 1,
+                    exit: PtyExit {
+                        code: 0,
+                        signal: None,
+                    },
                 },
-            },
-        )
-        .await;
+            ))
+            .await;
     }
 }
