@@ -3898,6 +3898,21 @@ mod tests {
         with_stub("exit 0", |log| {
             let stray = std::thread::spawn(|| inspect("tillandsias-proj-web"));
             assert!(stray.join().unwrap().is_err(), "refused, not absent");
+            // 2745-sgj7: the Vault checks other tests make on the side. Their
+            // `inspect ... tillandsias-vault` landed in this log, rarely, in a
+            // full parallel run.
+            let stray = std::thread::spawn(|| {
+                use crate::vault_bootstrap::{container_running, container_running_answer};
+                (
+                    container_running("tillandsias-vault"),
+                    container_running_answer("tillandsias-vault"),
+                )
+            });
+            assert_eq!(
+                stray.join().unwrap(),
+                (false, None),
+                "not asked, so no answer"
+            );
             assert_eq!(
                 std::fs::read_to_string(log).unwrap_or_default(),
                 "",
