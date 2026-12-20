@@ -1,4 +1,4 @@
--- @trace spec:methodology-accountability, order:765-dt8h, order:940-f77j, order:1521-y72e, order:1524-w8ys, order:1768-2k56, order:1798-khw6, order:2348-yxde
+-- @trace spec:methodology-accountability, order:765-dt8h, order:940-f77j, order:1521-y72e, order:1524-w8ys, order:1768-2k56, order:1798-khw6, order:2348-yxde, order:2791-hz3c
 --
 -- test-gate-stamp-scope.lua — a gate stamp declares its SCOPE, and pre-push refuses a
 -- push that reaches outside it. Every case drives a REAL `git push` against a REAL bare
@@ -28,6 +28,7 @@
 --   14 the observatorium deploy ref on a main commit is exempt too (1798-khw6)
 --   15 ... and so is a restore commit carrying its first parent's exact tree
 --   16 ... but not a new tree whose first parent is on main
+--   17 a push whose trunk ref is missing is refused as not judged, on both routes (2791-hz3c)
 --
 -- Verdict: ok:gate-stamp-scope:<n> arms | violation:gate-stamp-scope:<n>-failed
 
@@ -98,6 +99,8 @@ local function repo(tag)
     T:must{ "git", "init", "-q", "--bare", "-b", "main", d.abs .. "/origin.git" }
     R:git("remote", "add", "origin", d.abs .. "/origin.git")
     R:git("push", "-q", "origin", "main")
+    -- A real clone has the trunk ref the obligation check compares with (2791-hz3c).
+    R:git("update-ref", "refs/remotes/origin/linux-next", "HEAD")
     fs.mkdir(d.rel .. "/hk"); fs.write(d.rel .. "/hk/pre-push", HOOK)
     T:must{ "cp", d.abs .. "/hk/pre-push", d.abs .. "/work/.git/hooks/pre-push" }
     T:must{ "chmod", "+x", d.abs .. "/work/.git/hooks/pre-push" }
@@ -202,4 +205,10 @@ S = seeded("c16")
 rc, o = S:sh("git reset -q --hard " .. S.next .. " && code smuggled && commit smuggled && git push origin HEAD:" .. DEPLOY .. " 2>&1")
 T:arm("16 NEGATIVE a deploy-ref commit with a new tree keeps the full gate", rc ~= 0 and not S:head(DEPLOY)
     and has(o, "tag-on-main:not-on-main:" .. DEPLOY), flat(rc, o))
+for _, lane in ipairs{ false, LANE } do
+    rc, o, moved = push(lane and "c17b" or "c17a", "git update-ref -d refs/remotes/origin/linux-next && frag nobase && commit frag && stamp plan-ledger && git push origin main 2>&1", lane or nil)
+    T:arm("17 a push whose trunk ref is missing is refused as not judged, and no packet is blamed" .. (lane and " (lane)" or ""),
+        rc ~= 0 and not moved and has(o, "COULD NOT RUN") and has(o, "refused:scorable-obligation:base-unresolvable:origin/linux-next")
+            and not has(o, "has no scorable obligation") and not has(o, "A new packet must name"), flat(rc, o))
+end
 T:finish()
