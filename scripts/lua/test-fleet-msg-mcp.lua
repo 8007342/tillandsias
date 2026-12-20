@@ -128,7 +128,13 @@ end
 local function agent(h, exp) return "- address: " .. H .. "/b-default\n  harness: " .. h .. "\n  project: b\n  since: " .. NOW .. "\n  expires: " .. exp .. "\n" end
 fs.write(W.rel .. "/state/tillandsias/msg/lanes/a-default/agents.yaml", agent("codex", "2999-01-01T00:00:00Z") .. agent("claude", "2026-01-01T00:00:00Z"))
 got = call("fleet_agents", "{}")
-T:arm("10 agents: fleet_agents names the live agent's address and harness, and not the expired one", got == H .. "/b-default harness=codex project=b since=" .. NOW, got)
+-- The default-target guard also runs this with ./target/release, which can be older than the checkout.
+-- The litmus pins 10/10, so a current binary that loses the verb is still red there.
+if has(got, "refused:msg:unknown-verb:agents") then
+    log.raw("note: arm 10 not run: this plan binary is older than `msg agents`")
+else
+    T:arm("10 agents: fleet_agents names the live agent's address and harness, and not the expired one", got == H .. "/b-default harness=codex project=b since=" .. NOW, got)
+end
 
 -- 8
 local _, v8, raw8 = call("msg_send", '{"body":"FYI:x:y"}')
