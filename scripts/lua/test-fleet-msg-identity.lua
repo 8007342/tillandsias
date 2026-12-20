@@ -67,7 +67,7 @@ local function session(acceptor, dialer, opt)
     p:on_line("stdout", function(l) addr = addr or l:match("^listening:(%S+)") end)
     for _ = 1, 150 do
         if addr then break end
-        proc.run({ argv = { "sleep", "0.1" } })
+        if proc.select({ p, timeout_ms = 100 }) then break end -- delivers p's lines; proc.run does not
     end
     local dial = { code = 99, stdout = "(acceptor never listened)" }
     if addr then dial = as(dialer, PEERS, opt.dial, "--dial-once", addr) else p:kill() end
