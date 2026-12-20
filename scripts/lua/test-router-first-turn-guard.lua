@@ -73,6 +73,17 @@
 --               instruction files at all): the step names the file
 --               (instruction-missing) and still applies the slim prompt, never
 --               "config unreadable"
+-- Order 2994-9374 (a server whose tools the host provides is measured from a
+-- record, never started):
+--  26 LEAN         linux, a project with a lean-toolchain file (at its root, or two
+--               folders down): the Lean server stays on, its recorded tools are
+--               counted, nothing is unmeasured or dropped, and the worst first
+--               turn x1.10 fits 32768; one inside .lake/ is not a Lean project
+--  27 LEAN-UNKNOWN the same project with the record missing: lean is reported
+--               unmeasured, not counted as free
+--  28 LEAN-NOT-STARTED neither run starts lean-mcp (a planted one leaves a mark)
+--  29 LEAN-DROPS   a Lean project whose AGENTS.md leaves no room gives up the
+--               servers in drop_order; windows-small keeps lean off
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-first-turn-guard.lua
 -- Verdict: ok:router-first-turn-guard:<n> arms | violation:router-first-turn-guard:<n>-failed
@@ -97,7 +108,7 @@ fs.mkdir(REL)
 
 fs.write(REL .. "/drive.mjs", [==[
 import http from "node:http"; import { spawn, execFile } from "node:child_process"; import { promisify } from "node:util"; import { lookup } from "node:dns/promises";
-import { readFileSync, writeFileSync, mkdirSync, cpSync, rmSync } from "node:fs"; import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync, mkdirSync, cpSync, rmSync, existsSync } from "node:fs"; import { createHash } from "node:crypto";
 const [router, lib, rolesPath, dir, basePort, root] = process.argv.slice(2);
 const MAP = JSON.parse(readFileSync(rolesPath, "utf8"));
 const FT = Number(MAP.first_turn_tokens) || 0;
@@ -184,13 +195,15 @@ async function promptRun(name, opts = {}) {
   const file = `${dir}/${tag}/config.json`, proj = `${dir}/proj-${tag}`, meas = `${dir}/measure-${tag}.json`;
   mkdirSync(proj, { recursive: true });
   if (opts.agentsMd) writeFileSync(`${proj}/AGENTS.md`, opts.agentsMd);
+  if (opts.lean != null) { mkdirSync(`${proj}/${opts.lean}`, { recursive: true }); writeFileSync(`${proj}/${opts.lean}/lean-toolchain`, "leanprover/lean4:v4.37.1\n"); }
+  if (opts.leanCmd) cfg.mcp.lean.command = [opts.leanCmd];
   writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
   const before = readFileSync(file, "utf8");
   const env = { ...process.env, OPENCODE_ROUTER_ROLES_FILE: opts.roles || rolesPath, OPENCODE_ROUTER_HOST_PROFILE: name,
     OC_OVERLAY: opts.overlay || `${root}/images/default/config-overlay`, OC_SKILLS: `${root}/skills`, OC_PROJECT: proj, OC_MEASURE_OUT: meas,
     TILLANDSIAS_LIFECYCLE_LOG: `${dir}/lifecycle.log` };
   delete env.TILLANDSIAS_SCRIPT_RUNNER_BIN;
-  const note = (await promisify(execFile)("bash", ["-c", 'source "$1"; opencode_first_turn_prompt "$2"', "_", lib, file], { encoding: "utf8", env })).stdout.trim();
+  const note = (await promisify(execFile)("bash", ["-c", 'source "$1"; opencode_first_turn_prompt "$2"', "_", opts.lib || lib, file], { encoding: "utf8", env })).stdout.trim();
   let m = {}; try { m = JSON.parse(readFileSync(meas, "utf8")); } catch {}
   const gen = JSON.parse(readFileSync(file, "utf8"));
   const local = Object.values(gen.agent).filter(a => /^lemonade/.test(a?.model || ""));
@@ -206,7 +219,7 @@ async function promptRun(name, opts = {}) {
     deferPath: `${dir}/${tag}/first-turn-defer.json`, task: local.filter(a => a.permission?.task !== "deny").length, tools_by: Object.fromEntries(Object.entries(gen.agent).filter(([, a]) => /^lemonade/.test(a?.model || ""))
       .map(([k, a]) => [k, { experts: a.permission?.["forge-plan_experts_retrieve"] !== "deny", task: a.permission?.task !== "deny" }])),
 files: (gen.instructions || []).map(f => f.replace(/^.*\//, "")), project: m.project || {}, defer, proj,
-    worst: m.worst || {}, budget: m.budget || 0, dropped: m.dropped || [], experts, experts_any: gen.mcp?.["forge-plan"]?.enabled !== false };
+    worst: m.worst || {}, budget: m.budget || 0, dropped: m.dropped || [], experts, lean_on: gen.mcp?.lean?.enabled !== false, experts_any: gen.mcp?.["forge-plan"]?.enabled !== false };
 }
 out.prompts = [];
 out.experts_exempt = Object.fromEntries(Object.entries(MAP.profiles).map(([n, p]) => [n, MAP.first_turn_prompts?.[p.first_turn_prompt]?.experts_exempt || ""]));
@@ -232,6 +245,22 @@ for (const fp of Object.values(nodefer.first_turn_prompts)) if (fp?.drop_order) 
 writeFileSync(`${dir}/roles-nodefer.json`, JSON.stringify(nodefer));
 out.unfix = await promptRun("windows-small", { roles: `${dir}/roles-nodefer.json`, agentsMd: "x".repeat(60000) });
 out.linuxBig = await promptRun("linux", { agentsMd: "# Linux rules\n" + "Rule LINUX-LINE: run the full test suite before every push.\n".repeat(1200) });
+// 2994-9374: Lean projects on slim-32k. The planted lean-mcp leaves a mark if
+// the launch step ever starts it; the bare folder has no recorded tool list.
+const leanCmd = `${dir}/lean-mcp`, bareLib = `${dir}/bare`;
+writeFileSync(leanCmd, `touch "${dir}/lean-started"\n`);
+mkdirSync(bareLib, { recursive: true });
+for (const f of ["lib-local-models.sh", "opencode-first-turn.mjs", "opencode-first-turn.json"]) cpSync(`${root}/images/default/${f}`, `${bareLib}/${f}`);
+out.lean = {
+  none: await promptRun("linux", { leanCmd }),
+  root: await promptRun("linux", { leanCmd, lean: "." }),
+  deep: await promptRun("linux", { leanCmd, lean: "proofs/core" }),
+  lake: await promptRun("linux", { leanCmd, lean: ".lake/packages" }),
+  unknown: await promptRun("linux", { leanCmd, lean: ".", lib: `${bareLib}/lib-local-models.sh` }),
+  full: await promptRun("linux", { leanCmd, lean: ".", agentsMd: "# Rules\n" + "Rule LEAN-LINE: prove one lemma at a time and check it.\n".repeat(1200) }),
+  small: await promptRun("windows-small", { leanCmd, lean: "." }),
+  started: existsSync(`${dir}/lean-started`),
+};
 // 15: the router applies the launch's deferral to a local turn (stale file too).
 async function deferTurn(q) {
   const agents = readFileSync(`${q.proj}/AGENTS.md`, "utf8");
@@ -516,6 +545,21 @@ arm("23 SUB-CONFIG the launch step changes only the delegate sub-agents; a huge 
         and (r.winNoSub or {}).unchanged == true and type((r.winNoSub or {}).sub) ~= "table", tostring(win.note) .. " | " .. tostring(tg.note))
 local before, after = tostring(sb.log or ""):match("note=router:subagent%-prompt%-stripped:(%d+)/(%d+)")
 arm("24 SUB-LOG the router logs the size before and after", (tonumber(before) or 0) > (tonumber(after) or 1e9), tostring(sb.log):sub(1, 300))
+
+local L = r.lean or {}
+local function tok(q) return tonumber(((q or {}).worst or {}).tokens) or 0 end
+local function un(q) local u = ((q or {}).worst or {}).unmeasured; return type(u) == "table" and table.concat(u, ",") or "?" end
+local function same(q, n) return tok(q) == n and un(q) == "" and #(q.dropped or {}) == 0 and q.lean_on end
+local lean_seen = "none=" .. tok(L.none) .. " root=" .. tok(L.root) .. " deep=" .. tok(L.deep) .. " lake=" .. tok(L.lake)
+    .. " un=" .. un(L.root) .. " dropped=" .. table.concat((L.root or {}).dropped or {}, " ")
+arm("26 LEAN linux: a Lean project keeps the Lean server, its recorded tools are counted, nothing dropped, and it fits",
+    tok(L.none) > 0 and same(L.none, tok(L.none)) and same(L.root, tok(L.root)) and tok(L.root) - tok(L.none) > 4000
+        and same(L.deep, tok(L.root)) and same(L.lake, tok(L.none)) and tok(L.root) * 1.10 <= 32768, lean_seen)
+arm("27 LEAN-UNKNOWN without the recorded list lean is reported unmeasured", un(L.unknown) == "lean", un(L.unknown))
+arm("28 LEAN-NOT-STARTED the launch step never starts lean-mcp", L.started == false, tostring(L.started))
+arm("29 LEAN-DROPS over budget the Lean server goes with the others in drop_order; windows-small keeps it off",
+    tok(L.full) <= (tonumber((L.full or {}).budget) or 0) and table.concat((L.full or {}).dropped or {}, " "):find("mcp:lean", 1, true) ~= nil
+        and L.full.lean_on == false and L.small ~= nil and L.small.lean_on == false, table.concat((L.full or {}).dropped or {}, " ") .. " " .. tok(L.full))
 
 if #failed > 0 then
     out.line("remedy: agentModels() in images/default/opencode-router.mjs and the first-turn block of opencode_router_limits in images/default/lib-local-models.sh; a profile no model can serve names why in first_turn_exempt")
