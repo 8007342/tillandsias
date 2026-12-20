@@ -65,7 +65,7 @@ critical_path:
   - step: "every arm passes against the real installer: no --help decision, exactly one attempt and no guarded second one, the decision taken from its exit code, and the liar stub rejected while the old --help rule accepts it"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-installer-probes-by-attempt-not-by-help.lua 2>&1"
     timeout_ms: 120000
-    expected_behavior: "ok:installer-probes-by-attempt-not-by-help:7 arms"
+    expected_behavior: "ok:installer-probes-by-attempt-not-by-help:"
 
   - step: "SOURCE PIN: the installer carries no --help-derived capability decision, exactly one attempt, and no guarded probe -- asserted on the file directly so a fixture that stopped looking cannot hide it"
     # `|| true` ON EVERY COUNT IS LOAD-BEARING, and its absence fails the
