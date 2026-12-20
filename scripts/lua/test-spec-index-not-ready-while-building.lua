@@ -37,7 +37,11 @@ local TOKEN = "not-ready:spec-index:building:5/20"
 local W = T:scratch("w")
 local A = W.abs
 fs.mkdir(W.rel .. "/bin")
-fs.write(W.rel .. "/bin/curl", "#!/bin/sh\nexit 7\n")
+-- 2998-gz4j: both tools use an endpoint only when it lists the index's model.
+fs.write(W.rel .. "/bin/curl", table.concat({
+    "#!/bin/sh",
+    "case \"$*\" in *http://embed.invalid/v1/models*) printf '%s\\n' '{\"object\":\"list\",\"data\":[{\"id\":\"stub\"}]}'; exit 0 ;; esac",
+    "exit 7", "" }, "\n"))
 fs.write(W.rel .. "/bin/plan", table.concat({
     "#!/bin/sh",
     "case \"$1\" in",
@@ -58,6 +62,7 @@ local function plant(state)
     fs.write(r .. "/h1/chunks.jsonl",
         '{"id":0,"path":"README.md","line_start":1,"line_end":2,"kind":"spec","key":"fixture-key","content_hash":"0","text":"fixture-key body"}\n')
     fs.write(r .. "/h1/vectors.jsonl", "[1.0,0.0]\n")
+    fs.write(r .. "/h1/.model", "stub\n")
     fs.write(r .. "/h1/.commit", "abcdef1234567890abcdef1234567890abcdef12\n")
     fs.write(r .. "/current", "h1\n")
     if state == "building" then
@@ -77,6 +82,12 @@ local function plant(state)
         local t = proc.run{ argv = { "touch", "-t", "200001010000.00", A .. "/stale/.build.progress" }, env = { TZ = "UTC" }, timeout_ms = 10000 }
         if t.status ~= "exited" or t.code ~= 0 then T:refuse("setup-failed", "touch: " .. tostring(t.stderr)) end
     end
+    if SH ~= "bash" and (state == "building" or state == "rated") then
+        -- Native Windows cannot ask whether the pid lives; a build counts there
+        -- while its progress is newer than the published index.
+        local t = proc.run{ argv = { "touch", "-t", "199901010000.00", A .. "/" .. state .. "/current" }, timeout_ms = 10000 }
+        if t.status ~= "exited" or t.code ~= 0 then T:refuse("setup-failed", "touch: " .. tostring(t.stderr)) end
+    end
     return A .. "/" .. state
 end
 
@@ -93,7 +104,7 @@ local function mcp(tag, root)
     local lines = {
         "#!/bin/sh",
         "unset TILLANDSIAS_HOST_KIND OLLAMA_HOST FORGE_SPEC_INDEX_DIR",
-        "export PATH='" .. A .. "/bin':\"$PATH\"",
+        "export PATH=\"$(cd '" .. A .. "/bin' && pwd):$PATH\"",
         "export TILLANDSIAS_PLAN_BIN='" .. A .. "/bin/plan'",
         "export FORGE_SPEC_INDEX_ROOT='" .. root .. "' TILLANDSIAS_SPEC_INDEX_NO_PODMAN=1",
         "export TILLANDSIAS_EMBED_ENDPOINT=http://embed.invalid/v1 TILLANDSIAS_EMBED_MODEL=stub",
@@ -102,7 +113,8 @@ local function mcp(tag, root)
         "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"0\"}}}'",
         "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"experts_retrieve\",\"arguments\":{\"question\":\"where is fixture-key\"}}}'",
         "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"spec_answer\",\"arguments\":{\"question\":\"where is fixture-key\"}}}'",
-        "} | '" .. SH .. "' '" .. MCP .. "' 2>/dev/null",
+        -- Plain bash: Git's bin/bash.exe would put its own curl before the stub.
+        "} | bash '" .. MCP .. "' 2>/dev/null",
         "",
     }
     fs.write(W.rel .. "/drive-" .. tag .. ".sh", table.concat(lines, "\n"))

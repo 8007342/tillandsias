@@ -14,7 +14,7 @@
 
 set: B
 corpus_commit: 343f443686850cfa2f6502cc4fbc53b852019ceb
-corpus_chunks: 32826
+corpus_chunks: 33401
 questions:
   - id: b01
     style: paraphrase
@@ -23,7 +23,7 @@ questions:
     decoys:
       - {id: 8018, kind: methodology, path: "methodology/between-commits-work-discipline.yaml", content_hash: "ca5f10c56172889f"}
       - {id: 9827, kind: same-file-sibling, path: "methodology/multi-host-development.yaml", content_hash: "3138f80ab37c9df9"}
-      - {id: 32620, kind: project-doc, path: "AGENTS.md", content_hash: "c500982f624999a4"}
+      - {id: 33195, kind: project-doc, path: "AGENTS.md", content_hash: "c500982f624999a4"}
   - id: b02
     style: multi-hop
     question: "For a reference sheet whose upstream material is not shipped in the dev image, which three subsections must its fetch section contain and in what order, and which tools alone may its shell recipe use?"
@@ -179,7 +179,7 @@ questions:
     answer: {id: 1040, path: "openspec/specs/external-logs-layer/spec.md", content_hash: "47d1ba852d1fc036"}
     decoys:
       - {id: 1046, kind: same-file-sibling, path: "openspec/specs/external-logs-layer/spec.md", content_hash: "5b4f3b45b04aa3b9"}
-      - {id: 32777, kind: project-doc, path: "docs/strategy/external-logs-observability-plan.md", content_hash: "1118a0867c01951a"}
+      - {id: 33352, kind: project-doc, path: "docs/strategy/external-logs-observability-plan.md", content_hash: "1118a0867c01951a"}
       - {id: 3031, kind: other-spec, path: "openspec/specs/runtime-logging/spec.md", content_hash: "6718090a601c9aed"}
       - {id: 31866, kind: code, path: "images/default/lib-common.sh", content_hash: "656c60b98f3e0e07"}
   - id: b21
@@ -253,9 +253,9 @@ questions:
     answer: {id: 4462, path: "cheatsheets/build/validation-ci.md", content_hash: "68c4ea6835dab8fa"}
     decoys:
       - {id: 4162, kind: cheatsheet, path: "cheatsheets/build/build-strategy.md", content_hash: "12417cdea5060361"}
-      - {id: 32692, kind: project-doc, path: "docs/RELEASING.md", content_hash: "ad70602209cc5406"}
+      - {id: 33267, kind: project-doc, path: "docs/RELEASING.md", content_hash: "ad70602209cc5406"}
       - {id: 531, kind: other-spec, path: "openspec/specs/ci-release/spec.md", content_hash: "21f70330241503d3"}
-      - {id: 32756, kind: project-doc, path: "docs/cross-platform-builds.md", content_hash: "13e441018a75298a"}
+      - {id: 33331, kind: project-doc, path: "docs/cross-platform-builds.md", content_hash: "13e441018a75298a"}
   - id: b30
     style: multi-hop
     question: "In the retired TLS-interception design, which curve and maximum validity were used for the per-launch signing certificate, and where was the chain mounted inside the dev container?"

@@ -30,7 +30,7 @@ local function case(locked, podman)
     fs.write(d.rel .. "/bin/secret-tool", "#!/bin/sh\nexit 0\n")
     if PODMAN[podman] then fs.write(d.rel .. "/bin/podman", (PODMAN[podman]:gsub("@D", function() return d.abs end))) end
     local r = proc.run{ argv = { SH, "-s", "--", d.abs, ROOT .. "/scripts/clear-vault-host-credentials.sh", locked and "1" or "0", podman }, cwd = d.abs, env = bus.env{ HOME = d.abs }, env_unset = { "TILLANDSIAS_*", "XDG_*" }, timeout_ms = 60000, stdin = [==[
-D="$1"; chmod +x "$D"/bin/*; B="$BASH"; [ -x "$B" ] || B="$(command -v bash)"
+D="$(cd "$1" && pwd)"; chmod +x "$D"/bin/*; B="$BASH"; [ -x "$B" ] || B="$(command -v bash)"
 [ "$3" = 0 ] || chmod a-w "$D/cache/tillandsias/vault-data/core"
 if [ "$4" = absent ]; then for t in rm sed chmod cat; do ln -s "$(command -v $t)" "$D/bin/$t"; done; PATH="$D/bin"; else PATH="$D/bin:$PATH"; fi
 export PATH XDG_CACHE_HOME="$D/cache" TILLANDSIAS_DESTRUCTIVE_RESET_OK=1
@@ -44,12 +44,22 @@ exit "$rc"
 end
 local function ok(x) return x.rc == 0 and not x.left and text.contains(x.out, "\nok:clear-vault-credentials:") end
 local function partial(x) return x.rc ~= nil and x.rc ~= 0 and x.left and text.contains(x.out, "\nwarn:clear-vault-credentials:partial") end
-local x = case(true, "resolve")
+local x
+-- 2974-q53a: a folder nobody may write to is how arms 1-3 get a removal refused.
+local ro = T:scratch("ro")
+T:must{ "chmod", "a-w", ro.abs }
+local refusable = T:run{ "test", "-w", ro.abs }.code ~= 0
+T:must{ "chmod", "u+w", ro.abs }
+if not refusable then
+    out.line("skip: 1 2 3 a folder cannot be made read-only here (Windows), so no removal is refused")
+else
+x = case(true, "resolve")
 T:arm("1 a locked vault-data goes through podman unshare, and says so", ok(x) and text.contains(x.out, "via podman unshare"), x.why)
 x = case(true, "refuse")
 T:arm("2 both removals refused: partial, non-zero", partial(x) and x.calls ~= "", x.why)
 x = case(true, "absent")
 T:arm("3 no podman to retry with: partial, non-zero", partial(x), x.why)
+end
 x = case(false, "refuse")
 T:arm("4 a removable one clears and never calls podman", ok(x) and x.calls == "", x.why .. x.calls)
 T:finish()

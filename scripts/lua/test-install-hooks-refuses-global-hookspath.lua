@@ -28,7 +28,7 @@
 -- (1442-wyf9)`, ok:install-hooks-refuses-global-hookspath:4 |
 -- `FAIL: <why>` then violation:install-hooks-refuses-global-hookspath:<branch>
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local relW = "target/plan-scratch/install-hooks-global-" .. tostring(time.now_ms())
 local W = root .. "/" .. relW
 local HOME = W .. "/home"

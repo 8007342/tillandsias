@@ -1,0 +1,40 @@
+packets:
+  - packet_id: scratch-inside-checkout-rule
+    order: 2980-8nsj
+    status: ready
+    kind: chore
+    priority: p1
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [methodology, fleet, litmus]
+    related: []
+    title: "scratch_inside_checkout: methodology rule + join-the-fleet check (operator ruling 2026-12-19)"
+    verifiable_closure: "litmus:join-the-fleet-idempotent gains arms: methodology/distributed-work.yaml carries scratch_inside_checkout; check-fleet-membership.lua notes a worktree registered outside <checkout>/target/ and stays silent for one inside it"
+    context: |
+      Operator ruling 2026-12-19, given in the coordinator's (macuahuitl-fedora) session, relayed to memo: no temp or scratch
+      dirs outside the checkout; every rm -rf outside it raises a permission prompt that blocks the operator. Use
+      <checkout>/target/scratch/<session-or-order>/ (gitignored, on the RAID); worktrees live there too.
+    next_action: "On work/2980-8nsj: add the rule, the fleet check and the arms."
+    events:
+    - {type: filed, ts: "2026-12-19T17:52:19Z", host: memo, summary: "p1 chore: scratch_inside_checkout rule + join-the-fleet check"}
+  - packet_id: prompt-lane-cap-stall-exit-4
+    order: 2980-spf4
+    status: ready
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [harness, litmus]
+    related: [2957-d7vr]
+    title: "a --prompt lane that hits the idle-continue cap or stalls exits non-zero (distinct code 4), not 0"
+    verifiable_closure: "litmus:harness-crash-supervision-shape gains arms: cap and stall exit 4, DONE 0, BLOCKED its own code; opencode-session-tail.sh child-session, multi-text-part and exit-3 paths covered"
+    context: |
+      #2623 left cap and stall at exit 0; the coordinator wants a distinct code. The coordinator's real-1.19.6 check left
+      the opencode-session-tail.sh reader paths (child session, multi-text-part, exit 3) untested.
+    next_action: "Give cap and stall exit 4; add the arms and the reader-path arms."
+    events:
+    - {type: filed, ts: "2026-12-19T17:52:19Z", host: memo, summary: "p2 bug: prompt-lane cap/stall exit 4"}

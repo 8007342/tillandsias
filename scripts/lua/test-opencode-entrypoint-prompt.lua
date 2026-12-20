@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
--- @trace spec:forge-opencode-onboarding, order:429, order:767-nkkq, order:2369-8vq3, order:2918-9caj
+-- @trace spec:forge-opencode-onboarding, order:429, order:767-nkkq, order:2369-8vq3, order:2918-9caj, order:2957-d7vr
 --
 -- test-opencode-entrypoint-prompt.lua — which argv images/default/entrypoint-forge-opencode.sh hands the
 -- harness. HERMETIC: the runner's environment is scrubbed, so a lane's own TILLANDSIAS_OPENCODE_PROMPT
@@ -67,18 +67,23 @@ local function launch(env_, entry)
     return calls, r.code, "rc=" .. tostring(r.code) .. " calls=" .. calls .. " " .. (r.stderr or ""):sub(1, 300), r.stdout or ""
 end
 
+-- 2957-d7vr: an unattended prompt ends with the completion-token request (the
+-- wording is the entrypoint's OC_COMPLETION_SUFFIX constant, read from the source).
+local SUFFIX = src:match('\n%s*OC_COMPLETION_SUFFIX="([^"\n]+)"')
+if not SUFFIX then T:refuse("subject-missing", "OC_COMPLETION_SUFFIX") end
+local function asked(p) return p .. "\n\n" .. SUFFIX end
 local P = "Use the /forge-continuous-enhancement skill"
 local calls, rc, got = launch{ TILLANDSIAS_OPENCODE_PROMPT = P }
-T:arm("1 a prompt runs in OpenCode's run mode", calls == "[run][--auto][" .. P .. "]\n" and rc == 0, got)
+T:arm("1 a prompt runs in OpenCode's run mode", calls == "[run][--auto][" .. asked(P) .. "]\n" and rc == 0, got)
 calls, rc, got = launch{ TILLANDSIAS_OPENCODE_PROMPT = "exit probe", OPENCODE_FAKE_EXIT = "37" }
-T:arm("2 and its exit code is the lane's", rc == 37 and calls == "[run][--auto][exit probe]\n", got)
+T:arm("2 and its exit code is the lane's", rc == 37 and calls == "[run][--auto][" .. asked("exit probe") .. "]\n", got)
 calls, rc, got = launch{ TILLANDSIAS_OPENCODE_PROMPT = "structured probe", TILLANDSIAS_AGENT_RESULT_FORMAT = "json" }
-T:arm("3 structured output is asked for only when wanted", calls == "[run][--auto][--format][json][structured probe]\n", got)
+T:arm("3 structured output is asked for only when wanted", calls == "[run][--auto][--format][json][" .. asked("structured probe") .. "]\n", got)
 calls, rc, got = launch{}
 T:arm("4 no prompt is OpenCode with no arguments", calls == "\n" and rc == 0, got)
 
 -- 2918-9caj: the Local Models lane runs the prompt on the agent and model its config names.
-local LM = "[run][--auto][--agent][Router LemonadeLocal][--model][lemonade-router/auto][" .. P .. "]\n"
+local LM = "[run][--auto][--agent][Router LemonadeLocal][--model][lemonade-router/auto][" .. asked(P) .. "]\n"
 calls, rc, got = launch{ TILLANDSIAS_OPENCODE_PROMPT = P, TILLANDSIAS_OPENCODE_LANE = "local-models" }
 T:arm("6 --local-models --prompt passes --agent <default_agent> --model lemonade-router/auto", calls == LM and rc == 0, got)
 local out
@@ -87,7 +92,14 @@ T:arm("7 a cloud model under --local-models is refused by token and opencode nev
     calls == "" and rc == 78 and out:find("refused:local-models:cloud-model-selected:opencode/big-pickle", 1, true) ~= nil,
     "stdout=" .. out:sub(-400) .. " " .. got)
 calls, rc, got = launch{ TILLANDSIAS_OPENCODE_PROMPT = P, CFG = CLOUD_CFG }
-T:arm("8 CONTROL without --local-models the prompted argv is today's, byte for byte", calls == "[run][--auto][" .. P .. "]\n" and rc == 0, got)
+T:arm("8 CONTROL without --local-models the prompted argv is the plain lane's", calls == "[run][--auto][" .. asked(P) .. "]\n" and rc == 0, got)
+-- 10 (2957-d7vr) the suffix is in the --prompt argv only: the prompt arg ENDS with it, once, and
+--    the TUI (no prompt) argv carries none of it.
+calls, rc, got = launch{ TILLANDSIAS_OPENCODE_PROMPT = P }
+local _, n = calls:gsub(SUFFIX:gsub("%p", "%%%0"), "")
+local tui = launch{}
+T:arm("10 the completion suffix is appended in --prompt mode only, once, at the end; the TUI argv has none",
+    n == 1 and calls:sub(-(#SUFFIX + 2)) == SUFFIX .. "]\n" and tui == "\n" and not tui:find("DONE", 1, true), got)
 
 -- MUTATION
 local function mutant(name, from, to) plant(name, redirect(src, from, to)) end
@@ -96,6 +108,6 @@ calls, rc, got = launch({ TILLANDSIAS_OPENCODE_PROMPT = P }, "noauto.sh")
 T:arm("5 MUTATION a run without --auto fails arm 1", calls ~= "" and not calls:find("[--auto]", 1, true), got)
 mutant("nofmt.sh", "TILLANDSIAS_AGENT_RESULT_FORMAT", "TILLANDSIAS_NO_SUCH_FORMAT")
 calls, rc, got = launch({ TILLANDSIAS_OPENCODE_PROMPT = P, TILLANDSIAS_AGENT_RESULT_FORMAT = "json" }, "nofmt.sh")
-T:arm("5 MUTATION a lane that ignores the format fails arm 3", calls == "[run][--auto][" .. P .. "]\n", got)
+T:arm("5 MUTATION a lane that ignores the format fails arm 3", calls == "[run][--auto][" .. asked(P) .. "]\n", got)
 
 T:finish()

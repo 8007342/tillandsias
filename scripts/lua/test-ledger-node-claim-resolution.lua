@@ -160,8 +160,8 @@ T:arm("12 eight claimers of an expired lease have one winner", w == "", w)
 -- 12b: another claimer finishes its takeover between this one's first look and its mkdir.
 claim(L(12), INDEX, { TILLANDSIAS_LEDGER_LEASE_TTL_SECS = "0" }, "claim", "900-aaaa")
 fs.mkdir(W.rel .. "/bin")
-fs.write(W.rel .. "/bin/mkdir", '#!/bin/sh\ncase "$1" in */taking-over) printf "lease_id=other\\nexpires_epoch=99999999999\\n" > "${1%/taking-over}/holder" ;; esac\nPATH="'
-    .. env.get("PATH") .. '"\nexec mkdir "$@"\n')
+fs.write(W.rel .. "/bin/mkdir", '#!/bin/sh\ncase "$1" in */taking-over) printf "lease_id=other\\nexpires_epoch=99999999999\\n" > "${1%/taking-over}/holder" ;; esac\n'
+    .. 'PATH="${PATH#*:}"\nexec mkdir "$@"\n')  -- the stub's own dir is the first entry
 T:must{ "chmod", "+x", W.abs .. "/bin/mkdir" }
 o, rc = claim(L(12), INDEX, { PATH = W.abs .. "/bin:" .. env.get("PATH") }, "claim", "900-aaaa")
 local kept = T:run{ "cat", L(12) .. "/900-aaaa.lease/holder" }.stdout or ""

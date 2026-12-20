@@ -742,6 +742,10 @@ where
 }
 
 fn owning_container_state(name: &str) -> OwningContainerState {
+    #[cfg(test)]
+    let Some(_turn) = crate::runtime_assets::podman_turn() else {
+        return OwningContainerState::Unknown;
+    };
     let out = podman_cmd_sync()
         .args(["inspect", "--format", "{{.State.Running}}", name])
         .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget());

@@ -76,6 +76,9 @@ T:arm("3 scoped to the push, it is still refused", dropped(x), x.why)
 d = repo(true); unrelated(d)
 local a, b, c = check(d, PUSHED), check(d, "--all"), check(d)
 T:arm("4a scoped folds 1 pair, --all 2, a bare run the 1 that differs", a.t == "ok:append-vs-origin:checked:1" and b.t == "ok:append-vs-origin:checked:2" and c.t == "ok:append-vs-origin:checked:1", a.t .. " / " .. b.t .. " / " .. c.t)
+fs.mkdir(d.rel .. "/plan/evidence/run"); fs.write(d.rel .. "/plan/evidence/run/a.log", "measured\n")
+x = check(d)
+T:arm("4f an evidence file does not widen a bare run", x.t == "ok:append-vs-origin:checked:1", x.why)
 fs.write(d.rel .. "/plan/index.yaml", fs.read(d.rel .. "/plan/index.yaml") .. "\n# base changed\n")
 x = check(d)
 T:arm("4b a differing base folds the whole corpus", x.t == "ok:append-vs-origin:checked:2", x.why)
@@ -91,6 +94,15 @@ x = check(d)
 T:arm("4e a tree equal to origin folds nothing", x.t == "ok:append-vs-origin:checked:0", x.why)
 x = check(repo(true), PUSHED, { TILLANDSIAS_APPEND_FOLD_DEADLINE = "0" })
 T:arm("5 a spent deadline is a named could-not-run, exit 3", x.rc == 3 and x.o:sub(1, 40) == "could-not-run:append-vs-origin:deadline:", x.why)
+-- 2970-zb52: a read that outlives the deadline was counted as "unset on origin", and a
+-- slow probe as a binary without field-get; both exited 0 with nothing compared.
+for _, c in ipairs({ { "5b a read slower than the deadline", '[ "$2" = 9999-nosuch ] && { echo "error: no packet matches"; exit 1; }\n' }, { "5c a probe slower than the deadline", "" } }) do
+    d = repo(false)
+    fs.write(d.rel .. "/slow-plan.sh", "#!/usr/bin/env bash\n" .. c[2] .. "exec sleep 8\n")
+    T:must{ "chmod", "+x", d.abs .. "/slow-plan.sh" }
+    x = check(d, PUSHED, { TILLANDSIAS_PLAN_BIN = d.abs .. "/slow-plan.sh", TILLANDSIAS_APPEND_FOLD_DEADLINE = "2" })
+    T:arm(c[1] .. " is could-not-run, exit 3", x.rc == 3 and text.contains(x.o, "could-not-run:append-vs-origin:deadline:2s"), x.why)
+end
 local function sha(s) local r = T:run{ PLAN, "hash", "sha256", "-", stdin = s }; return text.trim(r.stdout or "") end
 d = repo(true); T:must{ "rm", "-f", d.abs .. "/" .. PUSHED }
 local folded = proc.run{ argv = { PLAN, "field-get", "fixture-packet", "next_action" }, cwd = d.abs, env = E, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
@@ -100,6 +112,15 @@ T:arm("6 a --replace acknowledging origin's value is admitted", x.rc == 0 and te
 d = repo(true); d.push("BASE LINE, REVIEWED AND REWRITTEN.", '    replaces_sha256: "' .. sha("BASE LINE.") .. '"\n')
 x = check(d, PUSHED)
 T:arm("7 one written against a stale fold is refused", x.rc ~= 0 and text.contains(x.o, REFUSED .. ":replace-against-stale-fold"), x.why)
+-- 2971-4pq2: a binary that has no fold-at gets origin extracted, and refuses the same.
+d = repo(false); unrelated(d)
+fs.write(d.rel .. "/old-plan.sh", "#!/usr/bin/env bash\n[ \"$1\" = fold-at ] && { echo \"unknown subcommand\" >&2; exit 2; }\nexec '" .. PLAN .. "' \"$@\"\n")
+T:must{ "chmod", "+x", d.abs .. "/old-plan.sh" }
+x = check(d, nil, { TILLANDSIAS_PLAN_BIN = d.abs .. "/old-plan.sh" })
+T:arm("7b without fold-at the extraction still refuses a stale append", dropped(x), x.why)
+x = check(d)
+T:arm("7c a bare run refuses it too, and names the fragment origin carries it in", dropped(x) and text.contains(x.o, "origin carries it in: " .. ORIGIN), x.why)
+
 -- 8 MUTANT: the comparison disabled, in a copy under the kit scratch.
 local src = fs.read("scripts/lua/check-append-vs-origin-fold.lua")
 local site = "and not have[l] then"

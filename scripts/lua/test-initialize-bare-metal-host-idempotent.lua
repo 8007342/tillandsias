@@ -64,5 +64,6 @@ if fs.exists(SKILL) then
     T:arm("3b every Repairs entry carries date, host, symptom, command and fix", #short == 0, table.concat(short, " | "))
 end
 out.line("note:initialize-bare-metal-host:hermetic-only checker-shape arms against a stub podman; the real-host arms (skill run twice with CreatedAt unchanged; "
+    -- store-wide-podman: words in a message
     .. "rebuild from nothing after podman system reset --force) are a dated smoke record on 1312-i6da, not this verdict")
 T:finish({ ok = function() return ("ok:initialize-bare-metal-host:hermetic:%d/3"):format(counted) end })

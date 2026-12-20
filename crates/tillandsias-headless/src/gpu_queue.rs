@@ -8,10 +8,20 @@
 //! @trace order:1955-rjv3, order:1956-x7xp (spec: openspec/changes/studio-asset-pipeline, not yet archived)
 #![cfg_attr(not(test), allow(dead_code))]
 
+use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, OnceLock};
 
+#[derive(Default)]
+struct Tickets {
+    next: u64,
+    serving: u64,
+    /// 2918-gnyp: the bytes each ticket needs, in order, the one on the
+    /// device first. None when the job does not know.
+    needs: VecDeque<Option<u64>>,
+}
+
 struct GpuQueue {
-    state: Mutex<(u64, u64)>, // (next ticket, now serving)
+    state: Mutex<Tickets>,
     turn: Condvar,
 }
 
@@ -23,7 +33,7 @@ fn gpu_queue() -> &'static GpuQueue {
 impl GpuQueue {
     fn new() -> Self {
         GpuQueue {
-            state: Mutex::new((0, 0)),
+            state: Mutex::new(Tickets::default()),
             turn: Condvar::new(),
         }
     }
@@ -36,26 +46,29 @@ impl Drop for GpuTurn {
     fn drop(&mut self) {
         let q = self.0;
         let mut st = q.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.1 += 1;
+        st.serving += 1;
+        st.needs.pop_front();
         q.turn.notify_all();
     }
 }
 
 /// Take a ticket and wait for the device. `queued` is told the number of
 /// jobs ahead each time it changes (only while waiting; a free device says
-/// nothing).
-pub fn wait_for_gpu(queued: &mut dyn FnMut(usize)) -> GpuTurn {
-    wait_on(gpu_queue(), queued)
+/// nothing). `need` is the GPU memory the job will use, in bytes, shown in
+/// gpu.status while it waits and runs; None when the job does not know.
+pub fn wait_for_gpu(need: Option<u64>, queued: &mut dyn FnMut(usize)) -> GpuTurn {
+    wait_on(gpu_queue(), need, queued)
 }
 
 /// [`wait_for_gpu`] on an explicit queue, so a test can own one (1969-scp2).
-fn wait_on(q: &'static GpuQueue, queued: &mut dyn FnMut(usize)) -> GpuTurn {
+fn wait_on(q: &'static GpuQueue, need: Option<u64>, queued: &mut dyn FnMut(usize)) -> GpuTurn {
     let mut st = q.state.lock().unwrap_or_else(|e| e.into_inner());
-    let ticket = st.0;
-    st.0 += 1;
+    let ticket = st.next;
+    st.next += 1;
+    st.needs.push_back(need);
     let mut last = None;
-    while st.1 != ticket {
-        let ahead = (ticket - st.1) as usize;
+    while st.serving != ticket {
+        let ahead = (ticket - st.serving) as usize;
         if last != Some(ahead) {
             last = Some(ahead);
             queued(ahead);
@@ -63,6 +76,28 @@ fn wait_on(q: &'static GpuQueue, queued: &mut dyn FnMut(usize)) -> GpuTurn {
         st = q.turn.wait(st).unwrap_or_else(|e| e.into_inner());
     }
     GpuTurn(q)
+}
+
+/// How many waiting jobs gpu.status lists by size; `waiting` counts them all.
+const JOBS_LISTED: usize = 8;
+
+/// Image and studio jobs on this queue now, with the GB each needs in the
+/// order they run. A job that declared no size is null, with the reason.
+fn jobs(q: &GpuQueue) -> serde_json::Value {
+    let st = q.state.lock().unwrap_or_else(|e| e.into_inner());
+    let mut it = st.needs.iter().map(|n| n.map(gb));
+    let running: Vec<_> = it.by_ref().take(1).collect();
+    let waiting: Vec<_> = it.take(JOBS_LISTED).collect();
+    let unknown = running.iter().chain(&waiting).any(Option::is_none);
+    let mut out = serde_json::json!({
+        "running": running.len(),
+        "waiting": st.needs.len() - running.len(),
+        "need_gb": { "running": running, "waiting": waiting },
+    });
+    if unknown {
+        out["need_gb"]["reason"] = "a null job did not declare its need".into();
+    }
+    out
 }
 
 /// Who holds GPU memory now (nvidia-smi compute apps), when it can say.
@@ -355,10 +390,13 @@ impl Arbiter {
             .map(|r| serde_json::json!({ "name": r.name, "kind": "llm", "engine": "ollama", "vram_gb": gb(r.vram_bytes) }))
             .collect();
         // 2568-w65c: Lemonade's residents sit on the same device.
-        let lemonade = lemonade()
-            .health()
+        let health = lemonade().health();
+        let lemonade = health.as_deref().and_then(parse_lemonade_health);
+        // The tray's figures in a Windows guest, else the ones read here.
+        let memory = health
             .as_deref()
-            .and_then(parse_lemonade_health);
+            .and_then(relayed_memory)
+            .or_else(crate::gpu_memory::read);
         holders.extend(lemonade.iter().flatten().map(LemonadeResident::to_json));
         // 2778-zczq: the engines' live residents reconcile the router's book
         // (lanes come from the router's spans; see router_residency).
@@ -371,11 +409,13 @@ impl Arbiter {
                     .chain(lemonade.iter().flatten().map(|l| (l.name.clone(), 0)))
                     .collect()
             });
-        let residency = {
+        let (residency, router_queue) = {
+            let reports = crate::router_residency::collected_elsewhere();
             let book = crate::router_residency::residency();
             let mut book = book.lock().unwrap_or_else(|e| e.into_inner());
+            book.observe_digest(&reports, live.is_some());
             book.reconcile_live(live.as_deref());
-            book.status()
+            (book.status(), book.queue_status(Instant::now()))
         };
         holders.extend(crate::imagegen_warm::holder());
         serde_json::json!({
@@ -383,9 +423,20 @@ impl Arbiter {
             "holders": holders,
             "inference_engine_answered": residents.is_some(),
             "lemonade_answered": lemonade.is_some(),
-            "free_vram_gb": self.meter.free_bytes().map(gb),
+            "free_vram_gb": self
+                .meter
+                .free_bytes()
+                .or_else(|| memory.as_ref().and_then(most_free_bytes))
+                .map(gb),
+            // 2918-gnyp: host RAM and per-GPU figures; null in a VM guest
+            // whose tray relayed none.
+            "memory": memory,
+            // 2918-gnyp: image and studio jobs taking turns on the device.
+            "gpu_jobs": jobs(gpu_queue()),
             // 2778-zczq: per-lane residents and the router's last refusal.
             "residency": residency,
+            // 2918-gnyp: turns waiting for a model slot, as the routers last told.
+            "router_queue": router_queue,
         })
     }
 
@@ -406,7 +457,7 @@ impl Arbiter {
     ) -> Result<serde_json::Value, String> {
         let residents = self.llm.ps().as_deref().and_then(parse_ps);
         if let Some(r) = residents.iter().flatten().find(|r| r.name == model) {
-            let _turn = wait_for_gpu(&mut |_| {});
+            let _turn = wait_for_gpu(Some(0), &mut |_| {});
             self.llm.unload(model)?;
             if !self.gone(model, false) {
                 return Err(format!(
@@ -431,7 +482,7 @@ impl Arbiter {
                  Waiting does not change this. The tray frees the slot itself when a request needs it."
             ));
         }
-        let _turn = wait_for_gpu(&mut |_| {});
+        let _turn = wait_for_gpu(Some(0), &mut |_| {});
         lem.unload(model)?;
         let deadline = Instant::now() + self.settle;
         loop {
@@ -490,13 +541,15 @@ pub struct LemonadeResident {
     pub slot_pool: String,
     pub device: String,
     pub busy: bool,
+    /// The context it was loaded with, when Lemonade said (2918-gnyp).
+    pub ctx: Option<u64>,
 }
 
 impl LemonadeResident {
     fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "name": self.name, "kind": "llm", "engine": "lemonade", "type": self.kind,
-            "slot_pool": self.slot_pool, "device": self.device, "busy": self.busy, "vram_gb": null,
+            "slot_pool": self.slot_pool, "device": self.device, "busy": self.busy, "ctx": self.ctx, "vram_gb": null,
         })
     }
 }
@@ -524,10 +577,86 @@ pub fn parse_lemonade_health(body: &str) -> Option<Vec<LemonadeResident>> {
                         || m.get("is_streaming")
                             .and_then(|b| b.as_bool())
                             .unwrap_or(false),
+                    // The relay's projection says ctx_size; lemond nests it.
+                    ctx: m
+                        .get("ctx_size")
+                        .or_else(|| m.pointer("/recipe_options/ctx_size"))
+                        .and_then(|c| c.as_u64()),
                 })
             })
             .collect(),
     )
+}
+
+/// The host's memory as the tray's relay measured it (`tillandsias_memory` in
+/// its `/health`, order 2918-gnyp); None when the body carries none.
+fn relayed_memory(health: &str) -> Option<serde_json::Value> {
+    let v: serde_json::Value = serde_json::from_str(health).ok()?;
+    v.get("tillandsias_memory")
+        .filter(|m| m.is_object())
+        .cloned()
+}
+
+/// The most free memory any GPU in a memory block has; None when none says.
+fn most_free_bytes(memory: &serde_json::Value) -> Option<u64> {
+    memory
+        .get("gpus")?
+        .as_array()?
+        .iter()
+        .filter_map(|g| g.get("free_mib")?.as_u64())
+        .max()
+        .map(|mib| mib * 1024 * 1024)
+}
+
+/// Order 2918-gnyp: a VM guest's way to the HOST's Lemonade. The guest has no
+/// inference container, only the tray's relay, reached through the socket of
+/// any armed forge lane under `root` ([`crate::lemonade_lane::LANE_ROOT`]).
+/// Read-only: the relay refuses `/unload`, so this never asks.
+#[cfg(unix)]
+pub struct RelayLemonade {
+    root: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl RelayLemonade {
+    pub fn at(root: impl Into<std::path::PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    fn ask(sock: &std::path::Path) -> Option<String> {
+        use std::io::{Read, Write};
+        let mut s = std::os::unix::net::UnixStream::connect(sock).ok()?;
+        let wait = Some(Duration::from_secs(3));
+        s.set_read_timeout(wait).ok()?;
+        s.set_write_timeout(wait).ok()?;
+        s.write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .ok()?;
+        let mut raw = Vec::new();
+        s.take(64 * 1024).read_to_end(&mut raw).ok()?;
+        let raw = String::from_utf8(raw).ok()?;
+        let (head, body) = raw.split_once("\r\n\r\n")?;
+        (head.split_whitespace().nth(1) == Some("200")).then(|| body.to_string())
+    }
+}
+
+#[cfg(unix)]
+impl LemonadeEngine for RelayLemonade {
+    fn health(&self) -> Option<String> {
+        std::fs::read_dir(&self.root)
+            .ok()?
+            .flatten()
+            // A socket left by a dead lane refuses at once. One that accepts
+            // and stays silent costs its timeout, so at most two are tried.
+            .map(|lane| lane.path().join("relay.sock"))
+            .filter(|s| s.exists())
+            .take(2)
+            .find_map(|s| Self::ask(&s))
+    }
+    fn unload(&self, model: &str) -> Result<(), String> {
+        Err(format!(
+            "host_only: {model} is on the host's Lemonade; only the tray or the operator unloads it"
+        ))
+    }
 }
 
 /// Production: the inference container's Lemonade, asked from inside it over
@@ -664,7 +793,8 @@ pub fn lemonade() -> Arc<dyn LemonadeEngine> {
         .unwrap_or_else(default_lemonade)
 }
 
-/// `HostLemonade` in host mode (2609-kncz), `ContainerLemonade` otherwise.
+/// `HostLemonade` in host mode (2609-kncz), `RelayLemonade` in a VM guest whose
+/// tray armed the relay (2918-gnyp), `ContainerLemonade` otherwise.
 /// The decision is cached (on 30 s, off 10 s) so gpu.* calls do not each probe.
 #[cfg(not(test))]
 fn default_lemonade() -> Arc<dyn LemonadeEngine> {
@@ -674,6 +804,10 @@ fn default_lemonade() -> Arc<dyn LemonadeEngine> {
         crate::lemonade_host::HostMode::On(_)
     ) {
         return Arc::new(HostLemonade::host_default());
+    }
+    #[cfg(unix)]
+    if crate::lemonade_lane::armed() {
+        return Arc::new(RelayLemonade::at(crate::lemonade_lane::LANE_ROOT));
     }
     Arc::new(ContainerLemonade)
 }
@@ -766,11 +900,8 @@ impl VramMeter for HostVram {
 // VRAM total - used.
 // ---------------------------------------------------------------------------
 
-/// The display reserve on an integrated GPU: the larger of this floor and
-/// [`DISPLAY_RESERVE_PERCENT`] of its carveout + GTT. PROVISIONAL figures
-/// (2568-tj5m question Q2, awaiting the operator's ruling).
-pub const DISPLAY_RESERVE_MIN: u64 = 2 << 30;
-pub const DISPLAY_RESERVE_PERCENT: u64 = 10;
+// One definition, shared with the relay's figure for a Windows host.
+use tillandsias_lemonade_relay::memory::display_reserve_bytes;
 
 /// `MemAvailable` from a /proc/meminfo body, in bytes.
 pub fn mem_available_bytes(meminfo: &str) -> Option<u64> {
@@ -808,7 +939,7 @@ pub fn free_bytes_at(sys: &std::path::Path, mem_available: Option<u64>) -> Optio
             let gtt = read(&dev.join("mem_info_gtt_total")).unwrap_or(0);
             let gtt_free = gtt.saturating_sub(read(&dev.join("mem_info_gtt_used")).unwrap_or(0));
             let gtt_free = mem_available.map_or(gtt_free, |m| gtt_free.min(m));
-            let reserve = DISPLAY_RESERVE_MIN.max((vram + gtt) / 100 * DISPLAY_RESERVE_PERCENT);
+            let reserve = display_reserve_bytes(vram + gtt);
             Some((vram_free + gtt_free).saturating_sub(reserve))
         })
         .max()
@@ -848,14 +979,14 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
             "name": "gpu.forecast",
-            "description": "An educated guess, before you start, of how this host will respond to loading a Lemonade model: fits (true/false against free GPU memory, null when unknown), would_evict (the model it would push out, or null), would_wait_seconds (0, or how long gpu.load_advice would hold it), expected {load_s, tok_s, docs_s} and confidence: measured (a row measured on this GPU and backend), interpolated (this GPU, backend unknown: a load_s_range) or unknown (never measured here; no numbers are invented). basis names the GPU, backend and source. Read-only and a dry run: it changes nothing and does not count as a load. Call it before a heavy model job; then call gpu.load_advice right before the load.",
+            "description": "An educated guess, before you start, of how this host will respond to loading a Lemonade model: fits (true/false against free GPU memory, null when unknown), would_evict (the model it would push out, or null), would_wait_seconds (0, or how long gpu.load_advice would hold it), expected {load_s, tok_s, docs_s} and confidence: measured (a row measured on this GPU and backend), interpolated (this GPU, backend unknown: a load_s_range) or unknown (never measured here; no numbers are invented). basis names the GPU, backend and source. Read-only and a dry run: it changes nothing and does not count as a load. Call it before a heavy model job; then call gpu.load_advice right before the load. With need_gb (and no model needed) it plans the room for a GPU job such as a render: room {fits, need_gb, free_gb, strategy, why, models}. strategy is none, evict (the job unloads ollama's models itself), pause (unload the model between turns, on memory shared with RAM), wait (that model is answering now), demote (discrete GPU) or unknown. It is only a plan: pause and demote are not carried out yet, by this tool or by the job.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "model": { "type": "string", "description": "The Lemonade model name, e.g. gpt-oss-20b-mxfp4-GGUF" },
-                    "type": { "type": "string", "description": "Its pool type: llm (default), embedding, reranking, image, transcription, tts" }
-                },
-                "required": ["model"]
+                    "model": { "type": "string", "description": "The Lemonade model name, e.g. gpt-oss-20b-mxfp4-GGUF. Needed unless need_gb is given" },
+                    "type": { "type": "string", "description": "Its pool type: llm (default), embedding, reranking, image, transcription, tts" },
+                    "need_gb": { "type": "number", "description": "GB of GPU memory a job needs, e.g. 6" }
+                }
             }
         }),
         serde_json::json!({
@@ -872,7 +1003,7 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "gpu.status",
-            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device and busy; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB. residency (2778-zczq) lists the router's resident models per lane (main, experts; an unknown-lane model is listed as main), room_mib, and last_refusal {model, lane, reason: would-evict-main|does-not-fit|not-experts-lane|not-in-plan|engine-refused, why, remedy}: Experts loads never evict the main model.",
+            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device, busy and ctx, the context it was loaded with; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). memory, when not null, is what the host itself measured: ram {total_mib, free_mib} and gpus [{kind, total_mib, used_mib, free_mib}]; kind unified means the GPU shares system RAM, and free_mib is then never more than the free RAM, less display_reserve_mib. A figure that could not be read is null, with a reason: do not treat it as zero. gpu_jobs {running, waiting, need_gb} counts the image and studio jobs taking turns on the GPU; need_gb {running, waiting} lists the GB each needs in the order they run (at most 8 waiting; null when a job did not say). router_queue {waiting, models [{model, waiting, age_s}]} counts the chat turns waiting for a model slot, as each forge's router last told when a turn finished, age_s seconds ago; waiting is null, with a reason, when none did in the last 15 minutes. image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB. residency (2778-zczq) lists the router's resident models per lane (main, experts; an unknown-lane model is listed as main), room_mib, and last_refusal {model, lane, reason: would-evict-main|does-not-fit|not-experts-lane|not-in-plan|engine-refused, why, remedy}: Experts loads never evict the main model.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         serde_json::json!({
@@ -890,18 +1021,26 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
 /// 2568-ghcn: `gpu.load_advice` for `lane` (the caller's project lane). Reads
 /// Lemonade's residents now (no poll) and asks [`crate::load_admission`].
 pub fn load_advice(lane: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
-    lemonade_decision(lane, args, true).map(|(advice, _, _)| advice.to_json())
+    lemonade_decision(lane, args, true).map(|(advice, ..)| advice.to_json())
 }
 
 /// The admission decision for `args` on `lane`, from Lemonade's residents now.
 /// `record` false is a dry run: the host state is not changed (gpu.forecast).
-/// Also returns the backend Lemonade is using (if any model is loaded) and the
-/// model name.
+/// Also returns the backend Lemonade is using (if any model is loaded), the
+/// model name and the host's free GPU memory when a tray relayed it.
 fn lemonade_decision(
     lane: &str,
     args: &serde_json::Value,
     record: bool,
-) -> Result<(crate::load_admission::Advice, Option<String>, String), String> {
+) -> Result<
+    (
+        crate::load_admission::Advice,
+        Option<String>,
+        String,
+        Option<u64>,
+    ),
+    String,
+> {
     let model = args
         .get("model")
         .and_then(|m| m.as_str())
@@ -949,12 +1088,49 @@ fn lemonade_decision(
         host.clone()
             .advise(lane, model, &pool, max, &slots, Instant::now())
     };
-    Ok((advice, backend, model.to_string()))
+    let free = relayed_memory(&health).as_ref().and_then(most_free_bytes);
+    Ok((advice, backend, model.to_string(), free))
 }
 
 /// 2568-tyqn: gpu.forecast. A dry run of gpu.load_advice plus the measured table.
+/// With `need_gb` it also plans the room for a GPU job of that size (2918-ciqi).
 pub fn forecast(lane: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let (advice, backend, model) = lemonade_decision(lane, args, false)?;
+    let Some(need) = args.get("need_gb").filter(|n| !n.is_null()) else {
+        return load_forecast(lane, args);
+    };
+    let need = need
+        .as_f64()
+        .filter(|n| *n > 0.0 && *n <= 4096.0)
+        .ok_or("bad_request: need_gb is the GB the GPU job needs, above 0 and at most 4096")?;
+    let mut out = match args.get("model") {
+        Some(_) => load_forecast(lane, args)?,
+        None => serde_json::json!({}),
+    };
+    out["room"] = room((need * GB) as u64);
+    Ok(out)
+}
+
+/// How this host would make room for a GPU job of `need` bytes, sampled now.
+fn room(need: u64) -> serde_json::Value {
+    let health = lemonade().health();
+    let residents = health.as_deref().and_then(parse_lemonade_health);
+    let memory = health
+        .as_deref()
+        .and_then(relayed_memory)
+        .or_else(crate::gpu_memory::read);
+    let arb = arbiter();
+    let ollama = arb.llm.ps().as_deref().and_then(parse_ps);
+    crate::gpu_room::plan(&crate::gpu_room::Inputs {
+        need,
+        memory: memory.as_ref(),
+        free_bytes: arb.meter.free_bytes(),
+        evictable: ollama.iter().flatten().map(|r| r.vram_bytes).sum(),
+        residents: residents.as_deref(),
+    })
+}
+
+fn load_forecast(lane: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let (advice, backend, model, relayed_free) = lemonade_decision(lane, args, false)?;
     let ids = crate::forecast::gpu_ids_at(std::path::Path::new("/sys"));
     Ok(crate::forecast::forecast(
         &crate::forecast::table(),
@@ -962,7 +1138,7 @@ pub fn forecast(lane: &str, args: &serde_json::Value) -> Result<serde_json::Valu
             model: &model,
             backend: backend.as_deref(),
             gpu_ids: &ids,
-            free_bytes: arbiter().meter.free_bytes(),
+            free_bytes: arbiter().meter.free_bytes().or(relayed_free),
             advice: &advice,
         },
     ))
@@ -1550,6 +1726,118 @@ mod tests {
         install_lemonade(None);
     }
 
+    #[test]
+    fn depth_counts_the_running_job_apart_from_the_waiting_ones() {
+        let q: &'static GpuQueue = Box::leak(Box::new(GpuQueue::new()));
+        assert_eq!(
+            (jobs(q)["running"].as_u64(), jobs(q)["waiting"].as_u64()),
+            (Some(0), Some(0))
+        );
+        let turn = wait_on(q, None, &mut |_| {});
+        assert_eq!(
+            (jobs(q)["running"].as_u64(), jobs(q)["waiting"].as_u64()),
+            (Some(1), Some(0))
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        let second = std::thread::spawn(move || {
+            drop(wait_on(q, None, &mut |ahead| tx.send(ahead).unwrap()));
+        });
+        assert_eq!(rx.recv().unwrap(), 1, "the second job is now queued");
+        assert_eq!(
+            (jobs(q)["running"].as_u64(), jobs(q)["waiting"].as_u64()),
+            (Some(1), Some(1))
+        );
+        drop(turn);
+        second.join().unwrap();
+        assert_eq!(
+            (jobs(q)["running"].as_u64(), jobs(q)["waiting"].as_u64()),
+            (Some(0), Some(0))
+        );
+    }
+
+    /// 2918-gnyp: in a VM guest gpu.status and gpu.forecast get the host's
+    /// residents and free memory over a forge lane's relay socket. Figures:
+    /// doris, 2026-12-18, Qwen4 on the GPU and a 4B on the NPU.
+    #[cfg(unix)]
+    #[test]
+    fn a_guest_reads_the_hosts_residents_and_free_memory_through_a_lane_socket() {
+        use std::io::{Read, Write};
+        struct Blind;
+        impl VramMeter for Blind {
+            fn free_bytes(&self) -> Option<u64> {
+                None
+            }
+        }
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let root = tempfile::tempdir().unwrap();
+        // A dead lane's leftover socket is passed over.
+        let dead = root.path().join("forge-a");
+        std::fs::create_dir(&dead).unwrap();
+        drop(std::os::unix::net::UnixListener::bind(dead.join("relay.sock")).unwrap());
+        let live = root.path().join("forge-b");
+        std::fs::create_dir(&live).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(live.join("relay.sock")).unwrap();
+        std::thread::spawn(move || {
+            const BODY: &str = r#"{"status":"ok","all_models_loaded":[{"model_name":"Qwen4","type":"llm","device":"gpu","ctx_size":65536},{"model_name":"qwen3-it-4b-FLM","type":"llm","device":"npu"}],"tillandsias_memory":{"ram":{"total_mib":63097,"free_mib":8816},"gpus":[{"kind":"unified","total_mib":48587,"used_mib":28108,"free_mib":8816}]}}"#;
+            for s in listener.incoming() {
+                let Ok(mut s) = s else { continue };
+                let _ = s.read(&mut [0u8; 1024]);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{BODY}",
+                    BODY.len()
+                );
+            }
+        });
+        let ollama = StubOllama::start("qwen2.5:14b", GIB);
+        let blind = || Arbiter {
+            llm: Arc::new(HttpOllama(ollama.addr.clone())),
+            meter: Arc::new(Blind),
+            policy: Policy::Evict,
+            settle: Duration::from_secs(1),
+        };
+        let unanswered = blind().status();
+        assert!(unanswered["memory"].is_null(), "{unanswered}");
+        assert!(unanswered["free_vram_gb"].is_null(), "{unanswered}");
+
+        install_lemonade(Some(Arc::new(RelayLemonade::at(root.path()))));
+        install_arbiter(Some(blind()));
+        let s = arbiter().status();
+        assert_eq!(s["lemonade_answered"], true, "{s}");
+        assert_eq!(s["holders"][1]["ctx"], 65_536, "{s}");
+        assert_eq!(s["holders"][2]["device"], "npu", "{s}");
+        assert!(s["holders"][2]["ctx"].is_null(), "{s}");
+        assert_eq!(s["memory"]["gpus"][0]["free_mib"], 8_816);
+        assert_eq!(s["memory"]["gpus"][0]["kind"], "unified");
+        assert!(s["free_vram_gb"].as_f64().is_some_and(|g| g < 9.5), "{s}");
+        // 1024 tokens, at a pessimistic three bytes a token.
+        assert!(s.to_string().len() <= 3072, "{} bytes", s.to_string().len());
+        let (.., free) =
+            lemonade_decision("relay-t", &serde_json::json!({"model": "Qwen4"}), false).unwrap();
+        assert_eq!(free, Some(8_816 * 1024 * 1024));
+        // 2918-ciqi: the room for a 20 GB job, planned from the same figures.
+        let planned = |a: serde_json::Value| forecast("relay-t", &a);
+        let p = planned(serde_json::json!({"need_gb": 20})).unwrap();
+        let bad = planned(serde_json::json!({"need_gb": 0})).unwrap_err();
+        let none = planned(serde_json::json!({})).unwrap_err();
+        let both = planned(serde_json::json!({"need_gb": 20, "model": "Qwen4"})).unwrap();
+        let refused = arbiter().unload_model_as("Qwen4", Caller::Host);
+        install_arbiter(None);
+        install_lemonade(None);
+        assert!(refused.unwrap_err().contains("host_only"));
+        assert_eq!(p["room"]["strategy"], "pause", "{p}");
+        assert_eq!(p["room"]["models"][0]["model"], "Qwen4", "{p}");
+        assert_eq!(p["room"]["models"][0]["restore_ctx"], 65_536, "{p}");
+        assert!(bad.starts_with("bad_request:") && none.starts_with("bad_request:"));
+        assert_eq!(both["room"]["strategy"], "pause", "{both}");
+        assert!(
+            both.as_object().unwrap().len() > 1,
+            "the load forecast too: {both}"
+        );
+    }
+
     /// 2609-kncz: a fake host lemond on a temp port, bound and reached by the
     /// name `localhost`. Serves /api/v1/health and /api/v1/unload; records calls.
     // Only the Linux HostLemonade tests construct it (2709-rphq).
@@ -1659,6 +1947,58 @@ mod tests {
                 .unwrap_err()
                 .starts_with("inference_unreachable:")
         );
+    }
+
+    /// 2956-3j9j: the resident service collects the routers' reports, but a
+    /// command-line lane's gpu.status is answered by its launcher. It reads the
+    /// digest the other process writes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gpu_status_shows_the_reports_another_process_collected() {
+        use crate::router_residency::tests::{REPORTS, finished};
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _g = crate::imagegen_tool::SEAM_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let fake = FakeLemond::start(&["3j9j-explainer"]);
+        let ollama = StubOllama::start("qwen2.5:14b", 22 * GIB);
+        install_lemonade(Some(fake.engine()));
+        install_arbiter(Some(Arbiter {
+            llm: Arc::new(HttpOllama(ollama.addr.clone())),
+            meter: Arc::new(Device(ollama.resident.clone())),
+            policy: Policy::Evict,
+            settle: Duration::from_secs(2),
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let digest = tillandsias_metrics::curated_digest::Digest::open(dir.path()).unwrap();
+        for line in [
+            finished("expert", "3j9j-explainer", 2, 100),
+            finished("chat", "3j9j-long-ago", 5, 3600),
+        ] {
+            assert_eq!(
+                digest.handle_line(&line),
+                "ok:curated-event:router.decision"
+            );
+        }
+        *REPORTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.path().to_path_buf());
+        let st = call_tool("gpu.status", &serde_json::json!({}))
+            .unwrap()
+            .unwrap();
+        *REPORTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        install_lemonade(None);
+        install_arbiter(None);
+        let queue = st["router_queue"]["models"].as_array().cloned();
+        let queue = queue.unwrap_or_default();
+        let told = |m: &str| queue.iter().find(|q| q["model"] == m);
+        let q = told("3j9j-explainer").unwrap_or_else(|| panic!("no report: {st}"));
+        assert_eq!(q["waiting"], 2, "{st}");
+        let age = q["age_s"].as_u64().unwrap();
+        assert!((99..130).contains(&age), "{st}");
+        assert!(told("3j9j-long-ago").is_none(), "{st}");
+        let experts = st["residency"]["experts"].to_string();
+        assert!(experts.contains("3j9j-explainer"), "{st}");
     }
 
     #[cfg(target_os = "linux")]
@@ -1959,15 +2299,78 @@ mod tests {
         // studio test running in parallel holds a ticket, so the waiter is
         // told 2 (or more), not 1, and the assert fails.
         let q: &'static GpuQueue = Box::leak(Box::new(GpuQueue::new()));
-        let first = wait_on(q, &mut |_| {});
+        let first = wait_on(q, None, &mut |_| {});
         let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
         let s2 = seen.clone();
         let h = std::thread::spawn(move || {
-            let _t = wait_on(q, &mut |p| s2.lock().unwrap().push(p));
+            let _t = wait_on(q, None, &mut |p| s2.lock().unwrap().push(p));
         });
         std::thread::sleep(std::time::Duration::from_millis(30));
         assert_eq!(seen.lock().unwrap().as_slice(), &[1]);
         drop(first);
         h.join().unwrap();
+    }
+
+    /// 2918-gnyp: each job's declared need shows while it waits, in order, and
+    /// leaves with the job; an undeclared one is null with a reason.
+    #[test]
+    fn gpu_jobs_list_the_gb_each_job_needs_in_order() {
+        let q: &'static GpuQueue = Box::leak(Box::new(GpuQueue::new()));
+        assert_eq!(
+            jobs(q)["need_gb"],
+            serde_json::json!({ "running": [], "waiting": [] })
+        );
+        let mut turn = Some(wait_on(q, Some(12_000_000_000), &mut |_| {}));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut waiters = Vec::new();
+        for need in [Some(7_500_000_000), None] {
+            let tx = tx.clone();
+            let (go, held) = std::sync::mpsc::channel::<()>();
+            let t = std::thread::spawn(move || {
+                let turn = wait_on(q, need, &mut |ahead| tx.send(Some(ahead)).unwrap());
+                tx.send(None).unwrap();
+                held.recv().unwrap();
+                drop(turn);
+            });
+            assert!(rx.recv().unwrap().is_some(), "it queues");
+            waiters.push((t, go));
+        }
+        let j = jobs(q);
+        assert_eq!(
+            (j["running"].as_u64(), j["waiting"].as_u64()),
+            (Some(1), Some(2))
+        );
+        assert_eq!(j["need_gb"]["running"], serde_json::json!([12.0]));
+        assert_eq!(j["need_gb"]["waiting"], serde_json::json!([7.5, null]));
+        assert!(j["need_gb"]["reason"].is_string(), "{j}");
+        drop(turn.take());
+        // The second job has the device; the third moved up.
+        while rx.recv().unwrap().is_some() {}
+        let j = jobs(q);
+        assert_eq!(j["need_gb"]["running"], serde_json::json!([7.5]));
+        assert_eq!(j["need_gb"]["waiting"], serde_json::json!([null]));
+        for (t, go) in waiters {
+            go.send(()).unwrap();
+            t.join().unwrap();
+        }
+        assert_eq!(jobs(q)["running"], 0);
+        assert!(jobs(q)["need_gb"]["reason"].is_null());
+    }
+
+    /// A long queue stays small in gpu.status: eight sizes, the full count.
+    #[test]
+    fn a_long_gpu_queue_lists_eight_needs_and_counts_them_all() {
+        let q = GpuQueue::new();
+        q.state.lock().unwrap().needs = vec![Some(GIB); 30].into();
+        let j = jobs(&q);
+        assert_eq!(
+            (j["running"].as_u64(), j["waiting"].as_u64()),
+            (Some(1), Some(29))
+        );
+        assert_eq!(
+            j["need_gb"]["waiting"].as_array().unwrap().len(),
+            JOBS_LISTED
+        );
+        assert!(j.to_string().len() <= 200, "{j}");
     }
 }

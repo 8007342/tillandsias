@@ -26,6 +26,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("e2e-step2-macos")
 
+if fixture.posix_shell() ~= "bash" then T:skip("windows-does-not-run-the-macos-reset-script") end
 local SUT_REL = "scripts/e2e-step2-macos.sh"
 if not fs.exists(SUT_REL) then T:refuse("no-sut", "no " .. SUT_REL) end
 local SUT = fixture.repo_root() .. "/" .. SUT_REL

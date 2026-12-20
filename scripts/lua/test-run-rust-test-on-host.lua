@@ -30,7 +30,7 @@
 --
 -- Verdict: ok:run-rust-test-on-host:11 arms | violation:run-rust-test-on-host:<n> failed
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local failn = 0
 local function ok(m) out.line("ok:   " .. m) end
 local function bad(m) out.line("FAIL: " .. m); failn = failn + 1 end

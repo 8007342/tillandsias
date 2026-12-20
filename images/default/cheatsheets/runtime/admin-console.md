@@ -50,9 +50,9 @@ deliberate.
 | Task | Runs as user |
 |---|---|
 | `cargo build`, `cargo test`, `cargo run` | yes |
-| `podman` against `podman machine` (after machine is set up) | yes |
+| `podman` inside the `tillandsias` distro, through `wsl -d tillandsias` | yes |
 | `git`, `gh`, `npm`, `pip`, `uv`, `pnpm` | yes |
-| `tillandsias --init` (builds images inside `podman machine`) | yes |
+| The Tillandsias tray, and the images it builds inside that distro | yes |
 | Writing under `%LOCALAPPDATA%`, `%APPDATA%`, `%USERPROFILE%` | yes |
 | `setx FOO bar` (user-scope env var) | yes |
 | Listening on ports ≥ 1024 | yes |
@@ -152,7 +152,7 @@ updated: 2026-04-28**.
 
 - `runtime/cmd.md` — non-elevated cmd-line basics; this file is the elevation layer on top.
 - `runtime/wsl-on-windows.md` — WSL install requires admin (one-time); day-to-day WSL use does not.
-- `runtime/windows-native-dev-build.md` — Tillandsias dev install on Windows; runs entirely as user.
+- `runtime/windows-native-dev-build.md` — building the Tillandsias tray on Windows; runs entirely as user.
 
 ## Pull on Demand
 

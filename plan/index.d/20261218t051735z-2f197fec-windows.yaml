@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: opencode-render-probe-refuses-a-good-binary-in-prompted-lanes
+    field: status
+    value: completed
+    ts: "2026-12-18T05:17:35Z"
+    host: windows
+
+events:
+  - packet_id: opencode-render-probe-refuses-a-good-binary-in-prompted-lanes
+    event:
+      type: completed
+      ts: "2026-12-18T05:17:35Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: landed 11a19c865 (land 2512), shipped in v56.12.18.1 (af05fb406). Criterion 2 measured on yolanda 2026-12-18: in-place smoke after image rebuild, prompted lane rc=0 SMOKE-AGENT-OK, attest ok:attest-smoke:msys:af05fb406...:pass. lakanoa Local Models lane: note:first-turn-prompt:slim-8k worst lemon-coder 7126 of 7447 (was 30756 on v56.12.17.1), two experts_retrieve calls, answer, rc=0, no overflow.

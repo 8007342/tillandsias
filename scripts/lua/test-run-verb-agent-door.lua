@@ -105,7 +105,12 @@ T:arm("1 an exited child carries no signal", null(x.j.signal), x.why)
 x = run{ "--json", "--timeout-ms", "300", "--", "sleep", "5" }
 T:arm("1 a deadline is timed_out with no invented code", x.rc == 0 and x.j.status == "timed_out" and null(x.j.code), x.why)
 x = run{ "--json", "--timeout-ms", "5000", "--", w.abs .. "/self-term.sh" }
-T:arm("1 a signalled child carries signal 15 and no code", x.rc == 0 and x.j.status == "signaled" and x.j.signal == 15 and null(x.j.code), x.why)
+if SH == "bash" then
+    T:arm("1 a signalled child carries signal 15 and no code", x.rc == 0 and x.j.status == "signaled" and x.j.signal == 15 and null(x.j.code), x.why)
+else
+    -- The declared Windows limit (1260-2qgi, run_verb.rs): the kill reads as exited 15 * 256, undecoded.
+    T:arm("1 a signalled child on Windows is exited 3840, with no invented signal", x.rc == 0 and x.j.status == "exited" and x.j.code == 15 * 256 and x.j.ok == false and null(x.j.signal), x.why)
+end
 x = run{ "--json", "--", "no-such-program-8pur" }
 T:arm("1 an unknown program is spawn_failed", x.rc == 0 and x.j.status == "spawn_failed", x.why)
 x = run({ "--json" }, nil, nil, "-- bash -c 'touch " .. w.abs .. "/marker2'")

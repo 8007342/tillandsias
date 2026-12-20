@@ -47,6 +47,7 @@ local CHECKOUT = w.abs .. "/checkout"
 -- The launcher's cold durable root: empty and read-only, as the volume mount is in-forge.
 fs.mkdir(w.rel .. "/durable")
 T:must{ "chmod", "555", w.abs .. "/durable" }
+if T:run{ "touch", w.abs .. "/durable/probe" }.code == 0 then T:skip("a-read-only-folder-is-writable-here (root, or Windows)") end
 local CACHE = w.abs .. "/project-cache"
 
 -- The negative-control helper: the same script with the forge-plan forward removed.

@@ -59,8 +59,11 @@ end
 -- environment (2029-39bt), so a variable the shell exported never reaches the stub (2393-j27x).
 -- Resolved by the kit: proc.run refuses `sh -c`, so the old `sh -c "command -v git"` left REALGIT empty (2393-j27x).
 local REALGIT = require("common.fixture").which("git") or "/usr/bin/git"
-local BASH = require("common.fixture").which("bash") or "/bin/bash"
+local WIN = ROOT:match("^%a:") ~= nil
+local BASH = WIN and require("common.fixture").direct_shell() or require("common.fixture").which("bash") or "/bin/bash"
 local CAT = require("common.fixture").which("cat") or "/usr/bin/cat"
+-- The tools are quoted: on Windows their paths hold spaces.
+CAT, REALGIT = '"' .. CAT .. '"', '"' .. REALGIT .. '"'
 fs.mkdir(REL .. "/bin")
 fs.write(REL .. "/bin/git", "#!/bin/sh\n" ..
     "for a in \"$@\"; do [ \"$a\" = ls-remote ] && { [ -r " .. ABS .. "/lsremote.rc ] && exit \"$(" .. CAT .. " " .. ABS .. "/lsremote.rc)\"; " .. CAT .. " " .. ABS .. "/lsremote.out 2>/dev/null; exit 0; }; done\n" ..
@@ -168,7 +171,8 @@ arm("13 NOPLAN a seed but nothing to ask is unknown, never ok", o:find("^push_br
 -- half of the execve drop (9 -> 3) measured in the forge image.
 local BARE = ABS .. "/bin"
 o = repo_cap(ref("denied/permission/1700000000") .. ref("authorized/1700009999"), nil, BARE)
-arm("14 PIPELINE-FREE the newest verdict is read with nothing on PATH but git", o:find("^push_state=can%-push push_reason=%-\nloud=0") ~= nil, o)
+if WIN then out.line("skip: 14 the stub git is a script, and Windows starts none without a shell on PATH")
+else arm("14 PIPELINE-FREE the newest verdict is read with nothing on PATH but git", o:find("^push_state=can%-push push_reason=%-\nloud=0") ~= nil, o) end
 o = repo_cap(ref("authorized/1700000000"), nil, BARE, ABS .. "/no-such-plan-binary")
 arm("15 NO-RUNNER without the helper's runner the state is unknown(no-plan-binary), never a guess",
     o:find("^push_state=unknown push_reason=no%-plan%-binary\nloud=0") ~= nil, o)

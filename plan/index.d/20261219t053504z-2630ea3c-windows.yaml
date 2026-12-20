@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: linux-and-mac-loads-read-llamacpp-args-from-the-role-map
+    field: status
+    value: completed
+    ts: "2026-12-19T05:35:04Z"
+    host: windows
+
+events:
+  - packet_id: linux-and-mac-loads-read-llamacpp-args-from-the-role-map
+    event:
+      type: completed
+      ts: "2026-12-19T05:35:04Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 4e5f69aa5 a_chat_load_carries_the_profiles_llamacpp_args ok; the_shared_policy_reads_each_models_llamacpp_args ok
+  - packet_id: linux-and-mac-loads-read-llamacpp-args-from-the-role-map
+    event:
+      type: note
+      ts: "2026-12-19T05:35:04Z"
+      host: windows
+      summary: |-
+        the shared relay policy and the Linux host preload carry the profile's llamacpp_args; both named tests failed at dd519e087 and pass at 4e5f69aa5

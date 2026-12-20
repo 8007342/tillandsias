@@ -1,0 +1,27 @@
+packets:
+  - packet_id: router-overflow-compaction-loop
+    order: 2943-f7su
+    status: ready
+    kind: bug
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, opencode-router, lemonade]
+    related: [2935-w5e4]
+    title: "yolanda + macuahuitl 2026-12-18: compaction refused/absent → infinite retry or stall"
+    context: |
+      yolanda (Windows, v56.12.17.1, windows-small, ctx 8192): the fixed prompt (system + tools) alone is ~30k tokens;
+      overflow 400 -> OpenCode compacts (succeeds) -> same-size re-send -> overflow 400, every ~55 s, forever (62 refusals / 26 min).
+      Router logged no refusals and named a non-resident model (Qwen3-1.7B) in the refusal text.
+      macuahuitl (linux-cuda, Qwen4 131072): one test-suite tool output took the turn to 133810 > 131072, no auto-compaction, ~2 h stall.
+    next_action: "Land work/2943-f7su: final non-overflow error when the fixed prompt exceeds the limit or overflow repeats after compaction; limit.input tool-burst headroom + compaction.prune; trim oversized compaction requests; log every refusal"
+    exit_criteria:
+      - "a fixed prompt over the per-seq limit gets one final, non-retryable, non-overflow error naming the cause"
+      - "an overflow on the re-send right after a compaction is final, not another compaction"
+      - "a compaction request over the limit is trimmed to fit and forwarded"
+      - "every refusal is logged with agent, tokens, model and reason; the refusal names a resident model"
+    unscoreable: "unpinnable-until-the-guard-exists: the future litmus is litmus:router-compaction-loop (scripts/lua/test-router-compaction-loop.lua), written in the same commit as the fix"
+    events:
+    - {type: filed, ts: "2026-12-18T04:34:29Z", host: memo, summary: "yolanda + macuahuitl 2026-12-18 incidents"}

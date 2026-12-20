@@ -114,16 +114,25 @@ T:must{ "chmod", "+x", W.abs .. "/stub/cosign" }
 
 local function run_block(path)
     local r = T:run{ BASH, W.abs .. "/linux-block.sh", cwd = W.abs, timeout_ms = 60000,
-        env = { PATH = path, SMOKE_BASE = "file://" .. W.abs .. "/release" } }
+        env = { PATH = path, SMOKE_BASE = "file://" .. (W.abs:sub(1, 1) == "/" and "" or "/") .. W.abs .. "/release" } }
     for _, l in ipairs(text.lines(r.stdout or "")) do
         if l:find("^cosign:") then return l end
     end
     return ""
 end
-local STUBPATH = W.abs .. "/stub:/usr/bin:/bin"
+-- 2974-q53a: Git for Windows keeps curl outside /usr/bin, so the stripped PATH gets a wrapper.
+local CURL = fixture.which("curl")
+local BASEPATH = "/usr/bin:/bin"
+if CURL then
+    fs.mkdir(W.rel .. "/curl")
+    fs.write(W.rel .. "/curl/curl", '#!/bin/sh\nexec "' .. CURL .. '" "$@"\n')
+    T:must{ "chmod", "+x", W.abs .. "/curl/curl" }
+    BASEPATH = W.abs .. "/curl:" .. BASEPATH
+end
+local STUBPATH = W.abs .. "/stub:" .. BASEPATH
 
 -- ARM 1 — NO COSIGN: could-not-run, named, and NOT a verified line.
-local line = run_block("/usr/bin:/bin")
+local line = run_block(BASEPATH)
 if line == "cosign:could-not-run:cosign-absent" then
     ok("ARM 1: a host without cosign emits cosign:could-not-run:cosign-absent — not a pass, not a failure")
 elseif line:find("^cosign:verified") then

@@ -66,8 +66,11 @@ end
 for _, t in ipairs({ "bash", "sh", "env", "printf", "echo", "grep", "sed", "awk", "cat", "cut", "tr", "head",
     "tail", "sort", "uniq", "dirname", "basename", "mktemp", "rm", "mkdir", "test", "true", "false", "uname",
     "date", "wc" }) do
-    local p = which(t)
-    if p then proc.run({ argv = { "ln", "-sf", p, W .. "/emptybin/" .. t }, timeout_ms = 5000 }) end
+    local p = fixture.which(t)
+    if p then
+        fs.write(REL .. "/emptybin/" .. t, '#!/bin/sh\nexec "' .. p .. '" "$@"\n')
+        proc.run({ argv = { "chmod", "+x", W .. "/emptybin/" .. t }, timeout_ms = 5000 })
+    end
 end
 local function reachable(tool)
     fs.write(REL .. "/probe.sh", "command -v " .. tool .. "\n")

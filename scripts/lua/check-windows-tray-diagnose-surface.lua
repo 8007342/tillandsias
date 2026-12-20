@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:windows-native-tray, order:624-cf9f, order:2306-3hr6
--- @env TRAY_DIAGNOSE_FIXTURE_FILE TRAY_DIAGNOSE_WINDOWS_USERS OS
+-- @env TRAY_DIAGNOSE_FIXTURE_FILE TRAY_DIAGNOSE_WINDOWS_USERS OS WSLENV
 -- check-windows-tray-diagnose-surface.lua (ported from the .sh): the Windows tray's diagnostic surface is asserted by
 -- RUNNING its pinned unit tests, not by grepping for their names (a name is
 -- present when the body is emptied, #[ignore]d or red).
@@ -74,7 +74,14 @@ if fixture ~= nil and fixture ~= "" then
 else
     local cargo = find_windows_cargo()
     if not cargo then verdict.emit("skip:diagnose-surface-unverifiable:no-windows-toolchain", 0) end
-    local r = proc.run({ argv = { cargo, "test", "-p", "tillandsias-windows-tray", "--bins", "--", "--nocapture" },
+    -- 2983-wv9e: a Windows cargo cannot lock its incremental session files on a checkout inside WSL
+    -- (os error -2147024895). WSLENV names what crosses to a Windows program; keep what is there.
+    local cross
+    if env.get("OS") ~= "Windows_NT" then
+        local named = env.get("WSLENV") or ""
+        cross = { CARGO_INCREMENTAL = "0", WSLENV = (named ~= "" and named .. ":" or "") .. "CARGO_INCREMENTAL" }
+    end
+    local r = proc.run({ env = cross, argv = { cargo, "test", "-p", "tillandsias-windows-tray", "--bins", "--", "--nocapture" },
         timeout_ms = 170000 })
     output = (r.stdout or "") .. "\n" .. (r.stderr or "")
 end

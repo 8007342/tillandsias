@@ -149,6 +149,7 @@ pub const PROC_RUN_FIELDS: &[&str] = &[
     "group",
     "detach",
     "capture_bytes",
+    "allow_truncated",
 ];
 
 /// The default deadline, 300 s, per the design. `timeout_ms = 0` means NO
@@ -156,6 +157,106 @@ pub const PROC_RUN_FIELDS: &[&str] = &[
 pub const PROC_RUN_DEFAULT_TIMEOUT_MS: u64 = 300_000;
 
 /// A child command for `argv` whose environment comes from THE builder,
+/// ORDER 2969-m5zx. A PATH a native Windows child can use, from one a script joined with `:` as
+/// every other system does. `W/bin:` before the inherited `;` list glues its
+/// first two entries together, so neither a stub nor bash is found. Entries end
+/// at `;` and at any `:` that is not a drive's; `/c/x` becomes `C:/x`, and
+/// `/usr/bin` and `/bin` are Git's own when `git_root` names it.
+fn windows_path_list(list: &str, git_root: Option<&str>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for mut rest in list.split(';') {
+        while !rest.is_empty() {
+            let b = rest.as_bytes();
+            let drive = b.len() > 2
+                && b[0].is_ascii_alphabetic()
+                && b[1] == b':'
+                && matches!(b[2], b'/' | b'\\');
+            let from = if drive { 2 } else { 0 };
+            let end = rest[from..].find(':').map_or(rest.len(), |i| from + i);
+            let entry = &rest[..end];
+            rest = rest.get(end + 1..).unwrap_or("");
+            match git_root {
+                _ if entry.is_empty() => {}
+                Some(g) if entry == "/bin" || entry.starts_with("/usr/") => {
+                    out.push(format!("{g}{entry}"))
+                }
+                _ => out.push(host_path_str(entry).into_owned()),
+            }
+        }
+    }
+    out.join(";")
+}
+
+/// ORDER 2973-rqxz. The program Windows can start, from the path a script names:
+/// `/c/x/y.sh` is `C:/x/y.sh`, and `/bin/x` and `/usr/bin/x` are Git's own.
+/// Git's `bin` holds the launchers for bash and sh, `usr/bin` all the rest.
+fn windows_program(program: &str, git_root: Option<&str>) -> String {
+    let name = program
+        .strip_prefix("/usr/bin/")
+        .or_else(|| program.strip_prefix("/bin/"));
+    match (name, git_root) {
+        (Some(n), Some(g)) if Path::new(&format!("{g}/bin/{n}.exe")).is_file() => {
+            format!("{g}/bin/{n}")
+        }
+        (Some(n), Some(g)) => format!("{g}/usr/bin/{n}"),
+        _ => host_path_str(program).into_owned(),
+    }
+}
+
+/// ORDER 2979-zyid. Git's `env` searches the PATH it is given as an argument, and
+/// only in the POSIX form: `C:/x` ends at its colon there, so `env PATH=... bash`
+/// finds nothing. Rewrites each `PATH=` among env's own assignments, which end at
+/// the first argument that is neither an option nor a NAME=value.
+fn posix_path_for_env(argv: &mut [String], git_root: Option<&str>) {
+    let Some((program, args)) = argv.split_first_mut() else {
+        return;
+    };
+    let name = program.rsplit(['/', '\\']).next().unwrap_or("");
+    if name.trim_end_matches(".exe") != "env" {
+        return;
+    }
+    for a in args
+        .iter_mut()
+        .take_while(|a| a.starts_with('-') || a.contains('='))
+    {
+        let Some(list) = a.strip_prefix("PATH=") else {
+            continue;
+        };
+        let posix = windows_path_list(list, git_root)
+            .split(';')
+            .map(|e| {
+                let e = e.replace('\\', "/");
+                match e.split_once(":/") {
+                    Some((d, rest)) if d.len() == 1 => format!("/{}/{rest}", d.to_lowercase()),
+                    _ => e,
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(":");
+        *a = format!("PATH={posix}");
+    }
+}
+
+/// Git for Windows' root, asked of git once.
+fn git_root() -> Option<&'static str> {
+    static ROOT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let o = std::process::Command::new("git")
+            .arg("--exec-path")
+            .output()
+            .ok()?;
+        // <root>/<mingw64|ucrt64>/libexec/git-core
+        let root = Path::new(String::from_utf8_lossy(&o.stdout).trim())
+            .ancestors()
+            .nth(3)?
+            .to_path_buf();
+        root.join("usr/bin")
+            .is_dir()
+            .then(|| root.to_string_lossy().into_owned())
+    })
+    .as_deref()
+}
+
 /// `child_env::ChildEnv` (order 2031-dwwy, design 2029-39bt §4): EVERY Lua door
 /// builds its command here — proc.run, proc.spawn, proc.chain and the legacy
 /// sh.run / expert.shell — so "which variables reach a check" has one answer
@@ -167,6 +268,13 @@ pub(crate) fn base_env_command(
     call: &[(String, String)],
     unset: &[String],
 ) -> Result<tillandsias_exec::Command, crate::child_env::EnvRefusal> {
+    let mut argv = argv;
+    if cfg!(windows)
+        && let Some(program) = argv.first_mut()
+    {
+        *program = windows_program(program, git_root());
+        posix_path_for_env(&mut argv, git_root());
+    }
     Ok(crate::child_env::ChildEnv::for_call(call, unset)?.command(argv))
 }
 
@@ -362,7 +470,7 @@ pub(crate) fn validate_proc(
     let cwd_path: Option<PathBuf> = match spec.get::<LuaValue>("cwd")? {
         LuaValue::Nil => None,
         LuaValue::String(s) => {
-            let p = PathBuf::from(s.to_str()?.to_string());
+            let p = PathBuf::from(host_path_str(&s.to_str()?).into_owned());
             if s.as_bytes().contains(&0) {
                 return Err(err("cwd must not contain NUL".into()));
             }
@@ -401,6 +509,11 @@ pub(crate) fn validate_proc(
                         "env names must be nonempty without NUL or '=', values without NUL".into(),
                     ));
                 }
+                let v = if cfg!(windows) && k.eq_ignore_ascii_case("PATH") {
+                    windows_path_list(&v, git_root())
+                } else {
+                    v
+                };
                 env_added.push((k, v));
             }
         }
@@ -570,6 +683,7 @@ pub(crate) fn authorize_proc(
 }
 
 fn proc_run(lua: &Lua, spec: LuaTable) -> LuaResult<LuaTable> {
+    let allow = proc_allow_truncated(&spec)?;
     let (argv, cmd) = match prepare_proc(lua, spec, "proc.run", false)? {
         PreparedProc::Refused(t) => return Ok(t),
         PreparedProc::Command { argv, command } => (argv, command),
@@ -590,9 +704,54 @@ fn proc_run(lua: &Lua, spec: LuaTable) -> LuaResult<LuaTable> {
     // shutdown_background returns now and lets those threads end on their own.
     rt.shutdown_background();
 
-    proc_result_to_lua(lua, &argv, result, wall_ms)
+    refuse_truncated(proc_result_to_lua(lua, &argv, result, wall_ms)?, allow)
 }
 
+/// ORDER 2800-b8st — a CLIPPED capture is an error unless the caller asked for one.
+/// The executor keeps at most `capture_bytes` (default 8 MiB) per fd and says
+/// so only in `truncated`; status stays "exited" and code 0. A decider that
+/// read `r.stdout` after a clean exit judged part of its input and printed a
+/// well-formed answer: measured 2026-12-11, a 9.6 MB `git diff` cut to 8 MiB
+/// gave 908 violations where the streamed .sh gave 979 (2800-fxsm). So
+/// proc.run RAISES on a capture that DROPPED bytes over its cap by default (a pipe
+/// anomaly with nothing dropped keeps its table); a caller that wants a bounded
+/// head opts in with `allow_truncated = true` and gets the clipped table,
+/// still marked `truncated = true, ok = false`.
+pub(crate) fn proc_allow_truncated(spec: &LuaTable) -> LuaResult<bool> {
+    match spec.get::<LuaValue>("allow_truncated")? {
+        LuaValue::Nil => Ok(false),
+        LuaValue::Boolean(b) => Ok(b),
+        other => Err(mlua::Error::RuntimeError(format!(
+            "proc.run: allow_truncated must be a boolean, not {other:?}"
+        ))),
+    }
+}
+
+pub(crate) fn refuse_truncated(t: LuaTable, allow: bool) -> LuaResult<LuaTable> {
+    if allow || !t.get::<Option<bool>>("truncated")?.unwrap_or(false) {
+        return Ok(t);
+    }
+    let argv0: String = t
+        .get::<Option<LuaTable>>("argv")?
+        .and_then(|a| a.get::<Option<String>>(1).ok().flatten())
+        .unwrap_or_default();
+    let dropped: u64 = t.get::<Option<u64>>("dropped")?.unwrap_or(0);
+    // SIZE truncation only. `truncated` also marks a PIPE anomaly: a detached
+    // grandchild holds the fd, the drain grace expires, and nothing over the cap
+    // was dropped (dropped = 0). That case keeps its table (ok = false), as
+    // before: raising there would break every proc.run that starts a daemon, a
+    // wider change than this order measured.
+    if dropped == 0 {
+        return Ok(t);
+    }
+    Err(mlua::Error::RuntimeError(format!(
+        "proc.run: refused:proc-run:truncated:{argv0} — the capture exceeded its cap \
+         ({dropped} byte(s) dropped), so the output is partial and cannot be judged \
+         as whole (2800-b8st). remedy: split the read (one file or range at a time), \
+         raise capture_bytes, or pass allow_truncated = true if a bounded head is \
+         what you want"
+    )))
+}
 pub(crate) fn proc_result_to_lua(
     lua: &Lua,
     argv: &[String],
@@ -676,7 +835,7 @@ pub(crate) fn strip_verbatim(p: PathBuf) -> PathBuf {
 /// fixtures failed on this alone). Translate a leading `/<letter>/` (or a bare
 /// `/<letter>`) to `<LETTER>:/`. Windows only; everywhere else `/c/x` is an
 /// ordinary absolute path and is returned unchanged.
-pub(crate) fn host_path_str(s: &str) -> std::borrow::Cow<'_, str> {
+pub fn host_path_str(s: &str) -> std::borrow::Cow<'_, str> {
     if cfg!(windows) {
         let b = s.as_bytes();
         if b.len() >= 2
@@ -2072,6 +2231,111 @@ impl PredicateRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_colon_joined_path_becomes_a_windows_list() {
+        let g = Some("C:/Git");
+        let cases = [
+            // a stub dir glued to the inherited list, the shape fixtures write
+            (
+                r"C:/w/bin:C:\Windows\system32;D:\tools",
+                r"C:/w/bin;C:\Windows\system32;D:\tools",
+            ),
+            (
+                "C:/w/bin:/usr/bin:/bin",
+                "C:/w/bin;C:/Git/usr/bin;C:/Git/bin",
+            ),
+            // already a Windows list: unchanged, but for empty entries
+            (r"C:\a;C:\b c\d;", r"C:\a;C:\b c\d"),
+            ("", ""),
+        ];
+        for (list, want) in cases {
+            assert_eq!(windows_path_list(list, g), want, "{list}");
+        }
+        assert_eq!(windows_path_list("/usr/bin", None), "/usr/bin");
+        if cfg!(windows) {
+            assert_eq!(windows_path_list("/c/w:/d/x", g), "C:/w;D:/x");
+        }
+    }
+
+    #[test]
+    fn a_unix_program_path_becomes_gits_own() {
+        let g = Some("Z:/no-such-git");
+        for (program, want) in [
+            ("/usr/bin/env", "Z:/no-such-git/usr/bin/env"),
+            ("/bin/sleep", "Z:/no-such-git/usr/bin/sleep"),
+            ("git", "git"),
+            ("C:/x/y.exe", "C:/x/y.exe"),
+            ("/usr/local/bin/x", "/usr/local/bin/x"),
+        ] {
+            assert_eq!(windows_program(program, g), want, "{program}");
+        }
+        assert_eq!(windows_program("/usr/bin/env", None), "/usr/bin/env");
+        if cfg!(windows) {
+            assert_eq!(windows_program("/c/x/y.sh", g), "C:/x/y.sh");
+            for program in ["/usr/bin/env", "/bin/bash", "/bin/sh"] {
+                let p = windows_program(program, git_root());
+                assert!(Path::new(&format!("{p}.exe")).is_file(), "{program} -> {p}");
+            }
+        }
+    }
+
+    /// ORDER 2979-zyid.
+    #[test]
+    fn a_path_given_to_env_takes_the_form_gits_env_searches() {
+        let run = |args: &[&str]| {
+            let mut v: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            posix_path_for_env(&mut v, Some("C:/Git"));
+            v
+        };
+        let mixed = "PATH=C:/w/bin:D:\\tools;C:\\Windows:/usr/bin";
+        assert_eq!(
+            run(&[
+                "C:/Git/usr/bin/env",
+                "-i",
+                "A=b",
+                mixed,
+                "bash",
+                "PATH=C:/kept"
+            ]),
+            [
+                "C:/Git/usr/bin/env",
+                "-i",
+                "A=b",
+                "PATH=/c/w/bin:/d/tools:/c/Windows:/c/Git/usr/bin",
+                "bash",
+                "PATH=C:/kept",
+            ]
+        );
+        assert_eq!(run(&["env", "PATH="]), ["env", "PATH="]);
+        assert_eq!(run(&["printf", mixed]), ["printf", mixed]);
+        assert!(run(&[]).is_empty());
+    }
+
+    /// The door applies both: a child runs in an msys cwd and finds a program
+    /// that only a `:`-joined PATH names.
+    #[test]
+    #[cfg(windows)]
+    fn proc_run_takes_an_msys_cwd_and_a_colon_joined_path() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().to_str().unwrap().replace('\\', "/");
+        let msys = format!("/{}{}", dir[..1].to_ascii_lowercase(), &dir[2..]);
+        let lua = Lua::new();
+        let spec: LuaTable = lua
+            .load(format!(
+                "return {{ argv = {{ 'git' }}, cwd = '{msys}', env = {{ PATH = '{dir}/bin:/usr/bin' }} }}"
+            ))
+            .eval()
+            .unwrap();
+        let snap = validate_proc(spec, "proc.run", false).unwrap();
+        assert_eq!(snap.cwd.to_str().unwrap(), dir);
+        let path = &snap.env[0].1;
+        assert!(path.starts_with(&format!("{dir}/bin;")), "{path}");
+        assert!(
+            path.ends_with("/usr/bin") && Path::new(&path[dir.len() + 5..]).is_dir(),
+            "{path}"
+        );
+    }
 
     /// ORDER 2453-ap8y (census item cens-a). On Windows an msys path gains its drive; elsewhere
     /// `/c/x` is an ordinary absolute path and is left exactly as written.

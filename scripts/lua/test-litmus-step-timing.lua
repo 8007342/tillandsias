@@ -21,7 +21,7 @@
 --
 -- Verdict: ok:litmus-step-timing:<n> arms | violation:litmus-step-timing:<n> failed
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local R = root .. "/scripts/run-litmus-test.sh"
 local pass, failn = 0, 0
 local function ok(m) pass = pass + 1; out.line("ok   " .. m) end

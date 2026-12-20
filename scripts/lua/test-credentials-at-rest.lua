@@ -53,6 +53,10 @@ plant("identity/vault-data/core/marker", "x")
 plant("tmpfs-keys/intermediate.key", "planted")
 plant("tmpfs-keys/preview-ca.key", "planted")
 proc.run{ argv = { "ln", "-s", "../../../../tmpfs-keys/intermediate.key", root .. "/.local/state/tillandsias/ca/intermediate.key" } }
+-- 2968-wxgq: Git Bash's `ln -s` makes a copy, which the scan rightly calls a credential.
+if not proc.run{ argv = { "test", "-L", root .. "/.local/state/tillandsias/ca/intermediate.key" } }.ok then
+    verdict.skip("credentials-at-rest", "could-not-run:no-symlinks")
+end
 fs.mkdir(root .. "/.local/state/tillandsias/preview-ca")
 proc.run{ argv = { "ln", "-s", "../../../../tmpfs-keys/preview-ca.key", root .. "/.local/state/tillandsias/preview-ca/preview-ca.key" } }
 local code, out = scan()

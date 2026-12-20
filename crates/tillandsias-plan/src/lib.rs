@@ -72,6 +72,7 @@ pub mod json_query;
 /// justification and the fail-closed guards.
 /// ORDER 964-tzmp — derived, disposable redb cache of the folded ledger.
 pub mod ledger_cache;
+pub mod ledger_core;
 pub mod loop_status;
 /// Lua runtime for the adversarial decomposition pipeline. Sandboxed,
 /// hot-reloadable, type-checked middle layer between Rust and Shell.
@@ -111,6 +112,14 @@ pub mod obligation_props;
 /// Adversarial decomposition pipeline: decompose → tier trim → concurrent
 /// dispatch → CRDT collection.
 pub mod pipeline;
+/// ORDER 2934-qdpy — the whole-project corpus for a forge's Local Experts
+/// (source by symbol, plan rows, manifests, forge tier, coverage, reuse).
+pub mod project_corpus;
+/// ORDER 2937-xdxy — the project corpus embeds in the background: value
+/// order, atomically published segments, coverage while partial, yields to
+/// chat turns.
+pub mod project_embed;
+pub mod push_row;
 /// ORDER 706-f7mq — modular semantic explanation and fallback for documentation & plan corpora.
 pub mod semantic_expert;
 pub mod session_tokens;

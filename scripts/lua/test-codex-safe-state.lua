@@ -109,6 +109,11 @@ echo end
 if not proc.run{ argv = { "realpath", "-m", "/nonexistent/x" }, timeout_ms = 5000 }.ok then
     T:skip("could-not-run:no-gnu-realpath-m")
 end
+-- 2968-wxgq: Git Bash's `ln -s` makes a copy, and the arms need real links.
+proc.run{ argv = { "ln", "-s", "probe-target", w.abs .. "/probe-link" }, timeout_ms = 5000 }
+local linked = proc.run{ argv = { "test", "-L", w.abs .. "/probe-link" }, timeout_ms = 5000 }.ok
+proc.run{ argv = { "rm", "-f", w.abs .. "/probe-link" }, timeout_ms = 5000 }
+if not linked then T:skip("could-not-run:no-symlinks") end
 -- `arm <name>` is a pass and `NOT <name>` a failure, for a name that says what must not happen too.
 local r = proc.run{ argv = { SH, "-s", "--", w.abs, ROOT }, cwd = w.abs, stdin = SCRIPT, env = { PATH = env.get("PATH"), HOME = w.abs }, env_unset = { "TILLANDSIAS_*", "CODEX_*" }, timeout_ms = 120000 }
 local o, n = "\n" .. (r.stdout or ""):gsub("\r", ""), 0

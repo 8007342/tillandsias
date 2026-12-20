@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-fleet-message-carries-a-traceparent-as-its-own-field
+    order: 2995-5qfh
+    status: in_progress
+    kind: enhancement
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [rust, messaging]
+    related: [1506-3xu7, 1506-ssb5, 2995-rs36]
+    owned_files: [crates/tillandsias-msg/src/shape.rs, crates/tillandsias-msg/src/store.rs, crates/tillandsias-plan/src/msg_store.rs, images/default/config-overlay/mcp/forge-plan.sh]
+    title: "A fleet message carries a W3C traceparent beside its body"
+    context: |
+      Agents that hand work to each other need one trace id across sessions. Written into the body it uses up part
+      of the 600 bytes. The Lean project's design (8007342/lean, openspec/changes/lean-local-experts-runtime/design.md,
+      section 15.6) asks for a field of its own. Assigned by the coordinator on 2026-12-20.
+    next_action: "add the optional envelope field, the send flag, the recv header and the msg_send argument"
+    exit_criteria:
+      - "a valid traceparent given to msg_send reaches the recipient's msg_recv output, with a body of exactly 600 bytes"
+      - "an invalid traceparent is dropped and the message is still delivered, also when a lane writes its outbox file directly"
+      - "a message without one is stored and printed exactly as before"
+    verifiable_closure: "litmus:fleet-msg-mcp"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T08:36:56Z", host: doris, summary: "assigned by the coordinator, claimed at filing"}

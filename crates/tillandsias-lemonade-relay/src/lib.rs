@@ -108,6 +108,9 @@ enum BodyKind {
     Media,
 }
 
+/// Longest wait for the host's memory counters inside one `/health` answer.
+const STATS_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// One allowlisted route.
 #[derive(Debug)]
 struct Route {
@@ -367,6 +370,8 @@ struct LaneEntry {
 #[derive(Default)]
 pub struct LaneRegistry {
     lanes: Mutex<HashMap<String, LaneEntry>>,
+    /// Since when refreshes have not been answered; none while they are.
+    unconfirmed_since: Mutex<Option<std::time::Instant>>,
 }
 
 impl LaneRegistry {
@@ -384,6 +389,20 @@ impl LaneRegistry {
             next.insert(lane, LaneEntry { token, gates });
         }
         *lanes = next;
+        *self.unconfirmed() = None;
+    }
+
+    fn unconfirmed(&self) -> std::sync::MutexGuard<'_, Option<std::time::Instant>> {
+        self.unconfirmed_since
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// How long the table has gone unconfirmed, once that is too long to trust.
+    fn stale(&self) -> Option<Duration> {
+        self.unconfirmed()
+            .map(|t| t.elapsed())
+            .filter(|age| *age > LANES_MAX_STALE)
     }
 
     /// Mint (or rotate) a credential locally. Production credentials come
@@ -581,6 +600,7 @@ const HEALTH_MODEL_FIELDS: &[&str] = &[
     "model_name",
     "type",
     "slot_pool",
+    "device",
     "is_busy",
     "is_streaming",
     "pinned",
@@ -601,6 +621,19 @@ pub fn health_with_profile(projected: String, profile: Option<&str>) -> String {
     match serde_json::from_str::<serde_json::Value>(&projected) {
         Ok(serde_json::Value::Object(mut m)) => {
             m.insert("tillandsias_profile".into(), p.into());
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => projected,
+    }
+}
+
+/// The projected `/health` plus the GPU job state (2918-ciqi) as
+/// `tillandsias_gpu_job`; unchanged when the host makes no room for jobs.
+pub fn health_with_gpu_job(projected: String, job: Option<serde_json::Value>) -> String {
+    let parsed = serde_json::from_str::<serde_json::Value>(&projected);
+    match (job, parsed) {
+        (Some(job), Ok(serde_json::Value::Object(mut m))) => {
+            m.insert("tillandsias_gpu_job".into(), job);
             serde_json::Value::Object(m).to_string()
         }
         _ => projected,
@@ -642,6 +675,14 @@ pub fn project_health(body: &[u8]) -> Result<String, String> {
                         .filter(|x| x.is_string() || x.is_boolean())
                         .map(|x| ((*k).to_string(), x.clone()))
                 })
+                .chain(
+                    // 2918-gnyp: the context it was loaded with, nothing else
+                    // from recipe_options.
+                    m.get("recipe_options")
+                        .and_then(|o| o.get("ctx_size"))
+                        .filter(|n| n.is_u64())
+                        .map(|n| ("ctx_size".to_string(), n.clone())),
+                )
                 .collect::<serde_json::Map<_, _>>()
                 .into()
         })
@@ -1092,6 +1133,75 @@ pub fn busy_hint(reason: &str, secs: u64) -> String {
 
 /// How often an unknown preamble may trigger a lane refresh.
 const LANE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(500);
+/// How long a refresh may hold a request. Past it the last known lanes serve,
+/// as they do when a refresh fails (2956-4v9z).
+const LANE_REFRESH_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long the last known lanes serve while refreshes go unanswered. Past it
+/// new requests are refused, so a stopped forge's credential cannot outlive an
+/// unreachable guest. Long enough for a guest that recovers within several
+/// refreshes; a Windows connect that hangs ends after 5 s (795-tb4a).
+/// Counted from the first unanswered refresh, not from the last good one: an
+/// idle lane asks for none, and one hang must not refuse it.
+const LANES_MAX_STALE: Duration = Duration::from_secs(60);
+/// How long a kept connection may take to answer before a new one is dialled.
+const KEPT_ASK_TIMEOUT: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+struct LaneRefresh {
+    /// When the last refresh ended, not when it began: one that hung must not
+    /// let each request waiting behind it start another.
+    ended: Option<std::time::Instant>,
+    /// A refresh that outlived its timeout, and its start. One runs at a time.
+    hanging: Option<(
+        std::time::Instant,
+        tokio::task::JoinHandle<io::Result<LaneSnapshot>>,
+    )>,
+}
+
+/// One connection kept open between asks (2956-4v9z). Each new Windows-to-guest
+/// connection needs 512 KiB of contiguous guest memory, and on a fragmented
+/// guest that allocation fails and the dial hangs.
+pub struct Kept<C> {
+    slot: tokio::sync::Mutex<Option<C>>,
+}
+
+impl<C> Default for Kept<C> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<C> Kept<C> {
+    pub const fn new() -> Self {
+        Self {
+            slot: tokio::sync::Mutex::const_new(None),
+        }
+    }
+
+    /// Ask over the kept connection; when there is none, or it fails or is
+    /// slow, dial a new one and keep that. `ask` hands the connection back
+    /// only with a good answer, so a broken one is never kept.
+    pub async fn ask<T, D, A>(
+        &self,
+        dial: impl FnOnce() -> D,
+        ask: impl Fn(C) -> A,
+    ) -> io::Result<T>
+    where
+        D: Future<Output = io::Result<C>>,
+        A: Future<Output = io::Result<(C, T)>>,
+    {
+        let mut slot = self.slot.lock().await;
+        if let Some(c) = slot.take()
+            && let Ok(Ok((c, t))) = tokio::time::timeout(KEPT_ASK_TIMEOUT, ask(c)).await
+        {
+            *slot = Some(c);
+            return Ok(t);
+        }
+        let (c, t) = ask(dial().await?).await?;
+        *slot = Some(c);
+        Ok(t)
+    }
+}
 
 pub struct Relay {
     config: RelayConfig,
@@ -1100,10 +1210,11 @@ pub struct Relay {
     /// One at a time across all lanes for the serialised routes.
     media_gate: Arc<Semaphore>,
     lane_source: Option<Arc<dyn LaneSource>>,
-    last_refresh: tokio::sync::Mutex<Option<std::time::Instant>>,
+    lane_refresh: tokio::sync::Mutex<LaneRefresh>,
     embed_guard: Option<EmbedGuard>,
     admission: Option<Arc<dyn LoadAdmission>>,
     chat_guard: Option<Arc<ChatGuard>>,
+    host_ram: Option<Arc<dyn memory::HostRamMeter>>,
     observer: Option<Arc<dyn ResultObserver>>,
 }
 
@@ -1165,10 +1276,11 @@ impl Relay {
             catalog,
             media_gate: Arc::new(Semaphore::new(1)),
             lane_source: None,
-            last_refresh: tokio::sync::Mutex::new(None),
+            lane_refresh: Default::default(),
             embed_guard: None,
             admission: None,
             chat_guard: None,
+            host_ram: None,
             observer: None,
         }
     }
@@ -1184,6 +1296,13 @@ impl Relay {
     /// routes (order 2683-g4e6).
     pub fn with_chat_guard(mut self, guard: Arc<ChatGuard>) -> Self {
         self.chat_guard = Some(guard);
+        self
+    }
+
+    /// Add the host's free memory to `/health` (order 2918-gnyp), read on each
+    /// call. Without a meter nothing extra is read or said.
+    pub fn with_host_ram(mut self, meter: Arc<dyn memory::HostRamMeter>) -> Self {
+        self.host_ram = Some(meter);
         self
     }
 
@@ -1255,20 +1374,50 @@ impl Relay {
         }
     }
 
-    /// Re-read the guest's lanes, at most once per interval.
+    /// Re-read the guest's lanes, at most once per interval, and never holding
+    /// a request longer than [`LANE_REFRESH_TIMEOUT`].
     async fn refresh_lanes(&self) {
         let Some(source) = &self.lane_source else {
             return;
         };
-        let mut last = self.last_refresh.lock().await;
-        if last.is_some_and(|t| t.elapsed() < LANE_REFRESH_MIN_INTERVAL) {
+        let mut state = self.lane_refresh.lock().await;
+        // A late answer is dropped: the lanes may have changed since.
+        if let Some((began, fetch)) = state.hanging.take()
+            && !fetch.is_finished()
+        {
+            if began.elapsed() <= LANES_MAX_STALE {
+                self.lanes.unconfirmed().get_or_insert(began);
+                state.hanging = Some((began, fetch));
+                return;
+            }
+            // One that never ends must not block every later refresh.
+            fetch.abort();
+        }
+        if state
+            .ended
+            .is_some_and(|t| t.elapsed() < LANE_REFRESH_MIN_INTERVAL)
+        {
             return;
         }
-        *last = Some(std::time::Instant::now());
-        match source.fetch().await {
-            Ok(snap) => self.lanes.replace_all(snap.lanes),
-            Err(e) => tracing::warn!(error = %e, "lemonade relay: lane refresh failed"),
+        let source = source.clone();
+        let began = std::time::Instant::now();
+        let mut fetch = tokio::spawn(async move { source.fetch().await });
+        let answer = tokio::time::timeout(LANE_REFRESH_TIMEOUT, &mut fetch).await;
+        if !matches!(answer, Ok(Ok(Ok(_)))) {
+            self.lanes.unconfirmed().get_or_insert(began);
         }
+        match answer {
+            Ok(Ok(Ok(snap))) => self.lanes.replace_all(snap.lanes),
+            Ok(Ok(Err(e))) => tracing::warn!(error = %e, "lemonade relay: lane refresh failed"),
+            Ok(Err(e)) => tracing::warn!(error = %e, "lemonade relay: lane refresh failed"),
+            Err(_) => {
+                tracing::warn!(
+                    "lemonade relay: lane refresh still waiting for the guest; serving the last known lanes"
+                );
+                state.hanging = Some((began, fetch));
+            }
+        }
+        state.ended = Some(std::time::Instant::now());
     }
 
     async fn serve_inner<S>(&self, mut guest: S, initial: Vec<u8>)
@@ -1322,6 +1471,20 @@ impl Relay {
                     let body = health_with_residency(
                         body,
                         self.chat_guard.as_ref().and_then(|g| g.residency()),
+                    );
+                    let body = match &self.host_ram {
+                        Some(meter) => {
+                            let stats = self.upstream_stats().await;
+                            memory::health_with_memory(
+                                body,
+                                memory::host_memory(stats.as_deref(), meter.measure()),
+                            )
+                        }
+                        None => body,
+                    };
+                    let body = health_with_gpu_job(
+                        body,
+                        self.chat_guard.as_ref().and_then(|g| g.gpu_job_state()),
                     );
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
@@ -1434,6 +1597,25 @@ impl Relay {
             }
         } else {
             None
+        };
+        // 5a. Room for a GPU job (2918-ciqi), held until the reply ends.
+        let _gpu_job = match (&self.chat_guard, &checked.model) {
+            (Some(guard), Some(model)) if route.starts_with("/api/v1/images/") => {
+                let free = match guard.gpu_job_state() {
+                    Some(_) => self.free_gpu_mib().await,
+                    None => None,
+                };
+                match guard.begin_gpu_job(model, free).await {
+                    Ok(permit) => permit,
+                    Err(busy) => {
+                        tracing::warn!(%lane, route, %model, reason = %busy.reason, "lemonade relay: busy, try again");
+                        let _ = guest.write_all(&busy_response(&busy)).await;
+                        let _ = guest.shutdown().await;
+                        return;
+                    }
+                }
+            }
+            _ => None,
         };
         // 5b. Embed residency (2560-erpl): fail closed with the same named 403
         // as a withheld model, before any byte reaches Lemonade.
@@ -1581,6 +1763,40 @@ impl Relay {
 
     /// `GET /api/v1/health` from the fixed upstream, projected (2587-rbsy).
     async fn upstream_health(&self) -> io::Result<String> {
+        let body = self.upstream_get("/api/v1/health").await?;
+        project_health(&body).map_err(io::Error::other)
+    }
+
+    /// Lemonade's `/system-stats` body, or None. Bounded: the counters are an
+    /// extra, so a slow answer never holds `/health` back (doris: 6-13 ms).
+    async fn upstream_stats(&self) -> Option<Vec<u8>> {
+        let read = self.upstream_get("/api/v1/system-stats");
+        match tokio::time::timeout(STATS_TIMEOUT, read).await {
+            Ok(Ok(body)) => Some(body),
+            Ok(Err(e)) => {
+                tracing::debug!(error = %e, "lemonade relay: /system-stats unavailable");
+                None
+            }
+            Err(_) => {
+                tracing::debug!("lemonade relay: /system-stats timed out");
+                None
+            }
+        }
+    }
+
+    /// The most free memory on one GPU now, less the display reserve.
+    async fn free_gpu_mib(&self) -> Option<u64> {
+        let ram = self.host_ram.as_ref()?.measure();
+        let stats = self.upstream_stats().await;
+        memory::host_memory(stats.as_deref(), ram)["gpus"]
+            .as_array()?
+            .iter()
+            .filter_map(|g| g["free_mib"].as_u64())
+            .max()
+    }
+
+    /// One JSON GET from the fixed upstream; `path` is never a guest's.
+    async fn upstream_get(&self, path: &'static str) -> io::Result<Vec<u8>> {
         let mut sock = tokio::time::timeout(
             self.config.connect_timeout,
             tokio::net::TcpStream::connect(self.config.upstream),
@@ -1589,7 +1805,7 @@ impl Relay {
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connect timeout"))??;
         sock.write_all(
             format!(
-                "GET /api/v1/health HTTP/1.1\r\nHost: {host}\r\n\
+                "GET {path} HTTP/1.1\r\nHost: {host}\r\n\
                  Accept: application/json\r\nConnection: close\r\n\r\n",
                 host = upstream_host_header(self.config.upstream)
             )
@@ -1607,11 +1823,10 @@ impl Relay {
             }
             raw.extend_from_slice(&chunk[..n]);
             if raw.len() > JSON_BODY_CAP {
-                return Err(io::Error::other("health response too large"));
+                return Err(io::Error::other(format!("{path} response too large")));
             }
         }
-        let body = response_body(&raw).map_err(io::Error::other)?;
-        project_health(&body).map_err(io::Error::other)
+        response_body(&raw).map_err(io::Error::other)
     }
 
     async fn approved(&self) -> io::Result<BTreeSet<String>> {
@@ -1680,6 +1895,10 @@ impl Relay {
         // stopped forge's revocation) take effect on the next request rather
         // than lingering in the tray. Rate-limited inside.
         self.refresh_lanes().await;
+        if let Some(age) = self.lanes.stale() {
+            tracing::warn!("note:relay-lanes-stale:{}", age.as_secs());
+            return None;
+        }
         let gates = self.lanes.verify(lane, token)?;
         Some((lane.to_string(), gates, buf[nl + 1..].to_vec()))
     }
@@ -1904,8 +2123,10 @@ pub fn opted_in_from(value: Option<&str>) -> bool {
 /// covers two lanes at their bound, reads included (2753-q6mt): four let one
 /// lane's answers leave none for its own /health read.
 pub const PARKED_DIALS: usize = 2 * (MAX_LANE_SLOTS + PER_LANE_READS) as usize;
-/// Capped backoff between failed dials (the guest may be booting): 1, 2, 4,
-/// then 8 s; back to 1 s after a successful dial.
+/// Capped backoff between failed dials (the guest may be booting): 1, 2, 4, 8,
+/// 16, then 30 s; back to 1 s after a successful dial. Each Windows dial starts
+/// an `hcsdiag`, and an unanswered one now fails after 5 s (795-tb4a), so a
+/// lower cap would start them about once a second across the pool.
 #[derive(Debug)]
 pub struct DialBackoff {
     next: Duration,
@@ -1913,7 +2134,7 @@ pub struct DialBackoff {
 
 impl DialBackoff {
     pub const FIRST: Duration = Duration::from_secs(1);
-    pub const MAX: Duration = Duration::from_secs(8);
+    pub const MAX: Duration = Duration::from_secs(30);
 
     /// The delay before the next attempt, then double it up to the cap.
     pub fn next_delay(&mut self) -> Duration {
@@ -2041,6 +2262,7 @@ async fn dial_worker<D, F, S>(
 
 pub mod chat;
 pub mod embed;
+pub mod memory;
 pub use chat::{
     AdmitError, ChatGuard, ChatPermit, ChatPolicy, RoomCheck, chat_load_body,
     chat_load_body_with_args,

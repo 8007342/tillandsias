@@ -1,5 +1,5 @@
 #!/usr/bin/env -S tillandsias-plan script run
--- @env PATH
+-- @env PATH OS
 -- @trace order:1977-xpus, spec:git-mirror-service
 --
 -- test-git-mirror-warm-start-keeps-tracking-refs.lua — a warm mirror start
@@ -48,16 +48,17 @@ local blk = table.concat(block, "\n")
 arm("0 premise: the origin-setup block was cut and configures origin",
     #block > 3 and blk:find("origin", 1, true) ~= nil and block[#block] == "    fi", #block)
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local fixture = require "common.fixture"
+local root = fixture.repo_root()  -- a path native git can read too: `pwd -P` says /c/... in Git Bash (830-t4qp)
 local REL = "target/plan-scratch/mirror-warm-" .. tostring(time.now_ms())
 local ABS = root .. "/" .. REL
 fs.mkdir(REL)
 fs.write(REL .. "/block.sh", blk .. "\n")
-local ENV = { PATH = "/usr/bin:/bin", HOME = ABS, GIT_CONFIG_NOSYSTEM = "1" }
+local ENV = { PATH = env.get("OS") == "Windows_NT" and env.get("PATH") or "/usr/bin:/bin", HOME = ABS, GIT_CONFIG_NOSYSTEM = "1" }
 
 local function sh(script)
     fs.write(REL .. "/run.sh", "set -e\n" .. script .. "\n")
-    return proc.run{ argv = { "/bin/bash", ABS .. "/run.sh" }, env = ENV, timeout_ms = 30000 }
+    return proc.run{ argv = { fixture.posix_shell("/bin/bash"), ABS .. "/run.sh" }, env = ENV, timeout_ms = 30000 }
 end
 -- one mirror start: the real block, with this URL
 local function start(repo, url)

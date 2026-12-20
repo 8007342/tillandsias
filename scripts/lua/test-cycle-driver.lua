@@ -24,6 +24,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("cycle-driver")
 local SH = fixture.posix_shell()
+if not fixture.makes_links() then T:skip("no-symlinks-on-this-host (the PATH without flock is made of links to the tools)") end
 local DRIVER = fs.read("scripts/tillandsias-cycle-driver.sh")
 local NEUTERED
 do

@@ -18,6 +18,7 @@ for _, p in ipairs{ "images/default/vault-cli.sh", "images/git/vault-cli.sh" } d
 local W = T:scratch()
 fs.mkdir(W.rel .. "/bin")
 local FAKE = "token-that-must-never-enter-curl-argv"
+if not fixture.keeps_modes() then T:skip("no-unix-file-modes (the stub curl refuses a header file that is not 0600)") end
 fs.write(W.rel .. "/ca.crt", "fixture-ca\n")
 fs.write(W.rel .. "/vault-token", FAKE .. "\n")
 fs.write(W.rel .. "/want-header", "X-Vault-Token: " .. FAKE .. "\n")

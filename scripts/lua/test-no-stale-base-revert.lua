@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
--- @trace spec:meta-orchestration, order:1000-rqmx, order:2328-r8qf, order:2659-93p6
+-- @trace spec:meta-orchestration, order:1000-rqmx, order:2328-r8qf, order:2659-93p6, order:2533-sbrv
 --
 -- test-no-stale-base-revert.lua — a forced push from a stale base is refused before it reverts
 -- other hosts' files, and the same commit rebased is accepted. Ported from the .sh of the same
@@ -18,6 +18,11 @@
 --   8 CONTROL a stale base that would undo that archive is still refused
 --   9 CONTROL a stale base that would undo a PURE rename is refused (the diff side needs
 --     --no-renames as much as the log side)
+--  10 a fast-forward whose MERGE commit deleted a file is accepted: 2533-sbrv, measured at the
+--     v56.11.30.1 promotion
+--  11 CONTROL a merge of trunk that drops trunk's new file (-s ours) is still refused
+--  12 CONTROL landing that merge on trunk (first parent trunk, as the land queue does) is
+--     refused too: the landing merge must not explain the revert it carries in
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-no-stale-base-revert.lua
 -- Verdict: ok:no-stale-base-revert:<n> arms | violation:...
@@ -86,6 +91,20 @@ git checkout -q main && pre2="$(git rev-parse HEAD)" && mkdir -p moved && git mv
 git -c core.hooksPath=/dev/null push -q origin main main:refs/heads/work/3-cccc 2>/dev/null || exit 98
 git checkout -q -b work/3-cccc "$pre2" && echo t >t.txt && git add -A && git commit -qm "stale work 3"
 try stalemove git push --force origin work/3-cccc
+# 2533-sbrv: the deletion is made by the MERGE commit itself; git log lists no paths for a merge.
+git checkout -q main && git checkout -q -b topic && echo t >topic.txt && git add -A && git commit -qm "topic"
+git checkout -q main && echo m >m.txt && git add -A && git commit -qm "main moves"
+git merge -q --no-ff --no-commit topic >/dev/null 2>&1 && git rm -q trunk_c && git commit -qm "merge topic, drop trunk_c" || exit 99
+try mergedeletes git push origin main
+# CONTROL 3: the ref merged trunk but kept only its own tree, so trunk_f would be reverted.
+git checkout -q -b work/4-dddd && echo d >d.txt && git add -A && git commit -qm "work 4"
+git checkout -q main && echo f >trunk_f && git add -A && git commit -qm "trunk_f"
+git -c core.hooksPath=/dev/null push -q origin main main:refs/heads/work/4-dddd 2>/dev/null || exit 100
+git checkout -q work/4-dddd && git merge -q -s ours --no-edit main >/dev/null 2>&1 || exit 101
+try oursmerge git push origin work/4-dddd
+git checkout -q main && git -c core.hooksPath=/dev/null push -q origin main 2>/dev/null || exit 102
+git merge -q --no-ff --no-edit work/4-dddd >/dev/null 2>&1 || exit 103
+try landmerge git push origin main
 exit 0
 ]==]
 local r = T:run{ SH, "-s", "--", ROOT .. "/scripts/hooks/pre-push-no-stale-base-revert.sh", cwd = d.abs, stdin = SCRIPT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000 }
@@ -114,4 +133,12 @@ T:arm("8 CONTROL a stale base reverting that archive is still refused, naming th
 local _, vout, vwhy = got("stalemove")
 T:arm("9 CONTROL a stale base undoing a PURE rename is refused too (the diff must not pair it as R)",
     refused("stalemove") and text.contains(vout, "moved/trunk_b"), vwhy)
+local drc, _, dwhy = got("mergedeletes")
+T:arm("10 a fast-forward whose merge commit deleted a file is accepted (2533-sbrv)", drc == "0", dwhy)
+local _, oout, owhy = got("oursmerge")
+T:arm("11 CONTROL a merge that drops trunk's new file is still refused, naming it",
+    refused("oursmerge") and text.contains(oout, "trunk_f"), owhy)
+local _, lout, lwhy = got("landmerge")
+T:arm("12 CONTROL landing that merge on trunk is refused too, naming it",
+    refused("landmerge") and text.contains(lout, "trunk_f"), lwhy)
 T:finish()

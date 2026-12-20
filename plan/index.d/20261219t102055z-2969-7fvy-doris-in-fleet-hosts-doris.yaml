@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: doris-bare-metal-labels-in-fleet-hosts
+    order: 2969-7fvy
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [plan, methodology]
+    related: [1588-27v3, 2538-fagt]
+    title: "doris cannot claim a row: packet_discipline.fleet_hosts lists only doris-forge"
+    context: |
+      set-field refused doris's claim of 2538-fagt with unknown-host. Other hosts are listed bare and as <host>-<os>.
+      The coordinator asked for both `doris` and `doris-windows` on 2026-12-19.
+    next_action: "add both labels beside doris-forge"
+    exit_criteria:
+      - "set-field accepts an in_progress claim from doris and from doris-windows"
+    verifiable_closure: "the claim of 2538-fagt by doris is refused before the change and accepted after it"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-19T10:20:55Z", host: doris, summary: "claim of 2538-fagt refused; the coordinator agreed to add both labels"}

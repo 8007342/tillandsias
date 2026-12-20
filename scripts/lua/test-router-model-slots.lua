@@ -17,6 +17,9 @@
 --   6 TWOLOADS  turns on two different cold models: the loads never overlap
 --   7 ABORT     a turn whose client leaves while it waits for a slot gives its
 --               place up, and the next turn is served
+--   8 DEPTH     2918-gnyp: each router.decision says how many turns still wait
+--               for the model when its own finished: three turns on a one-slot
+--               model say 1, 0, 0; four on a four-slot model all say 0
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-model-slots.lua
 -- Verdict: ok:router-model-slots:<n> arms | violation:router-model-slots:<n>-failed
@@ -53,6 +56,7 @@ fs.write(REL .. "/roles.json", json.encode({ profiles = { windows = { max_reside
 fs.write(REL .. "/drive.mjs", table.concat({
     'import http from "node:http";',
     'import { spawn } from "node:child_process";',
+    'import { readFileSync, writeFileSync } from "node:fs";',
     'const [router, roles, basePort] = process.argv.slice(2);',
     'const ALL = ["' .. FOUR .. '", "' .. ONE .. '", "' .. FAT .. '", "' .. COLD2 .. '"];',
     'const wait = ms => new Promise(r => setTimeout(r, ms));',
@@ -78,7 +82,8 @@ fs.write(REL .. "/drive.mjs", table.concat({
     'await new Promise(r => stub.listen(Number(basePort), "127.0.0.1", r));',
     'const rp = Number(basePort) + 1;',
     'const env = { ...process.env, OPENCODE_ROUTER_PORT: String(rp), TILLANDSIAS_LEMONADE_URL: `http://127.0.0.1:${basePort}/api/v1`,',
-    '  OPENCODE_ROUTER_HOST_PROFILE: "windows", OPENCODE_ROUTER_BACKOFF_UNIT_MS: "20", OPENCODE_ROUTER_ROLES_FILE: roles, OPENCODE_ROUTER_CLOUD_FILE: roles + ".none" };',
+    '  OPENCODE_ROUTER_HOST_PROFILE: "windows", OPENCODE_ROUTER_BACKOFF_UNIT_MS: "20", OPENCODE_ROUTER_ROLES_FILE: roles, OPENCODE_ROUTER_CLOUD_FILE: roles + ".none", OPENCODE_ROUTER_METRICS_SOCKET: "", OPENCODE_ROUTER_DECISION_FILE: roles + ".dec" };',
+    'const depths = async n => { for (let i = 0; i < 50; i++) { let d = []; try { d = readFileSync(roles + ".dec", "utf8").trim().split("\\n").map(l => JSON.parse(l)); } catch {} if (d.length >= n) { writeFileSync(roles + ".dec", ""); return d.map(x => x.queue_depth ?? null); } await wait(50); } return []; };',
     'for (const k of Object.keys(env)) if (/^https?_proxy$/i.test(k)) delete env[k];',
     'const r = spawn(process.execPath, [router], { env, stdio: "ignore" });',
     'const at = `http://localhost:${rp}`;',
@@ -87,8 +92,8 @@ fs.write(REL .. "/drive.mjs", table.concat({
     '  body: JSON.stringify({ model, messages: [{ role: "user", content: name }] }) }); return (await x.text()).includes("SERVED"); } catch { return false; } };',
     'const snap = ok => ({ ok: ok.filter(Boolean).length, maxRun, maxReads, nReads, nLoads, maxLoads, served });',
     'const out = {};',
-    'reset(ALL); out.overlap = snap(await Promise.all(["a", "b", "c", "d"].map(n => turn("code", n))));',
-    'reset(ALL); out.one = snap(await Promise.all(["a", "b", "c"].map(n => turn("fast", n))));',
+    'reset(ALL); out.overlap = snap(await Promise.all(["a", "b", "c", "d"].map(n => turn("code", n)))); out.overlap.depths = await depths(4);',
+    'reset(ALL); out.one = snap(await Promise.all(["a", "b", "c"].map(n => turn("fast", n)))); out.one.depths = await depths(3);',
     'reset(ALL); out.fat = snap(await Promise.all(["a", "b"].map(n => turn("think", n))));',
     'reset([]); out.load = snap(await Promise.all(["a", "b", "c", "d"].map(n => turn("code", n))));',
     'reset([]); out.two = snap(await Promise.all([turn("code", "a"), turn("delegate", "b")]));',
@@ -116,6 +121,9 @@ arm("5 LOAD four turns on a cold model send one load", r.load.ok == 4 and r.load
 arm("6 TWOLOADS two cold models never load at once", r.two.ok == 2 and r.two.nLoads == 2 and r.two.maxLoads == 1, got("two"))
 local sent = table.concat(r.abort.served or {}, ",")
 arm("7 ABORT a turn that leaves while waiting gives its place up", r.abort.ok == 2 and sent == "first,last", got("abort"))
+arm("8 DEPTH a finished turn says how many still wait for its model",
+    json.encode(r.one.depths) == "[1,0,0]" and json.encode(r.overlap.depths) == "[0,0,0,0]",
+    json.encode(r.one.depths) .. " " .. json.encode(r.overlap.depths))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

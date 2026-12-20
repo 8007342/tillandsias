@@ -29,6 +29,7 @@ for _, p in ipairs{ "podman", "wsl" } do
     fs.write(d.rel .. "/bin/" .. p, "#!/bin/sh\necho \"STUB-" .. p .. " $*\"\n")
     T:must{ "chmod", "+x", d.abs .. "/bin/" .. p }
 end
+-- store-wide-podman: the podman here is a stub
 local SOFT, WSL = { d.abs .. "/bin/podman", "system", "reset", "--force" }, { d.abs .. "/bin/wsl", "--unregister" }
 local function cat(a, ...)
     local l = {}

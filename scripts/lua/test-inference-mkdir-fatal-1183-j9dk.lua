@@ -40,6 +40,10 @@ end
 local GUARD = SRC:sub(a + 1, z)
 T:arm("3 the diagnosis prints the uid and the mount's owner", text.contains(GUARD, "id -u") and text.contains(GUARD, 'ls -ldn "$OLLAMA_MODELS"'), GUARD)
 T:arm("4 both ownership orders are cited", text.contains(GUARD, "order 313") and text.contains(GUARD, "1183-j9dk"), GUARD)
+if not fixture.keeps_modes() then
+    out.line("skip: 5 6 a directory cannot be made unwritable here (Windows)")
+    T:finish()
+end
 local function run(guard)
     local d = T:scratch()
     fs.mkdir(d.rel .. "/models"); fs.write(d.rel .. "/guard.sh", guard .. "\n")

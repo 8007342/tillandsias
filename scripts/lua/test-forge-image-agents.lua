@@ -20,6 +20,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("forge-image-agents")
+if not fixture.which("podman") then verdict.could_not_run("forge-image-agents", "no podman on this host") end
 local E = { PATH = env.get("PATH"), HOME = env.get("HOME"), XDG_RUNTIME_DIR = env.get("XDG_RUNTIME_DIR") }
 local function podman(...)
     return proc.run{ argv = { "podman", ... }, env = E, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }

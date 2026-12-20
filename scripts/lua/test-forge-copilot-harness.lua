@@ -28,7 +28,9 @@
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-copilot-harness.lua
 -- Verdict: ok:forge-copilot-harness:6 arms | violation:forge-copilot-harness:<n>-failed
 
+local fixture = require "common.fixture"
 local NAME = "forge-copilot-harness"
+local SH = fixture.posix_shell()
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
 local ROOT = text.trim(top.stdout or "")
 if top.code ~= 0 or ROOT == "" then verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer") end
@@ -62,6 +64,10 @@ fs.write(REL .. "/bin/npm", '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$NPM_L
 fs.write(REL .. "/drive.sh", table.concat({
     "#!/usr/bin/env bash",
     'lib="$1"; mode="$2"; shift 2',
+    -- Set here: a PATH argument from a native Windows runner is not translated.
+    'PATH="$(cd "$(dirname "$0")" && pwd)/bin:$PATH"; export PATH',
+    -- GNU tar on Windows reads "C:/..." as host:path, so the library gets the POSIX spelling.
+    'mkdir -p "$TILLANDSIAS_HARNESS_RELEASE_DIR"; TILLANDSIAS_HARNESS_RELEASE_DIR="$(cd "$TILLANDSIAS_HARNESS_RELEASE_DIR" && pwd)"',
     'trace_lifecycle() { printf "trace:%s:%s\\n" "$1" "$2" >&2; }',
     "_clear_stale_npm_staging() { :; }",
     "harness_record_last_good() { :; }",
@@ -82,7 +88,7 @@ proc.run({ argv = { "chmod", "+x", ABS .. "/bin/uname", ABS .. "/bin/curl", ABS 
 fs.mkdir(REL .. "/tgz")
 fs.write(REL .. "/tgz/copilot", "#!/usr/bin/env bash\necho GitHub Copilot CLI " .. LATEST .. ".\n")
 proc.run({ argv = { "chmod", "+x", ABS .. "/tgz/copilot" } })
-proc.run({ argv = { "tar", "-czf", ABS .. "/fake.tgz", "-C", ABS .. "/tgz", "copilot" } })
+proc.run({ argv = { "tar", "-czf", "../fake.tgz", "copilot" }, cwd = ABS .. "/tgz" }) -- relative: Git's tar reads C:/ as a host
 local FAKE = ((proc.run({ argv = { "sha256sum", ABS .. "/fake.tgz" } }).stdout) or ""):match("^(%x+)") or ""
 local OTHER = string.rep("a", 64)
 local function api(sums)
@@ -103,21 +109,21 @@ local function run(mode, args, json, sums, cpu)
     n = n + 1
     local rel = REL .. "/c" .. n
     fs.mkdir(rel .. "/home")
-    local argv = { "env",
-        "PATH=" .. ABS .. "/bin:" .. (env.get("PATH") or "/usr/bin:/bin"),
-        "HOME=" .. ROOT .. "/" .. rel .. "/home",
-        "TILLANDSIAS_HARNESS_RELEASE_DIR=" .. ROOT .. "/" .. rel .. "/rel",
-        "NPM_CONFIG_PREFIX=" .. ROOT .. "/" .. rel .. "/npm",
-        "CURL_LOG=" .. ROOT .. "/" .. rel .. "/curl.log",
-        "NPM_LOG=" .. ROOT .. "/" .. rel .. "/npm.log",
-        "LANE_LOG=" .. ROOT .. "/" .. rel .. "/lane.log",
-        "FAKE_JSON=" .. ABS .. "/" .. (json or "api-sums.json"),
-        "FAKE_SUMS=" .. ABS .. "/" .. (sums or "sums-good.txt"),
-        "FAKE_TGZ=" .. ABS .. "/fake.tgz",
-        "TILLANDSIAS_CPUINFO=" .. ABS .. "/" .. (cpu or "avx2"),
-        "bash", ABS .. "/drive.sh", LIB, mode }
+    local vars = {
+        HOME = ROOT .. "/" .. rel .. "/home",
+        TILLANDSIAS_HARNESS_RELEASE_DIR = ROOT .. "/" .. rel .. "/rel",
+        NPM_CONFIG_PREFIX = ROOT .. "/" .. rel .. "/npm",
+        CURL_LOG = ROOT .. "/" .. rel .. "/curl.log",
+        NPM_LOG = ROOT .. "/" .. rel .. "/npm.log",
+        LANE_LOG = ROOT .. "/" .. rel .. "/lane.log",
+        FAKE_JSON = ABS .. "/" .. (json or "api-sums.json"),
+        FAKE_SUMS = ABS .. "/" .. (sums or "sums-good.txt"),
+        FAKE_TGZ = ABS .. "/fake.tgz",
+        TILLANDSIAS_CPUINFO = ABS .. "/" .. (cpu or "avx2"),
+    }
+    local argv = { SH, ABS .. "/drive.sh", LIB, mode }
     for _, a in ipairs(args or {}) do argv[#argv + 1] = a end
-    local r = proc.run({ argv = argv, timeout_ms = 60000 })
+    local r = proc.run({ argv = argv, env = vars, timeout_ms = 60000 })
     local function rd(f) local ok, s = pcall(fs.read, rel .. "/" .. f); return ok and (s or "") or "" end
     return {
         out = text.trim(r.stdout or ""), err = r.stderr or "",

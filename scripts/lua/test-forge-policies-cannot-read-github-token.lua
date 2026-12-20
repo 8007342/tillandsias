@@ -20,6 +20,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("forge-policies-cannot-read-github-token")
+if not fixture.which("podman") then verdict.could_not_run("forge-policies-cannot-read-github-token", "no podman on this host") end
 local E = { PATH = env.get("PATH"), HOME = env.get("HOME"), XDG_RUNTIME_DIR = env.get("XDG_RUNTIME_DIR") }
 local function podman(stdin, ...)
     return proc.run{ argv = { "podman", ... }, stdin = stdin, env = E, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000 }

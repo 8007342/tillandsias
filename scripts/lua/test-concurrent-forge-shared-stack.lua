@@ -1,5 +1,5 @@
 #!/usr/bin/env -S tillandsias-plan script run
--- @env PATH HOME TMPDIR RUSTUP_HOME CARGO_HOME
+-- @env PATH HOME TMPDIR RUSTUP_HOME CARGO_HOME DBUS_SESSION_BUS_ADDRESS
 -- @trace spec:podman-orchestration, spec:litmus-framework, order:443, order:666-qbjd
 --
 -- test-concurrent-forge-shared-stack.lua — concurrent forges must be safe
@@ -113,6 +113,11 @@ T:arm("1 second-forge ensure reuses the running shared containers", rc == 0, why
 d = case_env("case2a")
 T:must{ SHIM .. "/podman", "create", "--name", "tillandsias-projB-forge", "mock-forge-image", env = d.env, env_unset = UNSET }
 rc, log, why = run(d, LANE)
+-- 2968-fpqb: without a session bus the CA passphrase cannot be read, so every lane fails.
+-- Both signs are needed: a host that has a bus must still fail here.
+if rc ~= 0 and (env.get("DBUS_SESSION_BUS_ADDRESS") or "") == "" and has(log, "ca-key-pass-unavailable:read-failed") then
+    T:skip("could-not-run:no-session-bus")
+end
 T:arm("2a lane exits 0 with a created sibling", rc == 0, why)
 T:arm("2a cleanup names the created sibling lane",
     log:find("keeping shared stack alive; active lane container%(s%): .*tillandsias%-projB%-forge") ~= nil, why)

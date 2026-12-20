@@ -46,6 +46,9 @@ pub struct PreloadSet {
     pub chat: Vec<String>,
     /// `ctx_size` sent with every chat-model load (order 2611-m2w7).
     pub chat_ctx_size: u64,
+    /// 2918-evwy: a chat model's own ctx_size from its default (not
+    /// `_treatment`) param_set; a model without one loads at `chat_ctx_size`.
+    pub model_ctx: std::collections::BTreeMap<String, u64>,
     /// Per-model llama.cpp args from the profile (order 2708-mmnv).
     pub llamacpp_args: std::collections::BTreeMap<String, String>,
 }
@@ -142,19 +145,47 @@ pub fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
             }
         }
     }
+    let model_ctx = model_ctx_sizes(p, &chat);
     Ok(PreloadSet {
         models,
         max_resident: usize::try_from(max_resident).map_err(|e| e.to_string())?,
         chat,
         chat_ctx_size,
-        llamacpp_args: p
-            .get("llamacpp_args")
-            .and_then(|m| m.as_object())
-            .into_iter()
-            .flatten()
-            .filter_map(|(k, v)| v.as_str().map(|a| (k.clone(), a.to_string())))
-            .collect(),
+        model_ctx,
+        llamacpp_args: tillandsias_lemonade_relay::chat::profile_llamacpp_args(p),
     })
+}
+
+/// 2918-evwy: each chat model's ctx_size from its default param_set (an entry
+/// without `"_treatment": true`), the rule the Linux tray uses (2875-3w9v). A
+/// model with none, or a non-positive one, is absent.
+fn model_ctx_sizes(
+    p: &serde_json::Value,
+    chat: &[String],
+) -> std::collections::BTreeMap<String, u64> {
+    let mut out = std::collections::BTreeMap::new();
+    for f in p
+        .get("param_sets")
+        .and_then(|s| s.as_object())
+        .into_iter()
+        .flat_map(|s| s.values())
+    {
+        if f.get("_treatment").and_then(|t| t.as_bool()) == Some(true) {
+            continue;
+        }
+        let (Some(m), Some(ctx)) = (
+            f.get("model").and_then(|m| m.as_str()),
+            f.get("ctx_size")
+                .and_then(|c| c.as_u64())
+                .filter(|c| *c > 0),
+        ) else {
+            continue;
+        };
+        if chat.iter().any(|c| c == m) {
+            out.insert(m.to_string(), ctx);
+        }
+    }
+    out
 }
 
 /// ORDER 2683-g4e6: the relay's chat-guard policy from the same profile. The
@@ -179,9 +210,29 @@ pub fn chat_policy(
         Some(ctx),
         fat,
     );
+    for (m, c) in &set.model_ctx {
+        let c = u32::try_from(*c).map_err(|e| e.to_string())?;
+        policy.model_ctx.insert(m.clone(), c);
+    }
     policy.llamacpp_args = set.llamacpp_args;
     policy.profile = Some(profile.to_string());
     Ok(policy)
+}
+
+/// 2918-ciqi: the small chat models that may stand in for the big one during a
+/// GPU job, from the profile's `gpu_job_chat`. Empty (jobs run as before)
+/// unless `flag`, the host's TILLANDSIAS_GPU_JOB_CHAT, is exactly `1`.
+pub fn gpu_job_stand_ins(json: &str, profile: &str, flag: Option<&str>) -> Vec<String> {
+    if flag != Some("1") {
+        return Vec::new();
+    }
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    v["profiles"][profile]["gpu_job_chat"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.as_str().map(str::to_string))
+        .collect()
 }
 
 /// Every id Lemonade reports `downloaded: true`.
@@ -303,7 +354,8 @@ fn load_body(id: &str, set: &PreloadSet) -> String {
     if id == EMBED_DEFAULT_MODEL || EMBED_FALLBACK_ORDER.contains(&id) {
         embed_load_body(id)
     } else if set.chat.iter().any(|c| c == id) {
-        let mut v = serde_json::json!({ "model_name": id, "ctx_size": set.chat_ctx_size });
+        let ctx = set.model_ctx.get(id).copied().unwrap_or(set.chat_ctx_size);
+        let mut v = serde_json::json!({ "model_name": id, "ctx_size": ctx });
         if let Some(a) = set.llamacpp_args.get(id) {
             v["llamacpp_args"] = a.as_str().into();
         }

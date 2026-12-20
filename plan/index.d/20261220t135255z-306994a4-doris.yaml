@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: two-local-web-preview-tests-go-red-in-the-tray-listen-vsock-headless-suite
+    field: status
+    value: completed
+    ts: "2026-12-20T13:52:55Z"
+    host: doris
+
+events:
+  - packet_id: two-local-web-preview-tests-go-red-in-the-tray-listen-vsock-headless-suite
+    event:
+      type: completed
+      ts: "2026-12-20T13:52:55Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: b08f45ec42883c6058b0b381eb2e62daf65dd146
+  - packet_id: two-local-web-preview-tests-go-red-in-the-tray-listen-vsock-headless-suite
+    event:
+      type: note
+      ts: "2026-12-20T13:52:55Z"
+      host: doris
+      summary: |-
+        Both were already fixed on trunk: (A) b08f45ec4, imagegen_tool's test takes podman_seam_lock; (B) ba5554336, the TLS test uses a tmpfs scratch under /dev/shm. Checked on 90ec1186, Fedora VM, tray,listen-vsock suite, TMPDIR on ext4, XDG_RUNTIME_DIR unset: both tests passed in 5 of 5 runs. The same 15 other tests failed in every run; that run was as root, outside cargo and with TMPDIR inside HOME, and 3 of them are known to fail as root.

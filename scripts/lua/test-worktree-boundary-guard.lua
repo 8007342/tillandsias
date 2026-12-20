@@ -2,7 +2,7 @@
 -- @env PATH HOME
 -- @trace order:717-3bvv, order:725-bu54, order:771-wwzi, order:1247-b46r, spec:meta-orchestration, order:2347-fqm2
 --
--- test-worktree-boundary-guard.lua — scripts/meta-orchestration-worktree-guard.sh names a skipped
+-- test-worktree-boundary-guard.lua — scripts/lua/worktree-boundary-guard.lua names a skipped
 -- snapshot as a process fault, not as a stale temp path. Ported from the .sh of the same name.
 -- Everything runs in throwaway repos under target/plan-scratch.
 --
@@ -18,15 +18,16 @@
 local fixture = require "common.fixture"
 local T = fixture.new("worktree-boundary-guard")
 local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
-local GUARD = ROOT .. "/scripts/meta-orchestration-worktree-guard.sh"
-if not fs.exists("scripts/meta-orchestration-worktree-guard.sh") then T:refuse("guard-missing") end
+local GUARD = ROOT .. "/scripts/lua/worktree-boundary-guard.lua"
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary") end
 local work = T:scratch()
 
 local function guard(repo, args, subject)
-    local argv = { SH, subject or GUARD }
+    local argv = { PLAN, "script", "run", subject or GUARD }
     for _, a in ipairs(args) do argv[#argv + 1] = a end
     local r = proc.run{ argv = argv, cwd = repo, timeout_ms = 60000, env_unset = { "TILLANDSIAS_*" },
-        env = { PATH = env.get("PATH"), HOME = env.get("HOME") } }
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME"), PWD = repo } }
     return r.code, (r.stdout or "") .. (r.stderr or "")
 end
 local function git(repo, ...)
@@ -84,6 +85,30 @@ bystander("bystander")
 snap(R.abs, at("state-c"))
 T:arm("9 a directory that is no boundary is left alone", there("bystander/precious.txt"), "deleted")
 
+-- 2925-winj: a boundary is retired by the entries it is made of, never as a whole directory.
+snap(R.abs, at("state-d"))
+fs.write(work.rel .. "/state-d/mine.txt", "someone else's\n")
+fs.write(work.rel .. "/state-d/tmp/probe.log", "the cycle's own diagnostics\n")
+snap(R.abs, at("state-e"))
+T:arm("9 retiring leaves a file the guard did not create", there("state-d/mine.txt") and not there("state-d/startup")
+    and not there("state-d/tmp"), "deleted, or the boundary is still there")
+says("9 and that boundary still reads as superseded", R.abs, 3, "blocked:boundary-superseded", "verify", at("state-d"))
+-- The record is the bytes of every kind of dirty path, and any of them moving is caught.
+local K = new_repo("kinds")
+fs.write(K.rel .. "/big", string.rep("0123456789abcdef", 600000)) -- a diff past the 8 MiB capture cap
+fs.write(K.rel .. "/a name", "one\n")
+T:must{ "ln", "-s", "README", K.abs .. "/link" }
+git(K, "add", "big"); git(K, "rm", "-q", "--cached", "README")
+local ks = snap(K.abs, at("kinds-state"))
+says("9 staged, untracked, removed and link paths verify", K.abs, 0, OK, "verify", ks)
+T:must{ "ln", "-sfn", "a name", K.abs .. "/link" }
+says("9 a link that moved is caught by name", K.abs, 1, "kinds-state: link\n", "verify", ks)
+
+T:arm("9 a path that is only staged is recorded", ("\0" .. fs.read(work.rel .. "/kinds-state/startup/paths.z")):find("\0big\0", 1, true), "big is not in paths.z")
+-- Landing licensed startup dirt moves the boundary; only re-snapshot accepts it.
+says("9 re-snapshot re-anchors", K.abs, 0, "ok: startup boundary re-anchored", "re-snapshot", ks)
+says("9 and the tree it recorded verifies", K.abs, 0, OK, "verify", ks)
+
 git(R, "worktree", "add", "-q", at("linked"), "-b", "linked")
 local main = snap(R.abs, at("state-main"))
 snap(at("linked"), at("state-linked"))
@@ -104,7 +129,7 @@ local function afford(name, rc_want, token, why, remedy, ...)
         "rc=" .. tostring(rc) .. " " .. o)
 end
 local function clears(name, want, ...) says(name .. ": the remedy clears it", A.abs, 0, want, ...) end
-local CMD = "meta-orchestration-worktree-guard.sh "
+local CMD = "worktree-boundary-guard.lua "
 
 afford("12 no snapshot", 3, "blocked:no-snapshot-taken", "no snapshot was taken in this checkout",
     CMD .. "snapshot <a new directory outside this worktree>", "verify", at("previous-cycle"))
@@ -143,25 +168,27 @@ T:must{ SH, "-s", "--", A.abs .. "/nested", at("nested-out"), stdin = 'mv "$1" "
 clears("19 a nested repository", "", "snapshot", at("a6"))
 
 -- MUTATION. Every rm below stays inside this fixture's scratch.
-local src = fs.read("scripts/meta-orchestration-worktree-guard.sh"):gsub("\r\n", "\n")
+local src = fs.read("scripts/lua/worktree-boundary-guard.lua"):gsub("\r\n", "\n")
 local function mutant(name, from, to)
     local x, y = src:find(from, 1, true)
     if not x then T:refuse("mutation-anchor-missing", name) end
-    fs.write(work.rel .. "/" .. name .. ".sh", src:sub(1, x - 1) .. to .. src:sub(y + 1))
-    return at(name .. ".sh")
+    fs.write(work.rel .. "/" .. name .. ".lua", src:sub(1, x - 1) .. to .. src:sub(y + 1))
+    return at(name .. ".lua")
 end
 bystander("victim")
-guard(R.abs, { "snapshot", at("m1") }, mutant("anydir", ' \\\n                && -f "$previous_dir/repo-root" && -d "$previous_dir/startup" ]]', " ]]"))
-T:arm("20 MUTATION without the boundary check the bystander is deleted", not there("victim"), "victim survived")
-local common = mutant("common", "git_dir=\"$(git rev-parse --git-dir 2>/dev/null)\"",
-    'git_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"')
+fs.mkdir(work.rel .. "/victim/tmp")
+fs.write(work.rel .. "/victim/tmp/precious.txt", "operator data\n")
+guard(R.abs, { "snapshot", at("m1") }, mutant("anydir", " or not is_boundary(prev) then", " then"))
+T:arm("20 MUTATION without the boundary check a bystander loses files", not there("victim/tmp/precious.txt"), "survived")
+local common = mutant("common", "local gd, why = git.git_dir(native(dir))",
+    'local gd, why = must_git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir"):gsub("\\n", "")')
 guard(R.abs, { "snapshot", at("m2") }, common)
 local made = there("m2")
 guard(at("linked"), { "snapshot", at("m3") }, common)
 T:arm("20 MUTATION a stamp in the common dir lets a worktree retire the main boundary", made and not there("m2"),
     "made=" .. tostring(made))
 local B = new_repo("brepo")
-local rcm, om = guard(B.abs, { "verify", at("nothing") }, mutant("nostamp", '-z "$stamp" || ! -f "$stamp"', '-z "$stamp"'))
+local rcm, om = guard(B.abs, { "verify", at("nothing") }, mutant("nostamp", "if not present and not current then", "if not present and not gd then"))
 T:arm("20 MUTATION without the stamp test a skipped snapshot is not named",
     rcm ~= 0 and not text.contains(om, "blocked:no-snapshot-taken"), om)
 

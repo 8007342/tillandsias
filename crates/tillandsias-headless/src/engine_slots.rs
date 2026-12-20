@@ -147,18 +147,61 @@ pub fn selected_engine_kind(requested: Option<&str>) -> (EngineKind, Option<Stri
 pub fn usable_render_nodes(
     dri: &std::path::Path,
 ) -> (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>) {
+    nodes_by_access(dri, "renderD")
+}
+
+/// Order 481 (SLOT-5): NPU device nodes under `accel` (`/dev/accel`) that THIS
+/// user can open read-write, and the ones it cannot. Same rule as
+/// [`usable_render_nodes`]: an inaccessible node is named, never chmod-ed.
+// @trace spec:inference-engine-slots
+pub fn usable_accel_nodes(
+    accel: &std::path::Path,
+) -> (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>) {
+    nodes_by_access(accel, "accel")
+}
+
+/// Order 481 (SLOT-5): the run args that deliver the NPU. `existing` is the
+/// argument list built so far: podman refuses a second `--group-add
+/// keep-groups` ("not allowed with any other --group-add options", exit 125),
+/// and the GPU lane may have added it already. Rootless podman clamps the
+/// memlock limit to the host's hard cap, so the flag helps only where the host
+/// allows it. No usable node gives no args.
+// @trace spec:inference-engine-slots
+pub fn npu_run_args(usable: &[std::path::PathBuf], existing: &[String]) -> Vec<String> {
+    let mut args = Vec::new();
+    if usable.is_empty() {
+        return args;
+    }
+    for node in usable {
+        args.extend(["--device".to_string(), node.display().to_string()]);
+    }
+    if !existing
+        .iter()
+        .any(|a| a == "--group-add" || a.starts_with("--group-add="))
+    {
+        args.extend(["--group-add".to_string(), "keep-groups".to_string()]);
+    }
+    args.extend(["--ulimit".to_string(), "memlock=-1:-1".to_string()]);
+    args
+}
+
+/// The `<prefix>*` entries of `dir`, sorted, split by read-write access.
+fn nodes_by_access(
+    dir: &std::path::Path,
+    prefix: &str,
+) -> (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>) {
     let mut usable = Vec::new();
     let mut unusable = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dri) else {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return (usable, unusable);
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let is_render = path
+        let named = path
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("renderD"));
-        if !is_render {
+            .is_some_and(|n| n.starts_with(prefix));
+        if !named {
             continue;
         }
         if read_write_accessible(&path) {
@@ -313,6 +356,61 @@ mod tests {
             usable_render_nodes(&dir.path().join("absent")),
             (vec![], vec![])
         );
+    }
+
+    #[test]
+    // @trace spec:inference-engine-slots
+    fn test_npu_run_args_deliver_the_node_and_never_repeat_keep_groups() {
+        let nodes = vec![std::path::PathBuf::from("/dev/accel/accel0")];
+        assert_eq!(
+            npu_run_args(&nodes, &[]),
+            vec![
+                "--device",
+                "/dev/accel/accel0",
+                "--group-add",
+                "keep-groups",
+                "--ulimit",
+                "memlock=-1:-1",
+            ]
+        );
+        // The llama-server lane already keeps the groups: podman exits 125 on a
+        // second --group-add keep-groups.
+        let gpu = llama_server_run_args(
+            EngineKind::LlamaServer,
+            None,
+            "cpu",
+            &[std::path::PathBuf::from("/dev/dri/renderD128")],
+        );
+        assert!(gpu.iter().any(|a| a == "--group-add"), "premise");
+        assert_eq!(
+            npu_run_args(&nodes, &gpu),
+            vec!["--device", "/dev/accel/accel0", "--ulimit", "memlock=-1:-1"]
+        );
+        // No usable node: nothing is added.
+        assert!(npu_run_args(&[], &[]).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    // @trace spec:inference-engine-slots
+    fn test_usable_accel_nodes_name_the_inaccessible_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let open = dir.path().join("accel0");
+        let locked = dir.path().join("accel1");
+        for p in [&open, &locked, &dir.path().join("renderD128")] {
+            std::fs::write(p, b"").unwrap();
+        }
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o666)).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(
+            usable_accel_nodes(&dir.path().join("absent")),
+            (vec![], vec![])
+        );
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root bypasses mode bits
+        }
+        assert_eq!(usable_accel_nodes(dir.path()), (vec![open], vec![locked]));
     }
 
     #[test]

@@ -118,6 +118,7 @@ expect_ask("arm 4: a force-push to linux-next asks", "force-push", "git push --f
 -- Soft resets follow the policy engine's own host-kind reading (a forge needs physical evidence).
 local sr = T:run{ PLAN, "policy", "eval", "--", "tillandsias", "--reset-state", cwd = ROOT, env = with(), env_unset = UNSET, timeout_ms = 30000 }
 local soft = text.lines(sr.stdout or "")[1] or ""
+-- store-wide-podman: text given to the hook; nothing runs it
 for _, cmd in ipairs{ "podman system reset --force", "tillandsias --reset-state" } do
     if soft == "ok:policy:soft-reset:forge-preauthorised" then
         expect_allow("arm 4: '" .. cmd .. "' is a soft reset, pre-authorised in this forge", cmd)

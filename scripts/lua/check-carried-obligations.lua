@@ -1,5 +1,5 @@
 #!/usr/bin/env -S tillandsias-plan script run
--- @trace order:1577-g96z, order:1570-k5yt, order:1577-57u3, order:1589-hm2r, order:2470-jqnv, spec:ci-release
+-- @trace order:2524-mbnd, order:1577-g96z, order:1570-k5yt, order:1577-57u3, order:1589-hm2r, order:2470-jqnv, spec:ci-release
 -- @env TILLANDSIAS_CARRIED_BASE TILLANDSIAS_CARRIED_HEAD TILLANDSIAS_CARRIED_REF TILLANDSIAS_CARRIED_NO_FETCH TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_CARRIED_GH PATH HOME GH_CONFIG_DIR XDG_CONFIG_HOME
 --
 -- check-carried-obligations.lua — what does THIS change owe each carried
@@ -34,6 +34,14 @@
 -- DUE is the change's own diff, `git diff --name-only BASE...HEAD` (BASE
 -- defaults to origin/linux-next, as the -added deciders do), against the
 -- backlog's `area` globs (`*` stays inside one path segment, `**` crosses).
+-- A backlog that names a `module_table` is also MODULE-BOUND (2524-mbnd): it is
+-- due only when a changed path in the area belongs to a module of that table,
+-- as a listed script, its scripts/lua port, or the test of either, and only
+-- that module's MODULE-BOUND scripts are offered. With none of them small
+-- enough to carry, nothing is owed. EDITING a listed script owes that script's
+-- own port or a waiver, outside the area and over the ceiling too, unless it is
+-- KEEP-SHELL: the edit is the cheapest moment to port it. Porting a listed
+-- script below scripts/ pays (paid:retired-listed:<path>).
 -- PAID means the counter of EXISTING items fell — for shell-to-lua, the
 -- population check-shell-ratchet.lua counts as `sh=` (top-level scripts/
 -- check-/test-/verify-/guard- .sh outside bootstrap-shell-allowlist.txt), read
@@ -726,6 +734,59 @@ local function candidates(pop, ceiling)
     return top
 end
 
+-- ORDER 2524-mbnd. The MODULE-BOUND scripts of the modules this change touches, as
+-- offers, then the listed scripts it edits and the first it retires; nil when the backlog names no table, or the merge base has none (then
+-- the whole backlog is offered, as before). The table is read at the merge base,
+-- so a change cannot edit itself out of a module. Only a top-level script is
+-- offered: retiring a nested one would not pay.
+local function module_offers(b, area)
+    if type(b.module_table) ~= "string" then return nil end
+    local ok, tbl = git({ "show", MERGE_BASE .. ":" .. b.module_table })
+    if not ok then
+        log.raw("  module-table-unreadable:" .. b.module_table .. " (the whole backlog is offered)")
+        return nil
+    end
+    local touched, edits = {}, {}
+    for _, path in ipairs(changed) do
+        edits[path] = true
+        for _, g in ipairs(area) do
+            if path:match(glob_to_pattern(g)) then touched[path] = true end
+        end
+    end
+    local mods, cur, edited, retired = {}, nil, {}, nil
+    for _, l in ipairs(lines(tbl)) do
+        if l:match("^### ") then
+            cur = { bound = {}, hit = false }
+            mods[#mods + 1] = cur
+        end
+        local f, class = l:match("^|%s*(%S+%.sh)%s*|.*|%s*([%u%-]+)%s*|%s*$")
+        if cur and f then
+            if class == "MODULE-BOUND" then cur.bound[#cur.bound + 1] = f end
+            if edits[f] and class ~= "KEEP-SHELL" then
+                cur.hit = true
+                if fs.exists(f) then edited[#edited + 1] = f else retired = retired or f end
+            end
+            local stem = f:match("([^/]+)%.sh$")
+            for _, p in ipairs({ "scripts/lua/" .. stem .. ".lua", "scripts/lua/test-" .. stem .. ".lua", "scripts/test-" .. stem .. ".sh" }) do
+                if touched[p] then cur.hit = true end
+            end
+        end
+    end
+    local boot = {}
+    local _, allow = git({ "show", HEAD .. ":" .. tostring(b.population_excludes) })
+    for _, l in ipairs(lines(allow)) do boot[l:match("^%s*(%S+)") or ""] = true end
+    local offers = {}
+    for _, m in ipairs(mods) do
+        for _, f in ipairs(m.hit and m.bound or {}) do
+            if f:match("^scripts/[^/]+$") and not boot[f] and fs.exists(f) then offers[#offers + 1] = f end
+        end
+    end
+    -- A script renamed to another .sh is not retired.
+    local _, new = git({ "diff", "--name-only", "--no-renames", "--diff-filter=A", BASE .. "..." .. HEAD, "--", "*.sh" })
+    if #lines(new) > 0 then retired = nil end
+    return offers, edited, retired
+end
+
 -- ── judge each backlog ─────────────────────────────────────────────────────
 local n_due, silent = 0, {}
 local paid_taken -- "<ref>:<item>" of the first paid item another open ref already deletes
@@ -734,13 +795,16 @@ for _, b in ipairs(backlogs) do
     local area = type(b.area) == "table" and b.area or {}
     local counter = COUNTERS[name]
     local touched = in_area(area)
+    local offers, edited, retired = module_offers(b, area)
+    if edited then touched = edited[1] or touched or retired end
+    local ceiling = tonumber(b.item_ceiling_lines) or 150
     if not touched then
         out.line("carried:" .. name .. ":not-due")
     elseif not counter then
         out.line("carried:" .. name .. ":unsupported-counter")
         log.raw("  " .. name .. ": this guard has no counter for it; it judges only " .. table.concat({ "shell-to-lua", "forge-helper-shell" }, ","))
     else
-        n_due = n_due + 1
+        local owed = true
         -- At the MERGE BASE, never the base ref's tip: the diff (BASE...HEAD)
         -- is already the change's own, and a trunk that landed other ports
         -- since this change branched would otherwise read as this change
@@ -780,16 +844,28 @@ for _, b in ipairs(backlogs) do
             out.line("carried:" .. name .. ":paid:" .. removed)
         elseif name == "shell-to-lua" and #head_pop <= #base_pop and retired_uncounted(MERGE_BASE, HEAD, b) then
             out.line("carried:" .. name .. ":paid:retired-uncounted:" .. retired_uncounted(MERGE_BASE, HEAD, b))
+        elseif retired and not paid_by then
+            out.line("carried:" .. name .. ":paid:retired-listed:" .. retired)
         elseif waivers[name] then
             out.line("carried:" .. name .. ":waived:" .. waivers[name])
         else
-            local ceiling = tonumber(b.item_ceiling_lines) or 150
-            local top = candidates(head_pop, ceiling)
-            if #top == 0 then
+            local top = candidates(offers or head_pop, ceiling)
+            local own_item
+            for _, f in ipairs(edited or {}) do
+                if not own_item and not taken_items()[f] and not blocked_items()[f] then own_item = { f, line_count(f) or 0 } end
+            end
+            if own_item then
+                for i = #top, 1, -1 do if top[i][1] == own_item[1] then table.remove(top, i) end end
+                table.insert(top, 1, own_item)
+            end
+            if #top == 0 and offers then
+                owed = false
+                out.line("carried:" .. name .. ":not-due")
+            elseif #top == 0 then
                 out.line("carried:" .. name .. ":due:(no item at or under " .. ceiling .. " lines)")
                 log.raw("  nothing in reach (every small item is taken or none exists): write `Carried-Waiver: " .. name .. " no-item-in-reach` in the message's last paragraph")
             else
-                local pick = top[(ref_order() % #top) + 1]
+                local pick = own_item or top[(ref_order() % #top) + 1]
                 out.line("carried:" .. name .. ":due:" .. pick[1] .. " (" .. pick[2] .. " lines)")
                 log.raw("  " .. name .. " is DUE: this change touches its area (" .. touched .. ") and neither pays an item nor waives.")
                 log.raw("  candidates (smallest existing items at or under " .. ceiling .. " lines; the offered one is picked by the work ref's order) snapshot=" .. snapshot() .. ":")
@@ -800,12 +876,13 @@ for _, b in ipairs(backlogs) do
                 log.raw("  or put this trailer on any commit in the change, in the message's LAST paragraph next to Co-Authored-By (git reads trailers only there); one line; reasons too-big:<item>:<lines>, blocked-by:<order> (ONLY if that row really blocks this work, 2720-4w7t), no-item-in-reach, conflict:<work-ref>, uncounted-item:<path>, or otherwise a free-text reason that states the situation, which counts the same:")
                 log.raw("Carried-Waiver: " .. name .. " <reason>")
             end
-            if unparsed[name] then
+            if owed and unparsed[name] then
                 log.raw("  waiver present but not a trailer: move it to the last paragraph — " .. unparsed[name])
             end
             local stage = tostring(b.stage or "gentle")
-            if stage == "gentle" or stage == "enforced" then silent[#silent + 1] = name end
+            if owed and (stage == "gentle" or stage == "enforced") then silent[#silent + 1] = name end
         end
+        if owed then n_due = n_due + 1 end
     end
 end
 

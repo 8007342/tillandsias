@@ -33,7 +33,7 @@ fs.mkdir(w.rel .. "/bin")
 T:must{ "ln", "-s", POLICY, w.abs .. "/bin/tillandsias-policy" }
 local PRE = [==[
 set -u
-W="$1"; R="$2"; PATH="$W/bin:$PATH"; export PATH; G="git -c init.defaultBranch=main"
+W="$(cd "$1" && pwd)"; R="$2"; PATH="$W/bin:$PATH"; export PATH; G="git -c init.defaultBranch=main"
 mirror() { $G init -q --bare "$W/$1"; mkdir -p "$W/$1/hooks"; $G -C "$W/$1" config core.hooksPath "$W/$1/hooks"
     cp "$R/images/git/pre-receive-hook.sh" "$W/$1/hooks/pre-receive"; cp "$R/images/git/relay-refs.sh" "$W/$1/hooks/tillandsias-relay-refs"
     chmod +x "$W/$1/hooks/pre-receive" "$W/$1/hooks/tillandsias-relay-refs"; }

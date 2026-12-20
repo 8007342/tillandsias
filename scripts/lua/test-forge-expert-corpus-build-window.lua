@@ -107,7 +107,7 @@ reply()})}).listen(+process.env.PORT,"localhost",()=>console.log("listening"));]
 -- go.sh <script> <port>: start the embedder, seed a lock (SEED_LOCK=dead|live),
 -- run the producer, run the post-publish reader, stop the embedder.
 fs.write(W.rel .. "/go.sh", [=[#!/usr/bin/env bash
-W="$1"; S="$2"; P="$3"; export W
+W="$(cd "$1" && pwd)"; S="$2"; P="$3"; export W
 export REAL_GIT="$(command -v git)"; PATH="$W/bin:$PATH"
 mkdir -p "$OUT" "$FORGE_SPEC_INDEX_ROOT"
 PORT="$P" node "$W/embed.js" > "$OUT/embed.log" 2>&1 & srv=$!

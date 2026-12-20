@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: live-measure-the-wsl2-vm-ram-with-a-forge-and-the-enclave-running
+    field: status
+    value: completed
+    ts: "2026-12-19T07:09:10Z"
+    host: windows
+
+events:
+  - packet_id: live-measure-the-wsl2-vm-ram-with-a-forge-and-the-enclave-running
+    event:
+      type: completed
+      ts: "2026-12-19T07:09:10Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: b5d4c96bc live measurement on doris ok
+  - packet_id: live-measure-the-wsl2-vm-ram-with-a-forge-and-the-enclave-running
+    event:
+      type: note
+      ts: "2026-12-19T07:09:10Z"
+      host: windows
+      summary: |-
+        Measured on doris 2026-12-19 with memory=4GB in .wslconfig under the tray's marker, a Local Models forge, vault, proxy, router, git and the relay forwarder running: guest MemTotal 4006892 kB, MemAvailable 2584648 kB, page cache 1764112 kB, about 290 MB of swap in use. Containers: forge 843 MB, vault 188, git 108, router 50, proxy 20. vmmemWSL was 3810296 K on the host, but a second distro (tillandsias-build) ran in the same VM, so that figure is too high for Tillandsias alone. Measured by doris, not the operator.

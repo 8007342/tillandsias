@@ -15,7 +15,7 @@
 //! the kernel drops it when the process dies, so it is never stale. A second
 //! tray that cannot take it refuses before any side effect, and the CLI reads
 //! it to tell "no tray" from "a tray whose socket is gone".
-// @trace order:1944-trsp, spec:singleton-guard, spec:tray-host-control-socket
+// @trace order:1944-trsp, order:2121-detz, spec:singleton-guard, spec:tray-host-control-socket
 
 use std::path::{Path, PathBuf};
 
@@ -46,10 +46,28 @@ pub(crate) struct TrayLock {
 }
 
 #[cfg(unix)]
-fn try_flock(file: &std::fs::File) -> Result<bool, std::io::Error> {
+impl Drop for TrayLock {
+    fn drop(&mut self) {
+        unlock(&self.file);
+    }
+}
+
+/// Release the lock now. Closing the file is not enough (2121-detz): a child
+/// forked from this process holds a copy of the descriptor until its exec, and
+/// the lock lasts as long as any copy does. LOCK_UN ends it for all of them.
+#[cfg(unix)]
+fn unlock(file: &std::fs::File) {
+    use std::os::fd::AsRawFd as _;
+    // SAFETY: a valid open descriptor.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+}
+
+/// Take the lock on `file` as `mode` (LOCK_EX or LOCK_SH) without waiting.
+#[cfg(unix)]
+fn try_flock(file: &std::fs::File, mode: libc::c_int) -> Result<bool, std::io::Error> {
     use std::os::fd::AsRawFd as _;
     // SAFETY: a valid open descriptor; LOCK_NB never blocks.
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    let rc = unsafe { libc::flock(file.as_raw_fd(), mode | libc::LOCK_NB) };
     if rc == 0 {
         return Ok(true);
     }
@@ -81,7 +99,7 @@ pub(crate) fn acquire(dir: &Path) -> Result<TrayLock, String> {
         .truncate(false)
         .open(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    match try_flock(&file) {
+    match try_flock(&file, libc::LOCK_EX) {
         Ok(true) => {
             let _ = file.set_len(0);
             let _ = write!(file, "{}", std::process::id());
@@ -135,8 +153,21 @@ fn lock_is_held(dir: &Path) -> bool {
     let Ok(file) = std::fs::OpenOptions::new().read(true).open(lock_path(dir)) else {
         return false;
     };
-    // Taking it means nobody held it; the lock drops with `file` here.
-    matches!(try_flock(&file), Ok(false))
+    held_by_a_tray(&file)
+}
+
+/// Whether the lock on `file` is taken. The probe takes it shared, so two
+/// probes at once do not mistake each other for a tray, and gives it back.
+#[cfg(unix)]
+fn held_by_a_tray(file: &std::fs::File) -> bool {
+    match try_flock(file, libc::LOCK_SH) {
+        Ok(true) => {
+            unlock(file);
+            false
+        }
+        Ok(false) => true,
+        Err(_) => false,
+    }
 }
 
 #[cfg(not(unix))]
@@ -170,21 +201,6 @@ pub(crate) fn presence(dir: &Path, socket_listening: bool) -> Presence {
         }
     } else {
         Presence::Absent
-    }
-}
-
-/// Test-only: wait until no descriptor holds the lock in `dir`. Dropping a
-/// [`TrayLock`] closes this process's descriptor, but a child that another
-/// test spawns in the same process holds an inherited copy between fork and
-/// exec (close-on-exec only takes effect at exec), so a probe made right
-/// after the drop can still see the lock for a moment. Seen in the gate on
-/// 2026-11-01. A tray holds its lock for life, so production never races
-/// this. Off unix `lock_is_held` is always false, so this returns at once.
-#[cfg(test)]
-pub(crate) fn wait_released(dir: &Path) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while lock_is_held(dir) && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
@@ -229,7 +245,6 @@ mod tests {
 
         // Once the live tray exits, its lock is gone with it: a new tray starts.
         drop(live);
-        wait_released(&dir);
         assert_eq!(presence(&dir, false), Presence::Absent);
         let next = acquire(&dir).expect("lock is free after the owner exits");
         // A listening socket always means attach.
@@ -335,8 +350,38 @@ mod tests {
         std::fs::write(lock_path(&dir), "1").unwrap();
         assert_eq!(owner_elsewhere(&dir), Some(Some(1)));
         drop(lock);
-        wait_released(&dir);
         assert_eq!(owner_elsewhere(&dir), None, "released: nobody owns it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 2121-detz: a child forked by another thread holds a copy of every
+    /// descriptor until its exec. `try_clone` makes the same kind of copy. The
+    /// lock must be free once its owner drops it, and after a probe, although
+    /// the copy is still open.
+    #[test]
+    fn a_copied_descriptor_does_not_keep_the_lock() {
+        let dir = scratch("copy");
+        let lock = acquire(&dir).unwrap();
+        let _copy = lock.file.try_clone().unwrap();
+        drop(lock);
+        assert_eq!(presence(&dir, false), Presence::Absent, "owner dropped it");
+
+        let probe = std::fs::File::open(lock_path(&dir)).unwrap();
+        let _probe_copy = probe.try_clone().unwrap();
+        assert!(!held_by_a_tray(&probe));
+        drop(probe);
+        acquire(&dir).expect("a finished probe holds nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two CLIs may look at the same moment: neither is a tray.
+    #[test]
+    fn a_probe_in_progress_is_not_a_tray() {
+        let dir = scratch("probes");
+        drop(acquire(&dir).unwrap());
+        let other = std::fs::File::open(lock_path(&dir)).unwrap();
+        assert!(try_flock(&other, libc::LOCK_SH).unwrap());
+        assert_eq!(presence(&dir, false), Presence::Absent);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

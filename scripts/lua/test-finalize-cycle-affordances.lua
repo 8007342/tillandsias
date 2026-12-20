@@ -80,7 +80,6 @@ local function run(argv, cwd)
 end
 run({ "mkdir", "-p", W .. "/home", W .. "/boundary", R .. "/scripts", R .. "/plan/mo-full-attestations.d" })
 run({ "cp", FC, R .. "/scripts/finalize-cycle.sh" })
-fs.write(rel .. "/root/scripts/meta-orchestration-worktree-guard.sh", '[ -z "$(git status --porcelain)" ]\n')
 fs.write(rel .. "/root/scripts/land-on-platform-branch.sh", "#!/bin/sh\nexit 0\n")
 -- 2779-h9hn: finalize-cycle runs the attestation as Lua through plan_lua_run,
 -- so the fake tree carries the real launcher and a stub mo-full-attest.lua
@@ -93,8 +92,11 @@ run({ "cp", root .. "/scripts/plan-binary-probe.sh", R .. "/scripts/plan-binary-
 fs.write(rel .. "/root/scripts/lua/mo-full-attest.lua",
     'local c = (arg or {})[1]\nif c == "record" then log.raw("MO-FULL: COMPLETE stub"); verdict.emit("ok:mo-full:recorded:stub", 0) end\n' ..
     'log.raw("note:mo-full:stub-note"); log.raw("MO-FULL: marker"); verdict.emit("ok:mo-full:marker:stub", 0)\n')
-for _, s in ipairs({ "finalize-cycle", "meta-orchestration-worktree-guard",
-    "land-on-platform-branch" }) do
+-- 2925-winj: and a stub boundary guard, ok only on a clean tree.
+fs.write(rel .. "/root/scripts/lua/worktree-boundary-guard.lua", '-- @env PWD\n' ..
+    'local r = proc.run{ argv = { "git", "status", "--porcelain" }, cwd = env.get("PWD") }\n' ..
+    'if r.code == 0 and r.stdout == "" then verdict.emit("ok:worktree-boundary:stub", 0) end\nverdict.emit("violation:worktree-boundary:stub", 1)\n')
+for _, s in ipairs({ "finalize-cycle", "land-on-platform-branch" }) do
     run({ "chmod", "+x", R .. "/scripts/" .. s .. ".sh" })
 end
 run({ "git", "init", "-q", "-b", "linux-next", R })

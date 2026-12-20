@@ -13,7 +13,7 @@
 -- (lenovinha, 2026-09-28), so the gate cannot re-run the lint: this check
 -- requires that SOME host did, and its verdict says so.
 --
--- THE ATTESTATION is a commit trailer written ONLY by scripts/attest-native-lint.sh
+-- THE ATTESTATION is a commit trailer written ONLY by scripts/lua/attest-native-lint.lua
 -- after its clippy run exits 0:
 --     Native-Lint: <host> <platform> <crate-path>=<tree-sha> clippy-all-targets-D-warnings
 -- or a ref refs/attest/native-lint/<tree> (2112-nlrf): a parentless commit whose
@@ -168,14 +168,14 @@ for _, entry in ipairs(GATED_CRATES) do
             refusals[#refusals + 1] = "refused:native-lint:stale:" .. pkg
             why[#why + 1] = "  why: " .. seen .. " attested a native " .. platform .. " lint of " .. path .. ", but not of the content being"
             why[#why + 1] = "  landed: the crate changed after the attestation (" .. path .. "=" .. head_tree .. " now)."
-            why[#why + 1] = "  remedy: on a " .. platform .. " host, re-run scripts/attest-native-lint.sh on this ref."
+            why[#why + 1] = "  remedy: on a " .. platform .. " host, re-run tillandsias-plan script run scripts/lua/attest-native-lint.lua on this ref."
             for _, l in ipairs(remedy_tail) do why[#why + 1] = l end
         else
             refusals[#refusals + 1] = "refused:native-lint:unattested:" .. pkg
             why[#why + 1] = "  why: this change touches " .. path .. ", a cfg-gated crate this gate compiles as STUBS and"
             why[#why + 1] = "  cannot lint (1235-rfub: a useless_format landed that way and reddened trunk)."
             why[#why + 1] = "  accountable: the AUTHORING " .. platform .. " host. remedy: on that host run"
-            why[#why + 1] = "  scripts/attest-native-lint.sh, which lints natively and records the result."
+            why[#why + 1] = "  tillandsias-plan script run scripts/lua/attest-native-lint.lua, which lints natively and records the result."
             for _, l in ipairs(remedy_tail) do why[#why + 1] = l end
         end
     end
@@ -208,7 +208,7 @@ if #holds > 0 then
     log.raw("  why: the candidate's own crate content was natively linted, but the content being landed")
     log.raw("  (its merge onto a base that also changed the crate) was not. An unlinted combination does")
     log.raw("  not land, and this PR is not at fault, so it is HELD, not evicted.")
-    log.raw("  remedy: on a darwin host, scripts/attest-native-lint.sh --ref --push --at <the merge commit>;")
+    log.raw("  remedy: on a darwin host, tillandsias-plan script run scripts/lua/attest-native-lint.lua -- --ref --push --at <the merge commit>;")
     log.raw("  the same candidate passes once refs/attest/native-lint/<sha> exists.")
     verdict.emit("blocked:native-lint:held", 3)
 end

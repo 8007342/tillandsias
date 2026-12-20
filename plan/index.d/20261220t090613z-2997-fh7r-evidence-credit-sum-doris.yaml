@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-evidence-credits-add-up-to-one
+    order: 2997-fh7r
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [methodology]
+    related: [976-suab, 2996-8ddx]
+    owned_files: [methodology/proximity.yaml]
+    title: "The evidence credits in proximity.yaml add up to 1.10, not 1.00"
+    context: |
+      earning_rules.evidence_credit has eight entries: 0.10, 0.10, 0.15, 0.20, 0.20, 0.15, 0.10 and 0.10. They add up to
+      1.10. The rollup bounds a requirement's score to its weight, so one can reach full marks with 0.10 of evidence
+      missing, and the first tenth of a penalty costs nothing. Found by the Lean forge, checked by the coordinator and
+      by doris on 2026-12-20. No script or crate reads these numbers today, so no published score changes.
+    next_action: "the coordinator or operator picks which credit gives up 0.10; then change it and add a check of the sum"
+    exit_criteria:
+      - "the eight credits add up to 1.00"
+      - "a check in the gate fails when they do not"
+    verifiable_closure: "litmus:methodology-accountability-shape"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+      doris suggests spec_exists_and_active: 0.10 to 0.00 or 0.05 with requirement_has_stable_id at 0.05, because a spec
+      file and an id are conditions for evidence and not evidence of behaviour.
+    events:
+    - {type: filed, ts: "2026-12-20T09:06:13Z", host: doris, summary: "asked for by the coordinator"}

@@ -29,7 +29,7 @@ local fixture = require "common.fixture"
 local bus = require "common.privatebus"
 local shell = require "common.shell"
 local T = fixture.new("check-credential-channel")
-local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
+local ROOT, SH = fixture.repo_root(), fixture.direct_shell()
 local GUARD = ROOT .. "/scripts/check-credential-channel.sh"
 local GSRC = (fs.read("scripts/check-credential-channel.sh") or ""):gsub("\r", "")
 if GSRC == "" then T:refuse("guard-absent:scripts/check-credential-channel.sh") end
@@ -59,7 +59,9 @@ local function exe(path, body) fs.write(path:sub(#ROOT + 2), body); T:must{ "chm
 -- unset (the default path, where 876-exg2/886-qmdz live).
 local function guard(repo, opts)
     opts = opts or {}
-    local e = bus.env{ PATH = (opts.bin or (W .. "/bin")) .. ":" .. env.get("PATH"), TILLANDSIAS_CCC_NO_LANE = "1" }
+    -- Git for Windows sets credential.helper=manager in its system config, which the guard would judge.
+    local e = bus.env{ PATH = (opts.bin or (W .. "/bin")) .. ":" .. env.get("PATH"), TILLANDSIAS_CCC_NO_LANE = "1",
+        GIT_CONFIG_NOSYSTEM = "1" }
     if opts.home then e.HOME = opts.home end
     if opts.probe ~= nil then e.TILLANDSIAS_CRED_PROBE_CMD = opts.probe end
     for k, v in pairs(opts.env or {}) do e[k] = v end

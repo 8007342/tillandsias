@@ -85,6 +85,12 @@ fs.write(REL .. "/mk.sh", table.concat({
 }, "\n") .. "\n")
 proc.run{ argv = { "bash", ABS .. "/mk.sh" }, timeout_ms = 60000 }
 
+-- Git for Windows keeps git outside /usr/bin and /bin.
+local fixture, GIT_DIR = require "common.fixture", ""
+if not fixture.which("git", "/usr/bin:/bin") then
+    local g = fixture.which("git")
+    if g then GIT_DIR = ":" .. g:gsub("/[^/]*$", "") end
+end
 local function sweep(path_prefix)
     proc.run{ argv = { "rm", "-f", ABS .. "/relay-calls", ABS .. "/sweep.log" } }
     fs.write(REL .. "/run.sh", table.concat({
@@ -94,7 +100,7 @@ local function sweep(path_prefix)
         'startup_retry_push "' .. ABS .. '/mirror.git" https://github.invalid/x/y.git 40',
     }, "\n") .. "\n")
     local r = proc.run{ argv = { "bash", ABS .. "/run.sh" }, timeout_ms = 120000,
-        env = { PATH = path_prefix .. "/usr/bin:/bin" } }
+        env = { PATH = path_prefix .. "/usr/bin:/bin" .. GIT_DIR } }
     local calls = 0
     for _ in readf(REL .. "/relay-calls"):gmatch("[^\n]+") do calls = calls + 1 end
     return r, calls, readf(REL .. "/sweep.log")

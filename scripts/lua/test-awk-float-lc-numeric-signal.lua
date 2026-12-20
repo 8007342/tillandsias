@@ -129,11 +129,12 @@ fs.mkdir(REL .. "/bin")
 fs.write(REL .. "/bin/awk", table.concat({
     "#!/bin/sh",
     "[ -f '" .. REAL_PID .. ".ready' ] && sleep 5",
-    "PATH='" .. ORIG_PATH .. "' exec awk \"$@\"",
+    -- By its path: a native Windows PATH is no list this shell can search (2974-q53a).
+    'exec "' .. (F.which("awk", ORIG_PATH) or "awk-is-absent") .. '" "$@"',
     "",
 }, "\n"))
 proc.run({ argv = { "chmod", "+x", ROOT .. "/" .. REL .. "/bin/awk" }, timeout_ms = 5000 })
-local SH = F.posix_shell()
+local SH = F.direct_shell()
 local function spawn_subject()
     local h = proc.spawn({ argv = { SH, "-s", "--", REAL_PID, PLAN, ROOT .. "/" .. SUBJECT }, cwd = ROOT,
         stdin = 'echo "$$" >"$1"\nexec "$2" script run "$3"\n',

@@ -56,6 +56,11 @@ local function bash(script, cwd)
     return proc.run({ argv = { "bash", ROOT .. "/" .. rel }, cwd = cwd or ROOT, timeout_ms = 60000 })
 end
 
+-- Mode 000 stops neither root nor native Windows. There the two unreadable-file
+-- arms have no subject, and each says so.
+local blocked = bash("f='" .. DIR .. "/no-read'; echo x > \"$f\"; chmod 000 \"$f\"; cat \"$f\"").code ~= 0
+local function skip(name) out.line("skip: " .. name .. " — mode 000 does not stop this reader") end
+
 fs.write(REL .. "/bad-line", "prose that breaks the grammar\n")
 
 -- 1: the old form takes the pass branch when grep cannot compile its pattern.
@@ -104,6 +109,7 @@ local setup = table.concat({
     "mkdir -p '" .. repo .. "/scripts'",
     "cp '" .. ROOT .. "/" .. PURGE .. "' '" .. repo .. "/" .. GUARD_NAME .. "'",
     "printf 'pub fn reset_state_once() -> i32 {\\n    keep();\\n}\\npub fn reset_guest_once() {}\\n' > '" .. repo .. "/soft.rs'",
+    -- store-wide-podman: written to a scratch file for a grep to find; nothing runs it
     "printf '#!/bin/sh\\npodman system reset --force\\n' > '" .. repo .. "/scripts/wipe.sh'",
     "cd '" .. repo .. "' && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm fixture",
     "chmod 000 '" .. repo .. "/scripts/wipe.sh'",
@@ -111,6 +117,8 @@ local setup = table.concat({
 local s = bash(setup)
 if s.code ~= 0 then
     arm("4 PURGE fixture", false, s.stderr)
+elseif not blocked then
+    skip("4 PURGE")
 else
     local function run_purge(script)
         local r = proc.run({
@@ -183,10 +191,15 @@ local ok_rc, ok_out = att_run()
 bash("chmod 000 '" .. att .. "/plan/mo-full-attestations.d/README.md'")
 local ur_rc, ur_out = att_run()
 bash("chmod 644 '" .. att .. "/plan/mo-full-attestations.d/README.md'")
+local readable = ok_rc == 0 and ok_out:find("^ok:mo%-full%-attestations") ~= nil
+if not blocked then
+    skip("6 README, the unreadable half")
+    arm("6 README the same README, readable, passes", readable, "rc=" .. tostring(ok_rc) .. " [" .. ok_out .. "]")
+else
 arm("6 README an unreadable exempt README is refused (and the same README, readable, passes)",
-    ok_rc == 0 and ok_out:find("^ok:mo%-full%-attestations") ~= nil
-        and ur_rc == 1 and ur_out == "violation:mo-full-attestations:1",
+    readable and ur_rc == 1 and ur_out == "violation:mo-full-attestations:1",
     "readable rc=" .. tostring(ok_rc) .. " [" .. ok_out .. "]; unreadable rc=" .. tostring(ur_rc) .. " [" .. ur_out .. "]")
+end
 
 bash("chmod -R u+rwx '" .. DIR .. "' 2>/dev/null; rm -rf '" .. DIR .. "'")
 if #failed > 0 then

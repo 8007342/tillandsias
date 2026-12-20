@@ -28,6 +28,9 @@ local function check(name, cond, why)
     else fail = fail + 1; out.line("FAIL: " .. name .. (why and (" — " .. why) or "")) end
 end
 
+if require("common.fixture").posix_shell() ~= "bash" then
+    verdict.skip("headless-cloud-one-shot:windows-cannot-build-the-unix-only-features-tray-and-listen-vsock")
+end
 local e = {}
 for _, k in ipairs({ "PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "CARGO_TARGET_DIR" }) do e[k] = env.get(k) end
 local r = proc.run({ argv = { "cargo", "test", "-q", "-p", "tillandsias-headless", "--bin", "tillandsias",

@@ -27,7 +27,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("sidecar-arch-derivation")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
+local SH = fixture.direct_shell()
 local BUILD = "scripts/build-sidecar.sh"
 local ENTRY = "images/router/entrypoint.sh"
 local W = T:scratch()

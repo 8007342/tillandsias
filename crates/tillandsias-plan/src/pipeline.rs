@@ -293,6 +293,9 @@ pub enum PostError {
     Failed,
     /// The Local Router refused the Experts call; the reason is typed.
     Refused(answer::SkipReason),
+    /// The relay already runs as many requests as this lane may have (429,
+    /// `lane-concurrency-cap`, a plain-text body). Nothing ran: ask again later.
+    LaneBusy,
 }
 
 /// A router refusal from the status and body: 503/429 with
@@ -363,6 +366,9 @@ pub fn http_post_json_typed(
         .and_then(|c| c.parse::<u16>().ok())
         .unwrap_or(0);
     let (_, payload) = resp.split_once("\r\n\r\n").ok_or(failed)?;
+    if status == 429 && payload.contains("lane-concurrency-cap") {
+        return Err(PostError::LaneBusy);
+    }
     let parsed: Option<serde_json::Value> = serde_json::from_str(payload).ok().or_else(|| {
         // Chunked transfer framing survives a naive read; the JSON object is
         // still contiguous between its outermost braces.
@@ -652,7 +658,7 @@ pub fn chat_completion_ctx_typed(
                     return Ok(a);
                 }
             }
-            Err(PostError::Failed) => {}
+            Err(PostError::Failed | PostError::LaneBusy) => {}
         }
     }
     chat_completion_seeded(base, model, system, user, max_tokens, seed, timeout)
@@ -1129,7 +1135,7 @@ pub async fn run_grounded(
             match v {
                 Ok(v) => qvecs[i] = Some(v),
                 Err(PostError::Refused(r)) => embed_refused = Some(r),
-                Err(PostError::Failed) => {}
+                Err(PostError::Failed | PostError::LaneBusy) => {}
             }
         }
     }
@@ -1173,6 +1179,9 @@ pub async fn run_grounded(
             &thresholds,
             domain.is_some(),
         );
+        // 2948-3spn: near-duplicate copies reach synthesis once, as their
+        // most authoritative member; no new text enters the prompt.
+        let (top, _also_in) = collapse_near_duplicates(entry, &top);
         // Coverage is decided by the BEST score; citation-worthiness per
         // chunk. A variant whose best hit is under the refusal floor is
         // out of coverage and never reaches synthesis. ONE implementation
@@ -1260,8 +1269,12 @@ pub async fn run_grounded(
                     ) {
                         Ok(a) => ExplainOutcome::Answered(a),
                         Err(PostError::Refused(r)) => ExplainOutcome::RouterRefused(r),
-                        Err(PostError::Failed) if left().is_zero() => ExplainOutcome::TimedOut,
-                        Err(PostError::Failed) => ExplainOutcome::EndpointFailed,
+                        Err(PostError::Failed | PostError::LaneBusy) if left().is_zero() => {
+                            ExplainOutcome::TimedOut
+                        }
+                        Err(PostError::Failed | PostError::LaneBusy) => {
+                            ExplainOutcome::EndpointFailed
+                        }
                     }
                 };
                 explain_verify::run_ladder(
@@ -1524,10 +1537,16 @@ fn domain_synthesis_body(domain: &str, retrieved_ctx: &str) -> String {
     };
     format!(
         "{instruction} Be concise and answer in plain sentences. \
+         {AGREEMENT_NOT_AMBIGUITY} \
          If the sections do not contain the answer, reply exactly: {EXPLAINER_REFUSAL}\n\n\
          {retrieved_ctx}"
     )
 }
+
+/// ORDER 2953-a6cq: the synthesis-prompt sentence #2551 drafted, approved
+/// verbatim by the operator 2026-12-19 (operator, coordinator session). The
+/// local model read three agreeing copies as ambiguity and never answered.
+pub const AGREEMENT_NOT_AMBIGUITY: &str = "When several excerpts, or one excerpt's `also_in` sources, say the same thing, that is agreement, not ambiguity: answer from them.";
 
 /// Get the human-readable domain label for display in metadata.
 pub fn domain_label(domain: Option<&str>) -> &'static str {
@@ -1833,7 +1852,28 @@ pub fn run_retrieve(
 /// [`run_retrieve`] with a mode: `Survey` (up to `max_results` excerpts) or
 /// `Exact` (one section in full, `ambiguous:` with at most 3 names, or a
 /// typed `unsupported:` when nothing clears the floor).
+/// ORDER 2937-xdxy: the optional `index_coverage` line, present only while
+/// the entry's project queue is still embedding in the background
+/// (`lib partial 412/1290, test pending`), so the agent knows what is not
+/// indexed yet. Absent once complete: the envelope is then byte-identical to
+/// the pre-2937 one.
+pub fn with_index_coverage(mut v: serde_json::Value, entry: &SpecIndexEntry) -> serde_json::Value {
+    if let (Some(c), Some(obj)) = (entry.index_coverage.as_ref(), v.as_object_mut()) {
+        obj.insert("index_coverage".into(), serde_json::json!(c));
+    }
+    v
+}
+
 pub fn run_retrieve_with(
+    entry: &SpecIndexEntry,
+    cfg: &GroundedConfig,
+    query: &str,
+    opts: &RetrieveOptions,
+) -> serde_json::Value {
+    with_index_coverage(run_retrieve_inner(entry, cfg, query, opts), entry)
+}
+
+fn run_retrieve_inner(
     entry: &SpecIndexEntry,
     cfg: &GroundedConfig,
     query: &str,
@@ -1897,7 +1937,7 @@ pub fn run_retrieve_with(
         Err(e) => {
             let refused = refusal_note(match e {
                 PostError::Refused(r) => Some(r),
-                PostError::Failed => None,
+                PostError::Failed | PostError::LaneBusy => None,
             });
             let mut v = unsupported(
                 format!(
@@ -1921,7 +1961,17 @@ pub fn run_retrieve_with(
         &thresholds,
         domain.is_some(),
     );
-    let (mut top, ordering) = above_floor_first(top, thresholds.min_score);
+    // 2948-3spn: near-duplicate copies collapse to one hit, and authority
+    // orders near-ties; scores and floors stay raw.
+    let (top, also_in) = collapse_near_duplicates(entry, &top);
+    let authority = |i: usize| source_authority(&entry.chunks[i].path, &entry.chunks[i].kind);
+    let (mut top, ordering) =
+        above_floor_first_weighted(top, thresholds.min_score, |i| authority(i).1);
+    let also_paths = |i: usize| -> Option<Vec<String>> {
+        also_in
+            .get(&i)
+            .map(|v| v.iter().map(|o| entry.chunks[*o].path.clone()).collect())
+    };
     if opts.mode == RetrieveMode::Exact {
         let mut v = exact_answer(
             entry,
@@ -1933,6 +1983,14 @@ pub fn run_retrieve_with(
             opts.expand,
             &freshness,
         );
+        let picked = top.iter().map(|(i, _)| *i).find(|i| {
+            let c = &entry.chunks[*i];
+            v["result"]["path"] == c.path.as_str() && v["result"]["key"] == c.key.as_str()
+        });
+        if let Some(also) = picked.and_then(also_paths) {
+            v["result"]["also_in"] = serde_json::json!(also);
+            v["results"][0]["also_in"] = serde_json::json!(also);
+        }
         if let Some(r) = route {
             v["route"] = serde_json::json!(r);
         }
@@ -1946,18 +2004,26 @@ pub fn run_retrieve_with(
             let c = &entry.chunks[*idx];
             let ex = excerpt_of(&c.text, left.min(RETRIEVE_EXCERPT_PER_HIT));
             left = left.saturating_sub(ex.chars().count());
-            serde_json::json!({
+            let mut r = serde_json::json!({
                 "path": c.path,
                 "line_start": c.line_start,
                 "line_end": c.line_end,
                 "id": excerpt_id(freshness.source_commit(), c),
                 "key": c.key,
                 "kind": c.kind,
-                "tier": if c.kind == "cheatsheet" { "cheatsheet" } else { "project" },
+                "tier": crate::project_corpus::tier_of(&c.kind),
+                "authority": authority(*idx).0,
                 "score": score,
+                // 2964-b9pq (from 2960-yzyf): the ordering value, score x
+                // authority; `score` stays the raw similarity the floors read.
+                "rank_score": score * authority(*idx).1,
                 "above_floor": *score >= thresholds.min_score,
                 "excerpt": ex,
-            })
+            });
+            if let Some(also) = also_paths(*idx) {
+                r["also_in"] = serde_json::json!(also);
+            }
+            r
         })
         .collect();
     let scored: Vec<ScoredChunk> = top
@@ -2034,7 +2100,21 @@ fn exact_answer(
         })
     };
     let name = |c: &crate::spec::Chunk| format!("{}#{}", c.path, c.key);
-    match exact_pick(entry, top, thresholds.min_score) {
+    // 2966-kgdw: close sections are ambiguous only when no one of them states
+    // the answer (or the ones that do disagree); see `stated_answer`.
+    let mut stated: Option<StatedAnswer> = None;
+    let pick = match exact_pick(entry, top, thresholds.min_score) {
+        ExactPick::Ambiguous(hits) => match stated_answer(entry, query, &hits) {
+            Some(s) => {
+                let one = ExactPick::One(s.idx, s.score);
+                stated = Some(s);
+                one
+            }
+            None => ExactPick::Ambiguous(hits),
+        },
+        p => p,
+    };
+    match pick {
         ExactPick::NoHit => {
             let best = top.iter().map(|(_, s)| *s).fold(0.0f32, f32::max);
             let mut v = base("unsupported");
@@ -2084,14 +2164,35 @@ fn exact_answer(
                 "id": excerpt_id(commit, c),
                 "key": c.key,
                 "kind": c.kind,
-                "tier": if c.kind == "cheatsheet" { "cheatsheet" } else { "project" },
+                "tier": crate::project_corpus::tier_of(&c.kind),
                 "score": score,
                 "above_floor": true,
                 "expand": match expand { RetrieveExpand::Section => "section", RetrieveExpand::Chunk => "chunk" },
                 "text": text,
                 "truncated": truncated,
             });
+            let mut result = result;
+            let (tier, _) = source_authority(&c.path, &c.kind);
+            result["authority"] = serde_json::json!(tier);
+            let canonical = (tier == "pointer")
+                .then(|| canonical_named(&text))
+                .flatten();
+            if let Some(src) = &canonical {
+                result["canonical_source"] = serde_json::json!(src);
+            }
             let mut v = base("retrieved");
+            if let Some(s) = &stated {
+                result["stated"] = serde_json::json!({ "line": s.line, "text": s.text });
+                let from = match (tier, &canonical) {
+                    ("pointer", Some(src)) => {
+                        format!("from a pointer file; the canonical source is {src}")
+                    }
+                    ("pointer", None) => "from a pointer file; no canonical source named".into(),
+                    (t, _) => format!("from a {t} source"),
+                };
+                v["answer"] =
+                    serde_json::json!(format!("{} — {}:{} ({from})", s.text, c.path, s.line));
+            }
             v["result"] = result.clone();
             v["results"] = serde_json::json!([result]);
             v["relevance"] = serde_json::json!({ "verdict": "relevant" });
@@ -2099,6 +2200,160 @@ fn exact_answer(
             v
         }
     }
+}
+
+// ── ORDER 2966-kgdw: a span that states the answer beats `ambiguous:` ─────
+//
+// yoga 2026-12-19: "which branch do Linux hosts checkpoint to" ranked the
+// AGENTS.md section saying "Linux checkpoints to `linux-next`" first, but two
+// methodology sections scored within EXACT_AMBIGUITY_MARGIN, so the exact
+// answer was `ambiguous:` although only one close section states anything.
+// Deterministic rule over the close sections only (scores are untouched):
+//   - a STATING unit is a line (or a sentence of one) that carries a value
+//     (a `code span`, a "quoted" string, or a token like linux-next, a/b, x_y)
+//     and covers at least two, and at least half, of the query's content
+//     words (light plural stemming, stopwords dropped);
+//   - each section's best unit is its widest-covering one, earliest first;
+//   - the best units of ALL stating sections must share a value: they agree
+//     and the best-ranked stating section is answered, cited with its line.
+//     Different values stay `ambiguous:`, as do sections that state nothing.
+
+/// The unit of a close section that states the answer to an exact query.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatedAnswer {
+    pub idx: usize,
+    pub score: f32,
+    pub line: usize,
+    pub text: String,
+}
+
+const STATED_STOPWORDS: &[&str] = &[
+    "a", "an", "and", "are", "be", "by", "can", "could", "did", "do", "doe", "does", "for", "how",
+    "i", "in", "into", "is", "it", "my", "of", "on", "or", "our", "should", "that", "the", "this",
+    "to", "wa", "was", "we", "what", "when", "where", "which", "who", "why", "will", "with",
+    "would",
+];
+
+fn stated_stem(w: &str) -> String {
+    let w = w.to_ascii_lowercase();
+    let es = ["ches", "shes", "sses", "xes"];
+    if w.len() > 5 && es.iter().any(|e| w.ends_with(e)) {
+        return w[..w.len() - 2].to_string();
+    }
+    if w.len() > 3 && w.ends_with('s') && !w.ends_with("ss") {
+        return w[..w.len() - 1].to_string();
+    }
+    w
+}
+
+fn stated_words(text: &str) -> std::collections::BTreeSet<String> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(stated_stem)
+        .filter(|w| !STATED_STOPWORDS.contains(&w.as_str()))
+        .collect()
+}
+
+/// The values a unit states: code spans, quoted strings and identifier-like
+/// tokens (an inner `-`, `/`, `_` or `.` between letters or digits).
+fn stated_values(unit: &str) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for q in ['`', '"'] {
+        for (n, part) in unit.split(q).enumerate() {
+            if n % 2 == 1 && !part.trim().is_empty() && n < unit.split(q).count() - 1 {
+                out.insert(part.trim().to_ascii_lowercase());
+            }
+        }
+    }
+    for tok in unit.split(|c: char| c.is_whitespace() || ",;:()[]{}`\"'".contains(c)) {
+        let t = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        let inner = t
+            .char_indices()
+            .any(|(k, c)| "-/_.".contains(c) && k > 0 && k + 1 < t.len());
+        if inner && t.chars().any(|c| c.is_ascii_alphabetic()) {
+            out.insert(t.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+/// Pick the close section that states the answer, or `None` (keep
+/// `ambiguous:`). `hits` are the close sections, best first.
+pub fn stated_answer(
+    entry: &SpecIndexEntry,
+    query: &str,
+    hits: &[(usize, f32)],
+) -> Option<StatedAnswer> {
+    let terms = stated_words(query);
+    let need = 2.max(terms.len().div_ceil(2));
+    // (coverage, unit, values) of each stating section's best unit.
+    let mut best: Vec<(usize, StatedAnswer, std::collections::BTreeSet<String>)> = Vec::new();
+    for &(i, score) in hits {
+        let hit = &entry.chunks[i];
+        let mut parts: Vec<&crate::spec::Chunk> = entry
+            .chunks
+            .iter()
+            .filter(|c| c.path == hit.path && c.key == hit.key)
+            .collect();
+        parts.sort_by_key(|c| (c.line_start, c.line_end));
+        let mut top: Option<(usize, StatedAnswer, std::collections::BTreeSet<String>)> = None;
+        for c in parts {
+            // A `§ path > key` breadcrumb heads some chunks: it is not a line
+            // of the file, and its path and key words state nothing.
+            let crumb = usize::from(c.text.starts_with("§ "));
+            for (n, line) in c.text.lines().enumerate().skip(crumb) {
+                for unit in line.split(". ") {
+                    let unit = unit.trim().trim_start_matches(['-', '*', ' ']).trim();
+                    let cover = stated_words(unit).intersection(&terms).count();
+                    let values = stated_values(unit);
+                    if cover < need || values.is_empty() {
+                        continue;
+                    }
+                    if top.as_ref().is_none_or(|(k, _, _)| cover > *k) {
+                        let text = unit.to_string();
+                        let line = c.line_start + n - crumb;
+                        top = Some((
+                            cover,
+                            StatedAnswer {
+                                idx: i,
+                                score,
+                                line,
+                                text,
+                            },
+                            values,
+                        ));
+                    }
+                }
+            }
+        }
+        best.extend(top);
+    }
+    // Every stating section must agree: one disagreeing statement, however
+    // weakly worded, keeps the answer `ambiguous:`.
+    let mut at = best;
+    if at.is_empty() {
+        return None;
+    }
+    let shared = at.iter().skip(1).fold(at[0].2.clone(), |acc, (_, _, v)| {
+        acc.intersection(v).cloned().collect()
+    });
+    if shared.is_empty() {
+        return None;
+    }
+    Some(at.remove(0).1)
+}
+
+/// The canonical source a pointer section names ("Canonical details:
+/// `methodology/x.yaml`"), if it names one.
+fn canonical_named(text: &str) -> Option<String> {
+    text.lines()
+        .filter(|l| l.to_ascii_lowercase().contains("canonical"))
+        .find_map(|l| {
+            l.split('`')
+                .nth(1)
+                .filter(|s| s.contains('/') || s.contains('.'))
+        })
+        .map(str::to_string)
 }
 
 /// ORDER 2761-kb3f. The order a retrieve answer lists its hits in. The tiers
@@ -2112,19 +2367,187 @@ fn exact_answer(
 /// relevance are read off the same set, and an agent judging excerpts itself
 /// may still want the nearest chunks. When nothing clears the floor the tier
 /// order is kept unchanged. Scores and floors are never touched.
+#[cfg(test)]
 pub(crate) fn above_floor_first(
+    top: Vec<(usize, f32)>,
+    min_score: f32,
+) -> (Vec<(usize, f32)>, &'static str) {
+    above_floor_first_weighted(top, min_score, |_| 1.0)
+}
+
+/// [`above_floor_first`] with a per-chunk ordering factor (2948-3spn source
+/// authority): within each side of the floor, hits sort by score x factor.
+/// The floor test and the carried scores stay raw. With every factor 1.0
+/// this is exactly [`above_floor_first`] (the sort is stable).
+pub(crate) fn above_floor_first_weighted(
     mut top: Vec<(usize, f32)>,
     min_score: f32,
+    factor: impl Fn(usize) -> f32,
 ) -> (Vec<(usize, f32)>, &'static str) {
     if !top.iter().any(|(_, s)| *s >= min_score) {
         return (top, "tier");
     }
     top.sort_by(|a, b| {
-        (b.1 >= min_score)
-            .cmp(&(a.1 >= min_score))
-            .then(b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+        (b.1 >= min_score).cmp(&(a.1 >= min_score)).then(
+            (b.1 * factor(b.0))
+                .partial_cmp(&(a.1 * factor(a.0)))
+                .unwrap_or(std::cmp::Ordering::Equal),
+        )
     });
     (top, "above_floor_first_by_score")
+}
+
+// ── ORDER 2948-3spn: source authority and near-duplicate collapse ──────────
+//
+// yoga's e2e run (#2549, 2026-12-18) asked "which branch does Linux
+// checkpoint to" and got the same "Platform Branch Coordination" section
+// from AGENTS.md, CODEX.md and GEMINI.md: three root agent-instruction files
+// that declare themselves non-authoritative pointers to methodology.yaml.
+// The local model read three agreeing copies as ambiguity and never
+// answered. Two retrieval-side fixes, both deterministic:
+//
+// 1. AUTHORITY. Each chunk's path maps to a tier with an ORDERING factor:
+//    canonical (methodology/, openspec/specs/) 1.06, curated (cheatsheets,
+//    plan) 1.03, code and everything else 1.00, pointer (root agent files)
+//    0.94. The factor multiplies the score ONLY to order hits; the reported
+//    `score`, the floors and coverage all keep the raw score, so their
+//    calibration is unchanged. Why these values: canonical over pointer is
+//    1.06/0.94 = 1.128, i.e. at a typical on-topic score of 0.65 a pointer
+//    hit must lead by ~0.08 to stay ahead. That is 4x EXACT_AMBIGUITY_MARGIN
+//    (0.02, "the same relevance"), so a near-tie always goes to the
+//    authoritative source, yet well under the ~0.15-0.25 spread between an
+//    on-topic and an off-topic hit in the qwen3/nomic calibrations, so a
+//    pointer that is clearly the better match still wins. Adjacent tiers
+//    differ by ~3%, a tie-break more than a re-rank.
+// 2. COLLAPSE. Hits from different files whose normalized text (lowercase
+//    alphanumeric word sets) has Jaccard >= NEAR_DUPLICATE_JACCARD collapse
+//    to one result: the highest-authority member (then highest score, then
+//    path) represents the group and the others are listed in `also_in`.
+
+/// Ordering factor for a canonical source (methodology/, openspec/specs/).
+pub const AUTHORITY_CANONICAL: f32 = 1.06;
+/// Ordering factor for curated knowledge (cheatsheets, plan).
+pub const AUTHORITY_CURATED: f32 = 1.03;
+/// Ordering factor for code and every other path.
+pub const AUTHORITY_CODE: f32 = 1.00;
+/// Ordering factor for root agent-instruction pointer files.
+pub const AUTHORITY_POINTER: f32 = 0.94;
+/// Word-set Jaccard at or above which two hits are one passage.
+pub const NEAR_DUPLICATE_JACCARD: f32 = 0.9;
+
+/// Root agent-instruction files: they declare themselves pointers.
+const POINTER_FILES: &[&str] = &[
+    ".clinerules",
+    ".cursorrules",
+    ".windsurfrules",
+    "agent.md",
+    "agents.md",
+    "claude.md",
+    "codex.md",
+    "copilot.md",
+    "cursor.md",
+    "gemini.md",
+    "opencode.md",
+];
+
+/// The authority tier and ordering factor of a chunk's source.
+pub fn source_authority(path: &str, kind: &str) -> (&'static str, f32) {
+    let p = path.trim_start_matches("./");
+    let root_file = !p.contains('/');
+    if (root_file && POINTER_FILES.contains(&p.to_ascii_lowercase().as_str()))
+        || p == ".github/copilot-instructions.md"
+    {
+        return ("pointer", AUTHORITY_POINTER);
+    }
+    if p == "methodology.yaml" || p.starts_with("methodology/") || p.starts_with("openspec/specs/")
+    {
+        return ("canonical", AUTHORITY_CANONICAL);
+    }
+    if kind == "cheatsheet"
+        || p.starts_with("cheatsheets/")
+        || p.starts_with("docs/cheatsheets/")
+        || p == "plan.yaml"
+        || p.starts_with("plan/")
+    {
+        return ("curated", AUTHORITY_CURATED);
+    }
+    ("code", AUTHORITY_CODE)
+}
+
+fn word_set(text: &str) -> std::collections::BTreeSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn near_duplicate(
+    a: &std::collections::BTreeSet<String>,
+    b: &std::collections::BTreeSet<String>,
+) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let inter = a.intersection(b).count() as f32;
+    let union = (a.len() + b.len()) as f32 - inter;
+    inter / union >= NEAR_DUPLICATE_JACCARD
+}
+
+/// Representative chunk index -> the chunk indices it absorbed.
+pub type AlsoIn = std::collections::BTreeMap<usize, Vec<usize>>;
+
+/// Collapse near-duplicate hits (2948-3spn). Returns the surviving hits in
+/// their input order, each group represented by its most authoritative
+/// member, and for each representative the chunk indices it absorbed, in
+/// path order. A hit with no duplicate is untouched.
+pub fn collapse_near_duplicates(
+    entry: &SpecIndexEntry,
+    top: &[(usize, f32)],
+) -> (Vec<(usize, f32)>, AlsoIn) {
+    let sets: Vec<_> = top
+        .iter()
+        .map(|(i, _)| word_set(&entry.chunks[*i].text))
+        .collect();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (pos, (idx, _)) in top.iter().enumerate() {
+        let path = &entry.chunks[*idx].path;
+        let home = groups.iter_mut().find(|g| {
+            g.iter().all(|&o| entry.chunks[top[o].0].path != *path)
+                && near_duplicate(&sets[g[0]], &sets[pos])
+        });
+        match home {
+            Some(g) => g.push(pos),
+            None => groups.push(vec![pos]),
+        }
+    }
+    let mut out = Vec::with_capacity(groups.len());
+    let mut also = std::collections::BTreeMap::new();
+    for g in groups {
+        let key = |&pos: &usize| {
+            let c = &entry.chunks[top[pos].0];
+            (
+                source_authority(&c.path, &c.kind).1,
+                top[pos].1,
+                c.path.clone(),
+            )
+        };
+        let rep = *g
+            .iter()
+            .max_by(|a, b| {
+                let (fa, sa, pa) = key(a);
+                let (fb, sb, pb) = key(b);
+                fa.total_cmp(&fb).then(sa.total_cmp(&sb)).then(pb.cmp(&pa))
+            })
+            .expect("a group is never empty");
+        out.push(top[rep]);
+        if g.len() > 1 {
+            let mut others: Vec<usize> =
+                g.iter().filter(|&&p| p != rep).map(|&p| top[p].0).collect();
+            others.sort_by(|a, b| entry.chunks[*a].path.cmp(&entry.chunks[*b].path));
+            also.insert(top[rep].0, others);
+        }
+    }
+    (out, also)
 }
 
 /// ORDER 2693-masq. The retrieve envelope's one-word verdict for the caller,
@@ -2358,6 +2781,21 @@ mod tests {
             domain_synthesis_body("cheatsheet", "x"),
             "a blank pack must not change the prompt"
         );
+    }
+
+    /// ORDER 2953-a6cq: every domain's synthesis prompt carries the
+    /// operator-approved agreement sentence verbatim (2026-12-19).
+    #[test]
+    fn synthesis_prompt_reads_agreement_as_agreement() {
+        const VERBATIM: &str = "When several excerpts, or one excerpt's `also_in` sources, say the same thing, that is agreement, not ambiguity: answer from them.";
+        assert_eq!(AGREEMENT_NOT_AMBIGUITY, VERBATIM);
+        for d in ["cheatsheet", "methodology", "code", "spec", ""] {
+            assert!(
+                domain_synthesis_body(d, "x").contains(VERBATIM),
+                "domain {d:?}"
+            );
+            assert!(domain_synthesis_prompt(Some("PACK\n"), d, "x").contains(VERBATIM));
+        }
     }
 
     /// ORDER 2778-rds6, R10 "the explainer is never asked to cite": no
@@ -3496,6 +3934,342 @@ mod tests {
             "{v}"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2948-3spn: source authority and near-duplicate collapse ──
+
+    /// A qwen3-scored entry with explicit (kind, path, text, cosine) hits.
+    fn authority_entry(dir: &Path, hits: &[(&str, &str, String, f32)]) -> SpecIndexEntry {
+        let chunks: Vec<Chunk> = hits
+            .iter()
+            .enumerate()
+            .map(|(i, (kind, path, text, _))| {
+                let mut c = chunk(i, &format!("Section {i}"), kind, path);
+                c.text = text.clone();
+                c
+            })
+            .collect();
+        let vectors: Vec<String> = hits
+            .iter()
+            .map(|(_, _, _, s)| format!("[{s},{}]", (1.0 - s * s).sqrt()))
+            .collect();
+        let refs: Vec<&str> = vectors.iter().map(String::as_str).collect();
+        let _ = entry_with_vectors(dir, chunks, &refs);
+        std::fs::write(dir.join(".model"), "Qwen3-Embedding-0.6B-GGUF\n").unwrap();
+        SpecIndexEntry::load_dir(dir).expect("authority entry reloads")
+    }
+
+    const PBC: &str = "## Platform Branch Coordination\nLinux checkpoints to linux-next. Windows \
+        checkpoints to windows-next. macOS checkpoints to osx-next. Before platform-branch work, \
+        fetch and pull the active branch and record sibling heads for main and every platform \
+        branch. Before every push merge origin/linux-next into it. AGENT";
+
+    /// yoga #2549: the same section copied into AGENTS/CODEX/GEMINI (scoring
+    /// slightly higher) and the methodology rule.
+    fn yoga_2549_entry(dir: &Path) -> SpecIndexEntry {
+        authority_entry(
+            dir,
+            &[
+                ("project", "AGENTS.md", PBC.replace("AGENT", "Codex agents"), 0.70),
+                ("project", "CODEX.md", PBC.replace("AGENT", "Codex"), 0.69),
+                ("project", "GEMINI.md", PBC.replace("AGENT", "Gemini"), 0.69),
+                (
+                    "methodology",
+                    "methodology/multi-host-development.yaml",
+                    "platform_branches:\n  linux: linux-next\n  windows: windows-next\n  macos: osx-next\ncheckpoint_rule: each host checkpoints to its platform branch".to_string(),
+                    0.66,
+                ),
+                ("code", "crates/x/src/lib.rs", "fn unrelated_helper() {}".to_string(), 0.40),
+            ],
+        )
+    }
+
+    /// The methodology chunk is listed first, and the three copies are ONE
+    /// result naming the others in `also_in`.
+    #[test]
+    fn retrieve_authority_ranks_methodology_over_agent_copies_and_collapses_them() {
+        let root = fixture_root("3spn-yoga");
+        let entry = yoga_2549_entry(&root.join("entry"));
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "which branch does Linux checkpoint to");
+        let r = v["results"].as_array().expect("results");
+        assert_eq!(
+            r[0]["path"], "methodology/multi-host-development.yaml",
+            "{v}"
+        );
+        assert_eq!(r[0]["authority"], "canonical", "{v}");
+        let agent: Vec<&serde_json::Value> = r
+            .iter()
+            .filter(|h| {
+                ["AGENTS.md", "CODEX.md", "GEMINI.md"].contains(&h["path"].as_str().unwrap())
+            })
+            .collect();
+        assert_eq!(agent.len(), 1, "three copies collapse to one: {v}");
+        assert_eq!(agent[0]["authority"], "pointer", "{v}");
+        let mut named: Vec<String> = vec![agent[0]["path"].as_str().unwrap().to_string()];
+        for p in agent[0]["also_in"].as_array().expect("also_in") {
+            named.push(p.as_str().unwrap().to_string());
+        }
+        named.sort();
+        assert_eq!(named, ["AGENTS.md", "CODEX.md", "GEMINI.md"], "{v}");
+        assert_eq!(r.len(), 3, "{v}");
+        assert!(
+            r[0]["also_in"].is_null(),
+            "a unique hit carries no also_in: {v}"
+        );
+        // Scores stay raw: the representative keeps its own cosine.
+        assert!(
+            (agent[0]["score"].as_f64().unwrap() - 0.70).abs() < 0.001,
+            "{v}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn retrieve_authority_exact_mode_is_not_ambiguous_over_agreeing_copies() {
+        let root = fixture_root("3spn-exact");
+        let entry = yoga_2549_entry(&root.join("entry"));
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let opts = RetrieveOptions {
+            mode: RetrieveMode::Exact,
+            ..RetrieveOptions::default()
+        };
+        let v = run_retrieve_with(&entry, &cfg, "which branch does Linux checkpoint to", &opts);
+        assert_ne!(v["confidence"], "ambiguous", "{v}");
+        assert!(
+            !v["result"]["also_in"].is_null() || v["result"]["path"] != "AGENTS.md",
+            "{v}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2966-kgdw: a span that states the answer beats `ambiguous:` ──
+
+    fn exact_opts() -> RetrieveOptions {
+        RetrieveOptions {
+            mode: RetrieveMode::Exact,
+            ..RetrieveOptions::default()
+        }
+    }
+
+    const YOGA_Q: &str = "which branch do Linux hosts checkpoint to";
+
+    /// yoga 2026-12-19: a pointer-tier section states the answer verbatim,
+    /// two close methodology sections only share its words, and no canonical
+    /// section states it. The answer is given from the pointer span, cited
+    /// with path and line, and its authority is stated, not discarded.
+    #[test]
+    fn exact_verbatim_pointer_span_is_answered_with_its_authority() {
+        let root = fixture_root("kgdw-verbatim");
+        let agents = "## Platform Branch Coordination\n\n- Linux checkpoints to `linux-next`.\n\
+            - Windows checkpoints to `windows-next`.\n\
+            - Before EVERY push of a non-linux-next branch, merge `origin/linux-next` into it.\n\n\
+            Canonical details: `methodology/multi-host-development.yaml`.";
+        let entry = authority_entry(
+            &root.join("entry"),
+            &[
+                ("project", "AGENTS.md", agents.to_string(), 0.700),
+                (
+                    "methodology",
+                    "methodology/multi-host-development.yaml",
+                    "§ methodology/multi-host-development.yaml > multi_host_development > purpose\n\
+                     purpose: >\n  Coordinate Linux, Windows, and macOS hosts working on sibling branches"
+                        .to_string(),
+                    0.695,
+                ),
+                (
+                    "methodology",
+                    "methodology/multi-host-development.yaml",
+                    "§ methodology/multi-host-development.yaml > pull_merge_cadence > before_checkpoint_push\n\
+                     before_checkpoint_push: true"
+                        .to_string(),
+                    0.690,
+                ),
+            ],
+        );
+        let (synth, calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve_with(&entry, &cfg, YOGA_Q, &exact_opts());
+        assert_eq!(v["confidence"], "retrieved", "{v}");
+        let r = &v["result"];
+        assert_eq!(r["path"], "AGENTS.md", "{v}");
+        assert_eq!(r["authority"], "pointer", "{v}");
+        assert_eq!(
+            r["canonical_source"], "methodology/multi-host-development.yaml",
+            "{v}"
+        );
+        assert_eq!(r["stated"]["line"], 3, "{v}");
+        assert_eq!(
+            r["stated"]["text"], "Linux checkpoints to `linux-next`.",
+            "{v}"
+        );
+        assert_eq!(
+            v["answer"],
+            "Linux checkpoints to `linux-next`. — AGENTS.md:3 (from a pointer file; the canonical source is methodology/multi-host-development.yaml)",
+            "{v}"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "no chat call"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// True ambiguity: two close sections state DIFFERENT answers. It stays
+    /// `ambiguous:` naming both.
+    #[test]
+    fn exact_two_spans_stating_different_answers_stay_ambiguous() {
+        let root = fixture_root("kgdw-conflict");
+        let entry = authority_entry(
+            &root.join("entry"),
+            &[
+                (
+                    "project",
+                    "docs/a.md",
+                    "## Branches\n- Linux checkpoints to `linux-next`.".to_string(),
+                    0.700,
+                ),
+                (
+                    "project",
+                    "docs/b.md",
+                    "## Old branches\n- Linux hosts checkpoint to `main`.".to_string(),
+                    0.695,
+                ),
+            ],
+        );
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve_with(&entry, &cfg, YOGA_Q, &exact_opts());
+        assert_eq!(v["confidence"], "ambiguous", "{v}");
+        assert_eq!(v["candidates"].as_array().map(Vec::len), Some(2), "{v}");
+        assert!(v["result"].is_null(), "{v}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Close sections that state nothing (no value on a covering line) keep
+    /// the pre-2966 `ambiguous:` answer.
+    #[test]
+    fn exact_close_sections_stating_nothing_stay_ambiguous() {
+        let root = fixture_root("kgdw-nothing");
+        let entry = authority_entry(
+            &root.join("entry"),
+            &[
+                (
+                    "project",
+                    "docs/a.md",
+                    "Linux hosts checkpoint often.".to_string(),
+                    0.700,
+                ),
+                (
+                    "project",
+                    "docs/b.md",
+                    "Every branch has Linux hosts.".to_string(),
+                    0.695,
+                ),
+            ],
+        );
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve_with(&entry, &cfg, YOGA_Q, &exact_opts());
+        assert_eq!(v["confidence"], "ambiguous", "{v}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Control: a query whose hits are all code, none duplicated, ranks
+    /// exactly as the pre-2948 ordering (raw score, above floor first).
+    #[test]
+    fn retrieve_authority_control_ranking_is_unchanged() {
+        let root = fixture_root("3spn-control");
+        let hits = [
+            (
+                "code",
+                "crates/a/src/a.rs",
+                "fn alpha_parser() { tokens }".to_string(),
+                0.61,
+            ),
+            (
+                "code",
+                "crates/b/src/b.rs",
+                "fn beta_writer() { bytes }".to_string(),
+                0.72,
+            ),
+            (
+                "code",
+                "crates/c/src/c.rs",
+                "fn gamma_cache() { entries }".to_string(),
+                0.40,
+            ),
+            (
+                "code",
+                "crates/d/src/d.rs",
+                "fn delta_queue() { jobs }".to_string(),
+                0.66,
+            ),
+        ];
+        let entry = authority_entry(&root.join("entry"), &hits);
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "where is the parser");
+        let r = v["results"].as_array().expect("results");
+        let got: Vec<&str> = r.iter().map(|h| h["path"].as_str().unwrap()).collect();
+        let (thresholds, _) = spec::RefusalThresholds::for_embedder("Qwen3-Embedding-0.6B-GGUF");
+        let mut before: Vec<(usize, f32)> = Vec::new();
+        for p in &got {
+            let i = hits.iter().position(|h| h.1 == *p).unwrap();
+            before.push((i, hits[i].3));
+        }
+        before.sort_by_key(|(i, _)| *i);
+        let (old, _) = above_floor_first(before, thresholds.min_score);
+        let want: Vec<&str> = old.iter().map(|(i, _)| hits[*i].1).collect();
+        assert_eq!(got, want, "{v}");
+        assert_eq!(got.len(), 4, "{v}");
+        for h in r {
+            assert_eq!(h["authority"], "code", "{v}");
+            assert!(h["also_in"].is_null(), "{v}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn retrieve_authority_same_query_twice_is_byte_identical() {
+        let root = fixture_root("3spn-determinism");
+        let entry = yoga_2549_entry(&root.join("entry"));
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let q = "which branch does Linux checkpoint to";
+        let a = serde_json::to_string(&run_retrieve(&entry, &cfg, q)).unwrap();
+        let b = serde_json::to_string(&run_retrieve(&entry, &cfg, q)).unwrap();
+        assert_eq!(a, b);
+        assert!(a.contains("\"also_in\""), "{a}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn retrieve_authority_tiers_follow_the_source_path() {
+        assert_eq!(
+            source_authority("methodology.yaml", "methodology").0,
+            "canonical"
+        );
+        assert_eq!(
+            source_authority("openspec/specs/x/spec.md", "spec").0,
+            "canonical"
+        );
+        assert_eq!(
+            source_authority("cheatsheets/a.md", "cheatsheet").0,
+            "curated"
+        );
+        assert_eq!(source_authority("plan/issues/x.md", "project").0, "curated");
+        assert_eq!(source_authority("crates/x/src/lib.rs", "code").0, "code");
+        assert_eq!(source_authority("docs/AGENTS.md", "project").0, "code");
+        for f in ["AGENTS.md", "CLAUDE.md", "CODEX.md", "GEMINI.md"] {
+            assert_eq!(
+                source_authority(f, "project"),
+                ("pointer", AUTHORITY_POINTER)
+            );
+        }
     }
 
     /// Every hit clears the floor: they are listed by score across tiers and

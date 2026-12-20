@@ -1,0 +1,38 @@
+# @trace spec:cli-mode, order:2985-5hq4
+#
+# PR #2646 made harness-supervisor.sh exit 4 (idle-continue cap/stall) and 5
+# (BLOCKED); 75 is the provider limit, 128+n a crash signal. run_opencode_mode
+# turned every non-zero forge exit into process exit 1, the real code only in
+# the error text. Hermetic: the container-exit -> process-exit mapping is a
+# pure function; nothing is launched.
+name: litmus:headless-prompt-exit-code-passthrough
+spec: cli-mode
+phase: pre-build
+description: tillandsias --opencode --prompt exits with the forge container's own non-zero code (4/5/75/128+n); a host-side failure with no container exit stays 1; success is 0; out-of-range codes clamp
+severity: medium
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-headless/src/main.rs
+  - cargo is available in PATH
+
+critical_path:
+  - step: "0->0, 4->4, 5->5, 75->75, 137->137, host failure->1, 300->255"
+    command: "TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 cargo test -p tillandsias-headless --bin tillandsias -- prompt_lane_exit_code_tests::headless_prompt_exit_code_passthrough"
+    timeout_ms: 900000
+
+observability:
+  traces:
+    - "@trace spec:cli-mode"
+  expected_log: "test result: ok. 1 passed"
+  log_fields:
+    spec: "cli-mode"
+    test: "headless-prompt-exit-code-passthrough"
+
+failure_modes:
+  - "a forge exit of 4, 5, 75 or 128+n reaches the caller as 1"
+  - "a host-side failure with no container exit is reported as a container code"
+
+rollback:
+  on_failure: "inspect prompt_lane_exit_code and record_forge_container_exit in crates/tillandsias-headless/src/main.rs"
+  command: "grep -n 'fn prompt_lane_exit_code\\|fn record_forge_container_exit' crates/tillandsias-headless/src/main.rs"

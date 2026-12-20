@@ -1,0 +1,25 @@
+packets:
+  - packet_id: lane-reapply-watch-dies-under-set-e
+    order: 2950-sviz
+    status: ready
+    kind: bug
+    priority: p1
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, lemonade, inference-container]
+    related: [2941-5cc6]
+    title: "macuahuitl 2026-12-18: re-apply watch dies under set -e on first drift; 4B never restored"
+    context: |
+      macuahuitl v56.12.18.2 gpu-cuda: the #2538 re-apply watch logged one note:lane:profile-drift
+      missing=[Qwen3-4B-Instruct-2507-GGUF] and then nothing. State dir had window.new but no window.
+      entrypoint.sh runs under set -e; the backgrounded lane inherits it; the first drift's awk reads a
+      missing window file, exits 2, and errexit kills the watch before mv. The 4B is never restored.
+    next_action: "Land work/2950-sviz: set +e in the watch, window created before read, EXIT trap logs reapply-watch-exited"
+    exit_criteria:
+      - "under set -e with a fresh state dir and the 4B missing, the tick re-loads it (profile-reapplied) and a second tick still runs"
+      - "under set -e a failing /models curl does not kill the watch; an exiting watch logs note:lane:reapply-watch-exited:<rc>"
+    verifiable_closure: "scripts/run-litmus-test.sh inference-lemonade-profile-reapply --phase pre-build --compact"
+    events:
+    - {type: filed, ts: "2026-12-18T22:42:51Z", host: memo, summary: "macuahuitl 2026-12-18: re-apply watch dies under set -e on first drift; 4B never restored"}

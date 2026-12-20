@@ -201,7 +201,7 @@ arm("8n NEGATIVE CONTROL: a release build without the opt-out refuses on the too
 
 
 -- ── 9 the files staged under images/ are all ignored (land run 268) ─────────
--- A staged file left untracked and NOT ignored makes hash-image-sources.sh
+-- A staged file left untracked and NOT ignored makes hash-image-sources.lua
 -- refuse "untracked image source files" for every later landing candidate.
 -- A scratch checkout carries this tree's .gitignore, the stager's three
 -- outputs are written, and `git status --porcelain images/` must be empty.

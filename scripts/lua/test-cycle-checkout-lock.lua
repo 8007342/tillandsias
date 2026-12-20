@@ -13,6 +13,7 @@
 --   7 MUTATION without that refusal it acquires over a dead holder
 --   8 msys: a live native pid is live, dead ones are dead, and the lock holds
 --   9 msys MUTATION without the native branch it reads dead and the checkout free
+--   10 a release with no lock here says so, and names the worktree that has it (2928-2ifn)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-cycle-checkout-lock.lua
 -- Verdict: ok:cycle-checkout-lock:<n> arms | violation:...
@@ -51,6 +52,20 @@ T:arm("1c a non-holder cannot release", starts(x.foreign, "fail:checkout-lock:he
 T:arm("1d the holder can", x.mine == "ok:checkout-lock:released", x.why)
 x = sh 'as 99999999 acquire --lane dead --source s >/dev/null; say me "$$"; say again "$(as $$ acquire --lane new --source s)"\n'
 T:arm("2 a dead holder's lock is reclaimed", x.again == "ok:checkout-lock:acquired:new:" .. tostring(x.me), x.why)
+x = sh [==[
+say none "$(as $$ release)"; TILLANDSIAS_CYCLE_HOLDER_PID=$$ bash "$LOCKSH" release >/dev/null 2>&1 </dev/null; say none_rc "$?"
+git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m base >/dev/null 2>&1
+git worktree add -q --detach "$W/linked tree" >/dev/null 2>&1; say top "$(git rev-parse --show-toplevel)"
+as $$ acquire --lane a --source s >/dev/null
+cd "$W/linked tree" || exit 91
+say linked "$(as $$ release)"; say other "$(as 99999999 release)"
+cd "$D" || exit 92
+say still "$(as 99999999 acquire --lane b --source s)"; say mine "$(as $$ release)"; say twice "$(as $$ release)"
+]==]
+T:arm("10a a release with no lock says nothing was held, rc 0", x.none == "ok:checkout-lock:nothing-held" and x.none_rc == "0", x.why)
+T:arm("10b from a linked worktree it names where this holder's lock is", x.top ~= nil and x.linked == "ok:checkout-lock:nothing-held-here:held-in=" .. x.top, x.why)
+T:arm("10c but not a lock some other pid holds", x.other == "ok:checkout-lock:nothing-held", x.why)
+T:arm("10d and that lock is still held, then released once", starts(x.still, "skip:overlap-lock-held:") and x.mine == "ok:checkout-lock:released" and x.twice == "ok:checkout-lock:nothing-held", x.why)
 if not fixture.which("flock") then
     out.line("skip: 3 no flock here")
 else

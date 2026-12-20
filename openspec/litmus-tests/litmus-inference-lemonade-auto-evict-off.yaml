@@ -1,0 +1,31 @@
+# @trace spec:inference-container
+# @trace order:2954-yszu
+#
+# Order 2954-yszu (memo, operator-approved 2026-12-19; openspec/changes/local-model-resource-forecast):
+# lemond's auto_evict polls nvidia-smi every 2 s plus a 5 s tick and evicts at 0.9 of VRAM,
+# racing the lane's load gate. The lane turns it off explicitly for every profile, and an
+# older lemond without the key, or a failed set, never stops the lane.
+name: litmus:inference-lemonade-auto-evict-off
+spec: inference-container
+phase: pre-build
+description: "Every Lemonade lane profile sends config set auto_evict=false once; an unknown-key refusal or a failed set is logged and never kills the lane under set -e; the other config sets are unchanged"
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains images/inference/lemonade-lane.sh
+
+critical_path:
+  - step: "auto_evict=false once per profile; unsupported key logged and continued; failure under set -e survived; other config unchanged; mutant caught (behavioural, stub lemonade CLI, no GPU)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-inference-lemonade-auto-evict-off.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:inference-lemonade-auto-evict-off:5 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-container"
+  expected_log: "note:lane:auto-evict-"
+  log_fields:
+    spec: "inference-container"
+    test: "litmus-inference-lemonade-auto-evict-off"
+    artifact: "images/inference/lemonade-lane.sh"

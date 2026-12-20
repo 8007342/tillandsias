@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: append-vs-origin-guard-always-skips-on-windows
+    order: 2970-zb52
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, plan, ledger, lua]
+    related: [1261-bn7v, 2710-dr38]
+    title: "on native Windows check-append-vs-origin-fold always answers skip, so a stale append can drop a peer's ledger lines unrefused"
+    context: |
+      Measured on doris, 2026-12-19: scratch.mkdir answers \\?\C:\x, which git archive cannot write to ("could not open
+      '//?/C:/...'"), and Git's tar reads a C:/ path as a remote host. The check then answers
+      skip:append-vs-origin:cannot-extract-origin with exit 0; 12 of its fixture's 15 arms fail.
+    next_action: "give git a plain path and tar relative names"
+    exit_criteria:
+      - "on native Windows a stale append is refused, with the dropped line named"
+    verifiable_closure: "scripts/lua/test-append-vs-origin-fold.lua passes on native Windows and on Linux"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-19T11:51:14Z", host: doris, summary: "found by the native Windows sweep of the Lua fixtures"}

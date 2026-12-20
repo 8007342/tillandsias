@@ -59,7 +59,7 @@ local PINNED_TESTS = {
     "a_dialed_connection_parks_past_the_preamble_timeout_then_obeys_every_rule",
     "a_lane_learned_from_the_guest_verifies_and_a_rotated_one_does_not",
     -- round 3: capped dial backoff
-    "dial_backoff_is_1_2_4_then_capped_at_8_and_resets",
+    "dial_backoff_doubles_to_its_30_s_cap_and_resets",
     "the_dial_worker_backs_off_and_resets_after_a_successful_dial",
     -- #1747 lands dark
     "the_tray_is_dark_when_the_flag_is_unset",

@@ -7,11 +7,13 @@
 --
 --   tillandsias-plan predicate scripts/lua/centicolon-grade-static.lua --class cacheable \
 --       --arg '<obligations.json>|<litmus-file>,<litmus-file>,...'
+--   or --arg '<obligations.json>|@<file holding that list>'
 --
 -- <obligations.json> is the extractor's (1395-n7qd) canonical JSON, written by
 -- the caller to a path inside the repository root; the litmus file list comes
 -- from the caller for the same reason the extractor's spec list does (the
--- Cacheable class has no fs.list), and it is part of the cache key.
+-- Cacheable class has no fs.list), and it is part of the cache key: the argument
+-- is, and so is every file read.
 --
 -- RUNGS DECIDED HERE (design §4.2, rules reused, not re-decided):
 --   declared  — the obligation is in the extractor's output.
@@ -97,7 +99,9 @@ local function grade(arg)
     local ob_path = parts[1]
     if not ob_path then error("usage: --arg '<obligations.json>|<litmus files>'") end
     local ext = json.parse(fs.read(ob_path))
-    local files = split(parts[2] or "", ",")
+    local list = parts[2] or ""
+    if list:sub(1, 1) == "@" then list = fs.read(list:sub(2)) end
+    local files = split(list, ",")
     table.sort(files)
 
     local reg = yaml.parse(fs.read("openspec/litmus-bindings.yaml")) or {}

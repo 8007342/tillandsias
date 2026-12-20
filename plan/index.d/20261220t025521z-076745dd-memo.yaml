@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: headless-prompt-exit-code-host-codes-and-json
+    field: status
+    value: in_progress
+    ts: "2026-12-20T02:55:21Z"
+    host: memo
+
+events:
+  - packet_id: headless-prompt-exit-code-host-codes-and-json
+    event:
+      type: progress
+      ts: "2026-12-20T02:55:21Z"
+      host: memo
+      summary: |-
+        status 'in_progress' (not terminal) with evidence_refs: claimed by memo
+  - packet_id: headless-prompt-exit-code-host-codes-and-json
+    event:
+      type: note
+      ts: "2026-12-20T02:55:21Z"
+      host: memo
+      summary: |-
+        wip-override by memo: operator lane row — admitted past: refused:set-field:wip-limit:5/5 — memo already holds 5 in_progress packet(s) outside a story: 2696-sz78, 2711-iykj, 2772-mp9f, 2778-2fby, 2985-5hq4 (1367-2sbc; the limit is 5, from methodology/distributed-work.yaml packet_discipline.wip_limit).

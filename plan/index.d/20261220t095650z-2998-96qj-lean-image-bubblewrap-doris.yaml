@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: lake-check-needs-bubblewrap-in-the-lean-image
+    order: 2998-96qj
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, lean, podman]
+    related: [2959-c7x8]
+    owned_files: [images/lean/Containerfile]
+    title: "The Lean image has no bubblewrap, so lake check cannot run in it"
+    context: |
+      Reported by the coordinator on 2026-12-20; the Lean forge relaunch waits on it.
+      images/lean installs no bubblewrap. Adding the package may not be enough: bubblewrap makes its own namespaces,
+      which a rootless container with dropped capabilities can refuse. That has to be measured with the same podman
+      arguments the host uses for this image.
+    next_action: "add bubblewrap to images/lean/Containerfile, then run lake check in the image with the arguments toolchain_exec.rs uses"
+    exit_criteria:
+      - "lake check passes on a small Lean project inside the tillandsias-lean container, with the arguments the host really uses"
+      - "no container capability or security option is loosened to get there without the operator's decision"
+    verifiable_closure: "litmus:lean-image-lake-check"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+    - {type: filed, ts: "2026-12-20T09:56:50Z", host: doris, summary: "filed at the coordinator's request"}

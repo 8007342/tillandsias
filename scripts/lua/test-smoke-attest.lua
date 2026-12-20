@@ -1,5 +1,5 @@
 #!/usr/bin/env -S tillandsias-plan script run
--- @trace order:2252-ck7h
+-- @trace order:2252-ck7h, order:2526-smrc
 -- @env TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN CARGO_TARGET_DIR
 --
 -- test-smoke-attest.lua — the REAL attest-smoke.lua and check-smoke-attested.lua
@@ -19,7 +19,12 @@
 --  12 an evidence file whose NAME is unsafe is refused without echoing it
 --  13 --regime is what regime.txt says; a regime that is not a slug is refused
 --
--- GRAMMAR ok:smoke-attest:13 | violation:smoke-attest:<n>-failed
+--  14 --push stacks on another host's attestation that only origin holds (2526-smrc)
+--  15 --push keeps both when the local and the origin's attestation diverged
+--  16 a raw-tree attest in ORIGIN's history is refused too, and origin does not move
+--  17 one --push call leaves the ref on origin and the smoke-record fragment
+--
+-- GRAMMAR ok:smoke-attest:17 | violation:smoke-attest:<n>-failed
 
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
 local ROOT = text.trim(top.stdout or "")
@@ -197,6 +202,53 @@ local cb, ob = attest_as("regarm2", "partial:credential-unmeasured", "--regime",
 arm("13 --regime is written to regime.txt and a non-slug regime is refused",
     c == 0 and reg13 == "darwin-arm64" and cb == 2 and text.contains(ob, "refused:attest-smoke:"), "rc=" .. c .. " " .. reg13 .. " / " .. cb .. " " .. ob)
 
+-- ── 2526-smrc: --push against an origin another host has written to ─────────
+git("init", "-q", "--bare", S .. "/origin.git")
+git("remote", "add", "origin", S .. "/origin.git")
+git("push", "-q", "origin", "main")
+local function origin(ref) return (git("ls-remote", "origin", ref):match("^(%x+)") or "") end
+local function parents(ref) return git("log", "-1", "--format=%P", ref) end
+evidence("unmeasured: operator has not signed in")
+
+-- 14: another host attested and pushed; this checkout never fetched it.
+local REF14 = "refs/attest/smoke/stackarm/" .. RC
+attest_as("stackarm", "fail:first-host")
+local theirs = git("rev-parse", REF14)
+git("push", "-q", "origin", REF14 .. ":" .. REF14); git("update-ref", "-d", REF14)
+c, o = attest_as("stackarm", "partial:credential-unmeasured", "--push")
+arm("14 --push stacks on the attestation only origin holds", c == 0 and origin(REF14) == git("rev-parse", REF14)
+    and parents(REF14) == theirs, "rc=" .. c .. " " .. o)
+
+-- 15: both sides hold one the other does not.
+local REF15 = "refs/attest/smoke/forkarm/" .. RC
+attest_as("forkarm", "fail:first-host")
+local a15 = git("rev-parse", REF15)
+git("push", "-q", "origin", REF15 .. ":" .. REF15); git("update-ref", "-d", REF15)
+attest_as("forkarm", "fail:second-host")
+local b15 = git("rev-parse", REF15)
+c, o = attest_as("forkarm", "partial:credential-unmeasured", "--push")
+arm("15 --push keeps both attestations when they diverged", c == 0 and a15 ~= b15
+    and origin(REF15) == git("rev-parse", REF15) and parents(REF15) == a15 .. " " .. b15,
+    "rc=" .. c .. " " .. o)
+
+-- 16: origin's chain holds a raw tree (the RC commit itself is one).
+local REF16 = "refs/attest/smoke/rawarm/" .. RC
+git("push", "-q", "origin", RC .. ":" .. REF16)
+c, o = attest_as("rawarm", "partial:credential-unmeasured", "--push")
+arm("16 a raw tree in origin's history is refused and origin does not move", c == 2
+    and text.contains(o, "refused:attest-smoke:raw-tree-in-history") and origin(REF16) == RC, "rc=" .. c .. " " .. o)
+
+-- 17: a release tag; nothing but this one call is run.
+git("tag", "v0.0.1.1", RC)
+sh({ "mkdir", "-p", R .. "/plan/index.d" }, ROOT)
+c, o = script("attest-smoke.lua", "--sha", RC, "--tag", "v0.0.1.1", "--asset-sha256", ASSET,
+    "--verdict", "fail:one-call", "--dir", E, "--platform", "linux", "--push")
+local _, frag = sh({ "find", R .. "/plan/index.d", "-name", "*smoke-v0-0-1-1-linux-*.yaml" })
+local body17 = frag ~= "" and fs.read(frag:sub(#ROOT + 2)) or ""
+arm("17 one --push call leaves the ref on origin and the smoke record", c == 0
+    and origin("refs/attest/smoke/linux/" .. RC) ~= "" and text.contains(body17 or "", "smoke linux v0.0.1.1 fail:one-call regime=linux:linux")
+    and text.contains(o, "smoke-record:plan/index.d/"), "rc=" .. c .. " " .. o .. " / " .. frag)
+
 proc.run({ argv = { "rm", "-rf", S }, timeout_ms = 60000 })
 if #failed > 0 then verdict.emit("violation:smoke-attest:" .. #failed .. "-failed", 1) end
-verdict.ok("smoke-attest", "13")
+verdict.ok("smoke-attest", "17")

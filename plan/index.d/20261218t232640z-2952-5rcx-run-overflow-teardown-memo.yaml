@@ -1,0 +1,27 @@
+packets:
+  - packet_id: opencode-run-upstream-overflow-teardown
+    order: 2952-5rcx
+    status: ready
+    kind: bug
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, opencode-router, lemonade]
+    related: [2943-f7su, 2949-5itv]
+    title: "macuahuitl 2026-12-18 23:20Z: opencode run died on upstream 131783>131072 overflow; lane torn down"
+    context: |
+      demon_attack --prompt lane (opencode run, OpenCode 1.19.6, Qwen4-35B-A3B per-slot 131072) died after 54 min, no commits.
+      A ~129k turn filled the slot during generation (n_tokens 131071, truncated), the tool call was cut mid-JSON
+      ("JSON Parse error: Unterminated string"), the next request was 131783 > 131072, llama-server's
+      exceed_context_size_error reached opencode run, which exited 1, and the lane tore down.
+    next_action: "Land work/2952-5rcx: map upstream overflow (incl. in-stream) to the compaction shape; conservative seq check + trim-to-fit for normal turns; cap max_tokens to the slot room; truncated tool call -> compaction shape; output reserve so compaction triggers <= ~100k; bounded opencode run --continue on a recoverable exit"
+    exit_criteria:
+      - "an upstream exceed_context_size_error (HTTP or in-stream) never reaches OpenCode raw"
+      - "a normal turn over the per-slot limit is caught on a conservative count and trimmed to fit"
+      - "max_tokens never exceeds the slot room; a length-truncated tool call is answered in the compaction shape"
+      - "a --prompt lane continues the session a bounded number of times after a recoverable exit, never silently"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus:router-upstream-overflow (scripts/lua/test-router-upstream-overflow.lua), written with the fix"
+    events:
+    - {type: filed, ts: "2026-12-18T23:26:40Z", host: memo, summary: "macuahuitl 2026-12-18 23:20Z incident"}

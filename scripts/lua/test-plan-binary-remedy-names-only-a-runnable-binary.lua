@@ -28,7 +28,7 @@
 --
 -- Verdict: ok:plan-binary-remedy-runnable:<n> | fail:plan-binary-remedy-runnable
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local pass, fail = 0, 0
 local function ck(desc, want, got)
     if want == got then out.line("  ok   " .. desc); pass = pass + 1

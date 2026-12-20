@@ -1407,6 +1407,42 @@ distributed_work:
         Stalling a cycle because MCP is down. "'Tis broken? keep goin'" — fall
         back, note it, continue.
 
+  scratch_inside_checkout:
+    trace: "operator ruling 2026-12-19, given in the coordinator's (macuahuitl-fedora) session, relayed by memo; order 2980-8nsj"
+    purpose: >
+      Every temp, scratch and worktree directory an agent makes lives INSIDE
+      the checkout, under target/scratch/. Nothing an agent creates or deletes
+      lies outside the working directory.
+    the_problem: >
+      Every `rm -rf` outside the checkout raises a permission prompt on the
+      operator's desktop and blocks the agent's session until the operator
+      approves it. Scratch in /tmp, ~/claudia/agent-clones or sibling
+      worktrees beside the checkout turns every cleanup into an operator
+      interruption.
+    rule: >
+      Use `<checkout>/target/scratch/<session-or-order>/` for scratch, and
+      `<checkout>/target/scratch/<session-or-order>/tmp` for temp files.
+      Worktrees live there too:
+      `git worktree add target/scratch/<order> -b work/<order> origin/linux-next`.
+      No /tmp, no ~/claudia/agent-clones, no sibling worktrees outside the
+      checkout. Never `rm -rf` outside the checkout.
+    why_target: >
+      target/ is gitignored, sits on the big RAID, and is inside the working
+      directory, so the harness approves its cleanup without a prompt. A
+      worktree there does not show in the main checkout's `git status`.
+    gates_must_exclude_target: >
+      Any gate that copies or walks the tree must exclude target/, or it will
+      copy or index every scratch worktree. Checked 2026-12-19 (2980-8nsj):
+      archive-answerability's tree copy (lib/lua/common/archive_tree_copy.lua
+      PRUNE), the spec/answer corpus walkers (named roots only;
+      project_corpus.rs SKIP_DIRS) and the build.sh preflight worktree sweep
+      (its own TMPDIR root only) all exclude it. A new tree-walking gate
+      inherits this obligation.
+    verified_by: >
+      scripts/lua/check-fleet-membership.lua notes every registered worktree
+      outside <checkout>/target/ (report only; it never deletes), pinned by
+      litmus:join-the-fleet-idempotent.
+
   the_lane_and_the_stamp_have_opposite_preconditions:
     purpose: >
       A host under push contention must choose which of the two acceptance paths
@@ -1641,7 +1677,9 @@ distributed_work:
     fleet_hosts:
       - calmecacpilli
       - calmecacpilli-silverblue
+      - doris
       - doris-forge
+      - doris-windows
       - esme
       - esmeraldinha
       - lenovinha

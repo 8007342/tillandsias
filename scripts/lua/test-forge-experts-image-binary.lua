@@ -63,7 +63,7 @@ local HELPER = ROOT .. "/images/default/lua/plan-image-bin.lua"
 -- A fresh checkout whose image was built at its first commit, then `mutate`, then `body`.
 local n = 0
 local function setup(w, mutate)
-    return "set -u\nW='" .. w .. "'\nexport REAL_PLAN='" .. REAL_PLAN .. "' FORGE_PLAN_IMAGE_BIN_LUA='" .. HELPER .. "'\n" .. [[
+    return "set -u\nmkdir -p '" .. w .. "'\nW=\"$(cd '" .. w .. "' && pwd)\"\nexport REAL_PLAN='" .. REAL_PLAN .. "' FORGE_PLAN_IMAGE_BIN_LUA='" .. HELPER .. "'\n" .. [[
 mkdir -p "$W/bin" "$W/img" "$W/home" "$W/state" "$W/cache" "$W/target/release"
 P="$W/proj"
 git init -q -b main "$P"
@@ -146,7 +146,7 @@ arm("1 unchanged checkout: image binary, no cargo", "rc=0 cargo=0 serve=local or
 arm("2 an unrelated commit is unchanged", "rc=0 cargo=0 serve=local order=serve",
     scenario([[printf 'x\n' >> README; git commit -qam docs]]))
 arm("3 a newer crate commit builds in the background, serve not blocked", "rc=1 cargo=1 serve=image order=serve-cargo",
-    scenario(CRATE_COMMIT .. "\ncat > \"$W/bin/cargo\" <<'X'\n#!/bin/sh\nsleep 1\necho \"cargo $*\" >> \"$EVENTS\"\nexit 1\nX"))
+    scenario(CRATE_COMMIT .. "\ncat > \"$W/bin/cargo\" <<'X'\n#!/bin/sh\ni=0; while ! grep -q ^serve \"$EVENTS\" && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done\necho \"cargo $*\" >> \"$EVENTS\"\nexit 1\nX"))
 arm("4 uncommitted crate changes are newer", "rc=1 cargo=1",
     scenario([[printf '// dirty\n' >> crates/tillandsias-plan/src/main.rs]]):match("^rc=%d cargo=%d"))
 arm("5 no recorded commit is newer", "rc=1 cargo=1",
@@ -178,7 +178,7 @@ arm("11 MUTATION spec-index-ensure without the image rule (pre-2683) takes the c
 -- 12/13 THE STAGER LEAVES NO UNTRACKED IMAGE SOURCE (land run 268): record_source_commit, cut
 -- from scripts/build-forge-plan-bin.sh, runs in a scratch checkout carrying this tree's real
 -- .gitignore, next to the other files the stager (and flake.nix stagePlanBin) writes under
--- images/. `git status --porcelain images/` must be empty, or hash-image-sources.sh refuses
+-- images/. `git status --porcelain images/` must be empty, or hash-image-sources.lua refuses
 -- every later candidate on the landing host. The negative control drops the ignore line.
 local STAGER_SRC = "\n" .. fs.read("scripts/build-forge-plan-bin.sh"):gsub("\r\n", "\n")
 local RSC = (function()

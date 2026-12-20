@@ -1,5 +1,5 @@
 #!/usr/bin/env -S tillandsias-plan script run
--- @env PATH HOME
+-- @env PATH HOME OS
 -- @trace order:2893-rhv7, order:1313-prin, spec:git-mirror-service
 --
 -- test-host-push-cert.lua — host-push-cert.lua mints a certificate, keeps its
@@ -62,12 +62,17 @@ local function mint(mode)
     return r.code, text.trim(r.stdout or ""), r.stderr or ""
 end
 local function mode_of(p) return (T:run{ "ls", "-l", p }.stdout or ""):sub(1, 10) end
+-- Git Bash on Windows cannot show a 0600: chmod leaves -rw-r--r--, and NTFS permissions decide (830-t4qp).
+fs.write(W.rel .. "/probe", "x"); T:must{ "chmod", "600", W.abs .. "/probe" }
+local MODES = not (env.get("OS") == "Windows_NT" and mode_of(W.abs .. "/probe") ~= "-rw-------")
+if not MODES then out.line("note: file modes are not judged: this host cannot show them") end
+local function is_private(p) return not MODES or mode_of(p) == "-rw-------" end
 local function principals() return (T:run{ "ssh-keygen", "-L", "-f", W.abs .. CERT:sub(#W.rel + 1) }.stdout or "") end
 local ACERT = W.abs .. CERT:sub(#W.rel + 1)
 
 local rc, o = mint("good")
 T:arm("1 MINT installs one 0600 user certificate and names it", rc == 0 and o == "ok:host-push-cert:" .. ACERT .. " known_hosts=ABSENT:" .. W.abs .. HOSTS:sub(#W.rel + 1)
-    and mode_of(ACERT) == "-rw-------" and mode_of(W.abs .. KEY:sub(#W.rel + 1)) == "-rw-------" and principals():find("til:host-push:testhost", 1, true) ~= nil, tostring(rc) .. " " .. o)
+    and is_private(ACERT) and is_private(W.abs .. KEY:sub(#W.rel + 1)) and principals():find("til:host-push:testhost", 1, true) ~= nil, tostring(rc) .. " " .. o)
 local argv, stdin = fs.read(W.rel .. "/argv"), fs.read(W.rel .. "/stdin")
 local function hidden(s) return text.contains(stdin, s) and not text.contains(argv, s) end
 T:arm("2 SECRETS the secret_id and the token reach curl on stdin, in no argv", hidden("SECRET-ID-") and hidden("VAULT-TOKEN") and #text.lines(text.trim(argv)) == 2, argv)

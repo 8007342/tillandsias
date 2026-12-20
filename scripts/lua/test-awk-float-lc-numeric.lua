@@ -42,7 +42,7 @@
 
 local F = require("common.fixture")
 local ROOT = F.repo_root()
-local SH = F.posix_shell()
+local SH = F.direct_shell()
 local PATH = env.get("PATH") or "/usr/bin:/bin"
 local PIDFILE = env.get("TILLANDSIAS_AWKLC_PIDFILE") or ""
 

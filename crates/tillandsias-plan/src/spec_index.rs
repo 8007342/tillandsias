@@ -323,6 +323,10 @@ pub struct SpecIndexEntry {
     pub commit: Option<String>,
     pub model: Option<String>,
     pub prefix: Option<String>,
+    /// ORDER 2937-xdxy: `lib partial 412/1290, test pending` while the
+    /// project queue is still embedding in the background; None once
+    /// complete and for every entry without a queue.
+    pub index_coverage: Option<String>,
     /// ORDER 1822-dmwz: the BM25 index over `chunks`, built on first use and
     /// then reused for the life of the entry (expert-serve caches entries).
     lexical: std::sync::OnceLock<crate::spec::Bm25>,
@@ -389,6 +393,25 @@ impl SpecIndexEntry {
             ));
         }
 
+        // ORDER 2937-xdxy: the project segments published so far (each by one
+        // rename, so each is whole); a misaligned one is skipped, never
+        // half-served. Staging (`.tmp-*`) is not listed.
+        let base_len = chunks.len();
+        for seg in crate::project_embed::segment_dirs(dir) {
+            if let Some((cs, vs, _)) = crate::project_embed::read_segment(&seg) {
+                let parsed: Option<Vec<Vec<f32>>> =
+                    vs.iter().map(|l| serde_json::from_str(l).ok()).collect();
+                if let Some(parsed) = parsed {
+                    vectors.extend(parsed);
+                    chunks.extend(cs);
+                }
+            }
+        }
+        for (i, c) in chunks.iter_mut().enumerate().skip(base_len) {
+            c.id = i;
+        }
+        let index_coverage = crate::project_embed::partial_coverage(dir);
+
         let commit = read_marker(dir, ".commit").filter(|c| gitref::looks_like_sha(c));
         let model = read_marker(dir, ".model");
         let prefix = read_marker(dir, ".prefix");
@@ -400,6 +423,7 @@ impl SpecIndexEntry {
             commit,
             model,
             prefix,
+            index_coverage,
             lexical: std::sync::OnceLock::new(),
         })
     }
@@ -481,7 +505,7 @@ fn pid_alive(pid: &str) -> Option<bool> {
     }
     #[cfg(not(unix))]
     {
-        None // no way to tell here: treat as unknown
+        None // the pid is Git bash's own number, which Windows does not know
     }
 }
 
@@ -536,7 +560,9 @@ pub fn build_in_progress(root: &Path) -> Option<BuildProgress> {
     }
     let live = match std::fs::read_to_string(lock.join("pid")) {
         Err(_) => true, // lock just taken, pid not written yet
-        Ok(pid) => pid_alive(&pid).unwrap_or(true),
+        // 2969-76pb: where the kernel cannot be asked at all, let the age rule
+        // below decide; "live" kept a killed build's progress for ever.
+        Ok(pid) => pid_alive(&pid).unwrap_or(cfg!(unix)),
     };
     if live {
         return Some(found);
@@ -671,6 +697,18 @@ mod not_ready_tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(r.join("current"), "fp1\n").unwrap();
         assert_eq!(build_in_progress(r), None);
+    }
+
+    #[test]
+    fn progress_newer_than_current_is_reported_whoever_holds_the_lock() {
+        let t = root("newer");
+        let r = t.path();
+        std::fs::write(r.join("current"), "fp1\n").unwrap();
+        std::fs::create_dir(r.join(".build.lock")).unwrap();
+        std::fs::write(r.join(".build.lock/pid"), "999999999").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+        assert_eq!(build_in_progress(r).map(|p| p.done), Some(3));
     }
 
     #[test]

@@ -10,8 +10,8 @@
 --   1 DATA       images/default/local-models-roles.json: windows ROUTER starts
 --                with an FLM (NPU) model, no profile's ROUTER is gpt-oss, linux
 --                max_resident <= 3 with CODE unset, preload within max_resident
---   2 PROFILE    live, windows: the judge is gemma4-it-e4b-FLM and a CODE turn
---                goes to Qwen3.6-35B-A3B-MTP-GGUF
+--   2 PROFILE    live, windows: the judge is qwen3-it-4b-FLM and a CODE turn
+--                goes to Qwen4-35B-A3B-GGUF
 --   3 NO-FLM     live, windows, no FLM listed: the judge falls back to
 --                Qwen3-4B-Instruct-2507-GGUF (never gpt-oss)
 --   4 BUSY       live: two 503 busy replies with retry_after, then success: the
@@ -42,12 +42,14 @@
 --  14 DOWNSIZED  live (2690-4e6h): Lemonade 2026.50.7's "downsized" status is
 --                loaded and serving; "loading" is still in flight. Judged on the
 --                caller, a fake big-GPU and a tiny host: one verdict (2919-pccf)
---  15 PLACEMENT  static (2656-qc8s): the role map's placement block orders
---                N, I, G, C (NPU, iGPU, GPU, CPU); the N row requires
---                npu:intel:openvino on the openvino engine and names no model
---                to pull (the router owns load and pull). Negative controls on
---                in-memory copies (order swapped, N on an AMD token, N with a
---                llama.cpp engine, N pinning a model) must each be refused.
+--  15 PLACEMENT  static (2656-qc8s, 2945-5zut): the role map's placement block
+--                orders N, NF, I, G, C (Intel NPU, AMD NPU, iGPU, GPU, CPU);
+--                each NPU row is one of the two accepted token/engine pairs
+--                (npu:intel:openvino on openvino, npu:amd:flm on flm) and names
+--                no model to pull (the router owns load and pull). Negative
+--                controls on in-memory copies (order swapped, N on the AMD
+--                token, NF on the Intel token, NF on openvino, N on llama.cpp,
+--                N or NF pinning a model) must each be refused.
 --  The fake's /health is the real 2026.48.3 entry shape (model_name, type,
 --  slot_pool, is_busy, is_streaming, pinned, status, backend_url).
 -- Red before 2574-lmrc; arms 10-11 red before 2587-rbsy. Without node the live arms
@@ -89,7 +91,7 @@ end
 if not (tonumber(lin.max_resident) and tonumber(lin.max_resident) <= 3) then bad1[#bad1 + 1] = "linux max_resident" end
 if #list(lin, "CODE") ~= 0 then bad1[#bad1 + 1] = "linux CODE set" end
 if list(lin, "ROUTER")[1] ~= "Qwen3-4B-Instruct-2507-GGUF" then bad1[#bad1 + 1] = "linux ROUTER" end
-if list(win, "CODE")[1] ~= "Qwen3.6-35B-A3B-MTP-GGUF" then bad1[#bad1 + 1] = "windows CODE" end
+if list(win, "CODE")[1] ~= "Qwen4-35B-A3B-GGUF" then bad1[#bad1 + 1] = "windows CODE" end
 arm("1 DATA per-host role map: NPU router on windows, no gpt-oss router, linux <= 3 resident", not table.is_empty(P) and #bad1 == 0,
     table.concat(bad1, ", "))
 
@@ -123,12 +125,17 @@ arm("9 WIRED the router start passes the host profile; the image ships the role 
 local function placement_problems(m)
     local pb = (m or {}).placement or {}
     local rows, probs = pb.rows or {}, {}
-    if table.concat(pb.order or {}, ",") ~= "N,I,G,C" then probs[#probs + 1] = "order is not N,I,G,C" end
-    local n = rows.N or {}
-    if n.device ~= "npu" then probs[#probs + 1] = "N device is not npu" end
-    if n.requires ~= "npu:intel:openvino" then probs[#probs + 1] = "N requires " .. tostring(n.requires) end
-    if n.engine ~= "openvino" then probs[#probs + 1] = "N engine " .. tostring(n.engine) end
-    if n.models ~= nil or n.preload ~= nil or n.pull ~= nil then probs[#probs + 1] = "N names a model to load or pull" end
+    if table.concat(pb.order or {}, ",") ~= "N,NF,I,G,C" then probs[#probs + 1] = "order is not N,NF,I,G,C" end
+    -- The two accepted token/engine pairs; a row is right only on its own.
+    local want = { N = { "npu:intel:openvino", "openvino" }, NF = { "npu:amd:flm", "flm" } }
+    for _, id in ipairs({ "N", "NF" }) do
+        local n = rows[id] or {}
+        if n.device ~= "npu" then probs[#probs + 1] = id .. " device is not npu" end
+        if n.requires ~= want[id][1] or n.engine ~= want[id][2] then
+            probs[#probs + 1] = id .. " pairs " .. tostring(n.requires) .. " with " .. tostring(n.engine)
+        end
+        if n.models ~= nil or n.preload ~= nil or n.pull ~= nil then probs[#probs + 1] = id .. " names a model to load or pull" end
+    end
     for _, id in ipairs({ "I", "G", "C" }) do
         if not (rows[id] or {}).requires then probs[#probs + 1] = id .. " has no requires" end
     end
@@ -136,18 +143,21 @@ local function placement_problems(m)
 end
 local pctl = {
     { "order swapped", function(m) m.placement.order = { "I", "N", "G", "C" } end },
-    { "N on an AMD token", function(m) m.placement.rows.N.requires = "npu:amd:fastflowlm" end },
+    { "N on the AMD token", function(m) m.placement.rows.N.requires = "npu:amd:flm" end },
+    { "NF on the Intel token", function(m) m.placement.rows.NF.requires = "npu:intel:openvino" end },
+    { "NF on openvino", function(m) m.placement.rows.NF.engine = "openvino" end },
     { "N on llama.cpp", function(m) m.placement.rows.N.engine = "llamacpp" end },
     { "N pins a model", function(m) m.placement.rows.N.models = { "Some-OV-Model" } end },
+    { "NF pins a model", function(m) m.placement.rows.NF.models = { "qwen3-it-4b-FLM" } end },
 }
 local pmissed = {}
 for _, c in ipairs(pctl) do
     local m = pj(rd("images/default/local-models-roles.json"))
-    if m.placement and m.placement.rows and m.placement.rows.N then c[2](m) end
+    if m.placement and m.placement.rows and m.placement.rows.N and m.placement.rows.NF then c[2](m) end
     if #placement_problems(m) == 0 then pmissed[#pmissed + 1] = c[1] end
 end
 local pprobs = placement_problems(map)
-arm("15 PLACEMENT order N,I,G,C; N requires npu:intel:openvino on openvino and pulls nothing; 4 negative controls refused",
+arm("15 PLACEMENT order N,NF,I,G,C; N on npu:intel:openvino/openvino, NF on npu:amd:flm/flm, neither pulls; 7 negative controls refused",
     #pprobs == 0 and #pmissed == 0,
     table.concat(pprobs, ", ") .. (#pmissed > 0 and (" controls not caught: " .. table.concat(pmissed, ", ")) or ""))
 
@@ -244,16 +254,16 @@ kill "$fpid" $rpid 2>/dev/null; wait 2>/dev/null; exit 0
         return low:match("x%-local%-route%-model: ([^\n]*)") or "", low:match("x%-local%-route%-judge: ([^\n]*)") or "",
             o, pj(o:match("STATS:([^\n]*)") or "")
     end
-    local WIN = "gemma4-it-e4b-FLM,Qwen3-4B-Instruct-2507-GGUF,Qwen3.6-35B-A3B-MTP-GGUF,gpt-oss-20b-mxfp4-GGUF,Qwen3.5-4B-MTP-GGUF"
+    local WIN = "qwen3-it-4b-FLM,gemma4-it-e4b-FLM,Qwen3-4B-Instruct-2507-GGUF,Qwen4-35B-A3B-GGUF,Qwen3.6-35B-A3B-MTP-GGUF,gpt-oss-20b-mxfp4-GGUF,Qwen3.5-4B-MTP-GGUF"
     local m2, j2, o2 = live(1, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN })
-    arm("2 PROFILE windows: NPU judge gemma4-it-e4b-FLM, CODE -> Qwen3.6-35B-A3B-MTP-GGUF",
-        j2 == "gemma4-it-e4b-flm" and m2 == "qwen3.6-35b-a3b-mtp-gguf", "j=" .. j2 .. " m=" .. m2 .. " " .. o2)
+    arm("2 PROFILE windows: NPU judge qwen3-it-4b-FLM, CODE -> Qwen4-35B-A3B-GGUF",
+        j2 == "qwen3-it-4b-flm" and m2 == "qwen4-35b-a3b-gguf", "j=" .. j2 .. " m=" .. m2 .. " " .. o2)
     local _, j3, o3 = live(2, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows",
         "FAKE_MODELS=Qwen3-4B-Instruct-2507-GGUF,Qwen3.6-35B-A3B-MTP-GGUF,gpt-oss-20b-mxfp4-GGUF" })
     arm("3 NO-FLM windows without an FLM model: judge Qwen3-4B-Instruct-2507-GGUF", j3 == "qwen3-4b-instruct-2507-gguf", "j=" .. j3 .. " " .. o3)
     local m4, _, o4, s4 = live(3, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=2" })
     arm("4 BUSY two busy replies then success: the router backs off and returns the answer",
-        o4:find("served-by:Qwen3.6-35B-A3B-MTP-GGUF", 1, true) ~= nil and s4.chat == 3, "chat=" .. tostring(s4.chat) .. " " .. o4)
+        o4:find("served-by:Qwen4-35B-A3B-GGUF", 1, true) ~= nil and s4.chat == 3, "chat=" .. tostring(s4.chat) .. " " .. o4)
     local _, _, o5, s5 = live(4, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=always" })
     local _, _, o5b = live(5, "/v1/route", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=always" })
     arm("5 BUSY-CAP always busy: 1+4 tries, a resource-busy answer, no /load, /v1/route stays local",
@@ -287,7 +297,7 @@ kill "$fpid" $rpid 2>/dev/null; wait 2>/dev/null; exit 0
     local m11, _, o11, s11 = live(9, "/v1/chat/completions", CODE_TURN,
         with(POOL, "FAKE_LOADED=Busy-A-GGUF:llm,Busy-B-GGUF:llm"))
     arm("11 POOL-FREE one free llm slot: the CODE pick is sent and served, nothing evicted",
-        m11 == "qwen3.6-35b-a3b-mtp-gguf" and s11.chat == 1 and s11.evict == 0,
+        m11 == "qwen4-35b-a3b-gguf" and s11.chat == 1 and s11.evict == 0,
         "m=" .. m11 .. " chat=" .. tostring(s11.chat) .. " evict=" .. tostring(s11.evict) .. " " .. o11)
     -- 12: the doris shape, every pool -1 (unlimited): the role map's max_resident
     -- (windows 5) bounds the llm pool; -1 is never read as zero.
@@ -299,7 +309,7 @@ kill "$fpid" $rpid 2>/dev/null; wait 2>/dev/null; exit 0
         with(W12, "FAKE_LOADED=Busy-A-GGUF:llm,Busy-B-GGUF:llm,Busy-C-GGUF:llm,Qwen3-Embedding-0.6B-GGUF:embedding"))
     arm("12 UNLIMITED max_models all -1: max_resident 5 bounds llm (5 loaded: busy, no call); 3 loaded: sent",
         o12:find("resource busy, try again", 1, true) ~= nil and s12.chat == 0 and s12.judge == 0
-            and m12b == "qwen3.6-35b-a3b-mtp-gguf" and s12b.chat == 1,
+            and m12b == "qwen4-35b-a3b-gguf" and s12b.chat == 1,
         "chat=" .. tostring(s12.chat) .. " judge=" .. tostring(s12.judge) .. " m=" .. m12b .. " " .. o12 .. o12b)
     -- 13: a failed load empties all_models_loaded; the empty list right after a
     -- full one is not free capacity (busy, no call).

@@ -26,7 +26,13 @@
 --
 -- Verdict: ok:script-run-roots-at-a-repository:4 arms | violation:script-run-roots-at-a-repository:<n> failed
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local fixture = require "common.fixture"
+local root = fixture.repo_root()
+-- Git bash's /tmp is a mount the native runner cannot open; cygpath says where it is.
+local function native(p)
+    if fixture.posix_shell() == "bash" then return p end -- not native Windows
+    return text.trim(proc.run{ argv = { "cygpath", "-m", "--", p } }.stdout or "")
+end
 local failn = 0
 local function ok(m) out.line("ok:   " .. m) end
 local function bad(m) out.line("FAIL: " .. m); failn = failn + 1 end
@@ -38,8 +44,9 @@ proc.run{ argv = { "mkdir", "-p", root .. "/" .. rel } }
 local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
 if RUNNER == "" then
     fs.write(rel .. "/resolve.sh", ". scripts/plan-binary-probe.sh && resolve_plan_binary\n")
-    RUNNER = text.trim(proc.run{ argv = { "bash", root .. "/" .. rel .. "/resolve.sh" } }.stdout or "")
+    RUNNER = text.trim(proc.run{ argv = { fixture.posix_shell(), root .. "/" .. rel .. "/resolve.sh" } }.stdout or "")
     if RUNNER:sub(1, 2) == "./" then RUNNER = root .. "/" .. RUNNER:sub(3) end
+    RUNNER = fixture.native_path(RUNNER)
 end
 local function cleanup_in() proc.run{ argv = { "find", root .. "/" .. rel, "-delete" }, timeout_ms = 60000 } end
 if RUNNER == "" then cleanup_in(); verdict.could_not_run("script-run-roots-at-a-repository:no-runner") end
@@ -57,7 +64,8 @@ local function cleanup()
     end
 end
 if D == "" or E == "" then cleanup(); verdict.could_not_run("script-run-roots-at-a-repository:no-tmpdir") end
-D = text.trim(proc.run{ argv = { "realpath", D } }.stdout or D)
+D = native(text.trim(proc.run{ argv = { "realpath", D } }.stdout or D))
+E = native(E)
 proc.run{ argv = { "cp", root .. "/" .. rel .. "/probe.lua", root .. "/" .. rel .. "/helper.lua", D .. "/" } }
 
 -- PREMISE: D is outside any repository, or arm 1 proves nothing.
@@ -70,7 +78,8 @@ local function run_in(cwd, args)
     local a = { "env", "-u", "TILLANDSIAS_REPO_ROOT", RUNNER, "script", "run" }
     for _, x in ipairs(args) do a[#a + 1] = x end
     local r = proc.run{ argv = a, cwd = cwd, timeout_ms = 120000 }
-    return r.stdout or "", r.stderr or "", r.code
+    local so = (r.stdout or ""):gsub("root=([^\r\n]+)", function(p) return "root=" .. native(p) end)
+    return so, r.stderr or "", r.code
 end
 
 -- ── 1: a decider outside any repository refuses, and runs nothing ─────────

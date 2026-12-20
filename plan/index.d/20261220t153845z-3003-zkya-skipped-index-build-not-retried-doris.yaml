@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-forge-whose-index-build-was-skipped-for-a-lock-never-builds-after-the-lock-ends
+    order: 3003-zkya
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, experts]
+    related: [2995-u4dq, 2828-f77a, 2691-th2s]
+    owned_files: [images/default/lib-common.sh]
+    title: "A forge whose index build was skipped for another builder's lock never builds after that lock ends"
+    context: |
+      Read in the code on 2026-12-20 while fixing 2995-u4dq. ensure_forge_spec_index in lib-common.sh runs the
+      producer once. If it answers skip:spec-index:already-building or skip:expert-corpus:already-building, nothing
+      runs it again in that forge. With 2995-u4dq a dead forge's lock expires 900 s after its last heartbeat, but a
+      forge started inside that window has already skipped, so it has no new index until the next launch.
+    next_action: "ask the operator for the retry cadence (a ruling covers new timers), then retry on already-building only, red-first"
+    exit_criteria:
+      - "a forge whose first producer run answers already-building runs the producer again after the lock ends, within the approved cadence"
+      - "a lock that a live builder keeps refreshing is never taken, and the retry stops once an index is published"
+    unscoreable: "the cadence is the operator's decision first; the fixture is named when it is written"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+    - {type: filed, ts: "2026-12-20T15:38:45Z", host: doris, summary: "left out of 2995-u4dq because it adds a wait"}

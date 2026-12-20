@@ -12,7 +12,10 @@
 --   1 BUSY        Lemonade 503 on every try: after the router's back-off,
 --                 503 + Retry-After + an OpenAI-shaped error body
 --   2 RATE        Lemonade 429 on every try: 429 + Retry-After
---   3 RESET       Lemonade resets the chat connection: 503 + Retry-After
+--   3 RESET       Lemonade resets the chat connection (closed, no status line):
+--                 after bounded retries ONE 400 router_refused_final
+--                 refused:router:upstream-unreachable:<n> (2956-pgqh, doris #2562:
+--                 the relay refuses so past its stale bound), never a 503
 --   4 UNREACHABLE nothing listening at Lemonade's URL: 503 + Retry-After
 --   5 STREAM      a stream:true busy turn is a 503 too, never an event stream
 --   6 REFUSED     a host-relay 403 refusal stays a 200 assistant turn naming it
@@ -95,7 +98,8 @@ end
 
 arm("1 BUSY a busy host after the back-off is 503 + Retry-After + an error body", transient(r.busy, 503), show(r.busy))
 arm("2 RATE a rate-limited host is 429 + Retry-After", transient(r.rate, 429), show(r.rate))
-arm("3 RESET a reset chat connection is 503 + Retry-After", transient(r.reset, 503), show(r.reset))
+arm("3 RESET a reset chat connection is one final 400 refused:router:upstream-unreachable, never 503",
+    type(r.reset) == "table" and r.reset.status == 400 and r.reset.errType == "invalid_request_error" and type(r.reset.retry) ~= "string", show(r.reset))
 arm("4 UNREACHABLE nothing at Lemonade's URL is 503 + Retry-After", transient(r.down, 503), show(r.down))
 arm("5 STREAM a busy stream:true turn is a 503, not an event stream",
     transient(r.stream, 503) and not tostring(r.stream.ctype or ""):find("event-stream", 1, true), show(r.stream))

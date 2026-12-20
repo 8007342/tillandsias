@@ -13,7 +13,7 @@
 -- that lost push an hour into every forge session).
 --
 -- The build engine tags every image with a content hash of its sources
--- (scripts/hash-image-sources.sh), so "is the running container current?" is
+-- (lib/lua/common/image_sources.lua), so "is the running container current?" is
 -- "does its image carry the tag equal to the current source hash?": no
 -- timestamps, no heuristics.
 --
@@ -72,8 +72,7 @@ local function run(a, ms) return proc.run{ argv = a, env = E, timeout_ms = ms or
 local function podman(...) return run({ "podman", ... }) end
 
 if run({ "podman", "--version" }).status ~= "exited" then usage("podman-not-found") end
-local HASH = ROOT .. "/scripts/hash-image-sources.sh"
-if run({ "test", "-x", HASH }).code ~= 0 then usage("missing-hash-image-sources.sh") end
+local image_sources = require "common.image_sources"
 
 if #images == 0 then
     local names = {}
@@ -102,9 +101,11 @@ end
 local drifted, checked, skipped, indeterminate = false, 0, 0, 0
 for _, image in ipairs(images) do
     if not fs.exists("images/" .. image) then usage("no-such-image-dir:images/" .. image) end
-    local h = run({ HASH, image, ROOT .. "/images/" .. image, ROOT })
-    local expected = text.trim(h.stdout or "")
-    if h.code ~= 0 or expected == "" then usage("cannot-hash-sources:" .. image) end
+    local expected, why, remedy = image_sources.hash(image, ROOT .. "/images/" .. image, ROOT)
+    if not expected then
+        log.raw("  why: " .. why .. "\n  remedy: " .. remedy)
+        usage("cannot-hash-sources:" .. image)
+    end
 
     -- Every container whose image repository is this image, whatever its tag.
     local repo = "tillandsias-" .. image .. ":"

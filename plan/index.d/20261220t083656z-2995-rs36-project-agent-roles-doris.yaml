@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-project-declares-its-own-agent-roles
+    order: 2995-rs36
+    status: ready
+    kind: enhancement
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [openspec, local-models, opencode]
+    related: [2995-5qfh, 2918-hy7e, 2574-lmrc]
+    owned_files: [openspec/changes/project-agent-roles]
+    title: "A project can declare agent roles: a prompt, tools, a budget and a tier"
+    context: |
+      The Lean project divides work between small agents (planner, prover, critic and others). Each role is a prompt,
+      a tool list, a budget and a model tier, and today there is nowhere to declare one that every harness in a forge
+      would honour. The need is stated in 8007342/lean,
+      openspec/changes/lean-local-experts-runtime/design.md, sections 15.2 and 15.6. Assigned by the coordinator on
+      2026-12-20: the OpenSpec change comes first, and its PR is held for the operator's wording.
+    next_action: "write openspec/changes/project-agent-roles: file format, how each harness receives a role, what a project may not grant itself, and how a budget is enforced"
+    exit_criteria:
+      - "an OpenSpec change names the file, its schema, the harness mapping and the limits a project cannot raise"
+      - "the operator has approved its agent-facing wording"
+      - "implementation rows are filed from its tasks"
+    unscoreable: "a design that the operator approves; its implementation rows carry the tests"
+    notes: |
+      size: M
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T08:36:56Z", host: doris, summary: "assigned by the coordinator"}

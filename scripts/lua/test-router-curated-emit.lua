@@ -91,7 +91,9 @@ local function run(name, port, envs)
     local driver = table.concat({
         'export PATH="/usr/bin:/bin:$PATH"',
         'node "$1/lemonade.mjs" "$2" "$1/lemonade-' .. name .. '.log" 2>/dev/null & l=$!',
-        'node "$1/tray.mjs" "$1/' .. name .. '.sock" "$1/tray-' .. name .. '.log" 2>/dev/null & t=$!',
+        -- relative: sun_path holds 107 bytes and node cuts a longer path silently (2793-69kq)
+        'cd "$1" || exit 1',
+        'node "$1/tray.mjs" "./' .. name .. '.sock" "$1/tray-' .. name .. '.log" 2>/dev/null & t=$!',
         'sleep 0.5',
         'bash "$1/drive.sh" "$1" "$3" "$4" "$2" "$5" ' .. name .. ' "${@:6}"',
         'kill "$l" "$t" 2>/dev/null; wait "$l" "$t" 2>/dev/null; exit 0',
@@ -119,9 +121,9 @@ fs.write(REL .. "/s-4local.req", '{"model":"code","messages":' .. msgs("third tu
 fs.write(REL .. "/u-1local.req", '{"model":"code","messages":' .. msgs("SYNTHETIC-FIRST-TURN") .. '}')
 fs.write(REL .. "/u-2local.req", '{"model":"code","messages":' .. msgs("second turn") .. '}')
 fs.write(REL .. "/a-1local.req", '{"model":"code","messages":' .. msgs("SYNTHETIC-FIRST-TURN") .. '}')
-run("s", base + 1, { "OPENCODE_ROUTER_METRICS_SOCKET=" .. ABS .. "/s.sock" })
+run("s", base + 1, { "OPENCODE_ROUTER_METRICS_SOCKET=./s.sock" })
 run("u", base + 2, {})
-run("a", base + 3, { "OPENCODE_ROUTER_METRICS_SOCKET=" .. ABS .. "/nobody-listens.sock" })
+run("a", base + 3, { "OPENCODE_ROUTER_METRICS_SOCKET=./nobody-listens.sock" })
 
 local function rd(n) local ok, s = pcall(fs.read, REL .. "/" .. n); return ok and s or "" end
 local function hdr(n, h) return (rd(n .. ".hdr"):lower():match("\n" .. (h:gsub("%-", "%%-")) .. ": ([^\r\n]*)")) end

@@ -1,0 +1,45 @@
+[tillandsias] no active lane containers; cleaning project + shared stack for tillandsias (lane-scoped: tillandsias-inference; keeping application-lifetime: tillandsias-vault, tillandsias-proxy, tillandsias-router, tillandsias-nix-cache)
+bringup: step=proxy-ready ms=21
+bringup: step=vault-health ms=205
+[tillandsias] skip:nix-cache:no-checkout — no Tillandsias checkout configured, so the enclave nix cache is not started; set `checkout = "/path/to/tillandsias"` under [dev] in ~/.config/tillandsias/config.toml (or TILLANDSIAS_ROOT) on a host that builds with nix
+bringup: step=image-ensure ms=235
+[tillandsias] [forge-launch] SEED UNRESOLVED: no project path was given, so no branch could be read — the mirror's HEAD will fall back to UPSTREAM'S DEFAULT BRANCH (typically `main`).
+bringup: step=model-preload ms=132
+[2026-12-18T16:58:20.736Z] event:service_ready service=git-tillandsias container=tillandsias-git-tillandsias status=mirror_seeded_(1)
+bringup: step=mirror-seed ms=1339
+[tillandsias] memory: forges run in tillandsias.slice under user.slice, whose memory.low is below 4294967296, so their reservation is capped (1913-fh6l). One root step lifts it for every user:
+  sudo mkdir -p /etc/systemd/system/user.slice.d /etc/systemd/system/user@.service.d
+  printf '[Slice]\nMemoryLow=4294967296\n' | sudo tee /etc/systemd/system/user.slice.d/50-tillandsias-memory-low.conf
+  printf '[Service]\nMemoryLow=4294967296\n' | sudo tee /etc/systemd/system/user@.service.d/50-tillandsias-memory-low.conf
+  sudo systemctl daemon-reload
+[tillandsias] [forge-launch] CLOUD MODE: no host checkout to read a seed branch from, so no TILLANDSIAS_FORGE_SEED_BRANCH is injected. The forge resolves its branch itself, never from the mirror's HEAD (1362-u8ww): the discipline seed's integration branch, else its default_branch, else main/master, and prints `[forge] Seed branch: <name> — <why>` at startup.
+[tillandsias] swap: per-launch swap not installed — the forge runs without a disk swapfile. One-time, to enable it: tillandsias --swap on (1376-8zdz)
+bringup: step=forge-start ms=15
+Cloning into '/home/forge/src/tillandsias'...
+remote: 16:58:22.203203 git.c:465               trace: built-in: git pack-objects --revs --thin --stdout --delta-base-offset        
+[forge] Seed branch: 'linux-next' — the discipline seed's integration.forge (.tillandsias/branch-discipline.yaml at origin/main).
+[forge] Checked out 'linux-next' — the branch this launch was gated on.
+[forge] All changes must be committed to persist. Uncommitted work is lost on stop.
+note:opencode-local:agents-added (local-build, local-plan)
+note:opencode-router:started (localhost:13306 -> http://inference:13305/api/v1, profile linux-small-npu, pid 583)
+note:opencode-limits:set (8 models, context 16384, output 4096, source profile, first-turn ok 7842)
+note:local-models:offline-defaults model=lemonade-router/auto small_model=lemonade-router/auto default_agent=Router LemonadeLocal
+note:cloud-agents:added (opencode/big-pickle )
+note:first-turn-prompt:slim-8k (profile linux-small-npu, worst lemon-coder 9546 of 14894, 1 instruction files)
+
+========================================
+  tillandsias forge
+  project: tillandsias
+  agent: opencode
+  host: unknown (unknown)
+  You are in a Tillandsias forge; you push with git, not gh.
+========================================
+
+credential-guard: ok:forge-git-mirror rc=0
+
+> Router LemonadeLocal · auto
+
+[forge] tool start: forge-plan_experts_retrieve: *
+⚙ forge-plan_experts_retrieve {"question":"Which git branch does Linux host checkpoint to?","mode":"exact"}
+The Local Experts indicate an ambiguous answer regarding which git branch Linux hosts checkpoint to. The information is spread across three files—`AGENTS.md`, `CODEX.md`, and `GEMINI.md`—all referencing the section on "Platform Branch Coordination." For a definitive answer, please specify one of these files for further inquiry.
+[tillandsias] no active lane containers; cleaning project + shared stack for tillandsias (lane-scoped: tillandsias-inference; keeping application-lifetime: tillandsias-vault, tillandsias-proxy, tillandsias-router, tillandsias-nix-cache)

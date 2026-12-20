@@ -121,6 +121,47 @@ end
 T:arm("parity arm: --select-only prints the same selection as a real run and executes nothing (2159-n9sa)",
     so_sel == ctl_with and executed0, "real=[" .. ctl_with .. "] select-only=[" .. so_sel .. "] executed0=" .. tostring(executed0))
 
+-- yq arm (871-4c3u): on a PATH with no yq at all, a step that calls it is could-not-run and one that
+-- only names it passes. A PATH folder holding yq, toolbox or wsl.exe is replaced by links to the rest.
+fs.write(S.rel .. "/no-yq.sh", [==[
+farm="$1"; shift; new=; n=0; IFS=:
+for d in $PATH; do
+    [ -d "$d" ] || continue
+    if [ -e "$d/yq" ] || [ -e "$d/yq.exe" ] || [ -e "$d/toolbox" ] || [ -e "$d/wsl.exe" ]; then
+        case "$OSTYPE" in cygwin*|msys*) continue ;; esac
+        n=$((n + 1)); mkdir -p "$farm/$n"; ln -s "$d"/* "$farm/$n/"; rm -f "$farm/$n/yq" "$farm/$n/toolbox" "$farm/$n/wsl.exe"; d="$farm/$n"
+    fi
+    new="$new${new:+:}$d"
+done
+unset IFS; PATH="$new"; export PATH; hash -r
+command -v yq && { echo YQ-STILL-THERE; exit 9; }
+exec "$BASH" "$@"
+]==])
+fs.mkdir(S.rel .. "/yq/tests")
+fs.write(S.rel .. "/yq/tests/litmus-fx4c3u.yaml", "name: " .. LP .. ":fx4c3u\nspec: fx4c3u\n" .. META.plain
+    .. "\ndescription: 871-4c3u fixture\ncritical_path:\n"
+    .. '  - step: "calls it"\n    command: "yq . /dev/null; echo ok"\n    expected_behavior: "ok"\n    timeout_ms: 5000\n'
+    .. '  - step: "names it"\n    command: "printf %s \'yq . f\' >/dev/null; echo ok"\n    expected_behavior: "ok"\n    timeout_ms: 5000\n')
+-- A second spec whose only step never calls yq: a run without yq does not degrade it.
+fs.write(S.rel .. "/yq/tests/litmus-fx4c3u-plain.yaml", "name: " .. LP .. ":fx4c3u-plain\nspec: fx4c3u-plain\n" .. META.plain
+    .. "\ndescription: 871-4c3u control\ncritical_path:\n"
+    .. '  - step: "no yq"\n    command: "echo ok"\n    expected_behavior: "ok"\n    timeout_ms: 5000\n')
+fs.write(S.rel .. "/yq/bindings.yaml", "specs:\n- spec_id: fx4c3u\n  status: active\n  litmus_tests:\n  - " .. LP .. ":fx4c3u\n"
+    .. "- spec_id: fx4c3u-plain\n  status: active\n  litmus_tests:\n  - " .. LP .. ":fx4c3u-plain\n")
+local function without_yq(spec) return T:run{ SH, S.abs .. "/no-yq.sh", S.abs .. "/farm-" .. spec, RUNNER, spec, "--phase", "pre-build", "--size", "instant", cwd = ROOT, timeout_ms = 300000,
+    env = { TILLANDSIAS_LITMUS_TESTS_DIR = S.abs .. "/yq/tests", TILLANDSIAS_LITMUS_BINDINGS = S.abs .. "/yq/bindings.yaml", TILLANDSIAS_LITMUS_RUNTIME_DIR = S.abs .. "/runtime-" .. spec } } end
+local yr = without_yq("fx4c3u")
+local ylog = ((yr.stdout or "") .. (yr.stderr or "")):gsub("\27%[[0-9;]*m", "")
+if text.contains(ylog, "YQ-STILL-THERE") or not text.contains(ylog, "warn:litmus-degraded-no-yq") then T:refuse("setup-failed", "yq was still found: " .. ylog:sub(1, 300)) end
+T:arm("yq arm: without yq, a step that calls it is could-not-run and not a PASS (871-4c3u)", text.contains(ylog, "[COULD-NOT-RUN] rc=3 could-not-run:litmus-step:no-yq"), ylog:sub(-1500))
+T:arm("yq arm: a step that only names yq runs, and the summary counts the one that calls it", text.contains(ylog, "DEGRADED: 1 step(s) call yq"), ylog:sub(-1500))
+T:arm("yq arm: the test line and the final status both carry the degradation (871-4c3u, 1056-w2yy)",
+    text.contains(ylog, "[PASS(degraded:no-yq)] " .. LP .. ":fx4c3u") and text.contains(ylog, "Status: [PASS(degraded:no-yq)]") and not text.contains(ylog, "[PASS] "), ylog:sub(-1500))
+local pr = without_yq("fx4c3u-plain")
+local plog = ((pr.stdout or "") .. (pr.stderr or "")):gsub("\27%[[0-9;]*m", "")
+T:arm("yq arm CONTROL: without yq, a test that never calls it is a plain PASS", text.contains(plog, "warn:litmus-degraded-no-yq")
+    and text.contains(plog, "[PASS] " .. LP .. ":fx4c3u-plain") and text.contains(plog, "Status: [PASS]"), plog:sub(-1500))
+
 -- The stubs must have been reached in B, and A must have selected something.
 -- The shadow must resolve FIRST on run B's PATH. This used to rely on run B's
 -- children happening to call jq (the old metrics emitter's top-level probe, which

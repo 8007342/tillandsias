@@ -1,0 +1,36 @@
+# @trace spec:dev-build
+# @trace order:2948-nars, order:1807-shtg
+#
+# Order 2948-nars: since 1807-shtg every worktree builds into one shared
+# CARGO_TARGET_DIR, so build.sh must read the binaries cargo built through
+# ${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}. Measured on yoga 2026-12-18: --install
+# from a worktree refused "Portable headless launcher not found" while the
+# launcher sat in the shared target.
+name: litmus:build-install-uses-cargo-target-dir
+spec: dev-build
+phase: pre-build
+description: >
+  Every build.sh read of a built tillandsias binary (debug, release, the musl
+  install launcher) resolves through CARGO_TARGET_DIR, never the checkout's own
+  target/ directly; a negative control puts the defect back in a copy and must
+  be caught.
+severity: medium
+size: instant
+
+preconditions:
+  - workspace contains build.sh
+
+critical_path:
+  - step: "build.sh reads built binaries through CARGO_TARGET_DIR (static, with a negative control)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-build-install-uses-cargo-target-dir.lua 2>&1"
+    timeout_ms: 30000
+    expected_behavior: "ok:build-install-uses-cargo-target-dir:3 arms"
+
+observability:
+  traces:
+    - "@trace spec:dev-build"
+  expected_log: "build.sh finds the binaries cargo built in a shared target"
+  log_fields:
+    spec: "dev-build"
+    test: "litmus-build-install-uses-cargo-target-dir"
+    artifact: "build.sh"

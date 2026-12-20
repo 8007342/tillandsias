@@ -184,7 +184,7 @@ do
     local noted = lines(r.stdout)
     for _, l in ipairs(LUA_LINES) do noted[#noted + 1] = l end
     for _, l in ipairs(noted) do
-        local file, lineno, c = l:match("^([^:]*):([^:]*):(.*)$")
+        local file, lineno, c = l:match("^(%a?:?[^:]*):(%d+):(.*)$") -- C:/x:12:text too (2974-q53a)
         if file and c:find("spec:", 1, true) then
             local comment = c:match("^%s*//") or c:match("^%s*#") or c:match("^%s*%-%-")
             if not (comment and not c:find("@trace%s+spec:[%w_%-]")) then

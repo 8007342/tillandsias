@@ -20,11 +20,12 @@
 //! @trace spec:local-web-preview, spec:vsock-transport, order:2515-wprv
 
 use std::future::Future;
-use std::net::{Ipv4Addr, SocketAddr};
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
+
+use tillandsias_host_shell::preview_relay::{self, listen_addr};
 
 #[cfg(target_os = "windows")]
 pub(crate) use tillandsias_control_wire::transport::PREVIEW_RELAY_VSOCK_PORT;
@@ -42,11 +43,6 @@ pub(crate) fn opted_in() -> bool {
 /// The flag's meaning, without the env read. Only an explicit yes is ON.
 pub(crate) fn opted_in_from(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
-}
-
-/// The listener's address: this host's loopback at `port`.
-pub(crate) fn listen_addr(port: u16) -> SocketAddr {
-    SocketAddr::from((Ipv4Addr::LOCALHOST, port))
 }
 
 /// Start the relay at [`VM_HOST_PREVIEW_TLS_PORT`] when `opted_in`.
@@ -85,32 +81,16 @@ where
     }
 }
 
-/// Accept connections until the listener fails, relaying each to a stream
-/// from `open`. A connection whose guest stream cannot be opened is closed.
-pub(crate) async fn serve<O, F, S>(listener: TcpListener, open: O)
+async fn serve<O, F, S>(listener: TcpListener, open: O)
 where
     O: Fn() -> F + Clone + Send + 'static,
     F: Future<Output = Result<S, String>> + Send + 'static,
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    loop {
-        let (mut browser, _) = match listener.accept().await {
-            Ok(accepted) => accepted,
-            Err(e) => {
-                tracing::warn!(%e, "preview relay: accept failed");
-                return;
-            }
-        };
-        let open = open.clone();
-        tokio::spawn(async move {
-            match open().await {
-                Ok(mut guest) => {
-                    let _ = tokio::io::copy_bidirectional(&mut browser, &mut guest).await;
-                }
-                Err(e) => tracing::warn!(%e, "preview relay: guest relay unavailable"),
-            }
-        });
-    }
+    preview_relay::serve(listener, open, |line| {
+        tracing::warn!("preview relay: {line}")
+    })
+    .await;
 }
 
 #[cfg(test)]

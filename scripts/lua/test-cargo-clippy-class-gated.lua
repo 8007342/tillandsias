@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
--- @trace order:1488-m96k, order:2440-8893, order:2437-v9vv, order:2174-dail
+-- @trace order:1488-m96k, order:2958-m2ya, order:2440-8893, order:2437-v9vv, order:2174-dail
 --
 -- test-cargo-clippy-class-gated.lua — the clippy passes (strict; strict + listen-vsock; strict headless
 -- --no-default-features, 1488-m96k) skip against
@@ -29,6 +29,9 @@ for _, w in ipairs{
     { "cargo-clippy-listen-vsock", '_step "Running clippy (strict + listen-vsock)' },
     -- 1488-m96k: the headless crate without default features (no vault).
     { "cargo-clippy-no-default-features", '_step "Running clippy (strict, headless without default features)' },
+    -- 2958-m2ya: the tray feature set and the musl target.
+    { "cargo-clippy-tray", '_step "Running clippy (strict + tray)' },
+    { "cargo-clippy-musl", '_step "Running clippy (strict, musl: tray, then listen-vsock)' },
 } do
     local g = src:find("if _class_may_skip " .. w[1] .. " $_CARGO_CLIPPY_INPUTS; then", 1, true)
     local s = src:find(w[2], 1, true)

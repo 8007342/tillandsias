@@ -49,6 +49,10 @@ local c, s, e = run(d, "--check")
 T:arm("1 --check rejects a world-readable key", c == 1 and s:find("^violation:ca%-material:") ~= nil, s)
 T:arm("1 the --check violation says why and names the fix run", e:find("  why: ", 1, true) and e:find("  remedy: ", 1, true)
     and e:find("clamp-ca-material", 1, true), e)
+-- 2974-q53a: Git for Windows ignores chmod, so nothing there can be clamped or read back.
+local MODES = fixture.keeps_modes()
+if not MODES then out.line("skip: 2 3 4 6 this host keeps no file modes (Windows)") end
+if MODES then
 c, s = run(d, "--fix")
 T:arm("2 --fix reports a clamp and leaves dir 700, key 600", c == 0 and s == "ok:ca-material:clamped:2"
     and mode_of(d) == "700" and mode_of(d .. "/intermediate.key") == "600", s .. " dir=" .. mode_of(d))
@@ -57,12 +61,14 @@ c, s = run(d, "--fix")
 T:arm("4 idempotent: a second run is already-clamped", s == "ok:ca-material:already-clamped", s)
 c, s = run(d, "--check")
 T:arm("4 and --check, the remedy executed, is clean", c == 0 and s == "ok:ca-material:already-clamped", s)
+end
 
 c, s = run(T:scratch("none").abs .. "/nope", "--fix")
 T:arm("5 an absent dir is not a violation", c == 0 and s == "ok:ca-material:absent", s)
 
 -- 6: the key is a SYMLINK to a 0600 target (the live layout since the keys
 -- moved to $XDG_RUNTIME_DIR). The link's own mode is 777; the .sh read that.
+if MODES then
 local keys = T:scratch("keys").abs
 T:must{ "touch", keys .. "/intermediate.key" }
 T:must{ "chmod", "600", keys .. "/intermediate.key" }
@@ -76,6 +82,7 @@ T:must{ "chmod", "644", keys .. "/intermediate.key" }
 c, s = run(l, "--fix")
 T:arm("6 CONTROL a symlinked key with a 0644 target is clamped through the link", s == "ok:ca-material:clamped:1"
     and mode_of(keys .. "/intermediate.key") == "600", s)
+end
 
 -- 7: cannot chmod. A fake chmod first on PATH fails as EPERM does; the remedy
 -- names the owner and podman unshare. With the real chmod back, it clears.

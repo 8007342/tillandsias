@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"lean","version":"idle"},"instructions":"No Lean project here (no lean-toolchain file), so this server has no tools. Start one with `lake new <name> math` in the project (see the lean4 cheatsheet), then restart the agent session."}}
+{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}
+{"jsonrpc":"2.0","id":"x3","error":{"code":-32601,"message":"No Lean project here (no lean-toolchain file), so this server has no tools. Start one with `lake new <name> math` in the project (see the lean4 cheatsheet), then restart the agent session."}}
+rc=0

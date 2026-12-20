@@ -57,7 +57,7 @@ T:run{ "chmod", "+x", d.abs .. "/bin/npm", d.abs .. "/failnpm/npm" }
 -- Every fixture: the same prelude, then its own body; it prints PASS or FAIL: <why>.
 local PRE = [==[
 set -uo pipefail
-W="$1"; cd "$W" || exit 3
+W="$(cd "$1" && pwd)"; cd "$W" || exit 3
 export HOME="$W/home" NPM_CONFIG_PREFIX="$W/prefix" W
 export PATH="$W/bin:$PATH"
 C="$HOME/.cache/tillandsias-project"

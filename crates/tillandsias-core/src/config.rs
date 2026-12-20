@@ -131,6 +131,15 @@ pub struct ForgeConfig {
     /// @trace spec:cheatsheets-license-tiered
     #[serde(default)]
     pub pull_cache_ram_mb: Option<u32>,
+
+    /// Cap (GB) on each project's Mathlib download cache in the opt-in Lean
+    /// sibling (project cache `lean/mathlib/`, never shared). Before a cache
+    /// fetch the oldest files are removed until the cache is under it. One
+    /// Mathlib revision is ~0.45 GB compressed (measured 2026-12-18).
+    /// Default: `None` (5 GB, about ten revisions).
+    /// @trace order:2959-c7x8
+    #[serde(default)]
+    pub lean_cache_cap_gb: Option<u32>,
 }
 
 impl Default for ForgeConfig {
@@ -139,6 +148,7 @@ impl Default for ForgeConfig {
             hot_path_max_mb: default_hot_path_max_mb(),
             hot_path_inflation: default_hot_path_inflation(),
             pull_cache_ram_mb: None,
+            lean_cache_cap_gb: None,
         }
     }
 }
@@ -980,60 +990,6 @@ fn default_rw() -> String {
 
 fn true_val() -> bool {
     true
-}
-
-/// Detect the host operating system.
-/// Returns a human-readable string like "Fedora Silverblue 43" or "macOS 15.4".
-pub fn detect_host_os() -> String {
-    if cfg!(target_os = "macos") {
-        // macOS has no /etc/os-release — use sw_vers instead
-        if let Ok(output) = std::process::Command::new("sw_vers")
-            .arg("-productVersion")
-            .output()
-        {
-            let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !version.is_empty() {
-                return format!("macOS {version}");
-            }
-        }
-        return "macOS".to_string();
-    }
-
-    if cfg!(target_os = "windows") {
-        // Windows: use `ver` or environment variables
-        if let Ok(output) = std::process::Command::new("cmd")
-            .args(["/c", "ver"])
-            .output()
-        {
-            let ver = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !ver.is_empty() {
-                return ver;
-            }
-        }
-        return "Windows".to_string();
-    }
-
-    if let Ok(content) = std::fs::read_to_string("/etc/os-release") {
-        let mut name = String::new();
-        let mut version = String::new();
-        let mut variant = String::new();
-        for line in content.lines() {
-            if let Some(val) = line.strip_prefix("NAME=") {
-                name = val.trim_matches('"').to_string();
-            } else if let Some(val) = line.strip_prefix("VERSION_ID=") {
-                version = val.trim_matches('"').to_string();
-            } else if let Some(val) = line.strip_prefix("VARIANT=") {
-                variant = val.trim_matches('"').to_string();
-            }
-        }
-        if !variant.is_empty() {
-            format!("{name} {variant} {version}")
-        } else {
-            format!("{name} {version}")
-        }
-    } else {
-        "Unknown OS".to_string()
-    }
 }
 
 #[cfg(test)]

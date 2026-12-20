@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
--- @trace order:2891-v9mr, order:2917-tgbj, spec:inference-policy-router
+-- @trace order:2935-w5e4, order:2891-v9mr, order:2917-tgbj, order:2930-frvk, spec:inference-policy-router
 --
 -- test-router-turn-knobs.lua — per-class turn knobs in the forge router
 -- (operator question 2026-12-16): the real images/default/opencode-router.mjs
@@ -22,7 +22,7 @@
 --               class with thinking false never sends it; no default body has a
 --               reasoning_budget_tokens or thinking_budget_tokens
 --   5 SEQFIT    a ~20k-token turn whose role prefers Small (ctx 32768, np 4,
---               kv-unified: 14745 per sequence): fit_by_seq off picks Small
+--               split slots: 8192 per sequence): fit_by_seq off picks Small
 --               (today: the pool fits), on picks Big (131072); the span names
 --               est_ctx and seq_limit
 --   6 EVENT     router.decision carries class, model, thinking, reasoning_budget,
@@ -49,6 +49,12 @@
 --  12 FLAGS     every flag on the lane's Qwen4 line is in the list verified
 --               present at llama.cpp b12973 (common/arg.cpp lines); control: a
 --               flag absent there (--kv-unified-per-seq) is caught
+-- Order 2930-frvk (operator via coordinator 2026-12-17: track the slim-8k tool trade-off):
+--  13 SHAPE     router.decision carries agent (orchestrator/worker/full/chat/
+--               other, from the offered tools), tools_sig, tools_offered, conv
+--               (task id digest), tool_calls, task_calls, experts_calls and
+--               tool_names of the previous assistant message; allowlisted in
+--               curated.rs and OTEL_MAP; upstream bodies byte-identical to BASE
 -- node is needed (arms 1-6 are live); none: could-not-run.
 -- Usage: tillandsias-plan script run scripts/lua/test-router-turn-knobs.lua
 -- Verdict: ok:router-turn-knobs:<n> arms | violation:router-turn-knobs:<n>-failed
@@ -166,13 +172,25 @@ out.knobs = await session("knobs", after, knobFile, "linux-cuda", [...CLASSES,
 // SEQFIT: FAST prefers Small; a ~20k-token turn fits Small's pool but not its sequence.
 const seqRoles = fit => ({ turn_knobs: { fit_by_seq: fit, classes: {} }, profiles: { t: { max_resident: 4,
   roles: { FAST: ["Small", "Big"], CODE: ["Big"], THINK: ["Big"] }, preload: ["Small", "Big"],
-  llamacpp_args: { Small: "--parallel 4 --kv-unified" } } } });
+  // 2935-w5e4: split slots (no --kv-unified): one unified sequence may now use the whole pool.
+  llamacpp_args: { Small: "--parallel 4" } } } });
 writeFileSync(`${dir}/seq-off.json`, JSON.stringify(seqRoles(false)));
 writeFileSync(`${dir}/seq-on.json`, JSON.stringify(seqRoles(true)));
 MODELS = [mk("Small", 32768), mk("Big", 131072)];
 const long = [["long", turn("fast", { messages: [{ role: "user", content: "x".repeat(60000) }] })]];
 out.seqOff = await session("seqoff", after, `${dir}/seq-off.json`, "t", long);
 out.seqOn = await session("seqon", after, `${dir}/seq-on.json`, "t", long);
+// 13 SHAPE (2930-frvk): an orchestrator turn (task, no bash/edit/write) whose
+// previous assistant message called task and experts_retrieve, and a worker turn.
+MODELS = [mk(MODEL, 65536)];
+const fn = n => ({ type: "function", function: { name: n, description: "d", parameters: { type: "object" } } });
+const tc = (id, n) => ({ id, type: "function", function: { name: n, arguments: "{}" } });
+const SHAPE = [["orch", turn("code", { tools: [fn("task"), fn("read"), fn("forge-plan_experts_retrieve")],
+  messages: [{ role: "user", content: "fix it" }, { role: "assistant", content: "", tool_calls: [tc("a", "task"), tc("b", "forge-plan_experts_retrieve")] },
+    { role: "tool", tool_call_id: "a", content: "x" }, { role: "tool", tool_call_id: "b", content: "y" }] })],
+  ["worker", turn("code", { tools: [fn("bash"), fn("read")], messages: [{ role: "user", content: "sub task" }] })]];
+out.shapeBefore = await session("shape-before", before, shipped, "linux", SHAPE);
+out.shape = await session("shape", after, shipped, "linux", SHAPE);
 for (const s of [out.seqOff, out.seqOn]) s.bodies.long = (s.bodies.long || []).map(b => JSON.stringify({ model: JSON.parse(b).model }));
 writeFileSync(`${dir}/result.json`, JSON.stringify(out)); process.exit(0);
 ]==])
@@ -237,9 +255,9 @@ arm("4 BUDGET reasoning_budget_tokens sent per request when set, never with thin
 -- 5 SEQFIT
 local so, sn = body(last(r.seqOff.bodies.long)), body(last(r.seqOn.bodies.long))
 local eo, en = r.seqOff.events[1] or {}, r.seqOn.events[1] or {}
-arm("5 SEQFIT fit_by_seq off keeps Small (pool fits); on picks Big (Small's sequence holds 14745)",
-    so.model == "Small" and sn.model == "Big" and en.seq_limit == 131072 and eo.seq_limit == 14745
-        and tonumber(en.est_ctx) and en.est_ctx > 14745 and en.est_ctx < 32768,
+arm("5 SEQFIT fit_by_seq off keeps Small (pool fits); on picks Big (Small's sequence holds 8192)",
+    so.model == "Small" and sn.model == "Big" and en.seq_limit == 131072 and eo.seq_limit == 8192
+        and tonumber(en.est_ctx) and en.est_ctx > 8192 and en.est_ctx < 32768,
     "off=" .. tostring(so.model) .. " on=" .. tostring(sn.model) .. " ev=" .. json.encode(en) .. " err=" .. tostring(r.seqOn.err))
 
 -- 6 EVENT
@@ -262,7 +280,7 @@ for _, e in ipairs({ fe, te, de }) do
 end
 arm("6 EVENT router.decision names the turn's class, knobs, sizing, usage and provenance; keys allowlisted",
     fe.class == "pinned:FAST" and fe.model == "Qwen3-4B-Instruct-2507-GGUF" and fe.thinking == false
-        and fe.max_tokens == 256 and tonumber(fe.est_ctx) and fe.seq_limit == 14745
+        and fe.max_tokens == 256 and tonumber(fe.est_ctx) and fe.seq_limit == 32768
         and fe.tokens_in == 20 and fe.tokens_out == 7 and tonumber(fe.latency_ms) and fe.outcome == "ok"
         and tonumber(fe.ts_ms) and fe.ts_ms > 1700000000000 and fe.provider == "lemonade" and fe.model_version == "Q4_K_M"
         and te.reasoning_budget == 512 and de.outcome == "ok" and de.thinking == nil and de.max_tokens == nil
@@ -365,7 +383,7 @@ arm("11 LANE lemonade-lane.sh, the linux-cuda param_set and chat_ctx_size agree:
 local VERIFIED = { ["-b"] = 1660, ["-ub"] = 1667, ["--n-cpu-moe"] = 2754, ["-fa"] = 1746, ["-ctk"] = 2433, ["-ctv"] = 2446,
     ["--spec-type"] = 4357, ["--parallel"] = 2531, ["--kv-unified"] = 1716, ["--kv-unified-per-slot"] = 1641,
     ["--ctx-checkpoints"] = 1689, ["--cache-ram"] = 1707, ["--chat-template-kwargs"] = 3603,
-    ["--reasoning-budget"] = 3803, ["--reasoning-budget-message"] = 3811 }
+    ["--reasoning-budget"] = 3803, ["--reasoning-budget-message"] = 3811, ["-ngl"] = 2797, ["--no-mmproj-offload"] = 2589 }
 local function unverified(args)
     local bad = {}
     for t in (args or ""):gmatch("%S+") do
@@ -377,6 +395,25 @@ local fbad = unverified(q4args)
 local ctl = unverified((q4args or "") .. " --kv-unified-per-seq 131072")
 arm("12 FLAGS every flag on the lane's Qwen4 line is verified present at b12973; an absent flag (--kv-unified-per-seq) is caught",
     q4args ~= nil and #fbad == 0 and #ctl == 1 and ctl[1] == "--kv-unified-per-seq", "unverified=" .. table.concat(fbad, ",") .. " control=" .. table.concat(ctl, ","))
+
+-- 13 SHAPE (2930-frvk)
+local function by_agent(evs, a)
+    for _, e in ipairs(evs or {}) do if e.agent == a then return e end end
+    return {}
+end
+local oe, we = by_agent(r.shape.events, "orchestrator"), by_agent(r.shape.events, "worker")
+local sstray = {}
+for _, k in ipairs({ "agent", "tools_sig", "tools_offered", "conv", "tool_calls", "task_calls", "experts_calls", "tool_names" }) do
+    if not MJS_FIELDS[k] or not RS_FIELDS[k] or not omap[k] then sstray[#sstray + 1] = k end
+end
+arm("13 SHAPE router.decision names the agent kind, tool set, task id and the previous turn's calls; bodies byte-identical to BASE",
+    oe.tools_offered == 3 and oe.tool_calls == 2 and oe.task_calls == 1 and oe.experts_calls == 1
+        and oe.tool_names == "forge-plan_experts_retrieve+task" and type(oe.conv) == "string" and #oe.conv == 12
+        and type(oe.tools_sig) == "string" and #oe.tools_sig == 8
+        and we.tool_calls == 0 and we.task_calls == 0 and we.tool_names == nil and we.conv ~= oe.conv and we.tools_sig ~= oe.tools_sig
+        and same(r.shape.bodies.orch, r.shapeBefore.bodies.orch) and same(r.shape.bodies.worker, r.shapeBefore.bodies.worker)
+        and #sstray == 0,
+    "orch=" .. json.encode(oe) .. " worker=" .. json.encode(we) .. " stray=" .. table.concat(sstray, ",") .. " err=" .. tostring(r.shape.err))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then

@@ -1,0 +1,13 @@
+# Inside the image: an elan home with a dangling toolchain link and a stale default.
+set -u
+E=/tmp/eh; mkdir -p $E/toolchains /tmp/src/p
+ln -s /opt/elan/toolchains/leanprover--lean4---v4.30.0 $E/toolchains/leanprover--lean4---v4.30.0
+sed "s/v4.37.1/v4.30.0/" /opt/elan/settings.toml > $E/settings.toml
+cd /tmp/src/p
+ELAN_HOME=$E TILLANDSIAS_LEAN_SRC_ROOT=/tmp/src lua /t/new-lean-setup.lua elan; echo setup-rc=$?
+ls $E/toolchains
+grep default_toolchain $E/settings.toml
+ELAN_HOME=$E elan show | head -2
+# A .lake directory on the tmpfs, Mathlib project: refused.
+printf 'leanprover/lean4:v4.37.1\n' > lean-toolchain; printf '[[require]]\nname = "mathlib"\n' > lakefile.toml; mkdir .lake
+ELAN_HOME=$E TILLANDSIAS_LEAN_SRC_ROOT=/tmp/src TILLANDSIAS_LEAN_LAKE_DIR=/tmp/c lua /t/new-lean-setup.lua lake exe cache get; echo tmpfs-rc=$?

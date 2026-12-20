@@ -41,6 +41,10 @@ local function g(...)
     return proc.run({ argv = { "git", "-C", R, ... }, env = { PATH = PATHV, HOME = DIR, GIT_CONFIG_NOSYSTEM = "1" },
         timeout_ms = 30000 })
 end
+if require("common.fixture").posix_shell() ~= "bash" then
+    proc.run({ argv = { "find", DIR, "-delete" }, timeout_ms = 30000 })
+    verdict.skip("tillandsias-listen:windows-refuses-the-hostile-file-name")
+end
 g("init", "-q")
 fs.write(REL .. "/game/.gitignore", "sfx/takes/\n")
 fs.write(REL .. "/game/sfx/kept/theme.flac", "fLaC kept")

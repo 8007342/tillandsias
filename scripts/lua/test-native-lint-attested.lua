@@ -5,7 +5,7 @@
 -- test-native-lint-attested.lua — PORTED from test-native-lint-attested.sh
 -- (2208-vxb6), same ten arms, same lines. Fixture for
 -- scripts/lua/check-native-lint-attested.lua (the .sh's port, 2710-7mu4) and
--- scripts/attest-native-lint.sh
+-- scripts/lua/attest-native-lint.lua
 -- (order 1235-rfub), over scratch repos whose origin/linux-next is the base.
 -- The change under test is the incident's own: a `format!("{e}")` (clippy
 -- useless_format) added to a macOS-tray source.
@@ -14,7 +14,7 @@
 --   2. attest with a clippy that FAILS: no commit is written, still refused;
 --   3. attest with a clippy that PASSES: it ran `clippy -p <pkg> --all-targets
 --      -- -D warnings`, and the relay check admits it while saying it was
---      attested, NOT re-run here;
+--      attested, NOT re-run here; the commit carries the caller's git identity;
 --   4. edit the crate AFTER attesting: REFUSED as stale (bound to content);
 --   5. a hand-written trailer for the wrong platform does not count;
 --   6. NEGATIVE CONTROL: a change outside the gated crates is not in scope;
@@ -44,7 +44,7 @@ local pass, total = 0, 11
 local function ok(m) out.line("ok:   " .. m); pass = pass + 1 end
 local function bad(m) out.line("FAIL: " .. m) end
 
-for _, s in ipairs({ "lua/check-native-lint-attested.lua", "attest-native-lint.sh", "plan-binary-probe.sh" }) do
+for _, s in ipairs({ "lua/check-native-lint-attested.lua", "lua/attest-native-lint.lua" }) do
     if not fs.exists("scripts/" .. s) then
         verdict.emit("fail:native-lint-attested-fixture:0/" .. total .. " (" .. s .. " missing)", 1)
     end
@@ -56,8 +56,9 @@ local W = root .. "/" .. relW
 proc.run{ argv = { "mkdir", "-p", W .. "/bin" } }
 local function cleanup() proc.run{ argv = { "find", W, "-delete" }, timeout_ms = 60000 } end
 
--- A stub cargo: records its argv, exits $STUB_RC.
-fs.write(relW .. "/bin/cargo", '#!/bin/bash\nprintf "%s\\n" "$*" >> "' .. W .. '/cargo.argv"\nexit "${STUB_RC:-0}"\n')
+-- A stub cargo: records its argv, exits with what stub.rc says (the runner
+-- withholds an env name the subject does not declare).
+fs.write(relW .. "/bin/cargo", '#!/bin/bash\nprintf "%s\\n" "$*" >> "' .. W .. '/cargo.argv"\nexit "$(cat "' .. W .. '/stub.rc")"\n')
 proc.run{ argv = { "chmod", "+x", W .. "/bin/cargo" } }
 
 local GC = { "-c", "user.email=f@x", "-c", "user.name=f" }
@@ -71,8 +72,11 @@ local function commits(r) return text.trim(git(r, { "rev-list", "--count", "HEAD
 
 local function repo(name)
     local r, rr = W .. "/" .. name, relW .. "/" .. name
-    proc.run{ argv = { "mkdir", "-p", r .. "/scripts/lua", r .. "/crates/tillandsias-macos-tray/src", r .. "/crates/linux-only/src" } }
-    proc.run{ argv = { "cp", "scripts/attest-native-lint.sh", "scripts/plan-binary-probe.sh", r .. "/scripts/" } }
+    proc.run{ argv = { "mkdir", "-p", r .. "/scripts/lua", r .. "/lib/lua/common", r .. "/crates/tillandsias-macos-tray/src", r .. "/crates/linux-only/src" } }
+    proc.run{ argv = { "cp", "scripts/lua/attest-native-lint.lua", r .. "/scripts/lua/" } }
+    -- the modules it requires (require resolves from the repo it runs in)
+    proc.run{ argv = { "cp", "lib/lua/common/git.lua", "lib/lua/common/proc.lua", "lib/lua/common/shell.lua",
+        "lib/lua/common/mofull_host.lua", r .. "/lib/lua/common/" } }
     proc.run{ argv = { "cp", "scripts/lua/check-native-lint-attested.lua", r .. "/scripts/lua/" } }
     fs.write(rr .. "/crates/tillandsias-macos-tray/src/action_host.rs", "pub fn f() -> Result<(), String> { Ok(()) }\n")
     fs.write(rr .. "/crates/linux-only/src/lib.rs", "pub fn g() {}\n")
@@ -103,7 +107,8 @@ local function check(r, e) return subject(r, "lua/check-native-lint-attested.lua
 -- The attest script commits with the AMBIENT git identity; hand the scratch
 -- repo the same identity GC gives every other commit here.
 local function attest(r, rc, pathprefix)
-    return subject(r, "attest-native-lint.sh", { PATH = W .. "/bin:" .. (pathprefix or "") .. PATH, STUB_RC = tostring(rc),
+    fs.write(relW .. "/stub.rc", tostring(rc))
+    return subject(r, "lua/attest-native-lint.lua", { PATH = W .. "/bin:" .. (pathprefix or "") .. PATH,
         GIT_AUTHOR_NAME = "f", GIT_AUTHOR_EMAIL = "f@x", GIT_COMMITTER_NAME = "f", GIT_COMMITTER_EMAIL = "f@x" })
 end
 local function has_line(s, l) for _, x in ipairs(text.lines(s)) do if x == l then return true end end return false end
@@ -132,7 +137,8 @@ AOUT, ARC = attest(R, 0); OUT, RC = check(R)
 local argv = text.trim(fs.read(relW .. "/cargo.argv") or "")
 if ARC == 0 and argv == "clippy -p tillandsias-macos-tray --all-targets -- -D warnings"
     and RC == 0 and has_prefix(OUT, "ok:native-lint:attested:tillandsias-macos-tray@")
-    and has(OUT, "NOT re-run here") then
+    and has(OUT, "NOT re-run here")
+    and text.trim(git(R, { "log", "-1", "--format=%an %ae %cn %ce" }).stdout or "") == "f f@x f f@x" then
     ok("arm 3: clippy --all-targets -D warnings ran, attested; admitted as attested-not-re-run")
 else bad("arm 3: arc=" .. ARC .. " argv=[" .. argv .. "] rc=" .. RC .. " [" .. OUT .. "]") end
 

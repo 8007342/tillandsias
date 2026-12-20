@@ -25,7 +25,7 @@
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-salvage-net.lua [-- <scenario>]
 --   scenario: roundtrip|collision|deletion|ordering|sweep|unreachable-origin|
---             usage|unpushed|symlink   (default: all)
+--             usage|unpushed|symlink|no-prompt   (default: all)
 -- Verdict: ok:salvage-net-fixture:all | violation:salvage-net-fixture:<n>-failed
 
 local fixture = require "common.fixture"
@@ -425,6 +425,32 @@ if want("symlink") then
         T:arm("the skip path left the worktree and real index untouched",
             #dl == 2 and has_line(dirt, " M tracked.txt") and has_line(dirt, "?? dangling"), dirt)
     end
+end
+
+-- ── 10. no prompt: a host whose git cannot sign in gets an answer, not a hang ──
+-- 1184-jqqg. The hook stands where git would ask for a user name: it records what the
+-- push was told about asking, and refuses the way GitHub's refusal reads.
+if want("no-prompt") then
+    local D = mk_fixture("no-prompt")
+    local W, hook_file = D.abs .. "/work", D.rel .. "/work/.git/hooks/pre-push"
+    fs.mkdir(D.rel .. "/work/.git/hooks")
+    fs.write(hook_file, "#!/bin/sh\nprintf '%s %s\\n' \"$GIT_TERMINAL_PROMPT\" \"$GCM_INTERACTIVE\" > .git/asked\n"
+        .. "echo 'fatal: could not read Username' >&2\nexit 1\n")
+    T:must{ "chmod", "+x", W .. "/.git/hooks/pre-push" }
+    -- proc.run sets GIT_TERMINAL_PROMPT=0 itself; an operator's shell does not.
+    local shell = { TILLANDSIAS_SALVAGE_ROOT = W, GIT_TERMINAL_PROMPT = "1", GCM_INTERACTIVE = "auto" }
+    local function check(name, slug)
+        local r = salvage(D, slug, shell)
+        local v, asked = last_line(out_of(r)), trim(fs.read(D.rel .. "/work/.git/asked") or "")
+        T:arm("no-prompt: " .. name .. " is pushed with every prompt off", asked == "0 never", asked)
+        T:arm("no-prompt: " .. name .. " is saved locally and the cause is named",
+            r.code == 0 and v:match("^ok:salvaged%-local:") ~= nil and text.contains(r.stderr or "", "could not read Username"),
+            v .. " " .. (r.stderr or ""))
+    end
+    fs.write(D.rel .. "/work/tracked.txt", "edited\n")
+    check("a dirty tree", "dirt")
+    run({ "git", "-C", W, IDENT[1], IDENT[2], IDENT[3], IDENT[4], "commit", "-q", "-am", "unpushed" })
+    check("an unpushed commit", "commit")
 end
 
 T:finish({ ok = function() return "ok:salvage-net-fixture:all" end })
