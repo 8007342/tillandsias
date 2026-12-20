@@ -766,6 +766,7 @@ specs:
   - litmus:inference-deferred-model-pulls
   - litmus:inference-engine-payload-and-tuning
   - litmus:inference-engine-slot-boundary-shape
+  - litmus:inference-engine-slots-implementation
   - litmus:inference-firstrun-default-models-shape
   - litmus:inference-gpu-device-args
   - litmus:inference-lemonade-auto-evict-off
@@ -789,7 +790,6 @@ specs:
   - litmus:inference-engine-parity-shape
   - litmus:inference-engine-slot-boundary-shape
   - litmus:inference-llama-server-lane-shape
-  - litmus:inference-policy-router-implementation
   - litmus:inference-slot-no-silent-cpu-fallback
   - litmus:inference-tier-table-migration
   coverage_ratio: 100
@@ -815,7 +815,6 @@ specs:
   - litmus:forge-opencode-router-mode
   - litmus:forge-router-transient-retry
   - litmus:forge-start-router
-  - litmus:inference-policy-router-implementation
   - litmus:inference-policy-router-invariants-shape
   - litmus:lemonade-warmth-linux-shape
   - litmus:local-experts-lemonade-backend
