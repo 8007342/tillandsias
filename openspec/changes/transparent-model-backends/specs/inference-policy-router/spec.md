@@ -115,10 +115,16 @@ SHALL NOT load, unload or reconfigure a model, and SHALL wait or be answered bus
 
 ### Requirement: BACKEND-9 — A turn stays local unless its role is assigned to the peer
 
-When both hosts have a role's model, the local host SHALL serve the turn unless that role is assigned to the peer. When
-the peer is away or busy, the turn SHALL run locally.
+When both hosts have a role's model, the local host SHALL serve the turn unless that role is assigned to a peer. When
+that peer is away or busy, the turn SHALL run locally. A link that breaks after text has reached the agent SHALL end the
+turn as a retryable error, and SHALL NOT be reported as a finished answer.
 
 #### Scenario: the peer is away
 
 - **WHEN** a role assigned to the peer gets a turn and no peer connection is up
 - **THEN** the local host serves the turn and the agent gets no error
+
+#### Scenario: the link breaks mid-answer
+
+- **WHEN** the link drops after part of an answer has reached the agent
+- **THEN** the agent gets an error it can retry, and no second answer is joined to the first

@@ -124,7 +124,8 @@ there is one backend. A ledger row with a decision date records the flag.
 
 Draft. On 2026-12-20 the operator approved sharing resources with the Lean forge and asked for the hosts to be joined
 through Cloudflare, where they are already signed in. The coordinator adds, from the operator: no SSH and no LAN port.
-The design below still needs their OK before it lands.
+They then chose the relay Worker for now, with
+Mesh and wider sharing later, and only the models API between routers. This design still needs their OK before it lands.
 
 **First use.** The Lean forge runs on macuahuitl. doris serves it `Qwen4-35B-A3B-GGUF` and nothing else. doris has
 61.6 GB of RAM and a Radeon 890M, which shares that RAM. No model is downloaded and no forge runs on doris.
@@ -140,8 +141,12 @@ forge on macuahuitl -> its router container ==> relay Worker <== doris's router 
 Enclaves connect through their routing containers. Both ends dial out, so no host opens a port, needs a firewall rule
 or an administrator. A forge sees a peer's model as if it were in its own enclave.
 
-The relay is one small Worker with one Durable Object. It pairs two connections and passes bytes between them. The two
-routers encrypt end to end with their own keys, so Cloudflare carries text it cannot read.
+The relay is one small Worker with one Durable Object (`cloud/fleet-relay`). Each router keeps one connection to it, and
+the relay passes frames from one to the other. The two routers encrypt end to end with their own keys, so Cloudflare
+carries text it cannot read. It does see which host talks to which, when, and how much.
+
+The relay admits a host only after a one-time challenge that needs that host's private key. It holds the public keys
+(`src/peers.json`, the same ones as `plan/fleet/peers/`) and no secret. With no key landed it admits nobody.
 
 On doris the request then enters the path every local forge already uses, as one more lane of the tray's relay.
 
@@ -153,7 +158,7 @@ On doris the request then enters the path every local forge already uses, as one
 | From doris's enclave to its Lemonade | exists, the WSL relay, behind `TILLANDSIAS_LEMONADE_RELAY` |
 | A key per host in its own Vault, and Noise XX pinned to `plan/fleet/peers/` | written on `work/1506-32k5` in October, never landed |
 | A second backend in the router | exists for embeddings (#2679) |
-| The relay Worker, `cloud/fleet-relay` | new |
+| The relay Worker, `cloud/fleet-relay` | written with this design, not deployed |
 | The link between two router containers, in `tillandsias-router-sidecar` | new |
 | Router: a chat role may go to a peer, `TILLANDSIAS_FLEET_URL` | new; #2679 left chat on Lemonade |
 
@@ -170,8 +175,8 @@ On doris the request then enters the path every local forge already uses, as one
 
 ### What a peer may do
 
-- The list of models offered to it, and chat completions on those. No load, unload, pull or configuration, and one
-  request at a time. Embeddings can be added when a host needs them; an index must keep one engine (BACKEND-4).
+- The list of models offered to it, and chat completions on those. No load, unload, pull or configuration. The
+  serving host declares how many requests it takes at once; the default is 1. Embeddings can be added when a host needs them; an index must keep one engine (BACKEND-4).
 - **The serving host's own user comes first.** A peer's request never unloads a model, and it waits while a local
   lane or a GPU job needs the GPU. A peer that has to wait gets the busy answer the router already handles.
 - The serving host uses its own settings. doris runs this model with a 65536-token context, which holds the 32768 asked
@@ -183,8 +188,12 @@ On doris the request then enters the path every local forge already uses, as one
 ### Which host gets a turn
 
 A backend normally gets a request because only it has the model. Here both hosts have Qwen4, so the rule needs one more
-line: **the local host serves a turn unless the role is assigned to the peer.** For this use THINK goes to doris and
-every other role stays local. If doris is away, THINK runs locally as it does today. Agents see no difference.
+line: **the local host serves a turn unless the role is assigned to a peer.** Different roles may name different hosts. For the
+Lean forge, FAST goes to lenovinha, THINK goes to doris and every other role stays local. The caller chooses the role:
+it tries FAST first and asks for THINK when Lean rejects the result. The router does not judge how hard a turn is.
+
+If the peer is away or busy, the turn runs locally. If the link breaks after text has reached the agent, the turn ends
+as an error the caller can retry. It is never passed off as a finished answer.
 
 ### Cloudflare
 
@@ -199,7 +208,7 @@ So the operator creates the Worker once, in the Cloudflare dashboard, connected 
 | Alternative | Why not first |
 |---|---|
 | Cloudflare Tunnel | Needs tunnel and DNS rights on every host's sign-in, or a tunnel token copied to each host. It adds a daemon and a public hostname, and a plain request fails if the first byte takes over 125 seconds. It is the product made for this, so it is the fallback. |
-| Mesh | Needs a Zero Trust organisation and a privileged container on every host. |
+| Mesh | The operator's choice for later. It needs a Zero Trust organisation, a token per host that today's sign-in cannot create, and a container with NET_ADMIN, the TUN device and SELinux separation off on every host. The encrypted link works over it unchanged. |
 | A LAN port | Ruled out by the operator. |
 
 **Limits on the free plan.** 13,000 GB-s a day, about 28 hours of active relay at 128 MB. Incoming messages count
@@ -222,8 +231,8 @@ first run is logged with how to automate it, and that log is the input for this 
 
 | Question | Why |
 |---|---|
-| How fast is a 16k-token answer on the 890M? | The relay ends a request after 30 minutes. Below about 9 tokens a second the answer does not finish. |
-| How long until the first token of a 32k-token prompt? | The relay drops a stream that is silent for 120 seconds. |
+| How fast is a 16k-token answer on the 890M? | Measured on 2026-12-20 over 1,500 and 600 tokens: 17 and 16 tokens a second, so about 16 minutes. The relay policy allows 30. |
+| How long until the first token of a long prompt? | Measured: 126 seconds for 26,586 tokens. The relay policy drops a stream that is silent for 120, so this limit must change or prompts must stay under about 20,000 tokens. |
 | Is doris still usable meanwhile? | The GPU shares RAM with everything else on that host. |
 | What does the relay add to each streamed token? | Two trips to Cloudflare instead of none. |
 | Does a relay connection survive 30 minutes? | Cloudflare may restart an object; the limit is not documented. |
