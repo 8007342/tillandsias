@@ -4,9 +4,10 @@
 //! this module keeps only the macOS half, which is the VZ vsock in place of
 //! hvsocket.
 //!
-//! - OPT-IN: `TILLANDSIAS_LEMONADE_RELAY=1`, read on the host. Without it the
-//!   tray never announces and never dials, so the guest never arms a lane,
-//!   mints a credential or starts a forwarder (#1747 lands dark).
+//! - ON WHEN LEMONADE ANSWERS (operator, 2026-12-20): with
+//!   `TILLANDSIAS_LEMONADE_RELAY` unset the relay runs when this Mac's Lemonade
+//!   answers on loopback. `TILLANDSIAS_LEMONADE_RELAY=0` always turns it off:
+//!   the tray then never dials, so the guest never arms a lane.
 //! - On every guest Ready the tray asks the guest for its lanes and boot id
 //!   (`LemonadeLanesRequest` over a fresh authenticated control-wire stream),
 //!   then (re)arms the dialer, which keeps parked connections to the guest's
@@ -50,7 +51,7 @@ pub(crate) fn profile_for(explicit: Option<&str>, ram_gb: Option<f64>) -> String
     }
 }
 
-/// DRAFT (2764-kezp (a), awaiting the operator): whether the relay runs. An
+/// 2764-kezp (a), operator-approved 2026-12-20: whether the relay runs. An
 /// explicit off (`0`, `off`, `false`, `no`) ALWAYS wins; an explicit on runs
 /// it; otherwise (unset, empty, anything else) it runs exactly when this
 /// Mac's Lemonade answers on its loopback port. Replaces the #1747 dark
@@ -100,6 +101,16 @@ pub(crate) fn lemonade_installed_in(
                 n.starts_with("lemonade") && n.ends_with(".app")
             })
         })
+}
+
+/// The chat guard's policy for `profile`, carrying the profile's name: the relay
+/// reports it in the forge's `/health`, which is how a forge learns it is on a
+/// Mac (2685-jycj). Without it the forge assumed `windows` and asked for models
+/// this host refuses.
+pub(crate) fn chat_policy_for(profile: &str) -> (ChatPolicy, String) {
+    let (mut policy, why) = chat::chat_policy_from(ROLE_MAP_JSON, profile);
+    policy.profile = Some(profile.to_string());
+    (policy, why)
 }
 
 #[cfg(target_os = "macos")]
@@ -204,7 +215,7 @@ pub(crate) mod vz {
                 .as_deref(),
             host_ram_gb(),
         );
-        let (policy, why) = chat::chat_policy_from(ROLE_MAP_JSON, &profile);
+        let (policy, why) = super::chat_policy_for(&profile);
         tracing::info!(%profile, roles = policy.roles.len(), ctx = ?policy.ctx_size, %why, "lemonade relay: chat policy");
         let catalog = Arc::new(UpstreamCatalog {
             upstream: up,
@@ -277,7 +288,7 @@ pub(crate) mod vz {
 
     /// Fetch the guest's lanes and boot id, then (re)arm the dialer for that
     /// boot. Called on every guest Ready transition, which is how a VM restart
-    /// reaches the tray. The opt-in gate is its first statement.
+    /// reaches the tray. The on/off gate precedes everything else.
     pub(crate) async fn announce(vz: Arc<VzRuntime>) -> io::Result<()> {
         let answers = lemonade_answers().await;
         let flag = std::env::var("TILLANDSIAS_LEMONADE_RELAY").ok();
@@ -352,6 +363,26 @@ mod tests {
         assert_eq!(profile_for(None, None), "macos");
     }
 
+    /// 2685-jycj: the forge learns its profile from the relay's policy, and the
+    /// small Mac's chat model loads with the compressed cache it was measured
+    /// with (a 16 GB Mac ran out of GPU memory without it).
+    #[test]
+    fn the_policy_names_the_mac_profile_and_compresses_the_small_macs_cache() {
+        let (policy, _) = chat_policy_for("macos");
+        assert_eq!(policy.profile.as_deref(), Some("macos"));
+        let args = &policy.llamacpp_args["Bonsai-8B-gguf"];
+        for a in [
+            "--cache-type-k q8_0",
+            "--cache-type-v q8_0",
+            "--flash-attn on",
+        ] {
+            assert!(args.contains(a), "{a} missing from {args:?}");
+        }
+        let code = include_str!("lemonade_relay.rs");
+        let code = &code[..code.find("#[cfg(test)]").expect("test module")];
+        assert!(code.contains("super::chat_policy_for(&profile)"));
+    }
+
     /// Both Mac profiles give the chat guard a non-empty role set from the
     /// shipped map (an empty set means the guard loads nothing).
     #[test]
@@ -364,7 +395,7 @@ mod tests {
         assert!(none.roles.is_empty(), "{why}");
     }
 
-    /// DRAFT (2764-kezp (a)) red arm 1: an explicit off ALWAYS wins, even
+    /// 2764-kezp (a) red arm 1: an explicit off ALWAYS wins, even
     /// with Lemonade answering. Red arm 2: the default is on exactly when
     /// Lemonade answers; with nothing answering the relay stays off. An
     /// explicit on runs it. Announce's gate still precedes the only `.arm(`.

@@ -1031,6 +1031,18 @@ fn install_helper_verdict_trap(lua: &Lua) -> LuaResult<()> {
     lua.globals().set("verdict", trap)
 }
 
+/// ORDER 2884-shbl. The path of the binary running this script, as a script
+/// sees it in `arg[-1]`: `current_exe()` (on Linux /proc/self/exe), kept only
+/// when absolute and still a file. A binary replaced on disk mid-run reads as
+/// "<path> (deleted)" on Linux and is dropped here, never handed out.
+pub fn runner_self_path() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    if !exe.is_absolute() || !exe.is_file() {
+        return None;
+    }
+    exe.to_str().map(str::to_string)
+}
+
 /// Run one script to its verdict. Returns (stdout line, stderr detail, exit).
 fn run_to_verdict(
     path: &str,
@@ -1090,6 +1102,14 @@ fn run_to_verdict(
         );
     }
     if let Ok(t) = lua.create_table() {
+        // ORDER 2884-shbl. arg[-1] is the runner itself, absolute, so a thin
+        // shim (check-shell-ratchet.lua, check-bash-dialect.lua,
+        // check-mo-full-attestations.lua) can exec this very binary's
+        // subcommand with nothing named in its environment. Unset when the
+        // path cannot be resolved; a shim then falls to its named order.
+        if let Some(me) = runner_self_path() {
+            let _ = t.set(-1, me);
+        }
         let _ = t.set(0, path);
         for (i, a) in args.iter().enumerate() {
             let _ = t.set((i + 1) as i64, a.as_str());
@@ -1439,6 +1459,7 @@ pub fn cli_run(args: &[String]) -> ! {
         std::process::exit(2);
     };
     let name = script_name(&path);
+    let path = crate::lua_predicate::host_path_str(&path).into_owned();
     let src = match std::fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) => {
@@ -1639,6 +1660,19 @@ mod tests {
 
     /// ORDER 2451-7wm7. The verdict name is the file stem on every platform;
     /// a backslash separates on Windows only.
+    /// ORDER 2884-shbl. The runner's self-path is this test binary: absolute,
+    /// a file, and exactly current_exe().
+    #[test]
+    fn runner_self_path_is_the_running_binary() {
+        let me = runner_self_path().expect("the test binary resolves its own path");
+        assert!(std::path::Path::new(&me).is_absolute(), "{me}");
+        assert!(std::path::Path::new(&me).is_file(), "{me}");
+        assert_eq!(
+            std::path::PathBuf::from(&me),
+            std::env::current_exe().unwrap()
+        );
+    }
+
     #[test]
     fn the_script_name_is_the_stem_for_either_separator() {
         assert_eq!(super::script_name("scripts/lua/test-x.lua"), "test-x");

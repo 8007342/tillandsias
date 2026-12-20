@@ -95,7 +95,7 @@ run({ "git", "-C", R, "add", "-A" })
 run({ "git", "-C", R, "commit", "-qm", "base" })
 
 local function pre()
-    local r = run({ "env", "-u", "TILLANDSIAS_PLAN_BIN", "-u", "CARGO_TARGET_DIR",
+    local r = run({ "env", "-u", "TILLANDSIAS_PLAN_BIN", "-u", "CARGO_TARGET_DIR", "-u", "TILLANDSIAS_SCRIPT_RUNNER_BIN",
         "bash", "scripts/release-preflight.sh" }, R)
     return r.code, r.stdout or "", r.stderr or ""
 end

@@ -14,7 +14,7 @@
 set -uo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
-DASHBOARD_SCRIPT="$REPO_ROOT/scripts/update-convergence-dashboard.sh"
+DASHBOARD_SCRIPT="$REPO_ROOT/scripts/lua/update-convergence-dashboard.lua"
 TRACES_FILE="$REPO_ROOT/TRACES.md"
 
 # Check if TRACES.md was part of the last commit
@@ -27,10 +27,10 @@ traces_changed="$(git diff-tree --no-commit-id --name-only -r HEAD 2>/dev/null \
 
 # TRACES.md was modified — regenerate the dashboard
 # Run the dashboard script in the background to avoid blocking git flow
-if [[ -x "$DASHBOARD_SCRIPT" ]]; then
+if [[ -f "$DASHBOARD_SCRIPT" ]]; then
     # Non-blocking: run dashboard refresh in background with output suppressed
     # Errors are logged to a temporary file for observability but don't block the commit
-    bash "$DASHBOARD_SCRIPT" >/dev/null 2>&1 &
+    (cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh && plan_lua_run "$DASHBOARD_SCRIPT") >/dev/null 2>&1 &
     # Detach the background job so it doesn't block git's post-commit cleanup
     disown -a 2>/dev/null || true
 fi

@@ -190,6 +190,69 @@ const ROUTER_DECISION: &[Field] = &[
     opt("tok_out", Ty::Count),
     opt("tok_s_x100", Ty::Count),
     req("outcome", Ty::OneOf(&ROUTER_DECISION_OUTCOMES)),
+    // the per-turn decision (order 2891-v9mr): when, which provider and model
+    // version (the model-provenance join token is `<provider>/<model>@<model_version>`),
+    // the class, the turn knobs sent, the context sizing and the usage. The
+    // OpenTelemetry gen_ai.* mapping is OTEL_MAP in images/default/opencode-router.mjs.
+    opt("ts_ms", Ty::Count),
+    opt("provider", Ty::Token),
+    opt("model_version", Ty::Token),
+    opt("class", Ty::Token),
+    opt("thinking", Ty::Bool),
+    opt("reasoning_budget", Ty::Count),
+    opt("max_tokens", Ty::Count),
+    opt("est_ctx", Ty::Count),
+    opt("seq_limit", Ty::Count),
+    opt("tokens_in", Ty::Count),
+    opt("tokens_out", Ty::Count),
+    opt("latency_ms", Ty::Count),
+    // 2917-tgbj: the thinking ladder's per-turn evidence (counts and flags
+    // only): reasoning deltas streamed, budget reached, the previous turn's
+    // tool-call arguments parsed, an identical tool call repeated, and the
+    // prompt-cache reuse llama-server reports (timings.cache_n / prompt_n).
+    opt("reasoning_tokens", Ty::Count),
+    opt("budget_exhausted", Ty::Bool),
+    opt("tool_args_valid", Ty::Bool),
+    opt("repeated_call", Ty::Bool),
+    opt("cache_n", Ty::Count),
+    opt("prompt_n", Ty::Count),
+    opt("cache_ratio_x100", Ty::Count),
+    // 2930-frvk: who took the turn and what it called, read off the request
+    // (never changing it): the agent's kind from the tools it is offered, a
+    // digest of that tool set, a per-task id (digest of the first user
+    // message), and the previous assistant message's calls: how many, how many
+    // were task (delegations) and experts_retrieve, and their names.
+    opt("agent", Ty::Token),
+    opt("tools_sig", Ty::Token),
+    opt("tools_offered", Ty::Count),
+    opt("conv", Ty::Token),
+    opt("tool_calls", Ty::Count),
+    opt("task_calls", Ty::Count),
+    opt("experts_calls", Ty::Count),
+    opt("tool_names", Ty::Token),
+    // 2935-w5e4: the router's retry (attempt, summed back-off, why), the
+    // profile re-apply after an evict-all (models reloaded), and the cold-load
+    // guard (a `router:<why>` note and the model it refused to load).
+    opt("attempt", Ty::Count),
+    opt("backoff_ms", Ty::Count),
+    opt("retry_reason", Ty::Token),
+    opt("note", Ty::Token),
+    opt("reapplied", Ty::Count),
+    opt("cold_refused", Ty::Token),
+    // 2935-w5e4: the classifier was not resident, so the turn took CODE unasked.
+    opt("classifier_absent", Ty::Bool),
+    // 2938-qxq6: prompt-prefix stability against the model's recent turns.
+    opt("prefix_stable", Ty::Bool),
+    opt("prefix_common_bytes", Ty::Count),
+    // 2943-f7su (`agent` is 2539's field; a compaction request says "compaction"): the refusal token (a final
+    // router:fixed-prompt-exceeds-context etc. or router:context-overflow),
+    // the fixed part's tokens, and a trimmed compaction's bytes before/after.
+    opt("refusal", Ty::Token),
+    opt("fixed_tokens", Ty::Count),
+    opt("bytes_before", Ty::Count),
+    opt("bytes_after", Ty::Count),
+    // 2918-gnyp: turns still waiting for this model's slot when this one ended.
+    opt("queue_depth", Ty::Count),
 ];
 
 fn schema_for(kind: &str) -> Option<&'static [Field]> {
@@ -346,7 +409,7 @@ mod tests {
 
     /// A full `router.decision` span as the router sends it (2722-eyvg).
     fn decision() -> Value {
-        serde_json::json!({
+        let ev = serde_json::json!({
             "v": 1, "kind": "router.decision", "session": "s-0123456789ab",
             "trace": "t-0123456789ab", "span": "p-0123456789ab", "parent": "p-ba9876543210",
             "harness": "opencode", "profile": "linux-cuda", "host_class": "gpu-cuda",
@@ -360,7 +423,39 @@ mod tests {
             "exp": "np4-kvu-qwen3-4b", "arm": "treatment",
             "warm": true, "cold_load_ms": 0, "queue_wait": 12, "ttft": 204,
             "total": 9120, "tok_out": 256, "tok_s_x100": 2980, "outcome": "ok"
-        })
+        });
+        // 2891-v9mr fields, merged in two parts (one json! hits the macro recursion limit).
+        let turn = serde_json::json!({
+            "ts_ms": 1797400000000_u64, "provider": "lemonade", "model_version": "Q4_K_M",
+            "class": "CODE", "thinking": false, "reasoning_budget": 1024, "max_tokens": 4096,
+            "est_ctx": 44359, "seq_limit": 58982, "tokens_in": 42311, "tokens_out": 256,
+            "latency_ms": 9120, "reasoning_tokens": 812, "budget_exhausted": false,
+            "tool_args_valid": true, "repeated_call": false, "cache_n": 41000, "prompt_n": 1311,
+            "cache_ratio_x100": 96, "attempt": 2, "backoff_ms": 750, "retry_reason": "5xx",
+            "note": "router:cold-load-refused-resident-reroute", "reapplied": 2,
+            "cold_refused": "Qwen3.6-35B-A3B-MTP-GGUF", "classifier_absent": true, "prefix_stable": true, "prefix_common_bytes": 48211
+        });
+        let shape = serde_json::json!({
+            "agent": "orchestrator", "tools_sig": "0a1b2c3d", "tools_offered": 9,
+            "conv": "0123456789ab", "tool_calls": 2, "task_calls": 1, "experts_calls": 1,
+            "tool_names": "forge-plan_experts_retrieve+task"
+        });
+        // 2943-f7su fields.
+        let refusal = serde_json::json!({
+            "refusal": "router:fixed-prompt-exceeds-context", "fixed_tokens": 30756,
+            "bytes_before": 120000, "bytes_after": 24000, "queue_depth": 2
+        });
+        let mut ev = ev;
+        for (k, v) in turn
+            .as_object()
+            .unwrap()
+            .iter()
+            .chain(shape.as_object().unwrap())
+            .chain(refusal.as_object().unwrap())
+        {
+            ev[k] = v.clone();
+        }
+        ev
     }
 
     /// A1/A2: a full span is admitted; `prompt` (or any text-named field) is
@@ -426,6 +521,10 @@ mod tests {
         let mut ev = decision();
         ev["model"] = "M".repeat(MAX_TOKEN_LEN).into();
         ev["model_digest"] = "d".repeat(MAX_TOKEN_LEN).into();
+        ev["model_version"] = "q".repeat(MAX_TOKEN_LEN).into();
+        // The router caps class at 20 (2918-gnyp), as it caps tool_names at 64.
+        ev["class"] = "c".repeat(20).into();
+        ev["tool_names"] = "n".repeat(64).into();
         let raw = ev.to_string();
         assert!(raw.len() < MAX_EVENT_BYTES, "{} bytes", raw.len());
         assert!(admit(&raw).is_ok());

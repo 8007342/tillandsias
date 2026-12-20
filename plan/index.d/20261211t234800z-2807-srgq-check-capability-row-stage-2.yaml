@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-check-capability-row-to-lua-stage-2
+    order: 2807-srgq
+    title: "check-capability-row.sh to Lua, stage 2 of 2 (triage R8): every caller runs scripts/lua/check-capability-row.lua and the .sh is deleted"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    depends_on: [port-check-capability-row-to-lua-stage-1]
+    unscoreable: "stage 2 of a staged port; the closure is the .sh deleted with every caller repointed and its scenarios kept as a Lua behaviour fixture"
+    context: |
+      Stage 1 is 2790-6788 (the Lua beside the .sh, proved identical on 25 scenarios). Its second-regime
+      parity run is in: doris, msys, linux-next @c66872083, ok:capability-row-lua-parity:26 arms (2026-12-11).
+      Its next_action names stage 2: repoint build.sh, the meta-orchestration gate and the two
+      test-capability-row-* fixtures to the Lua, retire the .sh, carry its rationale into the Lua header,
+      drop the comparison and keep the pinned verdicts. build.sh runs `check-capability-row.sh fixture`
+      (the .sh's built-in scenarios), which the Lua does not have; the parity fixture already drives them.
+    exit_criteria:
+      - "build.sh, skills, litmus and fixtures run scripts/lua/check-capability-row.lua; a grep for the .sh path finds only history"
+      - "scripts/check-capability-row.sh is deleted, and the parity fixture becomes a behaviour fixture that asserts each scenario's pinned verdict and exit code against the Lua alone"
+      - "The .sh's rationale needed to read the Lua is in the Lua header, or the header points at methodology and at the last commit holding the .sh"

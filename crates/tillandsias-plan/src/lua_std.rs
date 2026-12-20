@@ -159,6 +159,14 @@ fn json_table(lua: &Lua) -> LuaResult<LuaTable> {
             out.map_err(|e| rt(format!("json.encode: {e}")))
         })?,
     )?;
+    // ORDER 2804-dybh. json.null IS the value json.parse gives a JSON null.
+    // mlua maps a serde Null to its null sentinel (a NULL light userdata), and
+    // this table never exported it, so `json.null` was nil in every script and
+    // `v == json.null` was false for every parsed null (measured 2026-12-11 on
+    // darwin and Linux: a null step read as "null", exit:null counted as a
+    // failure). Exporting the sentinel makes the comparison true and lets
+    // json.encode(json.null) write `null`; nothing else changes.
+    t.set("null", lua.null())?;
     // 1398-3qiz. THE EMPTY-TABLE RULE. Lua cannot tell an empty array from
     // an empty object, so json.encode renders an UNMARKED empty table as {}.
     // json.array(t?) marks a table (a new empty one when called with no
@@ -324,6 +332,33 @@ fn time_table(lua: &Lua) -> LuaResult<LuaTable> {
 #[cfg(test)]
 mod tests {
     use super::normalize;
+
+    /// 2804-dybh: a JSON null parses to json.null (top level, in an object,
+    /// in an array), json.null is not nil, and it encodes back as `null`, so a
+    /// null round-trips. Before, json.null was nil and every one of these
+    /// comparisons was false.
+    #[test]
+    fn json_null_round_trips_and_equals_json_null() {
+        let lua = mlua::Lua::new();
+        lua.globals()
+            .set("json", super::json_table(&lua).unwrap())
+            .unwrap();
+        let out: String = lua
+            .load(
+                r#"
+                local v = json.parse('{"a":null,"b":[null,1],"c":"x"}')
+                assert(json.null ~= nil, "json.null is exported")
+                assert(v.a == json.null, "an object member null")
+                assert(v.b[1] == json.null, "an array element null")
+                assert(json.parse("null") == json.null, "a top-level null")
+                assert(v.c ~= json.null and v.missing ~= json.null, "a string and an absent key are not null")
+                return json.encode({ a = json.null, b = json.parse("[null]") })
+                "#,
+            )
+            .eval()
+            .unwrap();
+        assert_eq!(out, r#"{"a":null,"b":[null]}"#);
+    }
 
     #[test]
     fn normalize_is_lexical() {

@@ -1,5 +1,5 @@
 -- @trace order:2699-7r59
--- @env PATH HOME
+-- @env PATH HOME TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 -- inputs: scripts/lua/measure-bands.lua scripts/lua/measure-recall-at-k.lua scripts/lua/inject-negatives.lua lib/lua/common/embed_http.lua lib/lua/common/
 --
 -- test-refusal-calibration-network.lua — hermetic fixture for the three

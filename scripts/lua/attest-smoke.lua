@@ -1,4 +1,4 @@
--- @trace order:2252-ck7h
+-- @trace order:2252-ck7h, order:2526-smrc
 -- @env TILLANDSIAS_SMOKE_HOST TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 --
 -- attest-smoke.lua — record one platform's smoke run of a release candidate
@@ -24,6 +24,11 @@
 -- parent), so an upgrade from partial to pass keeps its history. A parent
 -- chain holding ANY other tree shape is refused (raw-tree-in-history): an
 -- old raw-tree attest would otherwise ride along as an ancestor on --push.
+-- With --push the new commit stacks on ORIGIN's ref too (2526-smrc): another host may
+-- have attested the same sha, and a push beside its commit was refused until
+-- someone reset the local ref by hand. If both sides moved, both are parents.
+-- For a release tag the same call then writes the smoke record (smoke-record.lua).
+--
 -- The skill archives previous rounds INSIDE the evidence dir
 -- (_archived-<ts>/); those are neither judged stale nor digested.
 --
@@ -38,11 +43,20 @@
 --
 --   ok:attest-smoke:<platform>:<sha>:<verdict>   ref written (and pushed)
 --   refused:attest-smoke:<why>                   rc 2, nothing written
+--   refused:attest-smoke:push-failed:<ref> and :no-record:<why> come after the ref was written;
+--   run the same call again
 --
 -- Usage: tillandsias-plan script run scripts/lua/attest-smoke.lua -- \
 --   --sha <rc-commit> --tag <tag> --asset-sha256 <hex> --verdict <v> \
 --   [--dir target/smoke-e2e] [--platform darwin] [--regime <slug>] [--push]
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local function refuse(why) verdict.emit("refused:attest-smoke:" .. why, 2) end
 
 local O = { dir = "target/smoke-e2e" }
@@ -126,7 +140,7 @@ if host == "" or host:find("%s") then refuse("no-host") end
 -- DIGESTS ONLY (2299-atdg). sha256 through the plan binary, so no host tool is
 -- assumed (msys has no shasum). The runner names itself in neither variable
 -- when called by hand, so the checkout's own build is the fallback.
-local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = named_plan_bin() or ""
 if PLAN == "" then PLAN = ROOT .. "/target/release/tillandsias-plan" end
 if run({ "test", "-x", PLAN }) ~= 0 and run({ "test", "-x", PLAN .. ".exe" }) ~= 0 then
     refuse("no-plan-binary-for-sha256:cargo-build--release--p-tillandsias-plan")
@@ -156,10 +170,27 @@ if mc ~= 0 or not TREE:match("^%x+$") then refuse("mktree-failed") end
 
 local REF = "refs/attest/smoke/" .. PLATFORM .. "/" .. SHA
 local _, prev = run({ "git", "-C", ROOT, "rev-parse", "--verify", "--quiet", REF })
+local parents = {}
+if prev ~= "" then parents[1] = prev end
+if O.push then
+    local lc, held = run({ "git", "-C", ROOT, "ls-remote", "origin", REF })
+    if lc ~= 0 then refuse("origin-unreadable") end
+    local theirs = held:match("^(%x+)")
+    if theirs and theirs ~= prev then
+        if run({ "git", "-C", ROOT, "fetch", "-q", "--no-tags", "origin", REF }, { timeout_ms = 300000 }) ~= 0 then
+            refuse("cannot-fetch:" .. REF)
+        end
+        local function holds(old, new)
+            return run({ "git", "-C", ROOT, "merge-base", "--is-ancestor", old, new }) == 0
+        end
+        if prev == "" or holds(prev, theirs) then parents = { theirs }
+        elseif not holds(theirs, prev) then parents = { theirs, prev } end
+    end
+end
 -- An old raw-tree attest in the chain would be pushed as an ancestor. Refuse,
 -- naming the commit; the remedy is to delete that LOCAL ref, never to push it.
-if prev ~= "" then
-    local _, chain = run({ "git", "-C", ROOT, "rev-list", prev })
+if #parents > 0 then
+    local _, chain = run({ "git", "-C", ROOT, "rev-list", table.unpack(parents) })
     for _, cm in ipairs(text.lines(chain)) do
         if cm ~= "" then
             local _, names = run({ "git", "-C", ROOT, "ls-tree", "--name-only", cm })
@@ -172,7 +203,7 @@ end
 local line = "Smoke: " .. host .. " " .. PLATFORM .. " " .. SHA .. " " .. O.tag .. " " .. O.asset_sha256 .. " " .. V
 local argv = { "git", "-C", ROOT, "-c", "commit.gpgsign=false", "commit-tree", TREE,
                "-m", "smoke: " .. PLATFORM .. " " .. O.tag .. " " .. V .. " (" .. host .. ")", "-m", line }
-if prev ~= "" then argv[#argv + 1] = "-p"; argv[#argv + 1] = prev end
+for _, p in ipairs(parents) do argv[#argv + 1] = "-p"; argv[#argv + 1] = p end
 -- The attestation names its own author: never the ambient identity (a gate
 -- host may have no user.name/email at all; macuahuitl 2026-11-23).
 local ID = "tillandsias-smoke (" .. host .. ")"
@@ -184,6 +215,15 @@ if run({ "git", "-C", ROOT, "update-ref", REF, COMMIT }) ~= 0 then refuse("updat
 if O.push then
     if run({ "git", "-C", ROOT, "push", "-q", "origin", REF .. ":" .. REF }, { timeout_ms = 300000 }) ~= 0 then
         refuse("push-failed:" .. REF)
+    end
+    if O.tag:match("^v%d+%.%d+%.%d+%.%d+$") and (PLATFORM == "darwin" or PLATFORM == "msys" or PLATFORM == "linux") then
+        local here = (arg[0] or ""):match("^(.*)[/\\][^/\\]*$") or "scripts/lua"
+        local rc, said = run({ PLAN, "script", "run", here .. "/smoke-record.lua", "--", "--tag", O.tag, "--platform", PLATFORM })
+        local path = said:match("ok:smoke%-record:(%S+)")
+        if rc ~= 0 or not path then
+            refuse("no-record:" .. (said:match("refused:smoke%-record:([^\r\n]+)") or ("rc=" .. rc)))
+        end
+        out.line("  smoke-record:" .. path)
     end
 end
 verdict.ok("attest-smoke", PLATFORM .. ":" .. SHA .. ":" .. V)

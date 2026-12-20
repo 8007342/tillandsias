@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-retrieval-set-b-hard
+    order: 2808-zm4k
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, benchmarks, embeddings]
+    related: [2772-mp9f, 2778-2fby]
+    title: "harder frozen retrieval set B over the full 32k-chunk index, with near-duplicate decoys"
+    context: |
+      Set A retrieval (#2354) hit the ceiling on its first real run: macbookair, Qwen3-Embedding-0.6B Q8_0
+      on Metal, scored recall@1=recall@3=MRR=1.000 with n=8 and docs=9. At that size it cannot rank embedders.
+      The coordinator ruled (2026-12-12) that set B is built before any NPU or A5000 run.
+    next_action: "draw real questions with known answer chunks over the full 32k-chunk index; add near-duplicate decoys (the same spec in other versions, archived openspec changes); freeze the set with its sha256 before any scored run; teach the #2354 scorer a --set flag"
+    exit_criteria:
+      - "set B frozen by sha before its first scored run, with the freeze commit preceding any reading"
+      - "at least two locally present embedders both score below 1.0 on recall@1 (otherwise the set is still too easy)"
+    verifiable_closure: "a litmus pins set B's sha and refuses a mutated copy; the scorer reports set=<sha-B>; two readings below 1.0 recorded on this row"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: M. Never download models for this; score only embedders already on disk.
+    events:
+    - {type: filed, ts: "2026-12-12T00:15:38Z", host: memo, summary: "coordinator ruling after set A hit the ceiling on macbookair"}

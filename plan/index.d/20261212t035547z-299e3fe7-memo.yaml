@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: spec-index-embeddings-persist-across-forges
+    event:
+      type: measured
+      ts: "2026-12-12T03:55:47Z"
+      agent_id: linux-memo-claude-20261212t001458z
+      host: memo
+      summary: |-
+        doris pre-fix baseline 2026-12-12: cold build 00:37→01:24Z (47 min, 514 batches of 64, 32850 chunks); experts_retrieve answered 'unsupported' with 0 citations during the build; the embedder went idle when the build ended, so yolanda's item 7 is the build itself. Post-fix check pending.

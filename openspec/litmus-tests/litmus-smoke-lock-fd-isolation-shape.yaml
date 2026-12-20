@@ -27,7 +27,8 @@ preconditions:
 
 critical_path:
   - step: "payload holds no fd on the lock file (CLOEXEC, the 9>&- property)"
-    command: "[ -d /proc/self/fd ] || { echo 'skip:smoke-lock-fd-isolation:could-not-run:no-proc-self-fd'; exit 0; }; P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; export TILLANDSIAS_SMOKE_LOCK_ROOT=$(mktemp -d); out=$(\"$P\" lock run --name fdtest -- find /proc/self/fd -maxdepth 1 -lname '*/fdtest.lock' 2>/dev/null); rc=$?; rm -rf \"$TILLANDSIAS_SMOKE_LOCK_ROOT\"; [ \"$rc\" = 0 ] && [ -z \"$out\" ] && echo 'ok: fd-not-inherited' || { echo \"FAIL: rc=$rc bin=$P lock fd visible to payload: $out\"; exit 1; }"
+    # env: a bare find started by a Windows program is System32\find.exe (2968-yhip).
+    command: "[ -d /proc/self/fd ] || { echo 'skip:smoke-lock-fd-isolation:could-not-run:no-proc-self-fd'; exit 0; }; P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; export TILLANDSIAS_SMOKE_LOCK_ROOT=$(mktemp -d); out=$(\"$P\" lock run --name fdtest -- env find /proc/self/fd -maxdepth 1 -lname '*/fdtest.lock' 2>/dev/null); rc=$?; rm -rf \"$TILLANDSIAS_SMOKE_LOCK_ROOT\"; [ \"$rc\" = 0 ] && [ -z \"$out\" ] && echo 'ok: fd-not-inherited' || { echo \"FAIL: rc=$rc bin=$P lock fd visible to payload: $out\"; exit 1; }"
     timeout_ms: 15000
     expected_behavior: "ok: fd-not-inherited"
 

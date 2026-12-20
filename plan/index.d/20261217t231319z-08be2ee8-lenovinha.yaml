@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lemonade-backend-lock-outlives-the-gpu-tier
+    field: status
+    value: completed
+    ts: "2026-12-17T23:13:19Z"
+    host: lenovinha
+
+events:
+  - packet_id: lemonade-backend-lock-outlives-the-gpu-tier
+    event:
+      type: completed
+      ts: "2026-12-17T23:13:19Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: land:9ae8efa26
+  - packet_id: lemonade-backend-lock-outlives-the-gpu-tier
+    event:
+      type: note
+      ts: "2026-12-17T23:13:19Z"
+      host: lenovinha
+      summary: |-
+        PR 2524 landed: the lane unlocks, installs, selects, then locks; litmus inference-lemonade-backend-switch fails on the old lane and passes; the real lane function switched the live lemond on lenovinha from vulkan to cuda

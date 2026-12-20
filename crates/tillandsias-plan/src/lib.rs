@@ -97,6 +97,9 @@ pub mod run_verb;
 pub mod scratch_root;
 pub mod script_run;
 
+/// ORDER 2778-rds6 — code-attached citations, the explanation verifier, and
+/// the retry / escalate / excerpts ladder (local-experts-router-pipeline R10-R12).
+pub mod explain_verify;
 pub mod lock_run;
 /// Order 977-56fd — the seven-state obligation lattice, the product order over
 /// spec and project states, and the refinement operator that
@@ -108,6 +111,14 @@ pub mod obligation_props;
 /// Adversarial decomposition pipeline: decompose → tier trim → concurrent
 /// dispatch → CRDT collection.
 pub mod pipeline;
+/// ORDER 2934-qdpy — the whole-project corpus for a forge's Local Experts
+/// (source by symbol, plan rows, manifests, forge tier, coverage, reuse).
+pub mod project_corpus;
+/// ORDER 2937-xdxy — the project corpus embeds in the background: value
+/// order, atomically published segments, coverage while partial, yields to
+/// chat turns.
+pub mod project_embed;
+pub mod push_row;
 /// ORDER 706-f7mq — modular semantic explanation and fallback for documentation & plan corpora.
 pub mod semantic_expert;
 pub mod session_tokens;

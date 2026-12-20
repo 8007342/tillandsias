@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: lemonade-backend-launcher-arm-follows-forge-lemonade-env
+    order: 2782-cy8p
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [litmus, release-blocker, lemonade, relay]
+    related: [2764-kezp, 2562-lxwr, 2609-kncz, 2697-2ysz]
+    title: "RELEASE BLOCKER: litmus local-experts-lemonade-backend arm 17 counts launcher text that 2764-kezp moved into forge_lemonade_env()"
+    context: |
+      The v56.12.11.1 full gate on 12664ba8e was red on litmus:local-experts-lemonade-backend
+      arm 17 LAUNCHER: "relay_env_live calls=0 armed() calls=0". 4db5b6d2f (2764-kezp)
+      replaced both builders' `lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())`
+      with `crate::lemonade_lane::forge_lemonade_env()`, which calls relay_env_live() and, when
+      the relay is live, returns lemonade_relay_forge_env(true). The injection is preserved;
+      the arm's text pin is stale.
+    next_action: "re-point arm 17 at the new structure, with a negative control; gate; PR p1"
+    exit_criteria:
+      - "litmus:local-experts-lemonade-backend is green on trunk, with arm 17 still failing if a builder stops injecting"
+    verifiable_closure: "the arm passes on the fix and fails on a mutated copy without forge_lemonade_env()"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: XS
+    events:
+    - {type: claimed, ts: "2026-12-11T06:21:07Z", host: memo, summary: "claimed by memo at the coordinator's request (release blocker)"}

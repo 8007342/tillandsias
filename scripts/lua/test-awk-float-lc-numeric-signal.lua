@@ -10,7 +10,7 @@
 -- has no setsid: TERM, a 1 s grace polled in tenths, then KILL. The subject is
 -- scripts/lua/test-awk-float-lc-numeric.lua (the .sh it ported, 2710-nyjs,
 -- needed bash traps for this; the runner's own signal handler, 2020-ffzn, now
--- ends the script and its children on TERM). It writes two mutants into the
+-- ends the script and its children on TERM). It writes its mutant into the
 -- fixture kit's scratch under the gitignored target/plan-scratch. A TERM or KILL
 -- can leave that scratch behind; it is never a tracked or untracked path to git.
 --   1 CONTROL  a constructed script with the pre-fix shape (an EXIT trap only,
@@ -128,11 +128,12 @@ fs.mkdir(REL .. "/bin")
 fs.write(REL .. "/bin/awk", table.concat({
     "#!/bin/sh",
     "[ -f '" .. REAL_PID .. ".ready' ] && sleep 5",
-    "PATH='" .. ORIG_PATH .. "' exec awk \"$@\"",
+    -- By its path: a native Windows PATH is no list this shell can search (2974-q53a).
+    'exec "' .. (F.which("awk", ORIG_PATH) or "awk-is-absent") .. '" "$@"',
     "",
 }, "\n"))
 proc.run({ argv = { "chmod", "+x", ROOT .. "/" .. REL .. "/bin/awk" }, timeout_ms = 5000 })
-local SH = F.posix_shell()
+local SH = F.direct_shell()
 local function spawn_subject()
     local h = proc.spawn({ argv = { SH, "-s", "--", REAL_PID, PLAN, ROOT .. "/" .. SUBJECT }, cwd = ROOT,
         stdin = 'echo "$$" >"$1"\nexec "$2" script run "$3"\n',
@@ -189,7 +190,7 @@ else
     local code = (type(done) == "table" and done.code) or "?"
     arm("2 REAL a TERM ends the fixture within the grace (no KILL needed)", how == "term", "ended by " .. how .. ", code " .. tostring(code))
     arm("2 REAL its mutants were in the kit scratch while it ran",
-        held:find("freshness-inventory.sh", 1, true) ~= nil and dir:find("/target/plan-scratch/", 1, true) ~= nil,
+        held:find("hook-ratio-unpinned.sh", 1, true) ~= nil and dir:find("/target/plan-scratch/", 1, true) ~= nil,
         "dir [" .. dir .. "] held [" .. held:sub(1, 200) .. "]")
     arm("3 CHECKOUT its status did not change while the mutants existed", during == BEFORE, "before [" .. BEFORE .. "] during [" .. during .. "]")
     leftover(dir)

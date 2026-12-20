@@ -22,7 +22,7 @@ size: instant
 phase: pre-build
 preconditions:
   - workspace contains scripts/lua/test-scorable-obligation-splitter.lua
-  - workspace contains scripts/check-scorable-obligation-added.sh
+  - workspace contains scripts/lua/check-scorable-obligation-added.lua
 critical_path:
   - step: "the five row-boundary arms hold against the checked-in splitter"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-scorable-obligation-splitter.lua 2>&1"

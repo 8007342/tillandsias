@@ -14,10 +14,11 @@ Curated reference for tools, languages, and runtimes shipped with the Tillandsia
 
 ## agents
 
-- claude-code.md                   — Running Claude Code inside the forge, understanding its CLI, passing model flag… [bundled, unverified]
-- forge-tooling-language.md        — choosing the language for a script, helper or tool you write inside a forge [pull-on-demand: project-committed]
-- opencode.md                      — Launching web-based visual IDE, running OpenCode CLI, debugging web sessions, p… [bundled, unverified]
-- openspec.md                      — Creating/applying/archiving OpenSpec changes, understanding the artifact lifecy… [bundled, unverified]
+- claude-code.md                         — Running Claude Code inside the forge, understanding its CLI, passing model flag… [bundled, unverified]
+- forge-tooling-language.md              — choosing the language for a script, helper or tool you write inside a forge [pull-on-demand: project-committed]
+- opencode-provider-retry-and-timeout.md — Use this when a provider OpenCode talks to (the forge's Local Models router, [bundled, unverified]
+- opencode.md                            — Launching web-based visual IDE, running OpenCode CLI, debugging web sessions, p… [bundled, unverified]
+- openspec.md                            — Creating/applying/archiving OpenSpec changes, understanding the artifact lifecy… [bundled, unverified]
 
 ## algorithms
 
@@ -205,7 +206,7 @@ Curated reference for tools, languages, and runtimes shipped with the Tillandsia
 - podman-service-testing.md                 — You need to test a client or wrapper that talks to Podman through the service s… [bundled, unverified]
 - podman.md                                 — - **URL**: https://podman.io/docs [bundled, unverified]
 - portable-executable-transparent-mode.md   — - https://github.com/tauri-apps/tauri — Reference for multi-mode app architectu… [bundled, unverified]
-- powershell.md                             — writing or invoking `*.ps1` scripts on a Windows host (e.g. `build-local.ps1`),… [pull-on-demand: stub]
+- powershell.md                             — writing or invoking `*.ps1` scripts on a Windows host (e.g. `build-windows-tray… [pull-on-demand: stub]
 - request-rate-limiting.md [DRAFT]          — Understanding request debouncing and rate limiting in browser isolation. [bundled, unverified]
 - runtime-limitations.md                    — The forge lacks a tool you need, or a baked tool behaves unexpectedly due to th… [bundled, unverified]
 - runtime-logging.md                        — implementing or reviewing Tillandsias logging behavior, tracing layers, redacti… [bundled, unverified]
@@ -228,7 +229,7 @@ Curated reference for tools, languages, and runtimes shipped with the Tillandsia
 - vz-framework-provisioning.md [DRAFT]      — building the macOS arm of the Tillandsias VM lifecycle, debugging VZ boot failu… [bundled, unverified]
 - windows-event-viewer.md                   — Diagnosing errors and warnings on Windows systems, or accessing Tillandsias app… [bundled, unverified]
 - windows-installer-prereqs.md              — implementing the one-line `install.ps1` / `install.sh` curl installer's prerequ… [pull-on-demand: project-committed]
-- windows-native-dev-build.md               — developing Tillandsias on a Windows host (not [bundled, unverified]
+- windows-native-dev-build.md               — building Tillandsias from source on a Windows host and you need to know where t… [bundled, unverified]
 - windows-paths.md [DRAFT]                  — Handling Windows path conversion and normalization. [bundled, unverified]
 - windows-process-creation.md               — spawning native exes (`wsl.exe`, `podman.exe`, `cmd.exe`, anything that allocat… [pull-on-demand: stub]
 - windows-sandbox.md                        — hosting an isolated, ephemeral Windows process tree (e.g., the Chromium framewo… [pull-on-demand: project-committed]
@@ -253,6 +254,7 @@ Curated reference for tools, languages, and runtimes shipped with the Tillandsia
 ## test
 
 - cargo-test.md                    — testing Rust code — unit tests, integration tests, doctests. [bundled, unverified]
+- experts-retrieval-benchmark.md   — changing how `experts-retrieve` chunks, scores or orders hits, and you need to … [bundled, unverified]
 - go-test.md                       — testing Go — unit tests, subtests, benchmarks, fuzz, race detection, coverage. [bundled, unverified]
 - junit.md                         — testing Java code — unit tests through Surefire, integration tests through Fail… [pull-on-demand: stub]
 - litmus-fixture-writing.md        — authoring or converting a litmus step, or writing any fixture that [bundled, unverified]

@@ -594,7 +594,7 @@ carried_obligations:
     hundreds of items: the first leaves it flat (the shell-decider floor stood
     at 664 from 2026-10-02 across 23 integrations, 11 of which edited gate
     scripts), the second reds the trunk on day one and gets switched off
-    (check-scorable-obligation-added.sh header, 977-448j). The pattern takes its
+    (check-scorable-obligation-added.lua header, carried from the retired .sh; 977-448j). The pattern takes its
     parts from mechanisms the fleet already runs: the floor that only descends
     (1384-bxhk), the stated reason that a gate accepts in place of silence
     (`unscoreable:`, 977-448j), the commit trailer read over BASE..HEAD

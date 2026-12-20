@@ -431,6 +431,21 @@ pub fn lane_volume(project: &str, instance: &str) -> String {
 }
 
 fn podman_ok(args: &[&str]) -> Result<String, String> {
+    // 2755-qxiv: the forge-launch volume crossings refuse a test thread
+    // that does not hold the podman seam (the 2696-sz78 rule). An argv test
+    // reaches here through build_opencode_forge_args, and the process-wide
+    // TILLANDSIAS_PODMAN_BIN may be another test's stub at that moment.
+    #[cfg(test)]
+    if !crate::runtime_assets::holds_podman_seam() {
+        return Err(format!(
+            "podman {}: refused off the podman seam (test)",
+            args.join(" ")
+        ));
+    }
+    // 2767-ehtn: in tests, never reach a real podman store with a fixed
+    // tillandsias-* volume name.
+    #[cfg(test)]
+    crate::refuse_unseamed_podman(args)?;
     let out = crate::podman_command()
         .args(args)
         .output_bounded(std::time::Duration::from_secs(30))
@@ -702,17 +717,20 @@ pub fn call(
     if let Some(s) = &staged {
         job.aux.init = Some(s.engine.clone());
     }
-    // D3 (1956-x7xp): one GPU queue per host, shared with the studio.
-    let q0 = Instant::now();
-    let turn = gpu_queue::wait_for_gpu(&mut |position| progress(Progress::Queued { position }));
-    // 1957-emar: with the device ours, make room: the weights plus 1 GiB of
-    // activations, evicting a resident LLM when free VRAM is short.
+    // What the job needs: the weights plus 1 GiB of activations.
     let need: u64 = imagegen_models::files_for_tier(&imagegen_models::manifest(), &job.tier.tier)
         .iter()
         .chain(job.aux.files().iter())
         .map(|m| m.bytes)
         .sum::<u64>()
         + (1 << 30);
+    // D3 (1956-x7xp): one GPU queue per host, shared with the studio.
+    let q0 = Instant::now();
+    let turn = gpu_queue::wait_for_gpu(Some(need), &mut |position| {
+        progress(Progress::Queued { position })
+    });
+    // 1957-emar: with the device ours, make room, evicting a resident LLM when
+    // free VRAM is short.
     let a0 = Instant::now();
     let queue_ms = a0.duration_since(q0).as_millis() as u64;
     let evicted = gpu_queue::arbiter().admit(need);
@@ -1239,6 +1257,39 @@ impl Engine for PodmanSdCli {
 
 #[cfg(test)]
 mod tests {
+    /// 2767-ehtn: with no podman seam, the lane volume helpers refuse before
+    /// spawning anything, so a fixed tillandsias-* name never reaches a real
+    /// store; with the seam set they run as before (control).
+    #[test]
+    fn unseamed_lane_volume_ops_are_refused_before_any_spawn() {
+        let _seam = crate::runtime_assets::podman_seam_lock();
+        let _env = crate::test_support::env_lock();
+        let prev = std::env::var_os("TILLANDSIAS_PODMAN_BIN");
+        unsafe { std::env::remove_var("TILLANDSIAS_PODMAN_BIN") };
+        let create = super::ensure_lane_volume("alpha", "default");
+        let scratch = super::forge_scratch_volume("alpha", "default");
+        super::remove_lane_volume("alpha", "default");
+        unsafe { std::env::set_var("TILLANDSIAS_PODMAN_BIN", "/usr/bin/false") };
+        let seamed = super::ensure_lane_volume("alpha", "default");
+        unsafe {
+            match prev {
+                Some(v) => std::env::set_var("TILLANDSIAS_PODMAN_BIN", v),
+                None => std::env::remove_var("TILLANDSIAS_PODMAN_BIN"),
+            }
+        }
+        let err = create.expect_err("unseamed create must be refused");
+        assert!(
+            err.starts_with("refused:test-podman-unseamed: podman volume create"),
+            "{err}"
+        );
+        assert!(scratch.is_none());
+        let seamed = seamed.expect_err("/usr/bin/false fails");
+        assert!(
+            !seamed.contains("refused:test-podman-unseamed"),
+            "the seam set runs podman: {seamed}"
+        );
+    }
+
     use super::*;
 
     #[test]

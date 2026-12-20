@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: three-fixtures-use-one-spelling-of-a-path-on-native-windows
+    order: 2979-xmn9
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, lua, testing]
+    related: [2974-q53a, 2979-zyid]
+    title: "Three Lua fixtures mix C:/ and POSIX spellings of a path and fail on native Windows"
+    context: |
+      From 2974-q53a, on doris, 2026-12-19. test-flaky-installs-background put C:/ directories into a shell PATH, where they end
+      at the colon. test-copilot-vault-auth gave Git's tar a C:/ COPILOT_HOME. test-script-run-roots-at-a-repository used Git
+      bash's /tmp, which the native runner refuses as a relative cwd. The scripts under test are fine: a forge has one spelling.
+    next_action: "give each fixture one spelling, and leave the scripts under test alone"
+    exit_criteria:
+      - "the three fixtures pass on native Windows and still pass on Linux"
+    verifiable_closure: "the three fixtures on native Windows and Linux"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-19T15:36:33Z", host: doris, summary: "split from 2974-q53a"}

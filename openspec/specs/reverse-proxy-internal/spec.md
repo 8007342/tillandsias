@@ -8,14 +8,14 @@ active
 
 ## Purpose
 
-Internal reverse proxy for routing enclave traffic with SSL termination, request/response logging, and caching. Sits between agents/web clients and enclave-internal services (forge containers, inference, git mirror). Certificates are ephemeral (tmpfs-based CA). Zero persistence, all state destroyed on shutdown.
+Internal reverse proxy for routing enclave traffic with SSL termination, request/response logging, and caching. Sits between agents/web clients and enclave-internal services (forge containers, inference, git mirror). Certificates are issued by the enclave CA, whose lifetime this spec does not own: the CA certificate is durable and its key rests only in tmpfs or the OS keyring (spec:tillandsias-vault, 1118-fqfk). The proxy's own cache and request state are ephemeral and destroyed on shutdown.
 
 This spec ensures:
 - Centralized routing and access control
 - SSL termination for internal HTTPS
 - Transparent request/response logging
 - Caching to reduce backend load
-- Ephemeral operation (no disk footprint)
+- Ephemeral cache and request state (no disk footprint of its own)
 
 ## Requirements
 
@@ -44,29 +44,29 @@ The reverse proxy MUST route all enclave-internal traffic (no external routing).
 - **THEN** the proxy MUST return HTTP 404 or 503 (service unavailable)
 - **AND** MUST log `route_not_found = true, requested_path = "/unknown"`
 
-### Requirement: SSL termination with ephemeral CA
+### Requirement: SSL termination with the enclave CA
 <!-- req-id: bfdac36e -->
 
-The proxy MUST terminate HTTPS connections using certificates issued by the ephemeral CA.
+The proxy MUST terminate HTTPS connections using certificates issued by the enclave CA. The CA's lifetime and key custody are spec:tillandsias-vault's (1118-fqfk): the certificate is durable, the key lives only in the 0700 tmpfs `$XDG_RUNTIME_DIR/tillandsias/keys` with a keyring copy sealed to the certificate, and the CA is minted again only when that key cannot be refilled. Which containers hold CA material at all is spec:proxy-container's (2609-gt7x: the egress proxy holds none).
 
 > **⚠ Implementation reality (as of 2026-05-30):** the deployed router runs **plain HTTP on port 8080** with `auto_https off` (`images/router/base.Caddyfile:21`), NOT HTTPS on 443. This is a deliberate design choice: `*.localhost` is loopback per RFC 6761 and modern browsers treat `localhost` as a secure context without TLS (so origin-bound features like service workers, getUserMedia, cookies with `Secure` flag work over plain HTTP). The Caddyfile inline comment on line 19 explicitly documents this rationale ("TLS would require a CA dance for hostnames that browsers already treat as secure contexts"). Reconcile by either re-enabling auto_https + port 443 OR updating this spec text to match the loopback-no-TLS model. The drift was discovered by `litmus:reverse-proxy-internal-shape` (commit 3415c7b6 + 2026-05-30T09:21Z work-queue ledger).
 
 #### Scenario: Client HTTPS connection
 - **WHEN** a client connects via TLS to the proxy (port 443)
-- **THEN** the proxy MUST present a certificate issued by the ephemeral CA (see spec:certificate-authority)
+- **THEN** the proxy MUST present a certificate issued by the enclave CA (see spec:certificate-authority, spec:tillandsias-vault)
 - **AND** the certificate MUST cover the proxy's hostname (e.g., `internal-forge.tillandsias`, `inference.tillandsias`)
 
 #### Scenario: CA certificate installation
 - **WHEN** a forge container starts
-- **THEN** the ephemeral CA's public certificate MUST be injected into the container
+- **THEN** the enclave CA's public certificate MUST be injected into the container
 - **AND** the container MUST trust the CA for upstream proxy connections
 - **AND** MUST be configured via env var `TILLANDSIAS_CA_BUNDLE=/tmp/ca/ca.crt`
 
-#### Scenario: Certificate rotation on proxy restart
+#### Scenario: Proxy restart keeps the enclave CA
 - **WHEN** the reverse-proxy container is stopped and restarted
-- **THEN** a new certificate MUST be issued by the (new) ephemeral CA
-- **AND** the old certificate MUST be destroyed
-- **AND** clients MUST accept the new cert (or pinning MUST be updated)
+- **THEN** its certificate MUST still chain to the same enclave CA, whose certificate is durable (spec:tillandsias-vault, 1118-fqfk)
+- **AND** a proxy restart MUST NOT regenerate or delete the CA; the CA is minted again only when its key cannot be refilled from the keyring
+- **AND** clients that trust the injected CA certificate MUST keep accepting the proxy without re-pinning
 
 #### Scenario: Concurrent launch does not publish partial CA files
 - **WHEN** multiple launch paths race to create the development or runtime CA
@@ -213,11 +213,11 @@ sleep 2
 
 # Connect with TLS and verify certificate
 openssl s_client -connect reverse-proxy:443 </dev/null 2>&1 | grep -i "issuer"
-# Expected: issuer shows "CN=Tillandsias Ephemeral CA" or similar
+# Expected: issuer is the enclave CA (spec:tillandsias-vault)
 
 # Verify cert is not from system CA
 openssl s_client -connect reverse-proxy:443 </dev/null 2>&1 | grep -i "verify error"
-# Expected: verification error (self-signed ephemeral CA)
+# Expected: verification error (the enclave CA is not a system CA)
 
 podman stop test-proxy-ssl
 ```
@@ -343,4 +343,6 @@ Log events SHALL include:
 - `build.sh` and `crates/tillandsias-headless/src/main.rs` — current CA creation and atomic publish behavior
 
 **Related Specs:**
-- `spec:certificate-authority` — ephemeral CA for HTTPS termination used by this proxy
+- `spec:certificate-authority` — the enclave CA for HTTPS termination used by this proxy
+- `spec:tillandsias-vault` — the CA's lifetime: durable certificate, tmpfs/keyring-only key (1118-fqfk)
+- `spec:proxy-container` — the egress proxy holds no CA material (2609-gt7x)

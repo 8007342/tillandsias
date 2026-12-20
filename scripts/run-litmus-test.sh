@@ -23,6 +23,7 @@
 #   ./scripts/run-litmus-test.sh                     # Run all specs' tests
 #   ./scripts/run-litmus-test.sh --list              # List all test suites
 #   ./scripts/run-litmus-test.sh --timeout 60        # Custom timeout in seconds
+#   ./scripts/run-litmus-test.sh --plan-bin PATH     # Run this run's steps on PATH (2868-26c2)
 #   ./scripts/run-litmus-test.sh --ignore SPEC1,SPEC2 # Skip in-progress specs
 #   ./scripts/run-litmus-test.sh --diff-scope origin/linux-next
 #                                                    # Skip tests whose declared
@@ -74,7 +75,8 @@ fi
 # CONFIGURATION & GLOBALS
 # ============================================================================
 
-readonly PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# 830-t4qp: Git's bin/bash.exe starts bash with a C:/ PWD, which `pwd` repeats and a ":" list cannot hold.
+readonly PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && case "$(pwd)" in ([A-Za-z]:*) pwd -P ;; (*) pwd ;; esac)"
 # ORDER 1268-m2ir. EXPORTED so child processes resolve metrics logs against the
 # checkout this runner KNOWS it is in, rather than guessing from their own path.
 # A step shells out to cycle-metrics.sh --emit-timing, which resolves the timing
@@ -339,6 +341,7 @@ rm -rf "$LITMUS_STEP_STDERR_DIR" 2>/dev/null || true
 mkdir -p "$LITMUS_STEP_STDERR_DIR" 2>/dev/null || true
 LITMUS_YQ_DEGRADED_LOG="$LITMUS_RUNTIME_DIR/yq-degraded-steps"
 LITMUS_YQ_DEGRADED=0
+RUN_DEGRADED=""
 : >"$LITMUS_YQ_DEGRADED_LOG" 2>/dev/null || true
 if ! command -v yq &>/dev/null && [[ ! -x "$LITMUS_RUNTIME_DIR/bin/yq" ]]; then
     LITMUS_YQ_DEGRADED=1
@@ -368,8 +371,25 @@ export PATH="$(cd "$LITMUS_RUNTIME_DIR/bin" && pwd):$PATH"
 # step that sets its own PATH, or asks a container, is untouched. Removed first: the
 # probe's last candidate is PATH, and it must not resolve last run's link to itself.
 rm -f "$LITMUS_RUNTIME_DIR/bin/tillandsias-plan" "$LITMUS_RUNTIME_DIR/bin/tillandsias-plan.exe"
+# ORDER 2868-26c2: `--plan-bin <path>` names the binary for THIS run (the land
+# queue's refreshed, label-checked one, via check-bound-prebuild-litmus.lua). It
+# wins over the probe and is exported to this runner's own steps only, so a
+# fixture resolving resolve_plan_binary / plan_binary() sees it and never a stale
+# target/release binary; it dies with this process and never reaches the caller.
+LITMUS_PLAN_ARG=""
+_lpa_prev=""
+for _lpa in "$@"; do
+    [[ "$_lpa_prev" == "--plan-bin" ]] && LITMUS_PLAN_ARG="$_lpa"
+    _lpa_prev="$_lpa"
+done
+unset _lpa _lpa_prev
 LITMUS_PLAN_BIN=""
-if [[ -f "$PROJECT_ROOT/scripts/plan-binary-probe.sh" ]]; then
+if [[ -n "$LITMUS_PLAN_ARG" ]]; then
+    [[ -f "$LITMUS_PLAN_ARG" ]] || { echo "could-not-run:litmus-runner:plan-bin-missing:$LITMUS_PLAN_ARG" >&2; exit 3; }
+    case "$LITMUS_PLAN_ARG" in /*|[A-Za-z]:*) ;; *) LITMUS_PLAN_ARG="$PWD/$LITMUS_PLAN_ARG" ;; esac
+    LITMUS_PLAN_BIN="$LITMUS_PLAN_ARG"
+    export TILLANDSIAS_PLAN_BIN="$LITMUS_PLAN_ARG"
+elif [[ -f "$PROJECT_ROOT/scripts/plan-binary-probe.sh" ]]; then
     # shellcheck source=scripts/plan-binary-probe.sh
     . "$PROJECT_ROOT/scripts/plan-binary-probe.sh" 2>/dev/null || true
     if command -v resolve_plan_binary &>/dev/null; then
@@ -809,9 +829,9 @@ log_test_result() {
     case "$status" in
         PASS)
             TESTS_PASSED=$((TESTS_PASSED+1))
-            [[ "$COMPACT" == "1" ]] && suppress_output=1
+            [[ "$COMPACT" == "1" && -z "$message" ]] && suppress_output=1
             if [[ "$suppress_output" -eq 0 ]]; then
-                printf '  %b[PASS]%b %s\n' "${GREEN}" "${NC}" "$test_name" >&2
+                printf '  %b[PASS%s]%b %s\n' "${GREEN}" "${message:+($message)}" "${NC}" "$test_name" >&2
             fi
             ;;
         FAIL)
@@ -1396,6 +1416,13 @@ step_terminal_verdict() { # <output> -> prints skip|advisory|"" on stdout
 # Not could-not-run: any other rc, rc 3 without the line, a failure verdict
 # beside it (it outranks, as in step_terminal_verdict), or a step declaring
 # assert_exit (its own assertion judges it).
+step_calls_yq() { # 871-4c3u: the command runs yq. Quoted text, and a command that probes for yq itself, do not count.
+    local c
+    c="$(sed "s/'[^']*'/Q/g" <<<"${1//$'\n'/;}")"
+    [[ "$c" != *"command -v yq"* ]] || return 1
+    grep -qE '(^|[;|&({!`]|(^|[[:space:]])(then|do|else|if|while|xargs|exec|env)[[:space:]])[[:space:]]*yq([[:space:]]|$)' <<<"$c"
+}
+
 step_could_not_run() {
     local rc="$1" assert="$2" out="$3"
     [[ "$rc" == "3" && -z "$assert" ]] || return 0
@@ -2076,6 +2103,17 @@ run_litmus_test_file() {
         return 1
     fi
 
+    # 827-uh6t: timeout(1) reads 0 as no limit, so a zero budget is refused, not run unbounded.
+    local zt
+    for zt in "${!step_timeouts[@]}"; do
+        [[ "${step_timeouts[$zt]}" == 0* ]] || continue
+        printf '  %b[PARSE ERROR]%b refused:litmus-step:timeout-zero:%s: step %s: timeout_ms must be 1 or more, with no leading zero\n' \
+            "${RED}" "${NC}" "$test_file" "$((zt + 1))" >&2
+        printf '         why: timeout(1) reads 0 as no limit, so the step could hang the gate\n' >&2
+        printf '         remedy: give the step a real budget in milliseconds, e.g. timeout_ms: 30000\n' >&2
+        return 1
+    done
+
     # ORDER 958-b36m. PARSE-ONLY returns HERE — after the same parse the real
     # run does, and before a single step is executed. Both refusals above
     # (PARSE FAIL for an unextractable named step, PARSE ERROR for a file with
@@ -2096,6 +2134,10 @@ run_litmus_test_file() {
     # exact shape — a suite reporting `1/1 executed, 100%, PASS` while two born-red
     # tests sat unobserved.
     local _t_pass=0 _t_skip=0 _t_advisory=0
+    # ORDER 2860-994d. The NAMES of the steps that asserted and held, \x1f-joined,
+    # for the per-test record: the file's verdict is not the step's, and the
+    # CentiColon grader attaches a requirement to the STEP that names it.
+    LITMUS_LAST_PASSED_STEPS=""
     for idx in "${!step_commands[@]}"; do
         local step_name="${step_names[$idx]}"
         local step_command="${step_commands[$idx]}"
@@ -2115,12 +2157,13 @@ run_litmus_test_file() {
 
         step_index=$((step_index + 1))
         _LT_CUR_STEP=$step_index  # 1242-4x53: the step a failed test died on
-        local timeout_sec=$(( step_timeout_ms / 1000 ))
+        local timeout_sec=$(( step_timeout_ms / 1000 )) # 827-uh6t: keep the ms; timeout(1) reads 0 as no limit
+        (( step_timeout_ms % 1000 == 0 )) || printf -v timeout_sec '%d.%03d' "$timeout_sec" "$(( step_timeout_ms % 1000 ))"
 
         # Progress reporting: show step start and timeout value
         # Always show progress to prevent user-perceived hangs during long-running tests
         # @trace spec:spec-traceability
-        printf '  [STEP %d/%d] %s (timeout: %ds)...' "$step_index" "${#step_commands[@]}" "$step_name" "$timeout_sec" >&2
+        printf '  [STEP %d/%d] %s (timeout: %ss)...' "$step_index" "${#step_commands[@]}" "$step_name" "$timeout_sec" >&2
 
         # Capture step output to a FILE, never a command-substitution pipe:
         # a fixture grandchild that survives the step (daemonized test
@@ -2171,9 +2214,11 @@ run_litmus_test_file() {
            && step_pipeline_swallows_status "${step_command}"; then
             step_shell_prelude="set -o pipefail; "
         fi
-        # 1297-2htc: count every executed step whose command calls yq on a run
-        # that has none, so the summary can say how much of the green is partial.
-        if [[ "$LITMUS_YQ_DEGRADED" == 1 ]] && grep -qwE 'yq' <<<"$step_command"; then
+        # 1297-2htc: count every step whose command calls yq on a run that has
+        # none. 871-4c3u: such a step is could-not-run, never a PASS read off
+        # empty output. One that declares assert_exit is still judged by it.
+        if [[ "$LITMUS_YQ_DEGRADED" == 1 ]] && step_calls_yq "$step_command"; then
+            [[ -n "$step_assert_exit" ]] || step_command='echo could-not-run:litmus-step:no-yq; exit 3'
             printf '%s#%s\n' "$test_file" "$step_index" >>"$LITMUS_YQ_DEGRADED_LOG" 2>/dev/null || true
         fi
         # ORDER 1443-fpck: the fixture regime and scope for this step, and the
@@ -2463,6 +2508,8 @@ run_litmus_test_file() {
 
         # Step matched expected behavior — surface success only after validation.
         _t_pass=$((_t_pass+1))
+        _lt_sn="${step_name//[$'\t\n\r\x1f']/ }"
+        LITMUS_LAST_PASSED_STEPS="${LITMUS_LAST_PASSED_STEPS:+${LITMUS_LAST_PASSED_STEPS}$'\x1f'}${_lt_sn}"
         printf ' %b[OK]%b\n' "${GREEN}" "${NC}" >&2
     done
 
@@ -2688,18 +2735,25 @@ run_tests_for_spec() {
         # symptom was output that stopped rather than output that complained.
         if run_litmus_test_file "$test_file" "$spec_id"; then _lt_verdict=0; else _lt_verdict=$?; fi
         # 1242-4x53: the per-test record carries HOW the test went and, for a
-        # failure, WHICH step. ADVISORY (3) counts as pass here as it does in
-        # the summary; a verdict SKIP (2) is recorded as skip, never as pass.
-        case "$_lt_verdict" in 0|3) _lt_status=pass ;; 2) _lt_status=skip ;; *) _lt_status=fail ;; esac
+        # failure, WHICH step. A verdict SKIP (2) is recorded as skip, never as
+        # pass. ORDER 2860-994d: an ADVISORY (3) is recorded as advisory, not
+        # pass — it still counts with passed in the summary, but a record that
+        # says pass is read as "every step held" by the CentiColon grader.
+        case "$_lt_verdict" in 0) _lt_status=pass ;; 3) _lt_status=advisory ;; 2) _lt_status=skip ;; *) _lt_status=fail ;; esac
+        # 871-4c3u: a test with a step that called a missing yq says so in its own verdict and in the final status.
+        _lt_degraded=""
+        if [[ "$_lt_verdict" == [03] && "$LITMUS_YQ_DEGRADED" == 1 ]] && grep -qF -- "${test_file}#" "$LITMUS_YQ_DEGRADED_LOG" 2>/dev/null; then
+            _lt_degraded="degraded:no-yq"; RUN_DEGRADED="(degraded:no-yq)"; _lt_status=advisory
+        fi
         case "$_lt_verdict" in
             0)  _pt_rc=0
-                log_test_result "$spec_id" "$test_name" "PASS" "" ;;
+                log_test_result "$spec_id" "$test_name" "PASS" "$_lt_degraded" ;;
             2)  _pt_rc=0
                 TESTS_VERDICT_SKIPPED=$((TESTS_VERDICT_SKIPPED+1))
                 log_test_result "$spec_id" "$test_name" "SKIP" "every executed step was a named skip — no question asked (1309-fhxb)" ;;
             3)  _pt_rc=0
                 TESTS_ADVISORY=$((TESTS_ADVISORY+1))
-                log_test_result "$spec_id" "$test_name" "PASS" "" ;;
+                log_test_result "$spec_id" "$test_name" "PASS" "$_lt_degraded" ;;
             *)  _pt_rc=1
                 log_test_result "$spec_id" "$test_name" "FAIL" "Check implementation"
                 spec_failed=1 ;;
@@ -2721,8 +2775,9 @@ run_tests_for_spec() {
             [[ "$_lt_status" == fail ]] && _lt_failed_step="$_LT_CUR_STEP"
             # 1395-88tp: fields 6/7 are the litmus FILE and the spec it ran
             # under, digested once for the whole suite at emission so the
-            # record names the bytes it ran against.
-            _PER_TEST_LOG="${_PER_TEST_LOG}${_pt_dur}	${test_name}	${_pt_rc}	${_lt_status}	${_lt_failed_step}	${test_file}	${spec_id}
+            # record names the bytes it ran against. 2860-994d: field 8 names
+            # the steps that asserted and held (\x1f-joined; `-` for none).
+            _PER_TEST_LOG="${_PER_TEST_LOG}${_pt_dur}	${test_name}	${_pt_rc}	${_lt_status}	${_lt_failed_step}	${test_file}	${spec_id}	${LITMUS_LAST_PASSED_STEPS:--}
 "
         fi
         if [[ "$_pt_rc" -ne 0 ]] && should_fail_fast_for_spec "$spec_id"; then
@@ -2773,7 +2828,7 @@ print_summary() {
         _yq_touched="$(grep -c . "$LITMUS_YQ_DEGRADED_LOG")" || true
     fi
     if [[ "$LITMUS_YQ_DEGRADED" == 1 ]]; then
-        printf '  %bDEGRADED%b: %d executed step(s) mention yq with no yq available; their verdicts are not trustworthy (1297-2htc)\n' \
+        printf '  %bDEGRADED%b: %d step(s) call yq with no yq available; their verdicts are not trustworthy (1297-2htc)\n' \
             "${YELLOW}" "${NC}" "$_yq_touched" >&2
     fi
     printf '  %bTotal%b: %d (executed: %d, skipped: %d)\n' "${BOLD}" "${NC}" "$TESTS_RUN" "$total_executed" "$TESTS_SKIPPED" >&2
@@ -2892,13 +2947,18 @@ print_summary() {
                 -v root="$PROJECT_ROOT" \
                 -v regime="$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed 's/^mingw.*/msys/; s/^msys.*/msys/; s/^cygwin.*/msys/')" \
                 'BEGIN { digests = ENVIRON["PT_DIGESTS"]; n = split(digests, dl, "\n"); for (i = 1; i <= n; i++) { h = dl[i]; f = dl[i]; sub(/[ \t].*$/, "", h); sub(/^[0-9a-f]+[ \t]+\*?/, "", f); if (h ~ /^[0-9a-f]+$/) dg[f] = h } }
-                 NF >= 3 { name = $2; sub(/^litmus:/, "", name); sp = root "/openspec/specs/" $7 "/spec.md"; printf "litmus:%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, phase, $1, $3, host, $4, $5, (($6 in dg) ? dg[$6] : ""), regime, $7, ((sp in dg) ? dg[sp] : "") }')"
+                 NF >= 3 { name = $2; sub(/^litmus:/, "", name); sp = root "/openspec/specs/" $7 "/spec.md"; printf "litmus:%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\t%s\n", name, phase, $1, $3, host, $4, $5, (($6 in dg) ? dg[$6] : ""), regime, $7, ((sp in dg) ? dg[sp] : ""), ((NF >= 8 && $8 != "") ? $8 : "-") }')"
             # Rows went in and none came out: the producer failed. Say so —
             # the enclosing `2>/dev/null || true` is what hid the BSD case.
             if [[ -z "$_pt_rows" ]]; then
                 echo "could-not-run:litmus-per-test-records:producer-emitted-nothing ($(grep -c . <<<"$_PER_TEST_LOG") rows in)"
             else
-                printf '%s\n' "$_pt_rows" | bash "$PROJECT_ROOT/scripts/cycle-metrics.sh" --emit-timing-batch
+                # 2804-rvnj: through `tillandsias-plan metrics-emit timing-batch`.
+                if [[ -n "$LITMUS_PLAN_BIN" ]]; then
+                    printf '%s\n' "$_pt_rows" | "$LITMUS_PLAN_BIN" metrics-emit --root "$PROJECT_ROOT" timing-batch
+                else
+                    echo "timing: $(grep -c . <<<"$_pt_rows") litmus record(s) skipped: no plan binary yet"
+                fi
             fi
         } 2>/dev/null || true
         # `|| true`: under `set -eo pipefail`, head's early close SIGPIPEs
@@ -2980,7 +3040,7 @@ print_summary() {
         return 0
     fi
 
-    printf 'Status: %b[PASS]%b\n' "${GREEN}" "${NC}" >&2
+    printf 'Status: %b[PASS%s]%b\n' "${GREEN}" "$RUN_DEGRADED" "${NC}" >&2
     return 0
 }
 
@@ -2992,7 +3052,7 @@ print_json_summary() {
     fi
 
     local status="FAIL"
-    [[ $TESTS_FAILED -eq 0 ]] && status="PASS"
+    [[ $TESTS_FAILED -eq 0 ]] && status="PASS${RUN_DEGRADED}"
 
     local spec_count=$SPEC_RESULTS_COUNT
 
@@ -3126,6 +3186,10 @@ parse_args() {
             --compact)
                 COMPACT=1
                 shift
+                ;;
+            --plan-bin)
+                # ORDER 2868-26c2: consumed at the top of the script (LITMUS_PLAN_ARG).
+                shift 2
                 ;;
             --test|--test=*)
                 if [[ "$1" == *=* ]]; then

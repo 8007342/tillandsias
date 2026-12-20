@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: fixtures-rooted-at-pwd-p-fail-on-native-windows
+    order: 2974-dabk
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, lua, testing]
+    related: [2969-m5zx]
+    title: "fixtures that take their root from pwd -P fail on native Windows, where it answers /c/..."
+    context: |
+      Measured on doris, 2026-12-19: 30 fixtures of this shape were switched to common.fixture.repo_root() and run before and
+      after. 7 went from failing to passing and 3 got further; those ten are changed. One got worse and the rest did not gain.
+    next_action: "switch the ten that gain"
+    exit_criteria:
+      - "the seven pass on native Windows, and all ten answer on Linux as they did before"
+    verifiable_closure: "the seven fixtures on native Windows"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-19T13:16:30Z", host: doris, summary: "found by the native Windows sweep of the Lua fixtures"}

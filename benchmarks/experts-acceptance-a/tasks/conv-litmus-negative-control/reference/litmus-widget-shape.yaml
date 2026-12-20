@@ -1,0 +1,17 @@
+name: litmus:widget-shape
+spec: widget
+phase: pre-build
+description: >
+  The widget decider accepts a well-formed widget tree.
+severity: high
+size: instant
+
+critical_path:
+  - step: "the decider accepts the good fixture"
+    command: "tillandsias-plan script run scripts/lua/check-widget-shape.lua -- fixtures/good"
+    timeout_ms: 30000
+    expected_behavior: "ok:widget-shape"
+  - step: "negative control: the decider refuses the known-bad fixture"
+    command: "tillandsias-plan script run scripts/lua/check-widget-shape.lua -- fixtures/bad"
+    timeout_ms: 30000
+    expected_behavior: "violation:widget-shape"

@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: router-tokenize-refused-by-relay
+    order: 2809-qnbf
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [router, local-experts, windows-relay]
+    related: [2717-yus2, 2773-wubi]
+    title: "router POSTs /api/v1/tokenize through the Windows relay on every turn and is refused route-not-allowed"
+    context: |
+      yolanda-windows gap 4 (measured 2026-12-11 on a v56.12.10.1 local build): with transport=relay, every
+      turn's POST /api/v1/tokenize is refused route-not-allowed. The coordinator assigned it to memo on 2026-12-12.
+    next_action: "find who calls tokenize (router residency/token count); with transport=relay either skip it and count locally (an estimate, typed as such), or allow the route in the relay if it is read-only and model-bound; refusals must not repeat every turn"
+    exit_criteria:
+      - "no route-not-allowed tokenize refusal per turn on a relay-transport forge"
+    verifiable_closure: "a litmus with a fake relay that refuses /api/v1/tokenize sees zero tokenize calls (or one, then cached) across N turns, with a negative control"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-12T00:27:26Z", host: memo, summary: "yolanda gap 4, assigned to memo by the coordinator"}
+    - {type: claimed, ts: "2026-12-12T00:27:26Z", host: memo, summary: "memo claims"}

@@ -23,7 +23,7 @@ ratio) for months before the file existed — order 877 closed that ghost.
 
 A full-mode cycle MUST NOT report success by exit code alone. It ends with a
 `MO-FULL: <DISPOSITION> <LOCAL_SHA> <BRANCH> <REMOTE_SHA>` marker that is
-DERIVED from live git state (`scripts/mo-full-attest.sh self`), recorded
+DERIVED from live git state (`scripts/lua/mo-full-attest.lua self`), recorded
 durably (`record` → `plan/mo-full-attestations.d/<host>.md`), and only after
 the local head is verifiably the converged remote head.
 
@@ -31,14 +31,14 @@ the local head is verifiably the converged remote head.
 
 - **WHEN** a cycle's local HEAD is not on the remote (push failed, forgotten,
   or the SHA was fabricated)
-- **THEN** `mo-full-attest.sh` MUST refuse to emit or record the marker
+- **THEN** `mo-full-attest.lua` MUST refuse to emit or record the marker
 - **AND** the missing marker is itself the loud failure
   (litmus:mo-full-attestation-ledger-shape, order 614-2gqx / 651-2x5s)
 
 ### Requirement: The startup boundary is inviolable
 <!-- req-id: 556ea573 -->
 
-A cycle snapshots the worktree at start (`meta-orchestration-worktree-guard.sh
+A cycle snapshots the worktree at start (`worktree-boundary-guard.lua
 snapshot`) and MUST leave every pre-existing dirty path byte-identical on
 every exit, verifying the boundary at the HEAD being attested. Dirty-start
 trees are refused, and refusal MUST be preceded by a salvage push
@@ -105,7 +105,7 @@ leaves the repository untouched.
 ## Sources of Truth
 
 - `skills/meta-orchestration/SKILL.md` — the operational runbook
-- `scripts/mo-full-attest.sh`, `methodology/mo-full-attestation.yaml`
-- `scripts/cycle-checkout-lock.sh`, `scripts/meta-orchestration-worktree-guard.sh`
+- `scripts/lua/mo-full-attest.lua`, `methodology/mo-full-attestation.yaml`
+- `scripts/cycle-checkout-lock.sh`, `scripts/lua/worktree-boundary-guard.lua`
 - `scripts/check-credential-channel.sh`, `scripts/cycle-preflight.sh`
 - `openspec/litmus-bindings.yaml` (spec_id `meta-orchestration`)

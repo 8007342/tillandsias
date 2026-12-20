@@ -1,0 +1,29 @@
+packets:
+  - packet_id: test-ipv6-probe-links-with-host-cargo-and-fails-on-a-bare-host
+    order: 2771-4zii
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [fixtures, debt]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "host-dependent: the failing branch exists only on a host whose PATH cargo has no linker; prove with a fixture arm that strips cc"
+    owned_files: [scripts/lua/test-ipv6-probe.lua]
+    title: |
+      test-ipv6-probe.lua fails all six arms with rc 101 on a bare Silverblue host: it runs PATH cargo (~/.cargo/bin, no linker) instead of the builder toolbox, and reports "linker cc not found" as six failed arms
+    context: |
+      Measured on yoga 2026-12-10 while checking #2278 (2770-4fk6):
+        `tillandsias-plan script run scripts/lua/test-ipv6-probe.lua` -> violation:ipv6-probe:6-failed, each arm
+        status=exited rc=101, tail "error: linker `cc` not found ... could not compile tillandsias-headless (bin tillandsias test)".
+      Reported to the coordinator as a panic first; it is not one: rc 101 is cargo's compile failure.
+      scripts/lua/test-ipv6-probe.lua:27-28 takes `cargo` when fixture.which finds it and falls back to `toolbox run cargo`
+      (the DEFAULT toolbox, not tillandsias-builder) only when it does not. Yoga has a rustup cargo on PATH and no cc on the
+      bare host, so the first branch is taken and cannot link. Same class as 2230-iqyu (test-shared-target.sh).
+      Seven other scripts/lua files carry the same fixture.which("cargo") selection and were NOT checked here:
+      plan-rebuild-remedy, test-a-claim-names-a-workstation, test-check-log-index-survives-cargo-clean,
+      test-headless-sidecar-target-gate, test-pre-receive-yaml-gate, test-spawn-failure-names-program, test-tray-surface-parity-gate.
+    exit_criteria:
+      - on a host whose PATH cargo cannot link, test-ipv6-probe.lua runs its six unit tests through scripts/with-tillandsias-builder.sh, or answers could-not-run naming the missing linker, never six FAIL arms
+      - with a linking cargo the six arms run and assert "1 passed" exactly as before

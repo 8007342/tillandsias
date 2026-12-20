@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: plan-push-row-one-command
+    field: status
+    value: completed
+    ts: "2026-12-19T08:53:48Z"
+    host: doris
+
+events:
+  - packet_id: plan-push-row-one-command
+    event:
+      type: completed
+      ts: "2026-12-19T08:53:48Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 7ef256fbb cargo test -p tillandsias-plan --test push_row and test-claims-fleet-visible.lua arms 13 and 14 ok
+  - packet_id: plan-push-row-one-command
+    event:
+      type: note
+      ts: "2026-12-19T08:53:48Z"
+      host: doris
+      summary: |-
+        push-row runs the existing lane, compares the blob on trunk and only then removes an untracked copy; set-field takes --agent and records it. The stale-binary rebuild is 2527-pbin's, not repeated here.

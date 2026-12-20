@@ -10,7 +10,7 @@
 --   GREEN: the same home with only non-credential files, and CA keys that
 --          are symlinks into tmpfs (slice 2b) -> ok.
 
-local runner = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
+local runner = require("common.fixture").plan_binary() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
 if runner == "" then
     verdict.emit("could-not-run:credentials-at-rest-fixture:no-runner", 2)
 end
@@ -52,6 +52,10 @@ plant("identity/vault-data/core/marker", "x")
 plant("tmpfs-keys/intermediate.key", "planted")
 plant("tmpfs-keys/preview-ca.key", "planted")
 proc.run{ argv = { "ln", "-s", "../../../../tmpfs-keys/intermediate.key", root .. "/.local/state/tillandsias/ca/intermediate.key" } }
+-- 2968-wxgq: Git Bash's `ln -s` makes a copy, which the scan rightly calls a credential.
+if not proc.run{ argv = { "test", "-L", root .. "/.local/state/tillandsias/ca/intermediate.key" } }.ok then
+    verdict.skip("credentials-at-rest", "could-not-run:no-symlinks")
+end
 fs.mkdir(root .. "/.local/state/tillandsias/preview-ca")
 proc.run{ argv = { "ln", "-s", "../../../../tmpfs-keys/preview-ca.key", root .. "/.local/state/tillandsias/preview-ca/preview-ca.key" } }
 local code, out = scan()

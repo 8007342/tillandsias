@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: port-check-arrival-routing-to-lua-with-a-fixture
+    event: {type: claimed, ts: "2026-12-11T08:41:23Z", host: yoga, summary: "adopted by yoga with the coordinator's approval (macuahuitl-fedora 2026-12-11): #1626 had been a draft evicted from the landing queue since 2026-11-26 with no row on trunk. Merged trunk (one conflict in test-added-deciders-refuse-a-missing-base, both sides kept). Re-proved on Linux: fixture 12 arms (second regime beside doris msys); trunk .sh vs the Lua on the real tree give the same verdict, rc and stderr."}

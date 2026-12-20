@@ -13,9 +13,18 @@
 //!   lemond would evict its LRU model with a 200. Nothing here unloads or
 //!   pulls. A failed load that blanks or shrinks `all_models_loaded` stops the
 //!   run and is never retried (fix 29c7e68de).
-//! - DARK: `TILLANDSIAS_LEMONADE_ROLE_PRELOAD` (host-only), off by default.
+//! - `TILLANDSIAS_LEMONADE_ROLE_PRELOAD` (host-only) chooses the set
+//!   ([`mode_from`]): `1`/`on`/`true` preloads the whole role set; `0`/`off`/
+//!   `false`/`no` sends nothing; unset (the default) preloads the profile's
+//!   EMBED models only, with [`EMBED_LLAMACPP_ARGS`] (2799-px3k). The forge
+//!   no longer loads the embedder itself (FORGE-ROUTER-8: the host owns load
+//!   and pull), so without this default Lemonade would auto-load it at
+//!   n_ubatch 512 and long chunks would get HTTP 500.
+//! - The embed-only run admits each load through the host residency book
+//!   (`router_residency`) on the Experts lane, so it never evicts the main
+//!   lane ([`preload_embed_via_residency`]).
 //!
-//! @trace order:2609-kncz, order:2585-lmpl, order:2574-lmrc
+//! @trace order:2609-kncz, order:2585-lmpl, order:2574-lmrc, order:2799-px3k
 
 use std::time::Duration;
 
@@ -35,6 +44,31 @@ const EMBED_MODELS: [&str; 3] = [
 const EMBED_LLAMACPP_ARGS: &str = "--parallel 1 -b 2048 -ub 2048";
 const CHAT_ROLES: [&str; 6] = ["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "VISION"];
 
+/// What the host preloads at tray start (2799-px3k).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreloadMode {
+    /// The whole role set (flag on).
+    Full,
+    /// The profile's EMBED models only (flag unset: the default).
+    EmbedOnly,
+    /// Nothing (flag explicitly off).
+    Off,
+}
+
+/// The flag's mode. Unset or empty is [`PreloadMode::EmbedOnly`]; an
+/// explicit `0`/`off`/`false`/`no` is [`PreloadMode::Off`]; any value
+/// [`enabled_from`] accepts is [`PreloadMode::Full`]. Anything else keeps
+/// the default.
+pub(crate) fn mode_from(value: Option<&str>) -> PreloadMode {
+    if enabled_from(value) {
+        return PreloadMode::Full;
+    }
+    match value.map(|v| v.trim().to_ascii_lowercase()) {
+        Some(v) if matches!(v.as_str(), "0" | "off" | "false" | "no") => PreloadMode::Off,
+        _ => PreloadMode::EmbedOnly,
+    }
+}
+
 pub(crate) fn enabled_from(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
 }
@@ -45,6 +79,13 @@ pub(crate) struct PreloadSet {
     pub max_resident: usize,
     pub chat: Vec<String>,
     pub chat_ctx_size: u64,
+    /// 2875-3w9v: a chat model's own ctx_size from its default (not
+    /// `_treatment`) param_set, which overrides `chat_ctx_size` for that model
+    /// (linux-cuda: Qwen4-35B-A3B at 131072, Qwen3-4B at 32768). Without it a
+    /// reload after an eviction re-sized the 4B to the profile default.
+    pub chat_ctx: std::collections::BTreeMap<String, u64>,
+    /// 2963-qydd: each model's llama.cpp arguments, from `llamacpp_args`.
+    pub llamacpp_args: std::collections::BTreeMap<String, String>,
     /// The profile's pinned models (`pin`, else its EMBED models): loaded
     /// with `"pinned": true` when the host Lemonade supports it and
     /// `max_resident >= 2` (order 2689-b2tf).
@@ -92,13 +133,55 @@ pub(crate) fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, Strin
         }
     }
     let pin = warmth_policy(json, profile)?.pin;
+    let chat_ctx = model_ctx_sizes(p, &chat);
     Ok(PreloadSet {
         models,
         max_resident: usize::try_from(max_resident).map_err(|e| e.to_string())?,
         chat,
         chat_ctx_size,
+        chat_ctx,
+        llamacpp_args: tillandsias_lemonade_relay::chat::profile_llamacpp_args(p),
         pin,
     })
+}
+
+/// 2875-3w9v: each chat model's ctx_size from its default param_set (an entry
+/// without `"_treatment": true`). A model with none, or a non-positive one,
+/// is absent and loads at the profile's `chat_ctx_size`.
+fn model_ctx_sizes(
+    p: &serde_json::Value,
+    chat: &[String],
+) -> std::collections::BTreeMap<String, u64> {
+    let mut out = std::collections::BTreeMap::new();
+    for f in p
+        .get("param_sets")
+        .and_then(|s| s.as_object())
+        .into_iter()
+        .flat_map(|s| s.values())
+    {
+        if f.get("_treatment").and_then(|t| t.as_bool()) == Some(true) {
+            continue;
+        }
+        let (Some(m), Some(ctx)) = (
+            f.get("model").and_then(|m| m.as_str()),
+            f.get("ctx_size")
+                .and_then(|c| c.as_u64())
+                .filter(|c| *c > 0),
+        ) else {
+            continue;
+        };
+        if chat.iter().any(|c| c == m) {
+            out.insert(m.to_string(), ctx);
+        }
+    }
+    out
+}
+
+impl PreloadSet {
+    /// The ctx_size a chat model is loaded with: its own, else the profile's.
+    pub(crate) fn ctx_for(&self, id: &str) -> u64 {
+        self.chat_ctx.get(id).copied().unwrap_or(self.chat_ctx_size)
+    }
 }
 
 /// The design's defaults for a profile with no `pin`/`evict_order`
@@ -329,7 +412,11 @@ pub(crate) fn load_body_with(id: &str, set: &PreloadSet, pinned: Option<bool>) -
     let mut v = if EMBED_MODELS.contains(&id) {
         serde_json::json!({ "model_name": id, "llamacpp_args": EMBED_LLAMACPP_ARGS })
     } else if set.chat.iter().any(|c| c == id) {
-        serde_json::json!({ "model_name": id, "ctx_size": set.chat_ctx_size })
+        let mut v = serde_json::json!({ "model_name": id, "ctx_size": set.ctx_for(id) });
+        if let Some(args) = set.llamacpp_args.get(id) {
+            v["llamacpp_args"] = args.as_str().into();
+        }
+        v
     } else {
         serde_json::json!({ "model_name": id })
     };
@@ -609,28 +696,195 @@ pub(crate) fn gate(
     }
 }
 
+/// The embed-only gate (2799-px3k): the mode, then host mode. Pure.
+pub(crate) fn embed_gate(
+    flag: Option<&str>,
+    host_mode: impl FnOnce() -> crate::lemonade_host::HostMode,
+) -> Result<PreloadMode, RolePreload> {
+    let mode = mode_from(flag);
+    if mode == PreloadMode::Off {
+        return Err(RolePreload::Disabled);
+    }
+    match host_mode() {
+        crate::lemonade_host::HostMode::On(_) => Ok(mode),
+        crate::lemonade_host::HostMode::Off(why) => Err(RolePreload::NotHostMode(why)),
+    }
+}
+
+/// The profile's set cut to its EMBED models (in role order, deduplicated).
+pub(crate) fn embed_only_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
+    let mut set = preload_set(json, profile)?;
+    let mut models: Vec<String> = Vec::new();
+    for (_, id) in warmth_policy(json, profile)?
+        .roles
+        .iter()
+        .filter(|(r, _)| r == "EMBED")
+    {
+        if !models.contains(id) {
+            models.push(id.clone());
+        }
+    }
+    if models.is_empty() {
+        return Err(format!("profile {profile} names no EMBED model"));
+    }
+    set.models = models;
+    Ok(set)
+}
+
+/// What an embedder holds resident, in MiB, for the residency book. Measured
+/// where noted; the 4B figure is the macuahuitl nvidia-smi delta in the role
+/// map. An unknown model counts as the largest.
+pub(crate) fn embed_resident_mib(model: &str) -> u64 {
+    match model {
+        "Qwen3-Embedding-0.6B-GGUF" => 1_024,
+        "nomic-embed-text-v1-GGUF" => 512,
+        _ => 5_800,
+    }
+}
+
+/// Routes each preload `/load` through the residency book on the Experts
+/// lane. A book with no room figure (no plan applied yet) cannot size the
+/// load, so the lemond pool guard in [`preload_roles`] stays the only check
+/// and the loaded model is recorded on the Experts lane; once a plan set the
+/// room, an embed load the main lane would have to make room for is refused
+/// `would-evict-main` and never sent.
+struct ResidencyAdmin<'a> {
+    inner: &'a dyn PreloadAdmin,
+    book: &'a std::sync::Mutex<crate::router_residency::Residency>,
+}
+
+/// The book's admission backend: it admits, the real load follows outside
+/// the book (a [`PreloadAdmin`] need not be `Sync`). A failed real load is
+/// rolled back out of the book.
+struct AdmitOnly;
+
+impl crate::router_residency::ModelBackend for AdmitOnly {
+    fn load(&self, _m: &str, _d: &str, _c: u64, _p: u64) -> Result<(), String> {
+        Ok(())
+    }
+    fn unload(&self, model: &str) -> Result<(), String> {
+        Err(format!("the embed preload never unloads ({model})"))
+    }
+}
+
+impl PreloadAdmin for ResidencyAdmin<'_> {
+    fn models_raw(&self) -> Result<String, String> {
+        self.inner.models_raw()
+    }
+    fn health_raw(&self) -> Result<String, String> {
+        self.inner.health_raw()
+    }
+    fn load(&self, body: &str) -> Result<(), String> {
+        use crate::router_residency::{LoadRequest, ResidentModel};
+        use tillandsias_core::experts_rungs::Lane;
+        let model = serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|v| v.get("model_name")?.as_str().map(str::to_string))
+            .ok_or("preload body has no model_name")?;
+        let mut book = self.book.lock().unwrap_or_else(|e| e.into_inner());
+        let live: Vec<(String, u64)> = self
+            .inner
+            .loaded_models()?
+            .into_iter()
+            .map(|m| (m, 0))
+            .collect();
+        book.reconcile_live(Some(&live));
+        if book.room_mib == 0 {
+            // No plan sized the room: record it on the Experts lane after
+            // the lemond-level load (pool guard already passed).
+            self.inner.load(body)?;
+            if !book.residents.iter().any(|r| r.model == model) {
+                book.residents.push(ResidentModel {
+                    model,
+                    lane: Lane::Experts,
+                    resident_mib: 0,
+                });
+            }
+            return Ok(());
+        }
+        let req = LoadRequest {
+            resident_mib: embed_resident_mib(&model),
+            model,
+            lane: Lane::Experts,
+            device: "lemonade".into(),
+            ctx: 0,
+            parallel: 1,
+        };
+        let model = req.model.clone();
+        match book.admit(&req, &AdmitOnly) {
+            Ok(crate::router_residency::Admitted::AlreadyResident) => Ok(()),
+            Ok(_) => self.inner.load(body).inspect_err(|_| {
+                if let Some(i) = book.residents.iter().position(|r| r.model == model) {
+                    let r = book.residents.remove(i);
+                    book.room_mib += r.resident_mib;
+                }
+            }),
+            Err(r) => Err(format!(
+                "residency refused: {}: {}",
+                r.reason.token(),
+                r.detail
+            )),
+        }
+    }
+}
+
+/// The embed-only preload through the residency book (2799-px3k). Never
+/// pulls, never unloads, never evicts the main lane.
+pub(crate) fn preload_embed_via_residency(
+    admin: &dyn PreloadAdmin,
+    set: &PreloadSet,
+    book: &std::sync::Mutex<crate::router_residency::Residency>,
+    backoff: &Backoff,
+    sleep: &dyn Fn(Duration),
+) -> RolePreload {
+    let through = ResidencyAdmin { inner: admin, book };
+    preload_roles(&through, set, backoff, sleep)
+}
+
 /// The tray's run at startup (blocking; call from `spawn_blocking`).
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) fn tray_preload_roles() -> RolePreload {
     let flag = std::env::var(FLAG).ok();
-    if let Err(r) = gate(flag.as_deref(), crate::lemonade_host::current_host_mode) {
-        tracing::debug!(result = ?r, "lemonade role preload: skipped");
-        return r;
-    }
-    let set = match preload_set(ROLE_MAP_JSON, &crate::host_profile::host_side_profile()) {
-        Ok(s) => s,
+    let mode = match embed_gate(flag.as_deref(), crate::lemonade_host::current_host_mode) {
+        Ok(m) => m,
+        Err(r) => {
+            tracing::debug!(result = ?r, "lemonade role preload: skipped");
+            return r;
+        }
+    };
+    let profile = crate::host_profile::host_side_profile();
+    let set = match mode {
+        PreloadMode::EmbedOnly => embed_only_set(ROLE_MAP_JSON, &profile),
+        _ => preload_set(ROLE_MAP_JSON, &profile),
+    };
+    let set = match set {
+        // 2825-pfzq: a model the download could not verify is never loaded.
+        Ok(mut s) => {
+            crate::experts_download::drop_unverified(
+                [&mut s.models, &mut s.chat, &mut s.pin],
+                &crate::experts_download::unverified_dir(),
+            );
+            s
+        }
         Err(e) => {
             tracing::warn!(%e, "lemonade role preload: role map unreadable; nothing loaded");
             return RolePreload::Unavailable(e);
         }
     };
-    let got = preload_roles(
-        &HostAdmin::host_default(),
-        &set,
-        &Backoff::default(),
-        &std::thread::sleep,
-    );
-    tracing::info!(result = ?got, "lemonade role preload (linux host)");
+    let admin = HostAdmin::host_default();
+    let got = if mode == PreloadMode::EmbedOnly {
+        let book = crate::router_residency::residency();
+        preload_embed_via_residency(
+            &admin,
+            &set,
+            &book,
+            &Backoff::default(),
+            &std::thread::sleep,
+        )
+    } else {
+        preload_roles(&admin, &set, &Backoff::default(), &std::thread::sleep)
+    };
+    tracing::info!(result = ?got, ?mode, "lemonade role preload (linux host)");
     got
 }
 

@@ -19,7 +19,7 @@ local fixture = require "common.fixture"
 local T = fixture.new("prune-darwin-stale-objects")
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end
 if not PLAN or PLAN == "" then
     T:skip("no-plan-binary (TILLANDSIAS_SCRIPT_RUNNER_BIN or TILLANDSIAS_PLAN_BIN)")
 end
@@ -32,7 +32,9 @@ scratch.mkdir(deps)
 local exe = "demo_tests-0123456789abcdef"
 local lib = "demo_lib-fedcba9876543210"
 scratch.write(deps .. "/" .. exe, "")
-scratch.chmod(deps .. "/" .. exe, tonumber("755", 8))
+if not pcall(scratch.chmod, deps .. "/" .. exe, tonumber("755", 8)) then
+    T:skip("windows-has-no-executable-bit")
+end
 for i = 1, 3 do
     scratch.write(deps .. "/" .. exe .. ".cgu" .. i .. ".s1.rcgu.o", "")
     scratch.write(deps .. "/" .. lib .. ".cgu" .. i .. ".s1.rcgu.o", "")

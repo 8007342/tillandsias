@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-standalone-questions-concat-followups
+    field: status
+    value: completed
+    ts: "2026-12-11T07:53:28Z"
+    host: linux
+
+events:
+  - packet_id: experts-standalone-questions-concat-followups
+    event:
+      type: completed
+      ts: "2026-12-11T07:53:28Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2299 merged (9eb474471): standalone-question guidance in experts_retrieve, spec_answer, methodology_ask and lemon-experts (about 92 tokens, ~1.1% of 8192), pinned by per-lane arm l with a negative control; expert-serve retrieves a bare follow-up on the previous user turn plus the follow-up, with no model rewrite; red then green; plan tests 860/0.

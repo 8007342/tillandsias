@@ -79,8 +79,12 @@ use tokio::sync::Semaphore;
 pub const JSON_BODY_CAP: usize = 1024 * 1024;
 /// Body cap on audio and image routes.
 pub const MEDIA_BODY_CAP: usize = 32 * 1024 * 1024;
-/// Concurrent requests one lane may have in flight.
+/// Concurrent requests one lane may have in flight, for every model that does
+/// not declare more slots in the role map ([`chat::ChatPolicy::slots`]).
 pub const PER_LANE_CONCURRENCY: u32 = 2;
+/// The most answers one lane may have in flight, whatever any model declares
+/// (2753-q6mt, amending 2456-lrly): chat only, on a declared model.
+pub const MAX_LANE_SLOTS: u32 = 4;
 /// Concurrent body-less reads (GET /models, GET /health) one lane may have in
 /// flight, beside [`PER_LANE_CONCURRENCY`]. A read runs no model; counting it
 /// against the answers' cap hid residency from the forge router exactly when
@@ -103,6 +107,9 @@ enum BodyKind {
     /// JSON or multipart, `MEDIA_BODY_CAP`.
     Media,
 }
+
+/// Longest wait for the host's memory counters inside one `/health` answer.
+const STATS_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// One allowlisted route.
 #[derive(Debug)]
@@ -318,8 +325,13 @@ pub struct LaneGates {
     /// Every connection, from its preamble until its reply ends: the sum of the
     /// two below, so a head that is still being read is bounded too.
     connections: Arc<Semaphore>,
-    /// Requests that carry a body ([`PER_LANE_CONCURRENCY`]).
+    /// Requests that carry a body, whatever the model ([`MAX_LANE_SLOTS`]).
+    bodies: Arc<Semaphore>,
+    /// Of those, the ones on no declared model ([`PER_LANE_CONCURRENCY`]).
     inflight: Arc<Semaphore>,
+    /// Of those, the ones on each declared model (its slots). Bounded: only a
+    /// model the host's role map declares ever gets an entry.
+    models: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
     /// Body-less reads ([`PER_LANE_READS`]).
     reads: Arc<Semaphore>,
 }
@@ -328,10 +340,24 @@ impl Default for LaneGates {
     fn default() -> Self {
         let gate = |n: u32| Arc::new(Semaphore::new(n as usize));
         Self {
-            connections: gate(PER_LANE_CONCURRENCY + PER_LANE_READS),
+            connections: gate(MAX_LANE_SLOTS + PER_LANE_READS),
+            bodies: gate(MAX_LANE_SLOTS),
+            models: Arc::default(),
             inflight: gate(PER_LANE_CONCURRENCY),
             reads: gate(PER_LANE_READS),
         }
+    }
+}
+
+impl LaneGates {
+    /// One of the lane's `slots` permits on a declared `model`.
+    fn model(&self, model: &str, slots: u32) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let mut m = self.models.lock().unwrap_or_else(|p| p.into_inner());
+        m.entry(model.to_string())
+            .or_insert_with(|| Arc::new(Semaphore::new(slots as usize)))
+            .clone()
+            .try_acquire_owned()
+            .ok()
     }
 }
 
@@ -344,6 +370,8 @@ struct LaneEntry {
 #[derive(Default)]
 pub struct LaneRegistry {
     lanes: Mutex<HashMap<String, LaneEntry>>,
+    /// Since when refreshes have not been answered; none while they are.
+    unconfirmed_since: Mutex<Option<std::time::Instant>>,
 }
 
 impl LaneRegistry {
@@ -361,6 +389,20 @@ impl LaneRegistry {
             next.insert(lane, LaneEntry { token, gates });
         }
         *lanes = next;
+        *self.unconfirmed() = None;
+    }
+
+    fn unconfirmed(&self) -> std::sync::MutexGuard<'_, Option<std::time::Instant>> {
+        self.unconfirmed_since
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// How long the table has gone unconfirmed, once that is too long to trust.
+    fn stale(&self) -> Option<Duration> {
+        self.unconfirmed()
+            .map(|t| t.elapsed())
+            .filter(|age| *age > LANES_MAX_STALE)
     }
 
     /// Mint (or rotate) a credential locally. Production credentials come
@@ -558,6 +600,7 @@ const HEALTH_MODEL_FIELDS: &[&str] = &[
     "model_name",
     "type",
     "slot_pool",
+    "device",
     "is_busy",
     "is_streaming",
     "pinned",
@@ -567,6 +610,53 @@ const HEALTH_MODEL_FIELDS: &[&str] = &[
 /// Lemonade's `/health` body, reduced to residency: `status`, `max_models`
 /// (numbers per pool, -1 = unlimited) and `all_models_loaded` with
 /// [`HEALTH_MODEL_FIELDS`] only. Built, never edited in place.
+/// The projected `/health` plus the host's role-map profile as
+/// `tillandsias_profile`, when the host set one. The forge's router reads it,
+/// so guest and host use one profile. Without a profile, or with a body that is
+/// not a JSON object, the body is returned unchanged.
+pub fn health_with_profile(projected: String, profile: Option<&str>) -> String {
+    let Some(p) = profile.filter(|p| !p.is_empty()) else {
+        return projected;
+    };
+    match serde_json::from_str::<serde_json::Value>(&projected) {
+        Ok(serde_json::Value::Object(mut m)) => {
+            m.insert("tillandsias_profile".into(), p.into());
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => projected,
+    }
+}
+
+/// The projected `/health` plus the GPU job state (2918-ciqi) as
+/// `tillandsias_gpu_job`; unchanged when the host makes no room for jobs.
+pub fn health_with_gpu_job(projected: String, job: Option<serde_json::Value>) -> String {
+    let parsed = serde_json::from_str::<serde_json::Value>(&projected);
+    match (job, parsed) {
+        (Some(job), Ok(serde_json::Value::Object(mut m))) => {
+            m.insert("tillandsias_gpu_job".into(), job);
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => projected,
+    }
+}
+
+/// ORDER 2848-iybw: the host's residency pick as `tillandsias_home_model`
+/// (null: embedder only) and `tillandsias_budget_mib`. None, or a body that
+/// is not a JSON object: unchanged.
+pub fn health_with_residency(projected: String, pick: Option<(Option<String>, u64)>) -> String {
+    let Some((home, budget)) = pick else {
+        return projected;
+    };
+    match serde_json::from_str::<serde_json::Value>(&projected) {
+        Ok(serde_json::Value::Object(mut m)) => {
+            m.insert("tillandsias_home_model".into(), home.into());
+            m.insert("tillandsias_budget_mib".into(), budget.into());
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => projected,
+    }
+}
+
 pub fn project_health(body: &[u8]) -> Result<String, String> {
     let v: serde_json::Value =
         serde_json::from_slice(body).map_err(|e| format!("bad /health json: {e}"))?;
@@ -585,6 +675,14 @@ pub fn project_health(body: &[u8]) -> Result<String, String> {
                         .filter(|x| x.is_string() || x.is_boolean())
                         .map(|x| ((*k).to_string(), x.clone()))
                 })
+                .chain(
+                    // 2918-gnyp: the context it was loaded with, nothing else
+                    // from recipe_options.
+                    m.get("recipe_options")
+                        .and_then(|o| o.get("ctx_size"))
+                        .filter(|n| n.is_u64())
+                        .map(|n| ("ctx_size".to_string(), n.clone())),
+                )
                 .collect::<serde_json::Map<_, _>>()
                 .into()
         })
@@ -685,6 +783,7 @@ struct Refusal {
     status: u16,
     name: &'static str,
     detail: Option<String>,
+    hint: Option<String>,
 }
 
 impl Refusal {
@@ -693,6 +792,7 @@ impl Refusal {
             status,
             name,
             detail: None,
+            hint: None,
         }
     }
 
@@ -701,13 +801,41 @@ impl Refusal {
             status,
             name,
             detail: Some(printable(detail)),
+            hint: None,
         }
     }
 
+    /// Attach the next-step text an agent reads under the refusal line.
+    fn hinted(mut self, hint: String) -> Self {
+        self.hint = Some(hint);
+        self
+    }
+
+    /// The default next step for a refusal with no specific hint.
+    fn default_hint(&self) -> Option<String> {
+        match self.name {
+            "route-not-allowed" | "query-not-allowed" | "upgrade-not-allowed" => Some(format!(
+                "the relay forwards only these Lemonade routes: {}; anything else (pull, load, delete, tokenize, websockets) is a host decision. Count tokens locally, and ask the operator for model changes.",
+                ROUTES
+                    .iter()
+                    .map(|r| format!("{} {}", r.method, r.path))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            _ => None,
+        }
+    }
+
+    /// First line: the stable machine token scripts match on. Second line,
+    /// when known: `hint: <what to do instead>` for an agent reading it.
     fn body(&self) -> String {
-        match &self.detail {
+        let head = match &self.detail {
             Some(d) => format!("refused:lemonade-relay:{}:{d}", self.name),
             None => format!("refused:lemonade-relay:{}", self.name),
+        };
+        match self.hint.clone().or_else(|| self.default_hint()) {
+            Some(h) => format!("{head}\nhint: {h}"),
+            None => head,
         }
     }
 
@@ -910,8 +1038,8 @@ struct Checked {
     /// The forge router's /v1/delegate marked this call (order 2700-jake):
     /// resident-only, never a load. The header itself is never forwarded.
     delegate: bool,
-    /// The lane gate this request holds until its reply ends.
-    _permit: tokio::sync::OwnedSemaphorePermit,
+    /// The lane permits this request holds until its reply ends.
+    _permits: Vec<tokio::sync::OwnedSemaphorePermit>,
 }
 
 /// The header opencode-router.mjs sets on a /v1/delegate call (2700-jake).
@@ -952,6 +1080,17 @@ pub trait LoadAdmission: Send + Sync {
     ) -> BoxFuture<'a, Option<LoadBusy>>;
 }
 
+/// Sees the engine's raw answer to an embed or chat request that named a
+/// model, after it was relayed (order 2778-47r5: runtime demotion of a device
+/// that returns NaN or loses the device). Called once per request, off the
+/// guest's path; it must not block.
+pub trait ResultObserver: Send + Sync {
+    fn observe(&self, route: &str, model: &str, raw: &[u8]);
+}
+
+/// The most of one response kept for the observer.
+const OBSERVE_CAP: usize = 8 * 1024 * 1024;
+
 /// The 503 for a busy answer: `Retry-After: <s>` and
 /// `{"error":"busy","reason":..,"retry_after_seconds":..}` (design.md).
 pub fn busy_response(busy: &LoadBusy) -> Vec<u8> {
@@ -960,6 +1099,7 @@ pub fn busy_response(busy: &LoadBusy) -> Vec<u8> {
         "error": "busy",
         "reason": busy.reason,
         "retry_after_seconds": secs,
+        "hint": busy_hint(&busy.reason, secs),
     })
     .to_string();
     format!(
@@ -970,8 +1110,98 @@ pub fn busy_response(busy: &LoadBusy) -> Vec<u8> {
     .into_bytes()
 }
 
+/// The next step for an agent that got a busy answer, by its reason token.
+pub fn busy_hint(reason: &str, secs: u64) -> String {
+    if reason.starts_with("load_floor:preload-failed") {
+        "the model failed to load on the host; see reason for the alternatives this host allows, and name one of them rather than retrying the same model".into()
+    } else if reason.starts_with("load_floor:preloading") {
+        format!(
+            "the host is still loading this model; retry the same request after {secs}s, or name a model that is already resident (GET /api/v1/health lists all_models_loaded)"
+        )
+    } else if reason.starts_with("pool_busy") {
+        format!(
+            "this large model serves one request at a time and is busy; retry after {secs}s or use a smaller role model"
+        )
+    } else if reason.starts_with("load_floor:residency-unknown") {
+        format!(
+            "the relay could not ask Lemonade what is loaded (Lemonade may be restarting); retry after {secs}s"
+        )
+    } else {
+        format!("retry after {secs}s")
+    }
+}
+
 /// How often an unknown preamble may trigger a lane refresh.
 const LANE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(500);
+/// How long a refresh may hold a request. Past it the last known lanes serve,
+/// as they do when a refresh fails (2956-4v9z).
+const LANE_REFRESH_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long the last known lanes serve while refreshes go unanswered. Past it
+/// new requests are refused, so a stopped forge's credential cannot outlive an
+/// unreachable guest. Long enough for a guest that recovers within several
+/// refreshes; a Windows connect that hangs ends after 5 s (795-tb4a).
+/// Counted from the first unanswered refresh, not from the last good one: an
+/// idle lane asks for none, and one hang must not refuse it.
+const LANES_MAX_STALE: Duration = Duration::from_secs(60);
+/// How long a kept connection may take to answer before a new one is dialled.
+const KEPT_ASK_TIMEOUT: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+struct LaneRefresh {
+    /// When the last refresh ended, not when it began: one that hung must not
+    /// let each request waiting behind it start another.
+    ended: Option<std::time::Instant>,
+    /// A refresh that outlived its timeout, and its start. One runs at a time.
+    hanging: Option<(
+        std::time::Instant,
+        tokio::task::JoinHandle<io::Result<LaneSnapshot>>,
+    )>,
+}
+
+/// One connection kept open between asks (2956-4v9z). Each new Windows-to-guest
+/// connection needs 512 KiB of contiguous guest memory, and on a fragmented
+/// guest that allocation fails and the dial hangs.
+pub struct Kept<C> {
+    slot: tokio::sync::Mutex<Option<C>>,
+}
+
+impl<C> Default for Kept<C> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<C> Kept<C> {
+    pub const fn new() -> Self {
+        Self {
+            slot: tokio::sync::Mutex::const_new(None),
+        }
+    }
+
+    /// Ask over the kept connection; when there is none, or it fails or is
+    /// slow, dial a new one and keep that. `ask` hands the connection back
+    /// only with a good answer, so a broken one is never kept.
+    pub async fn ask<T, D, A>(
+        &self,
+        dial: impl FnOnce() -> D,
+        ask: impl Fn(C) -> A,
+    ) -> io::Result<T>
+    where
+        D: Future<Output = io::Result<C>>,
+        A: Future<Output = io::Result<(C, T)>>,
+    {
+        let mut slot = self.slot.lock().await;
+        if let Some(c) = slot.take()
+            && let Ok(Ok((c, t))) = tokio::time::timeout(KEPT_ASK_TIMEOUT, ask(c)).await
+        {
+            *slot = Some(c);
+            return Ok(t);
+        }
+        let (c, t) = ask(dial().await?).await?;
+        *slot = Some(c);
+        Ok(t)
+    }
+}
 
 pub struct Relay {
     config: RelayConfig,
@@ -980,10 +1210,12 @@ pub struct Relay {
     /// One at a time across all lanes for the serialised routes.
     media_gate: Arc<Semaphore>,
     lane_source: Option<Arc<dyn LaneSource>>,
-    last_refresh: tokio::sync::Mutex<Option<std::time::Instant>>,
+    lane_refresh: tokio::sync::Mutex<LaneRefresh>,
     embed_guard: Option<EmbedGuard>,
     admission: Option<Arc<dyn LoadAdmission>>,
     chat_guard: Option<Arc<ChatGuard>>,
+    host_ram: Option<Arc<dyn memory::HostRamMeter>>,
+    observer: Option<Arc<dyn ResultObserver>>,
 }
 
 /// How long a "the embed model is resident" answer is trusted (2560-erpl).
@@ -1044,17 +1276,33 @@ impl Relay {
             catalog,
             media_gate: Arc::new(Semaphore::new(1)),
             lane_source: None,
-            last_refresh: tokio::sync::Mutex::new(None),
+            lane_refresh: Default::default(),
             embed_guard: None,
             admission: None,
             chat_guard: None,
+            host_ram: None,
+            observer: None,
         }
+    }
+
+    /// Hand each embed/chat answer to `observer` after it is relayed
+    /// (order 2778-47r5).
+    pub fn with_result_observer(mut self, observer: Arc<dyn ResultObserver>) -> Self {
+        self.observer = Some(observer);
+        self
     }
 
     /// Host-side bounded preload and the fat-model in-flight cap for chat
     /// routes (order 2683-g4e6).
     pub fn with_chat_guard(mut self, guard: Arc<ChatGuard>) -> Self {
         self.chat_guard = Some(guard);
+        self
+    }
+
+    /// Add the host's free memory to `/health` (order 2918-gnyp), read on each
+    /// call. Without a meter nothing extra is read or said.
+    pub fn with_host_ram(mut self, meter: Arc<dyn memory::HostRamMeter>) -> Self {
+        self.host_ram = Some(meter);
         self
     }
 
@@ -1126,20 +1374,50 @@ impl Relay {
         }
     }
 
-    /// Re-read the guest's lanes, at most once per interval.
+    /// Re-read the guest's lanes, at most once per interval, and never holding
+    /// a request longer than [`LANE_REFRESH_TIMEOUT`].
     async fn refresh_lanes(&self) {
         let Some(source) = &self.lane_source else {
             return;
         };
-        let mut last = self.last_refresh.lock().await;
-        if last.is_some_and(|t| t.elapsed() < LANE_REFRESH_MIN_INTERVAL) {
+        let mut state = self.lane_refresh.lock().await;
+        // A late answer is dropped: the lanes may have changed since.
+        if let Some((began, fetch)) = state.hanging.take()
+            && !fetch.is_finished()
+        {
+            if began.elapsed() <= LANES_MAX_STALE {
+                self.lanes.unconfirmed().get_or_insert(began);
+                state.hanging = Some((began, fetch));
+                return;
+            }
+            // One that never ends must not block every later refresh.
+            fetch.abort();
+        }
+        if state
+            .ended
+            .is_some_and(|t| t.elapsed() < LANE_REFRESH_MIN_INTERVAL)
+        {
             return;
         }
-        *last = Some(std::time::Instant::now());
-        match source.fetch().await {
-            Ok(snap) => self.lanes.replace_all(snap.lanes),
-            Err(e) => tracing::warn!(error = %e, "lemonade relay: lane refresh failed"),
+        let source = source.clone();
+        let began = std::time::Instant::now();
+        let mut fetch = tokio::spawn(async move { source.fetch().await });
+        let answer = tokio::time::timeout(LANE_REFRESH_TIMEOUT, &mut fetch).await;
+        if !matches!(answer, Ok(Ok(Ok(_)))) {
+            self.lanes.unconfirmed().get_or_insert(began);
         }
+        match answer {
+            Ok(Ok(Ok(snap))) => self.lanes.replace_all(snap.lanes),
+            Ok(Ok(Err(e))) => tracing::warn!(error = %e, "lemonade relay: lane refresh failed"),
+            Ok(Err(e)) => tracing::warn!(error = %e, "lemonade relay: lane refresh failed"),
+            Err(_) => {
+                tracing::warn!(
+                    "lemonade relay: lane refresh still waiting for the guest; serving the last known lanes"
+                );
+                state.hanging = Some((began, fetch));
+            }
+        }
+        state.ended = Some(std::time::Instant::now());
     }
 
     async fn serve_inner<S>(&self, mut guest: S, initial: Vec<u8>)
@@ -1186,6 +1464,28 @@ impl Relay {
         if checked.route.path == "/api/v1/health" {
             match self.upstream_health().await {
                 Ok(body) => {
+                    let body = health_with_profile(
+                        body,
+                        self.chat_guard.as_ref().and_then(|g| g.profile()),
+                    );
+                    let body = health_with_residency(
+                        body,
+                        self.chat_guard.as_ref().and_then(|g| g.residency()),
+                    );
+                    let body = match &self.host_ram {
+                        Some(meter) => {
+                            let stats = self.upstream_stats().await;
+                            memory::health_with_memory(
+                                body,
+                                memory::host_memory(stats.as_deref(), meter.measure()),
+                            )
+                        }
+                        None => body,
+                    };
+                    let body = health_with_gpu_job(
+                        body,
+                        self.chat_guard.as_ref().and_then(|g| g.gpu_job_state()),
+                    );
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
                          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -1263,8 +1563,14 @@ impl Relay {
                         return;
                     }
                     Err(AdmitError::Refused { name, model }) => {
-                        self.refuse(&mut guest, &lane, route, Refusal::with(403, name, &model))
-                            .await;
+                        let hint = guard.refusal_hint(name, &model).await;
+                        self.refuse(
+                            &mut guest,
+                            &lane,
+                            route,
+                            Refusal::with(403, name, &model).hinted(hint),
+                        )
+                        .await;
                         return;
                     }
                 }
@@ -1291,6 +1597,25 @@ impl Relay {
             }
         } else {
             None
+        };
+        // 5a. Room for a GPU job (2918-ciqi), held until the reply ends.
+        let _gpu_job = match (&self.chat_guard, &checked.model) {
+            (Some(guard), Some(model)) if route.starts_with("/api/v1/images/") => {
+                let free = match guard.gpu_job_state() {
+                    Some(_) => self.free_gpu_mib().await,
+                    None => None,
+                };
+                match guard.begin_gpu_job(model, free).await {
+                    Ok(permit) => permit,
+                    Err(busy) => {
+                        tracing::warn!(%lane, route, %model, reason = %busy.reason, "lemonade relay: busy, try again");
+                        let _ = guest.write_all(&busy_response(&busy)).await;
+                        let _ = guest.shutdown().await;
+                        return;
+                    }
+                }
+            }
+            _ => None,
         };
         // 5b. Embed residency (2560-erpl): fail closed with the same named 403
         // as a withheld model, before any byte reaches Lemonade.
@@ -1372,6 +1697,18 @@ impl Relay {
         let idle = read_idle_for(checked.route, &self.config);
         let mut chunk = vec![0u8; 64 * 1024];
         let mut first = true;
+        let observed = match (&self.observer, &checked.model) {
+            (Some(o), Some(model))
+                if matches!(
+                    route,
+                    "/api/v1/embeddings" | "/api/v1/chat/completions" | "/api/v1/completions"
+                ) =>
+            {
+                Some((o.clone(), model.clone()))
+            }
+            _ => None,
+        };
+        let mut seen: Vec<u8> = Vec::new();
         loop {
             match tokio::time::timeout(idle, upstream.read(&mut chunk)).await {
                 Ok(Ok(0)) => break,
@@ -1381,6 +1718,10 @@ impl Relay {
                         && chunk[..n].starts_with(b"HTTP/1.1 500")
                     {
                         guard.invalidate(model).await;
+                    }
+                    if observed.is_some() && seen.len() < OBSERVE_CAP {
+                        let take = n.min(OBSERVE_CAP - seen.len());
+                        seen.extend_from_slice(&chunk[..take]);
                     }
                     if guest.write_all(&chunk[..n]).await.is_err() {
                         break;
@@ -1394,6 +1735,9 @@ impl Relay {
             }
         }
         let _ = guest.shutdown().await;
+        if let Some((o, model)) = observed {
+            o.observe(route, &model, &seen);
+        }
     }
 
     /// One catalog entry per approved id, in approved (sorted) order, as the
@@ -1419,6 +1763,40 @@ impl Relay {
 
     /// `GET /api/v1/health` from the fixed upstream, projected (2587-rbsy).
     async fn upstream_health(&self) -> io::Result<String> {
+        let body = self.upstream_get("/api/v1/health").await?;
+        project_health(&body).map_err(io::Error::other)
+    }
+
+    /// Lemonade's `/system-stats` body, or None. Bounded: the counters are an
+    /// extra, so a slow answer never holds `/health` back (doris: 6-13 ms).
+    async fn upstream_stats(&self) -> Option<Vec<u8>> {
+        let read = self.upstream_get("/api/v1/system-stats");
+        match tokio::time::timeout(STATS_TIMEOUT, read).await {
+            Ok(Ok(body)) => Some(body),
+            Ok(Err(e)) => {
+                tracing::debug!(error = %e, "lemonade relay: /system-stats unavailable");
+                None
+            }
+            Err(_) => {
+                tracing::debug!("lemonade relay: /system-stats timed out");
+                None
+            }
+        }
+    }
+
+    /// The most free memory on one GPU now, less the display reserve.
+    async fn free_gpu_mib(&self) -> Option<u64> {
+        let ram = self.host_ram.as_ref()?.measure();
+        let stats = self.upstream_stats().await;
+        memory::host_memory(stats.as_deref(), ram)["gpus"]
+            .as_array()?
+            .iter()
+            .filter_map(|g| g["free_mib"].as_u64())
+            .max()
+    }
+
+    /// One JSON GET from the fixed upstream; `path` is never a guest's.
+    async fn upstream_get(&self, path: &'static str) -> io::Result<Vec<u8>> {
         let mut sock = tokio::time::timeout(
             self.config.connect_timeout,
             tokio::net::TcpStream::connect(self.config.upstream),
@@ -1427,7 +1805,7 @@ impl Relay {
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connect timeout"))??;
         sock.write_all(
             format!(
-                "GET /api/v1/health HTTP/1.1\r\nHost: {host}\r\n\
+                "GET {path} HTTP/1.1\r\nHost: {host}\r\n\
                  Accept: application/json\r\nConnection: close\r\n\r\n",
                 host = upstream_host_header(self.config.upstream)
             )
@@ -1445,11 +1823,10 @@ impl Relay {
             }
             raw.extend_from_slice(&chunk[..n]);
             if raw.len() > JSON_BODY_CAP {
-                return Err(io::Error::other("health response too large"));
+                return Err(io::Error::other(format!("{path} response too large")));
             }
         }
-        let body = response_body(&raw).map_err(io::Error::other)?;
-        project_health(&body).map_err(io::Error::other)
+        response_body(&raw).map_err(io::Error::other)
     }
 
     async fn approved(&self) -> io::Result<BTreeSet<String>> {
@@ -1518,6 +1895,10 @@ impl Relay {
         // stopped forge's revocation) take effect on the next request rather
         // than lingering in the tray. Rate-limited inside.
         self.refresh_lanes().await;
+        if let Some(age) = self.lanes.stale() {
+            tracing::warn!("note:relay-lanes-stale:{}", age.as_secs());
+            return None;
+        }
         let gates = self.lanes.verify(lane, token)?;
         Some((lane.to_string(), gates, buf[nl + 1..].to_vec()))
     }
@@ -1638,15 +2019,19 @@ impl Relay {
             .iter()
             .any(|v| v.eq_ignore_ascii_case("100-continue"));
 
-        // Per-lane concurrency, before a body byte is read.
-        let gate = match route.body {
-            BodyKind::None => &gates.reads,
-            BodyKind::Json | BodyKind::Media => &gates.inflight,
+        // Per-lane concurrency, before a body byte is read. Only a chat body
+        // can name a declared model, so everything else takes its general
+        // permit here too; a chat body's second permit waits for its model.
+        let at_cap = || err(Refusal::new(429, "lane-concurrency-cap"));
+        let take = |g: &Arc<Semaphore>| g.clone().try_acquire_owned().map_err(|_| at_cap());
+        let chat = route.path == "/api/v1/chat/completions";
+        let mut permits = match route.body {
+            BodyKind::None => vec![take(&gates.reads)?],
+            BodyKind::Json | BodyKind::Media => vec![take(&gates.bodies)?],
         };
-        let permit = gate
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| err(Refusal::new(429, "lane-concurrency-cap")))?;
+        if route.body != BodyKind::None && !chat {
+            permits.push(take(&gates.inflight)?);
+        }
 
         // Body: exactly Content-Length bytes; anything after is pipelining.
         let mut body = buf[head_len..].to_vec();
@@ -1695,6 +2080,14 @@ impl Relay {
             if !approved.contains(&model) {
                 return Err(err(Refusal::with(403, "model-not-approved", &model)));
             }
+            if chat {
+                let slots = self.chat_guard.as_ref().map_or(0, |g| g.slots(&model));
+                permits.push(if slots > PER_LANE_CONCURRENCY {
+                    gates.model(&model, slots).ok_or_else(at_cap)?
+                } else {
+                    take(&gates.inflight)?
+                });
+            }
             checked_model = Some(model);
         }
         Ok(Checked {
@@ -1704,7 +2097,7 @@ impl Relay {
             accept,
             body,
             delegate,
-            _permit: permit,
+            _permits: permits,
         })
     }
 }
@@ -1725,11 +2118,15 @@ pub fn opted_in_from(value: Option<&str>) -> bool {
 
 // ─── The dialer (platform-neutral) ───────────────────────────────────────────
 
-/// Parked tray connections kept open per VM boot. Two per lane is the lane
-/// cap; four covers two busy lanes without a dial on the request path.
-pub const PARKED_DIALS: usize = 4;
-/// Capped backoff between failed dials (the guest may be booting): 1, 2, 4,
-/// then 8 s; back to 1 s after a successful dial.
+/// Tray connections per VM boot, parked or serving: each worker serves its
+/// connection to the end, so this bounds every lane's requests TOGETHER. It
+/// covers two lanes at their bound, reads included (2753-q6mt): four let one
+/// lane's answers leave none for its own /health read.
+pub const PARKED_DIALS: usize = 2 * (MAX_LANE_SLOTS + PER_LANE_READS) as usize;
+/// Capped backoff between failed dials (the guest may be booting): 1, 2, 4, 8,
+/// 16, then 30 s; back to 1 s after a successful dial. Each Windows dial starts
+/// an `hcsdiag`, and an unanswered one now fails after 5 s (795-tb4a), so a
+/// lower cap would start them about once a second across the pool.
 #[derive(Debug)]
 pub struct DialBackoff {
     next: Duration,
@@ -1737,7 +2134,7 @@ pub struct DialBackoff {
 
 impl DialBackoff {
     pub const FIRST: Duration = Duration::from_secs(1);
-    pub const MAX: Duration = Duration::from_secs(8);
+    pub const MAX: Duration = Duration::from_secs(30);
 
     /// The delay before the next attempt, then double it up to the cap.
     pub fn next_delay(&mut self) -> Duration {
@@ -1865,7 +2262,11 @@ async fn dial_worker<D, F, S>(
 
 pub mod chat;
 pub mod embed;
-pub use chat::{AdmitError, ChatGuard, ChatPermit, ChatPolicy, chat_load_body};
+pub mod memory;
+pub use chat::{
+    AdmitError, ChatGuard, ChatPermit, ChatPolicy, RoomCheck, chat_load_body,
+    chat_load_body_with_args,
+};
 
 #[cfg(test)]
 #[path = "tests.rs"]

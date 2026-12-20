@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: cycle-metrics-to-lua-slice-4-compose-repoint-callers-and-home-the-emit-modes
+    event:
+      type: progress
+      ts: "2026-12-11T23:47:39Z"
+      agent_id: linux-lenovinha-claude-20261211t234738z
+      host: lenovinha
+      summary: |
+        plan for the rest of slice 4 (work/2798-sws2 at 17bce7508; slices 1-3 composed, parity 11/14/9, split guard in): about 60 non-plan files name scripts/cycle-metrics.sh as a REPORT (emit callers excluded; 2804-rvnj owns those). Three steps, each its own PR: (a) the readers that only RUN the report and show its lines (skills, methodology, docs, scripts/record-expert-accuracy.sh, check-mcp-expert-health.sh, the mcp-usage-log.sh hint) run scripts/lua/cycle-metrics.lua; the build.sh and gate-step callers are offered to their owner (build.sh is yoga's) rather than edited here. (b) every fixture and litmus whose SUBJECT is the report (answer-rate, mcp-health, recurrence, flow-telemetry, timing guards, fixtures-pin-logs, metrics-log-path-agreement and about 15 more) is repointed one at a time, each re-run green against the Lua, and a behaviour the Lua lacks is a named slice-4 bug, not a skip. (c) the three parity fixtures become golden fixtures: the .sh's lines per recorded world are captured once at 561d557b7 with scratch paths normalised, so they survive the .sh, which is then deleted (after 2804-rvnj's emit block is gone). Pinning a .sh copy was ruled out: it resolves REPO_ROOT from its own path, so repo:/plan:/centicolon would describe another tree.

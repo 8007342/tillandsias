@@ -1,0 +1,9 @@
+Task conv-plan-fragment.
+
+Write the plan-ledger fragment that CLAIMS packet `widget-cache-eviction`
+(order 9999-abcd) for host `memo` at 2026-12-11T12:00:00Z. The fragment sets
+the packet's status to in_progress and records a claimed event whose summary
+names the branch `work/9999-abcd`.
+
+Put it where this repository's plan ledger expects new fragments, named and
+shaped the way that ledger reads them. Write exactly one new file.

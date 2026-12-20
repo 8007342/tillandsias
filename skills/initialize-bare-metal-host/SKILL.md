@@ -330,7 +330,7 @@ container log's are the git daemon's healthcheck, every 2 seconds).
 ### 6.2 — Mint this host's push certificate
 
 ```bash
-scripts/tillandsias-host-push-cert.sh
+tillandsias-plan script run scripts/lua/host-push-cert.lua
 ```
 
 **Done when** it prints one line:
@@ -364,7 +364,7 @@ fault.
 ```bash
 KH=~/.config/tillandsias/host-push/known_hosts
 K=~/.config/tillandsias/host-push/$(hostname -s).ed25519
-ALIAS=$(awk '/^@cert-authority/{print $2; exit}' "$KH")
+ALIAS=$(awk '/^@cert-authority/{print $(2); exit}' "$KH")
 
 GIT_SSH_COMMAND="ssh -o UserKnownHostsFile=$KH -o StrictHostKeyChecking=yes \
   -o HostKeyAlias=$ALIAS -o BatchMode=yes -o IdentitiesOnly=yes -i $K -p 2223" \
@@ -403,7 +403,7 @@ scripts/salvage-dirty-worktree.sh <slug>          # a tree you cannot gate
 #    or: git switch -c work/<order> && git commit … # work in progress
 # 2. make the mirror current, then push the ref THROUGH THIS LANE (6.2 + 6.3)
 tillandsias --sync <project>                       # ok:sync:<project>:linux-next:heads-current
-scripts/tillandsias-host-push-cert.sh              # a fresh 30-minute cert
+tillandsias-plan script run scripts/lua/host-push-cert.lua   # a fresh 30-minute cert
 GIT_SSH_COMMAND="ssh -o UserKnownHostsFile=$KH -o StrictHostKeyChecking=yes \
   -o HostKeyAlias=$ALIAS -o BatchMode=yes -o IdentitiesOnly=yes -i $K -p 2223" \
   git push "ssh://git@127.0.0.1/srv/git/<project>" <ref>:refs/heads/<ref>

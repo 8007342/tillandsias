@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: land-queue-train-push-keeps-its-output-and-evicts-only-the-member-a-refusal-names
+    field: status
+    value: completed
+    ts: "2026-12-10T23:46:22Z"
+    host: lenovinha
+
+events:
+  - packet_id: land-queue-train-push-keeps-its-output-and-evicts-only-the-member-a-refusal-names
+    event:
+      type: completed
+      ts: "2026-12-10T23:46:22Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: 8c2ecc5b5 (#2269, merge 8c2ecc5b5) + test-land-queue-trains.lua ARM 68/68b green, mutant red
+  - packet_id: land-queue-train-push-keeps-its-output-and-evicts-only-the-member-a-refusal-names
+    event:
+      type: note
+      ts: "2026-12-10T23:46:22Z"
+      host: lenovinha
+      summary: |-
+        closed: #2269 landed; a refused train push keeps its output and evicts only the member whose head deletes a named file

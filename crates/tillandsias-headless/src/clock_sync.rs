@@ -34,7 +34,9 @@ pub(crate) fn guest_unix_ms() -> u64 {
 #[cfg(target_os = "linux")]
 pub(crate) fn set_wall_clock_ms(unix_ms: u64) -> std::io::Result<()> {
     let ts = libc::timespec {
-        tv_sec: (unix_ms / 1_000) as libc::time_t,
+        // `as _` takes the field's own type: musl's libc deprecates naming
+        // `time_t` (it widens to 64 bits in musl 1.2.0), 2958-m2ya.
+        tv_sec: (unix_ms / 1_000) as _,
         tv_nsec: ((unix_ms % 1_000) * 1_000_000) as libc::c_long,
     };
     // SAFETY: a fully initialised timespec, passed by reference.

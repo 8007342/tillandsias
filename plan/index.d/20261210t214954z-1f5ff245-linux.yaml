@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: ca-mint-lock-test-fails-only-under-parallel-test-threads
+    field: status
+    value: completed
+    ts: "2026-12-10T21:49:54Z"
+    host: linux
+
+events:
+  - packet_id: ca-mint-lock-test-fails-only-under-parallel-test-threads
+    event:
+      type: completed
+      ts: "2026-12-10T21:49:54Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2250 merged in 127277f98: podman calls refuse test threads not holding the seam (2696-sz78 rule) and the caddy tests use podman_false_seam. The CA test failed 7/11 on linux-next and passed 20/20 full-suite runs at 4 threads after; the new regression test is deterministic.

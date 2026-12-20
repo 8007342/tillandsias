@@ -84,7 +84,10 @@ pub(crate) fn build_relay_with(
     ));
     let relay = Relay::new(config, lanes, catalog)
         .with_embed_guard(embed.clone())
-        .with_chat_guard(chat);
+        .with_chat_guard(chat)
+        // 2778-47r5: NaN or device-lost from a lane in service demotes that
+        // device for that model at once.
+        .with_result_observer(Arc::new(crate::experts_probe_host::RuntimeDemoter));
     #[cfg(feature = "host-services")]
     let relay = relay.with_load_admission(Arc::new(admission::HostAdmission {
         admin: embed,

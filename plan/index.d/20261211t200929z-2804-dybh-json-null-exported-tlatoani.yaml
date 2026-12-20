@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air on the coordinator's ruling 2026-12-11: fix the json null in the shared module, with a fixture, not per caller.
+packets:
+  - packet_id: lua-json-null-is-not-exported-so-parsed-nulls-never-equal-json-null
+    order: 2804-dybh
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [lua, tillandsias-plan, json]
+    related: [2797-6bei, 2803-4h9j, 1398-3qiz]
+    title: "the Lua json table never exported null, so json.null was nil and a parsed JSON null (mlua's light-userdata sentinel) never equalled it"
+    context: |
+      Measured 2026-12-11 on darwin and on lenovinha (Linux): json.parse('{"a":null}').a is a userdata and `== json.null` is false, because lua_std.rs's json_table set parse/encode/array/query and never `null`, so json.null was nil. Effects found: cycle-metrics slice 2 read a null step as "null"; slice 1's tools= could print a userdata tool name; check-long-running-view rendered a null order/status as "userdata: 0x0". Callers worked around it (windows-host-capability-probe took json.parse("[null]")[1]).
+    next_action: "land the one-line export plus its unit test"
+    exit_criteria:
+      - "json.null is exported as the sentinel json.parse returns: a parsed null equals it (object member, array element, top level), an absent key and a string do not, and json.encode writes it back as null (unit test, red under a mutant that drops the export)"
+    verifiable_closure: "cargo test -p tillandsias-plan json_null_round_trips_and_equals_json_null"
+    unscoreable: "fixture-scored: the lua_std unit test json_null_round_trips_and_equals_json_null"
+    notes: |
+      size: S
+      work ref: work/2804-dybh.
+    events:
+    - {type: filed, ts: "2026-12-11T20:09:29Z", host: tlatoanis-macbook-air, summary: "filed on the coordinator's ruling"}
+    - {type: claimed, ts: "2026-12-11T20:09:29Z", host: tlatoanis-macbook-air, agent_id: macos-tlatoanis-macbook-air-claude-20261211t200929z, summary: "claimed; work ref work/2804-dybh"}

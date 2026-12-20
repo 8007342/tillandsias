@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:1395-ue3i, order:1670-gcwu, order:1528-gxzf, order:2362-2cfp
+-- @trace order:1395-ue3i, order:1670-gcwu, order:1528-gxzf, order:2362-2cfp, order:2860-wp5r
 --
 -- test-centicolon-ratchet.lua — the ADVISORY CentiColon R line: printed every run, warns only on a
 -- regression, reports added obligations as scope and recorded removals as retired, prints blocked:
@@ -12,6 +12,8 @@
 --   8 with a registry tombstone   9-10 a CRLF, mixed-whitespace snapshot reads the same
 --   11 an empty grade artifact is blocked   12 no corpus is blocked, never R=0
 --   13 an unmeasured grade is not a grade and never becomes the snapshot
+--   14 a loss is named on every run until restored (2860-wp5r)   15 restoring clears it
+--   16 control: a run with no loss still advances last.txt
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-centicolon-ratchet.lua
 -- Verdict: ok:centicolon-ratchet:<n> arms | violation:... | skip:centicolon-ratchet:...
@@ -35,14 +37,14 @@ local function spec(letters)
     for x in letters:gmatch(".") do s = s .. "### Requirement: Req " .. x .. "\n<!-- req-id: aaaa000" .. x .. " -->\n\n#### Scenario: Scenario " .. x .. "\n\n" end
     fs.write(H.rel .. "/openspec/specs/alpha/spec.md", s)
 end
-local LITMUS = "name: " .. L .. 'a-file\nspec: alpha\nphase: pre-build\nsize: instant\ncritical_path:\n  - step: "s"\n    requirement: aaaa000a\n    command: "true"\n    assert_exit: 0\n'
+local LITMUS = "name: " .. L .. 'a-file\nspec: alpha\nphase: pre-build\nsize: instant\ncritical_path:\n  - step: "s"\n    requirement: aaaa000a\n    scenario: \"Scenario a\"\n    command: "true"\n    assert_exit: 0\n'
 local function bindings(tail) fs.write(BIND, "version: '1.0'\nspecs:\n- spec_id: alpha\n  status: active\n  litmus_tests:\n  - " .. L .. "a-file\n" .. (tail or "")) end
 spec("ab"); bindings()
 fs.write(H.rel .. "/openspec/litmus-tests/unbound-grandfathered.txt", "")
 fs.write(H.rel .. "/openspec/litmus-tests/litmus-a.yaml", LITMUS)
-local hash = T:run{ SH, "-s", "--", H.abs .. "/openspec/litmus-tests/litmus-a.yaml", stdin = 'if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1"; else shasum -a 256 <"$1"; fi\n' }
-local DIGEST = (hash.stdout or ""):match("^%x+")
-local function green() fs.write(W.rel .. "/log.jsonl", '{"ts":"2026-09-26T01:00:00Z","host":"fixture","step":"' .. L .. 'a-file","status":"pass","digest":"' .. DIGEST .. '"}\n') end
+local litmus_hash = T:run{ SH, "-s", "--", H.abs .. "/openspec/litmus-tests/litmus-a.yaml", stdin = 'if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1"; else shasum -a 256 <"$1"; fi\n' }
+local DIGEST = (litmus_hash.stdout or ""):match("^%x+")
+local function green() fs.write(W.rel .. "/log.jsonl", '{"ts":"2026-09-26T01:00:00Z","host":"fixture","step":"' .. L .. 'a-file","status":"pass","digest":"' .. DIGEST .. '","spec":"alpha","spec_digest":"' .. hash.sha256(fs.read(H.rel .. "/openspec/specs/alpha/spec.md")) .. '","passed_steps":["s"]}\n') end
 local function ungreen() fs.write(W.rel .. "/log.jsonl", "") end
 local function run(arg, script)
     local argv = { PLAN, "script", "run", script or ROOT .. "/scripts/lua/check-centicolon-ratchet.lua" }
@@ -75,12 +77,16 @@ T:arm("3 --no-snapshot reports the loss and does not swallow it", #w1.warns == 1
 x = run()
 T:arm("4 a lost satisfaction warns by id and exits 0", says(x, " satisfied=0 ", " lost=1 ", " regime=lost (advisory)") and x.warned == lost(true, ID_A), x.why)
 green(); run()
-spec("abc"); x = run()
+spec("abc"); green(); x = run() -- the pass re-recorded against the edited spec (an old spec_digest is spec-changed)
 T:arm("5 an added requirement is scope, not a warning", says(x, " denominator=3 added=1 retired=0 lost=0 ", " regime=scope-added (advisory)") and #x.warns == 0, x.why)
-spec("ac"); x = run()
+spec("ac"); green(); x = run()
 T:arm("6 one removed with no record is lost (vanished), by id", says(x, " retired=0 lost=1 ") and x.warned == lost(false, ID_B), x.why)
+-- 2860-wp5r: that loss now stays reported until it is restored or recorded, so
+-- record it (as a real removal would) before the next arm reads the baseline.
+fs.mkdir(H.rel .. "/openspec/changes/drop-b"); fs.write(H.rel .. "/openspec/changes/drop-b/proposal.md", "Removes requirement aaaa000b (Req b).\n")
+green(); run()
 fs.mkdir(H.rel .. "/openspec/changes/drop-c"); fs.write(H.rel .. "/openspec/changes/drop-c/proposal.md", "Removes requirement aaaa000c (Req c).\n")
-spec("a"); x = run()
+spec("a"); green(); x = run()
 T:arm("7 one removed with an openspec/changes record is retired", says(x, " retired=1 lost=0 ", " regime=retired (advisory)") and #x.warns == 0, x.why)
 fs.mkdir(H.rel .. "/openspec/specs/beta")
 fs.write(H.rel .. "/openspec/specs/beta/spec.md", "status: active\n\n### Requirement: Beta one\n<!-- req-id: bbbb0001 -->\n\n#### Scenario: B1\n\n#### Scenario: B2\n")
@@ -101,11 +107,26 @@ T:arm("9 a CRLF, mixed-whitespace snapshot still shows a downgrade", says(x, " r
 green(); run(); mangle("\t"); x = run("--no-snapshot")
 T:arm("10 and is monotone when nothing changed", says(x, " regime=monotone (advisory)") and #x.warns == 0, x.why)
 
-fs.mkdir(W.rel .. "/scripts/lua")
+-- 2860-wp5r: a loss must not become the next run's baseline. Three snapshotting
+-- runs with the credit still gone all name it; restoring it clears the warning.
+green(); run(); ungreen()
+local l1, l2, l3 = run(), run(), run()
+T:arm("14 a lost credit is reported on every run until restored, not once",
+    l1.warned == lost(true, ID_A) and l2.warned == lost(true, ID_A) and l3.warned == lost(true, ID_A)
+    and says(l3, " lost=1 ", " regime=lost (advisory)"), l1.warned .. " / " .. l2.warned .. " / " .. l3.warned)
+green(); x = run()
+T:arm("15 restoring the credit clears the loss", says(x, " lost=0 ", " regime=monotone (advisory)") and #x.warns == 0, x.why)
+spec("ab"); green(); x = run()
+T:arm("16 control: a run with no loss still advances last.txt (the added requirement is in it)",
+    says(x, " added=1 ", " lost=0 ") and text.contains(fs.read(LAST), ID_B), x.why)
+spec("a"); green(); run() -- b leaves again, retired by drop-b's record
+
+fs.mkdir(W.rel .. "/scripts/lua"); fs.mkdir(W.rel .. "/lib/lua")
+T:must{ "cp", "-R", ROOT .. "/lib/lua/common", W.abs .. "/lib/lua/" }
 fs.write(W.rel .. "/scripts/lua/check-centicolon-ratchet.lua", fs.read("scripts/lua/check-centicolon-ratchet.lua"))
 local PORT = W.abs .. "/scripts/lua/check-centicolon-ratchet.lua"
 local function graded(artifact, says_)
-    fs.write(W.rel .. "/scripts/centicolon-grade.sh", "#!/usr/bin/env bash\nmkdir -p \"$TILLANDSIAS_REPO_ROOT/target/centicolon\"\nprintf '%s' '" .. artifact .. "' >\"$TILLANDSIAS_REPO_ROOT/target/centicolon/grade.json\"\nprintf '%s\\n' '" .. says_ .. "'\n")
+    fs.write(W.rel .. "/scripts/lua/centicolon-grade.lua", ("fs.mkdir('target/centicolon')\nfs.write('target/centicolon/grade.json', %q)\nout.line(%q)\nverdict.ok('fake')\n"):format(artifact, says_))
     return run(nil, PORT)
 end
 local OKV = "ok:centicolon-grade:R=1 satisfied=1 denominator=1 declared=0 traced=0 positively_tested=1 records=1"

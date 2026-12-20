@@ -1,0 +1,34 @@
+# @trace spec:forge-environment-discoverability, order:2948-3spn
+#
+# yoga e2e #2549 (2026-12-18): experts_retrieve "which branch does Linux
+# checkpoint to" returned the same section from AGENTS.md, CODEX.md and
+# GEMINI.md; the local model read three agreeing copies as ambiguity and never
+# answered. Red on linux-next before 2948-3spn (the arms do not compile there:
+# source_authority, the authority field and also_in did not exist).
+name: litmus:experts-retrieve-authority
+spec: forge-environment-discoverability
+phase: pre-build
+description: experts_retrieve orders near-ties by source authority (methodology/openspec specs over cheatsheets/plan over code over root agent-instruction pointers) without touching scores or floors, collapses near-duplicate sections from different files into one result with also_in, leaves an unrelated code-only ranking unchanged, and answers the same query byte-identically twice
+severity: medium
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-plan
+  - cargo is available in PATH
+
+critical_path:
+  - step: "the methodology chunk outranks three agent-file copies, which collapse to one entry with also_in; exact mode is not ambiguous; a control ranking is unchanged; the same query twice is byte-identical; tiers follow the path"
+    command: "cargo test -p tillandsias-plan --lib -- pipeline::tests::retrieve_authority_"
+    timeout_ms: 900000
+
+observability:
+  traces:
+    - "@trace spec:forge-environment-discoverability"
+  expected_log: "test result: ok. 5 passed"
+  log_fields:
+    spec: "forge-environment-discoverability"
+    test: "experts-retrieve-authority"
+
+rollback:
+  on_failure: "inspect source_authority, collapse_near_duplicates and above_floor_first_weighted in crates/tillandsias-plan/src/pipeline.rs"
+  command: "grep -n '2948-3spn' crates/tillandsias-plan/src/pipeline.rs"

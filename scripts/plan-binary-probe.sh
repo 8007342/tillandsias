@@ -26,6 +26,19 @@
 # `resolve_plan_binary` prints the path and exits 0, or prints nothing and
 # returns 1. It never prints a verdict — the caller owns its own grammar.
 
+# The main checkout's release path, without .exe, when cwd is a linked worktree; else nothing.
+_pbp_main_release() {
+    local gitdir="" main
+    [ -f .git ] || return 0
+    read -r gitdir < .git || true
+    gitdir="${gitdir%$'\r'}"
+    case "$gitdir" in "gitdir: "*/.git/worktrees/*) ;; *) return 0 ;; esac
+    main="${gitdir#gitdir: }"
+    main="${main%/.git/worktrees/*}"
+    case "$main" in /*|[A-Za-z]:*) ;; *) main="$PWD/$main" ;; esac
+    printf '%s\n' "$main/target/release/tillandsias-plan"
+}
+
 # Print the first candidate that actually runs. `.exe` first: on the host where
 # both exist, that is the runnable one.
 resolve_plan_binary() {
@@ -111,12 +124,30 @@ resolve_plan_binary() {
     # check-plan-binary-current.sh keeps in ~/.local/bin): lenovinha 2026-11-26,
     # three ci-release litmus red on one worktree only. Debug still answers when
     # nothing else runs. Fixture: test-plan-binary-probe-release-over-debug.lua.
+    #
+    # ORDER 2815-heta — THE RUNNER build.sh ALREADY RESOLVED, BEFORE ANY target/.
+    # _run_lua_decider hands every decider its runner as
+    # TILLANDSIAS_SCRIPT_RUNNER_BIN (1570-mxcg). A worktree with no target/ has
+    # no other candidate, and the litmus runner refused blocked:litmus-no-plan-
+    # binary while the decider beside it ran fine. Judged like every candidate
+    # here (it must answer `capabilities`), unlike the explicit override above.
+    #
+    # ORDER 2527-pbin — A LINKED WORKTREE FALLS BACK TO THE MAIN CHECKOUT'S RELEASE.
+    # It has no target/ of its own until something builds there, so every hook run
+    # from one refused no-plan-binary beside a working binary. A linked worktree's
+    # .git is a FILE naming <main>/.git/worktrees/<name>; read here without git,
+    # which a caller's PATH may lack. After PATH, before any debug build.
+    local main_rel
+    main_rel="$(_pbp_main_release)"
     for candidate in \
+        ${TILLANDSIAS_SCRIPT_RUNNER_BIN:+"$TILLANDSIAS_SCRIPT_RUNNER_BIN"} \
         ${ctd:+"$ctd/release/tillandsias-plan"} \
         ${ctd:+"$ctd/release/tillandsias-plan.exe"} \
         ./target/release/tillandsias-plan \
         ./target/release/tillandsias-plan.exe \
         "$(command -v tillandsias-plan 2>/dev/null)" \
+        ${main_rel:+"$main_rel"} \
+        ${main_rel:+"$main_rel.exe"} \
         ${ctd:+"$ctd/debug/tillandsias-plan"} \
         ${ctd:+"$ctd/debug/tillandsias-plan.exe"} \
         ./target/debug/tillandsias-plan \
@@ -160,6 +191,12 @@ resolve_plan_binary() {
             case "$candidate" in
                 ./*) candidate="$PWD/${candidate#./}" ;;
             esac
+            # 2971-qb88: say on stderr when another checkout's binary answers.
+            if [ "${candidate%.exe}" = "$main_rel" ]; then
+                "$candidate" validator-surface-hash --check >/dev/null 2>&1 \
+                    && echo "note:plan-binary-borrowed:current:$candidate" >&2 \
+                    || echo "note:plan-binary-borrowed:stale:$candidate" >&2
+            fi
             printf '%s\n' "$candidate"
             return 0
         fi
@@ -354,7 +391,13 @@ ensure_fresh_plan_binary() {
         _pbp_cargo_build || return 1
         bin="$(resolve_plan_binary)" || return 1
     fi
-    if ! plan_binary_is_stale "$bin"; then
+    # 2527-pbin: the main checkout's binary was built from ANOTHER tree, so its mtime
+    # says nothing about this one; it must vouch for this surface by content.
+    local _pbp_borrowed=""
+    case "${bin%.exe}" in
+        "$(_pbp_main_release)") "$bin" validator-surface-hash --check >/dev/null 2>&1 || _pbp_borrowed=stale ;;
+    esac
+    if [ -z "$_pbp_borrowed" ] && ! plan_binary_is_stale "$bin"; then
         printf '%s\n' "$bin"
         return 0
     fi
@@ -510,4 +553,57 @@ resolve_target_binary() {
         done
     done
     return 1
+}
+
+# ── plan_lua_run: THE launcher for a Lua script (order 2770-4fk6) ────────────
+#
+#   plan_lua_run [--helper] <script.lua> [-- args...]
+#
+# Resolves the runner ONCE per shell, then either runs the script (its own
+# stdout, stderr and exit code, untouched) or prints ONE line on stdout and
+# returns 3:
+#   could-not-run:lua-host:<name>:no-plan-binary     nothing resolves
+#   could-not-run:lua-host:<name>:no-script-runner   the binary predates `script`
+#   could-not-run:lua-host:<name>:stale-plan-binary  crate sources are newer than it
+# <name> is the script's basename without .lua.
+#
+# WHY: each of local-ci.sh's ~22 launch sites resolved the binary its own way,
+# and a missing or stale host fell through as an empty command or an empty
+# report. Measured in source: the dead-env check then archived "pass"
+# ("treated as advisory-clean") when the runner never ran.
+#
+# A TILLANDSIAS_PLAN_BIN override skips the staleness test, as
+# ensure_fresh_plan_binary does: the caller named the binary. Call from the
+# repo root, the same contract as resolve_plan_binary.
+_pbp_lua_host() {
+    if [ "${_PBP_LUA_KEY-unset}" = "${TILLANDSIAS_PLAN_BIN-}" ] && [ -n "${_PBP_LUA_HOST:-}${_PBP_LUA_WHY:-}" ]; then
+        return 0
+    fi
+    _PBP_LUA_KEY="${TILLANDSIAS_PLAN_BIN-}"
+    _PBP_LUA_HOST="" _PBP_LUA_WHY=""
+    local bin
+    if ! bin="$(resolve_plan_binary)" || [ -z "$bin" ]; then
+        _PBP_LUA_WHY="no-plan-binary"; return 0
+    fi
+    case "$bin" in /*) ;; *) bin="$PWD/${bin#./}" ;; esac
+    if ! plan_binary_has "$bin" script; then
+        _PBP_LUA_WHY="no-script-runner"; return 0
+    fi
+    if [ -z "${TILLANDSIAS_PLAN_BIN:-}" ] && [ -d crates/tillandsias-plan ] && plan_binary_is_stale "$bin"; then
+        _PBP_LUA_WHY="stale-plan-binary"; return 0
+    fi
+    _PBP_LUA_HOST="$bin"
+}
+plan_lua_run() {
+    local helper=""
+    if [ "${1:-}" = "--helper" ]; then helper="--helper"; shift; fi
+    local script="${1:-}"
+    [ -n "$script" ] && shift
+    local name="${script##*/}"; name="${name%.lua}"
+    _pbp_lua_host
+    if [ -z "$_PBP_LUA_HOST" ]; then
+        printf 'could-not-run:lua-host:%s:%s\n' "${name:-<none>}" "$_PBP_LUA_WHY"
+        return 3
+    fi
+    "$_PBP_LUA_HOST" script run $helper "$script" "$@"
 }

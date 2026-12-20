@@ -1,6 +1,6 @@
 -- @trace spec:default-image, spec:forge-as-only-runtime
 -- @trace spec:cli-diagnostics, spec:runtime-diagnostics-stream
--- @env HOME CARGO_HOME CARGO_TARGET_DIR
+-- @env HOME CARGO_HOME CARGO_TARGET_DIR PATH
 -- preflight: serial — cargo-builds the tillandsias-policy binary into the shared target/ that other guards execute
 --
 -- distill-forge-diagnostics.lua — PORTED from distill-forge-diagnostics.sh:
@@ -29,7 +29,7 @@ if not top.ok or ROOT == "" then ROOT = "." end
 local function runs(bin, a) local p = proc.run{ argv = { bin, a }, timeout_ms = 60000 }; return p.code ~= nil and p.code ~= 126 and p.code ~= 127, p end
 local cargo = require("common.cargosites").resolve(function(bin) return (runs(bin, "--version")) end)
 if not cargo then
-    verdict.emit("skip:distill-forge-diagnostics:cargo-absent (no toolchain on this host; nothing distilled)", 0)
+    verdict.emit("skip:distill-forge-diagnostics:cargo-absent (no toolchain on this host; nothing distilled; " .. require("common.cargosites").searched() .. ")", 0)
 end
 
 local b = proc.run{ argv = { cargo, "build", "--quiet", "--manifest-path", ROOT .. "/Cargo.toml", "-p", "tillandsias-policy" },

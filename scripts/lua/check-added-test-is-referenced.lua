@@ -38,6 +38,7 @@
 --   ok:added-test-referenced:<n> checked standing=<n> surfaces=<n>          exit 0
 --   advisory:added-test-unreferenced:<n> standing=<n> surfaces=<n>         exit 0
 --   violation:added-test-unreferenced:<n>                                  exit 1 (enforce) / 2 (no manifest)
+--   refused:added-test-referenced:git-could-not-run                       exit 1 (2768-ys8s)
 --
 -- Pinned by litmus:added-test-is-referenced-shape.
 
@@ -111,9 +112,19 @@ for _, n in ipairs(fs.list("scripts") or {}) do
     if n:match("^test%-.*%.sh$") and not referenced(n, "shell") then standing = standing + 1 end
 end
 
+-- 2768-ys8s (common.proc pilot): git's outcome is typed. "failed" is git's
+-- answer (rev-parse: the ref does not exist; diff: no such ref), and keeps
+-- today's meaning. "could-not-run" (git missing, timed out, killed, clipped)
+-- is NO answer, and refuses: before this, `r.code == 0` read a git that never
+-- started as "base ref unavailable" and the guard printed ok.
+local cp = require "common.proc"
 local function git(...)
-    local r = proc.run{ argv = { "git", ... }, timeout_ms = 120000 }
-    return r.code == 0, r.stdout or ""
+    local r = cp.run{ argv = { "git", ... }, timeout_ms = 120000 }
+    if r.outcome == "could-not-run" then
+        log.raw("REFUSED: git " .. table.concat({ ... }, " ") .. " could not run: " .. r.why .. "\n")
+        verdict.emit("refused:added-test-referenced:git-could-not-run", 1)
+    end
+    return r.outcome == "ran", r.stdout or ""
 end
 if not git("rev-parse", "--verify", "--quiet", base_ref .. "^{commit}") then
     log.raw("  note: base ref '" .. base_ref .. "' unavailable — added-test enforcement skipped\n")

@@ -182,7 +182,7 @@ end
 local function host_label()
     local h = getenv("TILLANDSIAS_DESLOP_HOST")
     if h then return h end
-    -- ONE host label for the fleet: the shared probe mo-full-attest.sh also uses (743-mgf3).
+    -- ONE host label for the fleet: the shared probe mo-full-attest.lua also uses (743-mgf3).
     local r = proc.run{ argv = { SH, "-s" }, cwd = ROOT, timeout_ms = 30000,
         stdin = '. scripts/agent-identity.sh 2>/dev/null && command -v tillandsias_node_name >/dev/null 2>&1 && tillandsias_node_name\n' }
     h = text.trim(r.stdout or "")

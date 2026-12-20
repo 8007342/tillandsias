@@ -1,0 +1,132 @@
+packets:
+  - packet_id: port-forge-findings-persisted-and-mcp-surface-to-lua
+    order: 2761-h4fg
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt]
+    estimated_hours: 4
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the shell-to-lua counter falling by the ported items, with fixtures running each port"
+    owned_files: [scripts/lua/check-forge-findings-persisted.lua, scripts/lua/check-mcp-surface.lua, scripts/lua/test-forge-findings-persisted.lua]
+    title: |
+      Port check-forge-findings-persisted.sh and check-mcp-surface.sh to scripts/lua, and bootstrap-allowlist check-no-competing-gate.sh by coordinator ruling (PR #2249)
+    context: |
+      Fleet-pass debt work on yoga, 2026-12-10, coordinator macuahuitl-fedora. The row was not filed when the order was minted;
+      filed after the fact because check-order-citations-resolve reddened #2253's train on the missing packet.
+    exit_criteria:
+      - both .sh deleted and every caller (build.sh, gate step 279, litmus, startup-context templates) repointed and green
+  - packet_id: port-mcp-live-build-and-test-baseline-to-lua
+    order: 2763-gz9t
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt]
+    estimated_hours: 4
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the shell-to-lua counter falling by the ported items, with fixtures running each port"
+    owned_files: [scripts/lua/check-mcp-live-build.lua, scripts/lua/check-test-baseline.lua, scripts/lua/test-check-test-baseline.lua]
+    title: |
+      Port check-mcp-live-build.sh and check-test-baseline.sh to scripts/lua, and allowlist plan-binary-current and release-asset (PR #2253)
+    context: |
+      Fleet-pass debt work on yoga, 2026-12-10. Filed after the fact: check-order-citations-resolve reddened #2253's train on the missing packet.
+    exit_criteria:
+      - both .sh deleted and every caller (build.sh, gate-changed.sh, project-info.sh, litmus) repointed and green
+  - packet_id: port-check-mo-full-attestations-to-lua-with-parity
+    order: 2764-phiz
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt]
+    estimated_hours: 3
+    observed_by: yoga
+    unscoreable: "stage 1 of a staged port; the closure is the parity fixture running the .sh beside the Lua and agreeing"
+    owned_files: [scripts/lua/check-mo-full-attestations.lua, scripts/lua/test-check-mo-full-attestations.lua]
+    title: |
+      check-mo-full-attestations.sh to Lua, stage 1 of 2: the Lua plus a parity fixture, the .sh kept (PR #2265)
+    context: |
+      Staging by coordinator ruling (macuahuitl-fedora 2026-12-10): stage 2 is 2764-sbrf.
+    exit_criteria:
+      - the parity fixture runs both on the same ledgers and requires the same verdict, wired into build.sh
+  - packet_id: retire-check-mo-full-attestations-sh
+    order: 2764-sbrf
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt]
+    estimated_hours: 3
+    observed_by: yoga
+    depends_on: [port-check-mo-full-attestations-to-lua-with-parity]
+    unscoreable: "stage 2 of a staged port; the closure is the .sh deleted with every pin repointed and a second-regime (darwin) run recorded"
+    owned_files: [scripts/hooks/pre-push-local-gate.sh, scripts/lua/test-pre-push-mo-full-lane.lua, scripts/gate-steps.d/848-check-mo-full-attestations.step]
+    title: |
+      check-mo-full-attestations.sh to Lua, stage 2 of 2: repoint the pre-push lane, litmus and step 848, refuse a missing or stale runner by name, delete the .sh (PR #2266)
+    context: |
+      Darwin second regime recorded from tlatoanis-macbook-air at bf08a4008. Stays draft until #2265 is on trunk.
+    exit_criteria:
+      - the .sh deleted, the pre-push lane refusing by name when the Lua runner is missing or stale, step 848 green on two regimes
+  - packet_id: port-test-image-build-convergence-to-lua-with-parity
+    order: 2765-38p7
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt, litmus]
+    estimated_hours: 3
+    observed_by: yoga
+    unscoreable: "stage 1 of a staged port; the closure is the parity fixture agreeing with the .sh on every world, refusals for their named reason"
+    owned_files: [scripts/lua/test-image-build-convergence.lua, scripts/lua/test-image-build-convergence-parity.lua]
+    title: |
+      test-image-build-convergence.sh to Lua, stage 1 of 2: the Lua plus a six-world parity fixture asserting each refusal's reason (PR #2268)
+    context: |
+      Same staging as 2764-phiz by coordinator ruling. Stage 2 is 2766-sk43.
+    exit_criteria:
+      - the parity fixture wired into build.sh, and each no-op mutation of the Lua's assertions failing exactly its world
+  - packet_id: retire-test-image-build-convergence-sh
+    order: 2766-sk43
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt, litmus]
+    estimated_hours: 3
+    observed_by: yoga
+    depends_on: [port-test-image-build-convergence-to-lua-with-parity]
+    unscoreable: "stage 2 of a staged port; the closure is the .sh deleted with the kill-safety and hermetic fixtures and both litmus green against the Lua"
+    owned_files: [scripts/lua/test-litmus-tracked-file-kill-safety.lua, scripts/lua/test-litmus-fake-podman-hermetic.lua, openspec/litmus-tests/litmus-image-build-convergence-shape.yaml, openspec/litmus-tests/litmus-fake-podman-direct-invocation-safety.yaml]
+    title: |
+      test-image-build-convergence.sh to Lua, stage 2 of 2: kill-safety fixture SIGKILLs a real Lua run, repoint hermetic fixture and two litmus, delete the .sh (PR #2271)
+    context: |
+      Stacked on #2268; draft until it lands.
+    exit_criteria:
+      - the .sh deleted; kill-safety, hermetic and both litmus green against the Lua
+  - packet_id: common-proc-typed-process-outcome
+    order: 2768-ys8s
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [lua, debt]
+    estimated_hours: 3
+    observed_by: yoga
+    unscoreable: "a library plus one pilot; the closure is the pilot refusing a git that cannot run (a reverted pilot reproducing the false green) and a shrink-only floor of the rest"
+    owned_files: [lib/lua/common/proc.lua, scripts/lua/check-added-test-is-referenced.lua, scripts/lua/test-common-proc-outcome.lua, scripts/lua/check-proc-outcome-ratchet.lua, scripts/portability/proc-outcome-unread-floor.txt]
+    title: |
+      common.proc types a proc.run outcome once (ran / failed / could-not-run); pilot check-added-test-is-referenced.lua printed ok when git could not spawn (PR #2275)
+    context: |
+      Coordinator steering 2026-12-10 item 1 (triage report R1), confirmed in source and by measurement before the fix.
+      The shrink-only floor holds 58 deciders; the report's 91 was not reproduced. No mass porting until the launcher and common.shell/common.git pilots land.
+    exit_criteria:
+      - the pilot refuses refused:added-test-referenced:git-could-not-run with no git on PATH, pinned by a fixture
+      - check-proc-outcome-ratchet.lua wired, with its floor only shrinking

@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: expert-synthesis-timeout-is-cached
+    field: status
+    value: in_progress
+    ts: "2026-12-11T00:54:10Z"
+    host: memo
+events:
+  - packet_id: expert-synthesis-timeout-is-cached
+    event: {type: claimed, ts: "2026-12-11T00:54:10Z", host: memo, summary: "claimed by memo on work/2768-hdq8: never cache a timed-out or degraded synthesis (change local-experts-router-pipeline task 1.1, R11)"}

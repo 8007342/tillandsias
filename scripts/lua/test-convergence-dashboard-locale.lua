@@ -1,4 +1,4 @@
--- @trace order:1191-vrjf, order:2232-k8jc
+-- @trace order:1191-vrjf, order:2232-k8jc, order:2905-d3b5
 --
 -- The dashboard renderer's output must be BYTE-IDENTICAL whatever numeric
 -- locale the caller runs it under. Not merely exit 0: a comma-decimal locale
@@ -25,7 +25,9 @@
 --        | violation:convergence-dashboard-locale:<n> failed
 
 local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
-local R = root .. "/scripts/update-convergence-dashboard.sh"
+local R = root .. "/scripts/lua/update-convergence-dashboard.lua"
+local PB = require("common.fixture").plan_binary()
+if PB == "" then verdict.emit("could-not-run:convergence-dashboard-locale:no-plan-binary", 3) end
 local rel = "target/plan-scratch/dashboard-locale-" .. tostring(time.now_ms())
 local work = root .. "/" .. rel
 proc.run{ argv = { "mkdir", "-p", work } }
@@ -57,7 +59,7 @@ local function render(d, locale_env)
         METRICS_SAMPLE = work .. "/no-such-metrics.json", TERMINAL_PREVIEW = "0",
     }
     for k, v in pairs(locale_env) do e[k] = v end
-    local r = proc.run{ argv = { "bash", R }, cwd = root, env = e, timeout_ms = 120000 }
+    local r = proc.run{ argv = { PB, "script", "run", R }, cwd = root, env = e, timeout_ms = 120000 }
     local lines = text.lines((r.stdout or "") .. (r.stderr or ""))
     local last = ""
     for i = #lines, 1, -1 do if lines[i] ~= "" then last = lines[i]; break end end

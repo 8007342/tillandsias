@@ -524,7 +524,7 @@ pub fn load_or_probe(effective_tier: &str) -> CapabilityDocument {
 }
 
 /// Order 852-dk9z. Publication must never be able to emit a cached document.
-/// `scripts/host-capability-probe.sh` takes this path, so a published capability
+/// `scripts/lua/host-capability-probe.lua` takes this path, so a published capability
 /// row is fresh BY CONSTRUCTION rather than by the operator having remembered to
 /// clear a cache directory first.
 // @trace order:852-dk9z, spec:accel-capability-probe
@@ -2567,7 +2567,7 @@ impl std::fmt::Display for FingerprintRefusal {
 /// identifiable. The bar is that SOMETHING beyond a placeholder CPU name
 /// separates this host from another.
 ///
-/// @trace scripts/hardware-fingerprint.sh (the sibling implementation, whose
+/// @trace scripts/lua/hardware-fingerprint.lua (the sibling implementation, whose
 /// `compare` mode exists to REFUSE a twin claim rather than bless one)
 pub fn hardware_fingerprint_checked(
     doc: &CapabilityDocument,
@@ -3130,6 +3130,11 @@ const INFERENCE_CONTAINER_CANDIDATES: [&str; 2] =
 /// diligence.
 pub(crate) fn resolve_inference_container() -> Option<String> {
     let exists = |name: &str| -> bool {
+        // 2755-qxiv: off the podman seam a test thread never reaches a binary.
+        #[cfg(test)]
+        if !crate::runtime_assets::holds_podman_seam() {
+            return false;
+        }
         tillandsias_podman::podman_cmd_sync()
             .args(["container", "exists", name])
             .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
@@ -3175,6 +3180,13 @@ fn inference_container_override(raw: Option<&str>) -> Option<String> {
 /// readiness probe already learned. Any non-success exit reads as "could not
 /// ask" - `None`, not an empty answer.
 pub(crate) fn inference_container_exec(container: &str, args: &[&str]) -> Option<String> {
+    // 2755-qxiv: off the podman seam a test thread never reaches a binary
+    // (the 2696-sz78 rule). build_opencode_forge_args probes from argv tests
+    // that hold no lock, and TILLANDSIAS_PODMAN_BIN may be another test's stub.
+    #[cfg(test)]
+    if !crate::runtime_assets::holds_podman_seam() {
+        return None;
+    }
     let mut cmd = tillandsias_podman::podman_cmd_sync();
     cmd.args(["exec", container]);
     cmd.args(args);
@@ -3323,6 +3335,82 @@ pub(crate) fn browser_gpu_devices() -> Vec<String> {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn browser_gpu_devices() -> Vec<String> {
     browser_gpu_device_list(false, false, &[])
+}
+
+/// ORDER 2842-kahu: what a visible browser window needs on a WSL2 host to
+/// render on the GPU through D3D12 instead of llvmpipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WslBrowserGpu {
+    /// `/dev/dxg` plus every `/dev/dri/card*` node.
+    pub devices: Vec<String>,
+    /// The gids that own those card nodes, read from the VM (never constants).
+    pub gids: Vec<u32>,
+}
+
+/// ORDER 2842-kahu, pure. MEASURED on doris 2026-12-12 (Radeon 890M, rootful
+/// podman in the tillandsias VM, chromium-framework v56.12.12.1 headless, ANGLE
+/// gl-egl, the window's hardening flags, uid 1000, with and without keep-id):
+///
+/// ```text
+///   renderD128 only (today)                          -> llvmpipe
+///   + /dev/dxg + /usr/lib/wsl:ro + LD_LIBRARY_PATH   -> GPU process exit 11
+///   + card0, no group                                 -> GPU process exit 11
+///   + card0 + the gid owning card0 (video)            -> D3D12 (AMD Radeon 890M)
+///   dxg + tree with no /dev/dri at all                -> GPU process exit 11
+/// ```
+///
+/// So the delivery is all-or-nothing: `/dev/dxg`, the `/usr/lib/wsl` tree and
+/// at least one card node, or nothing. A half delivery crashes the GPU process
+/// and loses WebGL, which is worse than today's software rendering. Detection
+/// is the two WSL paths themselves, never a host-OS flag (793-zumy's rule):
+/// neither exists on bare-metal Linux or in the macOS VM.
+pub(crate) fn wsl_browser_gpu_from(
+    dxg_present: bool,
+    wsl_tree_present: bool,
+    cards: &[(String, u32)],
+) -> Option<WslBrowserGpu> {
+    if !(dxg_present && wsl_tree_present) || cards.is_empty() {
+        return None;
+    }
+    let mut devices = vec!["/dev/dxg".to_string()];
+    let mut gids = Vec::new();
+    for (node, gid) in cards {
+        devices.push(node.clone());
+        if *gid != 0 && !gids.contains(gid) {
+            gids.push(*gid);
+        }
+    }
+    Some(WslBrowserGpu { devices, gids })
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn wsl_browser_gpu() -> Option<WslBrowserGpu> {
+    use std::os::unix::fs::MetadataExt;
+    let mut cards: Vec<(String, u32)> = std::fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("card") {
+                return None;
+            }
+            let path = format!("/dev/dri/{name}");
+            let gid = std::fs::metadata(&path).ok()?.gid();
+            Some((path, gid))
+        })
+        .collect();
+    cards.sort();
+    wsl_browser_gpu_from(
+        std::path::Path::new("/dev/dxg").exists(),
+        std::path::Path::new("/usr/lib/wsl").is_dir(),
+        &cards,
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn wsl_browser_gpu() -> Option<WslBrowserGpu> {
+    wsl_browser_gpu_from(false, false, &[])
 }
 
 #[cfg(target_os = "linux")]
@@ -3492,6 +3580,15 @@ fn read_gpu_memory_evidence(pci_addr: &str) -> GpuMemoryEvidence {
     }
 }
 
+/// The first NVIDIA card's memory model, from its PCI evidence (964-r98h).
+#[cfg(target_os = "linux")]
+pub(crate) fn nvidia_memory_model() -> Option<&'static str> {
+    drm_cards()
+        .into_iter()
+        .find(|(_, vendor_id, _)| vendor_id == "0x10de")
+        .and_then(|(pci, _, _)| memory_model_from_evidence(&read_gpu_memory_evidence(&pci)))
+}
+
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 /// A device's own VRAM in GiB, or `None` (order 1903-6hkw).
@@ -3625,7 +3722,7 @@ fn gb_cell(gb: f64) -> String {
 /// an honest `None`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // @trace order:964-r98h, spec:accel-capability-probe
-fn largest_prefetchable_bar(resource_file: &str) -> u64 {
+pub(crate) fn largest_prefetchable_bar(resource_file: &str) -> u64 {
     const PCI_PREFETCHABLE: u64 = 0x8;
     let hex = |t: &str| u64::from_str_radix(t.trim_start_matches("0x"), 16).ok();
     resource_file
@@ -3751,13 +3848,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
             // one that shows why that matters — the NVIDIA card exports no
             // `mem_info_vram_total` at all, so it is classified from its 8 GiB
             // prefetchable BAR, which is evidence, or it is not classified.
-            let nvidia_memory_model = drm_cards()
-                .into_iter()
-                .find(|(_, vendor_id, _)| vendor_id == "0x10de")
-                .and_then(|(pci_addr, _, _)| {
-                    memory_model_from_evidence(&read_gpu_memory_evidence(&pci_addr))
-                })
-                .map(|m| m.to_string());
+            let nvidia_memory_model = nvidia_memory_model().map(|m| m.to_string());
             gpus.push(DeviceRecord {
                 device_class: "gpu".to_string(),
                 vendor: "nvidia".to_string(),
@@ -3790,7 +3881,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
         // NVIDIA dGPU was invisible to the matrix — and hardcoded vendor
         // "amd" for whatever it hit. /sys/class/drm/card*/device carries the
         // real vendor id and driver, so nothing here substring-matches prose
-        // (the comp-ATI-ble trap; see scripts/derive-host-identity.sh).
+        // (the comp-ATI-ble trap; see lib/lua/common/host_identity.lua).
         let rocm_gfx = rocm_gfx_present();
         let kfd = Path::new("/dev/kfd").exists();
         let intel_rt = intel_compute_runtime_present();
@@ -4652,7 +4743,7 @@ fn resolve_host_id() -> (String, String) {
 /// nothing wrong in the tree. Taking the input here deletes the shared global
 /// from the tests instead of scheduling around it; production reads the
 /// environment exactly once, in `resolve_host_id`.
-fn resolve_host_id_from(input: Option<&str>) -> (String, String) {
+pub(crate) fn resolve_host_id_from(input: Option<&str>) -> (String, String) {
     if let Some(v) = input
         && let Some(id) = normalize_node_name(v)
     {
@@ -4723,6 +4814,13 @@ fn enumerate_engines() -> Vec<EngineRecord> {
 /// (order 850-bif2). `podman` absent or failing reads as "no image" — an
 /// engine we cannot prove is an engine we do not claim.
 fn inference_image_present() -> bool {
+    // 2755-qxiv: off the podman seam a test thread never reaches a binary
+    // (the 2696-sz78 rule). build_opencode_forge_args probes from argv tests
+    // that hold no lock, and TILLANDSIAS_PODMAN_BIN may be another test's stub.
+    #[cfg(test)]
+    if !crate::runtime_assets::holds_podman_seam() {
+        return false;
+    }
     tillandsias_podman::podman_cmd_sync()
         .args(["images", "--format", "{{.Repository}}"])
         .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
@@ -6884,7 +6982,7 @@ mod tests {
     /// string is IDENTICAL on both hosts and a fingerprint resting on it would
     /// bless a false twin — and every accel number keyed on that control would
     /// have silently inherited a hardware difference. The CPU fields are what
-    /// actually separate them. `scripts/hardware-fingerprint.sh` documents the
+    /// actually separate them. `scripts/lua/hardware-fingerprint.lua` documents the
     /// same trap; this is the Rust side of it.
     #[test]
     fn fingerprint_separates_the_hosts_the_fleet_called_twins() {
@@ -8670,7 +8768,7 @@ GPU1:
     /// something.
     ///
     /// The packet names scripts/test-capability-row-check.sh as the home for
-    /// this. It is not: that fixture drives check-capability-row.sh and tests
+    /// this. It is not: that fixture drives check-capability-row.lua and tests
     /// whether a row is PRESENT and FRESH, which is a different property from
     /// how a device is CLASSIFIED, and it cannot reach this decision without
     /// fabricating a sysfs tree for the Rust probe to walk. The discriminator

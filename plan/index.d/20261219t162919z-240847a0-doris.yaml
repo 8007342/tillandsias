@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: enclave-service-health-fixture-failed-once-and-i-destroyed-the-evidence
+    field: status
+    value: completed
+    ts: "2026-12-19T16:29:19Z"
+    host: doris
+
+events:
+  - packet_id: enclave-service-health-fixture-failed-once-and-i-destroyed-the-evidence
+    event:
+      type: completed
+      ts: "2026-12-19T16:29:19Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 5fcc3bc04 test-enclave-service-health.lua ok
+  - packet_id: enclave-service-health-fixture-failed-once-and-i-destroyed-the-evidence
+    event:
+      type: note
+      ts: "2026-12-19T16:29:19Z"
+      host: doris
+      summary: |-
+        The fixture is Lua now: a failing arm prints its name and the run ends with a violation. 22 arms pass on doris, 2026-12-19. The one-off failure itself was never identified.

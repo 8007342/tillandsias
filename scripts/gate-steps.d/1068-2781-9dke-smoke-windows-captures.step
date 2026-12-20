@@ -1,0 +1,12 @@
+# Gate step 2781-9dke — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. The Windows smoke runbook decodes what it downloads and waits
+# for the tray it captures. Red before 2781-9dke: arms 1 and 2 (doris
+# 2026-12-11), a good release refused and a Ready host called not Ready.
+STEP_DESC="Checking the Windows smoke runbook reads what it downloads and runs (2781-9dke)"
+STEP_LUA="scripts/lua/test-smoke-windows-captures.lua"
+STEP_ERROR="the Windows smoke runbook loses a download or the tray's answer (2781-9dke); see which arm failed above"
+STEP_OK="the Windows smoke runbook reads what it downloads and runs"
+STEP_READS="scripts/lua/test-smoke-windows-captures.lua skills/smoke-curl-install-and-test-e2e/SKILL.md"
+STEP_INPUTS="path:skills/smoke-curl-install-and-test-e2e/SKILL.md"
+STEP_SECOND_REGIME="doris 2026-12-11 msys ok:smoke-windows-captures:5 arms"

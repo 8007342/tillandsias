@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-check-mcp-expert-health-to-lua
+    order: 2826-xpwu
+    title: "check-mcp-expert-health.sh ported to scripts/lua/check-mcp-expert-health.lua and retired (shell-to-lua, counted)"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    verifiable_closure: "litmus:mcp-expert-health-probe-shape"
+    context: |
+      Shell-to-lua debt, COUNTED population, taken by yoga 2026-12-12 on macuahuitl's ruling. The verdict
+      absent:not-registered is KEPT (coordinator 2026-12-12): the runner already allows absent: with exit 2
+      (2759-ppub), so no reader changes. The probe (737-zcj5, 741-*, 770-f6u4) launched each server through
+      `sh -c "<@sh-quoted argv>"`; the runner refuses shell strings, so the Lua builds the server's argv from the
+      registration JSON directly. The .sh's embedded `fixture` mode becomes scripts/lua/test-mcp-expert-health.lua.
+    exit_criteria:
+      - "the Lua gives the .sh's verdict and exit code on every fixture scenario and on this host's live registration, measured side by side, and writes the same health-log records"
+      - "the fixture's adversarial arms run against the Lua, and a mutant of the Lua reddens them"
+      - "every caller (check-fleet-membership.lua, gate step 279, the litmus, skills and methodology prose) names the Lua; the .sh is deleted"

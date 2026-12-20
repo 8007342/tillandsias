@@ -1,0 +1,134 @@
+# @trace spec:expert-serve-grounded-pipeline, order:2808-zm4k, order:2970-ekcw, order:2973-xneg
+name: litmus:experts-retrieval-b-frozen-set
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  Order 2808-zm4k. Retrieval set B (benchmarks/experts-retrieval-b/set.yaml),
+  the harder successor to set A: 49 questions over the full spec-index chunk
+  corpus, each with one answer chunk and at least two near-duplicate decoys.
+  It is FROZEN by sha256 in its own commit before any scored run. Five arms:
+  the set parses, keeps its structural rules and hashes to the frozen sha;
+  every answer and decoy id resolves at its pinned path and content_hash in
+  the corpus rebuilt at corpus_commit (CPU chunker only, no embedding); a
+  one-byte tamper is refused (negative control); a planted answer-as-decoy is
+  refused (negative control); and the retrieval scorer accepts --set B in its
+  dry mode with no endpoint and no request. No model is downloaded, loaded or
+  called. Order 2970-ekcw: corpus drift is a named report — one
+  drift:experts-frozen-set:corpus=<N>:frozen=<M>:frozen_at=<commit>:refreeze="<cmd>"
+  line plus a moved:/missing: line per target; moved or missing targets are
+  red, a pure count change with every id in place warns and stays green; three
+  synthetic arms pin the drift line shape, an exact-match control and a
+  missing target going red. Order 2973-xneg: the corpus cache is keyed on
+  corpus commit + chunker source hash + embedder config (none) + plan binary
+  version/build id, so a cache filled by an older chunker is a miss and is
+  rebuilt, never trusted (run 388 read a stale 32826-chunk cache); two arms
+  pin it: a warm cache keyed by another chunker is rebuilt with no drift, and
+  an unchanged key is a hit (control). Fourteen steps in all.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains benchmarks/experts-retrieval-b/set.yaml
+  - workspace contains benchmarks/experts-retrieval-b/manifest.yaml
+  - workspace contains scripts/lua/experts-retrieval-b-set.lua
+  - workspace contains lib/lua/common/retrieval_set_b.lua
+  - workspace contains benchmarks/experts-retrieval-b/configs.yaml
+  - workspace contains scripts/lua/experts-retrieval-b-run.lua
+
+critical_path:
+  - step: "the set parses, obeys the structural rules and hashes to the frozen sha the manifest records"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- verify --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-retrieval-b-set:verify:49 questions, 158 decoys, set 3ff5c1872244e52481dfd2e45f4a5d03e512a1c28a513f4a59b453921181a4c6"
+
+  - step: "every answer and decoy id exists in the chunk corpus at corpus_commit, at its pinned path and content_hash"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- corpus --plan-bin \"$P\""
+    timeout_ms: 600000
+    expected_behavior: "ok:experts-retrieval-b-set:corpus:207 ids resolve at 343f4436 (33401 chunks)"
+
+  - step: "negative control: a one-byte tamper of a copy of the set is refused (set-not-frozen)"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- tamper-control --plan-bin \"$P\""
+    timeout_ms: 120000
+    expected_behavior: "ok:experts-retrieval-b-set:tamper-control:a one-byte change to set B is refused"
+
+  - step: "drift report: a pure count change warns green with the named drift line (corpus, frozen, frozen_at, refreeze command)"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- drift-line-control --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-retrieval-b-set:drift-line-control:count-only drift warns green with drift:experts-frozen-set:corpus=33408:frozen=33401"
+
+  - step: "control: a corpus matching the frozen set exactly reports no drift"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- exact-control --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-retrieval-b-set:exact-control:an exact corpus reports no drift (207 ids, 33401 chunks)"
+
+  - step: "negative control: a target whose path + content_hash vanished from the corpus is red and named"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- missing-control --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-retrieval-b-set:missing-control:a vanished target is red and named (b01:answer:9931:methodology/multi-host-development.yaml)"
+
+  - step: "cache key: a warm cache keyed by a different chunker hash is a miss and is rebuilt; the rebuilt corpus shows no drift"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- cache-miss-control --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-retrieval-b-set:cache-miss-control:a cache keyed by another chunker is rebuilt (32826 -> 33401 chunks, no drift)"
+
+  - step: "control: an unchanged cache key is a hit and nothing is rebuilt"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- cache-hit-control --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-retrieval-b-set:cache-hit-control:an unchanged key reuses the cache (32826 chunks, 0 builds)"
+
+  - step: "negative control: a question that lists its own answer as a decoy is refused"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- overlap-control --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-retrieval-b-set:overlap-control:a planted answer-as-decoy is refused"
+
+  - step: "the retrieval scorer accepts --set B in dry mode: freeze-checked, no corpus build, no endpoint, no request"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- dry --set B"
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-acceptance-a-retrieval:dry:set=B n=49 docs=33401 decoys=158 requests=0 set=3ff5c1872244e52481dfd2e45f4a5d03e512a1c28a513f4a59b453921181a4c6"
+
+  - step: "config qwen3-embed-raw resolves in dry mode and prefixes neither queries nor documents"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- dry --set B --config qwen3-embed-raw"
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-acceptance-a-retrieval:dry:set=B n=49 docs=33401 decoys=158 requests=0 set=3ff5c1872244e52481dfd2e45f4a5d03e512a1c28a513f4a59b453921181a4c6 model=qwen3-embedding-0.6b endpoint=http://localhost:13306/v1 query_prefixed=no doc_prefixed=no config=qwen3-embed-raw query_prefix_sha=e3b0c44298fc doc_prefix_sha=e3b0c44298fc"
+
+  - step: "config qwen3-embed-instruct resolves in dry mode and prefixes queries only"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- dry --set B --config qwen3-embed-instruct"
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-acceptance-a-retrieval:dry:set=B n=49 docs=33401 decoys=158 requests=0 set=3ff5c1872244e52481dfd2e45f4a5d03e512a1c28a513f4a59b453921181a4c6 model=qwen3-embedding-0.6b endpoint=http://localhost:13306/v1 query_prefixed=yes doc_prefixed=no config=qwen3-embed-instruct query_prefix_sha=6033ba037c2f doc_prefix_sha=e3b0c44298fc"
+
+  - step: "negative control: an unknown config is refused by name; the instruct prefix is the spec index's QWEN3_EMBED_QUERY_PREFIX"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- config-control --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-acceptance-a-retrieval:config-control:unknown config refused by name; instruct prefix = QWEN3_EMBED_QUERY_PREFIX sha 6033ba037c2f; raw carries none"
+
+  - step: "negative control: the run wrapper refuses at once when the bench lock is held, and starts no scoring"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-run.lua -- lock-control --plan-bin \"$P\""
+    timeout_ms: 120000
+    expected_behavior: "ok:experts-retrieval-b-run:lock-control:a held lock is refused in"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "ok:experts-retrieval-b-set:"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "experts-retrieval-b-frozen-set"
+    artifact: "benchmarks/experts-retrieval-b/ + scripts/lua/experts-retrieval-b-set.lua + lib/lua/common/retrieval_set_b.lua"
+
+rollback:
+  on_failure: >
+    verify red: the set changed or the manifest disagrees; restore set.yaml from
+    its freeze commit — a new set is a new freeze row, never an edit of the
+    pinned sha. corpus red: a set id moved or its chunk vanished at
+    corpus_commit; stderr carries the drift: line with the exact refreeze
+    command — run it under a new row (it remaps moved ids and refuses a
+    missing target, which needs a deliberate replacement). A count-only drift
+    warns and stays green. drift arms red: B.drift / B.drift_line changed. tamper-control red: verify no longer
+    hashes every byte. overlap-control red: check_structure lost the
+    answer-is-a-decoy rule. dry red: the scorer's --set B path broke. config arms red: configs.yaml
+    moved or query_text/doc_text put a prefix on the wrong side; restore the
+    file (a changed prefix is a new named config, never an edit). cache arms red: B.build_corpus
+    trusted a cache whose key (commit + chunker + embedder + plan version)
+    differs, or rebuilt one whose key matched. lock-control
+    red: the wrapper waited or ran the scorer under a held lock.
+  command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- verify --plan-bin \"$P\""

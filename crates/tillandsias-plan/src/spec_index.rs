@@ -55,6 +55,25 @@ pub fn resolve_from(
     None
 }
 
+/// ORDER 2889-t2mk. What to do when no rung names a usable index, for the
+/// kind of host asking. macuahuitl's 2026-12-16 trial got
+/// `unsupported: no usable index` on a dev host and had to find
+/// `scripts/dev-host-experts.sh --enable` by hand: a dev host never builds
+/// the index until it is declared one (685-yidq). In a forge the launcher
+/// builds and publishes it, so the remedy there is a relaunch.
+pub fn no_index_remedy() -> String {
+    no_index_remedy_for(std::env::var("TILLANDSIAS_HOST_KIND").ok().as_deref())
+}
+
+/// [`no_index_remedy`] for an explicit host kind (`forge`, or anything else).
+pub fn no_index_remedy_for(host_kind: Option<&str>) -> String {
+    if host_kind == Some("forge") {
+        "remedy: relaunch the forge (the launcher builds and publishes the spec index; on a cold host the first build takes minutes and answers not-ready: meanwhile), or run scripts/spec-index-ensure.sh inside it".to_string()
+    } else {
+        "remedy: on a development host run scripts/dev-host-experts.sh --enable && scripts/spec-index-ensure.sh (the first declares this host a dev environment so the index is built and refreshed; the second builds it now)".to_string()
+    }
+}
+
 /// ORDER 879-gidx. Resolve the spec index the way the canonical shell ladder
 /// does (801-a2by: explicit dir, forge dir, forge root, podman volume, XDG),
 /// VALIDATING every rung. `None` means no rung names a usable index — the
@@ -206,6 +225,71 @@ fn is_read_only(path: &std::path::Path) -> bool {
 pub const QWEN3_EMBED_QUERY_PREFIX: &str = "Instruct: Given a question about this project, retrieve the relevant spec, code or documentation passage
 Query: ";
 
+/// ORDER 2844-7aax. The Lemonade embed default (lib-embed-endpoint.sh's
+/// LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT, order 2557-qemb).
+pub const LEMONADE_EMBED_MODEL_DEFAULT: &str = "Qwen3-Embedding-0.6B-GGUF";
+/// The ollama embed default; valid only against an ollama backend.
+pub const OLLAMA_EMBED_MODEL_DEFAULT: &str = "nomic-embed-text";
+
+/// The embedding backend an endpoint names: Lemonade serves `/api/v1`,
+/// everything else is OpenAI-shaped ollama (`/v1`). Same rule as
+/// lib-embed-endpoint.sh `_embed_backend_kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmbedBackend {
+    Lemonade,
+    Ollama,
+}
+
+impl EmbedBackend {
+    pub fn of(endpoint: &str) -> Self {
+        if endpoint.trim_end_matches('/').ends_with("/api/v1") {
+            Self::Lemonade
+        } else {
+            Self::Ollama
+        }
+    }
+}
+
+/// An ollama model name (`nomic-embed-text`, or any `name:tag`) against a
+/// Lemonade endpoint. Typed: [`std::fmt::Display`] is the refusal token
+/// `refused:embed-model:ollama-name-on-lemonade:<model>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OllamaNameOnLemonade(pub String);
+
+impl std::fmt::Display for OllamaNameOnLemonade {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "refused:embed-model:ollama-name-on-lemonade:{}", self.0)
+    }
+}
+
+fn is_ollama_name(model: &str) -> bool {
+    model == OLLAMA_EMBED_MODEL_DEFAULT || model.contains(':')
+}
+
+/// ORDER 2844-7aax. The embed model for `endpoint`: `requested` (the index's
+/// `.model`, else TILLANDSIAS_EMBED_MODEL) when given, else the backend's
+/// default. An ollama name against Lemonade is refused by name, never sent:
+/// Lemonade 404s it, and the model id keys the chunk store (2810-m76n), so a
+/// Lemonade vector filed under the ollama name would share a store with real
+/// nomic vectors. A changed id is a new store key and a full rebuild.
+pub fn embed_model_for_endpoint(
+    endpoint: &str,
+    requested: Option<&str>,
+) -> Result<String, OllamaNameOnLemonade> {
+    let backend = EmbedBackend::of(endpoint);
+    match requested.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(m) if backend == EmbedBackend::Lemonade && is_ollama_name(m) => {
+            Err(OllamaNameOnLemonade(m.to_string()))
+        }
+        Some(m) => Ok(m.to_string()),
+        None => Ok(match backend {
+            EmbedBackend::Lemonade => LEMONADE_EMBED_MODEL_DEFAULT,
+            EmbedBackend::Ollama => OLLAMA_EMBED_MODEL_DEFAULT,
+        }
+        .to_string()),
+    }
+}
+
 /// The prefix a query against an index embedded by `model` must carry.
 /// Qwen3-Embedding always takes its instruction (its documents are bare);
 /// nomic-style entries embedded with a document prefix take `search_query: `;
@@ -239,6 +323,10 @@ pub struct SpecIndexEntry {
     pub commit: Option<String>,
     pub model: Option<String>,
     pub prefix: Option<String>,
+    /// ORDER 2937-xdxy: `lib partial 412/1290, test pending` while the
+    /// project queue is still embedding in the background; None once
+    /// complete and for every entry without a queue.
+    pub index_coverage: Option<String>,
     /// ORDER 1822-dmwz: the BM25 index over `chunks`, built on first use and
     /// then reused for the life of the entry (expert-serve caches entries).
     lexical: std::sync::OnceLock<crate::spec::Bm25>,
@@ -305,6 +393,25 @@ impl SpecIndexEntry {
             ));
         }
 
+        // ORDER 2937-xdxy: the project segments published so far (each by one
+        // rename, so each is whole); a misaligned one is skipped, never
+        // half-served. Staging (`.tmp-*`) is not listed.
+        let base_len = chunks.len();
+        for seg in crate::project_embed::segment_dirs(dir) {
+            if let Some((cs, vs, _)) = crate::project_embed::read_segment(&seg) {
+                let parsed: Option<Vec<Vec<f32>>> =
+                    vs.iter().map(|l| serde_json::from_str(l).ok()).collect();
+                if let Some(parsed) = parsed {
+                    vectors.extend(parsed);
+                    chunks.extend(cs);
+                }
+            }
+        }
+        for (i, c) in chunks.iter_mut().enumerate().skip(base_len) {
+            c.id = i;
+        }
+        let index_coverage = crate::project_embed::partial_coverage(dir);
+
         let commit = read_marker(dir, ".commit").filter(|c| gitref::looks_like_sha(c));
         let model = read_marker(dir, ".model");
         let prefix = read_marker(dir, ".prefix");
@@ -316,6 +423,7 @@ impl SpecIndexEntry {
             commit,
             model,
             prefix,
+            index_coverage,
             lexical: std::sync::OnceLock::new(),
         })
     }
@@ -346,8 +454,353 @@ impl SpecIndexEntry {
     }
 }
 
+// ── ORDER 2812-hm9s: typed not-ready while a build runs ─────────────────────
+//
+// scripts/spec-index-ensure.sh (2810-m76n) writes `<root>/.build.progress` as
+// "<done> <todo> <chunks>" while it embeds, under `<root>/.build.lock` (a dir
+// holding the builder's pid). A reader that sees a live build answers the
+// typed `not-ready:spec-index:building:<done>/<todo>` instead of the
+// ready-looking empty result doris measured (unsupported, 0 citations).
+//
+// A STALE progress file never blocks: with no lock dir, or a lock whose pid is
+// dead and whose progress is older than the published `current`, the file is a
+// leftover from a killed builder and is ignored (the same liveness rule the
+// builder itself applies to a stale lock).
+
+/// The machine-readable not-ready token.
+pub fn not_ready_token(done: u64, todo: u64) -> String {
+    format!("not-ready:spec-index:building:{done}/{todo}")
+}
+
+fn pid_alive(pid: &str) -> Option<bool> {
+    let pid = pid.trim();
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(false);
+    }
+    // 2819-zayw: ask the kernel, not /proc. macOS has no /proc, so the /proc
+    // probe answered None there, build_in_progress() read unknown as live, and
+    // a dead builder's leftover progress blocked answers (darwin gate red on
+    // dead_pid_progress_older_than_current_is_ignored). Same check as
+    // coordinator_client::pid_alive: EPERM means it exists under another user.
+    #[cfg(unix)]
+    {
+        let Ok(n) = pid.parse::<libc::pid_t>() else {
+            return Some(false);
+        };
+        if n <= 0 {
+            return Some(false);
+        }
+        // SAFETY: signal 0 performs only the existence/permission check.
+        let rc = unsafe { libc::kill(n, 0) };
+        if rc == 0 {
+            return Some(true);
+        }
+        // Only ESRCH proves the pid is gone. EPERM means it exists under
+        // another user (alive); any other errno says nothing: unknown.
+        match std::io::Error::last_os_error().raw_os_error() {
+            Some(e) if e == libc::ESRCH => Some(false),
+            Some(e) if e == libc::EPERM => Some(true),
+            _ => None,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        None // the pid is Git bash's own number, which Windows does not know
+    }
+}
+
+/// A live build's progress: counts plus the retry estimate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuildProgress {
+    pub done: u64,
+    pub todo: u64,
+    /// (todo - done) / rate, rate = done / (progress mtime - started-at).
+    /// `None` when no rate is measured yet (no started-at field, done == 0,
+    /// or no elapsed time): never invented.
+    pub retry_after_s: Option<u64>,
+}
+
+/// Pure estimate from the progress fields; see [`BuildProgress`].
+pub fn retry_after_s(
+    done: u64,
+    todo: u64,
+    started: Option<u64>,
+    written: Option<u64>,
+) -> Option<u64> {
+    let elapsed = written?.checked_sub(started?)?;
+    if done == 0 || elapsed == 0 {
+        return None;
+    }
+    let left = todo.saturating_sub(done);
+    Some((left * elapsed).div_ceil(done))
+}
+
+/// `Some((done, todo))` when `root` holds a LIVE build's progress.
+pub fn build_in_progress(root: &Path) -> Option<BuildProgress> {
+    let progress = root.join(".build.progress");
+    let text = std::fs::read_to_string(&progress).ok()?;
+    let mut it = text.split_whitespace();
+    let done: u64 = it.next()?.parse().ok()?;
+    let todo: u64 = it.next()?.parse().ok()?;
+    let _chunks = it.next();
+    let started: Option<u64> = it.next().and_then(|v| v.parse().ok());
+    let written: Option<u64> = std::fs::metadata(&progress)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
+    let found = BuildProgress {
+        done,
+        todo,
+        retry_after_s: retry_after_s(done, todo, started, written),
+    };
+    let lock = root.join(".build.lock");
+    if !lock.is_dir() {
+        return None; // no builder holds the lock: a leftover
+    }
+    let live = match std::fs::read_to_string(lock.join("pid")) {
+        Err(_) => true, // lock just taken, pid not written yet
+        // 2969-76pb: where the kernel cannot be asked at all, let the age rule
+        // below decide; "live" kept a killed build's progress for ever.
+        Ok(pid) => pid_alive(&pid).unwrap_or(cfg!(unix)),
+    };
+    if live {
+        return Some(found);
+    }
+    // The pid is not alive HERE, which may be another pid namespace (a
+    // builder in another container). Trust the progress only while it is
+    // newer than the published index.
+    let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    match (mtime(&progress), mtime(&root.join("current"))) {
+        (Some(p), Some(c)) if p <= c => None,
+        (Some(_), None) | (Some(_), Some(_)) => Some(found),
+        _ => None,
+    }
+}
+
+/// The not-ready answer for a reader: the parent of the resolved serving dir
+/// when one resolved, else the first ladder root that holds a live build.
+pub fn not_ready_for(resolved: Option<&str>) -> Option<BuildProgress> {
+    let roots: Vec<PathBuf> = match resolved {
+        Some(d) => Path::new(d)
+            .parent()
+            .map(PathBuf::from)
+            .into_iter()
+            .collect(),
+        None => {
+            let xdg = std::env::var("XDG_CACHE_HOME")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .or_else(|| std::env::var("HOME").ok().map(|h| format!("{h}/.cache")))
+                .map(|c| format!("{c}/tillandsias/spec-index"));
+            [
+                std::env::var("FORGE_SPEC_INDEX_ROOT")
+                    .ok()
+                    .filter(|v| !v.is_empty()),
+                repo_relative_root(),
+                xdg,
+            ]
+            .into_iter()
+            .flatten()
+            .map(PathBuf::from)
+            .collect()
+        }
+    };
+    roots.iter().find_map(|r| build_in_progress(r))
+}
+
+/// The JSON answer every reader gives while not ready: tokens and numbers
+/// only. `answer` IS the token; `retry_after_s` is present only when a rate
+/// has been measured.
+pub fn not_ready_json(p: &BuildProgress, query: &str) -> serde_json::Value {
+    let token = not_ready_token(p.done, p.todo);
+    let mut v = serde_json::json!({
+        "confidence": "not-ready",
+        "answer": token,
+        "not_ready": token,
+        "done": p.done,
+        "todo": p.todo,
+        "query": query,
+        "citations": [],
+        "results": [],
+    });
+    if let Some(s) = p.retry_after_s {
+        v["retry_after_s"] = serde_json::json!(s);
+    }
+    v
+}
+
+#[cfg(test)]
+mod not_ready_tests {
+    use super::*;
+
+    fn root(tag: &str) -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix(&format!("sidx-nr-{tag}-"))
+            .tempdir()
+            .unwrap()
+    }
+
+    #[test]
+    fn live_lock_with_progress_is_not_ready() {
+        let t = root("live");
+        let r = t.path();
+        std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+        std::fs::create_dir(r.join(".build.lock")).unwrap();
+        std::fs::write(r.join(".build.lock/pid"), std::process::id().to_string()).unwrap();
+        assert_eq!(
+            build_in_progress(r).map(|p| (p.done, p.todo, p.retry_after_s)),
+            Some((3, 10, None))
+        );
+        let d = r.join("fp1");
+        let p = not_ready_for(Some(d.to_str().unwrap())).unwrap();
+        assert_eq!(
+            not_ready_token(p.done, p.todo),
+            "not-ready:spec-index:building:3/10"
+        );
+    }
+
+    #[test]
+    fn finished_index_with_no_progress_is_ready() {
+        let t = root("done");
+        let r = t.path();
+        std::fs::write(r.join("current"), "fp1\n").unwrap();
+        assert_eq!(build_in_progress(r), None);
+    }
+
+    #[test]
+    fn progress_with_no_lock_is_ignored() {
+        let t = root("nolock");
+        let r = t.path();
+        std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+        assert_eq!(build_in_progress(r), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn pid_alive_asks_the_kernel_not_proc() {
+        // 2819-zayw: our own pid is alive and a pid past pid_max is not, on
+        // every unix, with or without /proc.
+        assert_eq!(pid_alive(&std::process::id().to_string()), Some(true));
+        assert_eq!(pid_alive("999999999"), Some(false));
+        assert_eq!(pid_alive("0"), Some(false));
+        assert_eq!(pid_alive("x"), Some(false));
+    }
+
+    #[test]
+    fn dead_pid_progress_older_than_current_is_ignored() {
+        let t = root("stale");
+        let r = t.path();
+        std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+        std::fs::create_dir(r.join(".build.lock")).unwrap();
+        std::fs::write(r.join(".build.lock/pid"), "999999999").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(r.join("current"), "fp1\n").unwrap();
+        assert_eq!(build_in_progress(r), None);
+    }
+
+    #[test]
+    fn progress_newer_than_current_is_reported_whoever_holds_the_lock() {
+        let t = root("newer");
+        let r = t.path();
+        std::fs::write(r.join("current"), "fp1\n").unwrap();
+        std::fs::create_dir(r.join(".build.lock")).unwrap();
+        std::fs::write(r.join(".build.lock/pid"), "999999999").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+        assert_eq!(build_in_progress(r).map(|p| p.done), Some(3));
+    }
+
+    #[test]
+    fn not_ready_json_is_non_empty_and_typed() {
+        let p = BuildProgress {
+            done: 1,
+            todo: 2,
+            retry_after_s: None,
+        };
+        let v = not_ready_json(&p, "q");
+        assert_eq!(v["confidence"], "not-ready");
+        assert_eq!(v["answer"], "not-ready:spec-index:building:1/2");
+        assert!(v.get("retry_after_s").is_none(), "{v}");
+        assert!(v.get("why").is_none() && v.get("remedy").is_none(), "{v}");
+        let v = not_ready_json(
+            &BuildProgress {
+                retry_after_s: Some(150),
+                ..p
+            },
+            "q",
+        );
+        assert_eq!(v["retry_after_s"], 150);
+    }
+
+    #[test]
+    fn retry_after_is_measured_never_invented() {
+        // 5 of 20 done in 50 s: 0.1/s, 15 left -> 150 s.
+        assert_eq!(retry_after_s(5, 20, Some(1000), Some(1050)), Some(150));
+        assert_eq!(retry_after_s(5, 20, None, Some(1050)), None);
+        assert_eq!(retry_after_s(0, 20, Some(1000), Some(1050)), None);
+        assert_eq!(retry_after_s(5, 20, Some(1050), Some(1050)), None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn embed_model_follows_the_backend_2844_7aax() {
+        use super::*;
+        // A Lemonade-backed lane resolves a Lemonade id.
+        assert_eq!(
+            embed_model_for_endpoint("http://inference:13305/api/v1", None).unwrap(),
+            "Qwen3-Embedding-0.6B-GGUF"
+        );
+        assert_eq!(
+            embed_model_for_endpoint(
+                "http://localhost:13305/api/v1/",
+                Some("nomic-embed-text-v1-GGUF")
+            )
+            .unwrap(),
+            "nomic-embed-text-v1-GGUF"
+        );
+        // An ollama-backed lane keeps nomic-embed-text.
+        assert_eq!(
+            embed_model_for_endpoint("http://inference:11434/v1", None).unwrap(),
+            "nomic-embed-text"
+        );
+        assert_eq!(
+            embed_model_for_endpoint("http://localhost:11434/v1", Some("nomic-embed-text"))
+                .unwrap(),
+            "nomic-embed-text"
+        );
+        // A planted ollama name against a (fake) Lemonade is refused by name.
+        let e = embed_model_for_endpoint("http://localhost:13305/api/v1", Some("nomic-embed-text"))
+            .unwrap_err();
+        assert_eq!(e, OllamaNameOnLemonade("nomic-embed-text".into()));
+        assert_eq!(
+            e.to_string(),
+            "refused:embed-model:ollama-name-on-lemonade:nomic-embed-text"
+        );
+        assert!(
+            embed_model_for_endpoint(
+                "http://localhost:13305/api/v1",
+                Some("nomic-embed-text:latest")
+            )
+            .is_err()
+        );
+    }
+
+    /// ORDER 2889-t2mk: the no-index remedy names the step for the host kind.
+    #[test]
+    fn the_no_index_remedy_is_host_aware() {
+        let dev = no_index_remedy_for(None);
+        assert!(
+            dev.contains("scripts/dev-host-experts.sh --enable && scripts/spec-index-ensure.sh"),
+            "{dev}"
+        );
+        let forge = no_index_remedy_for(Some("forge"));
+        assert!(forge.starts_with("remedy: relaunch the forge"), "{forge}");
+        assert_ne!(dev, forge);
+    }
+
     #[test]
     fn query_prefix_follows_the_index_model() {
         // 2557-qemb: Qwen3-Embedding gets its instruction, nomic keeps search_query:.

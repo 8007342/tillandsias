@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris at macuahuitl-fedora's direction (2026-12-19).
+packets:
+  - packet_id: windows-version-is-read-through-cmd-by-its-full-path
+    order: "2967-hqdp"
+    status: ready
+    kind: hardening
+    priority: p3
+    size: S
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [exec, windows, security]
+    related: [2967-unt4]
+    title: "No code starts a bare cmd to read the Windows version, and the batch-file test covers its aliases"
+    context: |
+      Two places ran "cmd /c ver" and let Windows search for cmd, starting in the program's own directory. Found by memo
+      in the review of PR 2578, with two test nits: a table for is_batch_file, and an alias case that could pass without
+      running.
+    exit_criteria:
+      - "Product code starts cmd.exe only by its full path."
+      - "is_batch_file has a table test, and the batch test includes a second spelling of a batch file that must run."
+    unscoreable: "pinned-elsewhere: the_windows_version_is_read_from_the_system_cmd in tillandsias-windows-tray and batch_files_are_known_by_any_name_windows_runs_them_under in tillandsias-exec, in the same PR."
+    next_action: "Land work/2967-hqdp."
+    provenance: "memo's review of PR 2578, relayed by macuahuitl-fedora, 2026-12-19."
+    events:
+      - type: filed
+        ts: "2026-12-19T07:07:29Z"
+        host: doris
+        summary: "filed and taken by doris at the coordinator's direction"

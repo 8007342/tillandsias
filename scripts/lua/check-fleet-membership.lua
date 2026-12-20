@@ -1,5 +1,5 @@
 -- @env PATH HOME TILLANDSIAS_HOST_KIND TILLANDSIAS_PROJECT TILLANDSIAS_PROVIDER_LIMIT_STATE JOIN_FLEET_ROOT JOIN_FLEET_GIT_DIR JOIN_FLEET_PROBES
--- @trace order:1311-ajpm, order:1317-9ugn, order:1255-s4im, order:846-idhn, order:1957-msjs, order:2392-dn3f, spec:methodology-accountability
+-- @trace order:1311-ajpm, order:1317-9ugn, order:1255-s4im, order:846-idhn, order:1957-msjs, order:2392-dn3f, order:2980-8nsj, spec:methodology-accountability
 --
 -- check-fleet-membership.lua — the NON-MUTATING verifier behind ./skills/join-the-fleet
 -- (operator direction 2026-09-20). Ported from the .sh of the same name; every line and the
@@ -193,8 +193,10 @@ else skip("daily-maintenance:no-gate") end
 
 -- ---- 8. experts (ask, don't read: the MCP experts must answer) -------------
 if PROBES ~= "1" then skip("experts:probes-disabled")
-elseif fs.exists(ROOT .. "/scripts/check-mcp-expert-health.sh") then
-    local o, rc = guard('bash scripts/check-mcp-expert-health.sh')
+elseif PB == "" then skip("experts:no-binary")
+elseif fs.exists(ROOT .. "/scripts/lua/check-mcp-expert-health.lua") then
+    -- 2826-xpwu: the probe is Lua on the one runner (PB, section 4)
+    local o, rc = sh('cd "$1" || exit 90\n"$2" script run scripts/lua/check-mcp-expert-health.lua 2>&1\n', ROOT, PB)
     if rc == 0 then ok("experts:" .. last_line(o)) else todo("experts:" .. last_line(o) .. ":scripts/dev-host-experts.sh") end
 else skip("experts:no-probe") end
 
@@ -226,6 +228,18 @@ local state = eget("TILLANDSIAS_PROVIDER_LIMIT_STATE") or ((eget("HOME") or "/tm
 local _, drc = sh('[ -s "$1" ]\n', state .. "/provider-limit-deferred")
 if drc == 0 then
     todo("provider-limit-deferred:1957-msjs:a provider usage limit has not reached trunk yet; run scripts/provider-limit-relay.sh retry")
+end
+
+-- ---- 12. scratch inside the checkout (2980-8nsj, operator ruling 2026-12-19) --
+-- REPORT ONLY: a worktree registered outside <main checkout>/target/ is a note, never a todo, never deleted.
+do
+    local wl = git("worktree", "list", "--porcelain")
+    local main, outside, n = nil, nil, 0
+    for p in (wl .. "\n"):gmatch("worktree ([^\n]+)\n") do
+        if not main then main = p
+        elseif p:sub(1, #main + 8) ~= main .. "/target/" then n = n + 1; outside = outside or p end
+    end
+    if n > 0 then note("scratch-outside-checkout:" .. n .. ":" .. outside .. ":methodology scratch_inside_checkout") end
 end
 
 -- ---- verdict ----------------------------------------------------------------

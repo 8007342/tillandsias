@@ -1,0 +1,25 @@
+packets:
+  - packet_id: port-worktree-boundary-guard-to-lua
+    order: 2925-winj
+    title: "Port scripts/meta-orchestration-worktree-guard.sh to Lua"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/meta-orchestration-worktree-guard.sh
+      - scripts/lua/worktree-boundary-guard.lua
+      - scripts/lua/test-worktree-boundary-guard.lua
+      - scripts/finalize-cycle.sh
+    unscoreable: "fixture-scored"
+    context: |
+      The startup-boundary guard (snapshot, re-snapshot, verify) is 337 lines of bash
+      with no reason to stay shell: its callers, finalize-cycle.sh and the cycle skills,
+      already need a runnable plan binary. Retiring the previous boundary is an rm -rf
+      of a path read from a stamp file; the port removes only the entries it wrote.
+    exit_criteria:
+      - "the .sh is gone, finalize-cycle.sh, the skills, the spec and the litmuses use the Lua, and every refusal keeps its exit code, why and remedy"
+      - "a boundary recorded by the .sh verifies under the Lua, with the same recorded bytes"
+      - "retiring a boundary never deletes a file the guard did not create"

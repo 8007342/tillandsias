@@ -1,0 +1,16 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: tiny-coder-with-experts-three-arm-eval
+    field: status
+    value: in_progress
+    ts: "2026-12-11T17:54:48Z"
+    host: memo
+
+events:
+  - packet_id: tiny-coder-with-experts-three-arm-eval
+    event:
+      type: claimed
+      ts: "2026-12-11T17:54:48Z"
+      host: memo
+      summary: |-
+        claimed 2026-12-11T17:54:48Z by linux-memo-claude-20261211t175448z on work/2778-2fby: FREEZE ONLY (coordinator ruling 2778-66qw) — commit the acceptance-(a) task set, its sha256 manifest and the pre-committed pass margins before any arm runs; runner dry-run against a fake endpoint only, no model is called.

@@ -1,0 +1,60 @@
+# @trace spec:expert-serve-grounded-pipeline, order:2778-2fby, order:2778-66qw
+name: litmus:experts-acceptance-a-frozen-set
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  Order 2778-2fby, acceptance (a) of openspec change
+  local-experts-router-pipeline (task 3.2, ZC-6a). The task set a tiny coding
+  model is judged on (alone / with Experts / larger model alone) and its pass
+  margins are FROZEN before any arm runs (ruling 2778-66qw), in
+  benchmarks/experts-acceptance-a/manifest.yaml. Four arms, one per
+  verification mode of scripts/lua/experts-acceptance-a.lua: the manifest's
+  hashes match the set on disk; every starter is red and every reference
+  green; the runner scores a FAKE endpoint correctly (no model is called);
+  and, as the negative control, a one-byte tamper of a task is refused.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/experts-acceptance-a.lua
+  - workspace contains benchmarks/experts-acceptance-a/manifest.yaml
+  - workspace contains benchmarks/experts-acceptance-a/fake-endpoint.lua
+
+critical_path:
+  - step: "the manifest's per-task and set sha256 match the task set on disk"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a.lua -- verify-hashes --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-acceptance-a:verify-hashes:12 tasks, set 260a7e8e76b309a9dafcc4bc670aeedf2e4061cc0b9cf29879c1f4d675b762dd"
+
+  - step: "every starter fails its hidden test and every starter+reference passes it"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a.lua -- verify-red-green --plan-bin \"$P\""
+    timeout_ms: 300000
+    expected_behavior: "ok:experts-acceptance-a:verify-red-green:12 starters red, 12 references green"
+
+  - step: "the runner scores the fake endpoint: only the two reference answers pass, a test.lua overwrite is ignored, every record has tokens and time"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a.lua -- dry-run-fake --plan-bin \"$P\""
+    timeout_ms: 300000
+    expected_behavior: "ok:experts-acceptance-a:dry-run-fake:2/12 passed as expected"
+
+  - step: "negative control: a one-byte tamper of ctl-rle changes its hash and verify-hashes refuses the tampered copy"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a.lua -- tamper-control --plan-bin \"$P\""
+    timeout_ms: 120000
+    expected_behavior: "ok:experts-acceptance-a:tamper-control:a one-byte change to ctl-rle is refused"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "ok:experts-acceptance-a:"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "experts-acceptance-a-frozen-set"
+    artifact: "benchmarks/experts-acceptance-a/ (tasks/, manifest.yaml, fake-endpoint.lua) + scripts/lua/experts-acceptance-a.lua"
+
+rollback:
+  on_failure: >
+    verify-hashes red: the frozen set changed; restore it — a new set is a new
+    freeze row before any arm runs, never an edit of the manifest's hashes to
+    match. red-green red: a starter already passes or a reference fails; fix
+    the task and re-freeze. dry-run-fake red: the runner's apply or scoring path
+    broke; tamper-control red: the hash no longer covers every byte.
+  command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a.lua -- hash"

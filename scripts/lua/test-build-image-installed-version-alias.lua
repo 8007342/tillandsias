@@ -45,7 +45,7 @@ if not PLAN_BIN or PLAN_BIN == "" then
     fail("no runnable tillandsias-plan for the Lua path (build it: cargo build --release -p tillandsias-plan)")
 end
 
--- 2268-kvxh: hash-image-sources.sh hashes through git; where git is not in /usr/bin:/bin (MSYS),
+-- 2268-kvxh: the source hash runs git; where git is not in /usr/bin:/bin (MSYS),
 -- add its directory to the arms' PATH, and only then.
 local GIT_DIR_PATH = ""
 if not fixture.which("git", "/usr/bin:/bin") then
@@ -105,7 +105,8 @@ if fixture.which("cygpath") then
     DOOR = { "TILLANDSIAS_PODMAN=" .. m(BASH), "TILLANDSIAS_PODMAN_ARGS=" .. m(W.abs .. "/bin/podman") }
 end
 
-local HASH = text.trim(T:must{ BASH, ROOT .. "/scripts/hash-image-sources.sh", IMG, ROOT .. "/images/default", ROOT }.stdout or "")
+local HASH, why = require("common.image_sources").hash(IMG, ROOT .. "/images/default", ROOT)
+if not HASH then T:refuse("cannot-hash", why) end
 
 local function lines_of(rel) return text.lines(fs.exists(rel) and fs.read(rel) or "") end
 local function store_has(rel, tag)

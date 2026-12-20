@@ -767,7 +767,7 @@ if [ "$PKG_N" -gt 0 ]; then
         echo "fail:gate-changed:nextest-transcript log=$_nx_log rc=$_crc — the result log could not be converted, so the tests were not judged"
         printf '%s\n' "$_conv" | sed 's/^/  /'
         _fail=$((_fail + 1))
-    elif ! _v="$(bash scripts/check-test-baseline.sh --from "$_tr")"; then
+    elif ! _v="$(_bp="${_plan:-$(. scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)}"; "${_bp:-tillandsias-plan}" script run "$ROOT/scripts/lua/check-test-baseline.lua" -- --from "$_tr")"; then
         tail -n 40 "$_tr"; echo "$_v"; echo "fail:gate-changed:cargo-test rc=$_crc transcript=$_tr"; _fail=$((_fail + 1))
     else
         echo "ok:gate-changed:cargo-test packages=$PKG_N ms=$(( $(_now) - _s ))"
@@ -782,7 +782,7 @@ if [ "$PKG_N" -gt 0 ]; then
             cargo test -p tillandsias-headless --bin tillandsias --features "$_f" --no-fail-fast \
                 --manifest-path "$ROOT/Cargo.toml" -- $_flt --test-threads=1 > "$_tr2" 2>&1
             _crc=$?
-            if [ "$_crc" -ne 0 ] && ! bash scripts/check-test-baseline.sh --from "$_tr2" >/dev/null; then
+            if [ "$_crc" -ne 0 ] && ! { _bp="${_plan:-$(. scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)}"; "${_bp:-tillandsias-plan}" script run "$ROOT/scripts/lua/check-test-baseline.lua" -- --from "$_tr2" >/dev/null; }; then
                 tail -n 40 "$_tr2"; echo "fail:gate-changed:cargo-test-features:$_f rc=$_crc"; _fail=$((_fail + 1))
             else
                 echo "ok:gate-changed:cargo-test-features:$_f ms=$(( $(_now) - _s ))"

@@ -172,7 +172,7 @@ fn test_podman_availability_detection() {
     // This is a simple smoke test; actual podman detection is in tillandsias-podman crate
     // We test the principle: check podman, log error if unavailable, continue anyway
 
-    let result = Command::new("podman")
+    let result = Command::new(common::podman_program())
         .arg("--version")
         .output()
         .map(|output| output.status.success());
@@ -200,7 +200,7 @@ fn test_podman_availability_detection() {
 #[test]
 fn test_podman_error_message_clarity() {
     // Simulate a podman command failure (e.g., podman info on unavailable system)
-    let output = Command::new("podman")
+    let output = Command::new(common::podman_program())
         .arg("info")
         .arg("--format=json")
         .output();
@@ -247,7 +247,7 @@ fn test_missing_image_error_handling() {
     // Test the principle: missing image is detected, logged, and offers clear recovery
     let fake_image = "tillandsias-fake-nonexistent-image:v0.1.0";
 
-    let output = Command::new("podman")
+    let output = Command::new(common::podman_program())
         .args(["image", "inspect", fake_image])
         .output()
         .expect("podman daemon is reachable (gated above), spawn must succeed");

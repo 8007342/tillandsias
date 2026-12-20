@@ -34,7 +34,7 @@ w("crates/a/src/lib.rs", "pub fn f() {}\n")
 w("scripts/gate-steps.d/100-x.step", 'STEP_DESC="x"\nSTEP_SCRIPT="scripts/test-x.sh"\n')
 w("scripts/test-x.sh", "#!/usr/bin/env bash\ncat data/x.txt\n")
 w("data/x.txt", "x\n")
-for _, f in ipairs{ "scripts/check-test-baseline.sh", "scripts/lua/nextest-to-libtest.lua", "scripts/timing-log.sh" } do w(f, fs.read(f)) end
+for _, f in ipairs{ "scripts/lua/check-test-baseline.lua", "scripts/lua/nextest-to-libtest.lua", "scripts/timing-log.sh" } do w(f, fs.read(f)) end
 w("scripts/test-known-red.txt", "# nothing tolerated\n")
 w("scripts/plan-binary-probe.sh", "resolve_plan_binary() { printf '%s\\n' '" .. PLAN .. "'; }\n")
 w(".gitignore", "target/\n")

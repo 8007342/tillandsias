@@ -1,7 +1,8 @@
 //! A4 (order 2699-thhe) step 3: the tray's curated metrics socket.
 //!
 //! One local unix socket, `$XDG_RUNTIME_DIR/tillandsias/curated-metrics/curated.sock`
-//! (socket 0600, its directory 0700 and holding nothing else, so a forge can
+//! (socket 0600, its directory 0700, or 0710 for the forge's group when served
+//! as root in a VM guest, and holding nothing else, so a forge can
 //! be given the directory: 2703-fjbp). A sender PUSHES newline-delimited JSON events; for every line
 //! the tray answers one verdict line from
 //! [`tillandsias_metrics::curated_digest::Digest::handle_line`]:
@@ -52,6 +53,19 @@ pub(crate) fn bind(path: &Path) -> Result<UnixListener, String> {
     let l = UnixListener::bind(path).map_err(|e| format!("bind {}: {e}", path.display()))?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
         .map_err(|e| format!("chmod {}: {e}", path.display()))?;
+    // 2953-e8fk: a VM guest serves as root, and the forge's account got EACCES.
+    // It may connect; the directory is shared by every forge, so it stays
+    // root's, and no forge can replace the socket there.
+    if let Some(forge) = crate::mcp_socket::forge_owner_for_euid(unsafe { libc::geteuid() }) {
+        std::os::unix::fs::lchown(path, Some(forge), Some(forge))
+            .map_err(|e| format!("chown {}: {e}", path.display()))?;
+        if let Some(dir) = path.parent() {
+            std::os::unix::fs::lchown(dir, None, Some(forge))
+                .map_err(|e| format!("chown {}: {e}", dir.display()))?;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o710))
+                .map_err(|e| format!("chmod {}: {e}", dir.display()))?;
+        }
+    }
     Ok(l)
 }
 
@@ -80,7 +94,13 @@ pub(crate) fn serve_conn(stream: UnixStream, digest: &Digest) {
         if line.trim().is_empty() {
             continue;
         }
-        if writeln!(out, "{}", digest.handle_line(&line)).is_err() {
+        let verdict = digest.handle_line(&line);
+        // 2778-zczq: an admitted router.decision is the residency book's live
+        // source: which model the router served on which lane.
+        if verdict == "ok:curated-event:router.decision" {
+            crate::router_residency::observe_line(&line);
+        }
+        if writeln!(out, "{verdict}").is_err() {
             return;
         }
     }
@@ -88,17 +108,24 @@ pub(crate) fn serve_conn(stream: UnixStream, digest: &Digest) {
 
 /// Accept connections until `stop()` says so. One connection at a time: the
 /// events are tiny and the digest has one writer.
+///
+/// 2834-hr7z: the accept BLOCKS. It used to be non-blocking with a 100 ms
+/// nap, ten wakeups a second on an idle tray (26 ticks in 300 s, measured on
+/// yoga 2026-12-12). `stop()` is read after each accept, so a caller that must
+/// stop it sets the flag and then connects once (the tests do). The tray's
+/// resident is detached and ends with the process.
 pub(crate) fn serve(listener: UnixListener, digest: Digest, stop: impl Fn() -> bool) {
-    let _ = listener.set_nonblocking(true);
+    let _ = listener.set_nonblocking(false);
     while !stop() {
         match listener.accept() {
             Ok((s, _)) => {
-                let _ = s.set_nonblocking(false);
+                if stop() {
+                    break;
+                }
                 serve_conn(s, &digest);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(100));
-            }
+            // An accept ERROR (fd exhaustion, say) backs off rather than spin;
+            // this is the error path, not the idle one.
             Err(_) => std::thread::sleep(Duration::from_millis(100)),
         }
     }
@@ -125,7 +152,11 @@ pub(crate) fn spawn_resident(stop: impl Fn() -> bool + Send + 'static) {
             return;
         }
     };
-    std::thread::spawn(move || serve(listener, digest, stop));
+    crate::router_residency::COLLECTS_REPORTS.store(true, std::sync::atomic::Ordering::Relaxed);
+    // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
+    let _ = std::thread::Builder::new()
+        .name("curated-socket".to_string())
+        .spawn(move || serve(listener, digest, stop));
 }
 
 #[cfg(test)]
@@ -145,6 +176,46 @@ mod tests {
         BufReader::new(s).lines().map_while(Result::ok).collect()
     }
 
+    /// 2778-zczq: a router.decision the digest admits lands in the router's
+    /// residency book on its lane; a refused one does not.
+    #[test]
+    fn an_admitted_router_decision_fills_the_residency_book() {
+        // gpu.status reconciles the same book; its tests hold this lock.
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let t = tempfile::tempdir().unwrap();
+        let sock = t
+            .path()
+            .join("run")
+            .join(crate::CURATED_METRICS_SOCKET_FILE);
+        let digest = Digest::open(&t.path().join("state")).unwrap();
+        let listener = bind(&sock).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let s2 = Arc::clone(&stop);
+        let h =
+            std::thread::spawn(move || serve(listener, digest, move || s2.load(Ordering::SeqCst)));
+        let span = r#"{"v":1,"kind":"router.decision","session":"s-1","trace":"t-1","harness":"claude","profile":"linux","lane":"expert","role":"EXPERTS","model":"zczq-fixture-explainer","candidates":1,"param_set":"-","params_source":"unknown","total":12,"outcome":"ok"}"#;
+        let bad = span
+            .replace("zczq-fixture-explainer", "zczq-fixture-refused")
+            .replace(r#""total":12"#, r#""total":12,"answer":"SECRET""#);
+        let got = ask(&sock, &format!("{span}\n{bad}\n"));
+        stop.store(true, Ordering::SeqCst);
+        // 2834-hr7z: the accept blocks; one connection wakes it to see stop.
+        let _ = std::os::unix::net::UnixStream::connect(&sock);
+        h.join().unwrap();
+        assert_eq!(got[0], "ok:curated-event:router.decision", "{got:?}");
+        assert!(got[1].starts_with("refused:"), "{got:?}");
+        let book = crate::router_residency::residency();
+        let book = book.lock().unwrap_or_else(|e| e.into_inner());
+        let lane_of = |m: &str| book.residents.iter().find(|r| r.model == m).map(|r| r.lane);
+        assert_eq!(
+            lane_of("zczq-fixture-explainer"),
+            Some(tillandsias_core::experts_rungs::Lane::Experts)
+        );
+        assert_eq!(lane_of("zczq-fixture-refused"), None);
+    }
+
     #[test]
     fn the_socket_answers_each_line_and_only_admitted_events_reach_the_digest() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -162,10 +233,22 @@ mod tests {
         );
         // 2703-fjbp: the directory a forge may be given holds only the socket.
         let dir = sock.parent().unwrap();
-        assert_eq!(
-            std::fs::metadata(dir).unwrap().permissions().mode() & 0o777,
-            0o700
-        );
+        // 2953-e8fk: served as root (a VM guest), the forge account may connect
+        // but neither list the shared directory nor replace the socket.
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let (d, s) = (
+                std::fs::metadata(dir).unwrap(),
+                std::fs::metadata(&sock).unwrap(),
+            );
+            match crate::mcp_socket::forge_owner_for_euid(unsafe { libc::geteuid() }) {
+                Some(forge) => {
+                    assert_eq!((s.uid(), s.gid()), (forge, forge));
+                    assert_eq!((d.uid(), d.gid(), d.mode() & 0o777), (0, forge, 0o710));
+                }
+                None => assert_eq!(d.mode() & 0o777, 0o700),
+            }
+        }
         let entries: Vec<_> = std::fs::read_dir(dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())
@@ -198,6 +281,8 @@ mod tests {
         );
 
         stop.store(true, Ordering::SeqCst);
+        // 2834-hr7z: the accept blocks; one connection wakes it to see stop.
+        let _ = std::os::unix::net::UnixStream::connect(&sock);
         h.join().unwrap();
         let body = std::fs::read_to_string(day_file).unwrap();
         assert_eq!(body.lines().count(), 2);

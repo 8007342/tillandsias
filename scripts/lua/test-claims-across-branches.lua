@@ -14,7 +14,7 @@
 --   11 a run killed mid-fold: the next run sweeps the extract it left (Unix and msys alike), 12 a normal run leaves none
 --   13 an ancestor sibling holds nothing, 14 in batch too           15 a diverged one does
 --   16 an override that fixes its own --index does not blind the fold
---   17 the selector's exit contract: --batch exits 1 held, 0 clean, 2 blind (select-work-batch.sh)
+--   17 the selector's exit contract: --batch exits 1 held, 0 clean, 2 blind (select-work-batch.lua)
 --   11 on msys: a caller deadline cuts a fold (no trap can run there), and the next run sweeps it
 --   18 the sweep: a dead owner and an old pid-less extract go; a live owner and a fresh one stay
 --
@@ -186,7 +186,7 @@ exe(w.rel .. "/indexed-plan", "#!/bin/sh\nexec \"" .. w.abs .. "/built/release/t
 x = check(w.abs .. "/indexed-plan", "export CARGO_TARGET_DIR='" .. w.abs .. "/built'\n")
 T:arm("16 an override that fixes its own --index does not blind the fold", says(x, 1, "claimed-elsewhere:SOME-PKT:osx-next"), x.why)
 
--- 17: the contract select-work-batch.sh branches on, from the real decider: 1 held, with the
+-- 17: the contract select-work-batch.lua branches on, from the real decider: 1 held, with the
 -- claimed-elsewhere:<id>:<branch> line its sed reads; 0 clean; 2 when it could not fold.
 local ST = "export TILLANDSIAS_XBRANCH_ANCESTOR_SKIP=0\n"
 local held, clean = check(HOLD, ST, "--batch", "SOME-PKT"), check(FREE, ST, "--batch", "SOME-PKT")
@@ -195,6 +195,22 @@ local blind = check(HOLD, ST .. "git remote remove origin 2>/dev/null\n", "--bat
 T:arm("17a selector contract: held is exit 1 with a claimed-elsewhere:<id>:<branch> line", says(held, 1, "claimed-elsewhere:SOME-PKT:"), held.why)
 T:arm("17b selector contract: clean is exit 0", says(clean, 0, "ok:cross-branch-claims:"), clean.why)
 T:arm("17c selector contract: a blind fold is exit 2, never 0", says(blind, 2, "blocked:"), blind.why)
+
+-- 19 (2982-uq5h): the ledger comes from fold-at, as one file, and no fragment is unpacked.
+sibling(osx)
+fs.mkdir(w.rel .. "/foldat")
+local function fold_at_stub(status)
+    exe(w.rel .. "/foldat/tillandsias-plan", "#!/bin/sh\nif [ \"$1\" = fold-at ]; then echo \"$2\" >\"$3\"; exit 0; fi\n"
+        .. "[ \"$1\" = --index ] || exit 0\nls \"${2%/*}\" >>\"" .. w.abs .. "/foldat/seen\"\n"
+        .. "[ \"$(cat \"$2\")\" = origin/osx-next ] || exit 1\necho \"PKT\t" .. status .. "\tsome-packet-name\"\n")
+end
+fold_at_stub("ready")
+x = check(w.abs .. "/foldat/tillandsias-plan")
+local seen = fs.exists(w.rel .. "/foldat/seen") and fs.read(w.rel .. "/foldat/seen") or "nothing"
+T:arm("19a a sibling is folded by fold-at and its fragments are not unpacked", says(x, 0, "ok:cross-branch-claims:1 ") and not text.contains(seen, "index.d"), seen .. " " .. x.why)
+fold_at_stub("in_progress")
+x = check(w.abs .. "/foldat/tillandsias-plan")
+T:arm("19b a claim read that way is still reported", says(x, 1, "claimed-elsewhere:SOME-PKT:osx-next"), x.why)
 
 -- 18 (2392-tv47): the sweep. Stale is a dead owner pid, or a pid-less name over 60 minutes old. A live
 -- owner's extract and a fresh pid-less one are kept (the controls: the sweep must not eat a running fold).

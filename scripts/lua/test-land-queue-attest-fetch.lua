@@ -34,7 +34,7 @@ local CRATE = "crates/tillandsias-macos-tray"
 
 -- attest(S, other, tree): from another clone, push a parentless commit whose tree IS the linted
 -- subtree, carrying the Native-Lint line, to the remote's refs/attest/native-lint/<tree> — the
--- shape scripts/attest-native-lint.sh --ref writes.
+-- shape scripts/lua/attest-native-lint.lua --ref writes.
 local function attest_native(S, other, tree)
     L:must(table.concat({ "set -e", "O=" .. q(other),
         'git -C "$O" fetch -q origin',

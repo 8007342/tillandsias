@@ -81,7 +81,12 @@ fs.write(c.rel .. "/scripts/metrics-log-path.sh", lib)
 local m = T:run{ PB, "script", "run", "scripts/lua/test-gate-step-metrics-isolation.lua", cwd = c.abs, timeout_ms = 600000,
     env = { TILLANDSIAS_PLAN_BIN = PB, TILLANDSIAS_SCRIPT_RUNNER_BIN = PB }, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR", "GIT_*" } }
 local said = ((m.stdout or "") .. (m.stderr or "")):gsub("\n", " | ")
-check("the fixture reds at arm 3 when the fallback-dir knob is broken", n == 1 and m.code == 1 and said:find("FAIL: 3 ", 1, true) ~= nil,
+-- 2804-rvnj: a record is written by `tillandsias-plan metrics-emit`, whose fallback-dir knob is
+-- Rust's (pinned by metrics_emit::tests::a_non_checkout_root_honours_the_fallback_dir_knob). The
+-- shell copy mutated here no longer decides where a record goes, so the probe's record still lands
+-- in its private fallback and arm 3 stays green; what must still hold is the next check: nothing
+-- reaches the absolute fallback.
+check("with the shell rule's knob broken, the writer still honours its own: arm 3 stays green", n == 1 and m.code == 0 and said:find("ok:   3 ", 1, true) ~= nil,
     "mutated " .. n .. " rc=" .. tostring(m.code) .. " " .. said)
 check("and it writes nothing to the absolute fallback", #fs.list(c.rel .. "/shared") == 0, "leaked " .. #fs.list(c.rel .. "/shared") .. " file(s)")
 T:cleanup()

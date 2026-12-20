@@ -485,28 +485,49 @@ impl<S> Claim<S> {
     }
 }
 
+/// Consecutive queue timeouts on one lane (2760-ehdr): each one advises a
+/// longer wait (10, 20, 40, then 60 s); a paired request resets it.
+pub(crate) type Strikes = std::sync::Arc<std::sync::atomic::AtomicU32>;
+
+/// The 503 a queue-timed-out forge request receives. The token stays the
+/// body's first line (lib-local-models.sh globs it); the wait advice and a
+/// `Retry-After` follow it (2755-8jmx), so an agent backs off instead of
+/// retrying every few seconds.
+pub(crate) fn queue_timeout_response(asked: u32) -> String {
+    let wait_s = tillandsias_browser_mcp::server::preparing_retry_after_s(asked);
+    let advice = tillandsias_browser_mcp::server::wait_advice(wait_s, "the local model");
+    let body = format!("{QUEUE_TIMEOUT_REFUSAL}\n{advice}\n");
+    format!(
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\n\
+         Retry-After: {wait_s}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 /// Answer `claim` with the named 503 if nobody has taken it after `after`.
 pub(crate) fn arm_queue_timeout<S>(
     claim: Claim<S>,
     after: std::time::Duration,
     lane: String,
+    strikes: Strikes,
 ) -> tokio::task::JoinHandle<()>
 where
     S: AsyncWrite + Unpin + Send + 'static,
 {
+    use std::sync::atomic::Ordering;
     tokio::spawn(async move {
         tokio::time::sleep(after).await;
         let Some(mut stream) = claim.take().await else {
+            strikes.store(0, Ordering::Relaxed);
             return;
         };
         use tokio::io::AsyncWriteExt;
-        eprintln!("[tillandsias] lemonade lane {lane}: {QUEUE_TIMEOUT_REFUSAL} after {after:?}");
-        let body = format!("{QUEUE_TIMEOUT_REFUSAL}\n");
-        let resp = format!(
-            "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
+        let asked = strikes.fetch_add(1, Ordering::Relaxed);
+        eprintln!(
+            "[tillandsias] lemonade lane {lane}: {QUEUE_TIMEOUT_REFUSAL} after {after:?} (timeout {})",
+            asked + 1
         );
+        let resp = queue_timeout_response(asked);
         let _ = stream.write_all(resp.as_bytes()).await;
         let _ = stream.shutdown().await;
     })
@@ -656,10 +677,11 @@ mod runtime {
             }
         };
         let lane = forge.to_string();
+        let strikes = Strikes::default();
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let claim = Claim::new(stream);
-                arm_queue_timeout(claim.clone(), QUEUE_TIMEOUT, lane.clone());
+                arm_queue_timeout(claim.clone(), QUEUE_TIMEOUT, lane.clone(), strikes.clone());
                 let _ = queue()
                     .0
                     .send(Pending {
@@ -926,6 +948,7 @@ mod tests {
             claim.clone(),
             std::time::Duration::from_millis(50),
             "tillandsias-p-forge".into(),
+            Strikes::default(),
         );
         let mut got = Vec::new();
         tokio::time::timeout(
@@ -937,15 +960,78 @@ mod tests {
         .unwrap();
         let text = String::from_utf8(got).unwrap();
         assert!(text.starts_with("HTTP/1.1 503 "), "{text}");
+        let body = text.split("\r\n\r\n").nth(1).unwrap();
         assert!(
-            text.ends_with("refused:lemonade-relay:queue-timeout\n"),
-            "{text}"
+            body.starts_with("refused:lemonade-relay:queue-timeout\n"),
+            "the token stays the first line: {text}"
         );
+        assert!(text.contains("\r\nRetry-After: 10\r\n"), "{text}");
+        assert!(body.contains("wait at least 10 s"), "{text}");
         timer.await.unwrap();
         assert!(
             claim.take().await.is_none(),
             "a timed-out request is never paired"
         );
+    }
+
+    /// 2760-ehdr: repeated timeouts on one lane advise a growing wait,
+    /// capped at 60 s, and a paired request resets it. An agent that obeys
+    /// the advice through a 10-minute cold start makes at most 13 calls; one
+    /// that retried every 2 s would make 300.
+    #[tokio::test]
+    async fn repeated_queue_timeouts_advise_a_growing_wait_and_pairing_resets_it() {
+        let strikes = Strikes::default();
+        let mut waits = Vec::new();
+        for _ in 0..5 {
+            let (mut forge, relay_side) = tokio::io::duplex(4096);
+            let claim = Claim::new(relay_side);
+            arm_queue_timeout(
+                claim,
+                std::time::Duration::from_millis(1),
+                "l".into(),
+                strikes.clone(),
+            )
+            .await
+            .unwrap();
+            let mut got = Vec::new();
+            forge.read_to_end(&mut got).await.unwrap();
+            let text = String::from_utf8(got).unwrap();
+            let w: u64 = text
+                .split("Retry-After: ")
+                .nth(1)
+                .unwrap()
+                .split('\r')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(text.contains(&format!("wait at least {w} s")), "{text}");
+            waits.push(w);
+        }
+        assert_eq!(waits, vec![10, 20, 40, 60, 60]);
+        let (mut calls, mut t, mut asked) = (0u32, 0u64, 0u32);
+        while t < 600 {
+            calls += 1;
+            t += 60 + tillandsias_browser_mcp::server::preparing_retry_after_s(asked);
+            asked += 1;
+        }
+        assert!(calls <= 13, "{calls} calls in a 10-minute cold start");
+        let (_forge, relay_side) = tokio::io::duplex(4096);
+        let claim = Claim::new(relay_side);
+        let timer = arm_queue_timeout(
+            claim.clone(),
+            std::time::Duration::from_millis(50),
+            "l".into(),
+            strikes.clone(),
+        );
+        let _paired = claim.take().await.unwrap();
+        timer.await.unwrap();
+        assert_eq!(
+            strikes.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "pairing resets the wait"
+        );
+        assert!(queue_timeout_response(0).contains("Retry-After: 10\r\n"));
     }
 
     /// The pairing claims first: the timer then writes nothing.
@@ -957,6 +1043,7 @@ mod tests {
             claim.clone(),
             std::time::Duration::from_millis(50),
             "tillandsias-p-forge".into(),
+            Strikes::default(),
         );
         let paired = claim.take().await.expect("pairing takes it first");
         timer.await.unwrap();

@@ -1,0 +1,11 @@
+# Gate step 2753-q6mt — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. The forge router runs as many answers on a model as the role
+# map gives it slots, one for a fat or undeclared model, and never lets two
+# turns select or load at once. Red before 2753-q6mt: arm 1 (doris 2026-12-10).
+STEP_DESC="Checking the router's per-model slots and its one-at-a-time selection (2753-q6mt)"
+STEP_LUA="scripts/lua/test-router-model-slots.lua"
+STEP_ERROR="the forge router hid a model's slots, overran them, or let two turns select or load at once (2753-q6mt); see which arm failed above"
+STEP_OK="the forge router uses a model's slots and selects one turn at a time"
+STEP_READS="images/default/opencode-router.mjs scripts/lua/test-router-model-slots.lua"
+STEP_SECOND_REGIME="doris 2026-12-10 msys ok:router-model-slots:7 arms"

@@ -1,0 +1,39 @@
+# @trace spec:inference-container, order:2975-gvgd
+#
+# Measured on macuahuitl 2026-12-19: with tillandsias-inference absent,
+# `tillandsias --ensure-enclave` printed ok:inference-ensured:unknown and
+# created nothing. Absent was left to a forge launch and every unreadable
+# podman answer was an ok: token, a silent degrade. Hermetic: a stub podman
+# (TILLANDSIAS_PODMAN_BIN) answers inspect, and the create path is a recorder;
+# nothing on the host is created, removed or loaded.
+name: litmus:ensure-enclave-missing-inference-creates
+spec: inference-container
+phase: pre-build
+description: an absent inference container is created (ok:inference-ensured:created); an unknown podman error is a named refused:inference-ensure:unknown refusal with a remedy and no ok; a running current container stays ok:current and untouched
+severity: medium
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-headless/src/inference_freshness.rs
+  - cargo is available in PATH
+
+critical_path:
+  - step: "absent -> create -> created; unknown podman error -> refused, no ok; control: running current -> ok unchanged"
+    command: "TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 cargo test -p tillandsias-headless --bin tillandsias -- inference_freshness::tests::ensure_missing_inference_creates_it inference_freshness::tests::ensure_unknown_podman_error_is_refused_never_ok inference_freshness::tests::ensure_running_current_is_unchanged"
+    timeout_ms: 900000
+
+observability:
+  traces:
+    - "@trace spec:inference-container"
+  expected_log: "test result: ok. 3 passed"
+  log_fields:
+    spec: "inference-container"
+    test: "ensure-enclave-missing-inference-creates"
+
+failure_modes:
+  - "an absent inference container prints ok:inference-ensured:absent|unknown and nothing is created"
+  - "a podman error other than no-such prints ok: instead of refused:inference-ensure:unknown"
+
+rollback:
+  on_failure: "inspect ensure_with and inspect_inference in crates/tillandsias-headless/src/inference_freshness.rs"
+  command: "grep -n 'fn ensure_with\\|fn inspect_inference\\|fn says_absent' crates/tillandsias-headless/src/inference_freshness.rs"

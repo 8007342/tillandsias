@@ -417,6 +417,116 @@ pub fn start_on_demand(
     Ok(v)
 }
 
+/// 2755-8jmx: one start (or restart) running in the background for a project.
+#[cfg(feature = "host-services")]
+#[derive(Default)]
+struct Starting {
+    outcome: Option<Result<serde_json::Value, String>>,
+    /// "Preparing" replies already given for this start.
+    asked: u32,
+}
+
+/// 2755-8jmx: the studio starts this process runs, by project, and the signal
+/// that one ended.
+#[cfg(feature = "host-services")]
+#[derive(Default)]
+pub struct Starts {
+    slots: std::sync::Mutex<std::collections::BTreeMap<String, Starting>>,
+    ended: std::sync::Condvar,
+}
+
+#[cfg(feature = "host-services")]
+pub static STARTS: std::sync::LazyLock<std::sync::Arc<Starts>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// 2755-8jmx: how long studio.start holds a call before it answers
+/// "preparing": under an MCP client's 60 s call timeout, as browser.open does.
+#[cfg(feature = "host-services")]
+pub const START_HOLD: std::time::Duration = std::time::Duration::from_secs(25);
+
+/// 2755-8jmx: run `work` (the image build, the launch and the wait for
+/// ComfyUI) in the background, once per project, and wait up to `hold` for it
+/// to end. Still running: the "preparing" reply, which asks for a longer wait
+/// each time. A failure nobody collected is reported once; a success nobody
+/// collected is stale by now, so the work (idempotent) runs again.
+#[cfg(feature = "host-services")]
+pub fn start_or_preparing(
+    starts: &std::sync::Arc<Starts>,
+    project: &str,
+    hold: std::time::Duration,
+    work: impl FnOnce() -> Result<serde_json::Value, String> + Send + 'static,
+    doing: &dyn Fn() -> (Option<(u64, u64)>, String),
+) -> Result<serde_json::Value, String> {
+    use tillandsias_browser_mcp::server::{preparing_retry_after_s, wait_advice};
+    let mut slots = starts.slots.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(Some(_)) = slots.get(project).map(|s| &s.outcome)
+        && let Some(Some(Err(e))) = slots.remove(project).map(|s| s.outcome)
+    {
+        return Err(e);
+    }
+    if let Some(s) = slots.get_mut(project) {
+        s.asked += 1;
+    } else {
+        slots.insert(project.to_string(), Starting::default());
+        let (starts, project) = (starts.clone(), project.to_string());
+        std::thread::spawn(move || {
+            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+                .unwrap_or_else(|_| Err("studio_start_failed: the start panicked".to_string()));
+            let mut slots = starts.slots.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(s) = slots.get_mut(&project) {
+                s.outcome = Some(out);
+            }
+            starts.ended.notify_all();
+        });
+    }
+    let (mut slots, _) = starts
+        .ended
+        .wait_timeout_while(slots, hold, |s| {
+            s.get(project).is_some_and(|s| s.outcome.is_none())
+        })
+        .unwrap_or_else(|p| p.into_inner());
+    let asked = match slots.get_mut(project) {
+        Some(s) if s.outcome.is_none() => s.asked,
+        Some(s) => {
+            let out = s.outcome.clone().expect("checked above");
+            slots.remove(project);
+            return out;
+        }
+        // Another caller, waiting on the same start, collected its outcome.
+        None => 0,
+    };
+    drop(slots);
+    let (step, what) = doing();
+    let retry = preparing_retry_after_s(asked);
+    let mut v = serde_json::json!({
+        "state": "preparing",
+        "running": false,
+        "retry_after_s": retry,
+        "doing": what,
+        "message": format!(
+            "Starting the studio (the first start builds its image): {what}; {}",
+            wait_advice(retry, "studio.start")
+        ),
+    });
+    if let Some((n, m)) = step {
+        v["step"] = serde_json::json!(n);
+        v["total"] = serde_json::json!(m);
+    }
+    Ok(v)
+}
+
+/// What a start in flight is doing: its image's build step, or ComfyUI's load.
+#[cfg(feature = "host-services")]
+pub fn start_doing(project: &str) -> (Option<(u64, u64)>, String) {
+    if let Some((n, m, what)) = crate::image_build_progress::image_build_progress(STUDIO_IMAGE) {
+        (Some((n, m)), format!("step {n}/{m}: {what}"))
+    } else if is_running(project) {
+        (None, "ComfyUI is loading its nodes".to_string())
+    } else {
+        (None, crate::image_build_progress::STEP_UNKNOWN.to_string())
+    }
+}
+
 /// 1990-stry: what one readiness probe saw.
 #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -491,12 +601,12 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
             "name": "studio.start",
-            "description": "Start this project's ComfyUI studio on demand: an appliance on this project's own network (no host port, no egress; another project cannot reach it). Idempotent; builds the image on first use; a call while it runs connects this forge to it. It stops with the forge. The result's window_url opens the SAME studio for the operator and you together: browser.open {url: window_url, dev: true}. studio.run_workflow needs it running.",
+            "description": "Start this project's ComfyUI studio on demand: an appliance on this project's own network (no host port, no egress; another project cannot reach it). Idempotent; builds the image on first use; a call while it runs connects this forge to it. A slow first start answers {state: preparing, retry_after_s}: wait at least that long, do other work, then call it again. It stops with the forge. The result's window_url opens the SAME studio for the operator and you together: browser.open {url: window_url, dev: true}. studio.run_workflow needs it running.",
             "inputSchema": empty,
         }),
         serde_json::json!({
             "name": "studio.restart",
-            "description": "Restart this project's ComfyUI studio: a fresh container that reads the tray's current model-folder map (and any change since start), same network and window route. Use it after a pin or folder-map change; no image rebuild.",
+            "description": "Restart this project's ComfyUI studio: a fresh container that reads the tray's current model-folder map (and any change since start), same network and window route. Use it after a pin or folder-map change; no image rebuild. If it answers {state: preparing}, call studio.start (not studio.restart) after retry_after_s to read the result.",
             "inputSchema": empty.clone(),
         }),
         serde_json::json!({
@@ -815,6 +925,61 @@ mod tests {
         })
         .unwrap();
         assert!(r["listening_after_ms"].is_u64() && n.get() == 2, "{r}");
+    }
+
+    /// 2755-8jmx: a slow start answers "preparing" inside the hold, with a
+    /// growing wait, runs once, and the call after it ends gets its result.
+    /// Pre-fix: FAILS, studio.start held the call for up to 300 s.
+    #[test]
+    #[cfg(feature = "host-services")]
+    fn a_slow_studio_start_answers_preparing_and_asks_for_longer_waits() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let starts = std::sync::Arc::<Starts>::default();
+        let launches = std::sync::Arc::new(AtomicU32::new(0));
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
+        let call = |hold_ms: u64| {
+            let (launches, rx) = (launches.clone(), rx.clone());
+            start_or_preparing(
+                &starts,
+                "p",
+                std::time::Duration::from_millis(hold_ms),
+                move || {
+                    launches.fetch_add(1, Ordering::SeqCst);
+                    let end = rx.lock().unwrap().recv().unwrap();
+                    end.map(|()| serde_json::json!({"running": true}))
+                },
+                &|| (Some((2, 9)), "step 2/9: RUN pip".to_string()),
+            )
+        };
+        let waits: Vec<u64> = (0..4)
+            .map(|_| {
+                let r = call(10).unwrap();
+                assert_eq!((&r["state"], &r["step"]), (&"preparing".into(), &2.into()));
+                let wait = r["retry_after_s"].as_u64().unwrap();
+                let m = r["message"].as_str().unwrap();
+                assert!(
+                    m.contains("double the wait") && m.contains("step 2/9"),
+                    "{m}"
+                );
+                assert!(m.contains(&format!("{wait} s")), "{m}");
+                wait
+            })
+            .collect();
+        assert_eq!(waits, [10, 20, 40, 60]);
+        tx.send(Ok(())).unwrap();
+        // Collected while waiting, or discarded as stale and run again.
+        tx.send(Ok(())).unwrap();
+        assert_eq!(call(5_000).unwrap()["running"], true);
+        assert!(launches.load(Ordering::SeqCst) <= 2);
+        // A failure after the caller left is told once, then a start runs anew.
+        while rx.lock().unwrap().try_recv().is_ok() {}
+        let before = launches.load(Ordering::SeqCst);
+        assert_eq!(call(10).unwrap()["state"], "preparing");
+        tx.send(Err("studio_exited: x".into())).unwrap();
+        assert_eq!(call(5_000).unwrap_err(), "studio_exited: x");
+        assert_eq!(launches.load(Ordering::SeqCst), before + 1, "started once");
+        assert!(starts.slots.lock().unwrap().is_empty());
     }
 
     /// ORDER 1969-cfyt: the studio runs as the forge's own user, so SaveImage

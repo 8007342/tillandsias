@@ -218,6 +218,15 @@ When nothing clears the refusal floor, the answer SHALL carry
 `relevance.verdict = no_relevant_hit` with a `why` (best score, floor and
 its source) and a `remedy` (do not cite; fall back deliberately to code
 search), while still listing every scored excerpt.
+When any hit clears the per-hit floor, `results` SHALL list the above-floor
+hits first, by score descending across tiers, and the below-floor hits after
+them (kept, `above_floor: false`); each hit SHALL carry its `tier` (`project`
+or `cheatsheet`) and the answer its `ordering`. Scores and floors are not
+changed by the ordering (order 2761-kb3f).
+
+#### Scenario: above-floor hits are listed first across tiers
+- **WHEN** the project tier is under the floor with hits at 0.464, 0.434, 0.413 and 0.429, and the cheatsheet tier holds 0.657, 0.593, 0.619 and 0.480 (doris's 2026-12-10 replay, Qwen3-Embedding-0.6B, floor 0.55)
+- **THEN** result 1 is the 0.657 cheatsheet hit, no below-floor hit precedes an above-floor one, and all eight hits keep their tier
 
 #### Scenario: doris's off-topic link-page hit
 - **WHEN** a Qwen3-Embedding index answers a ComfyUI-studio question with `openspec/specs/link-page/spec.md` at 0.46
@@ -230,3 +239,7 @@ search), while still listing every scored excerpt.
 #### Scenario: the 0.6b floor holds on the larger labelled set
 - **WHEN** the n=52 labelled set (two corpora, off-topic near misses) is scored at the `table:qwen3-embedding-0.6b` floor (0.55, provisional)
 - **THEN** at least 23 of 26 on-topic rows are accepted, at least 25 of 26 off-topic rows are refused, doris's 0.46 is refused, and every named false refusal or false accept is recorded in the data
+
+#### Scenario: a Qwen3-Embedding-4B index has its own measured row
+- **WHEN** the index's `.model` is `Qwen3-Embedding-4B-GGUF` (or the ollama tag `qwen3-embedding:4b`)
+- **THEN** the floors come from `table:qwen3-embedding-4b` (0.52, provisional: chosen on the scored set, order 2757-29dd, `openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl`), not from the 0.6b row nor `default-unmeasured`, and doris's off-topic 0.46 is refused

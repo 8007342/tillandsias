@@ -512,6 +512,34 @@ impl VmStateHandle {
         }
     }
 
+    /// ORDER 805-yc3r: apply a credential observation and answer with the state
+    /// now known. One that got no answer changes nothing and is not pushed; a
+    /// tray that asked 3 s after a sign-in used to be told "signed out".
+    pub async fn apply_login_observation<F>(
+        &self,
+        observed: crate::remote_projects::CredentialObservation,
+        fetch: F,
+    ) -> (bool, Option<String>)
+    where
+        F: FnOnce() -> (Vec<CloudProjectEntry>, CloudRefreshOutcome) + Send + 'static,
+    {
+        use crate::remote_projects::CredentialObservation::{Invalid, Unreachable, Valid};
+        match observed {
+            Valid(login) => self.apply_login_transition(true, Some(login), fetch).await,
+            Invalid(_) => self.apply_login_transition(false, None, fetch).await,
+            Unreachable(reason) => warn!(
+                spec = "github-credential-health",
+                reason = %reason,
+                "could not check the GitHub sign-in; holding the current login state"
+            ),
+        }
+        self.login_state
+            .read()
+            .ok()
+            .and_then(|known| known.clone())
+            .unwrap_or((false, None))
+    }
+
     /// Record the latest cloud project list and push `CloudProjectsPush`
     /// (full replacement) to all `CloudProjects` subscribers IFF the list
     /// differs from the previous one (order 231). The first fetch always
@@ -1685,19 +1713,20 @@ async fn serve_ready_stream(
             ControlMessage::GithubLoginStatusRequest { seq } => {
                 // Probe GitHub auth end-to-end inside a container — no raw
                 // token is read into the vsock server process.
-                let handle = tokio::task::spawn_blocking(|| {
-                    crate::remote_projects::probe_github_username(false)
+                let observed = tokio::task::spawn_blocking(|| {
+                    crate::remote_projects::resolve_github_login(false)
                 })
                 .await
-                .unwrap_or(None);
-                let logged_in = handle.is_some();
+                .unwrap_or_else(|e| {
+                    crate::remote_projects::CredentialObservation::Unreachable(e.to_string())
+                });
                 // Order 230: every explicit probe doubles as a push source so
                 // LoginState subscribers on other connections converge without
                 // waiting for the periodic vault probe. Change-gated inside.
                 // Order 276: a logged-in flip also refreshes + pushes the
                 // auth-gated cloud list through the shared transition funnel.
-                state
-                    .apply_login_transition(logged_in, handle.clone(), fetch_cloud_projects)
+                let (logged_in, handle) = state
+                    .apply_login_observation(observed, fetch_cloud_projects)
                     .await;
                 let reply = ControlEnvelope {
                     wire_version: WIRE_VERSION,
@@ -2152,7 +2181,7 @@ async fn serve_ready_stream(
                 }
             }
             ControlMessage::GetVaultHandover { seq } => {
-                // Poll up to ~8s for the handover to arrive. On first boot, the tray
+                // Wait up to 8s for the handover to arrive. On first boot, the tray
                 // may call GetVaultHandover slightly before vault operator init has
                 // completed and written the handover to PENDING_HANDOVER. Returning None
                 // immediately would cause the tray to skip saving the Shamir key to the
@@ -2169,13 +2198,12 @@ async fn serve_ready_stream(
                     if result.0.is_none()
                         && !crate::vault_bootstrap::handover_already_delivered()
                     {
-                        for _ in 0..8u8 {
-                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                            result = crate::vault_bootstrap::get_pending_handover();
-                            if result.0.is_some() {
-                                break;
-                            }
-                        }
+                        // Order 2878-rh2t (156, SC-01): park on the stage itself, same 8 s
+                        // budget, instead of sleeping 1 s eight times.
+                        result = crate::vault_bootstrap::wait_for_pending_handover(
+                            std::time::Duration::from_secs(8),
+                        )
+                        .await;
                     }
                     result
                 };
@@ -2965,6 +2993,69 @@ mod tests {
             "the serve loop must still be running after three connections"
         );
 
+        shutdown.store(true, Ordering::SeqCst);
+        shutdown_notify().notify_waiters();
+        let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ORDER 2845-xfmh: the premise test for the macOS relay-announce timeout.
+    /// Hypothesis: the guest serves one control-wire client at a time, so the
+    /// announce's second open waits behind the lane's already-open exec stream.
+    /// Client A connects and stays open, silent; client B must still be
+    /// accepted and handled within 5 s. Passing falsifies the hypothesis.
+    #[tokio::test]
+    async fn serve_listener_serves_a_second_client_while_the_first_stays_open() {
+        let dir = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-concurrent-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let transport = Transport::Unix(dir.join("control.sock"));
+        let mut listener = bind(&transport).await.expect("bind a unix listener");
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = tokio::spawn(async move {
+            serve_listener(&mut listener, server_shutdown, VmStateHandle::new()).await;
+        });
+
+        // A: the lane's exec stream, open and silent for the whole test.
+        let held = tillandsias_control_wire::transport::connect(&transport)
+            .await
+            .expect("client A connects");
+        // B: the announce. Must be accepted and handled while A is open.
+        let mut second = tokio::time::timeout(
+            Duration::from_secs(5),
+            tillandsias_control_wire::transport::connect(&transport),
+        )
+        .await
+        .expect("client B: connect not accepted within 5 s while A is open")
+        .expect("client B connects");
+        second
+            .write_all(&[0xFF, 0xFF, 0xFF, 0xF0, 0, 1, 2, 3])
+            .await
+            .expect("client B write");
+        let _ = second.flush().await;
+        let mut buf = [0u8; 256];
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let mut handled = false;
+        while tokio::time::Instant::now() < deadline {
+            match tokio::time::timeout_at(deadline, second.read(&mut buf)).await {
+                Ok(Ok(0)) | Ok(Err(_)) => {
+                    handled = true;
+                    break;
+                }
+                Ok(Ok(_)) => continue,
+                Err(_) => break,
+            }
+        }
+        assert!(
+            handled,
+            "client B was not handled within 5 s while client A stayed open: \
+             the control-wire server serves one client at a time"
+        );
+        drop(held);
         shutdown.store(true, Ordering::SeqCst);
         shutdown_notify().notify_waiters();
         let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
@@ -3981,6 +4072,43 @@ mod tests {
     /// Order 276: an observation that does NOT flip into logged-in must not
     /// invoke the cloud fetch at all (logged-in -> logged-in is a no-op;
     /// logged-in -> logged-out pushes LoginState only).
+    /// ORDER 805-yc3r: "could not ask" used to be answered, and pushed, as
+    /// signed out, so a fresh sign-in flipped the tray's icon off and on.
+    #[tokio::test]
+    async fn a_sign_in_check_with_no_answer_keeps_the_known_state() {
+        use crate::remote_projects::CredentialObservation::{Invalid, Unreachable, Valid};
+        let no_fetch = || (Vec::new(), CloudRefreshOutcome::default());
+        let away = || Unreachable("vault-read-failed".to_string());
+        let state = VmStateHandle::new();
+        let mut rx = state.subscribe_login_state();
+        assert_eq!(
+            state.apply_login_observation(away(), no_fetch).await,
+            (false, None),
+            "nothing known yet"
+        );
+        assert!(rx.try_recv().is_err(), "no answer is not an observation");
+        let octocat = (true, Some("octocat".to_string()));
+        assert_eq!(
+            state
+                .apply_login_observation(Valid("octocat".to_string()), no_fetch)
+                .await,
+            octocat
+        );
+        assert!(rx.try_recv().is_ok(), "a sign-in is pushed");
+        assert_eq!(
+            state.apply_login_observation(away(), no_fetch).await,
+            octocat
+        );
+        assert!(rx.try_recv().is_err(), "a held state is not pushed");
+        assert_eq!(
+            state
+                .apply_login_observation(Invalid("no-token-in-vault".to_string()), no_fetch)
+                .await,
+            (false, None)
+        );
+        assert!(rx.try_recv().is_ok(), "a real sign-out is pushed");
+    }
+
     #[tokio::test]
     async fn login_transition_fetches_only_on_the_logged_in_flip() {
         let state = VmStateHandle::new();

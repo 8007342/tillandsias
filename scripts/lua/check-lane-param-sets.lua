@@ -1,5 +1,5 @@
 -- @env
--- @trace order:2722-eyvg, spec:inference-policy-router
+-- @trace order:2722-eyvg, order:2656-qc8s, order:2875-3w9v, order:2917-tgbj, order:2944-w9ms, spec:inference-policy-router
 --
 -- check-lane-param-sets.lua — do the inference lane and the role map agree on
 -- what each resident model runs with? (lane A, exit criterion A3, of openspec
@@ -15,7 +15,18 @@
 --   - a resident line's args map to fields that are no param_set's fields;
 --   - a resident arg is not in FLAGS below (a new arg must be named first);
 --   - a preloaded model has no param_set, or a param_set has no resident line;
---   - a chat model's ctx_size is not the profile's chat_ctx_size.
+--   - (2875-3w9v) a chat model's lane ctx_size is not its own param_set's
+--     ctx_size (per-model ctx: linux-cuda runs Qwen4 at 131072 and Qwen3-4B at
+--     32768); the MAIN chat model (the first CODE model the profile preloads)
+--     is not at the profile's chat_ctx_size; or any chat model is above it
+--     (chat_ctx_size is the ceiling a model without its own ctx loads at);
+--   - (2944-w9ms) a param_set's ngl is not a whole number, or its
+--     mmproj_offload is not 0 or 1 (0 = --no-mmproj-offload; 1 = the flag
+--     omitted, llama.cpp's default, so a lane line without the flag agrees
+--     with a param_set that says 1);
+--   - (2656-qc8s) the placement block's N row (Intel NPU, OpenVINO) names a
+--     param_set, or a param_set's backend is not llama.cpp: the lane's
+--     resident args are llama.cpp args, and an N placement is not one of them.
 -- It reads no environment: the file pair is the whole input.
 --
 -- canonical form and id (shared with crates/tillandsias-metrics/src/param_set.rs
@@ -36,7 +47,8 @@ local VECTORS = "scripts/lua/testdata/param-set/vectors.json"
 local PROFILE = "linux-cuda"
 local BACKEND = "llamacpp:cuda"
 
--- llamacpp arg -> param_set field; true = takes a value, false = a switch (1).
+-- llamacpp arg -> param_set field; true = takes a value, false = a switch (1);
+-- a number = a switch that sets the field to that value.
 local FLAGS = {
     ["-b"] = { "b", true }, ["--batch-size"] = { "b", true },
     ["-ub"] = { "ub", true }, ["--ubatch-size"] = { "ub", true },
@@ -47,7 +59,39 @@ local FLAGS = {
     ["-kvu"] = { "kv_unified", false }, ["--kv-unified"] = { "kv_unified", false },
     ["--n-cpu-moe"] = { "n_cpu_moe", true }, ["-ncmoe"] = { "n_cpu_moe", true },
     ["--spec-type"] = { "spec_type", true },
+    -- 2917-tgbj: each verified present at llama.cpp b12973 (the build lemond
+    -- 2026.50.5 bundles), common/arg.cpp line; a flag not in this table is
+    -- refused, so an absent flag can never reach the lane.
+    ["--kv-unified-per-slot"] = { "kv_unified_per_slot", true },          -- arg.cpp:1641
+    ["-ctxcp"] = { "ctx_checkpoints", true }, ["--ctx-checkpoints"] = { "ctx_checkpoints", true }, -- arg.cpp:1689
+    ["-cram"] = { "cache_ram", true }, ["--cache-ram"] = { "cache_ram", true }, -- arg.cpp:1707
+    ["--chat-template-kwargs"] = { "chat_template_kwargs", true },        -- arg.cpp:3603
+    ["--reasoning-budget"] = { "reasoning_budget", true },                -- arg.cpp:3803
+    ["--reasoning-budget-message"] = { "reasoning_budget_message", true }, -- arg.cpp:3811
+    -- 2944-w9ms: explicit GPU layers (an automatic fit silently moved layers
+    -- to RAM, 2.5-3x slower on lenovinha) and the projector placement.
+    ["-ngl"] = { "ngl", true }, ["--gpu-layers"] = { "ngl", true }, ["--n-gpu-layers"] = { "ngl", true }, -- arg.cpp:2797
+    ["--no-mmproj-offload"] = { "mmproj_offload", 0 },                     -- arg.cpp:2589
 }
+
+-- 2944-w9ms: per-key value rules beyond the canonical form.
+local function key_rule(k, v)
+    if k == "ngl" and (type(v) ~= "number" or v < 0 or v ~= math.floor(v)) then
+        return "ngl must be a whole number of layers, got " .. tostring(v)
+    end
+    if k == "mmproj_offload" and v ~= 0 and v ~= 1 then
+        return "mmproj_offload must be 0 (--no-mmproj-offload) or 1 (omitted), got " .. tostring(v)
+    end
+end
+
+-- The fields a lane line must hash to: mmproj_offload 1 is llama.cpp's default
+-- and the lane writes nothing for it.
+local function as_lane(fields)
+    if fields.mmproj_offload ~= 1 then return fields end
+    local f = {}
+    for k, v in pairs(fields) do if k ~= "mmproj_offload" then f[k] = v end end
+    return f
+end
 
 local function read(path)
     local ok, s = pcall(fs.read, path)
@@ -90,7 +134,8 @@ end
 
 -- The resident lines of the lane's default list.
 local function lane_lines(lane_text)
-    local body = lane_text:match("TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='([^']*)'")
+    -- 2917-tgbj: a quoted heredoc (the args carry ' and " for lemond's parser).
+    local body = lane_text:match("TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=%$%(cat <<'RESIDENT'\n(.-)\nRESIDENT\n")
     if not body then return nil end
     local out = {}
     for line in body:gmatch("[^\n]+") do
@@ -104,13 +149,25 @@ end
 local function lane_fields(l)
     if not l.model then return nil, "line is not model|ctx_size|args: " .. l.raw end
     local f = { model = l.model, backend = BACKEND, ctx_size = tonumber(l.ctx) or l.ctx }
-    local toks = {}
-    for t in l.args:gmatch("%S+") do toks[#toks + 1] = t end
+    -- Tokenised as lemond's parse_custom_args does (include/lemon/utils/
+    -- custom_args.h:12): space-separated, ' or " groups, quotes dropped.
+    local toks, cur, q, any = {}, "", nil, false
+    for ch in l.args:gmatch(".") do
+        if not q and (ch == "'" or ch == '"') then q = ch; any = true
+        elseif q and ch == q then q = nil
+        elseif not q and ch == " " then if any or cur ~= "" then toks[#toks + 1] = cur end; cur = ""; any = false
+        else cur = cur .. ch; any = true end
+    end
+    if q then return nil, "unbalanced quote on " .. l.model end
+    if any or cur ~= "" then toks[#toks + 1] = cur end
     local i = 1
     while i <= #toks do
         local spec = FLAGS[toks[i]]
         if not spec then return nil, "unknown llamacpp arg " .. toks[i] .. " on " .. l.model end
-        if spec[2] then
+        if type(spec[2]) == "number" then
+            f[spec[1]] = spec[2]
+            i = i + 1
+        elseif spec[2] then
             local v = toks[i + 1]
             if not v then return nil, toks[i] .. " has no value on " .. l.model end
             f[spec[1]] = tonumber(v) or v
@@ -143,7 +200,11 @@ local function check(lane_text, roles)
         local id, why = id_of(fields)
         if not id then bad("param_set " .. key .. ": " .. why)
         elseif id ~= key then bad("param_set " .. key .. " is keyed stale: its fields hash to " .. id) end
-        if fields.model and fields._treatment ~= true then by_model[fields.model] = id end
+        for k, v in pairs(fields) do
+            local why2 = key_rule(k, v)
+            if why2 then bad("param_set " .. key .. ": " .. why2) end
+        end
+        if fields.model and fields._treatment ~= true then by_model[fields.model] = id_of(as_lane(fields)) or id end
     end
     -- 2737-a5zp: a `_treatment: true` entry is an alternative warmth may load
     -- under a promoted tuning. Its key is verified like any other; it needs no
@@ -154,9 +215,21 @@ local function check(lane_text, roles)
         end
     end
     local lines = lane_lines(lane_text)
-    if not lines then bad(LANE .. " has no TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='...'"); return problems, 0 end
+    if not lines then bad(LANE .. " has no TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=$(cat <<'RESIDENT' ... RESIDENT)"); return problems, 0 end
     local resident = {}
     local chat = chat_models(profile)
+    local ctx_of = {}
+    for _, fields in pairs(sets) do
+        if fields.model and fields._treatment ~= true then ctx_of[fields.model] = fields.ctx_size end
+    end
+    -- The main chat model: the first CODE model the profile preloads.
+    local main
+    local pre = {}
+    for _, m in ipairs(profile.preload or {}) do pre[m] = true end
+    for _, m in ipairs((profile.roles or {}).CODE or {}) do
+        if pre[m] then main = m; break end
+    end
+    if not main then bad("no preloaded CODE model: the main chat model is unknown") end
     for _, l in ipairs(lines) do
         local f, why = lane_fields(l)
         if not f then bad(why) else
@@ -167,8 +240,17 @@ local function check(lane_text, roles)
             elseif id ~= want then
                 bad(f.model .. ": lane args hash to " .. tostring(id) .. ", role map param_set is " .. want)
             end
-            if chat[f.model] and tonumber(profile.chat_ctx_size) ~= tonumber(f.ctx_size) then
-                bad(f.model .. ": lane ctx_size " .. tostring(f.ctx_size) .. " is not chat_ctx_size " .. tostring(profile.chat_ctx_size))
+            local own = ctx_of[f.model]
+            if own and tonumber(own) ~= tonumber(f.ctx_size) then
+                bad(f.model .. ": lane ctx_size " .. tostring(f.ctx_size) .. " is not its param_set ctx_size " .. tostring(own))
+            end
+            if chat[f.model] then
+                local cap = tonumber(profile.chat_ctx_size)
+                if f.model == main and cap ~= tonumber(f.ctx_size) then
+                    bad(f.model .. " (main chat model): lane ctx_size " .. tostring(f.ctx_size) .. " is not chat_ctx_size " .. tostring(profile.chat_ctx_size))
+                elseif not cap or (tonumber(f.ctx_size) or 0) > cap then
+                    bad(f.model .. ": lane ctx_size " .. tostring(f.ctx_size) .. " is above chat_ctx_size " .. tostring(profile.chat_ctx_size))
+                end
             end
         end
     end
@@ -178,6 +260,14 @@ local function check(lane_text, roles)
     end
     for m in pairs(by_model) do
         if not resident[m] then bad("param_set for " .. m .. " has no resident line in the lane") end
+    end
+    -- 2656-qc8s: the N row is OpenVINO's; it never borrows a llama.cpp param_set.
+    local n = ((roles.placement or {}).rows or {}).N
+    if n and n.param_set ~= nil then bad("placement row N names a param_set; OpenVINO runs no llama.cpp args") end
+    for key, fields in pairs(sets) do
+        if tostring(fields.backend or ""):sub(1, 9) ~= "llamacpp:" then
+            bad("param_set " .. key .. " backend " .. tostring(fields.backend) .. " is not llama.cpp")
+        end
     end
     return problems, #lines
 end
@@ -201,15 +291,42 @@ if nvec < 2 then verdict.could_not_run(NAME, VECTORS .. " holds fewer than two v
 -- Negative controls: each mutation of the real pair must be caught.
 -- A lane mutation edits only the resident list, never the comments above it.
 local function in_body(l, pat, rep)
-    local pre, body, post = l:match("^(.-TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=')([^']*)('.*)$")
+    local pre, body, post = l:match("^(.-TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=%$%(cat <<'RESIDENT'\n)(.-)(\nRESIDENT\n.*)$")
     if not body then return l end
     return pre .. (body:gsub(pat, rep, 1)) .. post
+end
+-- Re-key one model's default param_set after a field change, so only the
+-- lane/role-map agreement (not a stale key) can catch it.
+local function rekey(r, model, field, v)
+    local sets = r.profiles[PROFILE].param_sets
+    for k, f in pairs(sets) do
+        if f.model == model and f._treatment ~= true then
+            sets[k] = nil
+            f[field] = v
+            sets[id_of(f)] = f
+            return
+        end
+    end
 end
 local controls = {
     { "lane --parallel 4 -> 1 on the 4B", function(l, r)
         return in_body(l, "(Qwen3%-4B%-Instruct%-2507%-GGUF|[^\n]-)%-%-parallel 4", "%1--parallel 1"), r end },
     { "lane --n-cpu-moe 36 -> 99", function(l, r) return in_body(l, "%-%-n%-cpu%-moe 36", "--n-cpu-moe 99"), r end },
-    { "lane gains an unknown arg", function(l, r) return in_body(l, "%-%-kv%-unified$", "--kv-unified --mlock"), r end },
+    { "lane gains an unknown arg", function(l, r) return in_body(l, "(Embedding%-4B%-GGUF|[^\n]-%-%-kv%-unified)", "%1 --mlock"), r end },
+    { "lane gains a flag absent at b12973: --kv-unified-per-seq (2917-tgbj)", function(l, r)
+        return in_body(l, "%-%-kv%-unified%-per%-slot 131072", "--kv-unified-per-seq 131072"), r end },
+    { "lane reasoning budget 4096 -> 2048, role map unchanged (2917-tgbj)", function(l, r)
+        return in_body(l, "%-%-reasoning%-budget 4096", "--reasoning-budget 2048"), r end },
+    { "lane loses the budget message's closing quote (2917-tgbj)", function(l, r)
+        return in_body(l, 'so far%."', "so far."), r end },
+    { "role map drops ngl on Qwen4, re-keyed, lane keeps -ngl 99 (2944-w9ms)", function(l, r)
+        rekey(r, "Qwen4-35B-A3B-GGUF", "ngl", nil); return l, r end },
+    { "lane gains --no-mmproj-offload on the 4B, role map unchanged (2944-w9ms)", function(l, r)
+        return in_body(l, "(Qwen3%-4B%-Instruct%-2507%-GGUF|[^\n]-%-%-kv%-unified)", "%1 --no-mmproj-offload"), r end },
+    { "role map mmproj_offload 2 on the embedder, re-keyed (2944-w9ms)", function(l, r)
+        rekey(r, "Qwen3-Embedding-4B-GGUF", "mmproj_offload", 2); return l, r end },
+    { "role map ngl \"all\" on the 4B, re-keyed (2944-w9ms)", function(l, r)
+        rekey(r, "Qwen3-4B-Instruct-2507-GGUF", "ngl", "all"); return l, r end },
     { "a stale role-map key", function(l, r)
         local p = r.profiles[PROFILE]
         for _, f in pairs(p.param_sets) do f.np = 2; break end
@@ -220,12 +337,33 @@ local controls = {
         return l, r end },
     { "chat_ctx_size disagrees with the lane", function(l, r)
         r.profiles[PROFILE].chat_ctx_size = 32768; return l, r end },
+    { "lane 4B ctx 32768 -> 65536 (2875-3w9v)", function(l, r)
+        return in_body(l, "Qwen3%-4B%-Instruct%-2507%-GGUF|32768|", "Qwen3-4B-Instruct-2507-GGUF|65536|"), r end },
+    { "lane Qwen4 ctx 262144 -> 131072 (2917-tgbj)", function(l, r)
+        return in_body(l, "Qwen4%-35B%-A3B%-GGUF|262144|", "Qwen4-35B-A3B-GGUF|131072|"), r end },
+    { "role map 4B ctx back to 65536, re-keyed, lane unchanged (2875-3w9v)", function(l, r)
+        rekey(r, "Qwen3-4B-Instruct-2507-GGUF", "ctx_size", 65536); return l, r end },
+    { "main model at 131072 in lane and role map, chat_ctx_size 262144 (2917-tgbj)", function(l, r)
+        rekey(r, "Qwen4-35B-A3B-GGUF", "ctx_size", 131072)
+        return in_body(l, "Qwen4%-35B%-A3B%-GGUF|262144|", "Qwen4-35B-A3B-GGUF|131072|"), r end },
+    { "4B above chat_ctx_size in lane and role map (2875-3w9v)", function(l, r)
+        rekey(r, "Qwen3-4B-Instruct-2507-GGUF", "ctx_size", 524288)
+        return in_body(l, "Qwen3%-4B%-Instruct%-2507%-GGUF|32768|", "Qwen3-4B-Instruct-2507-GGUF|524288|"), r end },
     { "a treatment keyed by a stale id (2737-a5zp)", function(l, r)
         r.profiles[PROFILE].param_sets["000000000000"] =
             { _treatment = true, model = "Qwen3-4B-Instruct-2507-GGUF", backend = BACKEND, ctx_size = 65536, np = 2 }
         return l, r end },
     { "a treatment for a model with no default (2737-a5zp)", function(l, r)
         local f = { _treatment = true, model = "No-Such-Model", backend = BACKEND, ctx_size = 4096, np = 2 }
+        r.profiles[PROFILE].param_sets[id_of(f)] = f
+        return l, r end },
+    { "the N placement row names a param_set (2656-qc8s)", function(l, r)
+        r.placement = r.placement or { rows = {} }
+        r.placement.rows.N = r.placement.rows.N or {}
+        r.placement.rows.N.param_set = "d99e4fff21b3"
+        return l, r end },
+    { "an openvino param_set in the cuda profile (2656-qc8s)", function(l, r)
+        local f = { _treatment = true, model = "Qwen3-4B-Instruct-2507-GGUF", backend = "openvino:npu", ctx_size = 65536 }
         r.profiles[PROFILE].param_sets[id_of(f)] = f
         return l, r end },
 }
@@ -251,6 +389,24 @@ do
     local probs = check(lane_text, r)
     if #probs > 0 then
         verdict.emit("violation:" .. NAME .. ":positive-control-refused:valid-treatment:" .. probs[1]:gsub("%s", "-"), 1)
+    end
+end
+
+-- Positive controls (2944-w9ms): mmproj_offload 0 with --no-mmproj-offload in
+-- the lane, and mmproj_offload 1 with no flag in the lane, both agree.
+do
+    local r = roles()
+    rekey(r, "Qwen3-4B-Instruct-2507-GGUF", "mmproj_offload", 0)
+    local l = in_body(lane_text, "(Qwen3%-4B%-Instruct%-2507%-GGUF|[^\n]-%-%-kv%-unified)", "%1 --no-mmproj-offload")
+    local probs = check(l, r)
+    if l == lane_text or #probs > 0 then
+        verdict.emit("violation:" .. NAME .. ":positive-control-refused:mmproj-offload-0:" .. tostring(probs[1]):gsub("%s", "-"), 1)
+    end
+    r = roles()
+    rekey(r, "Qwen3-Embedding-4B-GGUF", "mmproj_offload", 1)
+    probs = check(lane_text, r)
+    if #probs > 0 then
+        verdict.emit("violation:" .. NAME .. ":positive-control-refused:mmproj-offload-1:" .. probs[1]:gsub("%s", "-"), 1)
     end
 end
 

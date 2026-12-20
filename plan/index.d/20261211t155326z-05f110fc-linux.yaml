@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: one-local-router-main-lane-and-experts
+    field: status
+    value: completed
+    ts: "2026-12-11T15:53:26Z"
+    host: linux
+
+events:
+  - packet_id: one-local-router-main-lane-and-experts
+    event:
+      type: completed
+      ts: "2026-12-11T15:53:26Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: Three slices merged. #2307: router_residency lanes, would-evict-main, apply_plan, gpu.status residency. #2323 (be130df74, slices 2+3): the router starts fail-soft in all 8 forge lanes; lane=expert by header, body field or model; residency fed from decision records and reconciled with the engines; GET /v1/residency; expert-serve embed, explainer and escalation calls go through the router (direct only with no router, typed); POST /v1/embeddings with no-evict; a hop-header loop guard; typed 503 refusals degrade to excerpts. litmus forge-start-router has 11 arms. Not live yet.

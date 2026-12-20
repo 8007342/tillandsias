@@ -1,0 +1,35 @@
+# @trace spec:inference-policy-router
+# @trace order:2809-qnbf
+#
+# yolanda-windows gap 4 (measured 2026-12-11, v56.12.10.1 local build): with
+# transport=relay the router POSTed /api/v1/tokenize and the Windows Lemonade
+# relay refused it route-not-allowed. The relay keeps the route closed; over the
+# relay the router counts locally (an estimate, typed as such), and elsewhere one
+# refusal is cached with concurrent turns sharing one ask.
+name: litmus:router-tokenize-relay
+spec: inference-policy-router
+phase: pre-build
+description: "With TILLANDSIAS_LEMONADE_TRANSPORT=relay the router never POSTs /api/v1/tokenize (0 calls across 6 sequential and 6 concurrent turns against a fake relay that refuses it route-not-allowed); every count is an estimate, never typed tokenize. Without the relay transport a refusal is asked exactly once and cached, concurrent turns included. Negative control: the pre-fix router (b8730c92d) cached the refusal in-process only, so across 3 router lives it is refused 3 times; the fixed router asks 0 times."
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH (every arm is live); the plan binary (resolve_plan_binary); git history holding b8730c92d (the pre-fix router); a fake relay reached by name on localhost, no network, no model
+
+critical_path:
+  - step: "zero tokenize over the relay, one cached elsewhere, pre-fix control asks every turn"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-tokenize-relay.lua 2>&1"
+    timeout_ms: 240000
+    expected_behavior: "ok:router-tokenize-relay:7 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "arms RELAY-SEQ, RELAY-CONC, TYPED, CACHED, CONTROL-OLD, CONTROL-NEAR, RELAY-LIVES"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-tokenize-relay"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is tokenize()/askTokenize() and TOKENIZE_OVER_RELAY in images/default/opencode-router.mjs"
+  command: "grep -nE 'TOKENIZE_OVER_RELAY|tokenizeOffered|tokenizeProbe' images/default/opencode-router.mjs"

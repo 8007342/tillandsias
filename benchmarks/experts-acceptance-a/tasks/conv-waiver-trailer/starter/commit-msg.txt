@@ -1,0 +1,7 @@
+feat(9999-abcd): port the widget probe to Lua
+
+The probe now runs through the plan binary's script runner instead of a
+shell wrapper.
+
+Co-Authored-By: Example Agent <agent@example.invalid>
+Claude-Session: https://claude.ai/code/session_EXAMPLE

@@ -1,8 +1,8 @@
 -- @trace spec:spec-traceability, spec:methodology-accountability, gap:OBS-004, spec:spec-trace-coverage-threshold
 --
--- validate-traces.lua — Lua port of scripts/validate-traces.sh (same argv, same stderr lines,
--- same stdout, same exits), plus one verdict line at the end of stdout (coordinator ruling on
--- #1948: the JSON stays, a verdict follows it).
+-- validate-traces.lua — the trace validator. Ported from a .sh of the same name (2622-vtrc) that
+-- 2894-nn6s retired; one verdict line ends stdout (coordinator ruling on #1948: the JSON stays, a
+-- verdict follows it).
 --
 --   (no option)                 Phase 1: ghost traces, orphaned specs, format violations
 --   --warn-only                 Phase 1, exit 0 whatever it finds
@@ -17,6 +17,8 @@
 --   refused:trace-coverage:invalid-threshold     threshold not an integer 0-100, exit 1
 --   ok:validate-traces:errors=E,warnings=W       Phase 1/2 clean, or --warn-only, exit 0
 --   violation:validate-traces:errors=E,warnings=W  Phase 1/2 found errors, exit 1
+--
+-- Lua files are read too (2907-tdwy), comment lines only.
 --
 -- Searches run /usr/bin/grep with the .sh's own include/exclude sets; everything the .sh did
 -- with a pipe (grep | grep | sed | sort) is done here on the captured text, so no verdict rests
@@ -90,7 +92,17 @@ local function spec_dirs()
     table.sort(t)
     return t
 end
+-- 2907-tdwy: the annotations in Lua. Only a COMMENT line counts: Lua fixtures quote
+-- invented spec names in strings, and a quoted name neither covers a spec nor is a
+-- ghost. The names are matched whole.
+local LUA_LINES = lines(grep({ "-rn", "--include=*.lua", "--exclude-dir=.claude", "--exclude-dir=target",
+    "--exclude-dir=target-musl" }, "^[[:space:]]*--.*@trace", { "scripts", "lib", "crates", "images", "methodology" }).stdout)
+local IN_LUA = {}
+for _, l in ipairs(LUA_LINES) do
+    for s in l:gmatch("spec:([%w_%-]+)") do IN_LUA[s] = true end
+end
 local function has_trace(name)
+    if IN_LUA[name] then return true end
     local opts = { "-rq" }
     for _, o in ipairs(INC4) do opts[#opts + 1] = o end
     return grep(opts, "spec:" .. name, SPEC_ROOTS).code == 0
@@ -144,6 +156,9 @@ do
             if not seen[s] then seen[s] = true; annotated[#annotated + 1] = s end
         end
     end
+    for s in pairs(IN_LUA) do
+        if not seen[s] then seen[s] = true; annotated[#annotated + 1] = s end
+    end
     table.sort(annotated)
     local in_flight = {}
     for _, p in ipairs(find({ "find", ROOT .. "/openspec/changes", "-maxdepth", "4", "-name", "spec.md",
@@ -165,10 +180,12 @@ do
     end
     -- Format violations.
     r = grep({ "-rn", "--include=*.rs", "--include=*.sh", EXCL[1], EXCL[2] }, "@trace", { "scripts", "crates" })
-    for _, l in ipairs(lines(r.stdout)) do
-        local file, lineno, c = l:match("^([^:]*):([^:]*):(.*)$")
+    local noted = lines(r.stdout)
+    for _, l in ipairs(LUA_LINES) do noted[#noted + 1] = l end
+    for _, l in ipairs(noted) do
+        local file, lineno, c = l:match("^(%a?:?[^:]*):(%d+):(.*)$") -- C:/x:12:text too (2974-q53a)
         if file and c:find("spec:", 1, true) then
-            local comment = c:match("^%s*//") or c:match("^%s*#")
+            local comment = c:match("^%s*//") or c:match("^%s*#") or c:match("^%s*%-%-")
             if not (comment and not c:find("@trace%s+spec:[%w_%-]")) then
                 local at = file .. ":" .. lineno
                 if c:find("@trace.*spec:[%w_%-]+, *$") then warn("trailing comma: " .. at) end

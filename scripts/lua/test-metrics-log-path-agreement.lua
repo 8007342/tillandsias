@@ -1,4 +1,4 @@
--- inputs: scripts/lua/test-metrics-log-path-agreement.lua scripts/metrics-log-path.sh scripts/plan-binary-probe.sh scripts/check-mcp-expert-health.sh scripts/check-mcp-surface.sh scripts/cycle-metrics.sh scripts/lua/trace-coverage.lua lib/lua/common/trace_coverage.lua scripts/gate-steps.d/279-1455-d7hc.step plan/index.yaml openspec/litmus-tests/groundtruth/ crates/tillandsias-plan/
+-- inputs: scripts/lua/test-metrics-log-path-agreement.lua scripts/metrics-log-path.sh scripts/plan-binary-probe.sh scripts/lua/check-mcp-expert-health.lua scripts/lua/check-mcp-surface.lua scripts/cycle-metrics.sh scripts/lua/trace-coverage.lua lib/lua/common/trace_coverage.lua scripts/gate-steps.d/279-1455-d7hc.step plan/index.yaml openspec/litmus-tests/groundtruth/ crates/tillandsias-plan/
 -- preflight: serial — writes the fixed /tmp/tillandsias-timing.jsonl and counts lines of the fixed /tmp/forge-expert-usage.jsonl before and after a run
 -- @env PATH HOME TMPDIR
 -- @trace order:890-t9pu, order:1125-92xa, order:1209-hkcq, order:1096-p3tn, order:1455-d7hc, order:1807-shtg, order:2006-wahn
@@ -80,8 +80,10 @@ local function count(path, needle)
     end
     return c
 end
-local probe_decl = count("scripts/check-mcp-expert-health.sh", "metrics_default_log forge-expert-health.jsonl")
-local surface_decl = count("scripts/check-mcp-surface.sh", "metrics_default_log forge-expert-health.jsonl")
+-- The probe is Lua since 2826-xpwu: it asks the plan binary, as the surface reader does.
+local probe_decl = count("scripts/lua/check-mcp-expert-health.lua", "\"metrics-log-path\", \"forge-expert-health.jsonl\"")
+-- The surface reader is Lua since 2761-h4fg: it asks the plan binary (the Rust mirror arms 1b-1d hold equal).
+local surface_decl = count("scripts/lua/check-mcp-surface.lua", "\"metrics-log-path\", \"forge-expert-health.jsonl\"")
 -- The reporter resolves defaults at top level through _default_log_into (the refusal must stop it).
 local report_decl = count("scripts/cycle-metrics.sh", "_default_log_into HEALTH_LOG forge-expert-health.jsonl")
 T:arm("1 all three health-log participants ask the shared rule (probe, surface, report)",
@@ -100,6 +102,7 @@ local probe, shell_usage, ROOTSH = base.probe or "", base.usage or "", base.root
 -- the ALGORITHM in Rust; these arms are why that is safe. The binary is resolved through the
 -- shared probe (fixture.plan_binary, 704-zcgi), never a hardcoded target/ path, and asked, not read.
 local BIN = fixture.plan_binary()
+local BIN_ABS = (BIN ~= "" and not fixture.is_abs(BIN)) and (ROOT .. "/" .. BIN:gsub("^%./", "")) or BIN
 if BIN == "" then
     -- NOT a pass: an absent binary means this participant was not examined.
     out.line("skip: no tillandsias-plan binary to ask (build it to exercise the Rust participant)")
@@ -270,7 +273,7 @@ if [ -f "$F" ] && ! grep -qv '"host":"fixture"' "$F"; then rm -f "$F" && say swe
 ]==]
 local pre = sh(SWEEP)
 if pre.swept == "yes" then out.line("note: swept a fixture-only /tmp/tillandsias-timing.jsonl an earlier run left behind (2402-4avd)") end
-x = sh [==[
+x = sh([==[
 F=/tmp/tillandsias-timing.jsonl
 if [ -e "$F" ]; then say real yes; exit 0; fi
 cleanup() { [ -f "$F" ] || return 0; grep -qv '"host":"fixture"' "$F" && return 0; rm -f "$F"; }
@@ -281,9 +284,9 @@ printf '%s\n' "$rec" > "$F"
 wait "$!"; say split "$(cat "$W/split.out")"
 rc=0; (cd "$R" && bash scripts/cycle-metrics.sh >/dev/null 2>&1) & wait "$!" || rc=$?; say split_rc "$rc"
 rc=0; (cd "$R" && TILLANDSIAS_TIMING_LOG="$R/.cache/metrics/tillandsias-timing.jsonl" bash scripts/cycle-metrics.sh >/dev/null 2>&1) & wait "$!" || rc=$?; say named_rc "$rc"
-rc=0; (cd "$R" && bash scripts/cycle-metrics.sh --emit-timing step=arm9c phase=f duration_ms=1 >/dev/null 2>&1) & wait "$!" || rc=$?; say emit_rc "$rc"
+rc=0; (cd "$R" && "$3" metrics-emit --root "$R" timing step=arm9c phase=f duration_ms=1 >/dev/null 2>&1) & wait "$!" || rc=$?; say emit_rc "$rc"
 rc=0; (cd "$R" && bash scripts/cycle-metrics.sh >/dev/null 2>&1) & wait "$!" || rc=$?; say rep_rc "$rc"
-]==]
+]==], { bin = BIN_ABS })
 if x.real == "yes" then
     out.line("skip: 9-9c a real /tmp/tillandsias-timing.jsonl exists; declining rather than overwrite it")
 else
@@ -291,7 +294,7 @@ else
         starts(x.split, "violation:metrics-log-split:") and n(x.split_rc) > 0, x.why)
     T:arm("9b CONTROL an explicitly named timing log is read without complaint, split or no split",
         x.named_rc == "0", x.why)
-    T:arm("9c CONTROL --emit-* is unaffected by a split", x.emit_rc == "0", x.why)
+    T:arm("9c CONTROL an emit (metrics-emit, 2804-rvnj) is unaffected by a split", x.emit_rc == "0", x.why)
     T:arm("9c' CONTROL the REPORTING path still refuses the same split", n(x.rep_rc) > 0, x.why)
     local post = sh(SWEEP)
     T:arm("9z the run leaves no default-path /tmp/tillandsias-timing.jsonl behind (2402-4avd)",

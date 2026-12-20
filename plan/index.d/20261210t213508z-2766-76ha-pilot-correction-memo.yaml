@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: local-models-context-epic
+    event: {type: note, ts: "2026-12-10T21:35:08Z", host: memo, summary: "CORRECTION to the 21:34:44Z pilot note, at the forge agent's request: read 'qwen2.5:0.5b failed the pilot', not 'sub-1B is unsafe'. Qwen3.5-0.8B is untested and stays a challenger. Qwen3-4B is a baseline from one 12-question run, not a full pass. The full bake-off times new-excerpt turns separately from same-excerpt follow-ups."}

@@ -16,4 +16,4 @@ STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:fleet-activity-fi
 STEP_OK="fleet-activity read fixture passed"
 STEP_SERIAL="asserts under 10 s and 20 s timeouts; a busy pool trips them"
 STEP_LANES="timing"
-STEP_READS="scripts/lua/test-fleet-activity.lua"
+STEP_READS="scripts/lua/fleet-activity.lua scripts/lua/test-fleet-activity.lua"

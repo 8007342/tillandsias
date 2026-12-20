@@ -18,9 +18,11 @@ scripts/build-and-install-windows-local.ps1
 scripts/build-windows-tray.ps1
 scripts/clear-vault-host-credentials.ps1
 scripts/diagnose-windows.ps1
+scripts/extract-zip-entry.ps1
 scripts/install-windows.ps1
 scripts/measure-sc11-idle-cpu.ps1
 scripts/sign-windows-artifact.ps1
+scripts/test-extract-zip-entry.ps1
 scripts/test-sign-windows-artifact.ps1
 scripts/tray-diagnose.ps1
 # A PowerShell query the Windows capability probe runs with -File, because the command
@@ -32,12 +34,6 @@ build.sh
 # ...nor vouch for itself: a probe of the plan binary's own availability
 # cannot run on that binary (§6.5 row 2, 1627-hg3t).
 scripts/check-yaml-reader-availability.sh
-# ...nor gate the push that arrives before it exists: the pre-push hook's
-# plan-only lane validates an issues-only push with this checker (881-29me),
-# and test-pre-push-plan-lane-fails-closed-without-binary.lua ARM 3 pins that
-# such a push is ACCEPTED with no plan binary, so the checker cannot run on
-# Lua (§6.5 row 2, 2222-icbs).
-scripts/check-issue-citation-convention.sh
 # ...nor run before it exists: build.sh asks the memory floor at gate START,
 # before the first compile; this is a bootstrap that execs
 # scripts/lua/check-gate-memory-floor.lua when a plan binary resolves and
@@ -115,3 +111,70 @@ scripts/setup-podman-registries.sh
 # end users verify a download with it, with no plan binary, under bash 3.2 on
 # macOS (2743-hqkg, macuahuitl ruling 2026-12-09).
 scripts/verify.sh
+# ...nor the credential guard's keyring probes (2851-kzra), for two reasons, each an
+# operator-level boundary an agent does not move (coordinator rulings 2026-12-12):
+#  - a timed-out keyring client is ABANDONED, never killed: a killed one makes
+#    gnome-keyring-daemon abort and come back LOCKED (1903-djsq), and no Lua door
+#    leaves a timed-out child running (the proc.run deadline and scope close end the
+#    group, detach included; 2850-vh4j);
+#  - the push probe hands the resolved token to its get-only helper as CCC_PROBE_PASS,
+#    and the runner's child env hard-blocks credential-shaped names, per-call literals
+#    included, as a fail-closed gate; a file or argv carrier is worse (2847-6u6c).
+# The Lua guard calls this file through fixture.posix_shell() as a FILE, never
+# `bash -c`, so the token never crosses the Lua boundary.
+scripts/credential-keyring-probes.sh
+# ...nor the competing-gate detector, for two reasons: with-tillandsias-builder.sh
+# runs it before every cargo dispatch, including the one that BUILDS the plan
+# binary, so a Lua port would depend on what it gates; and its positive control
+# reads its OWN environ for the wrapper's TILLANDSIAS_WRAPPER_MARK/_TOKEN, which
+# the runner's scrubbed child env and credential-name refusal cannot carry
+# (coordinator ruling 2026-12-10, 2761-h4fg; no shell-fallback port).
+scripts/check-no-competing-gate.sh
+# ...nor the judge of the plan binary's own currency: a Lua port is HOSTED by
+# the plan binary, so a stale, broken or absent binary (the case
+# check-plan-binary-current.sh exists to report) could not run it to say so
+# (coordinator ruling 2026-12-10, 2763-gz9t).
+scripts/check-plan-binary-current.sh
+# ...nor the release-asset integrity check, WHILE four of the five release.yml
+# jobs that run it build no plan binary (only the linux job does). That is the
+# condition that reopens it: once every asset job has a plan binary, port it
+# (coordinator ruling 2026-12-10, 2763-gz9t).
+scripts/check-release-asset-integrity.sh
+# ...nor the credential guard, because one verdict must not span two runtimes
+# and its gh/keyring layer cannot leave shell: the runner's child_env step 0
+# hard-blocks GH_TOKEN (measured on yoga: Lua env.get sees nothing and a child's
+# printenv GH_TOKEN exits 1; 2847-6u6c, 2850-vh4j), and every proc.run deadline
+# kills the process group, which 1903-djsq forbids for a keyring client
+# (coordinator ruling 2026-12-13, 2853-zmvs; slices 1-3 removed unused).
+scripts/check-credential-channel.sh
+# ...nor any library build.sh SOURCES (2790-cj6j, triage R13). A sourced file
+# runs inside build.sh's own bash process, defining functions and variables it
+# reads, so it cannot become Lua while build.sh is bash, and several run before
+# any plan binary exists. Until these were listed, carried obligations offered
+# them as ports. scripts/lua/check-bootstrap-sourced-allowlisted.lua derives
+# this set from build.sh's source lines and refuses a sourced file missing here.
+# Re-execs ./build.sh inside the builder toolbox before anything is compiled:
+scripts/with-tillandsias-builder.sh
+# Re-execs ./build.sh inside the WSL2 builder distro on Windows, before any compile:
+scripts/with-wsl2-builder.sh
+# Re-execs ./build.sh inside the nix builder, before any compile:
+scripts/with-nix-builder.sh
+# The shared shell helpers (colours, logging, path resolution) build.sh calls throughout:
+scripts/common.sh
+# Duration telemetry sourced at start-up, before the plan binary is built:
+scripts/timing-log.sh
+# The change classifier build.sh calls to decide which gate steps a tree needs:
+scripts/change-class.sh
+# Enters the shared CARGO_TARGET_DIR before the first cargo call:
+scripts/shared-target.sh
+# Resolves the plan binary; it is what FINDS the binary a Lua port would need:
+scripts/plan-binary-probe.sh
+# Judges the remote-reachability probe inside build.sh --preflight; sourced beside
+# plan-binary-probe.sh into build.sh's own shell (2256-tt3v):
+scripts/remote-probe-judge.sh
+# The git merge driver tillandsias-floor (ensure-hooks.sh sets it): its only job is the
+# fallback to `git merge-file` when scripts/lua/merge-floor-min.lua cannot run, chiefly
+# because there is no plan binary. A Lua port is hosted by that binary, so it would fail
+# exactly then, and git would keep our side with no conflict markers (coordinator
+# 2026-12-14, 2872-fusw).
+scripts/merge-floor-driver.sh

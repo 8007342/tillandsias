@@ -1,7 +1,7 @@
 -- @trace order:2243-urcy
 --
 -- nextest-to-libtest.lua — rewrite a `cargo nextest run` log into the
--- `cargo test` transcript shape scripts/check-test-baseline.sh already parses,
+-- `cargo test` transcript shape scripts/lua/check-test-baseline.lua already parses,
 -- so the failure-set ratchet keeps working when the gate runs nextest.
 --
 -- WHY (2026-11-23, yoga, 10-run soak): nextest runs the workspace set in ~28 s

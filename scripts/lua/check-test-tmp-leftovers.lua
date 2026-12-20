@@ -26,8 +26,21 @@ local r = proc.run{ argv = { "ls", "-A1", "--", dir }, timeout_ms = 30000 }
 if r.status ~= "exited" or r.code ~= 0 then
     verdict.could_not_run(NAME, "cannot list " .. dir .. ": " .. tostring(r.status) .. " " .. (r.stderr or ""):sub(1, 200))
 end
-local names = {}
-for n in (r.stdout or ""):gmatch("[^\n]+") do names[#names + 1] = n end
+-- ORDER 2764-gub9: ONE system-owned shape, by name, on darwin only. macOS Foundation makes
+-- `TemporaryDirectory.<random>` in $TMPDIR for an atomic item replacement (a preferences write
+-- from a test that touches AppKit). No tillandsias code names it or calls the replacement API;
+-- it appeared in 3 of ~10 tillandsias-macos-tray runs on tlatoanis-macbook-air (2026-12-10) and
+-- in none of the 235 tray tests run alone. build.sh removes the run's temp dir either way, so it
+-- is noted, not counted. Any other name, and this shape on any other OS, is still a leftover.
+local uname = proc.run{ argv = { "uname", "-s" }, timeout_ms = 10000 }
+local darwin = text.trim(uname.stdout or "") == "Darwin"
+local names, system = {}, {}
+for n in (r.stdout or ""):gmatch("[^\n]+") do
+    if darwin and n:match("^TemporaryDirectory%.%w+$") then system[#system + 1] = n else names[#names + 1] = n end
+end
+if #system > 0 then
+    out.line("note: " .. #system .. " macOS-owned entr" .. (#system == 1 and "y" or "ies") .. " not counted (Foundation item-replacement dir, 2764-gub9): " .. table.concat(system, " "))
+end
 if #names == 0 then verdict.ok(NAME, "0 left") end
 -- Group by the name with its digits and tempfile suffix folded, so 58 dirs from one helper read
 -- as one line with a count.

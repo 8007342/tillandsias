@@ -119,7 +119,8 @@ local function digest()
     end
     -- 2 the instrument
     for _, f in ipairs({ "scripts/archive-plan-packets.sh", "scripts/archive-plan-packets.lua",
-        "scripts/archive-plan-packets.rb", "scripts/check-archive-answerability.sh",
+        "scripts/archive-plan-packets.rb", "scripts/lua/check-archive-answerability.lua",
+        "lib/lua/common/archive_tree_copy.lua",
         "scripts/native-scratch-dir.sh" }) do
         if is_file(f) then parts[#parts + 1] = f .. "\n" .. hash.sha256(fs.read(f) or "") .. "  -\n" end
     end

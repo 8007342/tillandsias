@@ -16,7 +16,7 @@ local T = fixture.new("land-queue-host-door")
 local ROOT = fixture.repo_root()
 -- 1401-x76w: never lean on the caller's plan-binary regime; the runner executing
 -- this fixture is a plan binary, so spawn the door with it when nothing else is set.
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+local PLAN = fixture.named_plan_binary() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
 if PLAN == nil or PLAN == "" then PLAN = fixture.plan_binary() end
 if PLAN == "" then PLAN = nil end
 
@@ -38,7 +38,7 @@ local function door(extra)
         TILLANDSIAS_HOST_DOOR_MEMINFO = meminfo(1000, 900),
         TILLANDSIAS_HOST_DOOR_DISK_GB = "0", TILLANDSIAS_HOST_DOOR_TMP_GB = "0" }
     for k, v in pairs(extra or {}) do e[k] = v end
-    local argv = { PLAN or "tillandsias-plan", "script", "run", ROOT .. "/scripts/lua/land-queue-host-door.lua" }
+    local argv = { PLAN or T:refuse("no-plan-binary", "set TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN"), "script", "run", ROOT .. "/scripts/lua/land-queue-host-door.lua" }
     argv.env = e
     argv.cwd = ROOT
     local r = T:run(argv)

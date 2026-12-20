@@ -1,0 +1,21 @@
+packets:
+  - packet_id: promote-stable-accepts-smoke-attestation-refs-as-per-platform-evidence
+    order: 2802-uqt4
+    status: ready
+    kind: fix
+    priority: p1
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T19:45:11Z'
+    title: |
+      p1: scripts/promote-stable.sh accepts an ok from check-smoke-attested.lua for the tag's
+      commit as per-platform e2e evidence (refs/attest/smoke/*), with plan/ reports as the fallback
+    exit_criteria:
+      - 'promote-stable --dry-run on a tag whose commit has pass refs for darwin, msys and linux passes the evidence gate without any plan/ report'
+      - 'Two of three refuses naming the missing platform; a ref copied under another name, a partial, or a ref on another commit does not count'
+      - 'The report-file path still works alone and mixed with refs; a fixture pins all of it, with a mutant'
+    unscoreable: "the closure is the fixture green in a litmus step and the dry-run on v56.12.10.1 passing the evidence gate"
+    notes: |
+      Coordinator request (macuahuitl-fedora 2026-12-11): stable promotion of v56.12.10.1 refused
+      no-evidence:missing=linux,macos,windows while check-smoke-attested said ok on all three.

@@ -9,7 +9,7 @@
 - [x] 2.3 the four forge entrypoints call `ensure_openspec_pinned "$PROJECT_DIR"` before `openspec_init_if_absent`
 
 ## 3. Coordinator moves it deliberately
-- [x] 3.1 `scripts/openspec-pin.sh` with `pin`, `check`, `drift`, `install` and `bump`
+- [x] 3.1 `scripts/lua/openspec-pin.lua` with `pin`, `check`, `drift`, `install` and `bump`
 - [x] 3.2 meta-orchestration "Mutable Linux Coordinator Duties" step 6
 
 ## 4. Prove it

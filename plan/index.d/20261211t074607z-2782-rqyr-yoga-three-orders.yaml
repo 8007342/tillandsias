@@ -1,0 +1,62 @@
+packets:
+  - packet_id: v56-12-11-1-release-gate-four-reds
+    order: 2782-rqyr
+    status: ready
+    kind: defect
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, gate, openspec]
+    estimated_hours: 2
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:startup-context-render, litmus:floor-merge-driver-merges-clean, litmus:relay-preflight-shape, and pre-commit-openspec.sh --ci-mode rc 0"
+    owned_files: [scripts/lua/test-startup-context-template.lua, scripts/portability/raw-shell-sites-floor.txt, scripts/test-relay-preflight.sh]
+    title: |
+      v56.12.11.1 full gate red on 12664ba8e in four places: startup-context render parity, floor grammar, relay-preflight fixture tree, four zero-trace specs
+    context: |
+      Coordinator, 2026-12-11. Fix in PR #2300 (work/2782-rqyr). Two of the four reds were yoga's own earlier changes (a floor-line comment and the common.proc pilot's new require).
+    exit_criteria:
+      - the three litmus pass alone on trunk and the spec-drift step exits 0
+    events:
+      - {type: filed, ts: "2026-12-11T07:46:07Z", host: yoga, summary: 'filed after the fact for PR #2300'}
+  - packet_id: linux-gate-step-pool-width-derived-from-the-host
+    order: 2785-22yi
+    status: ready
+    kind: enhancement
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [gate, build]
+    estimated_hours: 2
+    observed_by: yoga
+    verifiable_closure: "test-gate-pool-fail-fast arm 5 WIDTH (gate step scripts/gate-steps.d/983-2430-ffst.step), and yoga's measured 1604 s -> 981 s with identical verdict lines"
+    unscoreable: "no litmus runs this fixture; it is pinned by the gate step scripts/gate-steps.d/983-2430-ffst.step, which runs it on every gate"
+    owned_files: [build.sh, scripts/lua/test-gate-pool-fail-fast.lua]
+    title: |
+      the gate-step pool ran serially on every host that does not export TILLANDSIAS_GATE_STEP_JOBS; on Linux derive the width from cores and MemAvailable, 1..4
+    context: |
+      Coordinator item 4 (b). PR #2304 (work/2785-22yi). Darwin and msys stay at 1 until measured (macbookair, after release work).
+    exit_criteria:
+      - a plain ./build.sh --check on Linux runs the pool at the derived width and prints how it was derived
+    events:
+      - {type: filed, ts: "2026-12-11T07:46:07Z", host: yoga, summary: 'filed after the fact for PR #2304'}
+  - packet_id: port-test-git-mirror-vault-agent-auto-auth-to-lua
+    order: 2785-pn35
+    status: ready
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [lua, shell, git-mirror]
+    estimated_hours: 2
+    observed_by: yoga
+    verifiable_closure: "litmus:git-mirror-vault-agent-auto-auth runs scripts/lua/test-git-mirror-vault-agent-auto-auth.lua, 7 arms"
+    owned_files: [scripts/lua/test-git-mirror-vault-agent-auto-auth.lua]
+    title: |
+      port test-git-mirror-vault-agent-auto-auth.sh to Lua and retire the .sh (shell-to-Lua debt)
+    context: |
+      Fleet-pass debt slot. Side by side under two production mutations, both versions red. The .sh leaked its stub Agent on failure; the Lua does not.
+    exit_criteria:
+      - the .sh is deleted and every reader names the Lua
+    events:
+      - {type: filed, ts: "2026-12-11T07:46:07Z", host: yoga, summary: 'filed with its PR'}

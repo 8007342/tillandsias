@@ -1,0 +1,9 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: macos-tray-polls-a-dead-vm-for-an-hour-with-no-failure-and-no-relaunch
+    event:
+      type: note
+      ts: "2026-12-10T11:51:29Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        root cause of the v56.12.10.1 recurrence, from source and the kept console.log: the stop was not a fault. The in-place install's first boot re-runs provisioning, the OS upgrade installs a newer kernel, and 2449-kxrb powers the guest off on purpose ("phase reboot-requested") so nothing is built on the replaced kernel. Only VzRuntime::wait_ready / wait_phase_ready answered that stop by booting again; the tray's status poll (the path after "Auto-boot: VM is running") had only the dead-VM watcher, so it marked the VM failed. Fix (work/2641-m7qf): new VzRuntime::reboot_if_kernel_reboot_requested reads the VZ state on the VM's queue and applies the same guest_stopped_verdict; the poll calls it before the watcher, boots the guest again once per session, and resets the watcher. Any other stop still ends in the named failure line. Not yet measured on a VM: a live check needs the operator's per-run opt-in.

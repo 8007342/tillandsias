@@ -139,6 +139,25 @@ pub const EMBEDDER_FLOORS: &[EmbedderFloor] = &[
                    best 0.31-0.78, off 0.26-0.57, overlap 0.46-0.58; 0.48: on 24/26 off refused \
                    18/26; 0.55: 23/26, 25/26; 0.58: 22/26, 26/26",
     },
+    // ORDER 2757-29dd. Qwen3-Embedding-4B sits higher than 0.6B: its
+    // off-topic near misses reach 0.51 (a Kubernetes question against the
+    // proxy spec), so 0.48 (the first 0.6b value) would accept four of them. 0.52 refuses every
+    // off-topic row and keeps 24/26 on-topic; the overlap is 0.50-0.51 (an
+    // on-topic preview-deploy answer at 0.5008 under the 0.5093 near miss).
+    // Distinct from 0.6b: neither id is a substring of the other. Data:
+    // openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl.
+    // PROVISIONAL like the 0.6b row: chosen on the set it is scored on.
+    EmbedderFloor {
+        model: "qwen3-embedding-4b",
+        refusal: 0.52,
+        min_score: Some(0.52),
+        measured: "memo CPU 2026-12-10 Qwen3-Embedding-4B Q8_0, with instruction, n=52 over \
+                   qr-project-docs + 6 tillandsias specs: on-topic best 0.32, 0.50, then \
+                   0.57-0.78 (26); off-topic best 0.26-0.51 (26); doris live off-topic 0.46. \
+                   At 0.52: on accepted 24/26 (refused: preview-deploy 0.5008, jq cheatsheet \
+                   not returned 0.32), off refused 27/27. PROVISIONAL: 0.52 was chosen on the \
+                   same set it is scored on; a held-out set must confirm it",
+    },
 ];
 
 /// Where a refusal floor came from: an override, a measured table row, or
@@ -602,7 +621,7 @@ fn hash_hex(s: &str) -> String {
     format!("{:016x}", h.finish())
 }
 
-fn citation_kind_of(kind: &str) -> CitationKind {
+pub(crate) fn citation_kind_of(kind: &str) -> CitationKind {
     match kind {
         "methodology" => CitationKind::Methodology,
         "cheatsheet" => CitationKind::Cheatsheet,
@@ -741,13 +760,6 @@ pub const CORPUS_DECLINED: &[(&str, &str)] = &[
          retrieve strings no tray renders.",
     ),
     (
-        "json",
-        "configs and test fixtures — .mcp.json, litmus payloads. Structured \
-         data with almost no natural-language content to embed; a question \
-         about MCP registration is answered by the overlay script that WRITES \
-         the json, which is already indexed.",
-    ),
-    (
         "txt",
         "registries, one entry per line: capabilities.txt, the brew allowlist, \
          test-known-red.txt. Embedding a list produces a vector that means \
@@ -867,6 +879,29 @@ pub fn chunk_corpus(root: &Path) -> Vec<Chunk> {
             }
         }
     }
+    // ORDER 2889-w34i: the forge's config DATA under images/ (json, tsv),
+    // chunked by key path / row so "which file sets X" finds the file that
+    // holds X (macuahuitl 2026-12-16: local-models-roles.json, where
+    // first_turn_tokens lives, was invisible).
+    for file in config_data_files(root) {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let rel = to_repo_relative(root, &file);
+        if is_pruned(&rel) {
+            continue;
+        }
+        let file_chunks = if rel.ends_with(".tsv") {
+            chunk_tsv(&rel, "code", &text)
+        } else {
+            chunk_json(&rel, "code", &text)
+        };
+        for mut c in file_chunks {
+            c.id = next_id;
+            next_id += 1;
+            chunks.push(c);
+        }
+    }
     for file in project_doc_files(root) {
         let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
@@ -880,6 +915,302 @@ pub fn chunk_corpus(root: &Path) -> Vec<Chunk> {
             next_id += 1;
             chunks.push(c);
         }
+    }
+    chunks
+}
+
+/// ORDER 2889-w34i. Config data files the corpus indexes: `*.json` and
+/// `*.tsv` under `images/`, sorted. Dependency manifests (`package.json`,
+/// `package-lock.json`) are left out for the reason `toml` is declined, and
+/// any file over [`CONFIG_DATA_MAX_BYTES`] is left out as generated data
+/// (a seccomp profile, a lockfile), not configuration a person wrote.
+pub fn config_data_files(root: &Path) -> Vec<PathBuf> {
+    let dir = root.join("images");
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    let mut out: Vec<PathBuf> = walk_files(&dir, &["json", "tsv"], &[])
+        .into_iter()
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            name != "package.json" && name != "package-lock.json"
+        })
+        .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() <= CONFIG_DATA_MAX_BYTES))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Bytes above which a json/tsv file under images/ is treated as generated.
+pub const CONFIG_DATA_MAX_BYTES: u64 = 64 * 1024;
+
+/// A JSON value (or member) this big, pretty or not, is split into its
+/// members instead of embedded whole.
+const JSON_CHUNK_MAX_CHARS: usize = 1500;
+
+fn json_skip_ws(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && (b[i] as char).is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+/// End (exclusive) of the string starting at the quote `b[i]`.
+fn json_string_end(b: &[u8], mut i: usize) -> Option<usize> {
+    i += 1;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'"' => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// End (exclusive) of the value starting at `b[i]`.
+fn json_value_end(b: &[u8], i: usize) -> Option<usize> {
+    match *b.get(i)? {
+        b'"' => json_string_end(b, i),
+        b'{' | b'[' => {
+            let mut depth = 0i32;
+            let mut j = i;
+            while j < b.len() {
+                match b[j] {
+                    b'"' => {
+                        j = json_string_end(b, j)?;
+                        continue;
+                    }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(j + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            None
+        }
+        _ => {
+            let mut j = i;
+            while j < b.len()
+                && !matches!(b[j], b',' | b'}' | b']')
+                && !(b[j] as char).is_ascii_whitespace()
+            {
+                j += 1;
+            }
+            Some(j)
+        }
+    }
+}
+
+/// The members of the object at `b[open]` == `{`: (key, value start, value end).
+fn json_members(text: &str, open: usize) -> Option<Vec<(String, usize, usize)>> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = json_skip_ws(b, open + 1);
+    while i < b.len() && b[i] != b'}' {
+        if b[i] == b',' {
+            i = json_skip_ws(b, i + 1);
+            continue;
+        }
+        if b[i] != b'"' {
+            return None;
+        }
+        let ke = json_string_end(b, i)?;
+        let key: String = serde_json::from_str(&text[i..ke]).ok()?;
+        i = json_skip_ws(b, ke);
+        if b.get(i) != Some(&b':') {
+            return None;
+        }
+        let vs = json_skip_ws(b, i + 1);
+        let ve = json_value_end(b, vs)?;
+        out.push((key, vs, ve));
+        i = json_skip_ws(b, ve);
+    }
+    Some(out)
+}
+
+/// The elements of the array at `b[open]` == `[`: (value start, value end).
+fn json_elements(text: &str, open: usize) -> Option<Vec<(usize, usize)>> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = json_skip_ws(b, open + 1);
+    while i < b.len() && b[i] != b']' {
+        if b[i] == b',' {
+            i = json_skip_ws(b, i + 1);
+            continue;
+        }
+        let ve = json_value_end(b, i)?;
+        out.push((i, ve));
+        i = json_skip_ws(b, ve);
+    }
+    Some(out)
+}
+
+/// Receives each emitted span: (key path, value start, value end, folded doc).
+type JsonSpanSink<'a> = dyn FnMut(&str, usize, usize, Option<&str>) + 'a;
+
+/// ORDER 2889-w34i. A JSON file as one chunk per key path, keyed
+/// `a.b.c` (array elements `a[2]`), so a citation reads
+/// `images/default/local-models-roles.json#first_turn_tokens`. A value at most
+/// [`JSON_CHUNK_MAX_CHARS`] long is one chunk; a bigger object or array is
+/// split into its members. A sibling string `_<key>_doc` is the key's prose
+/// in this repo's config files, so it is folded into that key's chunk (and not
+/// chunked again). Each chunk's text starts with `<file>#<key path>`, which is
+/// what a question names. Line spans are the value's own lines. A file that
+/// does not parse is one chunk keyed by its file name, never dropped.
+pub fn chunk_json(rel_path: &str, kind: &str, text: &str) -> Vec<Chunk> {
+    let line_of = |off: usize| text[..off.min(text.len())].matches('\n').count() + 1;
+    let mut chunks: Vec<Chunk> = Vec::new();
+    let push = |chunks: &mut Vec<Chunk>, key: &str, vs: usize, ve: usize, doc: Option<&str>| {
+        let mut body = format!("{rel_path}#{key}\n{}", &text[vs..ve]);
+        if let Some(d) = doc {
+            body.push('\n');
+            body.push_str(d);
+        }
+        chunks.push(Chunk {
+            id: 0,
+            path: rel_path.to_string(),
+            line_start: line_of(vs),
+            line_end: line_of(ve.saturating_sub(1)),
+            kind: kind.to_string(),
+            key: key.to_string(),
+            content_hash: hash_hex(&body),
+            text: body,
+        });
+    };
+    fn walk(
+        text: &str,
+        path: &str,
+        vs: usize,
+        ve: usize,
+        doc: Option<&str>,
+        out: &mut JsonSpanSink<'_>,
+    ) -> bool {
+        let b = text.as_bytes();
+        let small = ve - vs <= JSON_CHUNK_MAX_CHARS;
+        let join = |k: &str| {
+            if path.is_empty() {
+                k.to_string()
+            } else {
+                format!("{path}.{k}")
+            }
+        };
+        match b.get(vs) {
+            Some(b'{') if !small || path.is_empty() => {
+                let Some(m) = json_members(text, vs) else {
+                    return false;
+                };
+                for (k, s, e) in &m {
+                    if k.starts_with('_') && k.ends_with("_doc") && k.len() > 5 {
+                        let base = &k[1..k.len() - 4];
+                        if m.iter().any(|(o, _, _)| o == base) {
+                            continue;
+                        }
+                    }
+                    let doc_key = format!("_{k}_doc");
+                    let d = m
+                        .iter()
+                        .find(|(o, _, _)| *o == doc_key)
+                        .and_then(|(_, s2, e2)| {
+                            serde_json::from_str::<String>(&text[*s2..*e2]).ok()
+                        });
+                    if !walk(text, &join(k), *s, *e, d.as_deref(), out) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Some(b'[') if !small => {
+                let Some(els) = json_elements(text, vs) else {
+                    return false;
+                };
+                for (n, (s, e)) in els.iter().enumerate() {
+                    if !walk(text, &format!("{path}[{n}]"), *s, *e, None, out) {
+                        return false;
+                    }
+                }
+                true
+            }
+            _ => {
+                out(if path.is_empty() { "(root)" } else { path }, vs, ve, doc);
+                true
+            }
+        }
+    }
+    let start = json_skip_ws(text.as_bytes(), 0);
+    if start < text.len() {
+        let mut spans: Vec<(String, usize, usize, Option<String>)> = Vec::new();
+        let ok = walk(text, "", start, text.len(), None, &mut |k, s, e, d| {
+            spans.push((k.to_string(), s, e, d.map(str::to_string)));
+        });
+        if ok {
+            for (k, s, e, d) in &spans {
+                push(&mut chunks, k, *s, *e, d.as_deref());
+            }
+            return chunks;
+        }
+    }
+    let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    push(&mut chunks, name, 0, text.len(), None);
+    chunks
+}
+
+/// ORDER 2889-w34i. A TSV registry as one chunk per row, keyed by its first
+/// column, each row rendered `header=value` so a question that names a
+/// column finds it. Leading `#` lines and the header row are kept as one
+/// `(header)` chunk: they say what the table is for.
+pub fn chunk_tsv(rel_path: &str, kind: &str, text: &str) -> Vec<Chunk> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut chunks = Vec::new();
+    let mut header: Option<(usize, Vec<&str>)> = None;
+    let mut head_end = 0usize;
+    for (i, l) in lines.iter().enumerate() {
+        if l.trim().is_empty() || l.starts_with('#') {
+            continue;
+        }
+        header = Some((i, l.split('\t').collect()));
+        head_end = i + 1;
+        break;
+    }
+    let mk = |key: String, a: usize, b: usize, body: String| Chunk {
+        id: 0,
+        path: rel_path.to_string(),
+        line_start: a,
+        line_end: b,
+        kind: kind.to_string(),
+        key,
+        content_hash: hash_hex(&body),
+        text: body,
+    };
+    if head_end > 0 {
+        let body = format!("{rel_path}#(header)\n{}", lines[..head_end].join("\n"));
+        chunks.push(mk("(header)".to_string(), 1, head_end, body));
+    }
+    let cols = header.map(|(_, h)| h).unwrap_or_default();
+    for (i, l) in lines.iter().enumerate().skip(head_end) {
+        if l.trim().is_empty() || l.starts_with('#') {
+            continue;
+        }
+        let vals: Vec<&str> = l.split('\t').collect();
+        let key = vals.first().copied().unwrap_or("").trim().to_string();
+        if key.is_empty() {
+            continue;
+        }
+        let pairs: Vec<String> = vals
+            .iter()
+            .enumerate()
+            .map(|(n, v)| match cols.get(n) {
+                Some(h) => format!("{}={v}", h.trim_start_matches('#').trim()),
+                None => (*v).to_string(),
+            })
+            .collect();
+        let body = format!("{rel_path}#{key}\n{}", pairs.join("\t"));
+        chunks.push(mk(key, i + 1, i + 1, body));
     }
     chunks
 }
@@ -2681,7 +3012,8 @@ pub fn corpus_coverage(root: &Path) -> Vec<(String, usize, String)> {
     let indexed: std::collections::BTreeSet<&str> = CORPUS_CODE_EXTS
         .iter()
         .copied()
-        .chain(["yaml", "yml", "md"])
+        // 2889-w34i: json and tsv are indexed under images/ (config_data_files).
+        .chain(["yaml", "yml", "md", "json", "tsv"])
         .chain(CORPUS_CODE_FILENAMES.iter().copied())
         .collect();
     let mut out: Vec<(String, usize, String)> = seen
@@ -2714,6 +3046,111 @@ mod tests {
         PathBuf::from(
             std::env::var("CARGO_MANIFEST_DIR").expect("cargo test sets CARGO_MANIFEST_DIR"),
         )
+    }
+
+    // ── ORDER 2889-w34i: config data (json, tsv) under images/ ───────────
+
+    /// Key paths, the `_<key>_doc` fold, a big object split into members, and
+    /// line spans that point at the value.
+    #[test]
+    fn chunk_json_names_key_paths_and_folds_doc_siblings() {
+        let big = "x".repeat(JSON_CHUNK_MAX_CHARS);
+        let text = format!(
+            "{{\n  \"first_turn_tokens\": 46530,\n  \"_first_turn_tokens_doc\": \"the ONE place the first turn size lives\",\n  \"profiles\": {{\n    \"linux-cuda\": {{\"chat\": [\"a\"], \"pad\": \"{big}\"}},\n    \"macos\": {{\"chat\": [\"b\"]}}\n  }}\n}}\n"
+        );
+        let c = chunk_json("images/default/r.json", "code", &text);
+        let keys: Vec<&str> = c.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            vec![
+                "first_turn_tokens",
+                "profiles.linux-cuda.chat",
+                "profiles.linux-cuda.pad",
+                "profiles.macos"
+            ],
+            "{keys:?}"
+        );
+        let ftt = &c[0];
+        assert!(
+            ftt.text
+                .starts_with("images/default/r.json#first_turn_tokens\n46530"),
+            "{}",
+            ftt.text
+        );
+        assert!(
+            ftt.text.contains("the ONE place the first turn size lives"),
+            "doc folded: {}",
+            ftt.text
+        );
+        assert_eq!((ftt.line_start, ftt.line_end), (2, 2));
+        assert_eq!(c[3].line_start, 6, "{:?}", c[3]);
+    }
+
+    /// A file that does not parse is one chunk named for the file, never dropped.
+    #[test]
+    fn chunk_json_keeps_an_unparseable_file_as_one_chunk() {
+        let c = chunk_json("images/x/bad.json", "code", "{ \"a\": 1, oops }");
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].key, "bad.json");
+    }
+
+    /// The real roles file: first_turn_tokens is its own chunk, with its doc.
+    #[test]
+    fn the_roles_file_has_a_first_turn_tokens_chunk() {
+        let root = manifest_dir().join("../..");
+        let text = std::fs::read_to_string(root.join("images/default/local-models-roles.json"))
+            .expect("roles file");
+        let c = chunk_json("images/default/local-models-roles.json", "code", &text);
+        let ftt = c
+            .iter()
+            .find(|c| c.key == "first_turn_tokens")
+            .expect("first_turn_tokens chunk");
+        assert!(ftt.text.contains("first-turn"), "{}", ftt.text);
+        assert!(
+            c.iter()
+                .all(|c| c.text.chars().count() <= JSON_CHUNK_MAX_CHARS + 4000),
+            "a chunk is oversized"
+        );
+    }
+
+    /// One chunk per row keyed by the first column, rendered header=value,
+    /// and the comment+header block as (header).
+    #[test]
+    fn chunk_tsv_is_one_row_per_chunk() {
+        let text = "# lemonade catalog\nid\tsize_gb\tlicence\nQwen3-4B\t2.5\tapache-2.0\n\nnomic\t0.3\tapache-2.0\n";
+        let c = chunk_tsv("images/models/cat.tsv", "code", text);
+        let keys: Vec<&str> = c.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(keys, vec!["(header)", "Qwen3-4B", "nomic"]);
+        assert!(
+            c[1].text.contains("size_gb=2.5\tlicence=apache-2.0"),
+            "{}",
+            c[1].text
+        );
+        assert_eq!((c[1].line_start, c[2].line_start), (3, 5));
+    }
+
+    /// Manifests, lockfiles and big generated files stay out; config stays in.
+    #[test]
+    fn config_data_files_skip_manifests_and_generated_files() {
+        let root = crate::test_scratch::path(format!("tilland-config-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let d = root.join("images/x");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("roles.json"), "{}").unwrap();
+        std::fs::write(d.join("cat.tsv"), "a\tb\n").unwrap();
+        std::fs::write(d.join("package.json"), "{}").unwrap();
+        std::fs::write(d.join("package-lock.json"), "{}").unwrap();
+        std::fs::write(
+            d.join("seccomp.json"),
+            "x".repeat(CONFIG_DATA_MAX_BYTES as usize + 1),
+        )
+        .unwrap();
+        let got: Vec<String> = config_data_files(&root)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(got, vec!["cat.tsv", "roles.json"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn floor_chunk(id: usize, score: f32) -> ScoredChunk {
@@ -2964,6 +3401,79 @@ mod tests {
             RefusalThresholds::for_embedder("bge-m3").0.min_score,
             retrieve_min_score()
         );
+    }
+
+    /// ORDER 2757-29dd. Qwen3-Embedding-4B has its own measured row, calibrated
+    /// on openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl
+    /// (memo, CPU, Q8_0, with the query instruction; 52 questions over two
+    /// corpora plus doris's live case). Every row must land where it is
+    /// labelled; the on-topic recall bound is 24 of 26 (the two named false
+    /// refusals stay in the data); doris's 0.46 is refused by both floors.
+    #[test]
+    fn qwen3_embedding_4b_floor() {
+        const MODEL: &str = "Qwen3-Embedding-4B-GGUF";
+        const ROWS: &str = include_str!(
+            "../../../openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl"
+        );
+        let (floor, src) = floor_from_table(MODEL);
+        assert_eq!(src.label(), "table:qwen3-embedding-4b");
+        // the ollama tag names the same row
+        assert_eq!(
+            floor_from_table("qwen3-embedding:4b").1.label(),
+            "table:qwen3-embedding-4b"
+        );
+        let per_hit = RefusalThresholds::for_embedder(MODEL).0.min_score;
+        let (mut wrong, mut on, mut on_ok, mut off) = (Vec::new(), 0, 0, 0);
+        for line in ROWS.lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line).expect("calibration row");
+            let best = v["best"].as_f64().expect("best") as f32;
+            let accepted = best >= floor && best >= per_hit;
+            if accepted != (v["expect"] == "accept") {
+                wrong.push(format!("{} best={best} floor={floor}", v["id"]));
+            }
+            match v["label"].as_str() {
+                Some("on") => {
+                    on += 1;
+                    on_ok += usize::from(accepted);
+                }
+                Some("off") => {
+                    off += 1;
+                    assert!(!accepted, "off-topic {} accepted at {best}", v["id"]);
+                }
+                other => panic!("label {other:?}"),
+            }
+        }
+        assert!(wrong.is_empty(), "rows on the wrong side: {wrong:#?}");
+        assert!(
+            on >= 26 && off >= 27,
+            "the labelled set shrank: on={on} off={off}"
+        );
+        // recall bound: at most two labelled on-topic rows refused
+        assert!(on_ok + 2 >= on, "on-topic accepted {on_ok}/{on}");
+        // doris's live case, by its number
+        assert!(0.46 < floor && 0.46 < per_hit, "4b floors accept 0.46");
+    }
+
+    /// Negative control for the 4b row: the 0.6b, nomic and default floors
+    /// are unchanged, and neither Qwen3 size matches the other's row.
+    #[test]
+    fn qwen3_embedding_4b_row_leaves_the_other_floors_alone() {
+        let (f06, s06) = floor_from_table("Qwen3-Embedding-0.6B-GGUF");
+        assert_eq!(
+            (f06, s06.label().as_str()),
+            (0.55, "table:qwen3-embedding-0.6b")
+        );
+        assert_eq!(
+            floor_from_table("qwen3-embedding:0.6b").1.label(),
+            "table:qwen3-embedding-0.6b"
+        );
+        assert_eq!(floor_from_table("nomic-embed-text").0, 0.62);
+        let (fd, sd) = floor_from_table("Qwen3-Embedding-8B-GGUF");
+        assert_eq!(
+            (fd, sd.label().as_str()),
+            (DEFAULT_REFUSAL_FLOOR, "default-unmeasured")
+        );
+        assert_eq!(DEFAULT_REFUSAL_FLOOR, 0.62);
     }
 
     /// ORDER 821-73es. The sourdough shape: k real chunks, none similar

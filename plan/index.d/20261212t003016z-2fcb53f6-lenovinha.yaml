@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: forge-launch-serves-the-image-plan-binary-and-rebuilds-a-newer-checkout-in-the-background
+    event:
+      type: progress
+      ts: "2026-12-12T00:30:16Z"
+      agent_id: linux-lenovinha-claude-20261212t003015z
+      host: lenovinha
+      summary: |
+        investigation: trunk already implements most of this row through order 2683-3q5h. lib-common.sh::forge_experts_use_image_binary returns rc 1 for a newer checkout crate, so expert-serve starts on the image's /usr/local/bin/tillandsias-plan and ensure_forge_experts builds in the background. rc 2 runs in the lane, but only to restore a cache-volume build whose source hash matches (a copy, no cargo). forge-plan.sh::resolve_plan_bin falls back to the image binary while the state reads building. So the 377 s on yolanda's Windows launch is one of: (a) the image binary was absent or failed _forge_experts_probe_answer_surface, so the build ran before expert-serve; (b) the newer-than-image helper failed on that host; (c) the wait was the spec INDEX build, not the binary. Asked the coordinator for that launch's /tmp/forge-lifecycle.log lines (experts, expert-serve, spec-index, embed) and the span the 377 s covers; the fix and its fixture target the branch the log names.

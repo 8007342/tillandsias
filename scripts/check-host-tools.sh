@@ -48,7 +48,7 @@ done
 # ── the REQUIRED set ────────────────────────────────────────────────────────
 #
 # EVERY ENTRY HERE IS EMPIRICALLY VERIFIED, not asserted:
-# scripts/test-host-tools.sh hides each one and asserts the gate actually fails
+# scripts/lua/test-host-tools.lua hides each one and asserts the gate actually fails
 # without it. That is what keeps this list from becoming the same prose it
 # replaces — a wrong entry is caught by its own fixture.
 #
@@ -86,7 +86,7 @@ required_tools() {
     #                    infer. The triple is the tool name.
     #
     # <prover> is a check script that FAILS without the tool, so every claim
-    # carries its own falsification and scripts/test-host-tools.sh runs it.
+    # carries its own falsification and scripts/lua/test-host-tools.lua runs it.
     # `-` means no cheap prover exists and the gate itself is the evidence;
     # the fixture then REPORTS how many entries it could not verify rather
     # than pretending it verified them.
@@ -165,7 +165,7 @@ tool_prefixes() {
     #
     # Distinct from the CYCLE_PREFLIGHT_SKIP_BUILD shape 1004-ws5q declined: that
     # was a production escape hatch a human had to remember. This is exercised by
-    # scripts/test-host-tools.sh on every gate run, so it cannot rot unnoticed,
+    # scripts/lua/test-host-tools.lua on every gate run, so it cannot rot unnoticed,
     # and unset it changes nothing about how the check behaves on a real host.
     if [ -n "${TILLANDSIAS_HOST_TOOL_PREFIXES:-}" ]; then
         printf '%s\n' "$TILLANDSIAS_HOST_TOOL_PREFIXES" | tr ':' '\n'
@@ -227,8 +227,13 @@ present=0
 # rustup is absent, which is correct — no rustup means no installed targets, and
 # every rustup-target entry then reports missing with `rustup target add` as its
 # remedy, which is the actionable line.
+# ORDER 1123-99jc: rustup is resolved through `have`, the same PATH repair cargo
+# and rustc get from the very same toolchain directory. A bare `command -v`
+# answered a question about this script's PATH (a launchd or /usr/bin-only
+# shell) as if it were about the host, and reported two installed musl targets
+# as MISSING with a remedy that changed nothing (macneo, 2026-09-12).
 _installed_targets=""
-if command -v rustup >/dev/null 2>&1; then
+if have rustup; then
     _installed_targets="$(rustup target list --installed 2>/dev/null || true)"
 fi
 
@@ -296,7 +301,7 @@ while IFS= read -r t; do
     [ -n "$t" ] || continue
     # Skip repo-defined shell functions and project binaries: they are not host
     # tools, and reporting them would bury the real answer in noise.
-    case "$t" in tillandsias*|resolve_*|timing_emit|metrics_default_log|fast_tool|materialize_tool|make_no_tool_path|ensure_forge_git_index|harness_contract_ok) continue ;; esac
+    case "$t" in tillandsias*|resolve_*|timing_emit|metrics_default_log|ensure_forge_git_index|harness_contract_ok) continue ;; esac
     have "$t" || absent_probed="${absent_probed:+$absent_probed,}$t"
 done <<EOF
 $(derived_probed_tools)

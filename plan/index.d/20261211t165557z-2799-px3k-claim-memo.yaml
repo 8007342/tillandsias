@@ -1,0 +1,16 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: forge-leftover-load-and-pull-paths
+    field: status
+    value: in_progress
+    ts: "2026-12-11T16:55:57Z"
+    host: memo
+
+events:
+  - packet_id: forge-leftover-load-and-pull-paths
+    event:
+      type: claimed
+      ts: "2026-12-11T16:55:57Z"
+      host: memo
+      summary: |-
+        claimed 2026-12-11T16:55:57Z by linux-memo-claude-20261211t165557z on work/2799-px3k (builds on #2326 work/2778-dy4p): Linux host embed preload on by default with the batch args, no-evict; forge lemonade_embed_prepare only checks the host loaded it; startup-context hint points at needs-download; litmus arm refusing /load and /api/pull in images/default.

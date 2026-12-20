@@ -1203,6 +1203,15 @@ pub(crate) fn tls_port() -> Result<u16, String> {
         .ok_or_else(|| "router_not_ready: TLS listener unavailable".into())
 }
 
+/// ORDER 2106-gj2w: the preview TLS port, with the listener brought up when
+/// nothing has published through it yet, or the reason it cannot be.
+pub(crate) fn ensure_tls_port(project: &str) -> Result<u16, String> {
+    tls_port().or_else(|_| {
+        ensure_router(project, false)?;
+        tls_port()
+    })
+}
+
 fn url(project: &str) -> Result<String, String> {
     Ok(format!(
         "https://www.{}.localhost:{}",
@@ -1510,7 +1519,17 @@ pub(crate) fn renew_expiring_preview_leaves(margin_secs: u64) -> Result<Vec<Stri
     Ok(due)
 }
 
+#[cfg(test)]
+pub(crate) fn strict_reload_for_test() -> Result<(), String> {
+    strict_reload()
+}
+
 fn strict_reload() -> Result<(), String> {
+    // 2768-4gjf: never a live router from a test.
+    #[cfg(test)]
+    if let Some(why) = crate::refuse_unseamed_router_reload() {
+        return Err(why);
+    }
     podman_at(
         Step::Router,
         &[

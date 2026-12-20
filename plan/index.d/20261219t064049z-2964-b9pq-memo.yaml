@@ -1,0 +1,48 @@
+packets:
+  - packet_id: experts-hybrid-retrieval-benchmark-first
+    order: 2964-b9pq
+    status: ready
+    kind: feature
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [experts, local-models]
+    related: [2960-yzyf, 2948-3spn, 2964-vjgc]
+    title: "hybrid lexical+dense experts retrieval (RRF), benchmark first"
+    verifiable_closure: "scripts/lua/test-experts-config-data-panel.lua on trunk, unbound, prints a per-question table and a summary line"
+    unscoreable: "the deliverable is an UNBOUND runtime benchmark that needs a live embedder; binding it is 2964-vjgc's decision"
+    context: |
+      Coordinator-directed follow-up to #2573 (2960-yzyf, closed). Phase 1: land the 12-question config-data panel plus the
+      experts-config-data-ranks question as an unbound benchmark that prints winner class and rank_score margin per question
+      and a summary line; cherry-pick the experts-retrieve rank_score field only (not the JSON note split, not the key boost).
+      Trunk baseline before any change: 3/12 panel failures (Q3, Q10, Q11) and the fixture red (0.687 vs 0.774).
+    next_action: "On work/2964-b9pq: land the benchmark and cheatsheet; then 2964-vjgc."
+    exit_criteria:
+      - "benchmark script on trunk, unbound, printing a per-question table and a summary line"
+      - "cheatsheet entry with how to run it and the trunk baseline table"
+    events:
+    - {type: filed, ts: "2026-12-19T06:40:49Z", host: memo, summary: "p2 feature: experts retrieval benchmark (phase 1 of hybrid RRF)"}
+  - packet_id: experts-hybrid-retrieval-rrf
+    order: 2964-vjgc
+    status: ready
+    kind: feature
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [experts, local-models]
+    related: [2964-b9pq, 2960-yzyf, 2948-3spn]
+    title: "hybrid lexical+dense experts retrieval (RRF): phase 2, measured on the 2964-b9pq benchmark"
+    verifiable_closure: "litmus:experts-retrieve-authority and litmus:experts-retrieve-exact-mode stay green; benchmark table trunk vs hybrid in the PR and cheatsheet; panel/fixture bound as litmus only if all 13 clear with margin >= 0.03 and no flips; experts accuracy, retrieve-exact-mode, rungs-no-host-names and experts-retrieve-authority unchanged"
+    context: |
+      BM25 (identifier-aware tokens incl. JSON key paths) fused with the dense ranking by RRF (k=60, Cormack, Clarke and
+      Buettcher 2009); #2551 authority factors applied after fusion as ordering multipliers. Deterministic.
+    next_action: "On work/2964-vjgc after 2964-b9pq: implement, measure the panel and latency, decide binding."
+    exit_criteria:
+      - "panel and fixture measured trunk vs hybrid; latency before and after reported"
+      - "existing experts litmus arms unchanged"
+    events:
+    - {type: filed, ts: "2026-12-19T06:40:49Z", host: memo, summary: "p2 feature: hybrid RRF experts retrieval (phase 2)"}

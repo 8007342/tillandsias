@@ -49,6 +49,7 @@ VERSION="$(tr -d '[:space:]' < "$PROJECT_ROOT/VERSION")"
 # @trace spec:enclave-network
 ENCLAVE_NET="tillandsias-enclave"
 ENCLAVE_SUBNET="10.0.42.0/24"
+EGRESS_NET="tillandsias-egress"  # order 1193-e6kv: the proxy alone also joins this one
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -134,6 +135,25 @@ else
     esac
 fi
 
+# @trace spec:enclave-network, order:1193-e6kv
+# THE PROXY IS THE ONE DUAL-HOMED MEMBER. spec:enclave-network: "Only the proxy
+# MUST additionally be attached to the egress network for external access", and
+# the Rust launch path does exactly that (main.rs ensure_egress_network creates
+# tillandsias-egress as a plain bridge; build_proxy_run_args passes
+# ENCLAVE_EGRESS_NETS). This shell path created only the --internal network and
+# started the proxy on it alone, so the proxy had no gateway and nothing in the
+# enclave could reach the outside at all. The egress network is NOT internal:
+# it is the proxy's way out, and the proxy is the only member attached to it.
+if ! podman network exists "$EGRESS_NET" 2>/dev/null; then
+    log_info "Creating network: $EGRESS_NET (bridge, the proxy's way out)"
+    podman network create --driver bridge "$EGRESS_NET" || {
+        log_error "Failed to create network $EGRESS_NET"
+        exit 1
+    }
+else
+    log_info "Network already exists: $EGRESS_NET"
+fi
+
 # ===========================================================================
 # Step 1b: Certificate Authority Generation
 # ===========================================================================
@@ -186,6 +206,7 @@ if ! podman run \
     --name "$PROXY_CONTAINER" \
     --hostname proxy \
     --network "$ENCLAVE_NET" \
+    --network "$EGRESS_NET" \
     --cap-drop=ALL \
     --security-opt=no-new-privileges \
     --security-opt=label=disable \

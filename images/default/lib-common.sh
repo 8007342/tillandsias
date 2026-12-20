@@ -629,7 +629,8 @@ _install_agent_trailer_hook() {
     # Idempotent: skip if THIS version of the hook is installed. The marker is
     # the host trailer (order 1453-7rzd), so a forge holding the older
     # agent-only hook gets the new one.
-    if [ -f "$hook_file" ] && grep -q "Tillandsias-Host" "$hook_file" 2>/dev/null; then
+    # model-provenance-v1 (order 2886-qv5i) replaces the 1453-7rzd marker.
+    if [ -f "$hook_file" ] && grep -q "model-provenance-v1" "$hook_file" 2>/dev/null; then
         return 0
     fi
 
@@ -639,7 +640,11 @@ _install_agent_trailer_hook() {
 # @trace spec:forge-git-identity-anonymization
 # Every commit gets a Tillandsias-Host trailer (order 1453-7rzd): the fleet's
 # host attribution reads it, because a noreply author email has no host domain.
-# Agentic commits (TILLANDSIAS_AGENT) also get Co-Authored-By and Generated-By.
+# Agentic commits (TILLANDSIAS_AGENT) also get Co-Authored-By and Generated-By,
+# plus model-provenance-v1 (order 2886-qv5i): one Model: line per model that
+# worked since the previous commit and an aggregate Lane: line, printed by
+# tillandsias-model-provenance from the harness session data. The forge
+# writes them, not the model; an agent cannot omit them by forgetting.
 COMMIT_MSG_FILE="$1"
 COMMIT_SOURCE="${2:-}"
 
@@ -653,6 +658,18 @@ if [ -n "${TILLANDSIAS_GIT_HOST:-}" ] && ! grep -q "^Tillandsias-Host:" "$COMMIT
 fi
 
 [ -n "${TILLANDSIAS_AGENT_NAME:-}" ] || exit 0
+
+if ! grep -q "^Model:" "$COMMIT_MSG_FILE" 2>/dev/null; then
+    _prov="$(tillandsias-model-provenance 2>/dev/null || true)"
+    [ -n "$_prov" ] || _prov="$(printf 'Model: unknown reason=no-helper\nLane: unknown')"
+    _args=()
+    while IFS= read -r _l; do
+        [ -n "$_l" ] && _args+=(--trailer "$_l")
+    done <<< "$_prov"
+    git interpret-trailers --in-place "${_args[@]}" "$COMMIT_MSG_FILE" 2>/dev/null \
+        || { echo ""; printf '%s\n' "$_prov"; } >> "$COMMIT_MSG_FILE"
+fi
+
 grep -q "^Generated-By:" "$COMMIT_MSG_FILE" 2>/dev/null && exit 0
 
 git interpret-trailers --in-place \
@@ -1396,8 +1413,52 @@ _clone_project_from_mirror_impl() {
 clone_project_from_mirror() {
     local _clone_rc=0
     _clone_project_from_mirror_impl "$@" || _clone_rc=$?
+    start_forge_router_fail_soft || true
     start_forge_experts_async || true
     return "$_clone_rc"
+}
+
+# start_forge_router_fail_soft — ORDER 2778-zczq (FORGE-ROUTER-7). The one
+# Local Router (opencode-router.mjs on localhost:${OPENCODE_ROUTER_PORT:-13306})
+# starts in EVERY forge lane, whatever the harness, beside expert-serve: it is
+# the endpoint both the main lane's local models and Local Experts' chat calls
+# go through. Hooked from clone_project_from_mirror, the one site every lane
+# calls, so a new lane cannot ship without it. No configuration: the starter is
+# lib-local-models.sh::opencode_router_start (sourced here when the lane did
+# not), which fails soft and prints one note: line. The OpenCode Local Models
+# lane starts it itself, AFTER local_models_lane_prepare has chosen Lemonade,
+# so it is skipped here for that lane only. Never fails the launch.
+start_forge_router_fail_soft() {
+    if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then
+        trace_lifecycle "router" "deferred (the Local Models lane starts it after choosing Lemonade)"
+        return 0
+    fi
+    if ! declare -F opencode_router_start >/dev/null; then
+        local lib
+        for lib in "${BASH_SOURCE[0]%/*}/lib-local-models.sh" /usr/local/lib/tillandsias/lib-local-models.sh; do
+            # shellcheck source=lib-local-models.sh
+            if [ -r "$lib" ]; then . "$lib"; break; fi
+        done
+    fi
+    if ! declare -F opencode_router_start >/dev/null; then
+        trace_lifecycle "router" "not-started (lib-local-models.sh missing)"
+        return 0
+    fi
+    # The router.decision span names the harness: the lane's entrypoint name
+    # (entrypoint-forge-claude.sh -> claude; the terminal lane -> terminal).
+    if [ -z "${OPENCODE_ROUTER_HARNESS:-}" ]; then
+        local h="${0##*/}"; h="${h%.sh}"; h="${h#entrypoint-}"; h="${h#forge-}"
+        case "$h" in ""|*[!A-Za-z0-9._-]*) h=forge ;; esac
+        export OPENCODE_ROUTER_HARNESS="$h"
+    fi
+    # Not in a command substitution: opencode_router_start exports NO_PROXY
+    # (localhost direct) for the harness, and a subshell would drop it.
+    local out="${TMPDIR:-/tmp}/forge-router-start.$$" note=""
+    opencode_router_start >"$out" 2>&1 || true
+    [ -r "$out" ] && note="$(tail -n 1 "$out")"
+    rm -f "$out"
+    trace_lifecycle "router" "${note:-note:opencode-router:no-output}"
+    return 0
 }
 
 # ── Forge EXPERTS: launch-time build of the L0 plan query engine ─────────────
@@ -1530,6 +1591,22 @@ if [ -r "$_tlc_embed_lib" ]; then
     trace_lifecycle "embed-endpoint" "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}"
 fi
 unset _tlc_embed_lib
+# ORDER 2844-7aax: the default follows the backend. A Lemonade endpoint gets a
+# Lemonade id (embed_model_for_backend), and an inherited ollama name against
+# Lemonade is refused by name and replaced; nomic-embed-text stays the ollama
+# default only.
+if declare -F embed_model_guard >/dev/null 2>&1; then
+    if [ -n "${TILLANDSIAS_EMBED_MODEL:-}" ] \
+        && ! _tlc_guard="$(embed_model_guard "${TILLANDSIAS_EMBED_ENDPOINT:-}" "$TILLANDSIAS_EMBED_MODEL")"; then
+        trace_lifecycle "embed-model" "$_tlc_guard"
+        unset TILLANDSIAS_EMBED_MODEL
+    fi
+    unset _tlc_guard
+    if [ -z "${TILLANDSIAS_EMBED_MODEL:-}" ]; then
+        TILLANDSIAS_EMBED_MODEL="$(embed_model_for_backend "${TILLANDSIAS_EMBED_ENDPOINT:-}")"
+        export TILLANDSIAS_EMBED_MODEL
+    fi
+fi
 if [ -z "${TILLANDSIAS_EMBED_MODEL:-}" ]; then
     # The OLLAMA name — what the inference entrypoint pulls at startup
     # (919-vvyv D1) and what spec-index-ensure.sh embeds the corpus with.
@@ -1555,7 +1632,12 @@ fi
 #   stale-source   the binary built + installed but its compiled `capabilities`
 #                  surface lacks `answer` (or predates the order-569 probe) — the
 #                  checkout predates the expert crate (order 531)
-#   not-built      no build was ever started in this container
+#   no-project-cloned  a non-project session: start_forge_experts_async had
+#                  nothing to build (ORDER 2862-m7m2: written, never implied)
+#   not-built:never-started  RENDERED only, never written: no state file at
+#                  all, so start_forge_experts_async never ran in this
+#                  container (the lane skipped clone_project_from_mirror, or
+#                  the state dir differs between the entrypoint and the reader)
 _forge_experts_set_state() {
     local state="$1" reason="${2:-}"
     mkdir -p "$FORGE_EXPERTS_STATE_DIR" 2>/dev/null || return 0
@@ -1574,7 +1656,7 @@ _forge_experts_set_state() {
 # forge_experts_state_line — render the pinned grammar on stdout.
 # Consumed by inject_startup_context and by the forge-plan MCP wrapper's
 # error text. Always succeeds; an unreadable/absent state file renders
-# `degraded(not-built)` rather than an empty or ambiguous string.
+# `degraded(not-built:never-started)` rather than an empty or ambiguous string.
 forge_experts_state_line() {
     local state="" started=0 now=0 elapsed=0
     if [ -r "$FORGE_EXPERTS_STATE_DIR/state" ]; then
@@ -1603,7 +1685,8 @@ forge_experts_state_line() {
             printf 'degraded(%s)\n' "${state#degraded:}"
             ;;
         *)
-            printf 'degraded(not-built)\n'
+            # ORDER 2862-m7m2: say WHY, never a bare not-built.
+            printf 'degraded(not-built:never-started)\n'
             ;;
     esac
     return 0
@@ -1701,7 +1784,7 @@ generic_project_state_line() {
             printf 'degraded(%s)\n' "${state#degraded:}"
             ;;
         *)
-            printf 'degraded(not-built)\n'
+            printf 'degraded(not-built:never-started)\n'
             ;;
     esac
     return 0
@@ -1846,8 +1929,16 @@ forge_experts_use_image_binary() {
 start_forge_experts_async() {
     if [ -z "${TILLANDSIAS_PROJECT:-}" ] && [ -z "${TILLANDSIAS_PROJECT_PATH:-}" ]; then
         # Non-project session: nothing was cloned, so there is nothing to build.
+        # ORDER 2862-m7m2: the state is WRITTEN before every return, so the
+        # experts line names this instead of an unexplained not-built.
+        _forge_experts_set_state degraded no-project-cloned
+        _generic_project_set_state degraded no-project-cloned
         return 0
     fi
+    # ORDER 2862-m7m2: building is recorded FIRST, before the synchronous
+    # steps below, so no later step can leave the state file unwritten.
+    _forge_experts_set_state building
+    _generic_project_set_state building
     # Order 919-vvyv (D2): the spec-index root decision must run HERE, in the
     # entrypoint shell, so the harness and every MCP server it spawns inherit
     # the same FORGE_SPEC_INDEX_ROOT the backgrounded builder writes to. An
@@ -1863,8 +1954,6 @@ start_forge_experts_async() {
     [ -n "$_fgh_project_dir" ] || _fgh_project_dir="$PWD"
     install_project_guard_hooks "$_fgh_project_dir" || true
     unset _fgh_project_dir
-    _forge_experts_set_state building
-    _generic_project_set_state building
     (
         discover_generic_project >>/tmp/forge-lifecycle.log 2>&1 || true
         # ORDER 2683-3q5h: the image's tillandsias-plan serves unless the
@@ -1895,8 +1984,9 @@ start_forge_experts_async() {
         if declare -F local_experts_backend_env >/dev/null; then
             local_experts_backend_env >>/tmp/forge-lifecycle.log 2>&1 || true
         fi
-        # ORDER 2557-qemb: pick a downloaded embed model and /load it with the
-        # batch args before anything embeds. Fail-soft; no-op off lemonade.
+        # ORDER 2557-qemb: pick a downloaded embed model before anything
+        # embeds; 2799-px3k: the host loads it, this only checks. Fail-soft;
+        # no-op off lemonade.
         if declare -F lemonade_embed_prepare >/dev/null; then
             lemonade_embed_prepare >>/tmp/forge-lifecycle.log 2>&1 || true
         fi
@@ -2077,6 +2167,11 @@ ensure_forge_spec_index() {
         fi
         sleep 20
     done
+    # ORDER 2810-m76n: the per-chunk embedding store lives on the per-project
+    # cache volume (tillandsias-forge-cache-<project>, survives --rm), so the
+    # next forge reuses every chunk this one finished, even if it is killed
+    # mid-build. Keyed inside by embedder id + prefix + dims.
+    export TILLANDSIAS_SPEC_INDEX_STORE="${TILLANDSIAS_SPEC_INDEX_STORE:-${TILLANDSIAS_PROJECT_CACHE:-/home/forge/.cache/tillandsias-project}/spec-index-store}"
     rc=0
     if [ -n "$generic" ]; then
         verdict="$(bash "$generic" build "$project_dir" 2>>/tmp/forge-lifecycle.log)" || rc=$?
@@ -2287,9 +2382,9 @@ start_expert_serve_fail_soft() {
     esac
     # Something already on the port (an earlier lane, a manual server) is a
     # working endpoint, not an error.
-    if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+    if (exec 3<>"/dev/tcp/localhost/${port}") 2>/dev/null; then
         # fd 3 lived only in the probe subshell; nothing leaks here.
-        trace_lifecycle "expert-serve" "skipped (already-listening): 127.0.0.1:${port} is already served"
+        trace_lifecycle "expert-serve" "skipped (already-listening): localhost:${port} is already served"
         return 0
     fi
     # The server's lifetime is stdin EOF (deliberate: `</dev/null` keeps the
@@ -2306,7 +2401,7 @@ start_expert_serve_fail_soft() {
     TILLANDSIAS_EMBED_ENDPOINT="${TILLANDSIAS_EMBED_ENDPOINT:-}" \
         nohup bash -c "tail -f /dev/null | '$bin' expert-serve --port '$port' --root '$project_dir'" \
         >>/tmp/forge-lifecycle.log 2>&1 &
-    trace_lifecycle "expert-serve" "starting: ${bin} expert-serve on 127.0.0.1:${port} (root ${project_dir}, pid $!)"
+    trace_lifecycle "expert-serve" "starting: ${bin} expert-serve on localhost:${port} (root ${project_dir}, pid $!)"
     return 0
 }
 
@@ -3037,6 +3132,11 @@ opencode_auth_contract_ok() {
 # is a bun single-file executable whose FIRST run pays a cold asset
 # extraction, unlike the ELF those timings came from.
 #
+# The terminal identity is SET here, never inherited (order 2921-xsns): a prompted
+# lane has no tty, so podman hands it TERM=xterm and no COLORTERM, opencode
+# 1.19.6 then draws in 256 colours, and neither marker appears. A good binary
+# was refused and rolled back on every prompted launch with a cold cache.
+#
 # `--pure` plus the updater guards keep this inside litmus:harness-byte-cheap,
 # which pins that a probe may not self-update.
 opencode_render_contract_ok() {
@@ -3050,6 +3150,7 @@ opencode_render_contract_ok() {
         XDG_STATE_HOME="$probe_root/state" \
         XDG_CONFIG_HOME="$probe_root/config" \
         OPENCODE_DB=:memory: \
+        TERM=xterm-256color COLORTERM=truecolor \
         DISABLE_AUTOUPDATER=1 DISABLE_UPDATES=1 \
         timeout "$budget" "$bin_path" --pure </dev/null >"$out" 2>&1
     ) &
@@ -4240,7 +4341,7 @@ openspec_pin_marker() {
 # same prefix the foreground `openspec init` used, and nothing recorded which
 # version generated the committed /opsx sets — so every openspec release first
 # appeared as launch dirt. The pin moves only through the coordinator's
-# deliberate bump (scripts/openspec-pin.sh bump; skills/meta-orchestration).
+# deliberate bump (scripts/lua/openspec-pin.lua bump; skills/meta-orchestration).
 #
 # One prefix, one writer policy: the pinned version is installed into the same
 # global npm prefix every shell rc puts first on PATH (a side prefix would lose
@@ -5882,6 +5983,9 @@ inject_startup_context() {
         _push_machine="${_push_machine:-}" \
         _seed="${_seed:-}" \
         TILLANDSIAS_CONTROL_SOCKET="${TILLANDSIAS_CONTROL_SOCKET:-}" \
+        TILLANDSIAS_HOST_NAME="${TILLANDSIAS_HOST_NAME:-}" \
+        TILLANDSIAS_HOST_OS="${TILLANDSIAS_HOST_OS:-}" \
+        TILLANDSIAS_HOST_SOURCE="${TILLANDSIAS_HOST_SOURCE:-}" \
         TILLANDSIAS_INFERENCE_TIER="${TILLANDSIAS_INFERENCE_TIER:-}" \
         version="${version:-}" \
         _startup_ctx render > "$ctx_file"; then
@@ -6010,6 +6114,10 @@ show_banner() {
     echo "  $banner_forge"
     echo "  $banner_project $(basename "$(pwd)")"
     echo "  $banner_agent $agent_name"
+    # ORDER 2863-wyby: say plainly where this is. The launcher sets the host
+    # facts; inside the forge every local clue names the container.
+    echo "  host: ${TILLANDSIAS_HOST_NAME:-unknown} (${TILLANDSIAS_HOST_OS:-unknown})"
+    echo "  You are in a Tillandsias forge; you push with git, not gh."
     echo "========================================"
     echo ""
 }

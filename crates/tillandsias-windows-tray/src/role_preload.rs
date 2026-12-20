@@ -46,6 +46,11 @@ pub struct PreloadSet {
     pub chat: Vec<String>,
     /// `ctx_size` sent with every chat-model load (order 2611-m2w7).
     pub chat_ctx_size: u64,
+    /// 2918-evwy: a chat model's own ctx_size from its default (not
+    /// `_treatment`) param_set; a model without one loads at `chat_ctx_size`.
+    pub model_ctx: std::collections::BTreeMap<String, u64>,
+    /// Per-model llama.cpp args from the profile (order 2708-mmnv).
+    pub llamacpp_args: std::collections::BTreeMap<String, String>,
 }
 
 /// Roles whose models answer chat turns, so load with the context bound.
@@ -53,6 +58,54 @@ const CHAT_ROLES: [&str; 6] = ["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "V
 
 /// A profile's preload list, residency bound and chat context bound. A
 /// missing bound is an error, never read as unbounded.
+/// Physical memory (GiB) from which a Windows host takes the `windows` profile
+/// (the doris class: 64 GB, a 35B coder resident). Below it, `windows-small`:
+/// a low-power host (yolanda: 15 GB, Ryzen AI 7 350) that prefers NPU and
+/// small models. The same 48 GB line as macOS (host_profile.rs, 2709-rphq).
+pub const WINDOWS_LARGE_MIN_GB: f64 = 48.0;
+
+/// Pure selector: an explicit `OPENCODE_ROUTER_HOST_PROFILE` wins; otherwise
+/// RAM decides. An unreadable RAM takes `windows-small`, the profile that
+/// cannot over-commit memory.
+pub fn windows_profile_for(explicit: Option<&str>, ram_gb: Option<f64>) -> String {
+    if let Some(p) = explicit.map(str::trim).filter(|p| !p.is_empty()) {
+        return p.to_string();
+    }
+    if ram_gb.is_some_and(|g| g >= WINDOWS_LARGE_MIN_GB) {
+        "windows".into()
+    } else {
+        "windows-small".into()
+    }
+}
+
+/// This host's physical memory in GiB.
+#[cfg(target_os = "windows")]
+pub fn host_ram_gb() -> Option<f64> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: m is a properly sized, initialised MEMORYSTATUSEX.
+    unsafe { GlobalMemoryStatusEx(&mut m) }.ok()?;
+    Some(m.ullTotalPhys as f64 / (1u64 << 30) as f64)
+}
+#[cfg(not(target_os = "windows"))]
+pub fn host_ram_gb() -> Option<f64> {
+    None
+}
+
+/// The profile this tray runs: relay guard, role preload and (via /health)
+/// the forge's router all read this one name.
+pub fn tray_profile() -> String {
+    windows_profile_for(
+        std::env::var("OPENCODE_ROUTER_HOST_PROFILE")
+            .ok()
+            .as_deref(),
+        host_ram_gb(),
+    )
+}
+
 pub fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
     let v: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("bad role map json: {e}"))?;
@@ -92,12 +145,47 @@ pub fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
             }
         }
     }
+    let model_ctx = model_ctx_sizes(p, &chat);
     Ok(PreloadSet {
         models,
         max_resident: usize::try_from(max_resident).map_err(|e| e.to_string())?,
         chat,
         chat_ctx_size,
+        model_ctx,
+        llamacpp_args: tillandsias_lemonade_relay::chat::profile_llamacpp_args(p),
     })
+}
+
+/// 2918-evwy: each chat model's ctx_size from its default param_set (an entry
+/// without `"_treatment": true`), the rule the Linux tray uses (2875-3w9v). A
+/// model with none, or a non-positive one, is absent.
+fn model_ctx_sizes(
+    p: &serde_json::Value,
+    chat: &[String],
+) -> std::collections::BTreeMap<String, u64> {
+    let mut out = std::collections::BTreeMap::new();
+    for f in p
+        .get("param_sets")
+        .and_then(|s| s.as_object())
+        .into_iter()
+        .flat_map(|s| s.values())
+    {
+        if f.get("_treatment").and_then(|t| t.as_bool()) == Some(true) {
+            continue;
+        }
+        let (Some(m), Some(ctx)) = (
+            f.get("model").and_then(|m| m.as_str()),
+            f.get("ctx_size")
+                .and_then(|c| c.as_u64())
+                .filter(|c| *c > 0),
+        ) else {
+            continue;
+        };
+        if chat.iter().any(|c| c == m) {
+            out.insert(m.to_string(), ctx);
+        }
+    }
+    out
 }
 
 /// ORDER 2683-g4e6: the relay's chat-guard policy from the same profile. The
@@ -117,11 +205,34 @@ pub fn chat_policy(
         .filter_map(|m| m.as_str().map(str::to_string))
         .collect();
     let ctx = u32::try_from(set.chat_ctx_size).map_err(|e| e.to_string())?;
-    Ok(tillandsias_lemonade_relay::ChatPolicy::from_profile(
+    let mut policy = tillandsias_lemonade_relay::ChatPolicy::from_profile(
         set.chat.into_iter().collect(),
         Some(ctx),
         fat,
-    ))
+    );
+    for (m, c) in &set.model_ctx {
+        let c = u32::try_from(*c).map_err(|e| e.to_string())?;
+        policy.model_ctx.insert(m.clone(), c);
+    }
+    policy.llamacpp_args = set.llamacpp_args;
+    policy.profile = Some(profile.to_string());
+    Ok(policy)
+}
+
+/// 2918-ciqi: the small chat models that may stand in for the big one during a
+/// GPU job, from the profile's `gpu_job_chat`. Empty (jobs run as before)
+/// unless `flag`, the host's TILLANDSIAS_GPU_JOB_CHAT, is exactly `1`.
+pub fn gpu_job_stand_ins(json: &str, profile: &str, flag: Option<&str>) -> Vec<String> {
+    if flag != Some("1") {
+        return Vec::new();
+    }
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    v["profiles"][profile]["gpu_job_chat"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.as_str().map(str::to_string))
+        .collect()
 }
 
 /// Every id Lemonade reports `downloaded: true`.
@@ -243,7 +354,12 @@ fn load_body(id: &str, set: &PreloadSet) -> String {
     if id == EMBED_DEFAULT_MODEL || EMBED_FALLBACK_ORDER.contains(&id) {
         embed_load_body(id)
     } else if set.chat.iter().any(|c| c == id) {
-        serde_json::json!({ "model_name": id, "ctx_size": set.chat_ctx_size }).to_string()
+        let ctx = set.model_ctx.get(id).copied().unwrap_or(set.chat_ctx_size);
+        let mut v = serde_json::json!({ "model_name": id, "ctx_size": ctx });
+        if let Some(a) = set.llamacpp_args.get(id) {
+            v["llamacpp_args"] = a.as_str().into();
+        }
+        v.to_string()
     } else {
         serde_json::json!({ "model_name": id }).to_string()
     }
@@ -424,11 +540,76 @@ pub async fn preload_roles(
     }
 }
 
+/// ORDER 2848-iybw: trim `set` to the embedder plus the home rung that fits
+/// the RAM available now. Any read that fails leaves `set` as it was.
+pub async fn fit_to_measured_ram(admin: &dyn EmbedAdmin, set: PreloadSet) -> PreloadSet {
+    use crate::residency;
+    let downloaded = match admin
+        .models_raw()
+        .await
+        .map(|b| parse_downloaded_models(&b))
+    {
+        Ok(Ok(d)) => d,
+        _ => return set,
+    };
+    let resident = admin.loaded_models().await.unwrap_or_default();
+    let size = residency::catalog_size_mib;
+    // The plan's own residents count as room; never a model it does not own.
+    let add_back: u64 = set
+        .models
+        .iter()
+        .filter(|m| resident.contains(m))
+        .filter_map(|m| size(m))
+        .sum();
+    let Some(m) = residency::measure_host(add_back) else {
+        return set;
+    };
+    let embed: u64 = set
+        .models
+        .iter()
+        .filter(|id| !set.chat.contains(id))
+        .filter_map(|id| size(id))
+        .sum();
+    let ladder = residency::ladder_for(&set, &downloaded, size);
+    let pick = {
+        let mut st = residency::STATE.lock().unwrap_or_else(|p| p.into_inner());
+        residency::pick_home(&ladder, embed, &m, &mut st, residency::now_secs())
+    };
+    *residency::LAST.lock().unwrap_or_else(|p| p.into_inner()) =
+        Some((pick.home.clone(), pick.budget_mib));
+    tracing::info!(
+        available_mib = m.ram_available_mib, total_mib = m.ram_total_mib,
+        budget_mib = pick.budget_mib, margin_mib = pick.margin_mib,
+        home = ?pick.home, why = pick.why, rejected = ?pick.rejected,
+        "lemonade role preload: residency from measured RAM"
+    );
+    for m in residency::to_unload(&set, &resident, pick.home.as_deref()) {
+        match admin.unload(&m).await {
+            Ok(()) => {
+                tracing::info!(model = %m, why = pick.why, "lemonade role preload: unloaded the previous home model")
+            }
+            Err(e) => {
+                tracing::warn!(model = %m, error = %e, "lemonade role preload: unload failed")
+            }
+        }
+    }
+    // Return-home timer: while a better rung was rejected or is dwelling,
+    // look again once after the dwell. At the best rung nothing is scheduled.
+    if pick.why == "dwell" || !pick.rejected.is_empty() {
+        residency::request_reevaluation(std::time::Duration::from_secs(
+            tillandsias_core::experts_rungs::UPGRADE_DWELL_SECS,
+        ));
+    }
+    residency::trim_to(&set, pick.home.as_deref())
+}
+
 /// The tray's run against host Lemonade: the windows profile, default
 /// pacing, a load-sized timeout. Result to tray.log.
 pub async fn tray_preload_roles() -> RolePreload {
     let enabled = role_preload_enabled();
-    let set = match preload_set(ROLE_MAP_JSON, "windows") {
+    let profile = tray_profile();
+    tracing::info!(%profile, "lemonade role preload: profile");
+    let set = match preload_set(ROLE_MAP_JSON, &profile) {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(%e, "lemonade role preload: role map unreadable; nothing loaded");
@@ -437,6 +618,13 @@ pub async fn tray_preload_roles() -> RolePreload {
     };
     let mut admin = crate::lemonade_models::HttpAdmin::tray_default();
     admin.timeout = Duration::from_secs(180);
+    // ORDER 2848-iybw: on the small profile the home model follows the RAM
+    // measured now (margin and dwell from 2845-fkc3), not a constant list.
+    let set = if enabled && profile == "windows-small" {
+        fit_to_measured_ram(&admin, set).await
+    } else {
+        set
+    };
     let sleep: Sleeper = Box::new(|d| Box::pin(tokio::time::sleep(d)));
     let got = preload_roles(enabled, &admin, &set, &Backoff::default(), &sleep).await;
     tracing::info!(result = ?got, "lemonade role preload");

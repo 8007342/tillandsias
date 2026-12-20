@@ -488,7 +488,10 @@ run_phase _cheatsheet_image_sync
 
 if [[ "$warnings" -gt 0 ]]; then
     echo "" >&2
-    if [[ "$CI_MODE" == "true" ]]; then
+    # 2788-ruqk: say FAILING only when this run exits 1. Notices alone (a stale
+    # change, a cheatsheet hint) used to print "0 blocking error(s) — FAILING
+    # CI MODE" over an exit 0 (found by yoga): the line and the status disagreed.
+    if [[ "$CI_MODE" == "true" && $((ghost_warnings + zero_trace_warnings)) -gt 0 ]]; then
         if [[ "$ghost_warnings" -gt 0 ]]; then
             echo "  OpenSpec: $ghost_warnings blocking error(s), $zero_trace_warnings warning(s) — FAILING CI MODE" >&2
         else

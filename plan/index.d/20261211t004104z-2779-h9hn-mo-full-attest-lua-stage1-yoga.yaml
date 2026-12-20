@@ -1,0 +1,24 @@
+packets:
+  - packet_id: mo-full-attest-lua-port-stage-1
+    order: 2779-h9hn
+    status: in_progress
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt]
+    estimated_hours: 3
+    observed_by: yoga
+    depends_on: [common-git-plumbing-with-one-failure-meaning]
+    unscoreable: "a two-stage port; stage 1 closes on parity, stage 2 (consumers, record/host/fixture, .sh deletion) is a later row"
+    owned_files: [scripts/lua/mo-full-attest.lua, scripts/lua/test-mo-full-attest-parity.lua]
+    title: |
+      mo-full-attest.sh -> Lua, stage 1: check and self on common.git, with a parity fixture over the .sh's scenarios; the .sh stays the called one
+    context: |
+      Coordinator steering 2026-12-10: mo-full-attest.sh is common.git's named pilot. 745 lines, 5 subcommands, 18
+      consumers; same two-stage shape as 2764 and 2765. The runner admits only house verdict words, so the MO-FULL
+      line maps one to one (ok:mo-full:pass/marker, refused:mo-full:<reason> at the .sh's rc 1|2); stage 2 must
+      teach finalize-cycle.sh and litmus-opencode-e2e-launch.sh that grammar before the .sh can go.
+    exit_criteria:
+      - test-mo-full-attest-parity.lua runs every check scenario of the .sh's fixture and the self boundary cases through both, asserting matching rc and the mapped reason
+      - with git absent the Lua answers could-not-run:mo-full:git where the .sh answers branch mismatch

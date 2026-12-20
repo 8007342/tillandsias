@@ -10,7 +10,8 @@
 --   MSYS arms   a scratch target/ with runnable release and debug .exe files and
 --               an unrunnable ELF header at target/release/tillandsias-plan: the
 --               probe answers the release .exe; a copy of the probe without the
---               .exe-sibling guard answers the DEBUG build (the control)
+--               .exe-sibling guard and with the old order answers the DEBUG build (the control;
+--               since 2404-7yv4 every release entry precedes every debug one, so the guard alone no longer decides)
 --   other arm   runnable extensionless release and debug stubs: the probe still
 --               answers the release one, so the order there is unchanged
 --
@@ -41,7 +42,7 @@ end
 -- 1680-yf9z: the "//" is macOS's TMPDIR spelling, so every host exercises it.
 local function answer(probe, path_dir)
     local r = shell([=[
-unset CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN
+unset CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 # The arms own PATH's answer: none, or the stub dir an arm names (2404-7yv4).
 PATH="${3:+$3:}/usr/bin:/bin"
 . "$1" || exit 97
@@ -72,9 +73,14 @@ if kernel:find("^MINGW") or kernel:find("^MSYS") or kernel:find("^CYGWIN") then
     local s, e = src:find(GUARD, 1, true)
     T:arm("the guard is where the control cuts it", s ~= nil and src:find(GUARD, e + 1, true) == nil, "guard line moved")
     if s then
-        fs.write(W.rel .. "/probe.sh", src:sub(1, s - 1) .. "*) ;;" .. src:sub(e + 1))
+        local old = src:sub(1, s - 1) .. "*) ;;" .. src:sub(e + 1)
+        local REL_EXE = "        ./target/release/tillandsias-plan.exe \\\n"
+        local at = old:find(REL_EXE, 1, true)
+        T:arm("the candidate list is where the control reorders it", at ~= nil, "release .exe entry moved")
+        old = old:sub(1, (at or 1) - 1) .. "        ./target/debug/tillandsias-plan \\\n" .. old:sub(at or 1)
+        fs.write(W.rel .. "/probe.sh", old)
         got = answer(W.abs .. "/probe.sh")
-        T:arm("MSYS control: without the guard the DEBUG build is answered",
+        T:arm("MSYS control: without the guard, in the old order, the DEBUG build is answered",
             got == "target/debug/tillandsias-plan", "answered [" .. got .. "]")
     end
     out.line("skip: the other arm needs a kernel without exe magic")

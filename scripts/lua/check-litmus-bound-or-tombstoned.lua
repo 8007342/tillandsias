@@ -25,8 +25,6 @@ local MIN_FILES = 650
 -- only SHRINKS: an entry whose file now passes, or no longer exists, is itself
 -- a violation, so a fix must delete its line here.
 local CARRIED = {
-    ["litmus-ca-ephemeral.yaml"] = true,
-    ["litmus-mount-cleanup.yaml"] = true,
     ["litmus-publish-local-e2e.yaml"] = true,
 }
 

@@ -1362,7 +1362,7 @@ distributed_work:
         all. Neither outage left a trace anywhere in the ledger. The destination
         is now concrete and does not depend on an agent remembering:
 
-          scripts/check-mcp-expert-health.sh   runs at Start-Of-Cycle, speaks the
+          scripts/lua/check-mcp-expert-health.lua runs at Start-Of-Cycle, speaks the
                                                MCP initialize handshake to each
                                                expected expert, and appends one
                                                JSONL record per server to
@@ -1406,6 +1406,42 @@ distributed_work:
       - >
         Stalling a cycle because MCP is down. "'Tis broken? keep goin'" — fall
         back, note it, continue.
+
+  scratch_inside_checkout:
+    trace: "operator ruling 2026-12-19, given in the coordinator's (macuahuitl-fedora) session, relayed by memo; order 2980-8nsj"
+    purpose: >
+      Every temp, scratch and worktree directory an agent makes lives INSIDE
+      the checkout, under target/scratch/. Nothing an agent creates or deletes
+      lies outside the working directory.
+    the_problem: >
+      Every `rm -rf` outside the checkout raises a permission prompt on the
+      operator's desktop and blocks the agent's session until the operator
+      approves it. Scratch in /tmp, ~/claudia/agent-clones or sibling
+      worktrees beside the checkout turns every cleanup into an operator
+      interruption.
+    rule: >
+      Use `<checkout>/target/scratch/<session-or-order>/` for scratch, and
+      `<checkout>/target/scratch/<session-or-order>/tmp` for temp files.
+      Worktrees live there too:
+      `git worktree add target/scratch/<order> -b work/<order> origin/linux-next`.
+      No /tmp, no ~/claudia/agent-clones, no sibling worktrees outside the
+      checkout. Never `rm -rf` outside the checkout.
+    why_target: >
+      target/ is gitignored, sits on the big RAID, and is inside the working
+      directory, so the harness approves its cleanup without a prompt. A
+      worktree there does not show in the main checkout's `git status`.
+    gates_must_exclude_target: >
+      Any gate that copies or walks the tree must exclude target/, or it will
+      copy or index every scratch worktree. Checked 2026-12-19 (2980-8nsj):
+      archive-answerability's tree copy (lib/lua/common/archive_tree_copy.lua
+      PRUNE), the spec/answer corpus walkers (named roots only;
+      project_corpus.rs SKIP_DIRS) and the build.sh preflight worktree sweep
+      (its own TMPDIR root only) all exclude it. A new tree-walking gate
+      inherits this obligation.
+    verified_by: >
+      scripts/lua/check-fleet-membership.lua notes every registered worktree
+      outside <checkout>/target/ (report only; it never deletes), pinned by
+      litmus:join-the-fleet-idempotent.
 
   the_lane_and_the_stamp_have_opposite_preconditions:
     purpose: >
@@ -1641,7 +1677,9 @@ distributed_work:
     fleet_hosts:
       - calmecacpilli
       - calmecacpilli-silverblue
+      - doris
       - doris-forge
+      - doris-windows
       - esme
       - esmeraldinha
       - lenovinha
@@ -1745,7 +1783,7 @@ distributed_work:
       `/meta-orchestration` calls on different agents and harnesses drain the
       plan in predictable chunks instead of scattering.
     authority: >
-      Operator directive 2026-08-09. Implemented by scripts/select-work-batch.sh
+      Operator directive 2026-08-09. Implemented by scripts/lua/select-work-batch.lua
       and consumed by skills/advance-work-from-plan and skills/meta-orchestration.
     the_tier_already_exists: >
       The layer between "release" and "packet" is `release_target:
@@ -1839,7 +1877,7 @@ distributed_work:
         security surfaces are opus. Size is the filer's estimate of
         judgment, not of hours; estimated_hours stays what it is.
       selection: >
-        A session STATES its tier (`select-work-batch.sh <role> --tier <t>`
+        A session STATES its tier (`select-work-batch.lua -- <role> --tier <t>`
         or TILLANDSIAS_MODEL_TIER); nothing is inferred from a model name.
         OPERATOR RULING 2026-09-27: "No size tags get Opus" — an UNTAGGED
         row's tier is opus. implementer_tier is a FLOOR: a caller at tier T
@@ -1937,7 +1975,7 @@ distributed_work:
           FIRST run the batch selector — it applies [[cycle_batch_triage]] and
           answers "what should THIS cycle take?", which flat ranking does not:
 
-            scripts/select-work-batch.sh <role> [--budget N] [--seed S]
+            tillandsias-plan script run scripts/lua/select-work-batch.lua -- <role> [--budget N] [--seed S]
 
           It emits one cohesive, minimax-ranked, budgeted batch drawn from a
           single epic (`release_target`), plus a `triage:` line reporting epic
@@ -1992,7 +2030,7 @@ distributed_work:
         gemini, ...) MUST prefer a ready packet tagged
         [harness-validation, <that harness>] over the general backlog — an
         OpenCode forge claims the OpenCode validation packet, never a random
-        platform packet. scripts/select-work-batch.sh implements this: the
+        platform packet. scripts/lua/select-work-batch.lua implements this: the
         affinity pick takes the batch HEAD (above the order-645 urgent slot —
         a validation forge that defers its own validation never validates its
         harness) and the header confesses it with `harness=<packet_id>`.
@@ -2020,7 +2058,7 @@ distributed_work:
         YES — a forge cycle MAY drain more than one plan packet. It drains as
         much of the batch as fits the 600s launch envelope, taken as ONE story.
         The bound is TIME, never a count. No budget NUMBER lives here:
-        scripts/select-work-batch.sh is the sole authority for all of them,
+        scripts/lua/select-work-batch.lua is the sole authority for all of them,
         forge and non-forge, defaults and TILLANDSIAS_CYCLE_BUDGET bounds.
       supersedes: >
         The static 1-packet-per-cycle limit on forge sessions; and (831-ezea)
@@ -2226,7 +2264,7 @@ distributed_work:
         executable needed (TILLANDSIAS_ETC_HOSTNAME overrides the path for
         hermetic fixtures ONLY), else 5. the portable node-name probe
         tillandsias_node_name (hostname -s -> hostname -> uname -n ->
-        /etc/hostname), which is the SAME function mo-full-attest.sh's host
+        /etc/hostname), which is the SAME function mo-full-attest.lua's host
         label uses (743-mgf3) — one implementation, no drift.
       backend: >
         The harness lane: explicit argument to `id`, else TILLANDSIAS_AGENT
@@ -2250,7 +2288,7 @@ distributed_work:
     pinned_by: litmus:agent-identity-canonical-source-shape
     consumers:
       - "skills/advance-work-from-plan/SKILL.md §1.4 (Create Agent ID) and §3 (claim events)"
-      - "scripts/mo-full-attest.sh (shares tillandsias_node_name for its ledger host label)"
+      - "scripts/lua/mo-full-attest.lua (shares tillandsias_node_name for its ledger host label)"
 
   sibling_heads_up_protocol:
     rationale: >

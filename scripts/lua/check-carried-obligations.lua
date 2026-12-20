@@ -1,5 +1,5 @@
 -- @trace order:1577-g96z, order:1570-k5yt, order:1577-57u3, order:1589-hm2r, order:2470-jqnv, spec:ci-release
--- @env TILLANDSIAS_CARRIED_BASE TILLANDSIAS_CARRIED_HEAD TILLANDSIAS_CARRIED_REF TILLANDSIAS_CARRIED_NO_FETCH TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+-- @env TILLANDSIAS_CARRIED_BASE TILLANDSIAS_CARRIED_HEAD TILLANDSIAS_CARRIED_REF TILLANDSIAS_CARRIED_NO_FETCH TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_CARRIED_GH PATH HOME GH_CONFIG_DIR XDG_CONFIG_HOME
 --
 -- check-carried-obligations.lua — what does THIS change owe each carried
 -- obligation backlog? The rule is methodology/convergence.yaml
@@ -71,6 +71,13 @@
 --
 -- Arguments: --landing  refuse a due, silent change (the land queue's mode).
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local BASE = env.get("TILLANDSIAS_CARRIED_BASE")
 if not BASE or BASE == "" then BASE = env.get("TILLANDSIAS_GATE_DIFF_BASE") end
 if not BASE or BASE == "" then BASE = "origin/linux-next" end
@@ -456,6 +463,68 @@ local function snapshot()
     end
     return SNAPSHOT
 end
+-- ORDER 2754-h4s3. A REF WHOSE PR IS CLOSED TAKES NOTHING. taken-by keyed on
+-- the ref alone, so a branch kept after its PR was closed (draft #1334,
+-- work/2221-rfaa, closed with a tombstone naming its successor; deleting a
+-- remote ref needs the operator) blocked the port it once carried for ever,
+-- and the successor could only pass with a conflict waiver. ONE call per run,
+-- made only when some ref would take an item, naming only those refs: a
+-- GraphQL query with one `pullRequests(headRefName:)` alias per ref.
+-- Measured on yoga 2026-12-10: per-ref `gh pr view` cost ~13 s a run; `gh pr
+-- list --state all` read all 2233 PRs in 10.6 s; `--search head:work/` stops
+-- at the search API's 1000-result cap (silently partial); the aliased query
+-- answered in 0.54 s. A ref with any OPEN PR (a draft included) takes, as
+-- before; one whose PRs are all CLOSED/MERGED takes nothing (stderr:
+-- `taken-by-skipped:<ref>:pr-<state>`). No PR, no gh, offline, any error:
+-- today's behaviour, it takes — an unknown never frees an item. gh hangs on a
+-- locked login keyring, so the call has a hard 10 s timeout; on timeout or
+-- error every ref takes and stderr says `taken-by-pr-state-unknown:<cause>`.
+-- TILLANDSIAS_CARRIED_GH names the gh to run (the fixture's stub).
+-- Returns ref -> "OPEN" | "CLOSED" | "MERGED" | "" (no PR), or nil (unknown).
+local function pr_states_for(names)
+    if #names == 0 then return {} end
+    local gh = env.get("TILLANDSIAS_CARRIED_GH")
+    if gh == nil or gh == "" then gh = "gh" end
+    local genv = {}
+    for _, k in ipairs({ "PATH", "HOME", "GH_CONFIG_DIR", "XDG_CONFIG_HOME" }) do
+        local v = env.get(k)
+        if v and v ~= "" then genv[k] = v end
+    end
+    local parts = {}
+    for i, n in ipairs(names) do
+        -- refs are git ref names: no quote or backslash can occur in them.
+        parts[#parts + 1] = string.format('r%d:pullRequests(headRefName:"%s",first:20){nodes{state}}', i, n)
+    end
+    local q = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){"
+        .. table.concat(parts, " ") .. "}}"
+    local ok, r = pcall(proc.run, { argv = { gh, "api", "graphql",
+        "-F", "owner={owner}", "-F", "name={repo}", "-f", "query=" .. q,
+        "--jq", '.data.repository | to_entries[] | "\\(.key) \\([.value.nodes[].state] | join(","))"' },
+        env = genv, timeout_ms = 10000 })
+    local cause
+    if not ok or not r then cause = "gh-not-runnable"
+    elseif r.status ~= "exited" then cause = "gh-" .. tostring(r.status)
+    elseif r.code ~= 0 then cause = "gh-exit-" .. tostring(r.code)
+    end
+    if cause then
+        log.raw("  taken-by-pr-state-unknown:" .. cause .. " (2754-h4s3: every ref takes, as before)\n")
+        return nil
+    end
+    local states = {}
+    for _, l in ipairs(lines(r.stdout or "")) do
+        local i, sts = l:match("^r(%d+) ?(.*)$")
+        local n = i and names[tonumber(i)]
+        if n then
+            local st = ""
+            for s in (sts or ""):gmatch("%u+") do
+                if s == "OPEN" then st = "OPEN" elseif st == "" or st == "MERGED" then st = s end
+            end
+            states[n] = st
+        end
+    end
+    return states
+end
+
 
 -- Items another open work ref already deletes (ported or retired there): one
 -- `git diff --name-only --diff-filter=D merge-base..tip` per origin/work/*
@@ -488,7 +557,18 @@ local function taken_items()
         diverged[(d:gsub("^refs/remotes/origin%-diverged/", ""))] = true
     end
     -- END-1607-DIVERGED
+    local pending = {} -- 2754-h4s3: { ref, items } in ref order, judged after the loop
     local _, refs = git({ "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/work/" })
+    -- ORDER 2911-fmid. Which refs BASE does not contain, asked once for all of
+    -- them: a merge-base process or two per ref, over 807 refs, took most of 72 s.
+    -- When git cannot answer, `unmerged` stays nil and each ref is asked on its
+    -- own: an empty set would say that no ref takes anything.
+    local unmerged
+    local ok_um, um = git({ "for-each-ref", "--format=%(refname:short)", "--no-merged=" .. BASE, "refs/remotes/origin/work/" })
+    if ok_um then
+        unmerged = {}
+        for _, ref in ipairs(lines(um)) do unmerged[ref] = true end
+    end
     for _, ref in ipairs(lines(refs)) do
         -- BEGIN-1607-SKIP
         local name = ref:gsub("^origin/", "")
@@ -496,9 +576,19 @@ local function taken_items()
             log.raw("  taken-by-unknown:" .. name .. ":diverged (the mirror could not prove upstream holds this tip; 1607-8bq5) snapshot=" .. snapshot())
         else
         -- END-1607-SKIP
-        local merged = git({ "merge-base", "--is-ancestor", ref, BASE })
-        local mine = (ref == "origin/" .. own) or git({ "merge-base", "--is-ancestor", ref, HEAD })
+        local mine = ref == "origin/" .. own
+        local merged
+        if unmerged then merged = not unmerged[ref]
+        else merged = git({ "merge-base", "--is-ancestor", ref, BASE }) end
+        -- 2911-fmid: the 2122-hv95 question first. A ref none of whose own commits
+        -- deletes a file takes nothing, and that is most of them. A ref HEAD
+        -- contains has no commit of its own, so it needs no test here.
+        local own_del = ""
         if not merged and not mine then
+            local _, d = git({ "log", "--format=", "--name-only", "--diff-filter=D", HEAD .. ".." .. ref })
+            own_del = d
+        end
+        if text.trim(own_del) ~= "" then
             -- ORDER 2044-kx7e. Diff from merge-base(HEAD, ref), not (BASE,
             -- ref): a ref STACKED ON this change contains this change's own
             -- deletions, and from BASE it reported them as taking the item
@@ -516,17 +606,33 @@ local function taken_items()
                 -- inherited deletion shows again (#1149/#1150/#1152 evicted by
                 -- #1156, 2026-11-19). A deletion is the other ref's only if a
                 -- commit HEAD does not already contain performs it.
-                local _, own_del = git({ "log", "--format=", "--name-only", "--diff-filter=D", HEAD .. ".." .. ref })
                 local by_ref = {}
                 for _, f in ipairs(lines(own_del)) do by_ref[f] = true end
+                local takes = {}
                 for _, f in ipairs(lines(del)) do
-                    if by_ref[f] and not taken_cache[f] then taken_cache[f] = ref:gsub("^origin/", "") end
+                    if by_ref[f] then takes[#takes + 1] = f end
                 end
+                -- 2754-h4s3: held until every ref is read, then one PR query.
+                local rname = (ref:gsub("^origin/", ""))  -- not `name`: the 1607 cut removes it
+                if #takes > 0 then pending[#pending + 1] = { ref = rname, items = takes } end
             end
         end
         -- BEGIN-1607-SKIP-END
         end
         -- END-1607-SKIP-END
+    end
+    local names = {}
+    for _, p in ipairs(pending) do names[#names + 1] = p.ref end
+    local states = pr_states_for(names) or {}
+    for _, p in ipairs(pending) do
+        local st = states[p.ref] or ""
+        if st == "CLOSED" or st == "MERGED" then
+            log.raw("  taken-by-skipped:" .. p.ref .. ":pr-" .. st:lower() .. " (2754-h4s3) snapshot=" .. snapshot() .. "\n")
+        else
+            for _, f in ipairs(p.items) do
+                if not taken_cache[f] then taken_cache[f] = p.ref end
+            end
+        end
     end
     return taken_cache
 end
@@ -565,7 +671,7 @@ local function blocked_items()
     blocked_cache = {}
     local ok, listing = git({ "show", HEAD .. ":scripts/portability/shell-to-lua-blocked.txt" })
     if not ok then return blocked_cache end
-    local plan = env.get("TILLANDSIAS_PLAN_BIN")
+    local plan = named_plan_bin()
     if not plan or plan == "" then plan = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
     for _, l in ipairs(lines(listing)) do
         local path, order = l:match("^%s*([^#%s]%S*)%s+(%d+%-%w+)%s*$")

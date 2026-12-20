@@ -392,6 +392,27 @@ pub const SOFT_GUEST_WIPE: &str = "systemctl stop tillandsias-headless-ready.ser
 /// schedule this keeps the historical ~3-minute total budget.
 const CONNECT_ATTEMPTS: u32 = 10;
 
+/// The least wait before a startup redial, should a timeout ever come at once.
+const REDIAL_FLOOR: Duration = Duration::from_millis(500);
+
+/// Open the wire for one startup attempt, dialling again while the guest does
+/// not answer (795-tb4a). The attempt's own 30 s timeout ends it, so startup is
+/// as patient as when one unanswered connect took those 30 s, and a guest that
+/// comes up meanwhile is found within 5 s.
+async fn open_until_answered<S, F>(mut open: impl FnMut() -> F) -> std::io::Result<S>
+where
+    F: Future<Output = std::io::Result<S>>,
+{
+    loop {
+        match open().await {
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                tokio::time::sleep(REDIAL_FLOOR).await;
+            }
+            answer => return answer,
+        }
+    }
+}
+
 /// Delay after connect attempt `attempt` (1-based): doubles from 1s and
 /// caps at 30s. Pure so the schedule is unit-testable.
 fn connect_backoff_delay(attempt: u32) -> Duration {
@@ -504,6 +525,8 @@ enum DistroExecProbeResult {
     Healthy,
     DistroFailure(String),
     ServiceFailure(String),
+    /// WSL reports the distro's virtual disk corrupted (order 2887-suki).
+    DiskCorrupted(String),
     Timeout,
     InfrastructureFailure(String),
 }
@@ -514,6 +537,7 @@ impl DistroExecProbeResult {
             Self::Healthy => DistroExecProbeClass::Healthy,
             Self::DistroFailure(_) => DistroExecProbeClass::DistroFailure,
             Self::ServiceFailure(_) => DistroExecProbeClass::ServiceFailure,
+            Self::DiskCorrupted(_) => DistroExecProbeClass::DiskCorrupted,
             Self::Timeout => DistroExecProbeClass::Timeout,
             Self::InfrastructureFailure(_) => DistroExecProbeClass::InfrastructureFailure,
         }
@@ -528,6 +552,13 @@ impl DistroExecProbeResult {
             Self::ServiceFailure(error) => format!(
                 "registered distro exec probe {attempt} hit a WSL-service failure: {error}; \
                  refusing destructive self-heal because the distro result is inconclusive"
+            ),
+            Self::DiskCorrupted(error) => format!(
+                "refused:guest-disk-corrupted \u{2014} WSL cannot start the Tillandsias guest because \
+                 its virtual disk is corrupted ({error}); refusing destructive self-heal \
+                 because the disk may hold work that was never pushed. Free disk space on \
+                 this drive first, then try to recover the guest disk; reset Tillandsias \
+                 only if nothing in the guest is needed"
             ),
             Self::InfrastructureFailure(error) => format!(
                 "registered distro exec probe {attempt} could not run: {error}; \
@@ -1285,7 +1316,7 @@ impl WslLifecycle {
     /// exec may boot the utility VM). A partial/corrupt import returns an
     /// explicit non-zero exit; a healthy distro exits 0. A non-zero result is
     /// damage evidence only when a separate service-sanity probe passes and
-    /// stderr carries no WSL-service failure marker. Timeout, service failure,
+    /// neither stream carries a WSL-service failure marker. Timeout, service failure,
     /// and spawn/wait errors remain distinct, inconclusive outcomes.
     async fn distro_exec_probe(&self) -> DistroExecProbeResult {
         let mut cmd = wsl_cmd();
@@ -1299,11 +1330,26 @@ impl WslLifecycle {
                 // No NUL scrub: `wsl_cmd()` sets WSL_UTF8=1 (2026-08-17), so
                 // wsl.exe's own stderr arrives as UTF-8.
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                // wsl.exe prints its own errors on stdout (2887-suki).
+                let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
                 let service_sane = WslRuntime::is_wsl_service_sane().await;
-                match classify_nonzero_distro_exec(&stderr, service_sane) {
+                match classify_nonzero_distro_exec(&stdout, &stderr, service_sane) {
+                    DistroExecProbeClass::DiskCorrupted => {
+                        tracing::error!(
+                            status = %output.status,
+                            stdout = %stdout,
+                            stderr = %stderr,
+                            "guest virtual disk is corrupted; leaving the distro registered"
+                        );
+                        DistroExecProbeResult::DiskCorrupted(format!(
+                            "{}: WSL_E_DISK_CORRUPTED",
+                            output.status
+                        ))
+                    }
                     DistroExecProbeClass::DistroFailure => {
                         tracing::warn!(
                             status = %output.status,
+                            stdout = %stdout,
                             stderr = %stderr,
                             "distro exec probe failed while WSL service was independently sane"
                         );
@@ -1312,12 +1358,13 @@ impl WslLifecycle {
                     DistroExecProbeClass::ServiceFailure => {
                         tracing::warn!(
                             status = %output.status,
+                            stdout = %stdout,
                             stderr = %stderr,
                             service_sane,
                             "distro exec probe hit a WSL-service failure; distro damage is unproven"
                         );
                         DistroExecProbeResult::ServiceFailure(format!(
-                            "{}: {stderr}",
+                            "{}: {stdout} {stderr}",
                             output.status
                         ))
                     }
@@ -1978,7 +2025,10 @@ WantedBy=multi-user.target
         // tillandsias-headless main.rs.
         let gpu_env =
             inference_gpu_unit_line(std::env::var("TILLANDSIAS_INFERENCE_GPU").ok().as_deref());
-        let headless_unit = headless_unit_text(gpu_env);
+        // 2869-gbh4: the vsock daemon launches lanes opened over the control
+        // wire, so it carries this host's name and OS as launcher inputs.
+        let identity_env = crate::host_identity::unit_env_lines(&crate::host_identity::env_pairs());
+        let headless_unit = headless_unit_text(&format!("{gpu_env}{identity_env}"));
         self.wsl_root_write(
             "/etc/systemd/system/tillandsias-headless.service",
             &headless_unit,
@@ -2303,9 +2353,10 @@ fi"#,
             // Open the HvSocket transport, then drive the standard host-shell Client
             // (same Hello/HelloAck + request path the macOS tray uses over its
             // VZVirtioSocketConnection stream — slice 4 `80d9196e`).
-            let stream = crate::hvsocket::open_and_wrap_hvsocket_stream(port)
-                .await
-                .map_err(|e| format!("hvsocket open: {e}"))?;
+            let stream =
+                open_until_answered(|| crate::hvsocket::open_and_wrap_hvsocket_stream(port))
+                    .await
+                    .map_err(|e| format!("hvsocket open: {e}"))?;
             let mut client = Client::from_stream(stream, Transport::Vsock { cid: 0, port });
             let (wire_version, _guest_version) = client
                 .handshake()
@@ -2405,6 +2456,10 @@ Description=Tillandsias headless (in-VM vsock control wire)
 After=network-online.target podman.socket tillandsias-headless-fetch.service
 Wants=network-online.target podman.socket
 Requires=tillandsias-headless-fetch.service
+# /run/user/0 is logind's own tmpfs: mounted after this service starts, it hides
+# every socket the service already bound there (2953-e8fk).
+After=user-runtime-dir@0.service
+Wants=user-runtime-dir@0.service
 # Bound the restart loop (order 735-ewzp). A daemon that can never start
 # should end in `failed`, loudly and once, not restart every two seconds
 # forever. This used to say "the restart loop the ExecStartPost readiness
@@ -2473,6 +2528,23 @@ mod tests {
                 .unwrap();
             assert!(line < exec, "{unit}");
             assert_eq!(unit.matches("TILLANDSIAS_NO_LOCAL_INFERENCE").count(), 1);
+        }
+    }
+
+    /// 2953-e8fk, measured on doris 2026-12-19: logind mounted /run/user/0 a
+    /// quarter second after the service bound its curated socket there, and hid
+    /// it. The unit waits for that mount, and keeps it.
+    #[test]
+    fn the_guest_service_starts_after_the_runtime_dir_is_mounted() {
+        let unit = super::headless_unit_text("");
+        let (head, _) = unit.split_once("[Service]").expect("a [Service] section");
+        for key in ["After=", "Wants="] {
+            assert!(
+                head.lines().any(|l| l
+                    .strip_prefix(key)
+                    .is_some_and(|v| v.split(' ').any(|u| u == "user-runtime-dir@0.service"))),
+                "{key} in [Unit]: {head}"
+            );
         }
     }
 
@@ -2785,10 +2857,16 @@ mod tests {
             DistroExecProbeResult::Timeout,
             DistroExecProbeResult::ServiceFailure("E_UNEXPECTED".into()),
             DistroExecProbeResult::InfrastructureFailure("spawn denied".into()),
+            DistroExecProbeResult::DiskCorrupted("exit code: 127".into()),
         ] {
             let error = result.inconclusive_error("test attempt");
             assert!(error.contains("refusing destructive self-heal"));
         }
+
+        let disk = DistroExecProbeResult::DiskCorrupted("exit code: 127".into())
+            .inconclusive_error("test attempt");
+        assert!(disk.starts_with("refused:guest-disk-corrupted"));
+        assert!(disk.contains("Free disk space"));
 
         let damage = DistroExecProbeResult::DistroFailure("exit code 1".into());
         assert_eq!(damage.class(), DistroExecProbeClass::DistroFailure);
@@ -3101,6 +3179,33 @@ mod tests {
             sup.record_failure(),
             KeepaliveDecision::RetryAfter(Duration::from_secs(1))
         );
+    }
+
+    /// 795-tb4a: an unanswered connect now ends after 5 s, not 30. The startup
+    /// attempt dials again in the time it has; any other failure ends it.
+    #[tokio::test(start_paused = true)]
+    async fn a_startup_attempt_redials_only_an_unanswered_connect() {
+        use std::io::{Error, ErrorKind};
+        let dials = std::cell::Cell::new(0);
+        let open = |last: Result<u8, ErrorKind>| {
+            let dials = &dials;
+            move || {
+                dials.set(dials.get() + 1);
+                let answer = if dials.get() < 3 {
+                    Err(ErrorKind::TimedOut)
+                } else {
+                    last
+                };
+                async move { answer.map_err(Error::from) }
+            }
+        };
+        let began = tokio::time::Instant::now();
+        assert_eq!(open_until_answered(open(Ok(7))).await.unwrap(), 7);
+        assert_eq!(began.elapsed(), 2 * REDIAL_FLOOR, "never a hot loop");
+        assert_eq!(dials.replace(0), 3);
+        let refused = open_until_answered(open(Err(ErrorKind::Other))).await;
+        assert_eq!(refused.unwrap_err().kind(), ErrorKind::Other);
+        assert_eq!(dials.get(), 3);
     }
 
     #[test]

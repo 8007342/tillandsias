@@ -1,0 +1,102 @@
+packets:
+  - packet_id: land-queue-publishes-a-verdict-only-for-the-tree-it-gated
+    order: 2767-zw6p
+    status: ready
+    kind: defect
+    priority: p0
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, gate]
+    estimated_hours: 3
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:land-queue-host-door-names-its-cause"
+    owned_files: [scripts/land-queue.sh, scripts/lua/test-land-queue-trains.lua]
+    title: |
+      R1: the land queue publishes a gate verdict (a daily-full or daily-red ref, a train push, a single land) only if HEAD and the tracked tree are still the ones the gate started on; otherwise it publishes nothing and says could-not-run:host:checkout-moved
+    context: |
+      Triage plan/issues/triage-gate-caching-2026-12-10.md (b074f2255, work/triage-scripts-and-caching), section 2. Confirmed on lenovinha 2026-12-10 by reading daily_full_run: it publishes on the gate's exit code alone and never compares HEAD with the commit it detached to. The reflog shows the checkout switched to work/2657-393q seconds after the detach on 12-09 and 12-10, so two daily reds were about a commit that was never gated. The same switch onto a green tree would publish a green proof.
+    exit_criteria:
+      - a gate command that switches the checkout and exits 1 makes --daily-full exit 3 and push no daily-red ref
+      - the same with exit 0 pushes no daily-full ref
+      - a train whose gate leaves another commit checked out pushes nothing and names checkout-moved
+      - each arm is red with the check removed
+  - packet_id: land-queue-cuts-the-daily-proof-before-its-first-candidate
+    order: 2767-4zdm
+    status: ready
+    kind: defect
+    priority: p0
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, gate]
+    estimated_hours: 2
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:land-queue-host-door-names-its-cause"
+    depends_on: [land-queue-publishes-a-verdict-only-for-the-tree-it-gated]
+    owned_files: [scripts/land-queue.sh]
+    title: |
+      R2: the queue cuts the daily proof before its first candidate when none is valid, not only on an empty queue; a red on another commit does not block the cut, and a could-not-run daily run publishes no red
+    context: |
+      Triage section 2, as reported by the coordinator (not yet confirmed here): daily_auto_cut refuses on daily-run-red and runs only on an empty queue, so scoped lands were off for 33 h with 27 candidates waiting. Contract: nothing is skipped, and a could-not-run is never published as a pass.
+    exit_criteria:
+      - with the newest red on commit A, trunk at B and candidates waiting, a run prints daily-full:auto:cutting before its first candidate
+      - a daily log ending could-not-run publishes no daily-red ref
+      - each arm is red with the fix reverted
+  - packet_id: land-queue-refuses-a-doomed-push-before-the-gate-and-evicts
+    order: 2767-nvvz
+    status: ready
+    kind: defect
+    priority: p0
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, gate]
+    estimated_hours: 2
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:land-queue-host-door-names-its-cause"
+    owned_files: [scripts/land-queue.sh]
+    title: |
+      R3: the stale-base-revert check runs at the merge door and at train:accept, so a candidate whose merge would delete a file none of its commits touched is evicted, naming the file, before any gate
+    context: |
+      Triage section 3, S1: per the coordinator, #1175 alone voided about 8,700 s of gates by gating green and then being refused at push (to be confirmed against the run logs). 2764-vkum (#2269) makes the train side name the member after the refusal; this row moves the check before the gate on both paths.
+    exit_criteria:
+      - a candidate whose merge deletes an untouched file prints evict: with the file and no gate= line
+      - a train member that does so is evicted at train:accept and the rest train without it
+      - each arm is red with the check removed
+  - packet_id: land-queue-runs-bound-litmus-before-the-gate
+    order: 2767-tn3v
+    status: ready
+    kind: defect
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, litmus]
+    estimated_hours: 3
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:land-queue-host-door-names-its-cause"
+    owned_files: [scripts/land-queue.sh]
+    title: |
+      R4: the bound pre-build litmus runs before the gate, and a train's litmus red names the member that brought the bound path in; first establish whether any bound litmus needs something the gate builds
+    context: |
+      Triage section 3, S2: about 7,700 s spent on green gates that a bound litmus then refused (per the coordinator). The coordinator asks that it first be checked whether any bound pre-build litmus depends on a gate build product. If one does, that litmus stays after the gate.
+    exit_criteria:
+      - on a litmus-red candidate the bound-litmus line precedes the gate phase
+      - a red train names its member
+      - each arm is red with the order reverted
+  - packet_id: land-queue-red-train-attributes-a-refused-path-to-its-member
+    order: 2767-kiah
+    status: ready
+    kind: defect
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, gate]
+    estimated_hours: 2
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:land-queue-host-door-names-its-cause"
+    owned_files: [scripts/land-queue.sh, scripts/lua/test-land-queue-trains.lua]
+    title: |
+      R5: a train that goes red on a diff-scoped guard names, through git diff, the member that touched the refused path, instead of unjudged
+    context: |
+      Triage section 3, S3: 12 unjudged trains and 5,481 s (per the coordinator). Example: unjudged:scripts/preflight-fixtures-default-target.sh, when one member added an ungated red fixture (#2240 in run294).
+    exit_criteria:
+      - a train arm in which one member adds an ungated red fixture expects train:red:culprit=#n
+      - the arm is red with the attribution removed

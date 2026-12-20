@@ -50,7 +50,8 @@ local function append(argv, stdin)
     for _, x in ipairs(argv) do a[#a + 1] = x end
     a.cwd, a.env_unset, a.stdin, a.timeout_ms = repo.abs, UNSET, stdin or "", 60000
     local r = T:run(a)
-    return r.code, (r.stdout or "") .. (r.stderr or "")
+    -- The writer prints the path in the host's spelling: plan\loop_status.d\x on Windows.
+    return r.code, (((r.stdout or "") .. (r.stderr or "")):gsub("\\", "/"))
 end
 local function count()
     local n = 0

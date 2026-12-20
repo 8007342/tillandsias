@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: a-cold-start-reply-tells-an-agent-how-to-wait
+    event:
+      type: note
+      ts: "2026-12-11T12:04:54Z"
+      host: doris-forge
+      summary: >-
+        Second slice on work/2755-8jmx. studio.start and studio.restart answer "preparing" after 25 s instead of
+        holding a call up to 300 s (plus the image build), with the shared growing wait; the browser engine's and the
+        toolchain's busy replies carry it too; scripts/lua/test-cold-start-advice.lua (gate step 1069) finds a
+        preparing reply that does not. image.generate needs nothing: it streams progress. A
+        model load needs no code: the router already backs off on the relay's 503 and honours Retry-After. LEFT: the
+        words of that router's final busy answer, which a person reads, await the operator; the experts index does not
+        say whether one is building; toolchain.prepare still asks for a flat 10 s.

@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with the fix for 2806-gfdp.
+events:
+  - packet_id: new-row-filed-in-progress-skips-wip-limit
+    event:
+      type: note
+      ts: "2026-12-11T23:48:05Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        fixed: a fragment that FILES a row at in_progress now meets the WIP limit set-field enforces (1367-2sbc), on both sides. New verb `tillandsias-plan wip-check-added <fragment>...`: for each added in_progress row it takes the claiming host from the fold's own lease (else the row's claimed event), counts that host's loose live claims exactly as set-field does (stories excluded, the added rows not double-counted), and refuses past packet_discipline.wip_limit naming the limit, its source and every held order, with why/remedy. The plan-only lane runs it over every pushed plan/index.d blob and fails closed; the gate runs scripts/lua/check-wip-added-fragments.lua (diff-scoped to fragments added versus the base) beside check-added-fragments-parse. Fixture test-wip-check-added.lua, 7 arms in scratch repos with real set-field claims and a real git push through the hook: over / at / other-host for the verb, over and at for the lane (origin unmoved vs advanced) and for the gate decider; an off-by-one mutant reds all three over-limit arms.

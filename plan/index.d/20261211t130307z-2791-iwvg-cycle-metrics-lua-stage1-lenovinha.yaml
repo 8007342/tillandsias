@@ -1,0 +1,29 @@
+packets:
+  - packet_id: cycle-metrics-sh-to-lua-stage-1-the-lua-beside-the-sh-with-byte-parity-over-recorded-metrics
+    order: 2791-iwvg
+    status: ready
+    kind: port
+    priority: p2
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T13:03:07Z'
+    title: |
+      cycle-metrics.sh to Lua, stage 1 of 2 (triage R7): scripts/lua/cycle-metrics.lua
+      beside the .sh, byte-identical over recorded metrics directories, carrying the
+      bounded, named expert-usage window from closed PR #1213 (2135-z6gh)
+    owned_files:
+      - scripts/lua/cycle-metrics.lua
+      - scripts/lua/test-cycle-metrics-parity.lua
+      - openspec/litmus-tests/litmus-cycle-metrics-parity.yaml
+      - openspec/litmus-bindings.yaml
+    exit_criteria:
+      - 'Over recorded metrics directories (fixture data), the .sh and the .lua print byte-identical output for every mode the .sh supports'
+      - 'The .lua spawns no awk, jq or embedded shell'
+      - 'The expert-usage log is read through a bounded, named window (the 2135-z6gh design from #1213, 351c36183): --experts-only stays under 2 s on a 160 MB log and the windowed figures match the .sh over the same window; any named difference is recorded in the fixture'
+      - 'The .sh stays and every caller still uses it; stage 2 repoints callers and deletes it'
+    unscoreable: "stage 1 of a staged port; the closure is the parity fixture agreeing with the .sh on every recorded metrics directory"
+    notes: |
+      Coordinator queue item 4 follow-on (macuahuitl-fedora 2026-12-11): R7 cleared once
+      yoga released 2135-z6gh to lenovinha on trunk (71f7cf01c) and closed #1213.
+      Closing this row also closes 2135-z6gh.

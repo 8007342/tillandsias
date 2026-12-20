@@ -400,7 +400,7 @@ pub fn terminal_profile() -> ContainerProfile {
                 name: "OLLAMA_HOST",
                 value: EnvValue::Literal("http://inference:11434"),
             },
-            // @trace spec:proxy-container, spec:enclave-network
+            // @trace spec:proxy-container, spec:enclave-network, spec:squid-proxy-integration
             ProfileEnvVar {
                 name: "HTTP_PROXY",
                 value: EnvValue::Literal("http://proxy:3128"),
@@ -679,7 +679,7 @@ fn common_forge_env() -> Vec<ProfileEnvVar> {
             name: "OLLAMA_HOST",
             value: EnvValue::Literal("http://inference:11434"),
         },
-        // @trace spec:proxy-container, spec:enclave-network
+        // @trace spec:proxy-container, spec:enclave-network, spec:squid-proxy-integration
         // Uppercase — standard for curl, wget, apt, pip, npm, cargo, etc.
         ProfileEnvVar {
             name: "HTTP_PROXY",

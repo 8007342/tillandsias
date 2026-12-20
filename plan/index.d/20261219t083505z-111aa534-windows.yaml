@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: resource-aware-agents-design
+    field: status
+    value: completed
+    ts: "2026-12-19T08:35:05Z"
+    host: windows
+
+events:
+  - packet_id: resource-aware-agents-design
+    event:
+      type: completed
+      ts: "2026-12-19T08:35:05Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 98846e960 resource-aware-agents spec delta names the three rules, each with a scenario; rows 2918-gnyp 2918-ciqi 2918-hy7e exist ok
+  - packet_id: resource-aware-agents-design
+    event:
+      type: note
+      ts: "2026-12-19T08:35:05Z"
+      host: windows
+      summary: |-
+        The design landed in PR 2525. The later ruling that a small chat model stays loaded is in the spec since 0031acd91.

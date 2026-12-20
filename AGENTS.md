@@ -66,7 +66,7 @@ Tillandsias forge container — read it for live infrastructure state.
   three; they reached the ledger only because a human was reading stdout (order
   741-3y48). Commit and push every finding before exiting — push routes through the
   enclave mirror and needs no configuration — then prove it with
-  `scripts/check-forge-findings-persisted.sh` (a GATE: `unpersisted:<why>` means
+  `tillandsias-plan script run scripts/lua/check-forge-findings-persisted.lua` (a GATE: `unpersisted:<why>` means
   work already done is about to be thrown away; a cycle that filed nothing prints
   `ok:no-findings` and is silent). If you truly cannot push, reproduce every
   finding in full in your final output rather than exiting quietly.

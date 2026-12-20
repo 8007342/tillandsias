@@ -884,6 +884,7 @@ impl BrowserMcpServer {
                 retry_after_s,
             }) => {
                 let mut result = json!({
+                    // cold-start-advice: the notice, from the launcher
                     "state": "preparing",
                     "engine": engine.label(),
                     "notice": notice,

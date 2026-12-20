@@ -102,6 +102,11 @@ COPY harness-supervisor.sh /usr/local/bin/harness-supervisor
 # 1385-h6uz: announce each opencode tool call as it STARTS (opencode run prints
 # a call only on completion, so a long build was silent for hours).
 COPY opencode-tool-start-follower.sh /usr/local/bin/opencode-tool-start-follower
+# 2957-d7vr: the final assistant text and tool count of the last opencode run,
+# read from opencode.db, for the supervisor's continue-until-DONE check.
+COPY opencode-session-tail.sh /usr/local/bin/opencode-session-tail
+# Model:/Lane: commit trailers for the prepare-commit-msg hook (order 2886-qv5i).
+COPY model-provenance.sh /usr/local/bin/tillandsias-model-provenance
 # 1941-rlim: a provider usage limit is reported as itself and holds later
 # launches; sourced by the follower, harness-supervisor and the entrypoint.
 COPY lib-provider-limit.sh /usr/local/lib/tillandsias/lib-provider-limit.sh
@@ -175,6 +180,10 @@ COPY lib-local-models.sh /usr/local/lib/tillandsias/lib-local-models.sh
 COPY opencode-router.mjs /usr/local/lib/tillandsias/opencode-router.mjs
 # 2574-lmrc: the per-host role map the router reads beside itself.
 COPY local-models-roles.json /usr/local/lib/tillandsias/local-models-roles.json
+# 2882-23cm: the slim first-turn step (applies a small tier's first_turn_prompt,
+# measures the first turn with the project's AGENTS.md, drops pieces to fit).
+COPY opencode-first-turn.mjs /usr/local/lib/tillandsias/opencode-first-turn.mjs
+COPY opencode-first-turn.json /usr/local/lib/tillandsias/opencode-first-turn.json
 
 # ── Entrypoints ────────────────────────────────────────────────
 COPY entrypoint.sh /usr/local/bin/tillandsias-entrypoint.sh
@@ -199,6 +208,8 @@ RUN chmod +x /usr/local/bin/tillandsias-entrypoint.sh \
              /usr/local/bin/tillandsias-brew-shim-exec \
              /usr/local/bin/harness-supervisor \
              /usr/local/bin/opencode-tool-start-follower \
+             /usr/local/bin/opencode-session-tail \
+             /usr/local/bin/tillandsias-model-provenance \
              /usr/local/bin/vault-cli.sh \
              /usr/local/bin/codex-device-auth \
              /usr/local/bin/codex-oauth-vault \
@@ -239,6 +250,10 @@ COPY config-overlay/opencode/instructions/ /home/forge/.config/opencode/instruct
 # so a runtime host overlay (once wired) can override these defaults.
 COPY config-overlay/opencode/config.json /home/forge/.config-overlay/opencode/config.json
 COPY config-overlay/opencode/tui.json /home/forge/.config-overlay/opencode/tui.json
+# config.json names every instruction file by its .config-overlay path, and the
+# slim first turn reads them there (2921-xsns). Without this copy OpenCode ran
+# with no forge guidance at all and the slim prompt was silently not applied.
+COPY config-overlay/opencode/instructions/ /home/forge/.config-overlay/opencode/instructions/
 COPY config-overlay/mcp/ /home/forge/.config-overlay/mcp/
 # @trace spec:forge-environment-discoverability, order:568
 # Claude keeps OAuth and project state in ~/.claude.json, so its entrypoint

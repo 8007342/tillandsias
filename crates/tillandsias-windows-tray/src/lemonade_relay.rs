@@ -15,49 +15,66 @@ pub mod hv {
     };
     use tillandsias_control_wire::{ControlEnvelope, ControlMessage, WIRE_VERSION};
 
-    /// The guest's lanes, asked over a fresh authenticated control-wire
-    /// connection (the same open/handshake as every tray request).
+    use tillandsias_host_shell::vsock_client::Client;
+
+    /// The guest's lanes, asked over one authenticated control-wire connection
+    /// that is kept open between requests (2956-4v9z).
     pub struct ControlWireLanes;
+
+    static LANES_WIRE: Kept<Client> = Kept::new();
+
+    async fn dial_control_wire() -> io::Result<Client> {
+        let stream =
+            crate::hvsocket::open_and_wrap_hvsocket_stream(CONTROL_WIRE_VSOCK_PORT).await?;
+        let mut client = Client::from_stream(
+            stream,
+            Transport::Vsock {
+                cid: 0,
+                port: CONTROL_WIRE_VSOCK_PORT,
+            },
+        );
+        client
+            .handshake()
+            .await
+            .map_err(|e| io::Error::other(format!("handshake: {e}")))?;
+        Ok(client)
+    }
+
+    async fn ask_lanes(mut client: Client) -> io::Result<(Client, LaneSnapshot)> {
+        let seq = client.allocate_seq();
+        let reply = client
+            .request(&ControlEnvelope {
+                wire_version: WIRE_VERSION,
+                seq,
+                body: ControlMessage::LemonadeLanesRequest { seq },
+            })
+            .await
+            .map_err(|e| io::Error::other(format!("LemonadeLanesRequest: {e}")))?;
+        match reply.body {
+            ControlMessage::LemonadeLanesReply {
+                seq: answered,
+                boot_id,
+                lanes,
+            } if answered == seq => Ok((
+                client,
+                LaneSnapshot {
+                    boot_id,
+                    lanes: lanes
+                        .into_iter()
+                        .filter_map(|l| lane_token(&l.token_hex).map(|t| (l.lane, t)))
+                        .collect(),
+                },
+            )),
+            other => Err(io::Error::other(format!(
+                "expected LemonadeLanesReply, got {}",
+                other.kind()
+            ))),
+        }
+    }
 
     impl LaneSource for ControlWireLanes {
         fn fetch(&self) -> BoxFuture<'_, io::Result<LaneSnapshot>> {
-            Box::pin(async {
-                let stream =
-                    crate::hvsocket::open_and_wrap_hvsocket_stream(CONTROL_WIRE_VSOCK_PORT).await?;
-                let mut client = tillandsias_host_shell::vsock_client::Client::from_stream(
-                    stream,
-                    Transport::Vsock {
-                        cid: 0,
-                        port: CONTROL_WIRE_VSOCK_PORT,
-                    },
-                );
-                client
-                    .handshake()
-                    .await
-                    .map_err(|e| io::Error::other(format!("handshake: {e}")))?;
-                let seq = client.allocate_seq();
-                let reply = client
-                    .request(&ControlEnvelope {
-                        wire_version: WIRE_VERSION,
-                        seq,
-                        body: ControlMessage::LemonadeLanesRequest { seq },
-                    })
-                    .await
-                    .map_err(|e| io::Error::other(format!("LemonadeLanesRequest: {e}")))?;
-                match reply.body {
-                    ControlMessage::LemonadeLanesReply { boot_id, lanes, .. } => Ok(LaneSnapshot {
-                        boot_id,
-                        lanes: lanes
-                            .into_iter()
-                            .filter_map(|l| lane_token(&l.token_hex).map(|t| (l.lane, t)))
-                            .collect(),
-                    }),
-                    other => Err(io::Error::other(format!(
-                        "expected LemonadeLanesReply, got {}",
-                        other.kind()
-                    ))),
-                }
-            })
+            Box::pin(LANES_WIRE.ask(dial_control_wire, ask_lanes))
         }
     }
 
@@ -77,9 +94,11 @@ pub mod hv {
                 admin.timeout = Duration::from_secs(180);
                 // The windows profile of the embedded role map. Unreadable: no
                 // role may be loaded (empty set), so nothing is forge-loaded.
+                let profile = crate::role_preload::tray_profile();
+                tracing::info!(%profile, "lemonade relay: role-map profile");
                 let chat_policy = crate::role_preload::chat_policy(
                     crate::role_preload::ROLE_MAP_JSON,
-                    "windows",
+                    &profile,
                 )
                 .unwrap_or_else(|e| {
                     tracing::warn!(%e, "lemonade relay: role map unreadable; chat guard loads nothing");
@@ -92,11 +111,24 @@ pub mod hv {
                     Relay::new(config, Arc::new(LaneRegistry::default()), catalog)
                         .with_lane_source(Arc::new(ControlWireLanes))
                         .with_embed_guard(Arc::new(admin))
+                        // 2918-gnyp: a forge cannot read the host's free memory itself.
+                        .with_host_ram(Arc::new(crate::residency::TrayRam))
                         // 2683-g4e6: bounded host-side chat loads, fat models one at a time.
-                        .with_chat_guard(Arc::new(ChatGuard::new(
-                            Arc::new(chat_admin),
-                            chat_policy,
-                        ))),
+                        .with_chat_guard(Arc::new({
+                            let g = ChatGuard::new(Arc::new(chat_admin), chat_policy)
+                                // 2918-ciqi: a small chat model stands in during a GPU job.
+                                .with_gpu_jobs(crate::role_preload::gpu_job_stand_ins(
+                                    crate::role_preload::ROLE_MAP_JSON,
+                                    &profile,
+                                    std::env::var("TILLANDSIAS_GPU_JOB_CHAT").ok().as_deref(),
+                                ));
+                            // 2848-iybw: the small profile refuses a swap-in that does not fit.
+                            if profile == "windows-small" {
+                                g.with_room_check(Arc::new(crate::residency::TrayRoom))
+                            } else {
+                                g
+                            }
+                        })),
                 )
             })
             .clone()

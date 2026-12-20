@@ -31,7 +31,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("promote-stable-evidence-gate")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
+local SH = fixture.direct_shell()
 local REAL_GIT = fixture.which("git")
 if not REAL_GIT then T:refuse("no-git", "the step-3 stubs pass reads through to git") end
 local SUBJECT = "scripts/promote-stable.sh"
@@ -68,7 +68,14 @@ if [ "$1" = "api" ]; then
 fi
 exit 0
 ]])
+-- 2876-kqhn: the one git use a dry-run makes is refreshing the LOCAL attest refs from
+-- origin before judging them (nothing outward); it is answered here, everything else
+-- is still a mutation.
 exe(WB, "git", [[#!/usr/bin/env bash
+case " $* " in
+    *" remote get-url origin ") echo "/nonexistent/origin.git"; exit 0 ;;
+    *" fetch -q --no-tags origin +refs/attest/smoke/*:refs/attest/smoke/* ") exit 0 ;;
+esac
 echo "MUTATION git $*" >> "$VIOLATIONS"
 exit 1
 ]])

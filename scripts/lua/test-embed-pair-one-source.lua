@@ -31,6 +31,10 @@
 --     never the ollama remedy (three arms)
 --   8 negative control: the reason unset (a Linux host) leaves the verdict
 --     and the ollama remedy byte-identical to before
+--   9 (2764-kezp) a Lemonade that lists no "embeddings"-labelled model:
+--     model-not-served with host-lemonade-embedder-not-pulled and a pull remedy
+--  10 negative control: a Lemonade listing a DIFFERENT embedder keeps the
+--     plain model-not-served verdict and remedy
 --
 -- Verdict: ok:embed-pair-one-source:<n> arms | violation:embed-pair-one-source:<n>-failed
 
@@ -77,7 +81,7 @@ end
 -- ollama-shaped default pinned to a name, the index resolved without podman.
 local BASE = {
     "unset TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_EMBED_MODEL TILLANDSIAS_EMBED_ENDPOINT_VERDICT OLLAMA_HOST",
-    "unset TILLANDSIAS_LEMONADE_TRANSPORT TILLANDSIAS_LEMONADE_URL TILLANDSIAS_LEMONADE_UNAVAILABLE TILLANDSIAS_HOST_OS TILLANDSIAS_PLAN_BIN",
+    "unset TILLANDSIAS_LEMONADE_TRANSPORT TILLANDSIAS_LEMONADE_URL TILLANDSIAS_LEMONADE_UNAVAILABLE TILLANDSIAS_EMBED_ON_DISK TILLANDSIAS_HOST_OS TILLANDSIAS_PLAN_BIN",
     "unset OPENCODE_ROUTER_HOST_PROFILE TILLANDSIAS_INFERENCE_TIER FORGE_SPEC_INDEX_DIR",
     "export PATH='" .. A .. "/bin':\"$PATH\"",
     "export TILLANDSIAS_HOST_KIND=forge TILLANDSIAS_INFERENCE_ENDPOINT=http://ollama.invalid",
@@ -217,4 +221,37 @@ end
 local out = pair("linux", { "unset TILLANDSIAS_LEMONADE_UNAVAILABLE" })
 T:arm("8 negative control: no reason set, the verdict and remedy are unchanged",
     out == "verdict=unreachable:embed-pair:" .. OLLAMA_V1 .. "=unreachable remedy=" .. OLLAMA_REMEDY, out)
+-- 9, 10: Lemonade answers, but its /models lacks the wanted model.
+local function lemon(host, entries)
+    local parts = {}
+    for _, e in ipairs(entries) do
+        parts[#parts + 1] = '{"id":"' .. e[1] .. '","labels":["' .. e[2] .. '"]}'
+    end
+    fs.write(W.rel .. "/models/" .. host, '{"object":"list","data":[' .. table.concat(parts, ",") .. "]}\n")
+end
+lemon("lemonade.invalid", { { "Bonsai-8B-gguf", "chat" }, { "Whisper-Tiny", "audio" } })
+models("ollama.invalid", nil)
+local LEM = { "export TILLANDSIAS_LEMONADE_URL=" .. LEMONADE, "export FORGE_SPEC_INDEX_ROOT='" .. A .. "/noidx'" }
+local np = pair("no-embedder", LEM)
+T:arm("9 a Lemonade with no embedder pulled says so, with a pull remedy",
+    np:find("verdict=model-not-served:embed-pair:host-lemonade-embedder-not-pulled:", 1, true) ~= nil
+        and np:find("remedy=pull-an-embedding-model-into-host-lemonade", 1, true) ~= nil, np)
+lemon("lemonade.invalid", { { "Bonsai-8B-gguf", "chat" }, { "nomic-embed-text-v1-GGUF", "embeddings" } })
+local other = pair("other-embedder", LEM)
+T:arm("10 negative control: a different embedder keeps the plain model-not-served",
+    other:find("verdict=model-not-served:embed-pair:", 1, true) ~= nil
+        and other:find("embedder-not-pulled", 1, true) == nil
+        and other:find("remedy=load-the-index-model-on-the-inference-service-or-rebuild-the-spec-index", 1, true) ~= nil, other)
+-- 11, 12 (2809-hhbn): the host found the embedder already on disk; Lemonade lists none.
+lemon("lemonade.invalid", { { "Bonsai-8B-gguf", "chat" } })
+local P = "/Users/u/.cache/huggingface/hub/models--Qwen--Qwen3-Embedding-0.6B-GGUF/snapshots/s/Qwen3-Embedding-0.6B-Q8_0.gguf"
+local LEMD = { LEM[1], LEM[2], "export TILLANDSIAS_EMBED_ON_DISK=hf-cache:Qwen3-Embedding-0.6B-GGUF:" .. P }
+local od = pair("on-disk", LEMD)
+T:arm("11 an embedder the host has on disk gets its own verdict naming the file, never a pull remedy",
+    od:find("verdict=model-not-served:embed-pair:host-embedder-on-disk-not-registered:hf-cache:Qwen3-Embedding-0.6B-GGUF:", 1, true) ~= nil
+        and od:find(P, 1, true) ~= nil and od:find("downloaded=false", 1, true) ~= nil
+        and od:find("embedder-not-pulled", 1, true) == nil and od:find("lemonade-server-pull", 1, true) == nil, od)
+local bad = pair("on-disk-bad", { LEM[1], LEM[2], "export TILLANDSIAS_EMBED_ON_DISK='elsewhere:x:relative/path'" })
+T:arm("12 negative control: a malformed on-disk value is ignored and not-pulled stands",
+    bad:find("host-lemonade-embedder-not-pulled", 1, true) ~= nil and bad:find("on-disk-not-registered", 1, true) == nil, bad)
 T:finish{}

@@ -74,8 +74,11 @@ local d8 = T:scratch("stale")
 fs.write(d8.rel .. "/litmus-demo-2736.yaml", LIVE)
 fs.write(d8.rel .. "/bindings.yaml", REG_WITH)
 c, o, why = run(d8.rel, d8.rel .. "/bindings.yaml")
+-- Any CARRIED name will do; read the first from the guard so this arm does not
+-- break each time a carried file is fixed (it named mount-cleanup, tombstoned by 2752-8ci7).
+local FIRST_CARRIED = fs.read(CHECK):match('%["(litmus%-[^"]+%.yaml)"%] = true')
 T:arm("8 NEGATIVE CONTROL: a directory missing a CARRIED file reports it stale",
-    c == 1 and o:find("litmus-mount-cleanup.yaml: carried in CARRIED but no longer fails", 1, true) ~= nil, why)
+    c == 1 and FIRST_CARRIED ~= nil and o:find(tostring(FIRST_CARRIED) .. ": carried in CARRIED but no longer fails", 1, true) ~= nil, why)
 
 -- 9: every CARRIED file present (still failing against the real registry) plus
 -- one bound file: no hits left, so the population floor is what refuses

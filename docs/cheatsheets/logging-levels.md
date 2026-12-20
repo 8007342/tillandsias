@@ -7,10 +7,17 @@ sources:
   - https://docs.rs/tracing/latest/tracing/
   - https://docs.rs/tracing-subscriber/latest/tracing_subscriber/
 authority: high
-status: current
+status: retired
 ---
 
 # Logging Levels
+
+> **RETIRED 2026-12-20 (order 2990-hzcs). History, not the running system.**
+>
+> This describes the first tray, built with Tauri under `src-tauri/`. That folder is gone.
+> The `--log` and `--log-*` flags went with it. Logging is now
+> `crates/tillandsias-logging/`: see its `INTEGRATION.md` and
+> `openspec/specs/runtime-logging/spec.md`. `TILLANDSIAS_LOG` still exists.
 
 ## Overview
 

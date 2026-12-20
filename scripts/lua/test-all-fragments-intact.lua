@@ -1,15 +1,15 @@
 -- @trace order:846-idhn, order:746-htj9, order:2183-mfbn
--- inputs: .cargo/config.toml Cargo.lock Cargo.toml crates/tillandsias-browser-mcp/Cargo.toml crates/tillandsias-control-wire/Cargo.toml crates/tillandsias-core/Cargo.toml crates/tillandsias-embed/Cargo.toml crates/tillandsias-enclave-fetch/Cargo.toml crates/tillandsias-exec/Cargo.toml crates/tillandsias-fleet-core/Cargo.toml crates/tillandsias-headless/Cargo.toml crates/tillandsias-host-shell/Cargo.toml crates/tillandsias-litmus-rust/Cargo.toml crates/tillandsias-logging/Cargo.toml crates/tillandsias-macos-tray/Cargo.toml crates/tillandsias-metrics/Cargo.toml crates/tillandsias-msg/Cargo.toml crates/tillandsias-otp/Cargo.toml crates/tillandsias-podman/Cargo.toml crates/tillandsias-podman-cli/Cargo.toml crates/tillandsias-policy/Cargo.toml crates/tillandsias-policy/src/main.rs crates/tillandsias-progress-tty/Cargo.toml crates/tillandsias-repeat-graph/Cargo.toml crates/tillandsias-router-sidecar/Cargo.toml crates/tillandsias-scanner/Cargo.toml crates/tillandsias-secure-channel/Cargo.toml crates/tillandsias-static-server/Cargo.toml crates/tillandsias-vault-client/Cargo.toml crates/tillandsias-vm-layer/Cargo.toml crates/tillandsias-windows-tray/Cargo.toml images/default/lib-common.sh README.md rust-toolchain.toml scripts/check-plan-binary-current.sh scripts/lua/check-resumable-claim-dirt.lua scripts/lua/check-stranded-in-progress.lua scripts/cycle-preflight.sh scripts/lua/check-all-fragments-intact.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/plan-binary-probe.sh scripts/lua/regenerate-cheatsheet-index.lua scripts/select-work-batch.sh scripts/tillandsias-policy scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
+-- inputs: .cargo/config.toml Cargo.lock Cargo.toml crates/tillandsias-browser-mcp/Cargo.toml crates/tillandsias-control-wire/Cargo.toml crates/tillandsias-core/Cargo.toml crates/tillandsias-embed/Cargo.toml crates/tillandsias-enclave-fetch/Cargo.toml crates/tillandsias-exec/Cargo.toml crates/tillandsias-fleet-core/Cargo.toml crates/tillandsias-headless/Cargo.toml crates/tillandsias-host-shell/Cargo.toml crates/tillandsias-litmus-rust/Cargo.toml crates/tillandsias-logging/Cargo.toml crates/tillandsias-macos-tray/Cargo.toml crates/tillandsias-metrics/Cargo.toml crates/tillandsias-msg/Cargo.toml crates/tillandsias-otp/Cargo.toml crates/tillandsias-podman/Cargo.toml crates/tillandsias-podman-cli/Cargo.toml crates/tillandsias-policy/Cargo.toml crates/tillandsias-policy/src/main.rs crates/tillandsias-progress-tty/Cargo.toml crates/tillandsias-repeat-graph/Cargo.toml crates/tillandsias-router-sidecar/Cargo.toml crates/tillandsias-scanner/Cargo.toml crates/tillandsias-secure-channel/Cargo.toml crates/tillandsias-static-server/Cargo.toml crates/tillandsias-vault-client/Cargo.toml crates/tillandsias-vm-layer/Cargo.toml crates/tillandsias-windows-tray/Cargo.toml images/default/lib-common.sh README.md rust-toolchain.toml scripts/check-plan-binary-current.sh scripts/lua/check-resumable-claim-dirt.lua scripts/lua/check-stranded-in-progress.lua scripts/cycle-preflight.sh scripts/lua/check-all-fragments-intact.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/plan-binary-probe.sh scripts/lua/regenerate-cheatsheet-index.lua scripts/lua/select-work-batch.lua scripts/tillandsias-policy scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-all-fragments-intact.lua — negative controls for
 -- scripts/lua/check-all-fragments-intact.lua. Runs against a scratch fixture
 -- root under target/ and never touches plan/. Ported from the .sh of the same
--- name (order 2183-mfbn); same three arms, same verdicts.
+-- name (order 2183-mfbn); its three arms and verdicts, plus 2910-k2ny's two.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-all-fragments-intact.lua
 -- Verdicts:
---   ok:all-fragments-intact-fixture:3/3                              exit 0
+--   ok:all-fragments-intact-fixture:5/5                              exit 0
 --   skip:all-fragments-intact-fixture:no-script-runner               exit 0
 --   violation:all-fragments-intact-fixture:<why>                     exit 1
 
@@ -20,7 +20,7 @@ local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel"
 -- The runner names itself when the gate calls it; by hand, proc.run denies
 -- `sh -c` so plan-binary-probe.sh cannot be sourced: take the PATH binary.
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if PLAN == nil or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
 if PLAN == nil or PLAN == "" then
     for dir in (BASE.PATH or ""):gmatch("[^:]+") do
         local c = dir .. "/tillandsias-plan"
@@ -72,5 +72,24 @@ if rc == 0 then fail("an indented conflict marker must be refused") end
 if o ~= "blocked:all-fragments-intact:1 damaged" then fail("unexpected conflict-marker verdict: " .. o) end
 out.line("ok: conflict markers inside valid block scalars are refused")
 
+proc.run({ argv = { "rm", W .. "/plan/index.d/conflict.yaml" }, env = BASE })
+
+-- 2910-k2ny: the plan binary answers first, the validator decides what it did not
+-- vouch for. A duplicate key is YAML to a JSON-backed parser and not to the validator.
+fs.write(REL .. "/plan/index.d/dup.yaml", "events: []\nevents: []\n")
+o, rc = sut()
+if rc == 0 or o ~= "blocked:all-fragments-intact:1 damaged" then fail("a duplicate key must be refused: " .. o) end
+proc.run({ argv = { "rm", W .. "/plan/index.d/dup.yaml" }, env = BASE })
+out.line("ok: a duplicate key is refused")
+
+-- A binary that vouches for nothing (it predates the verb) costs time, not the verdict.
+fs.write(REL .. "/bin/stale-plan", "#!/bin/sh\n: > \"" .. W .. "/stale-called\"\necho 'unknown subcommand' >&2\nexit 2\n")
+proc.run({ argv = { "chmod", "+x", W .. "/bin/stale-plan" }, env = BASE })
+local st = proc.run({ argv = { PLAN, "script", "run", SUT }, timeout_ms = 120000, env = { PATH = BASE.PATH, HOME = BASE.HOME,
+    TILLANDSIAS_FRAGMENT_SCAN_ROOT = W, TILLANDSIAS_SCRIPT_RUNNER_BIN = W .. "/bin/stale-plan" } })
+if not fs.exists(REL .. "/stale-called") then fail("the stale binary was never asked, so this arm proved nothing") end
+if text.trim(st.stdout or "") ~= "ok:all-fragments-intact:1 checked" then fail("a stale plan binary changed the verdict: " .. text.trim(st.stdout or "")) end
+out.line("ok: a plan binary that vouches for nothing leaves the verdict to the validator")
+
 cleanup()
-verdict.ok(NAME, "3/3")
+verdict.ok(NAME, "5/5")

@@ -100,6 +100,21 @@ local _, o1, e1 = run_guard(W.abs .. "/dialect")
 T:arm("DIALECT BRANCH control: a bare idiom with no nearby probe IS still flagged (constructed tree)",
     matches(o1 .. e1, "bare%-idiom%.sh:%d+"), "the window is swallowing unguarded code")
 
+-- LUA ARGV touch -d (coordinator ruling 2026-12-11): the shell scan never read a Lua
+-- fixture's argv table, so a bare-date touch -d reddened every darwin gate unseen.
+-- Assembled at runtime so this file carries no literal the pass would flag.
+local TD, TT = "-" .. "d", "-" .. "t"
+fs.mkdir(W.rel .. "/luaargv/scripts/lua")
+fs.write(W.rel .. "/luaargv/scripts/lua/dq.lua", 'T:must{ "touch", "' .. TD .. '", "2020-01-01", p }\n')
+fs.write(W.rel .. "/luaargv/scripts/lua/sq.lua", "T:must{ 'touch', '" .. TD .. "', '2020-01-01', p }\n")
+fs.write(W.rel .. "/luaargv/scripts/lua/ok.lua",
+    'if T:run{ "touch", "' .. TD .. '", "-1 hour", p }.code ~= 0 then T:must{ "touch", "' .. TT .. '", "200001010000", p } end\n'
+    .. 'T:must{ "touch", "' .. TD .. '", "2001-01-01T00:00:00Z", p }\n')
+local _, ol, el = run_guard(W.abs .. "/luaargv")
+T:arm("LUA ARGV: a double-quoted bare-date touch -d in a Lua table IS flagged", matches(ol .. el, "scripts/lua/dq%.lua:1:"), el)
+T:arm("LUA ARGV: a single-quoted bare-date touch -d in a Lua table IS flagged", matches(ol .. el, "scripts/lua/sq%.lua:1:"), el)
+T:arm("LUA ARGV control: a same-line -t fallback and a full ISO stamp are not flagged", not matches(ol .. el, "scripts/lua/ok%.lua:"), el)
+
 -- COUNTERPART COMPLETENESS: `date -j` is the BSD parse form; an incomplete counterpart list
 -- accuses working code.
 local _D = "d"

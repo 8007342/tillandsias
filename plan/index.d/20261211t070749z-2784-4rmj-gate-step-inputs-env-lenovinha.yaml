@@ -1,0 +1,19 @@
+packets:
+  - packet_id: test-gate-step-inputs-drops-an-inherited-class-base
+    order: 2784-4rmj
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, gate, fixture]
+    estimated_hours: 1
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:gate-step-declared-inputs-are-mutation-proven"
+    owned_files: [scripts/lua/test-gate-step-inputs.lua]
+    title: |
+      test-gate-step-inputs.lua drops inherited TILLANDSIAS_* before asking change-class.sh, so a land-queue run that exports TILLANDSIAS_CLASS_BASE no longer turns the PREMISE arm red
+    context: |
+      Run 299's bound litmus: "FAIL: PREMISE: without the runtime inputs, a command-policies.yaml change would be skipped — got: run", red on the base too, green in the release gate on the same code. Reproduced on lenovinha 2026-12-11: TILLANDSIAS_CLASS_BASE=<a commit absent from the scratch repo> turns exactly that arm red (118 others green); change_class_set cannot diff, returns empty, and may-skip answers run. The fixture already supplies its own full-gate marker.
+    exit_criteria:
+      - the fixture is green with TILLANDSIAS_CLASS_BASE, TILLANDSIAS_FULL_GATE_MAX_AGE_S and TILLANDSIAS_TRUNK_BRANCH set to hostile values in its environment

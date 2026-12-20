@@ -1,4 +1,4 @@
--- @trace spec:inference-container, order:1859-v5iv
+-- @trace spec:inference-container, order:1859-v5iv, order:1135-8t3a
 -- @env PATH
 --
 -- test-inference-supervise.lua — the inference entrypoint stops on SIGTERM
@@ -12,6 +12,8 @@
 -- script writes that harness to scratch and owns the verdict.
 --   term        SIGTERM reaches the engine and the other job; the supervisor
 --               exits 0, the engine's status
+--   sete        the same under `set -e`, as entrypoint.sh runs it (1135-8t3a:
+--               a trapped wait returns 143 and set -e exited before forwarding)
 --   own-exit    an engine that exits 3 by itself exits the supervisor with 3
 --   control     NEGATIVE CONTROL: the old final line, `wait $OLLAMA_PID`,
 --               does NOT pass SIGTERM on, so `term` can tell the two apart
@@ -155,6 +157,24 @@ for pid1 in $regimes; do
         fi
     else
         bad "term $where: the stub engine never started"
+        kill -KILL "$RUN_PID" 2>/dev/null
+    fi
+
+    # 1135-8t3a: entrypoint.sh runs under `set -e`, and a wait cut short by a
+    # trapped signal returns 143; without a guard the shell exits there,
+    # before forwarding anything.
+    d="$SCRATCH/sete-$pid1"
+    start "$d" 'set -e; tillandsias_supervise "$OLLAMA_PID"' "$pid1"
+    if wait_for "$d/engine.up" 50 && wait_for "$d/job.up" 50; then
+        signal_inner "$RUN_PID" "$pid1"
+        if wait_pid "$RUN_PID" 5 && [ "$WAITED_RC" = 0 ] && [ -e "$d/engine" ] && [ -e "$d/job" ]; then
+            ok "term under set -e $where: engine and job got SIGTERM, supervisor exited 0"
+        else
+            bad "term under set -e $where: rc=${WAITED_RC:-timeout} engine-signalled=$([ -e "$d/engine" ] && echo y || echo n) job-signalled=$([ -e "$d/job" ] && echo y || echo n)"
+            kill -KILL "$RUN_PID" 2>/dev/null
+        fi
+    else
+        bad "term under set -e $where: the stub engine never started"
         kill -KILL "$RUN_PID" 2>/dev/null
     fi
 

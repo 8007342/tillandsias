@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-check-capability-row-to-lua-stage-1
+    order: 2790-6788
+    title: "Port check-capability-row.sh to Lua, stage 1: the Lua beside the .sh, proved identical"
+    status: implemented
+    owner_host: any
+    pickup_role: any
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/check-capability-row.lua
+      - scripts/lua/test-capability-row-lua-parity.lua
+      - openspec/litmus-tests/litmus-capability-row-lua-parity.yaml
+    verifiable_closure: "litmus:capability-row-lua-parity"
+    context: |
+      Shell-to-Lua debt (fleet pass, yoga 2026-12-11). The Lua runs beside the .sh; the parity
+      test drives both through the .sh fixture's 25 scenarios plus the ephemeral-forge refusal and
+      demands the pinned verdict AND equal stdout, exit code and stderr: 26/26 on Linux. Control:
+      a Lua mutant without the drift rule turns arms 3, 4 and 7 red. Real tree: both say
+      stale:capability-row-expired:yoga rc 1.
+    next_action: "stage 2 (after a second-regime parity run, msys or darwin): repoint build.sh, the meta-orchestration gate and the two test-capability-row-* fixtures to the Lua, retire the .sh, carry its rationale into the Lua header, drop the comparison and keep the pinned verdicts"

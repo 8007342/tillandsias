@@ -14,6 +14,10 @@
 
 set -euo pipefail
 
+# 2974-q53a: jq.exe ends every line with CRLF, so `read` took detail="true\r" and plan_status
+# ignored detail=true on Windows. --binary writes plain newlines.
+case "${OSTYPE:-}" in cygwin*|msys*) jq() { command jq --binary "$@"; } ;; esac
+
 # Shared MCP usage telemetry (packet 682-m8ek). Best-effort, guarded; a no-op
 # fallback guarantees the symbol exists under `set -e` even if sourcing fails.
 for _mcp_log_cand in \
@@ -52,7 +56,7 @@ fi
 # probes a FRESH instance. MEASURED 2026-09-26: a server started before
 # 1388-pfys answered grep_code "health_log|HEALTH_LOG" with "No matches found"
 # while the current file returned 4 lines. So the id is computed ONCE, here,
-# and reported by project_info; check-mcp-live-build.sh compares it with disk.
+# and reported by project_info; scripts/lua/check-mcp-live-build.lua compares it with disk.
 # Recomputing it per call would always agree with disk and detect nothing.
 for _bid_candidate in \
     "${TILLANDSIAS_MCP_BUILD_ID_LIB:-}" \
@@ -972,7 +976,7 @@ ${preview}"
                     path=$(echo "$args" | jq -r '.path // "."')
                     result=$(get_project_metadata "$path")
                     # 1414-mjdw: the one fact only the RUNNING process has.
-                    # Attest with: check-mcp-live-build.sh attest <server_build value
+                    # Attest with: tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- attest <server_build value
                     # before " source="> --source <path after it>.
                     result=$(printf '%s' "$result" | jq \
                         --arg sb "project-info=${MCP_SERVER_BUILD_ID:-unknown} source=${MCP_SERVER_SOURCE:--}" \

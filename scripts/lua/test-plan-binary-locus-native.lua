@@ -51,7 +51,7 @@ local function sh(script)
     local r = proc.run{ argv = { SH, "-s", "--", ROOT, S.abs }, env = ENV, stdin = script, timeout_ms = 60000 }
     return text.trim(r.stdout or "")
 end
-local PROBE = 'unset TILLANDSIAS_PLAN_BIN CARGO_TARGET_DIR; . "$1/scripts/plan-binary-probe.sh"; cd "$2" || exit 1; resolve_plan_binary 2>/dev/null\n'
+local PROBE = 'unset TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN CARGO_TARGET_DIR; . "$1/scripts/plan-binary-probe.sh"; cd "$2" || exit 1; resolve_plan_binary 2>/dev/null\n'
 local OLD = [[cd "$2" || exit 1
 for c in ./target/release/tillandsias-plan.exe ./target/debug/tillandsias-plan.exe \
          ./target/release/tillandsias-plan ./target/debug/tillandsias-plan; do

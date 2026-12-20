@@ -1,0 +1,12 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: five-fixtures-green-on-linux-red-on-native-windows
+    field: next_action
+    value: 'Measured on doris, 2026-12-19: test-run-verb-agent-door fails only arm 1. A child killed by signal 15 is reported as status exited, code 3840, signal null; 3840 is 15 << 8, the msys encoding. Decide whether the run verb decodes it on Windows (a product fix, own row) or the arm skips by name. The other four fixtures were not run.'
+    ts: "2026-12-19T16:53:39Z"
+    host: doris

@@ -1,4 +1,4 @@
--- @trace order:1254-fdsu, order:2278-x4tw, order:1587-qqzs
+-- @trace order:1254-fdsu, order:2278-x4tw, order:1587-qqzs, order:2899-pgj3
 -- @env PATH TILLANDSIAS_AWKLC_PIDFILE
 --
 -- test-awk-float-lc-numeric.lua — the measurement producers must emit a DOT
@@ -15,19 +15,24 @@
 -- INJECTION. BSD/one-true awk (macOS) honours LC_NUMERIC on output always. GNU
 -- awk honours it only with --use-lc-numeric, so on a GNU awk host an `awk` shim
 -- that adds the flag is put first on PATH. NEVER export POSIXLY_CORRECT to reach
--- gawk: bash 3.2 in POSIX mode rejects `done < <(...)` (freshness-inventory.sh).
+-- gawk: bash 3.2 in POSIX mode rejects `done < <(...)`.
 -- The locale is chosen by MEASUREMENT (it must make awk print 1,00), never by name.
 --
--- MUTATION ARM, per producer. Each producer is copied into a SCRATCH TREE (the
--- fixture kit's, under the gitignored target/plan-scratch) with its LC_ALL=C
--- pins stripped and run the same way; its assertion MUST go red. No mutant is
+-- THE PRODUCERS are the awk ratios of scripts/hooks/pre-commit-openspec.sh, the
+-- shell awk floats left in a path every host runs. Their commands are read out of
+-- the hook and run as they stand there, since running the hook itself means making
+-- a commit. freshness-inventory.sh was the producer until it became Lua (2899-pgj3).
+--
+-- MUTATION ARM. The same commands, written into a SCRATCH TREE (the
+-- fixture kit's, under the gitignored target/plan-scratch) with their LC_ALL=C
+-- pins stripped and run the same way; the assertion MUST go red. No mutant is
 -- ever in a tracked path (2278-x4tw). A TERM ends the runner at once (its
 -- signal handler, 2020-ffzn) and a KILL runs nothing, so either can leave the
 -- tree behind in scratch, never in git's view of the checkout
 -- (scripts/lua/test-awk-float-lc-numeric-signal.lua).
 --
--- scripts/hooks/pre-commit-openspec.sh is checked only statically (pin present):
--- its awk output is a stderr warning, not a field a consumer parses.
+-- A static arm then asks that every awk float in the hook carries the pin, which
+-- also covers one the extraction below would not recognise.
 --
 -- TILLANDSIAS_AWKLC_PIDFILE (signal fixture only): <pidfile>.ready is written
 -- once the mutants exist, holding the scratch dir's absolute path.
@@ -36,7 +41,7 @@
 
 local F = require("common.fixture")
 local ROOT = F.repo_root()
-local SH = F.posix_shell()
+local SH = F.direct_shell()
 local PATH = env.get("PATH") or "/usr/bin:/bin"
 local PIDFILE = env.get("TILLANDSIAS_AWKLC_PIDFILE") or ""
 
@@ -93,21 +98,17 @@ local function inject(argv, extra)
     return proc.run({ argv = argv, cwd = ROOT, env = e, timeout_ms = 300000 }).stdout or ""
 end
 
--- ── the scratch tree: a copy of scripts/ (siblings resolve) beside links ────
-local TREE = TMP .. "/tree"
+-- ── the scratch tree: the hook's awk commands, as they stand and unpinned ───
+local HOOK = "scripts/hooks/pre-commit-openspec.sh"
+local TREE = TMP .. "/tree/scripts"
 proc.run({ argv = { "mkdir", "-p", TREE }, timeout_ms = 10000 })
-proc.run({ argv = { "cp", "-R", ROOT .. "/scripts", TREE .. "/scripts" }, timeout_ms = 120000 })
-for _, e in ipairs({ "plan", "target", "methodology", "openspec", "crates" }) do
-    if fs.exists(e) then proc.run({ argv = { "ln", "-s", ROOT .. "/" .. e, TREE .. "/" .. e }, timeout_ms = 10000 }) end
-end
-local function mpath(rel) return TREE .. "/" .. rel end
-for _, s in ipairs({ "scripts/freshness-inventory.sh", "scripts/select-work-batch.sh" }) do
-    local src = fs.read(s)
-    local m = src:gsub("LC_ALL=C ", "")
-    write(mpath(s), m)
-    proc.run({ argv = { "chmod", "+x", mpath(s) }, timeout_ms = 10000 })
-    if m == src then bad(s .. " carries no LC_ALL=C pin to strip") end
-end
+local cmds = {}
+for c in fs.read(HOOK):gmatch("LC_ALL=C awk [^\n]-'BEGIN{[^\n']*}'") do cmds[#cmds + 1] = c .. "; echo" end
+if #cmds == 0 then bad(HOOK .. " has no LC_ALL=C-pinned awk float to run") end
+local PINNED, UNPINNED = TREE .. "/hook-ratio-pinned.sh", TREE .. "/hook-ratio-unpinned.sh"
+local body = "elapsed=3\nbudget=2\n" .. table.concat(cmds, "\n") .. "\n"
+write(PINNED, body)
+write(UNPINNED, (body:gsub("LC_ALL=C ", "")))
 -- The signal fixture sends TERM once <pidfile>.ready exists: the mutants exist from here on.
 if PIDFILE ~= "" then write(PIDFILE .. ".ready", TMP .. "\n") end
 
@@ -118,64 +119,31 @@ local function every_dot(vals)
     return true
 end
 
--- ── 1. freshness-inventory.sh: freshness-coverage: X% ───────────────────────
-local FX = TMP .. "/fresh"
-proc.run({ argv = { "mkdir", "-p", FX }, timeout_ms = 10000 })
-local today = text.trim(proc.run({ argv = { "date", "-u", "+%Y-%m-%d" }, timeout_ms = 10000 }).stdout or "")
-write(FX .. "/a.sh", "# freshness: auditor=t date=" .. today .. " verdict=refreshed scope=x\n")
-write(FX .. "/b.sh", "#!/bin/sh\n")
-write(FX .. "/c.sh", "#!/bin/sh\n")
-local function fresh_pct(script)
+-- ── 1. the hook's ratios: 3/2 in each command's own format ──────────────────
+local function ratios(script)
     local vals = {}
-    local raw = inject({ SH, script }, { FRESHNESS_FIXTURE_DIR = FX })
-    for line in raw:gmatch("[^\n]+") do
-        local v = line:match("^freshness%-coverage: ([^%%]*)%%")
-        if v then vals[#vals + 1] = v end
-    end
+    for line in inject({ SH, script }):gmatch("[^\n]+") do vals[#vals + 1] = line end
     return vals
 end
-local v = fresh_pct(ROOT .. "/scripts/freshness-inventory.sh")
+local v = ratios(PINNED)
 local good, bv = every_dot(v)
-if good then ok("freshness-inventory coverage=" .. table.concat(v, ",") .. " under " .. COMMA)
-else bad("freshness-inventory emitted '" .. bv .. "' under " .. COMMA .. " (want dot decimal)") end
-v = fresh_pct(mpath("scripts/freshness-inventory.sh"))
-if every_dot(v) then bad("mutation arm vacuous: unpinned freshness-inventory still emitted '" .. table.concat(v, ",") .. "'")
-else ok("mutation arm: unpinned freshness-inventory emits '" .. table.concat(v, ",") .. "' (red as it must be)") end
+if good and #v == #cmds then ok("pre-commit-openspec: " .. #v .. " ratio(s)=" .. table.concat(v, " ") .. " under " .. COMMA)
+else bad("pre-commit-openspec emitted '" .. bv .. "' (" .. #v .. " of " .. #cmds .. " values) under " .. COMMA .. " (want dot decimals)") end
+v = ratios(UNPINNED)
+local commas = 0
+for _, x in ipairs(v) do if x:find("^%d+,%d+$") then commas = commas + 1 end end
+if #cmds == 0 or commas < #cmds then bad("mutation arm vacuous: " .. commas .. " of " .. #cmds .. " unpinned ratios show a comma: '" .. table.concat(v, " ") .. "'")
+else ok("mutation arm: the unpinned ratios are '" .. table.concat(v, " ") .. "' (red as they must be)") end
+
+-- (retired) freshness-inventory is scripts/lua/freshness-inventory.lua (2899-pgj3):
+-- string.format, no awk, and no caller locale reaches the script runner.
 
 -- ── 2. (retired) measure-bands is scripts/lua/measure-bands.lua (2699-7r59);
 -- scripts/lua/test-refusal-calibration-network.lua arm B4 covers it.
 
--- ── 3. select-work-batch.sh: frontier score, neglect=, p= ───────────────────
--- Runs against the real folded ledger (read-only). A refusal is a FAIL, not a
--- skip: without frontier lines there is nothing to assert.
-local function frontier(script)
-    local raw = inject({ SH, script, "linux" })
-    local vals = {}
-    for line in raw:gmatch("[^\n]+") do
-        if line:sub(1, 9) == "frontier\t" then
-            local f = {}
-            for x in (line .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = x end
-            vals[#vals + 1] = f[2] or ""
-            vals[#vals + 1] = (f[6] or ""):gsub("^neglect=", "")
-            vals[#vals + 1] = (f[7] or ""):gsub("^p=", "")
-        end
-    end
-    return raw, vals
-end
-local raw, sv = frontier(ROOT .. "/scripts/select-work-batch.sh")
-local refusal = raw:match("\n?(refused:no%-plan%-binary[^\n]*)")
-if refusal then
-    -- A precondition, not a verdict: named skip, so the arm is visibly not scored.
-    skipped = skipped + 2
-    out.line("  skip: select-work-batch arms — " .. refusal)
-else
-    good, bv = every_dot(sv)
-    if good then ok("select-work-batch frontier fields all dot-decimal (" .. #sv .. " values) under " .. COMMA)
-    else bad("select-work-batch emitted '" .. bv .. "' under " .. COMMA .. " (want dot decimal)") end
-    local _, mv = frontier(mpath("scripts/select-work-batch.sh"))
-    if every_dot(mv) then bad("mutation arm vacuous: unpinned select-work-batch still all-dot")
-    else ok("mutation arm: unpinned select-work-batch emits '" .. tostring(mv[1]) .. "' (red as it must be)") end
-end
+-- ── 3. (retired) select-work-batch is scripts/lua/select-work-batch.lua (2792-7j8a):
+-- it formats with string.format and runs no awk, and the script runner does not
+-- forward LC_ALL, so no caller locale can reach its numbers.
 
 -- ── 4. pre-commit-openspec.sh: static — every %.Nf awk carries the pin ──────
 local unpinned = {}

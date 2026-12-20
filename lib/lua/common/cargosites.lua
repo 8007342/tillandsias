@@ -21,7 +21,7 @@
 --   scripts/lua/check-cheatsheet-tiers.lua 1005-m6rz. Printed a bare
 --                                       `cargo: command not found` as a
 --                                       validation ERROR on the commit hook.
---   scripts/host-capability-probe.sh    1005-m6rz. Refuses without a runnable
+--   scripts/lua/host-capability-probe.lua 1005-m6rz. Refuses without a runnable
 --                                       tillandsias binary, so a cargo-less host
 --                                       cannot publish its capability row.
 --   build.sh (gate)                     Refuses at the container boundary before
@@ -88,7 +88,7 @@ local M = {}
 M.SITES = {
     "scripts/cycle-preflight.sh",
     "scripts/lua/check-cheatsheet-tiers.lua",
-    "scripts/host-capability-probe.sh",
+    "scripts/lua/host-capability-probe.lua",
     "scripts/check-host-tools.sh",
     "build.sh",
 }
@@ -104,4 +104,14 @@ function M.resolve(runs)
     return nil
 end
 
+
+-- ORDER 990-u3xy criterion 2: a cargo that cannot be found says WHERE it was
+-- looked for, never a bare not-found. The same three places resolve() tries,
+-- with the values they had (PATH as this process received it).
+function M.searched()
+    local ch, home = env.get("CARGO_HOME") or "", env.get("HOME") or ""
+    return "searched PATH=" .. (env.get("PATH") or "<unset>")
+        .. ", " .. (ch ~= "" and (ch .. "/bin") or "$CARGO_HOME/bin (CARGO_HOME unset)")
+        .. ", " .. (home ~= "" and (home .. "/.cargo/bin") or "$HOME/.cargo/bin (HOME unset)")
+end
 return M

@@ -30,7 +30,7 @@ critical_path:
     expected_behavior: "ok:running-image-freshness:"
 
   - step: "the gate is content-hash based, not timestamp or heuristic based"
-    command: "grep -Fq 'hash-image-sources.sh' scripts/lua/check-running-image-freshness.lua && ! grep -Eq 'date \\+%s|stat -c %Y|os.time' scripts/lua/check-running-image-freshness.lua && echo 'ok: content-hash comparison'"
+    command: "grep -Fq 'common.image_sources' scripts/lua/check-running-image-freshness.lua && ! grep -Eq 'date \\+%s|stat -c %Y|os.time' scripts/lua/check-running-image-freshness.lua && echo 'ok: content-hash comparison'"
     timeout_ms: 5000
     expected_behavior: "ok: content-hash comparison"
 

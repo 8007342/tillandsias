@@ -1,7 +1,7 @@
--- @env PATH
--- @trace order:851-gpb5, order:2356-d66j
+-- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+-- @trace order:851-gpb5, order:2356-d66j, order:2895-csx4
 --
--- test-derive-host-identity.lua — scripts/derive-host-identity.sh against KNOWN hardware
+-- test-derive-host-identity.lua — scripts/lua/derive-host-identity.lua (lib/lua/common/host_identity.lua) against KNOWN hardware
 -- strings: lspci, nvidia-smi, hostname, uname and sysctl are stubs, and /dev/accel is the
 -- SUT's root override. Every stub ANSWERS (an empty or failing one shadows the real tool;
 -- deleting it would measure this machine). Ported from the .sh (2356-d66j).
@@ -14,8 +14,9 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("derive-host-identity")
-local SH = fixture.posix_shell()
-local SUT = fixture.repo_root() .. "/scripts/derive-host-identity.sh"
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary") end
+local SUT = fixture.repo_root() .. "/scripts/lua/derive-host-identity.lua"
 local W = T:scratch()
 fs.mkdir(W.rel .. "/bin"); fs.mkdir(W.rel .. "/none"); fs.mkdir(W.rel .. "/npu")
 fs.write(W.rel .. "/npu/accel0", "")
@@ -28,12 +29,13 @@ local function says(name, s) stub(name, "printf '%s\\n' '" .. s .. "'\n") end
 local function lspci(...) stub("lspci", "cat <<'PCI'\n" .. table.concat({ ... }, "\n") .. "\nPCI\n") end
 local function dev(class, vendor, name) return '01:00.0 "' .. class .. '" "' .. vendor .. '" "' .. name .. '" -r a1 "" ""' end
 local function run(args, accel)
-    local argv = { SH, SUT }
+    local argv = { PLAN, "script", "run", SUT, "--" }
     for _, a in ipairs(args or {}) do argv[#argv + 1] = a end
     argv.env = { PATH = W.abs .. "/bin:" .. env.get("PATH"), TILLANDSIAS_ACCEL_DEV_ROOT = W.abs .. "/" .. (accel or "none") }
     argv.env_unset = { "TILLANDSIAS_*" }
     local r = T:run(argv)
-    return r.stdout or "", r.code
+    -- the last line is the runner's verdict; everything above it is the answer
+    return ((r.stdout or ""):gsub("[^\n]*\n$", "")), r.code
 end
 local function slug(a) return text.trim((run(nil, a))) end
 local function accel(a) return ("\n" .. (run({ "--explain" }, a))):match("\naccel\t([^\t\n]*)") end
@@ -74,12 +76,18 @@ ck("a degraded probe still exits 0", 0, rc)
 -- The macOS branch, on every host: the SUT docstring's own example shape.
 says("uname", "Darwin"); says("sysctl", "Apple M5"); says("hostname", "airbook")
 ck("the Darwin branch derives the documented macOS shape", "macos-m5-apple-airbook", slug())
+for _, c in ipairs{ { "Apple M4 Pro", "m4" }, { "AMD Ryzen Threadripper PRO 5955WX", "threadripper" }, { "AMD Ryzen 9 7950X", "ryzen9" },
+    { "Intel(R) Xeon(R) W-2245", "xeon" }, { "Intel(R) Core(TM) i7-8550U", "i7" }, { "Intel(R) Core(TM) Ultra 7 265KF", "core-ultra" },
+    { "Intel(R) N100", "lowpower" }, { "Some Future CPU", "unknown" } } do
+    says("sysctl", c[1])
+    ck("cpu '" .. c[1] .. "'", c[2], ("\n" .. (run{ "--explain" })):match("\ncpu\t([^\n]*)"))
+end
 says("uname", "Linux"); says("sysctl", "")
 
 local o
 o, rc = run{ "--help" }
 ck("--help exits 0", 0, rc)
-T:arm("--help prints usage", o:find("usage: derive-host-identity.sh", 1, true) == 1, o:sub(1, 200))
+T:arm("--help prints usage", o:find("usage: derive-host-identity.lua", 1, true) == 1, o:sub(1, 200))
 _, rc = run{ "--bogus" }
 ck("an unknown argument exits 2", 2, rc)
 o = run()

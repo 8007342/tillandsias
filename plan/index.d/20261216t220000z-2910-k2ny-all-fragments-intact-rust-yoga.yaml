@@ -1,0 +1,24 @@
+packets:
+  - packet_id: port-all-fragments-intact-to-rust
+    order: 2910-k2ny
+    title: "Port check-all-fragments-intact.lua to a plan-binary subcommand"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - crates/tillandsias-plan/src/all_fragments_intact.rs
+      - scripts/lua/check-all-fragments-intact.lua
+      - scripts/lua/test-all-fragments-intact.lua
+    unscoreable: "fixture-scored"
+    context: >-
+      Second slowest Lua check in the gate on yoga, 2026-12-16 (warm, builder toolbox):
+      2172 ms over 10076 fragments. 1.4 s is the YAML validator, a debug build started
+      through a shell wrapper, and most of the rest is one regex call per line. The slowest,
+      check-groundtruth-regime-invariance, already spends its time in Rust. Model: 2872-79zg.
+    exit_criteria:
+      - "tillandsias-plan check-all-fragments-intact gives the Lua's verdict line, stderr lines and exit code on every fixture tree and on the real ledger."
+      - "The Lua is a shim; a binary without the subcommand runs the frozen Lua."
+      - "The PR states the time before and after, measured the same way."

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-model-resources-are-monitored-and-forecast-by-the-tray
+    field: status
+    value: completed
+    ts: "2026-12-19T01:53:36Z"
+    host: memo
+
+events:
+  - packet_id: local-model-resources-are-monitored-and-forecast-by-the-tray
+    event:
+      type: completed
+      ts: "2026-12-19T01:53:36Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2546 merged 3c531e089: openspec change local-model-resource-forecast; Q2 ratified max(2 GB,10%); Q1 operator direction + research folded (event-first 3-tier monitor); Q3 policy provisional pending M3/M5; operator approved 1 s load bursts, Lemonade auto_evict off, PSI replacing the 15 s watch on 2026-12-19

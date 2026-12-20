@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: delegation-by-resource
+    event:
+      type: progress
+      ts: "2026-12-18T21:02:28Z"
+      agent_id: windows-doris-claude-20261218t210228z
+      host: doris
+      summary: |-
+        windows' delegate sub-agents run slim on the NPU 4B (work/2918-hy7e; memo, the router's owner, agreed). Before: the profile-wide floor of 46771 kept the 4B out, so a delegate turn went to the GPU 4B (Qwen3-4B-Instruct-2507 at 65536) when loaded, else Qwen4. Now the launch step measures the sub-agent prompt at 7233 tokens against 7447 (8192 / 1.10) and the router leaves nine instruction files out of DELEGATE turns, with a pointer. test-router-first-turn-guard.lua: 24 arms, SUB-NPU, SUB-POINTER, SUB-CONFIG and SUB-LOG red before. Not run on a live forge. Open: yielding the GPU while a pause or demote holds.

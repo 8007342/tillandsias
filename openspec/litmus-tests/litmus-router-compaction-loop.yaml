@@ -1,0 +1,36 @@
+# @trace spec:inference-policy-router
+# @trace order:2943-f7su
+#
+# Operator incidents 2026-12-18: yolanda (windows-small, ctx 8192) looped
+# overflow 400 -> compaction -> same-size re-send -> overflow every ~55 s,
+# forever, because the fixed prompt alone was ~30k tokens; the router logged
+# none of it and named a non-resident model. macuahuitl (linux-cuda, Qwen4
+# per-slot 131072) stalled ~2 h on a 133810-token turn with no compaction.
+# Red on linux-next before 2943-f7su (arms 1, 2 and 4-10 failed).
+name: litmus:router-compaction-loop
+spec: inference-policy-router
+phase: pre-build
+description: Each local model's OpenCode limit is the router's per-sequence limit with a tool-burst input headroom and compaction auto+prune; a context refusal OpenCode can cure has its overflow shape, while one compaction cannot cure (fixed prompt over the limit, an overflow right after a compaction, the same request refused three times) is ONE final non-overflow, non-retryable 400 naming the cause; an oversized compaction request is trimmed to fit; every refusal is logged and names the resident model.
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH and the plan binary (resolve_plan_binary); a stub Lemonade on an OS-assigned localhost port, no network
+
+critical_path:
+  - step: "limits, overflow vs final refusal shapes, compaction trim, refusal logging"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-compaction-loop.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:router-compaction-loop:11 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "eleven arms: LIMITS-CUDA, LIMITS-SMALL, OVERFLOW-SHAPE, FIXED-PROMPT, AFTER-COMPACT, REPEATED, TRIM, RESIDENT-NAME, LOGGED, SEQ-PRESEND, IDENTICAL"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-compaction-loop"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is refuseOverflow, finalReply, trimCompaction and inputLimit in images/default/opencode-router.mjs and opencode_router_limits in images/default/lib-local-models.sh"
+  command: "grep -nE 'function refuseOverflow|function finalReply|function trimCompaction|const inputLimit' images/default/opencode-router.mjs"

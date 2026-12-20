@@ -12,7 +12,7 @@ Reconciled 2026-09-26 (1397-eppt): both sides already called this spec dead; the
 This umbrella spec was retired after traceability policy was distilled into the
 broader `spec-traceability` and `methodology-accountability` layers.
 
-The live validator remains `scripts/validate-traces.sh`, which is now a
+The live validator remains `scripts/lua/validate-traces.lua`, which is now a
 developer/CI helper rather than a standalone active contract here. The current
 trace coverage and drift checks span `crates/`, `scripts/`, `images/`, and
 `methodology/`, not the old `src-tauri/src` framing.
@@ -22,7 +22,7 @@ The remaining useful obligations are:
 - traceability graph modeling and litmus-chain references in `spec-traceability`
 - methodology provenance, unknown-event intake, and proximity reporting in
   `methodology-accountability`
-- the validator script implementation in `scripts/validate-traces.sh`
+- the validator script implementation in `scripts/lua/validate-traces.lua`
 
 There is no backwards-compatibility commitment for the retired Phase 2 umbrella.
 
@@ -30,7 +30,7 @@ There is no backwards-compatibility commitment for the retired Phase 2 umbrella.
 
 - `openspec/specs/spec-traceability/spec.md`
 - `openspec/specs/methodology-accountability/spec.md`
-- `scripts/validate-traces.sh`
+- `scripts/lua/validate-traces.lua`
 
 ## Sources of Truth
 
