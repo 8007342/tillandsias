@@ -1,0 +1,36 @@
+# @trace spec:inference-policy-router
+# @trace order:3020-2es6, order:3019-w9zn, order:3012-zenj
+#
+# lenovinha 2026-12-20 (RTX 3070 Laptop 8 GB): a downloaded chat model outside the
+# resident list loaded on demand with lemond's global defaults (ctx 32768, no -ngl),
+# and a 14B and a 4B spilled to RAM. At preload the lane now saves options for every
+# such model: only missing fields, -ngl 99 only when the fit is known with headroom.
+# Red on linux-next before 3020-2es6 (9 of 11 arms: no such function).
+name: litmus:inference-lemonade-ondemand-options
+spec: inference-policy-router
+phase: pre-build
+description: "At preload the inference lane saves options for every downloaded non-resident chat model: missing fields only, ctx at least 32768, -ngl 99 only when the need plus headroom fits the free VRAM, none when the fit is unknown; once, no timer"
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH and the plan binary (resolve_plan_binary); a stub Lemonade on an OS-assigned localhost port, no network
+
+critical_path:
+  - step: "the lane's on-demand options step against a stub Lemonade (ample, tight and unknown free VRAM; kept, partial, resident, non-chat and unsized models; off switch) plus the wiring and the one fit rule"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-inference-lemonade-ondemand-options.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:inference-lemonade-ondemand-options:11 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "eleven arms: FITS, TIGHT, UNKNOWN-FREE, UNKNOWN-SIZE, KEPT, PARTIAL, RESIDENT, NON-CHAT, OFF, WIRED, ONE-RULE; note:lane:ondemand-options:<model>:ctx=<n>:<ngl99|no-ngl>:<need>/<free>"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "litmus-inference-lemonade-ondemand-options"
+    artifact: "images/inference/lemonade-lane.sh"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is tillandsias_lemonade_ondemand_options and _tll_need_mib in images/inference/lemonade-lane.sh"
+  command: "grep -nE 'tillandsias_lemonade_ondemand_options|_tll_need_mib' images/inference/lemonade-lane.sh"
