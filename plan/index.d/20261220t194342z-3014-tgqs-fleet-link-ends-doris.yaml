@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-two-ends-of-the-fleet-link-exist-and-nothing-calls-them
+    order: 3014-tgqs
+    status: in_progress
+    kind: enhancement
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [inference, security]
+    related: [3006-bqxi, 1506-32k5, 3009-tau8]
+    owned_files: [crates/tillandsias-headless/src/fleet_link.rs]
+    title: "both ends of the fleet link, as a module that nothing calls yet"
+    context: |
+      3006-bqxi lets one host's router use another host's models. Its serving and using ends can be written and tested
+      over any byte stream, before the mesh node (3009-tau8) or the operator's OK on the design (PR #2697) exist.
+      Nothing calls the module, so no host listens or dials because of it.
+    next_action: "Land after 1506-32k5. Wiring it to a socket, the flags and the local-work-first check stay in 3006-bqxi."
+    exit_criteria:
+      - "a host with no landed key, or one that is offered nothing, gets no answer and no model server connection is opened"
+      - "only listed models, chat completions, raw completions and the model list are served; everything else is refused"
+      - "a peer that leaves ends its request, and a peer above its limit is told to come back"
+      - "the bytes between the two ends hold neither the prompt, the answer nor the model's name"
+    unscoreable: "proven by the fleet_link unit tests in tillandsias-headless; no litmus names them until the link is wired"
+    notes: |
+      size: M
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T19:43:42Z", host: doris, summary: "split from 3006-bqxi so the code can be reviewed alone"}
+    - {type: claim, ts: "2026-12-20T19:43:42Z", host: doris, summary: "written; testing"}

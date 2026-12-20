@@ -1,0 +1,30 @@
+packets:
+  - packet_id: goedel-prover-8b-crashes-llama-server-vulkan-on-radeon-860m
+    order: 3015-zbrg
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.6
+    pickup_role: windows
+    capability_tags: [local-models, lemonade, vulkan, windows]
+    related: [3013-fpiu]
+    title: "Goedel-Prover-V2-8B crashes llama-server (Vulkan) while loading on a Radeon 860M, 4 of 4 GPU loads"
+    context: |
+      Found by yolanda, 2026-12-20, while measuring Lean provers for the pool. Ryzen AI 7 350, Radeon 860M, 15.2 GB RAM,
+      Lemonade 2026.51.5 and its bundled llama.cpp Vulkan build. Model: mradermacher Goedel-Prover-V2-8B Q4_K_M, 5.03 GB,
+      sha256 919203ed088d6260fbbe124688ca04cb3e213cf63a9ed35346c69e4bec914c02 (checked after the download). ctx 8192.
+      GPU loads, all failed, no error text; the last log line is "llama threadpool init":
+        two through Lemonade, with --parallel 1 --cache-ram 0: "llama-server failed to start"
+        direct, -ngl 99: exit 0xC0000409 after 7 s, lowest free RAM 3.2 GB
+        direct, -ngl 24: exit 0xC0000409 after 5 s, lowest free RAM 3.4 GB
+      Direct, -ngl 0: loads, lowest free 3.1 GB; reads 113 and writes 7.6 tok/s at 51 percent CPU.
+      On the same iGPU Qwen3-4B (about 2.5 GB) and Pythagoras-Prover-4B (2.7 GB) load at full offload. The cause is not known. Not tried:
+      a smaller ctx, another quant, fewer than 24 layers, another 5 GB model, the ROCm build.
+    next_action: "Load another model of about 5 GB at -ngl 99 to tell a size limit from a fault of this file, then try a smaller ctx and a verbose llama-server log."
+    exit_criteria:
+      - "the cause is named, with the run that shows it"
+      - "either the model loads on the GPU, or the host's limit is written down where models are chosen"
+    verifiable_closure: "the load runs quoted in the row"
+    unscoreable: "needs this iGPU"
+    events:
+    - {type: filed, ts: "2026-12-20T19:53:57Z", host: yolanda, summary: "reproduced 4 of 4; own row at the coordinator's request"}
