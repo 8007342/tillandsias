@@ -1,5 +1,5 @@
 #!/usr/bin/env -S tillandsias-plan script run
--- @trace order:2839-asi9, order:2828-f77a, order:2812-hm9s, order:2657-2i7f
+-- @trace order:2995-u4dq, order:2839-asi9, order:2828-f77a, order:2812-hm9s, order:2657-2i7f
 --
 -- test-forge-expert-corpus-build-window.lua — while forge-expert-corpus.sh
 -- builds or publishes a non-tillandsias project's index, the experts answer
@@ -27,6 +27,13 @@
 --                  build runs; a live owner's lock is respected (already-building)
 --   6 AGREEMENT    the progress format and the owner convention (pid + host,
 --                  STALE_S default) are the same in spec-index-ensure.sh
+--   7 DEAD FORGE   every forge of a project has one hostname. A lock with this
+--                  hostname, a pid alive here and an old heartbeat, with no
+--                  `current`: neither reader says not-ready, and the build reclaims it
+--   8 HEARTBEAT    a batch refreshes the lock AND the staging dir, so age never
+--                  counts against a live builder
+--   9 EMBED OWNER  the background project embed's lock names the process that
+--                  runs it, not the script that has already exited
 --
 -- Hermetic: the REAL images/default/forge-expert-corpus.sh, the REAL
 -- tillandsias-plan reader and the REAL spec_index_not_ready (awk-cut from
@@ -68,8 +75,9 @@ fs.write(W.rel .. "/chunks.jsonl", table.concat({
 fs.write(W.rel .. "/planbin/tillandsias-plan", [=[#!/usr/bin/env bash
 if [ "$1" = spec-index ]; then
   out=""; while [ $# -gt 0 ]; do [ "$1" = --out ] && out="$2"; shift; done
-  cp "$CHUNKS" "$out/chunks.jsonl"; exit 0
+  cp "$CHUNKS" "$out/chunks.jsonl"; [ "${PROJECT_QUEUE:-}" = 1 ] && echo '{}' > "$out/project.jsonl"; exit 0
 fi
+if [ "$1" = project-embed ]; then echo "$(cat "$3/.embed.lock/pid") $PPID" > "$OUT/owner.tmp"; mv "$OUT/owner.tmp" "$OUT/owner"; exit 0; fi
 exec "$REAL_PLAN" "$@"
 ]=])
 -- readers.sh <tag>: both real readers, answers recorded under out/<tag>.*
@@ -95,13 +103,18 @@ exec "$REAL_GIT" "$@"
 -- with HOLD_BATCH=1, runs the readers before it answers. Every vector is the
 -- same unit vector, so a query matches with cosine 1.
 fs.write(W.rel .. "/embed.js", [=[
-const http=require("http"),cp=require("child_process");let n=0;
+const http=require("http"),cp=require("child_process"),fs=require("fs");let n=0;
+const R=process.env.FORGE_SPEC_INDEX_ROOT;
+const pids=()=>fs.readdirSync(R).filter(d=>/^\.build\.(lock|[A-Za-z0-9]{6})$/.test(d)&&fs.existsSync(R+"/"+d+"/pid"));
+const old=()=>{const t=Date.now()/1000-7200;for(const d of pids())fs.utimesSync(R+"/"+d+"/pid",t,t)};
+const ages=()=>fs.writeFileSync(process.env.OUT+"/ages",pids().map(d=>(d===".build.lock"?"lock":"staging")+(Date.now()-fs.statSync(R+"/"+d+"/pid").mtimeMs<600000?"=fresh":"=old")).sort().join(" "));
 http.createServer((q,s)=>{let b="";q.on("data",d=>b+=d).on("end",()=>{s.setHeader("content-type","application/json");
 if(q.url.endsWith("/models"))return s.end(JSON.stringify({data:[{id:"fake-embed"}]}));
 const j=JSON.parse(b||"{}");const ins=Array.isArray(j.input)?j.input:[j.input];
 const reply=()=>s.end(JSON.stringify({data:ins.map((t,i)=>({index:i,embedding:[1,0,0]}))}));
 if(!Array.isArray(j.input)||ins.length!==2)return reply();
-n++;if(n===1)return setTimeout(reply,1200);
+n++;if(n===1){old();return setTimeout(reply,1200)}
+if(n===2)ages();
 if(n===2&&process.env.HOLD_BATCH==="1")cp.execFileSync("bash",[process.env.W+"/readers.sh","batch"]);
 reply()})}).listen(+process.env.PORT,"localhost",()=>console.log("listening"));]=])
 -- go.sh <script> <port>: start the embedder, seed a lock (SEED_LOCK=dead|live),
@@ -117,8 +130,13 @@ case "${SEED_LOCK:-}" in
         echo "$d" > "$FORGE_SPEC_INDEX_ROOT/.build.lock/pid"; uname -n > "$FORGE_SPEC_INDEX_ROOT/.build.lock/host" ;;
   live) mkdir -p "$FORGE_SPEC_INDEX_ROOT/.build.lock"
         echo "$$" > "$FORGE_SPEC_INDEX_ROOT/.build.lock/pid"; uname -n > "$FORGE_SPEC_INDEX_ROOT/.build.lock/host" ;;
+  dead-forge) L="$FORGE_SPEC_INDEX_ROOT/.build.lock"; mkdir -p "$L"; echo "$$" > "$L/pid"; uname -n > "$L/host"
+        echo "2 6 6" > "$FORGE_SPEC_INDEX_ROOT/.build.progress"
+        touch -d "@$(( $(date +%s) - 7200 ))" "$L/pid" "$FORGE_SPEC_INDEX_ROOT/.build.progress"
+        bash "$W/readers.sh" seeded ;;
 esac
 bash "$S" build "$W/project"
+[ "${PROJECT_QUEUE:-}" = 1 ] && for i in $(seq 1 100); do [ -e "$OUT/owner" ] && break; sleep 0.1; done
 bash "$W/readers.sh" after
 ls -a "$FORGE_SPEC_INDEX_ROOT" | tr '\n' ' ' > "$OUT/after.ls"
 kill $srv 2>/dev/null; wait 2>/dev/null; exit 0
@@ -133,6 +151,7 @@ local function build(o)
     local env = {
         CHUNKS = W.abs .. "/chunks.jsonl", REAL_PLAN = PLAN, OUT = W.abs .. "/out-" .. tag,
         HOLD_BATCH = o.batch and "1" or "", HOLD_PUBLISH = o.publish and "1" or "", SEED_LOCK = o.lock or "",
+        PROJECT_QUEUE = o.project and "1" or "",
         FORGE_SPEC_INDEX_ROOT = W.abs .. "/index-" .. tag, FORGE_EXPERTS_BIN_DIR = W.abs .. "/planbin",
         TILLANDSIAS_EXPERT_CORPUS_ROOT = W.abs .. "/corpus-" .. tag, TILLANDSIAS_CHEATSHEETS_IMAGE = W.abs .. "/none",
         HOME = W.abs .. "/home", XDG_CACHE_HOME = W.abs .. "/home/.cache",
@@ -146,7 +165,8 @@ local function build(o)
     if r.status ~= "exited" then res.out = "run did not exit: " .. tostring(r.status); return res end
     res.out = (r.stdout or "") .. (r.stderr or "")
     local o_rel = W.rel .. "/out-" .. tag .. "/"
-    for _, k in ipairs{ "batch.rust", "batch.shell", "publish.rust", "publish.shell", "after.rust", "after.ls" } do
+    for _, k in ipairs{ "batch.rust", "batch.shell", "publish.rust", "publish.shell", "after.rust", "after.ls",
+        "seeded.rust", "seeded.shell", "ages", "owner" } do
         res[k] = fs.exists(o_rel .. k) and (fs.read(o_rel .. k) or "") or ""
     end
     return res
@@ -189,7 +209,16 @@ local agree = has(ENSURE, [[printf '%s %s %s %s\n' "$_embed_done" "$n_todo" "$n_
     and has(SRC, [[fec_claim() { printf '%s\n' "$$" > "$1/pid"; printf '%s\n' "$FEC_HOST" > "$1/host"; }]])
     and has(ENSURE, [[LOCK_DIR="$INDEX_ROOT/.build.lock"]]) and has(SRC, [[FEC_LOCK="$root/.build.lock"]])
     and has(ENSURE, "${TILLANDSIAS_SPEC_INDEX_STALE_S:-900}") and has(SRC, "${TILLANDSIAS_SPEC_INDEX_STALE_S:-900}")
-    and has(ENSURE, "touch \"$LOCK_DIR/pid\"") and has(SRC, "fs.utimesSync(beat,t,t)")
+    and has(ENSURE, "touch \"$LOCK_DIR/pid\"") and has(SRC, "fs.utimesSync(f,t,t)")
 T:arm("6 AGREEMENT progress format, lock name, owner pid+host and STALE_S match spec-index-ensure.sh", agree,
     "a pinned line drifted in spec-index-ensure.sh or forge-expert-corpus.sh")
+local f = build{ lock = "dead-forge" }
+T:arm("7 DEAD FORGE an old lock with this hostname and a live pid blocks neither reader nor the next build",
+    f["seeded.rust"] ~= "" and not has(f["seeded.rust"], "not-ready") and has(f["seeded.shell"], "none")
+        and has(f.out, "reclaimed stale build lock") and has(f.out, "ok:expert-corpus:built:6"),
+    show(f, "seeded.rust", "seeded.shell"))
+f = build{ project = true }
+T:arm("8 HEARTBEAT a batch refreshes the lock and the staging dir", f.ages == "lock=fresh staging=fresh", show(f, "ages"))
+local holder, runner = (f.owner or ""):match("^(%d+) (%d+)")
+T:arm("9 EMBED OWNER the project embed's lock names the process that runs it", holder ~= nil and holder == runner, show(f, "owner"))
 T:finish()

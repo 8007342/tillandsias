@@ -1,5 +1,5 @@
 #!/usr/bin/env -S tillandsias-plan script run
--- @trace order:2828-f77a, order:2812-hm9s, order:2810-m76n
+-- @trace order:2995-u4dq, order:2828-f77a, order:2812-hm9s, order:2810-m76n
 --
 -- test-spec-index-build-window.lua — while the spec index builds, a reader in
 -- another process answers not-ready, and a builder killed with its forge does
@@ -26,6 +26,9 @@
 --                     alive here) the stale lock wedges as already-building
 --   7 STAGING         a dead owner's staging dir and an old ownerless one are removed;
 --                     a live owner's staging dir is kept
+--   8 SAME NAME, OLD  every forge of a project has one hostname: a lock with THIS
+--                     hostname, a pid alive here and an old heartbeat is reclaimed (2995-u4dq)
+--   9 SAME NAME, NEW  NEGATIVE: the same lock with a fresh heartbeat is respected
 --
 -- Hermetic: the REAL scripts/spec-index-ensure.sh and the REAL tillandsias-plan
 -- experts-retrieve reader; the chunker and curl are stubs. No model, no network.
@@ -93,6 +96,8 @@ case "${SEED_LOCK:-}" in
   dead) seed "$R/.build.lock" "$dead" "$(uname -n)" new ;;
   foreign-old) seed "$R/.build.lock" "$$" other-forge old ;;
   foreign-fresh) seed "$R/.build.lock" "$$" other-forge new ;;
+  same-old) seed "$R/.build.lock" "$$" "$(uname -n)" old ;;
+  same-fresh) seed "$R/.build.lock" "$$" "$(uname -n)" new ;;
 esac
 if [ "${SEED_STAGE:-}" = 1 ]; then
   seed "$R/.spec-index-ensure.deadown" "$dead" "$(uname -n)" new
@@ -149,4 +154,10 @@ out, _, root = build{ stage = "1" }
 T:arm("7 STAGING dead-owner and old ownerless staging dirs go; a live owner's stays",
     not fs.exists(root .. "/.spec-index-ensure.deadown") and not fs.exists(root .. "/.spec-index-ensure.legacy")
         and fs.exists(root .. "/.spec-index-ensure.liveown") and has(out, "ok:spec-index:built:6"), out)
+out = build{ lock = "same-old" }
+T:arm("8 SAME NAME, OLD a lock with this hostname, a live pid and an old heartbeat is reclaimed",
+    has(out, "reclaimed stale build lock") and has(out, "ok:spec-index:built:6"), out)
+out = build{ lock = "same-fresh" }
+T:arm("9 SAME NAME, NEW negative: a live builder's fresh lock is respected",
+    has(out, "skip:spec-index:already-building") and not has(out, "reclaimed"), out)
 T:finish()
