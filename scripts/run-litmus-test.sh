@@ -341,6 +341,7 @@ rm -rf "$LITMUS_STEP_STDERR_DIR" 2>/dev/null || true
 mkdir -p "$LITMUS_STEP_STDERR_DIR" 2>/dev/null || true
 LITMUS_YQ_DEGRADED_LOG="$LITMUS_RUNTIME_DIR/yq-degraded-steps"
 LITMUS_YQ_DEGRADED=0
+RUN_DEGRADED=""
 : >"$LITMUS_YQ_DEGRADED_LOG" 2>/dev/null || true
 if ! command -v yq &>/dev/null && [[ ! -x "$LITMUS_RUNTIME_DIR/bin/yq" ]]; then
     LITMUS_YQ_DEGRADED=1
@@ -828,9 +829,9 @@ log_test_result() {
     case "$status" in
         PASS)
             TESTS_PASSED=$((TESTS_PASSED+1))
-            [[ "$COMPACT" == "1" ]] && suppress_output=1
+            [[ "$COMPACT" == "1" && -z "$message" ]] && suppress_output=1
             if [[ "$suppress_output" -eq 0 ]]; then
-                printf '  %b[PASS]%b %s\n' "${GREEN}" "${NC}" "$test_name" >&2
+                printf '  %b[PASS%s]%b %s\n' "${GREEN}" "${message:+($message)}" "${NC}" "$test_name" >&2
             fi
             ;;
         FAIL)
@@ -2739,15 +2740,20 @@ run_tests_for_spec() {
         # pass — it still counts with passed in the summary, but a record that
         # says pass is read as "every step held" by the CentiColon grader.
         case "$_lt_verdict" in 0) _lt_status=pass ;; 3) _lt_status=advisory ;; 2) _lt_status=skip ;; *) _lt_status=fail ;; esac
+        # 871-4c3u: a test with a step that called a missing yq says so in its own verdict and in the final status.
+        _lt_degraded=""
+        if [[ "$_lt_verdict" == [03] && "$LITMUS_YQ_DEGRADED" == 1 ]] && grep -qF -- "${test_file}#" "$LITMUS_YQ_DEGRADED_LOG" 2>/dev/null; then
+            _lt_degraded="degraded:no-yq"; RUN_DEGRADED="(degraded:no-yq)"; _lt_status=advisory
+        fi
         case "$_lt_verdict" in
             0)  _pt_rc=0
-                log_test_result "$spec_id" "$test_name" "PASS" "" ;;
+                log_test_result "$spec_id" "$test_name" "PASS" "$_lt_degraded" ;;
             2)  _pt_rc=0
                 TESTS_VERDICT_SKIPPED=$((TESTS_VERDICT_SKIPPED+1))
                 log_test_result "$spec_id" "$test_name" "SKIP" "every executed step was a named skip — no question asked (1309-fhxb)" ;;
             3)  _pt_rc=0
                 TESTS_ADVISORY=$((TESTS_ADVISORY+1))
-                log_test_result "$spec_id" "$test_name" "PASS" "" ;;
+                log_test_result "$spec_id" "$test_name" "PASS" "$_lt_degraded" ;;
             *)  _pt_rc=1
                 log_test_result "$spec_id" "$test_name" "FAIL" "Check implementation"
                 spec_failed=1 ;;
@@ -3034,7 +3040,7 @@ print_summary() {
         return 0
     fi
 
-    printf 'Status: %b[PASS]%b\n' "${GREEN}" "${NC}" >&2
+    printf 'Status: %b[PASS%s]%b\n' "${GREEN}" "$RUN_DEGRADED" "${NC}" >&2
     return 0
 }
 
@@ -3046,7 +3052,7 @@ print_json_summary() {
     fi
 
     local status="FAIL"
-    [[ $TESTS_FAILED -eq 0 ]] && status="PASS"
+    [[ $TESTS_FAILED -eq 0 ]] && status="PASS${RUN_DEGRADED}"
 
     local spec_count=$SPEC_RESULTS_COUNT
 
