@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: reverse-proxy-internal-spec-still-says-ephemeral-ca
+    field: next_action
+    value: 'Operator or coordinator decides the wording, because it changes security requirements. The proposal is in the note of 2026-12-10T17:44:20Z. Its two open facts, read on trunk 2026-12-20: (a) ensure_ca_bundle mints with CA_VALIDITY_DAYS = 365 and again when under 60 days remain (1762-bano), so the 24 hours in podman-secrets-integration is wrong; (b) there is no Root: the CA is one self-signed RSA 2048 certificate, intermediate.crt, with no root.crt, root key or ca-chain.crt in the Rust code, the images or the scripts. So the proposal''s ''two-level chain, EC P-256'' must go too. Three places need the new text: podman-secrets-integration (the ''CA certificate and key secrets created'' scenario AND requirement bd6e7bf3, which the proposal does not cover), proxy-container requirement 14883356 (plus its copy in openspec/changes/retire-proxy-cache), and the certificate-authority tombstone.'
+    ts: "2026-12-20T16:58:16Z"
+    host: doris
+
+events:
+  - packet_id: reverse-proxy-internal-spec-still-says-ephemeral-ca
+    event:
+      type: note
+      ts: "2026-12-20T16:58:16Z"
+      host: doris
+      summary: |-
+        The proposal's two open facts are settled from the code.
