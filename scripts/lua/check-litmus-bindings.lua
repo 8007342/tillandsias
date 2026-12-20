@@ -1,4 +1,4 @@
--- @trace order:1570-qutp, order:660-ryhn, order:1304-wbb2, order:958-b36m, order:1356-vv5m, order:2793-69kq, spec:ci-release
+-- @trace order:1570-qutp, order:660-ryhn, order:1304-wbb2, order:958-b36m, order:1356-vv5m, order:2793-69kq, order:3002-25sw, spec:ci-release
 -- @env LITMUS_BINDINGS_ROOT TILLANDSIAS_LITMUS_BIND_BASE TILLANDSIAS_GATE_DIFF_BASE
 -- @read-env LITMUS_BINDINGS_ROOT
 --
@@ -149,20 +149,21 @@ end
 
 -- The file that declares `name: <id>` (substring, as the .sh's grep -rlF),
 -- first in byte order.
+local NAMED -- name -> file, built on the first use; the corpus is read once, not once per name
 local function file_named(nm)
     -- 2792-7j8a: a WHOLE line, not a substring: "name: litmus:select-work-batch"
     -- also occurs inside "name: litmus:select-work-batch-refusals-carry-affordance",
     -- and that file sorts first, so the check read the wrong spec: line.
-    local needle = "name: " .. nm
-    for _, f in ipairs(all_files) do
-        local c = read(f)
-        if c then
-            for _, l in ipairs(text.lines(c)) do
-                if text.trim(l) == needle then return f end
+    if not NAMED then
+        NAMED = {}
+        for _, f in ipairs(all_files) do
+            for _, l in ipairs(text.lines(read(f) or "")) do
+                local id = text.trim(l):match("^name: (.+)$")
+                if id and not NAMED[id] then NAMED[id] = f end
             end
         end
     end
-    return nil
+    return NAMED[nm]
 end
 
 -- ── the base ref, and the bindings ADDED since it (data, not a pipeline) ───
@@ -276,10 +277,10 @@ if base_ok and runner_ok then
             "  scripts/run-litmus-test.sh --parse-only <file>")
     end
     -- ADVISORY over the whole bound corpus, never a refusal (699-dycj), and
-    -- only when the corpus could have moved (~36 s otherwise paid every gate).
+    -- only when the corpus could have moved (about 10 s on a 4 GB VM, 3002-25sw).
     local touched = git({ "diff", "--name-only", BASE, "--", BINDINGS, TESTS_DIR })
     if text.trim(touched.stdout or "") ~= "" then
-        local bad = 0
+        local asked = {}
         for _, b in ipairs(bound) do
             local f = file_named(b)
             if f then
@@ -288,9 +289,20 @@ if base_ok and runner_ok then
                     if text.is_match(l, [=[^phase:[[:space:]]*retired[[:space:]]*$]=]) then is_retired = true; break end
                 end
                 -- a retired file is deliberately never executed (946-pdpi)
-                if not is_retired and not parses(f) then bad = bad + 1 end
+                if not is_retired then asked[#asked + 1] = at(f) end
             end
         end
+        -- One runner call takes many files; one call per file was ~140 ms each.
+        -- The runner prints one ok line for each file it can run, so a batch that
+        -- died leaves its files counted as bad, as a failed call per file did.
+        local said = {}
+        local r = require("common.argv_batch").run({ RUNNER, "--parse-only" }, asked, { timeout_ms = 300000 })
+        for _, l in ipairs(text.lines(r.stdout)) do
+            local f = l:match("^ok:litmus%-parseable:(.*):%d+ step%(s%)$")
+            if f then said[f] = true end
+        end
+        local bad = 0
+        for _, f in ipairs(asked) do if not said[f] then bad = bad + 1 end end
         if bad > 0 then
             log.raw("advisory:bound-but-unrunnable-existing=" .. bad .. " (not gating; find them with scripts/run-litmus-test.sh --parse-only)")
         end
