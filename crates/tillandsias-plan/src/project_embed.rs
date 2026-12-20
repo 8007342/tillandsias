@@ -30,6 +30,7 @@
 //! the embedder RESIDENT. It never loads or unloads a model: if the embedder
 //! is not resident, or /health is unreadable, it waits.
 
+use crate::pipeline::PostError;
 use crate::spec::Chunk;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -452,42 +453,86 @@ pub struct HttpEmbedder {
     pub timeout: Duration,
 }
 
+/// How long one batch waits in all for a busy lane (2757-yndk). Below the 900 s
+/// after which the embed lock counts as abandoned.
+const BUSY_MAX: Duration = Duration::from_secs(600);
+const BUSY_CAP: Duration = Duration::from_secs(60);
+
+/// The host is busy and ran nothing: the relay's lane cap, the router's typed
+/// refusal, or the relay's 503 `{"error":"busy"}`.
+fn is_busy(r: &Result<serde_json::Value, PostError>) -> bool {
+    match r {
+        Ok(j) => j.get("error").and_then(|e| e.as_str()) == Some("busy"),
+        Err(e) => matches!(e, PostError::LaneBusy | PostError::Refused(_)),
+    }
+}
+
+/// Embed one batch of `n` texts. A busy host is waited out with growing pauses
+/// and spends no try; any other failure gets three tries. Before 2757-yndk a
+/// busy lane spent them, so three refusals in 9 s stopped the whole run.
+fn embed_batch(
+    n: usize,
+    post: &mut dyn FnMut() -> Result<serde_json::Value, PostError>,
+    sleep: &mut dyn FnMut(Duration),
+) -> Result<Vec<String>, String> {
+    let mut tries = 0;
+    let mut waited = Duration::ZERO;
+    let mut pause = Duration::from_secs(3);
+    loop {
+        let reply = post();
+        if is_busy(&reply) {
+            if waited >= BUSY_MAX {
+                return Err(format!("embedder busy for {} s", waited.as_secs()));
+            }
+            let p = pause.min(BUSY_MAX - waited);
+            sleep(p);
+            waited += p;
+            pause = (pause * 2).min(BUSY_CAP);
+            continue;
+        }
+        match reply {
+            Ok(j) => {
+                let mut d: Vec<&serde_json::Value> = j
+                    .get("data")
+                    .and_then(|d| d.as_array())
+                    .map(|a| a.iter().collect())
+                    .unwrap_or_default();
+                d.sort_by_key(|x| x.get("index").and_then(|i| i.as_u64()).unwrap_or(0));
+                let out: Vec<String> = d
+                    .iter()
+                    .filter_map(|x| x.get("embedding").filter(|e| e.is_array()))
+                    .map(|e| e.to_string())
+                    .collect();
+                if out.len() == n {
+                    return Ok(out);
+                }
+                if tries >= 2 {
+                    return Err(format!("got {} vectors for {n}", out.len()));
+                }
+            }
+            Err(e) if tries >= 2 => return Err(format!("embed failed: {e:?}")),
+            Err(_) => {}
+        }
+        tries += 1;
+        sleep(Duration::from_secs(3 * tries));
+    }
+}
+
 impl Embedder for HttpEmbedder {
     fn embed(&mut self, texts: &[String]) -> Result<Vec<String>, String> {
         let body = serde_json::json!({"model": self.model, "input": texts});
-        let mut tries = 0;
-        loop {
-            match crate::pipeline::http_post_json_typed(
-                &self.base,
-                "/embeddings",
-                &body,
-                self.timeout,
-            ) {
-                Ok(j) => {
-                    let mut d: Vec<&serde_json::Value> = j
-                        .get("data")
-                        .and_then(|d| d.as_array())
-                        .map(|a| a.iter().collect())
-                        .unwrap_or_default();
-                    d.sort_by_key(|x| x.get("index").and_then(|i| i.as_u64()).unwrap_or(0));
-                    let out: Vec<String> = d
-                        .iter()
-                        .filter_map(|x| x.get("embedding").filter(|e| e.is_array()))
-                        .map(|e| e.to_string())
-                        .collect();
-                    if out.len() == texts.len() {
-                        return Ok(out);
-                    }
-                    if tries >= 2 {
-                        return Err(format!("got {} vectors for {}", out.len(), texts.len()));
-                    }
-                }
-                Err(e) if tries >= 2 => return Err(format!("embed failed: {e:?}")),
-                Err(_) => {}
-            }
-            tries += 1;
-            std::thread::sleep(Duration::from_secs(3 * tries));
-        }
+        embed_batch(
+            texts.len(),
+            &mut || {
+                crate::pipeline::http_post_json_typed(
+                    &self.base,
+                    "/embeddings",
+                    &body,
+                    self.timeout,
+                )
+            },
+            &mut |d| std::thread::sleep(d),
+        )
     }
 }
 
@@ -722,6 +767,81 @@ mod tests {
         // Removed at process exit (2408-rkvd: no /tmp leftovers).
         crate::test_scratch::remember(&d);
         d
+    }
+
+    /// One reply from a real socket: the relay's refusal is not JSON, so the
+    /// client has to read it from the status and the text.
+    fn one_reply(raw: &'static str) -> String {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let (mut got, mut buf) = (Vec::new(), [0u8; 4096]);
+            // The whole request: closing on unread bytes resets the reply.
+            while !got.ends_with(b"{}") {
+                match s.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got.extend_from_slice(&buf[..n]),
+                }
+            }
+            let _ = s.write_all(raw.as_bytes());
+        });
+        base
+    }
+
+    /// 2757-yndk: doris 2026-12-10, a chat held the lane while a fresh forge
+    /// indexed, and the relay refused three embeddings in a row.
+    #[test]
+    fn a_busy_lane_is_waited_out_and_never_stops_the_index() {
+        let base = one_reply(
+            "HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/plain\r\n\r\n\
+             refused:lemonade-relay:lane-concurrency-cap",
+        );
+        let refused = crate::pipeline::http_post_json_typed(
+            &base,
+            "/embeddings",
+            &serde_json::json!({}),
+            Duration::from_secs(10),
+        );
+        assert_eq!(refused, Err(PostError::LaneBusy));
+
+        let good = serde_json::json!({"data": [{"index": 0, "embedding": [1.0]}]});
+        let mut replies = vec![
+            refused.clone(),
+            refused,
+            Err(PostError::LaneBusy),
+            Ok(serde_json::json!({"error": "busy", "retry_after_seconds": 5})),
+            Err(PostError::LaneBusy),
+            Err(PostError::LaneBusy),
+            Ok(good),
+        ]
+        .into_iter();
+        let mut waits = Vec::new();
+        let got = embed_batch(1, &mut || replies.next().unwrap(), &mut |d| {
+            waits.push(d.as_secs())
+        });
+        assert_eq!(got, Ok(vec!["[1.0]".to_string()]));
+        assert_eq!(waits, [3, 6, 12, 24, 48, 60]);
+    }
+
+    /// The wait is bounded below the lock's 900 s, and a real failure still
+    /// ends after three tries.
+    #[test]
+    fn a_lane_that_stays_busy_and_a_dead_embedder_both_end() {
+        let mut total = 0;
+        let busy = embed_batch(1, &mut || Err(PostError::LaneBusy), &mut |d| {
+            total += d.as_secs()
+        });
+        assert_eq!(busy, Err("embedder busy for 600 s".to_string()));
+        assert_eq!(total, 600);
+
+        let mut waits = Vec::new();
+        let dead = embed_batch(1, &mut || Err(PostError::Failed), &mut |d| {
+            waits.push(d.as_secs())
+        });
+        assert_eq!(dead, Err("embed failed: Failed".to_string()));
+        assert_eq!(waits, [3, 6]);
     }
 
     fn chunk(path: &str, text: &str) -> Chunk {
