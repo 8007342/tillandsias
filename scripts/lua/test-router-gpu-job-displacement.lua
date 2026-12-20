@@ -19,7 +19,7 @@
 --   3 HELD      a streamed turn past the stand-in's 8192 is held (": keepalive"
 --               comments) until displaced clears, then served by Qwen4
 --   4 MAX-WAIT  never clears: after OPENCODE_ROUTER_GPU_HOLD_S one final
---               router_refused_final refused:router:upstream-busy:<n>, nothing sent
+--               router_refused_final refused:router:upstream-busy:held-<s>s, nothing sent
 --   5 CONTROL   the field absent: the upstream body is byte-identical, no note
 --   6 RETURN    after displaced clears the next turn goes back to Qwen4
 -- Arms 1-4 and 6 are red on linux-next before 2961-ahdu.
@@ -172,6 +172,8 @@ local function silent(t)
     for _, w in ipairs(WORDS) do if hay:find(w, 1, true) then return false end end
     return true
 end
+-- The operator's sentence (2026-12-19), OPENCODE_ROUTER_GPU_HOLD_S=400 in arm 4.
+local HELD_MSG = "Router LemonadeLocal refused this turn (refused:router:upstream-busy:held-400s): no loaded model could take a turn this large within 400 s. Remedy: wait for the turns already running to finish, then ask again."
 local function turn(s, i) return ((s or {}).turns or {})[i] or {} end
 
 local t = turn(r.standin, 1)
@@ -193,10 +195,9 @@ arm("3 HELD an oversize streamed turn is held with SSE keepalives until displace
     show({ t = t, keepalives = kas, log = r.held.log }))
 
 t = turn(r.maxwait, 1)
-arm("4 MAX-WAIT never cleared: one final router_refused_final refused:router:upstream-busy:<n> in #2566's wording, nothing sent, nothing said",
+arm("4 MAX-WAIT never cleared: one final router_refused_final refused:router:upstream-busy:held-<s>s in the operator's sentence, nothing sent, nothing said",
     t.status == 400 and t.code == "router_refused_final" and type(t.refusal) == "string" and
-    t.refusal:find("^refused:router:upstream%-busy:%d+$") ~= nil and chats(t) == 0 and
-    type(t.msg) == "string" and t.msg:find("Remedy: wait for the turns already running to finish", 1, true) ~= nil and loads(t) == 0 and silent(t),
+    t.refusal == "refused:router:upstream-busy:held-400s" and chats(t) == 0 and t.msg == HELD_MSG and loads(t) == 0 and silent(t),
     show(t))
 
 t = turn(r.control, 1)

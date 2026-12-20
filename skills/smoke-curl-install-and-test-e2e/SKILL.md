@@ -239,25 +239,8 @@ blocked/UNMEASURED until they have signed in from the tray. Read-only
    Then read this release's README ledger row:
    ```bash
    test -n "${SMOKE_TAG:-}" || { echo 'FAIL: SMOKE_TAG is empty — run the resolve block above'; exit 2; }
-   awk -v tag="${SMOKE_TAG}" '
-       # 1. An exact row for this tag.
-       $0 ~ "^\\| " tag "( |\\()" { print; found=1; next }
-       # 2. A DISTILLED SPAN covering it (order 380). Old series are collapsed
-       #    into one `first … last` row, so a tag inside that range HAS been
-       #    described — just not individually. Without this arm a distilled tag
-       #    is indistinguishable from an undescribed one, and the finding below
-       #    fires falsely on every release old enough to have been compressed.
-       /^\| v[0-9].* … v[0-9].*DISTILLED/ {
-           split($0, c, "|"); split(c[2], span, "…")
-           lo = span[1]; hi = span[2]
-           gsub(/[^0-9A-Za-z.]/, "", lo); gsub(/ .*/, "", hi); gsub(/[^0-9A-Za-z.]/, "", hi)
-           if (tag >= lo && tag <= hi) { print; found=1; distilled=1 }
-       }
-       END {
-           if (!found) print "NO LEDGER ROW for " tag
-           else if (distilled) print "(row is a DISTILLED span, not a per-release row — claims are series-level)"
-       }
-   ' README.md | tee target/smoke-e2e/00-ledger-row.txt
+   "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/release-ledger-row.lua -- "${SMOKE_TAG}" \
+     | tee target/smoke-e2e/00-ledger-row.txt
    ```
    Note the tag — every filed finding cites it so issues are attributable to a
    specific published artifact AND channel.
@@ -266,25 +249,8 @@ blocked/UNMEASURED until they have signed in from the tray. Read-only
    row for `$SMOKE_TAG` is the release stating **what it claims to have fixed**:
 
    ```bash
-   awk -v tag="${SMOKE_TAG}" '
-       # 1. An exact row for this tag.
-       $0 ~ "^\\| " tag "( |\\()" { print; found=1; next }
-       # 2. A DISTILLED SPAN covering it (order 380). Old series are collapsed
-       #    into one `first … last` row, so a tag inside that range HAS been
-       #    described — just not individually. Without this arm a distilled tag
-       #    is indistinguishable from an undescribed one, and the finding below
-       #    fires falsely on every release old enough to have been compressed.
-       /^\| v[0-9].*DISTILLED/ {
-           row = $0
-           sub(/^\| /, "", row); split(row, parts, " … ")
-           lo = parts[1]; hi = parts[2]; sub(/ .*$/, "", hi)
-           if (tag >= lo && tag <= hi) { print; found=1; distilled=1 }
-       }
-       END {
-           if (!found) print "NO LEDGER ROW for " tag
-           else if (distilled) print "(DISTILLED span — claims are series-level, not per-release)"
-       }
-   ' README.md | tee target/smoke-e2e/00-ledger-row.txt
+   "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/release-ledger-row.lua -- "${SMOKE_TAG}" \
+     | tee target/smoke-e2e/00-ledger-row.txt
    ```
 
    **Why this is a step and not a courtesy.** Without it the smoke validates a
@@ -478,6 +444,10 @@ session, so `$SmokeTag` is set.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
+# The tray may write a harmless line to stderr, which Windows PowerShell 5.1 turns into an
+# error. Invoke-Tray keeps both streams, Read-Tray only stdout (1178-eg49).
+function Invoke-Tray { $ErrorActionPreference = 'Continue'; & $tray @args 2>&1 | ForEach-Object { "$_" } }
+function Read-Tray { $ErrorActionPreference = 'Continue'; & $tray @args 2>$null | ForEach-Object { "$_" } }
 $E = 'target\smoke-e2e'
 # -1: archive the previous round, then date this one.
 if (Test-Path $E) {
@@ -517,23 +487,23 @@ if ($line) {
 
 # 2: the version, bounded so 56.9.12.2 never matches 56.9.12.20.
 $tray = "$env:LOCALAPPDATA\Programs\Tillandsias\tillandsias-tray.exe"
-& $tray --version 2>&1 | Set-Content "$E\01-version.txt"
+Invoke-Tray --version | Set-Content "$E\01-version.txt"
 if ((Get-Content "$E\01-version.txt" -Raw) -notmatch ('(?<![0-9.])' + [regex]::Escape($SmokeTag.TrimStart('v')) + '(?![0-9.])')) { throw "01-version.txt does not name $SmokeTag" }
 
 # 3: no reset. Ready with podman, then diagnose.
-& $tray --provision-once *>&1 | Out-Null
+Invoke-Tray --provision-once | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "provision-once failed (exit $LASTEXITCODE)" }
 $deadline = (Get-Date).AddSeconds(60); $status = $null
 do {
   # Piped: a bare assignment does not wait for a GUI program (2781-9dke).
-  $j = & $tray --status-once --json 2>$null | Out-String
+  $j = Read-Tray --status-once --json | Out-String
   if ($LASTEXITCODE -eq 0) { $status = $j | ConvertFrom-Json }
   if ($status -and $status.phase -eq 'Ready' -and $status.podman_ready) { break }
   Start-Sleep -Seconds 5
 } while ((Get-Date) -lt $deadline)
 "phase=$($status.phase) podman_ready=$($status.podman_ready)" | Set-Content "$E\03-status-summary.txt"
 if ($status.phase -ne 'Ready' -or -not $status.podman_ready) { throw 'not Ready with podman' }
-& $tray --diagnose --json 2>&1 | Set-Content "$E\03-diagnose.json"
+Read-Tray --diagnose --json | Set-Content "$E\03-diagnose.json"
 ```
 
 Step 4 runs from Git bash with the tray running (a tray-less guest idles
@@ -611,7 +581,7 @@ V="${SMOKE_TAG#v}"
 printf 'run_start=%s\nlane=in-place\nsubject=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SMOKE_TAG" > "$E/00-run-start.txt"
 BASE="https://github.com/8007342/tillandsias/releases/download/$SMOKE_TAG"
 curl -fsSL "$BASE/SHA256SUMS-macos" -o "$E/.sums" || { echo "refused:in-place-macos:no-sums"; exit 1; }
-sums_line() { awk -v n="$1" '$2 == n || $2 == "*" n' "$E/.sums" | head -1; }
+sums_line() { awk -v n="${1}" '$(2) == n || $(2) == "*" n' "$E/.sums" | head -1; }
 
 # 1: the installer, pinned; keep the console and both digests.
 curl -fsSL "$BASE/install-macos.sh" -o "$E/.install-macos.sh" || { echo "refused:in-place-macos:no-installer"; exit 1; }
@@ -715,7 +685,7 @@ V="${SMOKE_TAG#v}"
 printf 'run_start=%s\nlane=in-place\nsubject=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SMOKE_TAG" > "$E/00-run-start.txt"
 BASE="https://github.com/8007342/tillandsias/releases/download/$SMOKE_TAG"
 curl -fsSL "$BASE/SHA256SUMS" -o "$E/.sums" || { echo "refused:in-place-linux:no-sums"; exit 1; }
-sums_line() { awk -v n="$1" '$2 == n || $2 == "*" n' "$E/.sums" | head -1; }
+sums_line() { awk -v n="${1}" '$(2) == n || $(2) == "*" n' "$E/.sums" | head -1; }
 
 # 1: the installer, pinned; keep its log and both digests. The lock is §1's.
 curl -fsSL "$BASE/install.sh" -o "$E/.install.sh" || { echo "refused:in-place-linux:no-installer"; exit 1; }
@@ -914,6 +884,10 @@ which is stable-only by GitHub semantics):
 # $SmokeTag from pre-flight, e.g. v0.3.260721.1 (strip/keep the leading v —
 # the installer normalizes both).
 $ErrorActionPreference = 'Stop'
+# The tray may write a harmless line to stderr, which Windows PowerShell 5.1 turns into an
+# error. Invoke-Tray keeps both streams, Read-Tray only stdout (1178-eg49).
+function Invoke-Tray { $ErrorActionPreference = 'Continue'; & $tray @args 2>&1 | ForEach-Object { "$_" } }
+function Read-Tray { $ErrorActionPreference = 'Continue'; & $tray @args 2>$null | ForEach-Object { "$_" } }
 # Pre-flight step 4 must have run: without 00-run-start.txt the directory may
 # still hold the previous round's files (1044-na6u).
 if (-not (Test-Path target\smoke-e2e\00-run-start.txt)) { throw 'run pre-flight step 4 first: no 00-run-start.txt' }
@@ -930,7 +904,7 @@ try {
 }
 Remove-Item Env:TILLANDSIAS_VERSION
 "install_exit=$installExit" | Tee-Object target\smoke-e2e\01-install-exit.txt
-if ($installExit -ne 0) { throw "install failed (exit $installExit) — file a finding and STOP" }
+if ($installExit -ne 0) { throw "install failed (exit $installExit) - file a finding and STOP" }
 # The tray is the only installed surface on Windows; assert it resolves NOW,
 # not at §3 where a missing binary would read as a provision failure.
 #
@@ -947,7 +921,7 @@ if (-not (Test-Path $tray)) { throw "tray not found on PATH or at $tray after a 
 "tray=$tray" | Tee-Object target\smoke-e2e\01-tray-path.txt
 # EXACT, not "contains": the tray answers --version / -V (windows-tray
 # main.rs), so the lane can confirm which release it is testing.
-& $tray --version 2>&1 | Tee-Object target\smoke-e2e\01-version.txt | Out-Null
+Invoke-Tray --version | Tee-Object target\smoke-e2e\01-version.txt | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "tray --version failed (exit $LASTEXITCODE)" }
 $installedVersion = (Get-Content target\smoke-e2e\01-version.txt -Raw).Trim()
 # BOUNDED (amendment to 1133-kktm): an unbounded substring match would accept
@@ -1163,7 +1137,7 @@ written without a scope it is WRONG in a way that reads as a failure:
 ```bash
 # CORRECT: locally BUILT images only.
 podman images --format '{{.CreatedAt}}\t{{.Repository}}' \
-  | grep 'localhost/' | awk -F'\t' -v rs="$RUN_START_LOCAL" '$1 < rs' \
+  | grep 'localhost/' | awk -F'\t' -v rs="$RUN_START_LOCAL" '$(1) < rs' \
   | tee target/smoke-e2e/01-images-predating.txt
 test ! -s target/smoke-e2e/01-images-predating.txt
 ```
@@ -1464,6 +1438,10 @@ esmeraldinha (cold `--provision-once` exit 0 in 117 s, warm 18 s, wire Ready).
 
 ```powershell
 $ErrorActionPreference = 'Stop'
+# The tray may write a harmless line to stderr, which Windows PowerShell 5.1 turns into an
+# error. Invoke-Tray keeps both streams, Read-Tray only stdout (1178-eg49).
+function Invoke-Tray { $ErrorActionPreference = 'Continue'; & $tray @args 2>&1 | ForEach-Object { "$_" } }
+function Read-Tray { $ErrorActionPreference = 'Continue'; & $tray @args 2>$null | ForEach-Object { "$_" } }
 # Same resolution as §1 — the installer does not add its directory to PATH
 # (measured 2026-09-04, order 1004-vsh2), so `Get-Command` alone throws here.
 $tray = (Get-Command tillandsias-tray.exe -ErrorAction SilentlyContinue |
@@ -1477,7 +1455,7 @@ New-Item -ItemType File -Force target\smoke-e2e\03-destruction-marker | Out-Null
 
 # Cold provision from pristine. `--provision-once` provisions and EXITS; it is
 # the headless form the tray's own --help prescribes for scripted use.
-& $tray --provision-once *>&1 | Tee-Object target\smoke-e2e\03-provision.log
+Invoke-Tray --provision-once | Tee-Object target\smoke-e2e\03-provision.log
 $provisionExit = $LASTEXITCODE
 "provision_exit=$provisionExit" | Tee-Object target\smoke-e2e\03-provision-exit.txt
 if ($provisionExit -ne 0) { throw "provision-once failed (exit $provisionExit)" }
@@ -1503,7 +1481,7 @@ if ($lxss) {
 if (-not $vhdx) { throw "no ext4.vhdx at the registered BasePath of distro 'tillandsias'" }
 if ($vhdx.FullName -match '\\wsl-build\\') { throw "the tillandsias distro resolves to the BUILDER's disk $($vhdx.FullName)" }
 if ($vhdx.LastWriteTime -lt (Get-Item target\smoke-e2e\03-destruction-marker).LastWriteTime) {
-  throw "rootfs $($vhdx.FullName) predates the destruction marker — a survivor, not a fresh provision"
+  throw "rootfs $($vhdx.FullName) predates the destruction marker - a survivor, not a fresh provision"
 }
 
 # ORDER 1295-b4i8: the builder distro SURVIVED §1+§2+§3 untouched. Compare
@@ -1529,7 +1507,7 @@ if (Test-Path target\smoke-e2e\02-builder-vhdx-before.txt) {
 # gives up loudly rather than sleeping first.
 $deadline = (Get-Date).AddSeconds(60); $status = $null; $statusExit = 1
 do {
-  & $tray --status-once --json 2>&1 | Tee-Object target\smoke-e2e\03-status.json | Out-Null
+  Read-Tray --status-once --json | Tee-Object target\smoke-e2e\03-status.json | Out-Null
   $statusExit = $LASTEXITCODE
   if ($statusExit -eq 0) { $status = Get-Content target\smoke-e2e\03-status.json -Raw | ConvertFrom-Json }
   if ($status -and $status.phase -eq 'Ready') { break }
@@ -1543,7 +1521,7 @@ if (-not $status.podman_ready) { throw "podman_ready is false at Ready" }
 # LAST — after every mutating step above. If anything below this line mutates
 # the host, this report is stale and the run is unfinished (the 2026-08-10
 # incident, same rule as the macOS block).
-& $tray --diagnose --json 2>&1 | Tee-Object target\smoke-e2e\03-diagnose.json
+Read-Tray --diagnose --json | Tee-Object target\smoke-e2e\03-diagnose.json
 $diagnoseExit = $LASTEXITCODE
 "diagnose_exit=$diagnoseExit" | Tee-Object target\smoke-e2e\03-diagnose-exit.txt
 # DO NOT assert `$diagnoseExit -eq 0`, and the reason is the note above.
@@ -1566,7 +1544,7 @@ if (-not $diag) { throw "diagnose report is not valid JSON (exit $diagnoseExit)"
 if ($diag.PSObject.Properties.Name -contains 'version') {
   if ($diag.version -ne $SmokeTag.TrimStart('v')) { throw "tray version '$($diag.version)' != release $SmokeTag" }
 } else {
-  "diagnose --json carries no 'version' field on this build — the release-tag assertion for the tray is UNMET, record it as a finding" |
+  "diagnose --json carries no 'version' field on this build - the release-tag assertion for the tray is UNMET, record it as a finding" |
     Tee-Object -Append target\smoke-e2e\03-diagnose-notes.txt
 }
 ```
@@ -1623,8 +1601,8 @@ done | tee target/smoke-e2e/3b-shutdown.txt
 # per container, not a run-level FAIL — the enclave is already destroyed and
 # rebuilt by this point, so §4 may still proceed on a clean §3.
 awk '{
-  split($2, e, "="); split($3, g, "="); split($4, x, "=")
-  if (x[2] != 0 || e[2] + 0 >= g[2] + 0) { print "FINDING: " $0; bad++ }
+  split($(2), e, "="); split($(3), g, "="); split($(4), x, "=")
+  if (x[2] != 0 || e[2] + 0 >= g[2] + 0) { print "FINDING: " $(0); bad++ }
 } END { printf "3b: %d container(s) did not stop cleanly\n", bad + 0 }' \
   target/smoke-e2e/3b-shutdown.txt | tee target/smoke-e2e/3b-verdict.txt
 ```
@@ -2149,7 +2127,7 @@ git fetch -q origin "refs/tags/${SMOKE_TAG}:refs/tags/${SMOKE_TAG}"
 SMOKE_RC_SHA="$(git rev-parse "${SMOKE_TAG}^{commit}")"
 test -n "${SMOKE_SUMS:-}" || { echo 'FAIL: set SMOKE_SUMS (SHA256SUMS, SHA256SUMS-windows or SHA256SUMS-macos) — do not attest'; exit 2; }
 gh release download "$SMOKE_TAG" -p "$SMOKE_SUMS" -O target/smoke-e2e/.sums-attest --clobber || { echo "FAIL: no $SMOKE_SUMS — do not attest"; exit 2; }
-SMOKE_ASSET_SHA256="$(awk -v a="$SMOKE_ASSET" '$2 == a || $2 == "*" a { print $1 }' target/smoke-e2e/.sums-attest)"
+SMOKE_ASSET_SHA256="$(awk -v a="$SMOKE_ASSET" '$(2) == a || $(2) == "*" a { print $(1) }' target/smoke-e2e/.sums-attest)"
 rm -f target/smoke-e2e/.sums-attest
 test -n "$SMOKE_RC_SHA" && test -n "$SMOKE_ASSET_SHA256" || { echo 'FAIL: no RC sha or asset sha256 — do not attest'; exit 2; }
 [ "$(printf '%s\n' "$SMOKE_ASSET_SHA256" | wc -l)" -eq 1 ] || { echo "FAIL: more than one $SMOKE_SUMS line names $SMOKE_ASSET — do not attest"; exit 2; }
@@ -2167,16 +2145,16 @@ $SmokeRcSha = (git rev-parse "${SmokeTag}^{commit}").Trim()
 # The Windows zip is listed only in SHA256SUMS-windows (2873-b67c).
 $sums = gh release download $SmokeTag -p SHA256SUMS-windows -O -
 $hits = @($sums | Where-Object { ($_ -split '\s+')[1] -in @($SmokeAsset, "*$SmokeAsset") } | ForEach-Object { ($_ -split '\s+')[0] })
-if ($hits.Count -ne 1) { throw "expected exactly one SHA256SUMS-windows line for $SmokeAsset, got $($hits.Count) — do not attest" }
+if ($hits.Count -ne 1) { throw "expected exactly one SHA256SUMS-windows line for $SmokeAsset, got $($hits.Count) - do not attest" }
 $SmokeAssetSha256 = $hits[0]
-if (-not $SmokeRcSha -or -not $SmokeAssetSha256) { throw 'no RC sha or asset sha256 — do not attest' }
+if (-not $SmokeRcSha -or -not $SmokeAssetSha256) { throw 'no RC sha or asset sha256 - do not attest' }
 # yolanda's hostname is not its fleet name; attest-smoke refuses no-host without this.
-if (-not $env:TILLANDSIAS_SMOKE_HOST) { throw 'set $env:TILLANDSIAS_SMOKE_HOST (e.g. yolanda) — do not attest' }
-if (-not $SmokeRegime) { throw 'set $SmokeRegime (e.g. msys-x64) — do not attest' }
+if (-not $env:TILLANDSIAS_SMOKE_HOST) { throw 'set $env:TILLANDSIAS_SMOKE_HOST (e.g. yolanda) - do not attest' }
+if (-not $SmokeRegime) { throw 'set $SmokeRegime (e.g. msys-x64) - do not attest' }
 .\target\release\tillandsias-plan.exe script run scripts/lua/attest-smoke.lua -- `
     --sha $SmokeRcSha --tag $SmokeTag --asset-sha256 $SmokeAssetSha256 `
     --verdict $SmokeVerdict --regime $SmokeRegime --dir target/smoke-e2e --push | Tee-Object target\smoke-e2e\05-attest.txt
-if ($LASTEXITCODE -ne 0) { throw "attest-smoke refused (rc=$LASTEXITCODE) — read 05-attest.txt" }
+if ($LASTEXITCODE -ne 0) { throw "attest-smoke refused (rc=$LASTEXITCODE) - read 05-attest.txt" }
 ```
 
 The platform is read from the host (`darwin`, `msys`, `linux`). Cite the
@@ -2204,7 +2182,7 @@ test -n "$SMOKE_FRAGMENT" && scripts/push-plan-fragments-to-trunk.sh "$SMOKE_FRA
 ```powershell
 .\target\release\tillandsias-plan.exe script run scripts/lua/smoke-record.lua -- `
     --tag $SmokeTag | Tee-Object target\smoke-e2e\05-record.txt
-if ($LASTEXITCODE -ne 0) { throw "smoke-record refused (rc=$LASTEXITCODE) — read 05-record.txt" }
+if ($LASTEXITCODE -ne 0) { throw "smoke-record refused (rc=$LASTEXITCODE) - read 05-record.txt" }
 $SmokeFragment = (Select-String -Path target\smoke-e2e\05-record.txt -Pattern '^ok:smoke-record:(.+)$').Matches[0].Groups[1].Value
 bash scripts/push-plan-fragments-to-trunk.sh $SmokeFragment
 ```

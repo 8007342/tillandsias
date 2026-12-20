@@ -29,7 +29,7 @@ local function case(locked, podman)
     fs.write(d.rel .. "/bin/secret-tool", "#!/bin/sh\nexit 0\n")
     if PODMAN[podman] then fs.write(d.rel .. "/bin/podman", (PODMAN[podman]:gsub("@D", function() return d.abs end))) end
     local r = proc.run{ argv = { SH, "-s", "--", d.abs, ROOT .. "/scripts/clear-vault-host-credentials.sh", locked and "1" or "0", podman }, cwd = d.abs, env = bus.env{ HOME = d.abs }, env_unset = { "TILLANDSIAS_*", "XDG_*" }, timeout_ms = 60000, stdin = [==[
-D="$1"; chmod +x "$D"/bin/*; B="$BASH"; [ -x "$B" ] || B="$(command -v bash)"
+D="$(cd "$1" && pwd)"; chmod +x "$D"/bin/*; B="$BASH"; [ -x "$B" ] || B="$(command -v bash)"
 [ "$3" = 0 ] || chmod a-w "$D/cache/tillandsias/vault-data/core"
 if [ "$4" = absent ]; then for t in rm sed chmod cat; do ln -s "$(command -v $t)" "$D/bin/$t"; done; PATH="$D/bin"; else PATH="$D/bin:$PATH"; fi
 export PATH XDG_CACHE_HOME="$D/cache" TILLANDSIAS_DESTRUCTIVE_RESET_OK=1

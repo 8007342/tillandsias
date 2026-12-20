@@ -58,7 +58,7 @@ manager
 exit 0
 ]==])
 T:must{ "chmod", "+x", d.abs .. "/bin/gh", d.abs .. "/bin/busctl", d.abs .. "/probe.sh" }
-local PRE = 'W="$1"; export PATH="$W/bin:$PATH" HOME="$W/home" GIT_CONFIG_NOSYSTEM=1 TILLANDSIAS_CCC_NO_LANE=1 TILLANDSIAS_CRED_PROBE_CMD="$W/probe.sh"\nunset GH_TOKEN GITHUB_TOKEN GIT_DIR GIT_WORK_TREE\n'
+local PRE = 'W="$(cd "$1" && pwd)"; export PATH="$W/bin:$PATH" HOME="$W/home" GIT_CONFIG_NOSYSTEM=1 TILLANDSIAS_CCC_NO_LANE=1 TILLANDSIAS_CRED_PROBE_CMD="$W/probe.sh"\nunset GH_TOKEN GITHUB_TOKEN GIT_DIR GIT_WORK_TREE\n'
 local function sh(body)
     local x = proc.run{ argv = { SH, "-s", "--", d.abs, ROOT .. "/" .. GUARD }, cwd = d.abs, stdin = PRE .. body, env = bus.env{ HOME = d.abs .. "/home" }, env_unset = { "TILLANDSIAS_*", "GIT_*" }, timeout_ms = 120000 }
     return { rc = x.code, out = x.stdout or "", err = "\n" .. (x.stderr or ""), why = "rc=" .. tostring(x.code) .. " " .. (x.stdout or ""):sub(1, 200) .. (x.stderr or ""):sub(1, 500) }

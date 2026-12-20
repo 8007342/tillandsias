@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: eight-ci-release-litmus-tests-fail-on-a-windows-host-for-reasons-unrelated-to-yq-and-no-row-says-which-are-regime-limits-and-which-are-bugs
+    field: status
+    value: ready
+    ts: "2026-12-19T23:58:52Z"
+    host: doris
+
+events:
+  - packet_id: eight-ci-release-litmus-tests-fail-on-a-windows-host-for-reasons-unrelated-to-yq-and-no-row-says-which-are-regime-limits-and-which-are-bugs
+    event:
+      type: note
+      ts: "2026-12-19T23:58:52Z"
+      host: doris
+      summary: |-
+        Released: #2644 landed (584279e33) and test-command-policy-evaluator.lua passes on trunk on Windows. The four tests left name build.sh, the preflight or WSL, so on this host they wait for the operator's OK (2529-lgat).

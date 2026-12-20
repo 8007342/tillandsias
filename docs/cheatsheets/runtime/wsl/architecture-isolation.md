@@ -2,7 +2,7 @@
 tags: [wsl, wsl2, architecture, isolation, kernel, hyper-v, namespaces]
 languages: []
 since: 2026-04-26
-last_verified: 2026-04-26
+last_verified: 2026-12-20
 sources:
   - https://learn.microsoft.com/en-us/windows/wsl/about
   - https://man7.org/linux/man-pages/man7/network_namespaces.7.html
@@ -31,7 +31,7 @@ status: current
 
   > "A virtual network (veth) device pair provides a pipe-like abstraction that can be used to create tunnels between network namespaces, and can be used to create a bridge to a physical network device in another namespace."
 
-- **Last updated**: 2026-04-26
+- **Last updated**: 2026-12-20 (added "Which restart does a test need?")
 
 **Use when**: you need to know whether two WSL distros are isolated from each other, whether a single WSL distro could host an entire enclave, or what kernel primitives are reachable from inside a WSL distro.
 
@@ -65,11 +65,39 @@ The single most important consequence: **two WSL distros share the same network 
 | Can we get AppArmor / SELinux LSM? | **No documented support; AppArmor is widely reported broken under WSL2.** Treat as absent for design purposes. | blog.richy.net/2025-06-16 ("AppArmor not operating under WSL") |
 | Will physical devices (e.g. NIC, GPU) appear inside a distro? | Only via the WSL VM's virtual interfaces; the host NIC stays in the Windows host's namespace. | network_namespaces(7) (`A physical network device can live in exactly one network namespace`) |
 
+## Which restart does a test need?
+
+Two WSL habits look like a reboot and reset less than one: `wsl --terminate`, and reading `journalctl -b` as "since this start". Both come from the same fact: every distro runs on one kernel, and that kernel outlives the distro. A test that needs a fresh kernel passes or fails for the wrong reason if only the distro restarted.
+
+Decide before designing the run:
+
+| The test depends on | Restart needed | Command |
+|---|---|---|
+| systemd units, processes, mounts, `wsl.conf` | distro-cold | `wsl --terminate <distro>` |
+| loaded kernel modules, `/etc/modules-load.d`, boot id, kernel command line, `.wslconfig` | kernel-cold | `wsl --shutdown` |
+
+`wsl --shutdown` stops **every** distro on the host, including builds other agents are running. Agree it with them first.
+
+Worked examples:
+
+- **Kernel module.** A test deleted `/etc/modules-load.d/tillandsias-vsock.conf`, ran `wsl --terminate`, and `vsock_loopback` was still loaded: an earlier start had loaded it into the shared kernel. After `wsl --shutdown` it was missing, as expected (yolanda, 2026-08-17).
+- **Boot id and `journalctl -b`.** The boot id belongs to the kernel, so it does not change across `--terminate`. `journalctl -b` then covers every start of the distro since the last `--shutdown`. To read one start only, use `journalctl --since "<time of that start>"`.
+
+Check which one you got. Run this in the distro before and after the restart:
+
+```bash
+cat /proc/sys/kernel/random/boot_id; cut -d' ' -f1 /proc/uptime
+```
+
+The same boot id means the same kernel. Two distros running together show the same pair: both read `74badc6d-…` and 105403.36 s (doris, 2026-12-20).
+
+@trace order:800-7jbs
+
 ## Common pitfalls
 
 - **Assuming distro = isolation**. Two WSL distros are roughly as isolated as two `unshare --pid --mount --user` containers under one kernel — *not* as isolated as two virtual machines. Microsoft is explicit: same network namespace, same kernel, same /init binary.
 - **Assuming each distro gets its own VM**. There is one Hyper-V utility VM per logged-in Windows user; all that user's WSL2 distros run inside it.
-- **Treating `wsl --terminate` as a kill of a separate VM**. It tears down the distro's init process and namespaces but the underlying VM stays alive serving other distros until `wsl --shutdown` (or `vmIdleTimeout` expires).
+- **Treating `wsl --terminate` as a kill of a separate VM**. It tears down the distro's init process and namespaces but the underlying VM stays alive serving other distros until `wsl --shutdown` (or `vmIdleTimeout` expires). See "Which restart does a test need?" above.
 - **Believing AppArmor / SELinux confine a WSL container**. The host (Windows) provides no LSM; the WSL kernel may compile in AppArmor but in practice, profile loading is broken or absent. The same `--security-opt=label=disable` we already use on Linux hosts applies *de facto* on Windows — for a different reason.
 
 ## Sources of Truth

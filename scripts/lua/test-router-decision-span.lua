@@ -73,7 +73,8 @@ local NP, CTX = tonumber(FIELDS.np), tonumber(FIELDS.ctx_size)
 local NP1_ID
 for _, v in ipairs(json.parse(fs.read("scripts/lua/testdata/param-set/vectors.json")).vectors or {}) do
     if v.fields.model == MODEL and tonumber(v.fields.np) == 1 and tonumber(v.fields.ctx_size) == CTX
-        and tonumber(v.fields.ngl) == tonumber(FIELDS.ngl) then NP1_ID = v.id end  -- 2944-w9ms: ngl too
+        and tonumber(v.fields.ngl) == tonumber(FIELDS.ngl)  -- 2944-w9ms: ngl too
+        and tonumber(v.fields.cache_ram) == tonumber(FIELDS.cache_ram) then NP1_ID = v.id end  -- 2976-aghe: cache_ram too
 end
 if not NP1_ID then verdict.could_not_run(NAME, "vectors.json has no np=1 vector for " .. MODEL) end
 
