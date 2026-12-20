@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-litmus-bindings-check-takes-two-minutes-in-every-gate-that-touches-a-litmus
+    order: 3002-25sw
+    status: ready
+    kind: optimization
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [litmus, gate]
+    related: [1509-5i9p, 958-b36m]
+    owned_files: [scripts/lua/check-litmus-bindings.lua, scripts/lua/test-bound-litmus-is-runnable.lua]
+    title: "The litmus bindings check takes two minutes in every gate that touches a litmus"
+    context: |
+      Measured on doris's Fedora VM, 2026-12-20, nothing else running: 123 s when the change touches a litmus file.
+      For the advisory count over all 768 bound files it starts run-litmus-test.sh once per file (about 108 s), and
+      looks up each file by rereading the corpus from the start (about 15 s). On Windows it did not finish in 300 s.
+    next_action: "read the corpus once and give the runner many files per call"
+    exit_criteria:
+      - "the verdict and the advisory count are the same as before, with a file planted that the runner cannot run"
+      - "the check asks the runner about all bound files in one call for a small set, pinned by a fixture"
+    unscoreable: "a cost fix to one check; its fixture runs in the gate, not as a litmus"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+    - {type: filed, ts: "2026-12-20T15:23:11Z", host: doris, summary: "found while fixing PR 2675's binding"}
