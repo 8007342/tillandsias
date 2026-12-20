@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2935-w5e4, order:2953-a6cq, spec:inference-policy-router
+-- @trace order:2935-w5e4, order:2953-a6cq, order:2976-aghe, spec:inference-policy-router
 --
 -- test-router-resident-guard.lua — operator incident 2026-12-17 21:38 on
 -- macuahuitl (linux-cuda, A5000 24.5 GB): with Qwen4-35B-A3B, the 4B router
@@ -46,6 +46,8 @@
 --  18 RELAY-NULL  control: an unreadable relay figure does not fit
 --  19 KV-SHARED   (2953-a6cq) the lane's rendered KV table equals the role map's
 --  20 KV-PARITY   router kvMib and lane _tll_kv_per_1k agree for 3 models x f16/q8_0
+--  21 CLASSIFIER-CACHE-RAM (2976-aghe) the linux-cuda CPU classifier (ngl 0) is
+--                 bounded at cache_ram 2048 in the role map AND --cache-ram 2048 in the lane
 -- Arms 1, 2, 4, 5, 6, 7, 8, 11, 12 and 13 are red (5 and 6: no drift is logged) on linux-next before 2935-w5e4.
 -- 14 and 16 are red before 2918-hy7e reads the relay's figure; 15 and 17 are red
 -- when it is read but compared with the file size only.
@@ -319,6 +321,21 @@ end
 arm("20 KV-PARITY router and lane compute the same context-cache need for 3 models x f16/q8_0 (4B q8_0 = 76.5 MiB/1k)",
     agree and seen == 6 and math.abs(tonumber((rj.need or {})["Qwen3-4B-Instruct-2507-GGUF|q8_0"] or 0) - 64 * 76.5) < 0.01,
     table.concat(diff, "; ") .. " seen=" .. seen .. " " .. (lk.stderr or ""))
+
+-- Order 2976-aghe: 21 CLASSIFIER-CACHE-RAM. macuahuitl 2026-12-19: the default
+-- prompt cache grew ~134 MiB a classifier prompt with no plateau; 2048 MiB holds
+-- ~15 recent prompts. Both copies (role-map param_set, lane resident line) carry it.
+local roles_j = json.parse(fs.read(ROLES) or "{}") or {}
+local cuda = ((roles_j.profiles or {})["linux-cuda"] or {}).param_sets or {}
+local role_cram, role_n = nil, 0
+for _, ps in pairs(cuda) do
+    if ps.model == "Qwen3-4B-Instruct-2507-GGUF" and ps.ngl == 0 then role_cram = ps.cache_ram; role_n = role_n + 1 end
+end
+local lane_line = lane_src:match("\nQwen3%-4B%-Instruct%-2507%-GGUF|[0-9]+|([^\n]*)") or ""
+local lane_cram = tonumber(lane_line:match("%-%-cache%-ram (%d+)") or "")
+arm("21 CLASSIFIER-CACHE-RAM the linux-cuda CPU classifier's prompt cache is 2048 MiB in the role map and the lane",
+    role_n == 1 and role_cram == 2048 and lane_cram == 2048 and lane_line:find("-ngl 0 ", 1, true) ~= nil,
+    json.encode({ role_n = role_n, role = role_cram, lane = lane_line }))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end
