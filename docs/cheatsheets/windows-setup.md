@@ -26,7 +26,7 @@ irm https://github.com/8007342/tillandsias/releases/latest/download/install-wind
 
 The installer needs no administrator rights for its own files. It checks the download's SHA-256, installs the tray, adds a Start Menu shortcut and starts the tray, which then sets up the distro. If WSL is missing it runs `wsl --install --no-distribution`, which needs a Windows restart afterwards.
 
-Every run also does a soft reset and sets the guest up again, so running it twice is the repair for a broken install. The reset keeps the distro, the Vault store, the sign-ins and the downloads, but it interrupts running containers. Do not run it while a forge is working.
+Every run also does a soft reset and sets the guest up again, so running it twice is the repair for a broken install. The reset keeps the distro, the Vault store, the sign-ins and the downloads. It wipes derived state inside the guest and restarts the guest's daemon, so do not run it while a forge is working.
 
 | Need | How |
 |------|-----|
