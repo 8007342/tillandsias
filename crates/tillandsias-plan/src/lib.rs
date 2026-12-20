@@ -28,6 +28,8 @@ use serde_yaml::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+pub mod agent_roles;
+pub mod agent_roles_render;
 pub mod answer;
 pub mod bash_policy;
 /// ORDER 801-g9nn — the commit-DAG plumbing behind a citation's `commit` and
