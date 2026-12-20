@@ -98,7 +98,8 @@ explicitly removed.
 
 #### Scenario: CA certificate and key secrets created
 - **WHEN** the tray initializes
-- **THEN** the tray MUST generate an ephemeral CA certificate and key (valid for 24 hours)
+- **THEN** the tray MUST obtain the enclave CA certificate and key, reusing them or minting them anew
+  as requirement bd6e7bf3 says
 - **AND** MUST call `podman secret create tillandsias-ca-cert <cert_pem>` (file driver)
 - **AND** MUST call `podman secret create tillandsias-ca-key <key_pem>` (file driver)
 - **AND** accountability log entries MUST record both creations with
@@ -337,33 +338,36 @@ MUST appear in logs.
   `mounted_secrets=["tillandsias-ca-cert", "tillandsias-ca-key"]`,
   `spec="podman-secrets-integration"`
 
-### Requirement: CA certificate generation is ephemeral and per-session
+### Requirement: The enclave CA certificate is reused, valid for 365 days
 <!-- req-id: bd6e7bf3 -->
 
-CA certificates MUST be generated anew at each tray startup, valid for 24 hours,
-and MUST NOT be persisted to disk. The cert and key MUST be created in-memory
-and immediately converted to podman secrets.
+The enclave CA MUST be one self-signed RSA 2048 certificate, valid for 365 days,
+with no chain. The certificate MUST rest on durable disk and be reused across
+tray starts. A new certificate and key MUST be minted together only when either
+is missing, when they do not match, or when fewer than 60 days of validity
+remain (1762-bano). Where the key lives is spec:tillandsias-vault's (1118-fqfk):
+never on durable disk in the clear.
 
 @trace spec:podman-secrets-integration
 
-#### Scenario: CA cert generated at startup
-- **WHEN** the tray initializes
-- **THEN** the tray MUST call a CA generation function (e.g.,
-  `ca::generate_ephemeral_ca()`)
-- **AND** the function MUST return (cert_pem, key_pem) as in-memory strings
-- **AND** no intermediate files MUST be written to disk (not even in `/tmp/`)
+#### Scenario: CA certificate reused at startup
+- **WHEN** a launch needs the CA, its certificate and key match, and at least
+  60 days of validity remain
+- **THEN** the certificate and key MUST be kept unchanged
+- **AND** the certificate's fingerprint MUST be the same as before the restart
 
-#### Scenario: CA cert valid for 24 hours
-- **WHEN** a CA certificate is generated
-- **THEN** the certificate's `notAfter` field MUST be 24 hours from generation time
-- **AND** the certificate's `notBefore` field MUST be `now` (or a few seconds past)
+#### Scenario: CA certificate valid for 365 days
+- **WHEN** a CA certificate is minted
+- **THEN** its `notAfter` field MUST be 365 days after its `notBefore` field
 
-#### Scenario: Different cert on each tray restart
-- **WHEN** the tray is stopped and restarted
-- **THEN** a new CA certificate MUST be generated with a new serial number
-- **AND** the new cert's fingerprint MUST differ from the previous session's cert
-- **AND** containers using the old cert's key for SSL bump MUST restart to pick
-  up the new one
+#### Scenario: CA certificate and key replaced together
+- **WHEN** the certificate or key is missing, they do not match, or fewer than
+  60 days of validity remain
+- **THEN** a new certificate and key MUST be minted together, never one half alone
+- **AND** when the replaced certificate is still valid, host Vault clients MUST
+  keep trusting it until Vault serves a leaf signed by the new CA (2000-camv)
+- **AND** when the certificate is still valid and the keyring could not be asked
+  for the key, the launch MUST refuse instead of minting (2007-ckun)
 
 ## Litmus Tests
 
@@ -439,13 +443,13 @@ podman logs <proxy-container> | grep -i "cert"
 # Expected: evidence that cert was loaded from /run/secrets/, NOT from a bind mount
 ```
 
-### Test 8: CA certificate is different on each restart
+### Test 8: CA certificate is the same after a restart
 ```bash
 # Extract cert fingerprint from first session
 CERT1=$(podman run --secret=tillandsias-ca-cert <image> openssl x509 -in /run/secrets/tillandsias-ca-cert -fingerprint -noout)
 # Restart tray, extract cert fingerprint from second session
 CERT2=$(podman run --secret=tillandsias-ca-cert <image> openssl x509 -in /run/secrets/tillandsias-ca-cert -fingerprint -noout)
-# Expected: CERT1 != CERT2 (different fingerprints, new cert each session)
+# Expected: CERT1 == CERT2 (the CA is reused; a new one is minted only under requirement bd6e7bf3)
 ```
 
 ## Sources of Truth
