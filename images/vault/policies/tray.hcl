@@ -17,4 +17,4 @@ path "secret/*" {
 # X25519 static key, minted by `tillandsias --msg-serve --mint`) is covered by
 # secret/* above and by NO other policy: no forge, mirror, inference or login
 # policy may name anything under secret/data/fleet/msg/ (asserted by
-# msg_static_key_policies_keep_forges_out and scripts/test-fleet-msg-identity.sh).
+# msg_static_key_policies_keep_forges_out and scripts/lua/test-fleet-msg-identity.lua).

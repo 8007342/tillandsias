@@ -30,21 +30,16 @@ size: long
 # fail:fleet-msg-identity:0/5+0-controls.
 
 preconditions:
-  - workspace contains scripts/test-fleet-msg-identity.sh
+  - workspace contains scripts/lua/test-fleet-msg-identity.lua
   - workspace contains crates/tillandsias-headless/src/msg_identity.rs
   - workspace contains crates/tillandsias-secure-channel/src/secure_stream.rs
   - cargo is available in PATH (the fixture builds tillandsias)
 
 critical_path:
-  - step: "the fixture parses and carries its exec bit"
-    command: "bash -n scripts/test-fleet-msg-identity.sh && test -x scripts/test-fleet-msg-identity.sh && echo 'ok: fleet-msg-identity-fixture-parses'"
-    timeout_ms: 3000
-    expected_behavior: "ok: fleet-msg-identity-fixture-parses"
-
   - step: "five arms (handshake, unknown, proto, mint, policy) and two controls pass by name"
-    command: "out=$(bash scripts/test-fleet-msg-identity.sh 2>&1); rc=$?; case \"$out\" in (*'ok:fleet-msg-identity:5/5+2-controls'*) [ \"$rc\" = 0 ] && echo 'ok: fleet-msg-identity 5/5+2' ;; (*) grep -E '^(FAIL|fail:)' <<<\"$out\"; exit 1 ;; esac"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run --timeout 880s scripts/lua/test-fleet-msg-identity.lua 2>&1"
     timeout_ms: 900000
-    expected_behavior: "ok: fleet-msg-identity 5/5+2"
+    expected_behavior: "ok:fleet-msg-identity:5/5+2-controls"
 
 observability:
   traces:
@@ -58,10 +53,10 @@ observability:
 
 rollback:
   on_failure: >
-    A named arm or control failed. Re-run `bash scripts/test-fleet-msg-identity.sh`
+    A named arm or control failed. Re-run `tillandsias-plan script run scripts/lua/test-fleet-msg-identity.lua`
     and read its FAIL lines. Do not move the directory lookup out of the
     handshake's verify callback (it must run before a stream exists), trust a
     record whose noise_fp does not hash its noise_pub, honour a seam without
     an explicit TILLANDSIAS_MSG_ROOT, or grant any non-tray policy a path
     under secret/data/fleet/msg/ to make it pass.
-  command: "bash scripts/test-fleet-msg-identity.sh"
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run --timeout 880s scripts/lua/test-fleet-msg-identity.lua"
