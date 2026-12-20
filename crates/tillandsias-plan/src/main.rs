@@ -99,6 +99,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "decompose",
     "disk-preflight",
     "discipline",
+    "roles",
     "policy",
     "expert-context-pack",
     "expert-serve",
@@ -535,6 +536,10 @@ const USAGE: &str = concat!(
     "                                     enforcement, integration branch per platform, ref grammar.\n",
     "                                     No seed = level 0 advised: nothing is refused. check-ref exits\n",
     "                                     1 only when an ENFORCED rule refuses the ref.\n",
+    "           roles check [--root D]\n",
+    "                                     Check .tillandsias/agent-roles.yaml and show which limits each\n",
+    "                                     harness enforces.\n",
+    "           roles render --harness H --facts FILE [--root D]\n",
     "           policy eval [--host-kind bare-metal|forge|ci] [--regime R] [--caller C] [--cwd D]\n",
     "                       [--root D] [--seed F] -- <argv...>  |  policy show [--root D] [--seed F]\n",
     "                                     ORDER 1443-isrk. The command policy: allow | deny | consent for\n",
@@ -5600,6 +5605,59 @@ fn run_predicate_cli(args: &[String]) {
     }
 }
 
+/// Order 3001-ff4f: `roles check [--root D]`, and 3001-bef6: `roles render
+/// --harness H --facts FILE [--root D]`. Exit 0 for a valid or absent file, 1
+/// for a refused one, 2 for usage or unusable facts. `render` prints JSON, and
+/// the launch notes on stderr.
+fn run_roles(args: &[String]) -> ! {
+    use tillandsias_plan::{agent_roles, agent_roles_render};
+    let here = || {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        tillandsias_plan::branch_discipline::find_root(&cwd).unwrap_or(cwd)
+    };
+    let fail = |why: &str| -> ! {
+        eprintln!("{why}");
+        std::process::exit(2);
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (args, root) = match args[..] {
+        [ref rest @ .., "--root", root] => (rest.to_vec(), PathBuf::from(root)),
+        _ => (args, here()),
+    };
+    match args[..] {
+        ["check"] => {
+            let (out, code) = agent_roles::check(&root);
+            print!("{out}");
+            std::process::exit(code);
+        }
+        ["render", "--harness", harness, "--facts", file] => {
+            let facts = std::fs::read_to_string(file)
+                .map_err(|e| format!("facts: {file}: {e}"))
+                .and_then(|t| agent_roles_render::Facts::parse(&t, harness))
+                .unwrap_or_else(|why| fail(&why));
+            let roles = match agent_roles::load(&root) {
+                Ok(roles) => roles.unwrap_or_default(),
+                Err(refusal) => {
+                    eprintln!("{refusal}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(r) = agent_roles_render::render(&roles, harness, &facts) else {
+                fail(&format!("unknown harness: {harness}"));
+            };
+            for note in &r.notes {
+                eprintln!("{note}");
+            }
+            println!("{}", r.value);
+            std::process::exit(0);
+        }
+        _ => fail(
+            "usage: tillandsias-plan roles check [--root D]\n       \
+             tillandsias-plan roles render --harness H --facts FILE [--root D]",
+        ),
+    }
+}
+
 /// ORDER 1443-w79y — `discipline show [--json] | target --platform <p> |
 /// check-ref <ref>`, each accepting `--root <dir>` and `--seed <path>`.
 /// Every answer names its source, level and the rule's enforcement. Exit 0
@@ -6635,6 +6693,10 @@ fn main() {
     // checkout, else the nearest ancestor of the cwd holding .git.
     if args[0] == "discipline" {
         run_discipline(&args[1..], index_explicit.then_some(index.as_path()));
+    }
+    // Order 3001-ff4f: early, like discipline: it reads one project file.
+    if args[0] == "roles" {
+        run_roles(&args[1..]);
     }
     // ORDER 1443-isrk — the command policy evaluator. Early, like discipline: it
     // reads a seed and the host's evidence, never the ledger.

@@ -93,7 +93,11 @@ pub(crate) fn classify(inspect_line: &str, want_image: &str) -> InferenceState {
 
 /// Inspect the inference container through the podman seam.
 pub(crate) fn inspect_inference(want_image: &str) -> InferenceState {
+    // `container inspect`, never a bare `inspect`: with the inference IMAGE
+    // present and no container, a bare inspect matches the image and fails on
+    // .State, which read as unknown and refused the create (yoga 2026-12-20).
     let out = match podman_output(&[
+        "container",
         "inspect",
         "--format",
         "{{.State.Status}}|{{.ImageName}}",
@@ -244,6 +248,10 @@ mod tests {
             let bin = dir.path().join("podman");
             let answer = if inspect == "absent" {
                 "echo 'Error: no such object: \"tillandsias-inference\"' >&2; exit 125".to_string()
+            } else if inspect == "image-only" {
+                // Real podman with the IMAGE present and no container: an
+                // untyped inspect finds the image, whose object has no .State.
+                "echo 'Error: template: inspect:1:19: executing \"inspect\" at <.State.Status>: can'\\''t evaluate field State in type interface {}' >&2; exit 125".to_string()
             } else if inspect == "error" {
                 "echo 'Error: cannot connect to Podman socket' >&2; exit 125".to_string()
             } else {
@@ -252,7 +260,7 @@ mod tests {
             std::fs::write(
                 &bin,
                 format!(
-                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1\" in\n  inspect) {answer} ;;\n  rm) exit 0 ;;\nesac\nexit 0\n",
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1\" in\n  container) if [ '{inspect}' = image-only ]; then echo 'Error: no such container \"tillandsias-inference\"' >&2; exit 125; fi; shift; {answer} ;;\n  inspect) {answer} ;;\n  rm) exit 0 ;;\nesac\nexit 0\n",
                     log.display()
                 ),
             )
@@ -356,6 +364,18 @@ mod tests {
             Ok(())
         });
         (r, created, fake.calls())
+    }
+
+    // A host that has the inference IMAGE but no container yet (fresh --init,
+    // or the container was removed) must read as absent and create it.
+    // An untyped `podman inspect` matched the image and refused as unknown.
+    #[test]
+    fn ensure_with_only_the_image_present_creates_the_container() {
+        let _seam = crate::runtime_assets::podman_seam_lock();
+        let _env = crate::runtime_assets::env_lock();
+        let (r, created, calls) = ensure_recording("image-only");
+        assert_eq!(r, Ok("created"), "calls: {calls}");
+        assert!(created, "{calls}");
     }
 
     #[test]

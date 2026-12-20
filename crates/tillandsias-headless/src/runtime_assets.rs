@@ -385,15 +385,13 @@ pub(crate) use crate::test_support::env_lock;
 /// pointed the seam at, and wrote a stray `ps` into that test's stub log.
 #[cfg(test)]
 pub(crate) fn podman_seam_lock() -> PodmanSeamLock {
-    use std::sync::{Mutex, OnceLock};
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    let guard = LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let guard = PODMAN_SEAM.lock().unwrap_or_else(|e| e.into_inner());
     HOLDS_PODMAN_SEAM.with(|held| held.set(true));
     PodmanSeamLock { _guard: guard }
 }
+
+#[cfg(test)]
+static PODMAN_SEAM: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 thread_local! {
@@ -418,6 +416,24 @@ impl Drop for PodmanSeamLock {
 #[cfg(test)]
 pub(crate) fn holds_podman_seam() -> bool {
     HOLDS_PODMAN_SEAM.with(|held| held.get())
+}
+
+/// One podman call for a thread that may not hold the seam (order 2745-sgj7):
+/// `None` while another test holds it, because `TILLANDSIAS_PODMAN_BIN` may then
+/// be that test's stub. Otherwise the call goes ahead, and the returned guard
+/// keeps a stub from being installed until it is dropped. A live test that runs
+/// alone is therefore still answered, where a flat refusal would tell it that a
+/// running container is stopped.
+#[cfg(test)]
+pub(crate) fn podman_turn() -> Option<Option<std::sync::MutexGuard<'static, ()>>> {
+    if holds_podman_seam() {
+        return Some(None);
+    }
+    match PODMAN_SEAM.try_lock() {
+        Ok(guard) => Some(Some(guard)),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(Some(e.into_inner())),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
 }
 
 #[cfg(test)]

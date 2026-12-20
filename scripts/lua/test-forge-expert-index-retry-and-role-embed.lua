@@ -15,12 +15,15 @@
 --               list: refused:expert-corpus:embed-model-not-served, no vectors
 --   4 KEYED     two builds with two served models publish two entries whose
 --               .model markers differ (the fingerprint carries the model)
+--   5 BUSY      the relay refuses four embeddings with its lane cap (429): the
+--               build waits and publishes every vector (2757-yndk)
+--   6 NEGATIVE  an embedder that only fails (500) still ends the build, typed
 -- Hermetic: real ensure_forge_spec_index (awk-cut from lib-common.sh), the real
 -- lib-embed-endpoint.sh and forge-expert-corpus.sh; curl, the chunker and the
 -- Lemonade /models + /embeddings endpoint are stubs.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-expert-index-retry-and-role-embed.lua
--- Verdict: ok:forge-expert-index-retry-and-role-embed:4 arms | violation:...:<n>-failed
+-- Verdict: ok:forge-expert-index-retry-and-role-embed:6 arms | violation:...:<n>-failed
 
 local NAME = "forge-expert-index-retry-and-role-embed"
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
@@ -100,24 +103,27 @@ out=""; while [ $# -gt 0 ]; do [ "$1" = --out ] && out="$2"; shift; done
 mkdir -p "$out"; echo '{"path":"docs/a.md","text":"alpha","content_hash":"h1"}' > "$out/chunks.jsonl"
 ]=])
 fs.write(REL .. "/lemonade.js", [=[
-const http=require("http");const list=(process.env.LIST||"").split(",").filter(Boolean);
+const http=require("http");const list=(process.env.LIST||"").split(",").filter(Boolean);let busy=+(process.env.BUSY||0);
 http.createServer((q,s)=>{let b="";q.on("data",d=>b+=d).on("end",()=>{s.setHeader("content-type","application/json");
 if(q.url.endsWith("/models"))return s.end(JSON.stringify({data:list.map(id=>({id}))}));
+if(process.env.DEAD){s.statusCode=500;return s.end("{}")}
+if(busy-->0){s.statusCode=429;s.setHeader("content-type","text/plain");return s.end("refused:lemonade-relay:lane-concurrency-cap")}
 const j=JSON.parse(b||"{}");s.end(JSON.stringify({data:(j.input||[]).map((t,i)=>({index:i,embedding:[t.length,j.model.length]}))}))})})
 .listen(+process.env.PORT,"127.0.0.1");]=])
 local port = 30000 + (time.now_ms() % 9000)
 fs.write(REL .. "/build.sh", table.concat({
     "#!/usr/bin/env bash",
     'cd "$1"; W="$PWD"; chmod 0755 planbin/tillandsias-plan',
-    'LIST="$4" PORT="$3" node lemonade.js & srv=$!',
+    'LIST="$4" PORT="$3" BUSY="${6:-0}" DEAD="${7:-}" node lemonade.js & srv=$!',
     'for i in $(seq 1 50); do curl -fsS -m 1 "http://127.0.0.1:$3/api/v1/models" >/dev/null 2>&1 && break; sleep 0.1; done',
     'export FORGE_EXPERTS_BIN_DIR="$W/planbin" TILLANDSIAS_CHEATSHEETS_IMAGE="$W/none" FORGE_SPEC_INDEX_ROOT="$W/index"',
     'export TILLANDSIAS_EXPERT_CORPUS_ROOT="$W/corpus" TILLANDSIAS_EMBED_ENDPOINT="http://127.0.0.1:$3/api/v1" TILLANDSIAS_EMBED_DOC_PREFIX=',
+    'export TILLANDSIAS_EMBED_RETRY_STEP_MS=20',
     'for m in $5; do TILLANDSIAS_EMBED_MODEL="$m" bash "$2/images/default/forge-expert-corpus.sh" build "$W/project"; done',
     'kill $srv 2>/dev/null; wait 2>/dev/null; exit 0',
 }, "\n") .. "\n")
-local function build(list, models, n)
-    local r = proc.run({ argv = { SH, W .. "/build.sh", W, ROOT, tostring(port + n), list, models }, timeout_ms = 120000 })
+local function build(list, models, n, busy, dead)
+    local r = proc.run({ argv = { SH, W .. "/build.sh", W, ROOT, tostring(port + n), list, models, tostring(busy or 0), dead or "" }, timeout_ms = 120000 })
     return (r.stdout or "") .. (r.stderr or "")
 end
 local o3 = build("Other-Embed", "Probe-Embed", 1)
@@ -133,6 +139,16 @@ for p in marks:gmatch("[^\n]+") do models[#models + 1] = text.trim(fs.read((p:gs
 table.sort(models)
 arm("4 KEYED two embed models publish two entries, each marked with its own model",
     #models == 2 and models[1] == "Embed-One" and models[2] == "Embed-Two", o4 .. " models=" .. table.concat(models, ","))
+
+proc.run({ argv = { "rm", "-rf", W .. "/index" } })
+local o5 = build("Probe-Embed", "Probe-Embed", 3, 4)
+arm("5 BUSY four lane-cap refusals are waited out and the index is published",
+    o5:find("ok:expert-corpus:built:1:", 1, true) ~= nil, o5)
+
+proc.run({ argv = { "rm", "-rf", W .. "/index" } })
+local o6 = build("Probe-Embed", "Probe-Embed", 4, 0, "1")
+arm("6 NEGATIVE an embedder that only fails still ends the build, typed",
+    o6:find("blocked:expert-corpus:embed-failed:", 1, true) ~= nil and o6:find("ok:expert-corpus:built", 1, true) == nil, o6)
 
 proc.run({ argv = { "rm", "-rf", W } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

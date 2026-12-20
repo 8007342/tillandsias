@@ -2153,3 +2153,77 @@ async fn get_health_carries_host_memory_and_ctx_when_a_meter_is_installed() {
         }
     }
 }
+
+/// 3010-7cev: an upstream that takes the request and stays silent, as Lemonade
+/// does while it reads a long prompt, then reports when its caller hangs up.
+#[tokio::test]
+async fn a_caller_that_leaves_before_the_first_token_frees_the_upstream() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut config = RelayConfig::tray_default();
+    config.upstream = listener.local_addr().unwrap();
+    let (got_tx, got_rx) = tokio::sync::oneshot::channel();
+    let (gone_tx, gone_rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        assert!(sock.read(&mut buf).await.unwrap() > 0);
+        let _ = got_tx.send(());
+        while matches!(sock.read(&mut buf).await, Ok(n) if n > 0) {}
+        let _ = gone_tx.send(());
+    });
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-1");
+    let catalog = Arc::new(StaticCatalog(vec![APPROVED.to_string()]));
+    let relay = Arc::new(Relay::new(config, lanes, catalog));
+    let (mut client, server) = tokio::io::duplex(64 * 1024);
+    let task = tokio::spawn(async move { relay.serve_connection(server).await });
+    let body = format!("{{\"model\":\"{APPROVED}\",\"stream\":true}}");
+    let raw = with_preamble(&cred, &post_json("/api/v1/chat/completions", &body, ""));
+    client.write_all(&raw).await.unwrap();
+    got_rx.await.unwrap();
+    drop(client);
+    let wait = std::time::Duration::from_secs(1);
+    assert!(
+        tokio::time::timeout(wait, gone_rx).await.is_ok(),
+        "the upstream connection outlived the caller"
+    );
+    assert!(tokio::time::timeout(wait, task).await.is_ok());
+}
+
+/// Bytes that arrive while the caller waits do not end its turn (3010-7cev).
+#[tokio::test]
+async fn bytes_sent_while_waiting_do_not_end_the_turn() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut config = RelayConfig::tray_default();
+    config.upstream = listener.local_addr().unwrap();
+    let (got_tx, got_rx) = tokio::sync::oneshot::channel();
+    let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        assert!(sock.read(&mut buf).await.unwrap() > 0);
+        let _ = got_tx.send(());
+        let _ = go_rx.await;
+        let _ = sock
+            .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndone")
+            .await;
+        let _ = sock.shutdown().await;
+    });
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-1");
+    let catalog = Arc::new(StaticCatalog(vec![APPROVED.to_string()]));
+    let relay = Arc::new(Relay::new(config, lanes, catalog));
+    // Smaller than what is sent below, so the write ends only once it is read.
+    let (mut client, server) = tokio::io::duplex(1024);
+    let task = tokio::spawn(async move { relay.serve_connection(server).await });
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let raw = with_preamble(&cred, &post_json("/api/v1/completions", &body, ""));
+    client.write_all(&raw).await.unwrap();
+    got_rx.await.unwrap();
+    client.write_all(&[b'x'; 8 * 1024]).await.unwrap();
+    go_tx.send(()).unwrap();
+    let mut out = Vec::new();
+    client.read_to_end(&mut out).await.unwrap();
+    assert!(text(&out).ends_with("done"), "{}", text(&out));
+    task.await.unwrap();
+}

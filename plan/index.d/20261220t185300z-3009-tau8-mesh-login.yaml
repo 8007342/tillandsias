@@ -1,0 +1,30 @@
+packets:
+  - packet_id: mesh-login-joins-this-host-to-the-fleet-cloudflare-mesh
+    order: 3009-tau8
+    title: "tillandsias --mesh-login: open the Mesh add-node page, read the node token with no echo into Vault, start tillandsias-warp (cloudflare/mesh) in its own namespace behind a firewall admitting only TCP 48650, record mesh_ip; --mesh-logout, --mesh-status"
+    status: in_progress
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [1506-euvq, 1506-t97c, 1506-32k5]
+    owned_files:
+      - openspec/changes/cloudflare-login-and-fleet-vpn/specs/fleet-vpn/spec.md
+      - openspec/changes/cloudflare-login-and-fleet-vpn/design.md
+      - openspec/changes/cloudflare-login-and-fleet-vpn/tasks.md
+      - openspec/changes/cloudflare-login-and-fleet-vpn/proposal.md
+    verifiable_closure: "litmus:mesh-login-fake-podman-and-vault (the five spec scenarios on fakes, red on trunk where --mesh-login does not exist) plus the live yoga join recording a 1506-euvq outcome"
+    context: |
+      Operator direction relayed by macuahuitl-fedora 2026-12-20: one command, prompts only for the token, stores it in Vault,
+      does every other step to join this host to the fleet's Cloudflare Mesh; other hosts follow; routing over the mesh is doris's #2697.
+      Interface agreed with doris (separate namespace, no forwarding, SRCNAT_ENABLED=false, mesh_ip in the peer file, msg.sock
+      events up/down/address-changed plus current state on connect, firewall: established,related, then new TCP 48650, drop; forward drop).
+      Launch line base from lenovinha (never run). Hard rules: token no-echo, Vault only, podman secret removed after start;
+      no Cloudflare root certificate; no sudo or layering; nothing listening until access rules; no new .sh/.py, no jq.
+      Open: the operator has not yet accepted the cloudflare/mesh image's terms, so nothing is pulled until they do.
+    exit_criteria:
+      - "the spec delta, design amendment and tasks 7.4-7.5 are on trunk (this PR)"
+      - "--mesh-login/--mesh-logout/--mesh-status pass the fake-podman/fake-Vault scenarios, each red on trunk"
+      - "a live join on yoga with the operator's token records one 1506-euvq outcome and an intact firewall after enrolment"
+    events:
+    - {type: filed, ts: "2026-12-20T18:53:00Z", host: yoga, summary: "operator-approved --mesh-login, owned end to end by yoga"}
