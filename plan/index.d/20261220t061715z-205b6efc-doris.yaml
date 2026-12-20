@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: fleet-hosts-lists-bare-metal-doris
+    field: status
+    value: completed
+    ts: "2026-12-20T06:17:15Z"
+    host: doris
+
+events:
+  - packet_id: fleet-hosts-lists-bare-metal-doris
+    event:
+      type: completed
+      ts: "2026-12-20T06:17:15Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 295e54d31
+  - packet_id: fleet-hosts-lists-bare-metal-doris
+    event:
+      type: note
+      ts: "2026-12-20T06:17:15Z"
+      host: doris
+      summary: |-
+        doris is in packet_discipline.fleet_hosts and claims rows with --host doris; a claim from an unlisted host is still refused with unknown-host
