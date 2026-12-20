@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: in-the-wsl2-builder-distro-a-spec-run-executes-only-the-first-bound-litmus-and-reports-pass-so-a-green-spec-there-vouches-for-one-test-of-twenty-four
+    field: status
+    value: completed
+    ts: "2026-12-20T05:37:37Z"
+    host: doris
+
+events:
+  - packet_id: in-the-wsl2-builder-distro-a-spec-run-executes-only-the-first-bound-litmus-and-reports-pass-so-a-green-spec-there-vouches-for-one-test-of-twenty-four
+    event:
+      type: completed
+      ts: "2026-12-20T05:37:37Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 2474b2fea
+  - packet_id: in-the-wsl2-builder-distro-a-spec-run-executes-only-the-first-bound-litmus-and-reports-pass-so-a-green-spec-there-vouches-for-one-test-of-twenty-four
+    event:
+      type: note
+      ts: "2026-12-20T05:37:37Z"
+      host: doris
+      summary: |-
+        no longer happens. Measured in tillandsias-build, pre-build instant: inference-container accounts for 22 of 22 bound tests, local-web-preview 20 of 20, tillandsias-vault 17 of 17, and a skipped test is named. The two specs first reported, with --select-only (the same loop, no test run): meta-orchestration 34 of 34, dev-build 17 of 17. I did not find which commit fixed it
