@@ -1772,7 +1772,6 @@ TOOLS_JSON
                             and . != "limit"
                         )] | length == 0)
                         and ((has("status") | not) or (
-                        and ((has("traceparent") | not) or ((.traceparent|type)=="string"))
                             (.status | type) == "string" and (.status | length) > 0
                         ))
                         and ((has("pickup_role") | not) or (
@@ -1976,6 +1975,7 @@ TOOLS_JSON
                         and ((has("row") | not) or ((.row|type)=="string" and (.row|length)>0))
                         and ((has("in_reply_to") | not) or ((.in_reply_to|type)=="string" and (.in_reply_to|length)>0))
                         and ((has("id") | not) or ((.id|type)=="string" and (.id|length)>0))
+                        and ((has("traceparent") | not) or ((.traceparent|type)=="string"))
                         and ((has("ttl") | not) or ((.ttl|type)=="number" and (.ttl|floor)==.ttl))
                     ' >/dev/null 2>&1; then
                         invalid_params=1

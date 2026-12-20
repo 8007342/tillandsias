@@ -22,6 +22,8 @@
 --                 a fresh server per request could never see a stale path
 --  10 agents      fleet_agents lists a live roster entry and leaves out an expired one
 --  11 trace       msg_send carries a traceparent beside the body to msg_recv, and drops a bad one
+--  12 validators  a valid plan_query still answers (its check is in the same file), and msg_send
+--                 refuses a traceparent that is not a string
 --
 -- Verdict: ok:fleet-msg-mcp:<n>/<n> | violation:fleet-msg-mcp:<n>-failed
 
@@ -140,7 +142,7 @@ local function agent(h, exp) return "- address: " .. H .. "/b-default\n  harness
 fs.write(W.rel .. "/state/tillandsias/msg/lanes/a-default/agents.yaml", agent("codex", "2999-01-01T00:00:00Z") .. agent("claude", "2026-01-01T00:00:00Z"))
 got = call("fleet_agents", "{}")
 -- The default-target guard also runs this with ./target/release, which can be older than the checkout.
--- The litmus pins 11/11, so a current binary that loses the verb is still red there.
+-- The litmus pins 12/12, so a current binary that loses the verb is still red there.
 if has(got, "refused:msg:unknown-verb:agents") then
     log.raw("note: arm 10 not run: this plan binary is older than `msg agents`")
 else
@@ -155,7 +157,7 @@ local function traced(tp)
     return r, tid, tid and fs.read(OUTBOX .. "/new/" .. tid) or ""
 end
 local sent, tid, mail = traced(TP)
--- An older ./target/release binary, as for arm 10; the litmus pins 11/11.
+-- An older ./target/release binary, as for arm 10; the litmus pins 12/12.
 if has(sent, "unknown-flag:--traceparent") then
     log.raw("note: arm 11 not run: this plan binary is older than `msg send --traceparent`")
 else
@@ -167,6 +169,12 @@ else
     T:arm("11 trace: a traceparent reaches msg_recv beside the body, and a bad one is dropped with the message still sent",
         has(seen, " traceparent=" .. TP) and bid ~= nil and has(bmail, "FYI:2995-5qfh:trace") and not has(bmail, "traceparent"), sent .. " / " .. seen .. " / " .. bad .. " / " .. bmail)
 end
+
+-- 12 (2995-5qfh): the traceparent check once landed inside plan_query's validator and refused every query
+local q12, vq, rawq = call("plan_query", '{"status":"ready","limit":1}')
+local _, vt, rawt = call("msg_send", '{"to":["' .. H .. '/b-default"],"body":"FYI:x:y","traceparent":7}')
+T:arm("12 validators: plan_query answers a valid query, and msg_send refuses a traceparent that is not a string",
+    vq.error == nil and q12:sub(1, 1) == "[" and vt.error ~= nil and vt.error.code == -32602, rawq:sub(1, 300) .. " / " .. rawt:sub(1, 300))
 
 -- 8
 local _, v8, raw8 = call("msg_send", '{"body":"FYI:x:y"}')
