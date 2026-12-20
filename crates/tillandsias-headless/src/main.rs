@@ -77,6 +77,8 @@ mod capability;
 /// --debug and on every platform, so it must not sit behind a feature gate.
 // 1991-dovl: dev-build overlay over the compiled-in studio tables.
 mod dev_overlay;
+// @trace order:3001-mpym: the host-only flag for a project's agent roles.
+mod agent_roles_flag;
 mod egress;
 mod fs_stall;
 mod host_identity;
@@ -6540,6 +6542,8 @@ fn build_stack_common_args(
     args.extend(proxy_env_args());
     // ORDER 2863-wyby: the forge is told which host it runs on.
     args.extend(host_identity::forge_env_args());
+    // 3001-mpym: dark; nothing is added while the flag is off.
+    args.extend(agent_roles_flag::forge_env_args());
     args.extend([
         "--env".into(),
         "PATH=/usr/local/bin:/usr/bin".into(),
@@ -12343,6 +12347,8 @@ fn build_opencode_forge_args(
     args.extend(proxy_env_args_for("default"));
     // ORDER 2863-wyby: the forge is told which host it runs on.
     args.extend(host_identity::forge_env_args());
+    // 3001-mpym: dark; nothing is added while the flag is off.
+    args.extend(agent_roles_flag::forge_env_args());
     args.extend([
         "--env".into(),
         "PATH=/usr/local/bin:/usr/bin".into(),

@@ -8,8 +8,8 @@ Nothing is built. Rows are filed from this list.
 - [x] 2. `tillandsias-plan roles check`: the schema, the refusals, the path rule, the call graph. Fixture with one arm for
       each refusal. Size M.
 - [x] 3. `tillandsias-plan roles render` for Claude Code and OpenCode, as a pure function with recorded outputs. Size M.
-- [ ] 4. The two entrypoints write the rendered roles at start, behind a host-only flag that is off, with an off-proof
-      test and a row that carries the flag's deadline. Size M.
+- [x] 4. The two entrypoints write the rendered roles at start, behind a host-only flag that is off, with an off-proof
+      test and a row that carries the flag's deadline. Size M. The flag is `TILLANDSIAS_AGENT_ROLES`; see design.md section 6.
 - [ ] 5. First-turn cost: count roles in the OpenCode first-turn measurement and put them first in each slim tier's drop
       order. Size S.
 - [ ] 6. The Lean project declares its planner and prover, and one problem is run with them. The operator turns the flag

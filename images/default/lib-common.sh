@@ -4409,6 +4409,44 @@ ensure_openspec_pinned() {
 # tool. Hence: run init only when there is nothing of that tool's set to
 # rewrite. Moving the generated set to a new CLI version is a deliberate
 # `openspec update` + commit, never a side effect of launching.
+# agent_roles_install <harness> <config> <target> — a project's agent roles
+# (openspec/changes/project-agent-roles, task 4; order 3001-mpym), written to
+# the harness's own folder or config, never into the checkout.
+# DARK: nothing happens unless the host passed TILLANDSIAS_AGENT_ROLES=1
+# (crates/tillandsias-headless/src/agent_roles_flag.rs), and nothing when the
+# project has no .tillandsias/agent-roles.yaml. A file or agent of the same
+# name is kept. Fail soft: note: lines only, return 0.
+agent_roles_install() {
+    local harness="$1" config="$2" target="$3" root="${PROJECT_DIR:-}" plan lua="" c dir native="" line
+    [ "${TILLANDSIAS_AGENT_ROLES:-}" = 1 ] || return 0
+    [ -n "$root" ] && [ -f "$root/.tillandsias/agent-roles.yaml" ] || return 0
+    plan="${TILLANDSIAS_PLAN_BIN:-$(command -v tillandsias-plan 2>/dev/null)}"
+    [ -n "$plan" ] || { echo "note:agent-roles:no-plan-binary"; return 0; }
+    for c in "${BASH_SOURCE[0]%/*}/lua/forge-agent-roles-facts.lua" /usr/local/lib/tillandsias/lua/forge-agent-roles-facts.lua; do
+        if [ -r "$c" ]; then lua="$c"; break; fi
+    done
+    [ -n "$lua" ] || { echo "note:agent-roles:helper-missing"; return 0; }
+    # The project's own agents win over a role of the same name.
+    for c in "$root"/.claude/agents/*.md "$root"/.opencode/agent/*.md "$root"/.opencode/agents/*.md; do
+        if [ -f "$c" ]; then c="${c##*/}"; native="$native${c%.md}"$'\n'; fi
+    done
+    dir="$(mktemp -d "${TMPDIR:-/tmp}/agent-roles.XXXXXX")" || return 0
+    AGENT_ROLES_HARNESS="$harness" AGENT_ROLES_CONFIG="$config" AGENT_ROLES_NATIVE="$native" \
+        "$plan" script run --helper "$lua" > "$dir/facts" 2>/dev/null || true
+    IFS= read -r line < "$dir/facts" || line=""
+    case "$line" in
+        "{"*) ;;
+        *) echo "note:agent-roles:no-facts (${line:-helper gave no output})"; rm -rf "$dir"; return 0 ;;
+    esac
+    "$plan" roles render --harness "$harness" --facts "$dir/facts" --write-to "$target" --root "$root" \
+        > "$dir/out" 2> "$dir/err" || true
+    while IFS= read -r line; do [ -n "$line" ] && echo "$line"; done < "$dir/err"
+    IFS= read -r line < "$dir/out" || line=""
+    echo "${line:-note:agent-roles:not-written}"
+    rm -rf "$dir"
+    return 0
+}
+
 openspec_init_if_absent() {
     local dir="${1:-}" tool="${2:-}" out
     [ -n "$dir" ] && [ -n "${OS_BIN:-}" ] && [ -x "$OS_BIN" ] || return 0
