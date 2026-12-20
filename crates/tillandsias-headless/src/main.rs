@@ -30776,17 +30776,7 @@ mod tests {
         assert_eq!(shutdown_escalation_targets(enclave()).len(), 4);
         // A, the owner, still sweeps its own enclave on exit.
         drop(run_a);
-        crate::tray_presence::wait_released(&dir);
-        // 2000-envt: owner_elsewhere probes by taking the lock, and a process
-        // a parallel test forks during that probe keeps the lock until it
-        // execs, so one probe can still read "held". Ask until it clears
-        // (bounded, as wait_released is); a real holder never would.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        let mut owner = crate::tray_presence::owner_elsewhere(&dir);
-        while owner.is_some() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            owner = crate::tray_presence::owner_elsewhere(&dir);
-        }
+        let owner = crate::tray_presence::owner_elsewhere(&dir);
         assert_eq!(shutdown_targets_for(enclave(), owner).len(), 4);
         let _ = std::fs::remove_dir_all(&dir);
     }
