@@ -70,7 +70,8 @@ mod tests {
     /// (path, length, FNV-1a 64), NOT the live tree. The gate restages
     /// git-ignored files under images/ (policy-bin/.stamp, the router sidecar)
     /// between this crate's compile and its test run, and a live-tree compare
-    /// went red only inside ./build.sh --check. Keeping the embed current with
+    /// went red only inside ./build.sh --check. Each source must still lie
+    /// inside THIS checkout, so a binary built from another one fails. Keeping the embed current with
     /// the tree is cargo's rerun-if-changed, which build.rs emits per asset.
     #[cfg(not(feature = "from-source"))]
     #[test]
@@ -84,8 +85,19 @@ mod tests {
             EMBEDDED_BUILD_SNAPSHOT.len(),
             "embedded count differs from what build.rs collected"
         );
-        for (s, (path, len, hash)) in served.iter().zip(EMBEDDED_BUILD_SNAPSHOT) {
+        // memo 2984-hbht: a shared CARGO_TARGET_DIR once compiled ANOTHER
+        // checkout's assets into this crate. Every source must be this one's.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("checkout root");
+        for (s, (path, source, len, hash)) in served.iter().zip(EMBEDDED_BUILD_SNAPSHOT) {
             assert_eq!(s.path, *path);
+            assert!(
+                inside(&root, source),
+                "{path} was embedded from {source}, outside this checkout {}",
+                root.display()
+            );
             assert_eq!(s.bytes.len(), *len, "{path}");
             assert_eq!(fnv1a64(s.bytes), *hash, "{path}");
         }
@@ -99,6 +111,27 @@ mod tests {
             assert!(served.iter().any(|a| a.path == p), "{p} is not served");
         }
         println!("ok:embedded-assets-serve-without-source:{}", served.len());
+    }
+
+    /// Whether an embedded source lies inside `root` (canonical when it exists).
+    fn inside(root: &std::path::Path, source: &str) -> bool {
+        let src = std::path::Path::new(source);
+        src.canonicalize()
+            .unwrap_or_else(|_| src.to_path_buf())
+            .starts_with(root)
+    }
+
+    /// memo 2984-hbht: the check catches a source from a sibling checkout,
+    /// including one whose name only extends this root's.
+    #[test]
+    fn a_source_from_another_checkout_is_caught() {
+        let root = std::path::Path::new("/w/tillandsias");
+        assert!(inside(root, "/w/tillandsias/images/default/Containerfile"));
+        assert!(!inside(
+            root,
+            "/w/tillandsias-wt-2949-5itv/images/default/policy-bin/.stamp"
+        ));
+        assert!(!inside(root, "/elsewhere/images/x"));
     }
 
     fn fnv1a64(bytes: &[u8]) -> u64 {

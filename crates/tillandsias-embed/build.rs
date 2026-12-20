@@ -200,13 +200,14 @@ fn main() {
     // test compares the binary with THIS snapshot and never with a tree a
     // later gate step may have restaged (policy-bin, the router sidecar).
     let mut snapshot = String::from(
-        "#[cfg(test)]\npub(crate) const EMBEDDED_BUILD_SNAPSHOT: &[(&str, usize, u64)] = &[\n",
+        "#[cfg(test)]\npub(crate) const EMBEDDED_BUILD_SNAPSHOT: &[(&str, &str, usize, u64)] = &[\n",
     );
     for asset in &assets {
         let bytes = fs::read(&asset.source).unwrap();
         snapshot.push_str(&format!(
-            "    ({:?}, {}, {}),\n",
+            "    ({:?}, {:?}, {}, {}),\n",
             asset.dest,
+            asset.source.to_string_lossy(),
             bytes.len(),
             fnv1a64(&bytes)
         ));
