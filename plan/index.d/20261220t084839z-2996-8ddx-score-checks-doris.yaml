@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: score-checks-refuses-input-it-cannot-score
+    order: 2996-8ddx
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [rust, gates]
+    related: [977-j6qu, 977-56fd]
+    owned_files: [crates/tillandsias-plan/src/obligation.rs, crates/tillandsias-plan/src/main.rs]
+    title: "score-checks gives a clean score for input it cannot score, and can hide a failed check"
+    context: |
+      Reported by the coordinator from the Lean forge, 2026-12-20. Reproduced the same day on Windows with a
+      trunk binary; each of these exits 0 with regime monotone:
+      - weights that overflow u64 wrap (18446744073709551615 + 1 scores 0/0)
+      - a verdict other than pass or fail is scored as a fail
+      - a repeated id keeps its pass, so "a 1 pass" then "a 1 fail" scores 1/1
+      - empty input scores 0/0, as does a list whose weights are all 0
+      - found while reproducing: a line that is not UTF-8 ends the reading, so the failures after it are lost
+        ("a 1 pass", a bad byte, "c 9 fail" scores 1/1)
+    next_action: "move the parsing into obligation.rs as a function that returns a score or a named refusal, with one test for each case"
+    exit_criteria:
+      - "each input above exits 2 with a verdict that names the cause"
+      - "valid input prints the same JSON as before"
+      - "local-ci.sh does not report a pass when nothing was measured"
+    verifiable_closure: "litmus:score-checks-refusals"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T08:48:39Z", host: doris, summary: "four bugs reported by the coordinator, a fifth found while reproducing them"}
