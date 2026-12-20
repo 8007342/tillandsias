@@ -1,4 +1,4 @@
--- @trace order:767-nkkq, order:2312-d2gf, order:2952-5rcx, order:2965-g4cx, order:2957-d7vr, spec:default-image
+-- @trace order:767-nkkq, order:2312-d2gf, order:2952-5rcx, order:2965-g4cx, order:2957-d7vr, order:2980-spf4, spec:default-image
 --
 -- test-harness-supervisor.lua — hermetic arms for images/default/
 -- harness-supervisor.sh. Each one runs the real script on this host with a
@@ -18,13 +18,17 @@
 --     prompt), then DONE stops it; BLOCKED: <reason> stops with the reason; the
 --     cap ends in a named give-up; two idle continuations trip the stall guard;
 --     any other exit stops; an unreadable store never continues; the exit-1
---     recovery still runs beside it on its own counter
+--     recovery still runs beside it on its own counter; (2980-spf4) the cap and
+--     the stall exit 4, BLOCKED exits 5, DONE exits 0
 --  10 the real reader (opencode-session-tail) reads a 1.19.6-shaped store, or
---     without sqlite3 refuses (exit 3) so nothing continues blind
+--     without sqlite3 refuses (exit 3) so nothing continues blind; (2980-spf4)
+--     10b a newer child-session message is ignored, 10c several text parts print
+--     in order (synthetic left out) so the token must end the last one, 10d no
+--     sqlite3 on PATH exits 3, 10e no db exits 3
 --   7 the entrypoints and the image are wired, and the matcher reds on a copy
 --     with the supervisor stripped (634-39ik)
 --
--- Verdict: ok:harness-supervisor:21 arms | violation:harness-supervisor:<n>-failed
+-- Verdict: ok:harness-supervisor:25 arms | violation:harness-supervisor:<n>-failed
 
 local fixture = require "common.fixture"
 local T = fixture.new("harness-supervisor")
@@ -155,19 +159,19 @@ T:arm("9a an exit 0 without a token continues with --continue <idle prompt>, ann
     and line(r9.stdout, "note:harness-idle-continue:1/5:harness=testh") and line(r9.stderr, "note:harness-idle-continue:1/5:harness=testh")
     and line(r9.stdout, "note:harness-done:harness=testh"), why9)
 r9, runs9, why9 = idle("i2", { "0|1|tried twice\\n> **BLOCKED:** no GH_TOKEN in the vault" })
-T:arm("9b BLOCKED: <reason> stops at once with the reason",
-    r9.code == 0 and #runs9 == 1 and line(r9.stdout, "note:harness-blocked:no GH_TOKEN in the vault")
+T:arm("9b BLOCKED: <reason> stops at once with the reason, exit 5",
+    r9.code == 5 and #runs9 == 1 and line(r9.stdout, "note:harness-blocked:no GH_TOKEN in the vault")
     and not said(r9):find("idle-continue", 1, true), why9)
 r9, runs9, why9 = idle("i3", { "0|1|a", "0|1|b", "0|1|c", "0|1|d" }, { HARNESS_IDLE_CONTINUE_MAX = "2" })
-T:arm("9c the cap ends it with a named give-up (2 continues, 3 runs, never a 4th)",
-    #runs9 == 3 and line(r9.stdout, "note:harness-idle-continue:2/2:harness=testh")
+T:arm("9c the cap ends it with a named give-up, exit 4 (2 continues, 3 runs, never a 4th)",
+    r9.code == 4 and #runs9 == 3 and line(r9.stdout, "note:harness-idle-continue:2/2:harness=testh")
     and line(r9.stdout, "fail:harness-idle-continue-exhausted:harness=testh:attempts=2")
     and line(r9.stderr, "fail:harness-idle-continue-exhausted:harness=testh:attempts=2"), why9)
 r9, runs9, why9 = idle("i4", { "0|4|half way", "0|0|half way", "0|0|half way", "0|0|half way", "0|1|DONE" })
 local r9n, runs9n, why9n = idle("i4n", { "0|4|half way", "0|0|half way", "0|3|half way", "0|0|step 3 done", "0|1|DONE" })
 T:arm("9d the stall guard: two continuations in a row with no tool call and no new text stop it; one with either does not",
-    #runs9 == 3 and line(r9.stdout, "fail:harness-idle-continue-stalled:harness=testh:attempts=2")
-    and #runs9n == 5 and line(r9n.stdout, "note:harness-done:harness=testh") and not said(r9n):find("stalled", 1, true),
+    r9.code == 4 and #runs9 == 3 and line(r9.stdout, "fail:harness-idle-continue-stalled:harness=testh:attempts=2")
+    and r9n.code == 0 and #runs9n == 5 and line(r9n.stdout, "note:harness-done:harness=testh") and not said(r9n):find("stalled", 1, true),
     why9 .. " | " .. why9n)
 r9, runs9, why9 = idle("i5", { "0|1|a", "3|0|b", "0|1|DONE" })
 local r9u, runs9u, why9u = idle("i5u", { "0|1|a", "0|1|DONE" }, nil, 3)
@@ -185,32 +189,57 @@ T:arm("9g off (max 0): an exit 0 is one launch and silent", r9.code == 0 and #ru
 
 -- 10 the real reader.
 local READER = ROOT .. "/images/default/opencode-session-tail.sh"
+local function rd(mode, since, db, extra)
+    local e = { TILLANDSIAS_OPENCODE_DB = db or (W.abs .. "/oc.db") }
+    for k, v in pairs(extra or {}) do e[k] = v end
+    local rr = T:run{ SH, READER, mode, since, env_unset = DROP, timeout_ms = 10000, env = e }
+    return rr.code, rr.stdout or ""
+end
+-- 10d/10e run everywhere: PATH is an empty dir, then a db path that is not there.
+-- nobin holds only the shell (and env), so the run starts but sqlite3 is not found.
+fs.write(W.rel .. "/mknobin.sh", 'mkdir -p "$1" && for b in bash sh env; do p=$(command -v "$b") && ln -sf "$p" "$1/$b"; done\n')
+T:run{ SH, W.abs .. "/mknobin.sh", W.abs .. "/nobin", timeout_ms = 10000 }
+local cd, _ = rd("text", "0", nil, { PATH = W.abs .. "/nobin" })
+local ce, _ = rd("text", "0", W.abs .. "/none.db")
+local ce2, _ = rd("tools", "0", W.abs .. "/none.db")
 fs.write(W.rel .. "/has-sqlite.sh", "command -v sqlite3 >/dev/null\n")
 if T:run{ SH, W.abs .. "/has-sqlite.sh", timeout_ms = 10000 }.code ~= 0 then
     local rr = T:run{ SH, READER, "text", "0", env_unset = DROP, timeout_ms = 10000, env = { TILLANDSIAS_OPENCODE_DB = W.abs .. "/none.db" } }
     T:arm("10 the reader without sqlite3 refuses (exit 3), so nothing continues blind", rr.code == 3, "rc=" .. tostring(rr.code))
+    T:arm("10b (no sqlite3 on this host) the child-session arm refuses too (exit 3)", rr.code == 3, "rc=" .. tostring(rr.code))
+    T:arm("10c (no sqlite3 on this host) the multi-text-part arm refuses too (exit 3)", rr.code == 3, "rc=" .. tostring(rr.code))
 else
     fs.write(W.rel .. "/oc.sql", table.concat({
         "CREATE TABLE session(id text, parent_id text);",
         "CREATE TABLE message(id text, session_id text, time_created integer, data text);",
         "CREATE TABLE part(id text, message_id text, session_id text, time_created integer, data text);",
-        "INSERT INTO session VALUES('s1', NULL), ('s2', 's1');",
+        "INSERT INTO session VALUES('s1', NULL), ('s2', 's1'), ('s3', NULL);",
         [[INSERT INTO message VALUES('m0','s1',500,'{"role":"assistant"}'), ('m1','s1',2000,'{"role":"user"}'), ('m2','s1',3000,'{"role":"assistant"}'), ('m3','s2',4000,'{"role":"assistant"}');]],
         [[INSERT INTO part VALUES('p0','m0','s1',500,'{"type":"text","text":"old DONE"}'), ('p1','m2','s1',3001,'{"type":"text","text":"table"}'), ('p2','m2','s1',3002,'{"type":"tool","tool":"bash"}'), ('p3','m2','s1',3003,'{"type":"text","text":"BLOCKED: x"}'), ('p4','m3','s2',4001,'{"type":"text","text":"subagent DONE"}'), ('p5','m3','s2',4002,'{"type":"tool","tool":"read"}');]],
     }, "\n") .. "\n")
+    -- 10c, its own store: one root message, three text parts (the middle one synthetic), DONE not last.
+    fs.write(W.rel .. "/oc2.sql", fs.read(W.rel .. "/oc.sql") .. table.concat({
+        [[INSERT INTO message VALUES('m5','s3',6000,'{"role":"assistant"}');]],
+        [[INSERT INTO part VALUES('q2','m5','s3',6003,'{"type":"text","text":"wrap up"}'), ('q1','m5','s3',6001,'{"type":"text","text":"DONE"}'), ('qs','m5','s3',6002,'{"type":"text","text":"injected","synthetic":true}');]],
+    }, "\n") .. "\n")
     fs.write(W.rel .. "/mkdb.sh", 'sqlite3 "$1" < "$2"\n')
     T:run{ SH, W.abs .. "/mkdb.sh", W.abs .. "/oc.db", W.abs .. "/oc.sql", timeout_ms = 10000 }
-    local function rd(mode, since)
-        local rr = T:run{ SH, READER, mode, since, env_unset = DROP, timeout_ms = 10000, env = { TILLANDSIAS_OPENCODE_DB = W.abs .. "/oc.db" } }
-        return rr.code, rr.stdout or ""
-    end
+    T:run{ SH, W.abs .. "/mkdb.sh", W.abs .. "/oc2.db", W.abs .. "/oc2.sql", timeout_ms = 10000 }
     local c1, t1 = rd("text", "1000")
     local c2, n2 = rd("tools", "1000")
     local c3, t3 = rd("text", "5000")
     T:arm("10 the reader returns the newest ROOT-session assistant text since <ms>, and counts tool parts",
         c1 == 0 and t1 == "table\nBLOCKED: x\n" and c2 == 0 and text.trim(n2) == "2" and c3 == 0 and t3 == "",
         ("%s[%s] %s[%s] %s[%s]"):format(c1, t1, c2, n2, c3, t3))
+    local c4, t4 = rd("text", "3500")
+    T:arm("10b a newer child-session (parent_id set) message never supplies the text",
+        c4 == 0 and t4 == "" and not t1:find("subagent", 1, true), ("%s[%s]"):format(c4, t4))
+    local c5, t5 = rd("text", "5500", W.abs .. "/oc2.db")
+    T:arm("10c several text parts print in order, synthetic left out, so DONE before the last part is no token",
+        c5 == 0 and t5 == "DONE\nwrap up\n", ("%s[%s]"):format(c5, t5))
 end
+T:arm("10d no sqlite3 on PATH: exit 3", cd == 3, "rc=" .. tostring(cd))
+T:arm("10e no db: exit 3 (text and tools)", ce == 3 and ce2 == 3, "rc=" .. tostring(ce) .. "/" .. tostring(ce2))
 -- 8c (2965-g4cx) after a context overflow the session is NOT continued: the
 --   same command runs in a FRESH session (no --continue) with the handoff, the
 --   ORIGINAL prompt and the tail, announced as a reseed; the overflowed context

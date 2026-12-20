@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: nine-hand-rolled-length-prefixed-framing-copies
+    field: next_action
+    value: 'Every lane is migrated: Windows landed in 975332f3e (#2650), and the ratchet baseline has no pending row left. Two items remain. (1) The detector cannot tell a disk-format header from wire framing: it counts every u32::from_be_bytes, so the QCOW2 read in qcow2.rs needs a keep row. Narrow it to a decode that feeds a length-bounded body read, and do not rely on the changed detector as a gate in the same change. (2) The coordinator still has to decide exit criterion 1, which cannot be met as written because the keep rows are deliberate. Criterion 2 is met by control_frame_codec().'
+    ts: "2026-12-20T01:57:17Z"
+    host: doris
+    replaces_sha256: "2c8171e5a64c5b35cf706890deae931bee828c664cfa61a52d46c5bf90f0fe0a"
+
+events:
+  - packet_id: nine-hand-rolled-length-prefixed-framing-copies
+    event:
+      type: note
+      ts: "2026-12-20T01:57:17Z"
+      host: doris
+      summary: |-
+        the Windows lane landed; only the detector and the criterion decision are left
