@@ -138,7 +138,11 @@ scenario("litmus-command-dotslash-interpreter-ok", 0, OK, '    command: "bash ./
 
 -- 887-bz88: executable in the INDEX, not in the WORKTREE (a temp-file rewrite drops
 -- the bit before staging): refused, naming chmod +x, not update-index.
-do
+local WANT_COMPARED = 16
+if not fixture.keeps_modes() then
+    out.line("skip: worktree-only-nonexec-refused: this host keeps no unix file modes (Windows)")
+    WANT_COMPARED = WANT_COMPARED - 1
+else
     local d = new_repo("worktree-only-nonexec")
     fs.write(d.rel .. "/scripts/caller.sh", "#!/usr/bin/env bash\nscripts/target.sh\n")
     T:must{ "git", "-C", d.abs, "add", "-A" }
@@ -156,7 +160,7 @@ end
 
 -- PARITY over every scenario above.
 ran[#ran + 1] = "lua-sh-parity"
-if #mismatches == 0 and compared >= 16 then
+if #mismatches == 0 and compared >= WANT_COMPARED then
     out.line("PASS  lua-sh-parity (" .. compared .. " scenarios, rc and stdout identical)")
 else
     out.line("FAIL  lua-sh-parity: compared=" .. compared .. " " .. table.concat(mismatches, " | "))

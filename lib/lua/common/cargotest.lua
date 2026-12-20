@@ -39,6 +39,8 @@ function C:build(package, ...)
     local paths = {}
     for i, b in ipairs{ ... } do
         paths[i] = target .. "/debug/" .. b
+        -- Rust's own file checks need the .exe that Git Bash's `test` adds by itself.
+        if fixture.posix_shell() ~= "bash" then paths[i] = paths[i] .. ".exe" end
         if self.T:run{ "test", "-x", paths[i] }.code ~= 0 then self.T:refuse("binary-missing", paths[i]) end
     end
     return table.unpack(paths)

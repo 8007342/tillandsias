@@ -1,4 +1,4 @@
--- @env PATH HOME
+-- @env PATH HOME OS
 -- @trace order:1030-i2p8, order:2277-7trt
 --
 -- test-plan-binary-locus-native.lua — the probe must resolve the artefact NATIVE
@@ -18,7 +18,8 @@
 -- TILLANDSIAS_PLAN_BIN and CARGO_TARGET_DIR first, and the gate exports them (1258-tpkz;
 -- #1446 evicted on it), so both are planted at a runnable decoy and unset before the probe.
 --
---   1 NATIVE   both runnable: the probe resolves the extensionless artefact
+--   1 NATIVE   both runnable: the probe resolves the extensionless artefact, or on
+--              native Windows the .exe, which is the native one there (1508-7s4w)
 --   2 CONTROL  the OLD candidate order picks the .exe on the SAME tree; without
 --              it arm 1 only says a list is in some order
 --   3 OTHER    the ELF cannot execute (the Windows side): falls through to the .exe
@@ -62,9 +63,10 @@ done
 ]]
 local function ends(s, x) return s:sub(-#x) == x end
 
+local NATIVE = env.get("OS") == "Windows_NT" and REL .. ".exe" or REL
 local got = sh(PROBE)
 T:arm("1 NATIVE with both artefacts runnable, the probe resolves the locus-native one",
-    ends(got, REL) and text.contains(got, S.abs:match("[^/]+$")), "got=[" .. got .. "]")
+    ends(got, NATIVE) and text.contains(got, S.abs:match("[^/]+$")), "got=[" .. got .. "]")
 local old = sh(OLD)
 T:arm("2 CONTROL the pre-fix order picks the .exe on this same tree", ends(old, "tillandsias-plan.exe"), "got=[" .. old .. "]")
 fs.write(S.rel .. REL, "\127ELF not-runnable-here\n")

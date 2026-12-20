@@ -23,6 +23,7 @@ local ARMS = {
     "github_token_auto_rotation_refresh_expiry_warns_once_a_day",
 }
 local E = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = env.get("HOME") or "" }
+if fixture.posix_shell() ~= "bash" then T:skip("windows-cannot-build-the-unix-only-features-tray-and-listen-vsock") end
 if proc.run{ argv = { "which", "cargo" }, env = E }.code ~= 0 then T:skip("no-cargo") end
 
 local r = T:run{ "cargo", "test", "-p", "tillandsias-headless", "--features", "tray,listen-vsock", "--bins",

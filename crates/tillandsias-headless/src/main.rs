@@ -12712,6 +12712,8 @@ fn build_opencode_forge_args(
     // TILLANDSIAS_MSG_LANE and TILLANDSIAS_MSG_HOST so `tillandsias-plan msg`
     // inside names itself. The mover attributes by this mount.
     if let Some(lane) = msg_serve::prepare_forge_lane(project_name, raw_instance.as_deref()) {
+        let container = forge_container_name(project_name);
+        lane.announce(&container, mode.agent_identity(), project_name);
         args.extend(lane.podman_args());
     }
     // Forge gitconfig injection (order 224): pre-populate global git config
@@ -24961,6 +24963,10 @@ fn build_forge_agent_run_args_with_vault(
     // at /run/host/tillandsias-msg (only its own lane directory), with the lane
     // and host labels the in-forge `tillandsias-plan msg` names itself by.
     if let Some(lane) = msg_serve::prepare_forge_lane(project_name, raw_instance.as_deref()) {
+        // A maintenance terminal runs no agent.
+        if !matches!(mode, ForgeAgentMode::Maintenance) {
+            lane.announce(&agent_container, mode.slug(), project_name);
+        }
         spec = spec
             .bind_mount(
                 lane.source.display().to_string(),
@@ -30779,17 +30785,7 @@ mod tests {
         assert_eq!(shutdown_escalation_targets(enclave()).len(), 4);
         // A, the owner, still sweeps its own enclave on exit.
         drop(run_a);
-        crate::tray_presence::wait_released(&dir);
-        // 2000-envt: owner_elsewhere probes by taking the lock, and a process
-        // a parallel test forks during that probe keeps the lock until it
-        // execs, so one probe can still read "held". Ask until it clears
-        // (bounded, as wait_released is); a real holder never would.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        let mut owner = crate::tray_presence::owner_elsewhere(&dir);
-        while owner.is_some() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            owner = crate::tray_presence::owner_elsewhere(&dir);
-        }
+        let owner = crate::tray_presence::owner_elsewhere(&dir);
         assert_eq!(shutdown_targets_for(enclave(), owner).len(), 4);
         let _ = std::fs::remove_dir_all(&dir);
     }

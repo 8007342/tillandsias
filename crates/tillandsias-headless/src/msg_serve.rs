@@ -55,6 +55,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tillandsias_msg::lanefs::{self, Lane, SyncFn};
+use tillandsias_msg::presence;
 use tillandsias_msg::shape;
 use tillandsias_msg::store::{self, Accept, Envelope};
 
@@ -123,6 +124,24 @@ pub struct ForgeLaneMount {
 }
 
 impl ForgeLaneMount {
+    /// 2538-fagt: record the agent this launch starts, for `msg agents`. A
+    /// failed write costs the listing, never the launch.
+    pub fn announce(&self, container: &str, harness: &str, project: &str) {
+        let Some(root) = self.source.parent().and_then(Path::parent) else {
+            return;
+        };
+        let l = presence::Launch {
+            container: container.into(),
+            address: format!("{}/{}", self.host, self.lane),
+            harness: harness.into(),
+            project: project.into(),
+            since: store::fmt_ts(Utc::now()),
+        };
+        if let Err(e) = presence::record_launch(root, &l) {
+            eprintln!("[msg-serve] agent in lane {} not recorded: {e}", self.lane);
+        }
+    }
+
     /// The podman argv, rendered exactly as ContainerSpec renders a
     /// read-write bind (`relabel=shared` so SELinux lets the forge write).
     pub fn podman_args(&self) -> Vec<String> {
@@ -347,6 +366,8 @@ pub struct Mover {
     log: LogFn,
     logged_once: BTreeSet<String>,
     last_sweep: Option<Instant>,
+    /// 2538-fagt: the running containers, or `None` when podman cannot say.
+    running: fn() -> Option<BTreeSet<String>>,
     /// The flock on `<root>/.mover.lock`, held for the mover's life.
     _lock: Option<std::fs::File>,
     /// 2834-hr7z: what wakes [`Mover::serve`]. Lane file events, a signal
@@ -374,6 +395,7 @@ impl Mover {
             log,
             logged_once: BTreeSet::new(),
             last_sweep: None,
+            running: running_containers,
             _lock: None,
             wake_tx,
             wake_rx,
@@ -502,10 +524,12 @@ impl Mover {
         t
     }
 
-    /// The TTL sweep of every lane.
+    /// The TTL sweep of every lane, and the renewal of the agents' roster.
     pub fn sweep(&mut self, now: DateTime<Utc>) -> usize {
         let mut n = 0;
-        for lane in self.lanes() {
+        let lanes = self.lanes();
+        presence::refresh(&self.cfg.root, &lanes, now, self.running);
+        for lane in lanes {
             match store::sweep_lane(&lane_dir(&self.cfg.root, &lane), now) {
                 Ok(s) => {
                     let k = s.inbox + s.outbox_expired + s.dead + s.receipts;
@@ -1000,6 +1024,17 @@ fn take_singleton(root: &Path) -> Result<std::fs::File, StartRefusal> {
                 .open(root.join(".mover.lock"))
         })
         .map_err(|e| StartRefusal(format!("refused:msg-serve:store-unwritable:{e}")))
+}
+
+fn running_containers() -> Option<BTreeSet<String>> {
+    let mut cmd = tillandsias_podman::podman_cmd_sync();
+    cmd.args(["ps", "--format", "{{.Names}}"]);
+    let out = cmd
+        .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
+        .ok()
+        .filter(|o| o.status.success())?;
+    let names = String::from_utf8_lossy(&out.stdout);
+    Some(names.lines().map(|n| n.trim().to_string()).collect())
 }
 
 fn stderr_log() -> LogFn {
@@ -1525,6 +1560,25 @@ mod tests {
             fx.status("a-default", "m-9")[0],
             "acked:h/b-default@2026-09-29T22:00:00Z"
         );
+    }
+
+    #[test]
+    fn a_launched_agent_is_listed_in_every_lane_while_its_forge_runs() {
+        let fx = Fx::new();
+        let lane = prepare_forge_lane_in(&fx.root, "a", None).unwrap();
+        lane.announce("tillandsias-a-forge-codex", "codex", "a");
+        let mut m = fx.mover();
+        m.running = || Some(["tillandsias-a-forge-codex".to_string()].into());
+        m.sweep(Utc::now());
+        for l in [HOST_LANE, "a-default", "b-default"] {
+            let got = presence::live(&fx.dir(l), Utc::now());
+            assert_eq!(got.len(), 1, "{l}");
+            assert_eq!(got[0].harness, "codex");
+            assert_eq!(got[0].address, format!("{}/a-default", lane.host));
+        }
+        m.running = || Some(BTreeSet::new());
+        m.sweep(Utc::now());
+        assert!(presence::live(&fx.dir("b-default"), Utc::now()).is_empty());
     }
 
     #[test]
