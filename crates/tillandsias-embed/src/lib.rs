@@ -87,10 +87,12 @@ mod tests {
         );
         // memo 2984-hbht: a shared CARGO_TARGET_DIR once compiled ANOTHER
         // checkout's assets into this crate. Every source must be this one's.
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .canonicalize()
-            .expect("checkout root");
+        let root = std::path::PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        )
+        .join("../..")
+        .canonicalize()
+        .expect("checkout root");
         for (s, (path, source, len, hash)) in served.iter().zip(EMBEDDED_BUILD_SNAPSHOT) {
             assert_eq!(s.path, *path);
             assert!(
