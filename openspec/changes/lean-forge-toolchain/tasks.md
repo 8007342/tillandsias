@@ -32,3 +32,7 @@
 - [x] 7.1 Mathlib download cache per project; the shared volume removed (test fails on the shared mount)
 - [x] 7.2 Cap is per project (default 5 GB); trim message names this project's cache
 - [x] 7.3 Live: lake new math + cache get + lake build with per-project elan and Mathlib homes
+
+## 8. The first agent session (2998-pend)
+- [x] 8.1 `lean-mcp` answers while the image is prepared, then hands over in the same session (12 arms, red without the snapshot)
+- [ ] 8.2 Live: a forge whose lean image is not built yet, with each harness
