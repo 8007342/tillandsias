@@ -101,7 +101,7 @@ for it.
 
 ### Requirement: BACKEND-8 — The serving host's own work comes first
 
-A peer SHALL be able to ask only for the list of models offered to it and for chat completions on those models. A peer's request
+A peer SHALL be able to ask only for the list of models offered to it and for chat and raw completions on those models. A peer's request
 SHALL NOT load, unload or reconfigure a model, and SHALL wait or be answered busy while local work needs the GPU.
 
 #### Scenario: a model that is not listed

@@ -177,15 +177,17 @@ On doris the request then enters the path every local forge already uses, as one
 
 ### What a peer may do
 
-- The list of models offered to it, and chat completions on those. No load, unload, pull or configuration. The
-  serving host declares how many requests it takes at once; the default is 1. Embeddings can be added when a host needs
-  them; an index must keep one engine (BACKEND-4).
+- The list of models offered to it, and `/v1/chat/completions` and raw `/v1/completions` on those. The Lean forge's
+  BFS-Prover needs the raw one: it takes a bare proof state, with no chat template. No load, unload, pull or
+  configuration. The serving host declares how many requests it takes at once; the default is 1. Embeddings can be added
+  when a host needs them; an index must keep one engine (BACKEND-4).
 - **The serving host's own user comes first.** A peer's request never unloads a model, and it waits while a local
   lane or a GPU job needs the GPU. A peer that has to wait gets the busy answer the router already handles.
 - The serving host uses its own settings. doris runs this model with a 65536-token context, which holds the 32768 asked
   for, so nothing is reloaded for a peer.
 - **A closed connection ends the job on the serving host.** The Lean forge cancels turns, and a 16k-token answer that
-  nobody reads would hold doris's GPU for many minutes.
+  nobody reads would hold doris's GPU for many minutes. Measured on doris on 2026-12-20: Lemonade stops within about 5
+  seconds of its connection closing. The relay passes that on only since 3010-7cev.
 - Prompts and answers are not logged. Each end records the peer, model, token counts and time.
 
 ### Which host gets a turn
