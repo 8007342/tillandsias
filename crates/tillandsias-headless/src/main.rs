@@ -308,6 +308,7 @@ pub mod cloudflare_oauth;
 // storing through the 1505-iysn Vault functions. Needs Vault, so `vault`-gated.
 #[cfg(feature = "vault")]
 mod cloudflare_login;
+#[cfg(any(feature = "vault", test))]
 mod mesh_login;
 // @trace order:2080-dhzf — `--huggingface-login [--via device|paste]` and
 // `--huggingface-logout`: the device grant over cloudflare_oauth's core, or a
