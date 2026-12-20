@@ -18,9 +18,9 @@
 //!    - `WM_COMMAND` for menu item clicks
 //! 3. Menu items are built from `tillandsias-host-shell::menu_state::build`
 //!    using a per-paint ID table; click handlers dispatch by ID.
-//! 4. A tokio current-thread runtime runs on the same thread as the
-//!    message loop via `LocalSet`. The `WslLifecycle` task lives there,
-//!    and progress callbacks flip the global menu state via a `Mutex`
+//! 4. Background tasks, the `WslLifecycle` one included, run on their own
+//!    tokio runtime (`bg_runtime`); the window thread only pumps messages.
+//!    Progress callbacks flip the global menu state via a `Mutex`
 //!    behind the window handle.
 //! 5. Tray balloon popups are suppressed (per UX decision 2026-06-30).
 //!    Status changes are reflected only in the menu's STATUS chip text.
@@ -90,7 +90,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
     RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN,
     TPM_LEFTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_COMMAND,
-    WM_DESTROY, WM_ENDSESSION, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WM_DESTROY, WM_ENDSESSION, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -102,9 +102,13 @@ use crate::wsl_lifecycle::WslLifecycle;
 /// `WM_APP + 1` is the conventional range for app-defined messages.
 pub const WM_TRAYICON: u32 = WM_APP + 1;
 
-/// Win32 timer ID used to periodically wake GetMessageW so tokio tasks
-/// spawned onto the LocalSet can drain even when the user is idle.
-const TOKIO_DRAIN_TIMER_ID: usize = 1;
+/// Posted from another thread to make the message loop turn once, so that it
+/// looks at its request flags. The window procedure does nothing with it.
+const WM_WAKE: u32 = WM_APP + 2;
+
+/// Win32 timer that writes the lifecycle heartbeat, once per
+/// `HEARTBEAT_INTERVAL_SECS`. It is the loop's only timer (1919-wpmp).
+const HEARTBEAT_TIMER_ID: usize = 1;
 
 /// Unique ID assigned to the NotifyIcon — kept stable across the process
 /// lifetime so `NIM_MODIFY`/`NIM_DELETE` consistently address it.
@@ -802,17 +806,14 @@ fn write_utf16_into<const N: usize>(buf: &mut [u16; N], text: &str) {
 /// Entry point invoked from `main`. Blocks until the user picks "Quit" on
 /// the tray; returns `!` because the OS message loop owns the thread.
 /// Dedicated multi-thread tokio runtime for the provisioning / VM-lifecycle
-/// task tree (windows-260722 download-throughput root cause). The window
-/// thread's LocalSet is drained by a 100ms `SetTimer` pump (b56a2064), so
-/// every async wake landing there waits for the next timer tick — a
-/// quantization tax that stretched the 66 MB rootfs fetch to minutes
-/// (~one tick per pending write) and adds latency to every wire operation.
-/// Heavy I/O has NO business on a GUI-timer executor: it runs here, on a
-/// standard runtime with native wake handling (mature tokio I/O, operator
-/// directive 2026-07-22). The LocalSet keeps only UI-adjacent tasks (menu
-/// scanner, wndproc glue); Win32 tooltip/balloon updates from these
-/// background tasks go through the same thread-safe `Shell_NotifyIconW`
-/// modify path as before (`HwndHandle` carries the window across threads).
+/// task tree (windows-260722 download-throughput root cause). Heavy I/O has NO
+/// business on a GUI thread: it runs here, on a standard runtime with native
+/// wake handling (mature tokio I/O, operator directive 2026-07-22). EVERY
+/// background task belongs here: the window thread waits in `GetMessageW` and
+/// polls no task while it waits (1919-wpmp removed the 100 ms timer that used
+/// to do that). Win32 tooltip/balloon updates from these tasks go through the
+/// thread-safe `Shell_NotifyIconW` modify path (`HwndHandle` carries the
+/// window across threads).
 fn bg_runtime() -> &'static tokio::runtime::Runtime {
     static BG_RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
     BG_RUNTIME.get_or_init(|| {
@@ -847,9 +848,7 @@ pub fn run() -> ! {
         .build()
         .expect("build current-thread runtime");
 
-    let local = tokio::task::LocalSet::new();
-
-    let exit_code = local.block_on(&runtime, async {
+    let exit_code = runtime.block_on(async {
         let hwnd = match unsafe { create_message_window() } {
             Ok(hwnd) => hwnd,
             Err(err) => {
@@ -906,19 +905,21 @@ pub fn run() -> ! {
             update_status_text("\u{26AA} Dev mode \u{2014} VM provisioning skipped", hwnd);
         }
 
-        // Fire a recurring 100ms timer so that GetMessageW returns even
-        // when the user is idle, giving tokio tasks on the LocalSet a chance
-        // to run. Without this, spawn_local tasks are starved until the
-        // next user-generated Win32 message arrives.
-        unsafe {
-            SetTimer(hwnd, TOKIO_DRAIN_TIMER_ID, 100, None);
+        // Nothing runs on this thread but the window, so it sleeps until a
+        // message arrives. Two things make it turn while the user is idle: the
+        // heartbeat timer, and WM_WAKE from a background task that set a
+        // request flag. WM_TIMER is dispatched by this loop, so a heartbeat
+        // that stops while the singleton is held IS a wedged loop (783-eeii).
+        let heartbeat_ms = crate::tray_lifecycle::HEARTBEAT_INTERVAL_SECS as u32 * 1000;
+        if unsafe { SetTimer(hwnd, HEARTBEAT_TIMER_ID, heartbeat_ms, None) } == 0 {
+            tracing::error!(
+                err = ?windows::core::Error::from_win32(),
+                "SetTimer failed; the tray will write no heartbeat"
+            );
         }
 
-        // Pump messages until WM_QUIT. The 100ms drain timer guarantees this
-        // loop turns, so it is also where the 783-eeii heartbeat lives: a
-        // heartbeat that stops while the singleton is held IS a wedged loop.
+        // Pump messages until WM_QUIT.
         let mut msg = MSG::default();
-        let mut last_heartbeat = std::time::Instant::now();
         loop {
             let r = unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0) };
             if r.0 == -1 {
@@ -932,32 +933,23 @@ pub fn run() -> ! {
             if r.0 == 0 {
                 break;
             }
-            if last_heartbeat.elapsed()
-                >= std::time::Duration::from_secs(crate::tray_lifecycle::HEARTBEAT_INTERVAL_SECS)
-            {
-                tray_lifecycle_heartbeat();
-                last_heartbeat = std::time::Instant::now();
-            }
             unsafe {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
             // A `Retry` click (handled synchronously in the wndproc above) only
-            // sets a flag; spawn the new provisioning task here, in the LocalSet
-            // context, right after dispatching the click that requested it.
+            // sets a flag; spawn the new provisioning task here, right after
+            // dispatching the click that requested it.
             if RETRY_REQUESTED.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 spawn_provisioning(hwnd);
             }
             // Same shape for the guest reset (windows-260717-4): the bounded
             // auto-reset policy sets the flag; the wipe + reprovision task
-            // spawns here in the LocalSet context. (The `Reset Guest…` menu
-            // leaf was removed by operator order 2026-07-22 — the manual
+            // spawns here. (The `Reset Guest…` menu leaf was removed by operator order 2026-07-22 — the manual
             // affordance is the `--reset-guest` CLI verb.)
             if RESET_GUEST_REQUESTED.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 spawn_guest_reset(hwnd);
             }
-            // Cooperative tokio drain.
-            tokio::task::yield_now().await;
         }
 
         // No-op when Quit / WM_ENDSESSION / the loop error already recorded a
@@ -965,7 +957,7 @@ pub fn run() -> ! {
         tray_lifecycle_exit(ExitReason::MessageLoopEnded);
 
         unsafe {
-            let _ = KillTimer(hwnd, TOKIO_DRAIN_TIMER_ID);
+            let _ = KillTimer(hwnd, HEARTBEAT_TIMER_ID);
         }
 
         // Clean up the tray icon first so Quit gives instant visual feedback.
@@ -977,9 +969,8 @@ pub fn run() -> ! {
             let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
         }
 
-        // Quit → graceful drain. The provision task (now being torn down with the
-        // LocalSet) held the keepalive `wsl` session; on Windows a parent exit
-        // does NOT reap that child, so without an explicit `wsl --terminate` the
+        // Quit → graceful drain. The provision task (on `bg_runtime`) held the
+        // keepalive `wsl` session; on Windows a parent exit does NOT reap that child, so without an explicit `wsl --terminate` the
         // utility VM (and the orphaned keepalive) would linger until WSL's own
         // idle timeout. Issue a bounded stop so the VM is torn down deterministically
         // — matches the macOS/Linux trays' Quit → drain contract.
@@ -2676,7 +2667,7 @@ fn note_crashloop_observation(
                     verdict = %verdict,
                     "auto-reset: crash-loop tripped — requesting ephemeral guest reset"
                 );
-                RESET_GUEST_REQUESTED.store(true, SeqCst);
+                request_guest_reset(hwnd);
             }
             AutoResetDecision::Defer => {
                 tracing::warn!(
@@ -4346,7 +4337,7 @@ fn exit_code_from(r: &DiagnoseReport) -> i32 {
 }
 
 /// Set by the `Retry` menu click (in the wndproc) and drained by the message
-/// loop, which spawns a fresh provisioning task in the LocalSet context.
+/// loop, which spawns a fresh provisioning task.
 static RETRY_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static FAST_POLL_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(5);
 
@@ -4389,14 +4380,23 @@ fn tick_timer_suppressed(push_stream_healthy: bool, fast_poll_burst: bool) -> bo
 }
 
 /// Set by the bounded auto-reset policy and drained by the message loop,
-/// which spawns the wipe+reprovision task in the LocalSet context — the
-/// exact mirror of `RETRY_REQUESTED`'s flag→LocalSet-spawn shape. There is
+/// which spawns the wipe+reprovision task — the exact mirror of
+/// `RETRY_REQUESTED`. Set it through `request_guest_reset`. There is
 /// NO menu path to this flag: the `Reset Guest…` leaf was removed by
 /// operator order 2026-07-22 (tray-ux "UX curation governance"); the manual
 /// affordance is the `--reset-guest` CLI verb (`reset_guest_once`).
 /// @trace plan/issues/guest-crashloop-detection-and-ephemeral-reset-2026-07-17.md
 static RESET_GUEST_REQUESTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// Ask the message loop for a guest reset, from any thread. The loop reads the
+/// flag only when it turns, so the post is what makes the request seen.
+fn request_guest_reset(hwnd: HWND) {
+    RESET_GUEST_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Err(err) = unsafe { PostMessageW(hwnd, WM_WAKE, WPARAM(0), LPARAM(0)) } {
+        tracing::error!(%err, "could not wake the tray message loop for a guest reset");
+    }
+}
 
 /// True while a wipe+reprovision reset task is in flight; a repeat request is
 /// a no-op until it settles.
@@ -4486,8 +4486,8 @@ static PROVISIONING_ACTIVE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// Spawn the WSL recipe-provisioning task on the dedicated background
-/// runtime (`bg_runtime`, windows-260722 split — never on the 100ms-pumped
-/// LocalSet): fetch the CI-published rootfs from the embedded manifest →
+/// runtime (`bg_runtime`, windows-260722 split — never on the window
+/// thread): fetch the CI-published rootfs from the embedded manifest →
 /// `wsl --import` → systemd → HvSocket control-wire handshake (proven E2E
 /// on real hardware 2026-05-26).
 /// On success it flips the status to Ready and parks holding a VM keepalive
@@ -4526,8 +4526,8 @@ fn spawn_provisioning(hwnd: HWND) {
     // current state (order 648-jv69).
     clear_provisioning_failure();
     // windows-260722 runtime split: the provisioning task tree runs on the
-    // dedicated multi-thread runtime, NOT the 100ms-pumped LocalSet — bulk
-    // download/import I/O must never be quantized by a GUI timer. HwndHandle
+    // dedicated multi-thread runtime, NOT the window thread, which polls no
+    // task while it waits for messages. HwndHandle
     // (Send) carries the window; every Win32 touch goes through the existing
     // thread-safe modify paths.
     let hwnd = HwndHandle(hwnd);
@@ -4948,6 +4948,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let _ = add_tray_icon(hwnd);
                 LRESULT(0)
             }
+            WM_TIMER if wparam.0 == HEARTBEAT_TIMER_ID => {
+                tray_lifecycle_heartbeat();
+                LRESULT(0)
+            }
             WM_TRAYICON => {
                 let event = (lparam.0 & 0xFFFF) as u32;
                 if event == WM_RBUTTONUP || event == WM_LBUTTONUP {
@@ -5140,8 +5144,8 @@ fn dispatch_action(hwnd: HWND, action: MenuAction) {
             );
         }
         MenuAction::Retry => {
-            // The message loop owns the LocalSet; it spawns the new provisioning
-            // task on the next drain (right after this click is dispatched).
+            // The message loop spawns the new provisioning task right after
+            // this click is dispatched.
             if PROVISIONING_ACTIVE.load(std::sync::atomic::Ordering::SeqCst) {
                 tracing::info!("retry ignored: provisioning already active / VM Ready");
             } else {
@@ -6506,6 +6510,31 @@ mod tests {
             !should_poll_vm_status(true),
             "poll must be suppressed while the push stream is healthy (SC-07)"
         );
+    }
+
+    /// 1919-wpmp: no periodic timer turns the loop any more, so a reset asked
+    /// for on a background thread must post to the window.
+    #[test]
+    fn a_reset_request_from_another_thread_wakes_the_message_loop() {
+        use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, PM_REMOVE, PeekMessageW};
+        let hwnd = unsafe { create_message_window() }.expect("a message window");
+        let mut msg = MSG::default();
+        let woken = |msg: &mut MSG| unsafe {
+            PeekMessageW(msg, hwnd, WM_WAKE, WM_WAKE, PM_REMOVE).as_bool()
+        };
+        assert!(!woken(&mut msg), "nothing was asked yet");
+        let handle = HwndHandle(hwnd);
+        std::thread::spawn(move || {
+            let handle = handle;
+            request_guest_reset(handle.0);
+        })
+        .join()
+        .unwrap();
+        assert!(woken(&mut msg), "the request posted WM_WAKE");
+        assert!(RESET_GUEST_REQUESTED.swap(false, std::sync::atomic::Ordering::SeqCst));
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
     }
 
     /// Sanity: WM_TRAYICON is in the WM_APP private range so it cannot
