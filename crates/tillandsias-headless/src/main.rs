@@ -1878,9 +1878,12 @@ fn main() {
             if one_shot::timed_out() {
                 std::process::exit(one_shot::TIMEOUT_EXIT);
             }
-            if let Err(e) = result {
+            if let Err(e) = &result {
                 eprintln!("Error: {}", e);
-                std::process::exit(1);
+                std::process::exit(prompt_lane_exit_code(
+                    &result,
+                    recorded_forge_container_exit(),
+                ));
             }
             return;
         } else {
@@ -19972,9 +19975,21 @@ async fn run_agent_container_attached(
 
     let attached = attached_run_args(args);
     let Some(config) = delegated else {
-        return client
-            .run_container_attached_observed(stage, container_name, &attached, debug)
-            .await;
+        let status = client
+            .run_container_attached_status(stage, container_name, &attached, debug)
+            .await?;
+        // 2985-5hq4: keep the container's own code for main's exit status.
+        record_forge_container_exit(status.code(), {
+            #[cfg(unix)]
+            {
+                std::os::unix::process::ExitStatusExt::signal(&status)
+            }
+            #[cfg(not(unix))]
+            {
+                None
+            }
+        });
+        return tillandsias_podman::observe_attached_status(stage, container_name, status, debug);
     };
 
     let report = run_delegated_agent_container(
@@ -20069,6 +20084,63 @@ mod lane_stop_at_forge_launch_tests {
             body[agent..].contains("cleanup_shared_stack_if_no_running_forge("),
             "cleanup runs after both branches"
         );
+    }
+}
+
+/// 2985-5hq4: the forge container's own non-zero exit, recorded by
+/// `run_agent_container_attached` so main can pass it through.
+static FORGE_CONTAINER_EXIT: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+
+fn record_forge_container_exit(code: Option<i32>, signal: Option<i32>) {
+    if let Some(c) = code.or(signal.map(|n| 128 + n)).filter(|c| *c != 0) {
+        let _ = FORGE_CONTAINER_EXIT.set(c);
+    }
+}
+
+fn recorded_forge_container_exit() -> Option<i32> {
+    FORGE_CONTAINER_EXIT.get().copied()
+}
+
+/// Process exit status of an `--opencode [--prompt]` run.
+///
+/// | code  | meaning                                             |
+/// |-------|-----------------------------------------------------|
+/// | 0     | success                                             |
+/// | 1     | host-side failure (podman, image, stack, cleanup)   |
+/// | 2     | usage error                                         |
+/// | 4     | supervisor idle-continue cap / stall                |
+/// | 5     | agent reported BLOCKED                              |
+/// | 75    | provider usage limit                                |
+/// | 128+n | forge killed by signal n                            |
+///
+/// `container` is the forge container's recorded non-zero exit; a failure
+/// with none (the container never ran, or exited 0) is host-side → 1.
+/// Out-of-range codes clamp to 1..=255.
+fn prompt_lane_exit_code(outcome: &Result<(), String>, container: Option<i32>) -> i32 {
+    match (outcome, container) {
+        (Ok(()), _) => 0,
+        (Err(_), Some(c)) if c > 0 => c.min(255),
+        (Err(_), _) => 1,
+    }
+}
+
+#[cfg(test)]
+mod prompt_lane_exit_code_tests {
+    use super::prompt_lane_exit_code;
+
+    /// litmus:headless-prompt-exit-code-passthrough (2985-5hq4).
+    #[test]
+    fn headless_prompt_exit_code_passthrough() {
+        let failed: Result<(), String> = Err("[OpenCode] forge session exited".into());
+        assert_eq!(prompt_lane_exit_code(&Ok(()), None), 0);
+        for code in [4, 5, 75, 137] {
+            assert_eq!(prompt_lane_exit_code(&failed, Some(code)), code);
+        }
+        // Host-side failure: no container exit recorded.
+        assert_eq!(prompt_lane_exit_code(&failed, None), 1);
+        // Defensive clamps.
+        assert_eq!(prompt_lane_exit_code(&failed, Some(300)), 255);
+        assert_eq!(prompt_lane_exit_code(&failed, Some(-3)), 1);
     }
 }
 
