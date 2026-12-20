@@ -110,10 +110,12 @@ local function has(o, s) return o:find(s, 1, true) ~= nil end
 local function flat(rc, o, extra) return "rc=" .. tostring(rc) .. " " .. (extra or "") .. " " .. o:gsub("\n", " | ") end
 
 -- push(script, env): run it on a fresh repo, and whether origin's main moved.
+-- Every push gets the checkout's plan binary (1401-x76w): with none on PATH, the
+-- hook finds no checker, and a push that adds a fragment is refused as not judged.
 local function push(tag, script, e)
     local R = repo(tag)
     local before = R:head("refs/heads/main")
-    local rc, o = R:sh(script, e)
+    local rc, o = R:sh(script, e or { TILLANDSIAS_PLAN_BIN = PLAN })
     return rc, o, R:head("refs/heads/main") ~= before
 end
 
