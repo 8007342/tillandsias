@@ -22,6 +22,8 @@
 --  10 ERROR   an error from Lemonade keeps its status and hides the id
 --  11 SPAN    router.decision records the lane and the model that answered
 --  12 SHIPPED the linux-cuda profile has the bfs-prover lane
+--  13 TURN    (3013-qq2x) every reply, raw, chat, streamed or refused, carries
+--             the id of its own router.decision record, and no two share one
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-raw-completions.lua
 -- Verdict: ok:router-raw-completions:<n> arms | violation:router-raw-completions:<n>-failed
@@ -107,6 +109,11 @@ most = 0; out.slot = { ok: (await Promise.all(["a", "b"].map(p => ask({ model: "
 loaded = ["Big"]; posts = []; out.cold = { ...await read(await ask({ model: "prover", prompt: "x" })), sent: posts.length }; loaded = ["Big", ID];
 try { const x = await ask({ model: "prover", prompt: "cut", stream: true }); out.broken = { ended: true, text: await x.text() }; } catch (e) { out.broken = { ended: false }; }
 out.error = await read(await ask({ model: "prover", prompt: "bad" }));
+{ const turn = async (body, path) => { const x = await ask(body, { path }); await x.text(); return { id: x.headers.get("x-local-route-turn"), status: x.status }; };
+  const chat = { messages: [{ role: "user", content: "x" }] }, at = "/v1/chat/completions";
+  out.turns = [await turn({ model: "prover", prompt: "x" }), await turn({ model: "prover", prompt: "x", stream: true }),
+    await turn({ model: "code", ...chat }, at), await turn({ model: "code", ...chat, stream: true }, at)];
+  loaded = ["Big"]; out.turns.push(await turn({ model: "prover", prompt: "x" })); loaded = ["Big", ID]; }
 await wait(100); try { out.spans = readFileSync(roles + ".dec", "utf8").trim().split("\n").map(l => JSON.parse(l)); } catch { out.spans = []; }
 console.log(JSON.stringify(out)); r.kill(); stub.close(); process.exit(0);
 ]==])
@@ -142,4 +149,12 @@ T:arm("11 SPAN the record names the lane, the model and the tokens",
     span.class == "raw:prover" and span.model == ID and span.outcome == "ok" and span.tokens_in == 7 and span.tokens_out == 3, got(span))
 local shipped = json.parse(fs.read("images/default/local-models-roles.json")).profiles["linux-cuda"].raw_lanes or {}
 T:arm("12 SHIPPED linux-cuda has the bfs-prover lane", type(shipped["bfs-prover"]) == "string", got(shipped))
+local by, ids = {}, {}
+for _, s in ipairs(r.spans) do by[s.trace] = s.model end
+local want, all = { ID, ID, "Big", "Big", ID }, #r.turns == 5
+for i, t in ipairs(r.turns) do
+    all = all and t.id ~= nil and not ids[t.id or ""] and by[t.id or ""] == want[i]
+    ids[t.id or ""] = true
+end
+T:arm("13 TURN every reply carries the id of its own record", all and r.turns[5].status == 503, got(r.turns) .. got(by))
 T:finish()
