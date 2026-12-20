@@ -42,6 +42,10 @@
 --   P. (2509-qibr) a new host's capability row, pending until the base carries it, reaches
 --      trunk, and the next unrelated fragment still does.
 --   9. NEGATIVE CONTROL: the platform branch carrying ungated code is refused.
+--  I1-I4 (2536-fgis) ISSUE FILES. I1 a fragment carries the new plan/issues file it names,
+--      through the real hook, in one commit. I2 CONTROL: a file no carried fragment names is
+--      refused. I3 CONTROL: an edit to a file trunk has is refused by name, and a fragment
+--      naming it goes alone. I4 CONTROL: README and a directory outside the classes are refused.
 --  10. a completion EVENT without its status fragment is status-loss; paired, it lands.
 --  11. RACE: trunk moves after the helper's fetch; attempt 1 refused, rebuilt, lands.
 --  11b. the REAL ledger: the trunk fold the helper builds (index + index.d +
@@ -510,6 +514,49 @@ if run{ "test", "-d", RF .. "/plan/archive" }.ok then
         T:arm("ARM 11b control: the same fold without the archive fails check ('" .. chk2:sub(1, 60) .. "…') — the archive is load-bearing and the helper must carry it", true, "")
     end
 end
+
+-- ── ARMS I1-I4: issue files (2536-fgis) ────────────────────────────────────
+must{ "mkdir", "-p", "plan/issues/research", "plan/issues/other" }
+local function naming(field, value)
+    plan("set-field", "1-aaaa", field, value, "--host", "fixture-osx", "--reason", "issue fixture")
+    return untracked_fragment()
+end
+local function files_of(sha) return o(git("diff", "--name-status", sha .. "^", sha)):gsub("\t", " "):gsub("\r?\n", "; ") end
+local NEW, SUB = "plan/issues/finding-2026-01-01.md", "plan/issues/research/why-2026-01-01.md"
+write(WC .. "/" .. NEW, "# A finding\n\nWhat was seen.\n")
+write(WC .. "/" .. SUB, "# Why\n\nThe cause.\n")
+write(WC .. "/plan/issues/unnamed-2026-01-01.md", "# Unnamed\n")
+local fi1 = naming("next_action", "Read " .. NEW .. ", then " .. SUB .. ".")
+local oi1, ei1 = helper(fi1)
+local si1 = oi1:match("^ok:fragments%-on%-trunk:(.*):3$") or ""
+T:arm("ARM I1: a fragment and the new issue files it names reach trunk in one commit",
+    si1 ~= "" and remote_tip() == si1 and files_of(si1) == "A " .. fi1 .. "; A " .. NEW .. "; A " .. SUB,
+    "'" .. oi1 .. "' files=[" .. (si1 ~= "" and files_of(si1) or "") .. "]\n" .. tail(ei1, 8))
+must{ "rm", "-f", WC .. "/" .. fi1 }
+
+local tipi = remote_tip()
+local oi2 = helper("plan/issues/unnamed-2026-01-01.md")
+T:arm("ARM I2: an issue file no carried fragment names is refused and nothing is pushed",
+    oi2 == "refused:fragments-to-trunk:unnamed-issue:plan/issues/unnamed-2026-01-01.md" and remote_tip() == tipi, "'" .. oi2 .. "'")
+
+write(WC .. "/" .. NEW, "# A finding\n\nRewritten.\n")
+local fi3 = naming("context", "See " .. NEW .. " again.")
+local oi3 = helper(fi3, NEW)
+T:arm("ARM I3: an edit to an issue file trunk has is refused", oi3 == "refused:fragments-to-trunk:exists:" .. NEW and remote_tip() == tipi, "'" .. oi3 .. "'")
+local oi3b, ei3b = helper(fi3)
+local si3 = oi3b:match("^ok:fragments%-on%-trunk:(.*):1$") or ""
+T:arm("ARM I3: a fragment naming it goes alone, and the run says the edit stayed behind",
+    si3 ~= "" and files_of(si3) == "A " .. fi3 and has(ei3b, "'" .. NEW .. "' differs from"), "'" .. oi3b .. "'\n" .. tail(ei3b, 8))
+must{ "rm", "-f", WC .. "/" .. fi3 }
+
+tipi = remote_tip()
+local bad4 = ""
+for _, f in ipairs{ "plan/issues/README.md", "plan/issues/other/x.md", "plan/issues/research/a/b.md" } do
+    local oi4 = helper(f)
+    if oi4 ~= "refused:fragments-to-trunk:scope:" .. f then bad4 = bad4 .. " " .. oi4 end
+end
+T:arm("ARM I4: README, an unknown directory and a nested path are refused", bad4 == "" and remote_tip() == tipi, bad4)
+must{ "find", WC .. "/plan/issues", "-delete" }
 
 -- ── ARM 12: usage ──────────────────────────────────────────────────────────
 local tip12 = remote_tip()
