@@ -1,0 +1,11 @@
+# Gate step 3011-bx8e — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. The forge router serves a bare prompt on a named lane, sends
+# it on unchanged, and keeps the model id out of every reply. Red before
+# 3011-bx8e: 10 of 12 arms, because the router answered 404 (doris 2026-12-20).
+STEP_DESC="Checking the router's raw completions on a named lane (3011-bx8e)"
+STEP_LUA="scripts/lua/test-router-raw-completions.lua"
+STEP_ERROR="the forge router changed a bare prompt, named a model id, or did not end a cancelled or refused request (3011-bx8e); see which arm failed above"
+STEP_OK="the forge router serves bare prompts on named lanes"
+STEP_READS="images/default/opencode-router.mjs images/default/local-models-roles.json scripts/lua/test-router-raw-completions.lua"
+STEP_SECOND_REGIME="doris 2026-12-20 msys ok:router-raw-completions:13 arms"
