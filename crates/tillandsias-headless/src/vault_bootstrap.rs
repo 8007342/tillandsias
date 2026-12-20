@@ -11796,7 +11796,9 @@ mod cloudflare_token_rotation_tests {
             "secret/fleet/msg/static",
             "the probes below name the KV v2 form of this path"
         );
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../images/vault/policies");
+        // Read at run time (1590-j20f): cargo sets it for every test.
+        let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+        let dir = PathBuf::from(manifest).join("../../images/vault/policies");
         let v = audit_policy_dir_for(&dir, PROBES, &["secret/data/fleet/msg/static"]);
         assert!(v.is_empty(), "policy violations:\n{}", v.join("\n"));
 
