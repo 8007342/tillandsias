@@ -104,6 +104,7 @@ predicate
 # project-embed: order 2937-xdxy — background embedder the forge launches
 # (lib-common.sh ensure_forge_spec_index); declared so dispatch and manifest agree.
 project-embed
+push-row
 query
 # reader.
 ready

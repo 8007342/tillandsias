@@ -1,4 +1,5 @@
 -- @trace spec:windows-native-tray, order:624-cf9f, order:2301-eny9, order:2306-3hr6
+-- @env OS
 --
 -- Fixture for scripts/lua/check-windows-tray-diagnose-surface.lua (order 624-cf9f).
 -- Lua port of the .sh.
@@ -12,7 +13,7 @@
 -- that cargo never ran.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-windows-tray-diagnose-surface.lua
--- Verdict: ok:windows-tray-diagnose-surface:9 arms
+-- Verdict: ok:windows-tray-diagnose-surface:<n> arms (10; 9 on native Windows, where case 10 cannot run)
 --        | violation:windows-tray-diagnose-surface:<n>
 --        | refused:windows-tray-diagnose-surface:<reason>
 
@@ -113,5 +114,23 @@ local r9 = T:run{ PLAN, "script", "run", CHECK, cwd = ROOT,
 T:arm("case 9: no Windows cargo is a named skip, not a script error", r9.code == 0
     and text.trim(r9.stdout or "") == "skip:diagnose-surface-unverifiable:no-windows-toolchain",
     tostring(r9.stdout) .. tostring(r9.stderr))
+
+-- 2983-wv9e: a Windows cargo cannot lock its incremental session files on a checkout inside WSL. The stub
+-- refuses as cargo does unless CARGO_INCREMENTAL=0 is set AND named in WSLENV, beside what was there.
+if env.get("OS") == "Windows_NT" then
+    log.raw("note: case 10 not run: a shell stub cannot stand in for cargo.exe on native Windows")
+else
+    local bin = W.rel .. "/Users/me/.cargo/bin"
+    fs.mkdir(bin)
+    fs.write(W.rel .. "/passing", transcript())
+    fs.write(bin .. "/cargo.exe", "#!/bin/sh\nif [ \"$CARGO_INCREMENTAL\" = 0 ] && [ \"$WSLENV\" = KEEP/p:CARGO_INCREMENTAL ]; then cat '" .. W.abs .. "/passing'; exit 0; fi\n"
+        .. "echo 'error: incremental compilation: could not create session directory lock file: Incorrect function. (os error -2147024895)' >&2\n"
+        .. "echo 'error: could not compile `tillandsias-core` (build script) due to 1 previous error' >&2\nexit 101\n")
+    T:must{ "chmod", "+x", W.abs .. "/Users/me/.cargo/bin/cargo.exe" }
+    local r10 = T:run{ PLAN, "script", "run", CHECK, cwd = ROOT,
+        env = { TRAY_DIAGNOSE_WINDOWS_USERS = W.abs .. "/Users", WSLENV = "KEEP/p" } }
+    T:arm("case 10: a Windows cargo on a WSL checkout runs without incremental files", r10.code == 0
+        and text.contains(r10.stdout or "", "ok:diagnose-surface-verified:"), tostring(r10.stdout) .. tostring(r10.stderr))
+end
 
 T:finish()
