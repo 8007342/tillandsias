@@ -120,6 +120,133 @@ Dark, as every host change is: `TILLANDSIAS_OPENVINO=1` on the host starts the
 container. Unset, no container starts and no variable is passed to a forge, so
 there is one backend. A ledger row with a decision date records the flag.
 
+## A backend on another host (order 3006-bqxi)
+
+Draft. On 2026-12-20 the operator approved sharing resources with the Lean forge and asked for the hosts to be joined
+through Cloudflare, where they are already signed in. The coordinator relays the rest from the operator: no SSH, no LAN port, and Cloudflare Mesh as the transport, for the
+models API between routers and nothing else. This design still needs the operator's OK before it lands.
+
+**First use.** The Lean forge runs on macuahuitl. doris serves it `Qwen4-35B-A3B-GGUF` and nothing else. doris has
+61.6 GB of RAM and a Radeon 890M, which shares that RAM. No model is downloaded and no forge runs on doris.
+
+### The path
+
+```
+forge on macuahuitl -> its router -> link ==> Cloudflare Mesh ==> link -> doris's tray relay -> Lemonade
+                                     in the Mesh node's           in the Mesh node's  exists today  loopback
+                                     network namespace            network namespace
+```
+
+Two containers beside the enclave:
+
+- **The Mesh node** belongs to another change, `cloudflare-login-and-fleet-vpn`: `tillandsias --mesh-login` enrols the
+  host and starts it. This design asks one thing of it that differs from Decision 5 there: its own network namespace,
+  with a way out through `tillandsias-egress` and no connection to the enclave, instead of the router's namespace.
+- **`tillandsias-fleet-link`** is new and belongs here. It runs in the node's network namespace, listens on the Mesh
+  address on one port, 48650, and dials the same port on the peers. It reaches the enclave only through a unix socket,
+  the way a forge's Lemonade forwarder does today.
+
+So the node, which holds extra capabilities, has no route into the enclave, and the enclave has no route onto the Mesh.
+The router reaches a peer's models through the link and nothing else. A forge sees them as if they were in its own
+enclave.
+
+On doris the request then enters the path every local forge already uses, as one more lane of the tray's relay.
+
+### What exists and what is new
+
+| Part | State |
+|---|---|
+| Relay policy: fixed routes, approved models, caps, rebuilt headers | exists, `tillandsias-lemonade-relay` |
+| From doris's enclave to its Lemonade | exists, the WSL relay, behind `TILLANDSIAS_LEMONADE_RELAY` |
+| A key per host in its own Vault, and Noise XX pinned to `plan/fleet/peers/` | written on `work/1506-32k5` in October, never landed |
+| A second backend in the router | exists for embeddings (#2679) |
+| Enrolment and the Mesh node, `--mesh-login` | not here; yoga builds it |
+| `tillandsias-fleet-link`, the link program | new |
+| Router: a chat role may go to a peer, `TILLANDSIAS_FLEET_URL` | new; #2679 left chat on Lemonade |
+
+### Who may connect
+
+- Each host has its own key pair. The public half is a file in `plan/fleet/peers/`, landed by pull request. Both ends
+  check the other's key before any request byte is read.
+- **The Cloudflare sign-in is not checked on each connection.** The operator ruled on 2026-10-03 that the sign-ins
+  decide who may *enrol*, and the pinned key decides who may *connect*, so an expired sign-in breaks nothing. That
+  enrolment check (1548-ciq2) is not built. Until it is, the operator's review of the key file takes its place.
+- Removing a key file ends that host's access at its next connection.
+- Mutual TLS with pinned certificates would be as safe, and the 2026-10-03 ruling names certificates for services.
+  Noise is proposed because its code and tests are written. One of the two, not both.
+
+### What a peer may do
+
+- The list of models offered to it, and `/v1/chat/completions` and raw `/v1/completions` on those. The Lean forge's
+  BFS-Prover needs the raw one: it takes a bare proof state, with no chat template. No load, unload, pull or
+  configuration. The serving host declares how many requests it takes at once; the default is 1. Embeddings can be added
+  when a host needs them; an index must keep one engine (BACKEND-4).
+- **The serving host's own user comes first.** A peer's request never unloads a model, and it waits while a local
+  lane or a GPU job needs the GPU. A peer that has to wait gets the busy answer the router already handles.
+- The serving host uses its own settings. doris runs this model with a 65536-token context, which holds the 32768 asked
+  for, so nothing is reloaded for a peer.
+- **A closed connection ends the job on the serving host.** The Lean forge cancels turns, and a 16k-token answer that
+  nobody reads would hold doris's GPU for many minutes. Measured on doris on 2026-12-20: Lemonade stops within about 5
+  seconds of its connection closing. The relay passes that on only since 3010-7cev.
+- Prompts and answers are not logged. Each end records the peer, model, token counts and time.
+
+### Which host gets a turn
+
+A backend normally gets a request because only it has the model. Here both hosts have Qwen4, so the rule needs one more
+line: **the local host serves a turn unless the role is assigned to a peer.** Different roles may name different
+hosts. For the Lean forge, FAST goes to lenovinha, THINK goes to doris and every other role stays local. The caller chooses the role:
+it tries FAST first and asks for THINK when Lean rejects the result. The router does not judge how hard a turn is.
+
+If the peer is away or busy, the turn runs locally. If the link breaks after text has reached the agent, the turn ends
+as an error the caller can retry. It is never passed off as a finished answer.
+
+### Over the Mesh
+
+Joining a host to the Mesh, its token and its container are the other change's. This part starts once a host has joined.
+It needs the node's container name, its Mesh address in `plan/fleet/peers/<host>.yaml`, and a way to learn that the node
+went up or down.
+
+**What may pass.** By default every Mesh participant can reach every other, and Gateway allows what no policy matches. So
+the block has to be explicit. Three layers:
+
+1. Two Gateway network policies, in this order: allow Mesh to Mesh on TCP 48650, then block Mesh to Mesh. They cover the
+   whole account, so the operator checks first that nothing else uses Mesh. They cannot name a node, only an address.
+2. A firewall in the node's namespace that drops everything from the Mesh except that port. This one is ours, so it holds
+   even if a policy is changed. The client may override rules in its namespace, so it is tested after enrolment.
+3. On that port, the link accepts only a pinned host key.
+
+**Still encrypted end to end.** Mesh traffic passes through Cloudflare; it is not peer to peer. Cloudflare does not say
+whether it can read it. The link's own encryption settles that. Cloudflare still sees which host talks to which, when,
+and how much.
+
+**Windows and macOS.** The link runs where the node runs: inside the WSL distro or the Mac's VM, beside the enclave.
+
+**For the operator.** A ruling of 2026-10-03 keeps bulk data off Cloudflare. Model text is small, but it is an exception
+to record.
+
+### Finding each other
+
+Each host's landed file in `plan/fleet/peers/` gets its Mesh address next to its key. A launch with the flag on starts the
+link when the node is up, and the link dials every peer it has a key and an address for. Every step done by hand
+in the first run is logged with how to automate it, and that log is the input for this part.
+
+### To measure before it is relied on
+
+| Question | Why |
+|---|---|
+| How fast is a 16k-token answer on the 890M? | Measured on 2026-12-20 over 1,500 and 600 tokens: 17 and 16 tokens a second, so about 16 minutes. The relay policy allows 30. |
+| How long until the first token of a long prompt? | Measured: 126 seconds for 26,586 tokens. The relay policy drops a stream that is silent for 120, so this limit must change or prompts must stay under about 20,000 tokens. |
+| Is doris still usable meanwhile? | The GPU shares RAM with everything else on that host. |
+| Is the Mesh address the same after a restart? | Not documented. The peer file names it. |
+| Does a connection stay up for 30 minutes, with minutes of silence? | No limit is documented. The link sends a keep-alive. |
+| What does Mesh add to each token? | Traffic goes to Cloudflare and back. |
+
+### Rollout
+
+Two host-only flags, off by default, that only the operator turns on: one on doris to serve, naming the peer and the
+model, and one on macuahuitl to use it. With either off, nothing listens, nothing dials and no variable reaches a forge.
+A ledger row gives both a decision date.
+
 ## Alternatives
 
 - **Only the router knows the table.** Leaves the embedder, the reason for this
