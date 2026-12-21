@@ -7915,6 +7915,12 @@
       "from": "crate:tillandsias-headless",
       "kind": "direct",
       "optional": false,
+      "to": "cargo:serde_yaml@0.9.34+deprecated"
+    },
+    {
+      "from": "crate:tillandsias-headless",
+      "kind": "direct",
+      "optional": false,
       "to": "cargo:sha2@0.10.9"
     },
     {
@@ -8978,6 +8984,18 @@
       "kind": "direct",
       "optional": false,
       "to": "crate:tillandsias-core"
+    },
+    {
+      "from": "crate:tillandsias-secure-channel",
+      "kind": "direct",
+      "optional": false,
+      "to": "cargo:blake2@0.10.6"
+    },
+    {
+      "from": "crate:tillandsias-secure-channel",
+      "kind": "direct",
+      "optional": false,
+      "to": "cargo:curve25519-dalek@4.1.3"
     },
     {
       "from": "crate:tillandsias-secure-channel",
@@ -20418,7 +20436,7 @@
       "link": "static-link",
       "link_note": "Rust crate compiled into a Tillandsias binary; a *-sys crate may also dynamically link the system library it wraps",
       "name": "blake2",
-      "optional": true,
+      "optional": false,
       "pulled_by": [
         "crate:tillandsias-headless",
         "crate:tillandsias-host-shell",
@@ -21408,7 +21426,7 @@
       "link": "static-link",
       "link_note": "Rust crate compiled into a Tillandsias binary; a *-sys crate may also dynamically link the system library it wraps",
       "name": "curve25519-dalek",
-      "optional": true,
+      "optional": false,
       "pulled_by": [
         "crate:tillandsias-headless",
         "crate:tillandsias-host-shell",
@@ -61817,7 +61835,7 @@
   "schema": "tillandsias-stack/v1",
   "summary": {
     "components": 59,
-    "edges": 3190,
+    "edges": 3193,
     "license_families": {
       "model": 7,
       "permissive": 1721,

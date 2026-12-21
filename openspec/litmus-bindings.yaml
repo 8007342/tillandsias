@@ -212,6 +212,7 @@ specs:
   - litmus:fixture-default-target-fixture
   # 1506-ssb5. Same fallback: the forge-plan MCP msg_* tools and the Codex /
   # OpenCode entrypoints' pending-mail-at-session-start line.
+  - litmus:fleet-msg-identity
   - litmus:fleet-msg-mcp
   # 1506-q7ab. Same fallback: the same-host mover (--msg-serve).
   - litmus:fleet-msg-same-host

@@ -119,7 +119,7 @@ Implementation notes for 1506-q7ab (what 1506-7tq4 and 1506-ssb5 inherit):
       readers; fingerprint.
 - [ ] 4.3 `tillandsias-secure-channel`: `Noise_XX_25519_ChaChaPoly_BLAKE2s`
       constructor on `EncryptedStream`; `proto` first frame.
-- [ ] 4.4 `scripts/test-fleet-msg-identity.sh`: known peer completes,
+- [ ] 4.4 `scripts/lua/test-fleet-msg-identity.lua`: known peer completes,
       unknown key refused before any envelope, wrong `proto` major refused.
 
 ## 5. LAN rung [1506-7tq4, opus]
