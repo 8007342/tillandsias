@@ -25,6 +25,7 @@ specs:
   - litmus:imagegen-image-is-first-use-and-placement-is-read-from-the-log
   - litmus:imagegen-result-carries-engine-timings
   - litmus:imagegen-tier-ladder-from-the-envelope
+  - litmus:studio-batch-seed-is-applied-or-refused
   - litmus:studio-custom-nodes-come-only-from-the-manifest
   - litmus:studio-job-evicts-idle-lemonade-residents
   coverage_ratio: 100
