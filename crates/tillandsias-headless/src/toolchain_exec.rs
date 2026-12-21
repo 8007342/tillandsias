@@ -706,7 +706,14 @@ fn session_workdir(req: &ExecRequest, project: &str) -> String {
 
 /// A call that runs in the forge's shared lean container.
 pub(crate) fn uses_lean_pool(req: &ExecRequest) -> bool {
-    req.toolchain == "lean" && req.memory == LeanMemory::Normal
+    // 3030-wjgj: an explicit request (a queued job's declared ceiling) fits
+    // the pool only when it is no larger than one pool slot.
+    req.toolchain == "lean"
+        && match req.memory {
+            LeanMemory::Normal => true,
+            LeanMemory::Mib(m) => m <= LEAN_POOL_CALL_MIB,
+            LeanMemory::Heavy => false,
+        }
 }
 
 /// The forge's lean pool container: one name per project and forge.
@@ -2283,6 +2290,13 @@ mod tests {
             call(json!({"toolchain": "lean", "argv": ["lake", "build"], "memory_mib": 30000}));
         assert!(uses_lean_pool(&a) && uses_lean_pool(&b));
         assert!(!uses_lean_pool(&heavy) && !uses_lean_pool(&sized));
+        // 3030-wjgj: a queued build job's 18.7 GiB ceiling gets its own
+        // container; a request that fits one slot may share.
+        let build_job =
+            call(json!({"toolchain": "lean", "argv": ["lake", "build"], "memory_mib": 19149}));
+        let small =
+            call(json!({"toolchain": "lean", "argv": ["lake", "build"], "memory_mib": 4096}));
+        assert!(!uses_lean_pool(&build_job) && uses_lean_pool(&small));
         let pool = lean_pool_name("demo", "0123456789abcdef");
         assert_eq!(pool, "tillandsias-demo-lean-pool-0123456789ab");
         let ea = build_pool_exec_args(&a, "demo", &pool, "1-1");

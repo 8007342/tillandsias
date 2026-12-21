@@ -192,6 +192,12 @@ def run(argv):
     mib = os.environ.get("TILLANDSIAS_LEAN_MEMORY_MIB", "")
     if mib.isdigit() and int(mib) > 0:
         params["memory_mib"] = int(mib)
+    # 3030-wjgj: any other queued job asks for its class's declared ceiling,
+    # so a build job's 18.7 GiB is not squeezed into a slot of the shared pool.
+    ceiling = os.environ.get("TILLANDSIAS_JOB_CEILING_MIB", "")
+    if "memory_mib" not in params and "memory_class" not in params \
+            and ceiling.isdigit() and int(ceiling) > 0:
+        params["memory_mib"] = int(ceiling)
     s.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tillandsias/exec", "params": params}) + "\n").encode())
 
     buf = b""
