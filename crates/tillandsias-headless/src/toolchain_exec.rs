@@ -706,7 +706,14 @@ fn session_workdir(req: &ExecRequest, project: &str) -> String {
 
 /// A call that runs in the forge's shared lean container.
 pub(crate) fn uses_lean_pool(req: &ExecRequest) -> bool {
-    req.toolchain == "lean" && req.memory == LeanMemory::Normal
+    // 3030-wjgj: an explicit request (a queued job's declared ceiling) fits
+    // the pool only when it is no larger than one pool slot.
+    req.toolchain == "lean"
+        && match req.memory {
+            LeanMemory::Normal => true,
+            LeanMemory::Mib(m) => m <= LEAN_POOL_CALL_MIB,
+            LeanMemory::Heavy => false,
+        }
 }
 
 /// The forge's lean pool container: one name per project and forge.
@@ -782,11 +789,73 @@ pub(crate) fn build_pool_exec_args(
         pool.into(),
         "sh".into(),
         "-c".into(),
-        format!("echo $$ > /tmp/tl-lean-call-{call}.pid; exec tillandsias-lean \"$@\""),
+        pool_call_script(call),
         "sh".into(),
     ]);
     args.extend(req.argv.iter().cloned());
     args
+}
+
+/// The shell one pool call runs. It records its pid (the group leader, for
+/// [`kill_pool_call`]) and, 3030-wjgj, names an OOM kill: a call killed by
+/// the pool's memcg used to reach the caller as a bare exit 137 after
+/// minutes. `oom_kill` in the pool's `memory.events` rising across the call,
+/// with exit 137, is the kernel's own record that the memcg killed it.
+pub(crate) fn pool_call_script(call: &str) -> String {
+    format!(
+        "echo $$ > /tmp/tl-lean-call-{call}.pid; \
+         k() {{ sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events 2>/dev/null; }}; \
+         b=$(k); tillandsias-lean \"$@\"; rc=$?; \
+         if [ \"$rc\" -eq 137 ] && [ \"$(k)\" != \"$b\" ]; then \
+         echo \"oom-killed: the forge's shared lean container reached its memory limit \
+         ($(cat /sys/fs/cgroup/memory.max 2>/dev/null)); retry with memory_class heavy \
+         for a container of its own\" >&2; fi; exit $rc"
+    )
+}
+
+/// 3030-wjgj: the memory one normal call is admitted with. A Mathlib-importing
+/// `lake env lean` holds 3-4 GB RSS (macuahuitl, 2026-12-21); 5 GiB leaves it
+/// headroom, so a 16 GiB pool admits three at once.
+const LEAN_POOL_CALL_MIB: u64 = 5 * 1024;
+
+/// How many normal calls the pool runs at once: its memory over
+/// [`LEAN_POOL_CALL_MIB`], at least one.
+pub(crate) fn lean_pool_slots(mem_total_bytes: Option<u64>) -> usize {
+    let limit = lean_memory_limit(mem_total_bytes);
+    let mib: u64 = limit.trim_end_matches('m').parse().unwrap_or(16 * 1024);
+    usize::try_from(mib / LEAN_POOL_CALL_MIB)
+        .unwrap_or(1)
+        .max(1)
+}
+
+/// Calls running in each pool now.
+static POOL_INFLIGHT: std::sync::LazyLock<Mutex<std::collections::HashMap<String, usize>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// A held slot in one pool; dropping it frees the slot.
+pub(crate) struct PoolSlot(String);
+
+impl Drop for PoolSlot {
+    fn drop(&mut self) {
+        let mut m = POOL_INFLIGHT.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(n) = m.get_mut(&self.0) {
+            *n = n.saturating_sub(1);
+        }
+    }
+}
+
+/// 3030-wjgj: a slot in `pool` when fewer than `slots` calls run in it.
+/// `None` sends the call to a one-shot container of its own instead: every
+/// normal call shared the pool's ONE memcg, and three concurrent Mathlib
+/// imports OOM-killed `lean` seven times in 20 minutes on macuahuitl.
+pub(crate) fn admit_to_pool(pool: &str, slots: usize) -> Option<PoolSlot> {
+    let mut m = POOL_INFLIGHT.lock().unwrap_or_else(|p| p.into_inner());
+    let n = m.entry(pool.to_string()).or_insert(0);
+    if *n >= slots {
+        return None;
+    }
+    *n += 1;
+    Some(PoolSlot(pool.to_string()))
 }
 
 /// Pools this host process already watches (one `podman wait` each).
@@ -1022,8 +1091,15 @@ pub(crate) fn serve_exec(
     // 3025-9dji: a normal lean call runs in the forge's one long-lived lean
     // container; a heavy one (or any other toolchain) keeps its own.
     let mut on_disconnect: Option<Box<dyn Fn() + Send + Sync>> = None;
-    let args = if uses_lean_pool(&req) {
-        let pool = lean_pool_name(project, &live.forge_id);
+    // 3030-wjgj: held until the session ends; a full pool sends the call to
+    // a one-shot container.
+    let pool = lean_pool_name(project, &live.forge_id);
+    let slot = if uses_lean_pool(&req) {
+        admit_to_pool(&pool, lean_pool_slots(host_mem_total_bytes()))
+    } else {
+        None
+    };
+    let args = if slot.is_some() {
         let start = build_pool_start_args(
             &req,
             project,
@@ -2161,6 +2237,46 @@ mod tests {
 
     /// 3025-9dji: two normal lake calls from one forge run in ONE container
     /// (today each started its own); a heavy call keeps its own, sized for it.
+    /// 3030-wjgj: a 16 GiB pool admits three Mathlib-sized calls (5 GiB
+    /// each); a fourth goes to a one-shot container instead of the pool's
+    /// one memcg, and a finished call frees its slot. Red before: there was
+    /// no admission, every normal call joined the pool.
+    #[test]
+    fn a_full_pool_sends_the_next_call_to_a_one_shot_container() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(lean_pool_slots(Some(64 * GIB)), 3);
+        assert_eq!(lean_pool_slots(None), 3);
+        assert_eq!(lean_pool_slots(Some(14 * GIB)), 2);
+        assert_eq!(lean_pool_slots(Some(4 * GIB)), 1);
+        let pool = "tillandsias-p-lean-pool-admit-test";
+        let held: Vec<_> = (0..3).map(|_| admit_to_pool(pool, 3)).collect();
+        assert!(held.iter().all(Option::is_some));
+        assert!(
+            admit_to_pool(pool, 3).is_none(),
+            "a fourth call must not join"
+        );
+        drop(held);
+        assert!(
+            admit_to_pool(pool, 3).is_some(),
+            "a finished call frees its slot"
+        );
+    }
+
+    /// 3030-wjgj: an exec the pool's memcg killed names itself to the caller
+    /// (exit 137 with oom_kill rising), and keeps the pid file the
+    /// disconnect kill reads and the call's own exit code.
+    #[test]
+    fn an_oom_killed_pool_call_says_so() {
+        let s = pool_call_script("7-9");
+        assert!(s.starts_with("echo $$ > /tmp/tl-lean-call-7-9.pid;"), "{s}");
+        assert!(s.contains("/sys/fs/cgroup/memory.events"), "{s}");
+        assert!(s.contains("-eq 137") && s.contains("oom-killed:"), "{s}");
+        assert!(
+            s.contains("memory_class heavy") && s.ends_with("exit $rc"),
+            "{s}"
+        );
+    }
+
     #[test]
     fn two_normal_lean_calls_share_one_container() {
         let call = |params: Value| parse_exec(&params).unwrap();
@@ -2174,6 +2290,13 @@ mod tests {
             call(json!({"toolchain": "lean", "argv": ["lake", "build"], "memory_mib": 30000}));
         assert!(uses_lean_pool(&a) && uses_lean_pool(&b));
         assert!(!uses_lean_pool(&heavy) && !uses_lean_pool(&sized));
+        // 3030-wjgj: a queued build job's 18.7 GiB ceiling gets its own
+        // container; a request that fits one slot may share.
+        let build_job =
+            call(json!({"toolchain": "lean", "argv": ["lake", "build"], "memory_mib": 19149}));
+        let small =
+            call(json!({"toolchain": "lean", "argv": ["lake", "build"], "memory_mib": 4096}));
+        assert!(!uses_lean_pool(&build_job) && uses_lean_pool(&small));
         let pool = lean_pool_name("demo", "0123456789abcdef");
         assert_eq!(pool, "tillandsias-demo-lean-pool-0123456789ab");
         let ea = build_pool_exec_args(&a, "demo", &pool, "1-1");

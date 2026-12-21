@@ -171,7 +171,13 @@ fn refuse(out: &mut dyn Write, token: &str, why: &str, remedy: &str) -> i32 {
 }
 
 /// `--mesh-login`. `accept_terms` is the operator's `--accept-image-terms`.
-pub(crate) fn login(h: &dyn MeshHost, image: &str, accept_terms: bool, out: &mut dyn Write) -> i32 {
+pub(crate) fn login(
+    h: &dyn MeshHost,
+    image: &str,
+    accept_terms: bool,
+    replace_token: bool,
+    out: &mut dyn Write,
+) -> i32 {
     if let Some(ip) = mesh_ip(h) {
         // A joined node still records its address: this repairs a peer file
         // an earlier run could not write, and prompts for nothing.
@@ -211,6 +217,17 @@ pub(crate) fn login(h: &dyn MeshHost, image: &str, accept_terms: bool, out: &mut
             "the cloudflare/mesh image has no recorded digest, and an unpinned image is never pulled",
             "record the accepted image digest in mesh_login::MESH_IMAGE_PIN (3009-tau8)",
         );
+    }
+    // A token already in Vault is reused (operator report 2026-12-21: a
+    // re-run after a failed start asked for it again); --replace-token asks.
+    if !replace_token
+        && let Some(token) = stored
+            .as_ref()
+            .and_then(|v| v["token"].as_str())
+            .and_then(clean_token)
+    {
+        let _ = writeln!(out, "skip:mesh-login:token-stored:{MESH_NODE_PATH}");
+        return start_node(h, image, &token, out);
     }
     let _ = writeln!(
         out,
@@ -497,7 +514,8 @@ pub(crate) fn run_cli(user_args: &[String]) -> i32 {
         status(&h, &mut out)
     } else {
         let accept = user_args.iter().any(|a| a == "--accept-image-terms");
-        login(&h, MESH_IMAGE_PIN, accept, &mut out)
+        let replace = user_args.iter().any(|a| a == "--replace-token");
+        login(&h, MESH_IMAGE_PIN, accept, replace, &mut out)
     }
 }
 
@@ -603,7 +621,7 @@ mod tests {
 
     fn run_login(f: &Fake, accept: bool) -> (i32, String) {
         let mut out = Vec::new();
-        let rc = login(f, IMAGE, accept, &mut out);
+        let rc = login(f, IMAGE, accept, false, &mut out);
         (rc, String::from_utf8(out).unwrap())
     }
 
@@ -731,6 +749,34 @@ mod tests {
         assert!(!out.contains("ok:mesh-login:joined"), "{out}");
     }
 
+    /// Operator report 2026-12-21: a node that did not start, re-run, asked
+    /// for the token again. A stored token is reused; --replace-token asks.
+    #[test]
+    fn a_stored_token_is_reused_unless_replaced() {
+        let f = fake();
+        f.vault.borrow_mut().insert(
+            MESH_NODE_PATH.into(),
+            json!({"token": TOKEN, "stored_at": 1, "terms_accepted_at": 1}),
+        );
+        let (rc, out) = run_login(&f, false);
+        assert_eq!(rc, 0, "{out}");
+        assert!(out.contains("skip:mesh-login:token-stored"), "{out}");
+        assert_eq!(
+            *f.reads.borrow(),
+            0,
+            "the stored token must not be asked for"
+        );
+        let g = fake();
+        g.vault.borrow_mut().insert(
+            MESH_NODE_PATH.into(),
+            json!({"token": "old", "stored_at": 1, "terms_accepted_at": 1}),
+        );
+        let mut o = Vec::new();
+        assert_eq!(login(&g, IMAGE, false, true, &mut o), 0);
+        assert_eq!(*g.reads.borrow(), 1, "--replace-token asks once");
+        assert_eq!(g.vault.borrow()[MESH_NODE_PATH]["token"], TOKEN);
+    }
+
     #[test]
     fn unaccepted_image_terms_pull_nothing_and_refuse() {
         let f = fake();
@@ -753,7 +799,7 @@ mod tests {
     fn an_unpinned_image_is_refused_before_the_prompt() {
         let f = fake();
         let mut out = Vec::new();
-        assert_ne!(login(&f, "", true, &mut out), 0);
+        assert_ne!(login(&f, "", true, false, &mut out), 0);
         assert!(
             String::from_utf8(out)
                 .unwrap()
