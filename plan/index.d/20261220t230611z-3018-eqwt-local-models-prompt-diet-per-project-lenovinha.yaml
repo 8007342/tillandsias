@@ -1,0 +1,29 @@
+packets:
+  - packet_id: local-models-prompt-diet-per-project-type
+    order: 3018-eqwt
+    status: ready
+    kind: enhancement
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [local-models, opencode, inference, router, lemonade]
+    related: [2882-23cm, 2940-tey7, 2993-cs4f, 3018-tw3c]
+    title: "Local Models lane: every first turn under 12k tokens before the question, selecting instruction files by project type (a Lean project skips web-services.md)"
+    context: |
+      Measured on lenovinha 2026-12-20 (v56.12.18.1, --cloud 8007342/lean --local-models, RTX 3070 8 GB):
+      the first OpenCode request to Qwen3.5-4B-MTP was 44611 tokens before the question, refused with
+      exceed_context_size against ctx 32768 after about 4 min of prefill. ~/.config/opencode/instructions/*.md plus
+      AGENTS.md are 57 KB (about 14k tokens), including web-services.md (9.8 KB) and openspec-workflow.md (7.9 KB) in a
+      Lean project. Tool definitions and skills make up the rest. 2882-23cm slimmed the first turn for windows-small and linux,
+      but this CUDA host's lane still sent the full prompt. A smoke task through Lemon-Coder then ran 15 min without an answer.
+      Operator rules (relayed by macuahuitl-fedora 2026-12-20): never lower any context; never drop an instruction a project needs.
+    next_action: "Measure the first-turn token count per profile and project type; pick instruction files and the tool set by project type; make every tier slim on its first turn, the CUDA ones included."
+    exit_criteria:
+      - "on today's code a Lean project's local first turn is above 12k tokens before the question (fails); after the fix it is below 12k on every local profile"
+      - "a Lean project's instruction set excludes web-services.md, and a web project's set still includes it (negative control: re-adding it to the Lean set is caught)"
+      - "no profile's ctx_size decreases (a guard compares old and new role maps)"
+    unscoreable: "unpinnable-until-the-guard-exists: the measuring arms join router-first-turn-guard in the fix commit"
+    events:
+    - {type: filed, ts: "2026-12-20T23:06:11Z", host: lenovinha, summary: "forge test on lenovinha 2026-12-20; filed at macuahuitl-fedora's request"}

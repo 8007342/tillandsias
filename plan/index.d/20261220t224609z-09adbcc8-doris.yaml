@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-forge-router-serves-raw-completions-on-a-named-lane
+    field: status
+    value: completed
+    ts: "2026-12-20T22:46:09Z"
+    host: doris
+
+events:
+  - packet_id: the-forge-router-serves-raw-completions-on-a-named-lane
+    event:
+      type: completed
+      ts: "2026-12-20T22:46:09Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 89e08bcdeabbe65c4fe2886efbb929eb529eb1cc
+  - packet_id: the-forge-router-serves-raw-completions-on-a-named-lane
+    event:
+      type: note
+      ts: "2026-12-20T22:46:09Z"
+      host: doris
+      summary: |-
+        #2701 landed: router /v1/completions raw lanes, with remedies in every refusal.

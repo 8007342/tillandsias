@@ -1,0 +1,25 @@
+packets:
+  - packet_id: lemon-coder-callable-from-headless-run
+    order: 3018-tw3c
+    status: ready
+    kind: enhancement
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [local-models, opencode, forge]
+    related: [3018-eqwt, 2995-rs36]
+    title: "Lemon-Coder can be sent work non-interactively: `opencode run --agent lemon-coder` today falls back to the default agent"
+    context: |
+      lenovinha 2026-12-20, OpenCode 1.19.6 in the Local Models forge: `opencode run --agent lemon-coder ...` prints
+      'agent "lemon-coder" is a subagent, not a primary agent. Falling back to default agent'. Driving Lemon-Coder from
+      outside the TUI (another host's agent, a script, a --prompt lane) therefore needs a prompt that asks the default agent
+      to delegate, which adds a full extra turn at about 45k tokens on a 4B model.
+    next_action: "Mark lemon-coder as mode all (primary and subagent) in the forge's OpenCode config, or document and test a supported headless entry, and cover it with a fixture."
+    exit_criteria:
+      - "on today's config `opencode run --agent lemon-coder` falls back to the default agent (fails); after the fix it runs as lemon-coder"
+      - "lemon-coder is still offered as a subagent to the default agent"
+    unscoreable: "the fixture lands with the config change"
+    events:
+    - {type: filed, ts: "2026-12-20T23:06:12Z", host: lenovinha, summary: "forge test on lenovinha 2026-12-20; filed at macuahuitl-fedora's request"}

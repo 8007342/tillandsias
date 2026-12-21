@@ -1,0 +1,34 @@
+# @trace spec:inference-engine-slots
+name: litmus:inference-engine-slots-implementation
+spec: inference-engine-slots
+phase: pre-build
+description: >
+  Compile and run the Rust tests of the engine slots: deterministic Ollama
+  backend pins, and their use in the production Podman arguments. Split from
+  litmus:inference-policy-router-implementation when order 2769-a2wv retired
+  the policy router.
+severity: high
+size: quick
+
+preconditions:
+  - cargo is available
+
+critical_path:
+  - step: "Engine slot backend pins execute and reach production run args"
+    command: "cargo test -q -p tillandsias-headless engine_slots::tests -- --nocapture && cargo test -q -p tillandsias-headless inference_run_args_apply_the_selected_backend_pin -- --nocapture && echo 'ok: engine backend pin implementation tests'"
+    timeout_ms: 120000
+    expected_behavior: "ok: engine backend pin implementation tests"
+
+observability:
+  traces:
+    - "@trace spec:inference-engine-slots"
+  expected_log: "engine backend pin implementation tests pass"
+  log_fields:
+    spec: "inference-engine-slots"
+    test: "inference-engine-slots-implementation"
+    artifact: "crates/tillandsias-headless/src/{engine_slots,main}.rs"
+
+rollback:
+  on_failure: >
+    Restore the backend pins or the production call that applies them.
+  command: "cargo test -p tillandsias-headless engine_slots::tests"
