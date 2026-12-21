@@ -27,6 +27,7 @@ specs:
   - litmus:imagegen-tier-ladder-from-the-envelope
   - litmus:studio-batch-seed-is-applied-or-refused
   - litmus:studio-custom-nodes-come-only-from-the-manifest
+  - litmus:studio-folder-qualified-model-names
   - litmus:studio-job-evicts-idle-lemonade-residents
   coverage_ratio: 100
   last_verified: '2026-07-31'
@@ -736,6 +737,7 @@ specs:
   - litmus:browser-audio-generic-names
   - litmus:browser-ephemeral
   - litmus:browser-open-container-shape
+  - litmus:forge-mcp-call-helper
   - litmus:host-audio-output-only
   - litmus:host-browser-mcp-lane-socket-shape
   - litmus:host-browser-mcp-shape
@@ -1295,6 +1297,7 @@ specs:
   - litmus:studio-puck-commits-page-data-through-the-front
   - litmus:studio-saves-pass-one-guard-and-are-committed
   - litmus:studio-tina-commits-a-document-through-the-front
+  - litmus:toolchain-prepare-blender
   - litmus:web-audio-serving
   coverage_ratio: 0
   last_verified: null

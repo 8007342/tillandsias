@@ -475,11 +475,11 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                 // forge's `flutter` shim polls it and shows the progress.
                 serde_json::json!({
                     "name": "toolchain.prepare",
-                    "description": "Prepare an opt-in toolchain for this lane. STARTS a one-time build of the shared toolchain image beside the forge: flutter, or lean (Lean 4 with lake and lean-lsp-mcp). Never blocks: returns state ready, preparing (with retry_after_s, and while it builds the step and elapsed seconds) or failed. Preparing is not an error: call again after retry_after_s. force: true rebuilds an image whose last build failed now. The forge's `flutter`, `lean`, `lake` and `lean-mcp` commands call this for you.",
+                    "description": "Prepare an opt-in toolchain for this lane. STARTS a one-time build of the shared toolchain image beside the forge: flutter, lean (Lean 4 with lake and lean-lsp-mcp) or blender (Blender 5.3 as the bpy module). Never blocks: returns state ready, preparing (with retry_after_s, and while it builds the step and elapsed seconds) or failed. Preparing is not an error: call again after retry_after_s. force: true rebuilds an image whose last build failed now. The forge's `flutter`, `lean`, `lake`, `lean-mcp` and `blender-python` commands call this for you.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "toolchain": { "type": "string", "enum": ["flutter", "lean"] },
+                            "toolchain": { "type": "string", "enum": ["flutter", "lean", "blender"] },
                             "force": { "type": "boolean", "default": false }
                         },
                         "required": ["toolchain"]

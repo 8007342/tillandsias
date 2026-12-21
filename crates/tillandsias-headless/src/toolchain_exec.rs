@@ -57,7 +57,13 @@ use std::time::{Duration, Instant};
 
 /// The toolchains this module can run. Closed: a name is an image this crate
 /// builds, never a request-chosen image.
-const TOOLCHAINS: &[&str] = &["flutter", "lean"];
+const TOOLCHAINS: &[&str] = &["flutter", "lean", "blender"];
+
+/// 3037-sp91: the blender image serves one program, Blender as a Python
+/// module (the bpy wheel) on the interpreter it needs. The request names it as
+/// argv[0]; like lean, this keeps requests to the front door and is not the
+/// confinement (a script runs arbitrary Python): the container is.
+const BLENDER_PROGRAMS: &[&str] = &["blender-python"];
 
 /// 2959-c7x8: the programs the lean image serves. The request names one as
 /// argv[0]; the image's entry (tillandsias-lean) prepares the caches, then
@@ -104,7 +110,9 @@ fn known_toolchain(params: &Value) -> Result<&'static str, String> {
         .iter()
         .copied()
         .find(|t| *t == name)
-        .ok_or_else(|| "invalid_toolchain: expected \"flutter\" or \"lean\"".to_string())
+        .ok_or_else(|| {
+            "invalid_toolchain: expected \"flutter\", \"lean\" or \"blender\"".to_string()
+        })
 }
 
 // ── toolchain_prepare ─────────────────────────────────────────────────────
@@ -122,6 +130,7 @@ struct Preparing {
 pub(crate) struct PrepareSlots {
     flutter: Mutex<Option<Preparing>>,
     lean: Mutex<Option<Preparing>>,
+    blender: Mutex<Option<Preparing>>,
 }
 
 impl PrepareSlots {
@@ -129,11 +138,13 @@ impl PrepareSlots {
         Self {
             flutter: Mutex::new(None),
             lean: Mutex::new(None),
+            blender: Mutex::new(None),
         }
     }
     fn get(&self, toolchain: &str) -> &Mutex<Option<Preparing>> {
         match toolchain {
             "lean" => &self.lean,
+            "blender" => &self.blender,
             _ => &self.flutter,
         }
     }
@@ -449,6 +460,11 @@ pub(crate) fn parse_exec(params: &Value) -> Result<ExecRequest, String> {
                 .into(),
         );
     }
+    if toolchain == "blender"
+        && !BLENDER_PROGRAMS.contains(&argv.first().map(String::as_str).unwrap_or(""))
+    {
+        return Err("invalid_argv: the blender toolchain runs blender-python as argv[0]".into());
+    }
     let cwd = safe_cwd(params["cwd"].as_str().unwrap_or(""))?;
     // 2017-flwt: a git worktree on the disk-backed project cache, so a forge
     // need not put every worktree on the small source tmpfs. Only under
@@ -656,10 +672,12 @@ pub(crate) fn build_exec_args(
     args.push(image_tag(req.toolchain));
     // lean: the image's entry, then the program the request named (argv[0],
     // checked against LEAN_PROGRAMS by parse_exec).
-    args.push(match req.toolchain {
-        "lean" => "tillandsias-lean".into(),
-        other => other.into(),
-    });
+    // blender: argv[0] is the program itself (checked against BLENDER_PROGRAMS).
+    match req.toolchain {
+        "lean" => args.push("tillandsias-lean".into()),
+        "blender" => {}
+        other => args.push(other.into()),
+    }
     args.extend(req.argv.iter().cloned());
     args
 }
@@ -1799,7 +1817,47 @@ mod tests {
             assert!(err.starts_with("invalid_argv:"), "{bad:?}: {err}");
         }
         let err = parse_exec(&json!({"toolchain": "coq", "argv": []})).unwrap_err();
-        assert_eq!(err, "invalid_toolchain: expected \"flutter\" or \"lean\"");
+        assert_eq!(
+            err,
+            "invalid_toolchain: expected \"flutter\", \"lean\" or \"blender\""
+        );
+    }
+
+    /// 3037-sp91: blender is a known toolchain with its own prepare slot; it
+    /// runs only blender-python, and the session's program is argv itself (no
+    /// entry in front), on the project checkout and the forge's tool cache.
+    #[test]
+    fn blender_runs_blender_python_from_its_own_image() {
+        let b = |argv: &[&str]| json!({"toolchain": "blender", "argv": argv, "cwd": "lean/art"});
+        let ok = parse_exec(&b(&["blender-python", "tools/blockout_centilean.py"])).unwrap();
+        assert_eq!(
+            ok.toolchain, "blender",
+            "red on linux-next before 3037-sp91"
+        );
+        for bad in [&["python3", "x.py"][..], &["bash", "-c", "id"][..], &[][..]] {
+            let err = parse_exec(&b(bad)).unwrap_err();
+            assert!(err.starts_with("invalid_argv:"), "{bad:?}: {err}");
+        }
+        let args = build_exec_args(&ok, "lean", "s1", "vol", "cache", "forge1", &[]);
+        let at = args
+            .iter()
+            .position(|a| a.starts_with("localhost/tillandsias-blender:v"))
+            .unwrap_or_else(|| panic!("no blender image in {args:?}"));
+        assert_eq!(
+            &args[at + 1..],
+            &["blender-python", "tools/blockout_centilean.py"]
+        );
+        assert!(
+            args.iter().any(|a| a == "/home/forge/src/lean/lean/art"),
+            "{args:?}"
+        );
+        assert!(
+            !args.iter().any(|a| a.starts_with("--memory=")),
+            "no lean ceiling: {args:?}"
+        );
+        let slots = PrepareSlots::new();
+        assert!(!std::ptr::eq(slots.get("blender"), slots.get("flutter")));
+        assert!(!std::ptr::eq(slots.get("blender"), slots.get("lean")));
     }
 
     /// 2959-c7x8: a lean session keeps elan's and Mathlib's homes and .lake on
