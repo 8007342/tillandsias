@@ -1258,6 +1258,7 @@ mod tests {
             kind: "FYI".into(),
             row: None,
             in_reply_to: None,
+            traceparent: None,
             body: BODY.into(),
         }
     }

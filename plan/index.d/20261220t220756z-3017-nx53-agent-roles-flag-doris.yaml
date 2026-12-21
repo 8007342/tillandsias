@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-agent-roles-flag-is-turned-on-or-removed-by-its-deadline
+    order: 3017-nx53
+    status: pending
+    kind: decision
+    priority: p2
+    desired_release: v0.5
+    pickup_role: operator
+    capability_tags: [forge, agents]
+    related: [3001-mpym, 2995-rs36, 3001-8dd2]
+    owned_files: [crates/tillandsias-headless/src/agent_roles_flag.rs]
+    title: "TILLANDSIAS_AGENT_ROLES: turn it on or remove it by 2027-01-31"
+    context: |
+      3001-mpym lands a project's agent roles dark: a forge writes them only when the host sets TILLANDSIAS_AGENT_ROLES
+      to 1, on or true. Only the operator turns a flag on. Before that is useful, three things are open: which model
+      each cloud tier means (none is defined, so every cloud role is left out, and on Claude Code that is every role),
+      task 1's test that the harness enforces the tool list and turn limit, and passing the variable to the headless
+      service in the Windows VM.
+    next_action: "After task 1's test and a cloud-tier decision, the operator runs the Lean project with the flag on (3001-8dd2) and turns it on, or removes the feature."
+    exit_criteria:
+      - "by 2027-01-31 the flag is on by default, or it and agent_roles_install are removed"
+    unscoreable: "an operator decision with a date; no fixture decides it"
+    notes: |
+      size: S
+      deadline: 2027-01-31
+    events:
+    - {type: filed, ts: "2026-12-20T22:07:56Z", host: doris, summary: "filed with the dark landing, as every flag is"}

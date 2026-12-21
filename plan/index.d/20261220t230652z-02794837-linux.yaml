@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan list-replace (order 1601-398e).
+#
+# The WHOLE new list for one field. The fold takes the latest replace
+# by (ts, host) as the field's value; the declaration is never edited.
+events:
+  - packet_id: linux-cuda-small-profile-for-8-gb-discrete-cuda-hosts
+    event:
+      type: list-replace
+      ts: "2026-12-20T23:06:52Z"
+      agent_id: linux-lenovinha-claude-20261220t230651z
+      host: linux
+      field: exit_criteria
+      items:
+        - "an 8 GB gpu-cuda host picks linux-cuda-small; a 24 GB one still picks linux-cuda; unknown VRAM picks small"
+        - "its resident set loads with every coder layer on the GPU and the embedder in RAM, and fits"
+        - "check-lane-param-sets holds ngl and mmproj_offload, with a negative control"
+        - "under 16 GB exactly one chat LLM is resident (today's lane loads Qwen3-14B beside Qwen3.5-4B, both spilling: fails)"
+        - "the small profile passes -ngl 99 -fa on -ctk q8_0 -ctv q8_0 --cache-ram 1024 --kv-unified --no-mmproj-offload and a ctx of at least the measured first-turn prompt plus 16k (today 32768 against a 44.6k prompt: fails); no ctx is lowered"
+        - "a request that cannot fit the loaded ctx is refused with a clear message before it is sent (today: exceed_context_size after about 4 min of prefill: fails)"
+      summary: |-
+        widened to findings 2 and 3 at macuahuitl-fedora's request 2026-12-20

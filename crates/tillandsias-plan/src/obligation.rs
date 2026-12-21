@@ -682,7 +682,10 @@ impl Weights {
 /// is a DENOMINATOR SCOPE CHANGE, which the methodology names as leaving the
 /// monotone band — so the returned [`Regime`] says so rather than letting a
 /// consumer compare across it silently.
-pub fn centicolon_function(state: &SpecState, weights: &Weights) -> Score {
+///
+/// Weights that add up past a u64 are refused: the wrapped sum is a small number
+/// that looks like a score.
+pub fn centicolon_function(state: &SpecState, weights: &Weights) -> Result<Score, Unscored> {
     let mut earned = 0u64;
     let mut denominator = 0u64;
     let mut tombstoned_any = false;
@@ -692,8 +695,11 @@ pub fn centicolon_function(state: &SpecState, weights: &Weights) -> Score {
             tombstoned_any = true;
             continue; // out of the numerator AND the denominator
         }
-        denominator += weight;
+        denominator = denominator
+            .checked_add(*weight)
+            .ok_or(Unscored::WeightOverflow)?;
         if state.get(id) >= *earned_at {
+            // Cannot overflow: earned never exceeds the denominator.
             earned += weight;
         }
     }
@@ -704,12 +710,114 @@ pub fn centicolon_function(state: &SpecState, weights: &Weights) -> Score {
         Regime::Monotone
     };
 
-    Score {
+    Ok(Score {
         earned,
         denominator,
         residual: denominator.saturating_sub(earned),
         regime,
+    })
+}
+
+/// Why a list of checks gets no score (order 2996-8ddx). Each of these used to
+/// print a score that looked clean.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unscored {
+    /// This many lines were not `<id> <weight> <pass|fail>`.
+    Malformed(usize),
+    /// Two lines name one obligation, so one of their verdicts would be lost.
+    DuplicateId(String),
+    /// A check that weighs nothing can fail without changing the score.
+    ZeroWeight(String),
+    /// The weights add up to more than a u64 holds.
+    WeightOverflow,
+    /// There was no check at all, which is not the same as none passing.
+    NoChecks,
+}
+
+impl std::fmt::Display for Unscored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unscored::Malformed(n) => write!(
+                f,
+                "blocked:score-checks:malformed-input:{n} line(s) were not \
+                 `<id> <weight> <pass|fail>` — refusing rather than scoring a \
+                 partial denominator"
+            ),
+            Unscored::DuplicateId(id) => write!(
+                f,
+                "blocked:score-checks:duplicate-id:{id} — a pass on one line would hide a \
+                 failure on the other"
+            ),
+            Unscored::ZeroWeight(id) => write!(
+                f,
+                "blocked:score-checks:zero-weight:{id} — its failure would not show in the score"
+            ),
+            Unscored::WeightOverflow => write!(
+                f,
+                "blocked:score-checks:weight-overflow — the weights add up to more than a u64 holds"
+            ),
+            Unscored::NoChecks => {
+                write!(
+                    f,
+                    "unmeasured:score-checks:no-checks — there was nothing to score"
+                )
+            }
+        }
     }
+}
+
+/// Score `<check-id> <weight> <pass|fail>` lines, or say why they have no score.
+///
+/// A pass establishes [`ObligationState::PositivelyTested`] and no more: a green
+/// check says nothing about `RuntimeObserved` or `EvidenceBundled`.
+///
+/// Takes bytes because a line that is not text is one malformed line; reading it
+/// as a string would end the input there and lose every line after it.
+pub fn score_checks(input: &[u8]) -> Result<Score, Unscored> {
+    let mut state = SpecState::new();
+    let mut weights = Weights::new();
+    let mut malformed = 0usize;
+    let mut refusal = None;
+    for raw in input.split(|b| *b == b'\n') {
+        let line = std::str::from_utf8(raw).unwrap_or("not text");
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let (id, weight, passed) = match parts[..] {
+            [] => continue,
+            [id, weight, verdict @ ("pass" | "fail")] => match weight.parse::<u64>() {
+                Ok(w) => (id, w, verdict == "pass"),
+                Err(_) => {
+                    malformed += 1;
+                    continue;
+                }
+            },
+            _ => {
+                malformed += 1;
+                continue;
+            }
+        };
+        if weights.weights.contains_key(id) {
+            refusal.get_or_insert(Unscored::DuplicateId(id.to_string()));
+        }
+        if weight == 0 {
+            refusal.get_or_insert(Unscored::ZeroWeight(id.to_string()));
+        }
+        weights = weights.with(id, weight, ObligationState::PositivelyTested);
+        if passed {
+            state.set(id, ObligationState::PositivelyTested);
+        }
+    }
+    // A malformed line is not a zero: dropping it would shrink the denominator
+    // and raise the percentage, which is the direction nobody audits.
+    if malformed > 0 {
+        return Err(Unscored::Malformed(malformed));
+    }
+    if let Some(why) = refusal {
+        return Err(why);
+    }
+    if weights.weights.is_empty() {
+        return Err(Unscored::NoChecks);
+    }
+    centicolon_function(&state, &weights)
 }
 
 #[cfg(test)]
@@ -727,7 +835,7 @@ mod score_tests {
         let s = SpecState::new()
             .with("a", ObligationState::PositivelyTested)
             .with("b", ObligationState::Declared);
-        let score = centicolon_function(&s, &weights());
+        let score = centicolon_function(&s, &weights()).unwrap();
         assert_eq!(score.earned, 100);
         assert_eq!(score.denominator, 160);
         assert_eq!(score.residual, 60);
@@ -742,7 +850,7 @@ mod score_tests {
         let s = SpecState::new()
             .with("a", ObligationState::EvidenceBundled)
             .with("b", ObligationState::RuntimeObserved);
-        let score = centicolon_function(&s, &weights());
+        let score = centicolon_function(&s, &weights()).unwrap();
         assert_eq!(score.earned, 160);
         assert_eq!(score.residual, 0);
     }
@@ -754,7 +862,7 @@ mod score_tests {
     fn a_tombstone_leaves_the_monotone_regime_and_says_so() {
         let mut s = SpecState::new().with("a", ObligationState::PositivelyTested);
         s.tombstone("b");
-        let score = centicolon_function(&s, &weights());
+        let score = centicolon_function(&s, &weights()).unwrap();
         assert_eq!(score.earned, 100);
         assert_eq!(
             score.denominator, 100,
@@ -775,8 +883,8 @@ mod score_tests {
             .with("b", ObligationState::Declared);
         assert!(lo <= hi);
         let (a, b) = (
-            centicolon_function(&lo, &weights()),
-            centicolon_function(&hi, &weights()),
+            centicolon_function(&lo, &weights()).unwrap(),
+            centicolon_function(&hi, &weights()).unwrap(),
         );
         assert!(a.earned <= b.earned);
         assert_eq!(a.denominator, b.denominator);
@@ -787,7 +895,7 @@ mod score_tests {
     /// its percentage by forgetting to record obligations.
     #[test]
     fn unrecorded_obligations_still_count_against_the_total() {
-        let score = centicolon_function(&SpecState::new(), &weights());
+        let score = centicolon_function(&SpecState::new(), &weights()).unwrap();
         assert_eq!(score.earned, 0);
         assert_eq!(score.denominator, 160);
     }

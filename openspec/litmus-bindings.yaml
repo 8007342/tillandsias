@@ -788,8 +788,8 @@ specs:
   - litmus:enclave-isolation
   - litmus:inference-engine-parity-shape
   - litmus:inference-engine-slot-boundary-shape
+  - litmus:inference-engine-slots-implementation
   - litmus:inference-llama-server-lane-shape
-  - litmus:inference-policy-router-implementation
   - litmus:inference-slot-no-silent-cpu-fallback
   - litmus:inference-tier-table-migration
   coverage_ratio: 100
@@ -815,7 +815,6 @@ specs:
   - litmus:forge-opencode-router-mode
   - litmus:forge-router-transient-retry
   - litmus:forge-start-router
-  - litmus:inference-policy-router-implementation
   - litmus:inference-policy-router-invariants-shape
   - litmus:lemonade-warmth-linux-shape
   - litmus:local-experts-lemonade-backend
@@ -968,6 +967,7 @@ specs:
   - litmus:pre-push-deletion-only
   - litmus:release-freeze-holds-code
   - litmus:release-gates-run-locally
+  - litmus:score-checks-refusals
   - litmus:skills-single-source-refusals-carry-affordance
   - litmus:timing-telemetry-implausible-guard-shape
   - litmus:tracked-files-unwritten-refusals-carry-affordance

@@ -389,6 +389,18 @@ pub(crate) struct ExecRequest {
     pub tty: bool,
     pub rows: u16,
     pub cols: u16,
+    /// 3023-hik5: the lean session's memory request.
+    pub memory: LeanMemory,
+}
+
+/// 3023-hik5: how much memory a lean session asks for. A queued heavy job
+/// (the forge front passes the queue's class) or an explicit request may go
+/// past the 16 GiB default, never past three quarters of the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeanMemory {
+    Normal,
+    Heavy,
+    Mib(u64),
 }
 
 /// `cwd` is relative to the project root: no absolute path, no `..`, no empty
@@ -470,6 +482,23 @@ pub(crate) fn parse_exec(params: &Value) -> Result<ExecRequest, String> {
         tty: params["tty"].as_bool().unwrap_or(false),
         rows: dim("rows", 24),
         cols: dim("cols", 80),
+        memory: parse_lean_memory(params)?,
+    })
+}
+
+/// 3023-hik5: `memory_mib` (a positive integer) wins over `memory_class`
+/// ("heavy"; anything else is the default).
+fn parse_lean_memory(params: &Value) -> Result<LeanMemory, String> {
+    if !params["memory_mib"].is_null() {
+        return params["memory_mib"]
+            .as_u64()
+            .filter(|m| *m > 0)
+            .map(LeanMemory::Mib)
+            .ok_or_else(|| "invalid_memory_mib: expected a positive integer".into());
+    }
+    Ok(match params["memory_class"].as_str() {
+        Some("heavy") => LeanMemory::Heavy,
+        _ => LeanMemory::Normal,
     })
 }
 
@@ -621,7 +650,7 @@ pub(crate) fn build_exec_args(
     if req.toolchain == "lean" {
         args.extend(lean_args(
             lean_cache_cap_gb(),
-            &lean_memory_limit(host_mem_total_bytes()),
+            &lean_memory_for(host_mem_total_bytes(), req.memory),
         ));
     }
     if req.tty {
@@ -670,6 +699,25 @@ pub(crate) fn lean_memory_limit(mem_total_bytes: Option<u64>) -> String {
     let cap = 16 * 1024 * MIB;
     let limit = mem_total_bytes.map_or(cap, |t| (t / 4 * 3).min(cap));
     format!("{}m", (limit / MIB).max(1024))
+}
+
+/// 3023-hik5: the memory of one lean session. Normal keeps
+/// [`lean_memory_limit`]; heavy takes three quarters of the host with no
+/// 16 GiB ceiling (leanchecker was OOM-killed at 16 GiB on a 62 GB host); an
+/// explicit request is clamped to that same three quarters. Unknown host
+/// memory: every kind falls back to the default.
+pub(crate) fn lean_memory_for(mem_total_bytes: Option<u64>, memory: LeanMemory) -> String {
+    const MIB: u64 = 1024 * 1024;
+    let Some(total) = mem_total_bytes else {
+        return lean_memory_limit(None);
+    };
+    let most = total / 4 * 3 / MIB;
+    let mib = match memory {
+        LeanMemory::Normal => return lean_memory_limit(Some(total)),
+        LeanMemory::Heavy => most,
+        LeanMemory::Mib(m) => m.min(most),
+    };
+    format!("{}m", mib.max(1024))
 }
 
 /// MemTotal from /proc/meminfo, in bytes.
@@ -1407,6 +1455,38 @@ mod tests {
         assert_eq!(lean_memory_limit(None), "16384m");
         assert_eq!(lean_memory_limit(Some(62 * GIB)), "16384m");
         assert_eq!(lean_memory_limit(Some(4 * GIB)), "3072m");
+        // 3023-hik5: heavy goes to three quarters with no ceiling; an explicit
+        // request is clamped to it; normal is unchanged.
+        let heavy = lean_memory_for(Some(62 * GIB), LeanMemory::Heavy);
+        assert_eq!(heavy, "47616m");
+        assert_eq!(
+            lean_memory_for(Some(62 * GIB), LeanMemory::Normal),
+            "16384m"
+        );
+        assert_eq!(
+            lean_memory_for(Some(62 * GIB), LeanMemory::Mib(30_000)),
+            "30000m"
+        );
+        assert_eq!(
+            lean_memory_for(Some(62 * GIB), LeanMemory::Mib(99_999)),
+            "47616m"
+        );
+        assert_eq!(lean_memory_for(Some(4 * GIB), LeanMemory::Heavy), "3072m");
+        assert_eq!(lean_memory_for(None, LeanMemory::Heavy), "16384m");
+        assert_eq!(
+            parse_lean_memory(&serde_json::json!({"memory_class": "heavy"})),
+            Ok(LeanMemory::Heavy)
+        );
+        assert_eq!(
+            parse_lean_memory(&serde_json::json!({"memory_mib": 2048, "memory_class": "heavy"})),
+            Ok(LeanMemory::Mib(2048))
+        );
+        assert_eq!(
+            parse_lean_memory(&serde_json::json!({})),
+            Ok(LeanMemory::Normal)
+        );
+        assert!(parse_lean_memory(&serde_json::json!({"memory_mib": "lots"})).is_err());
+        assert!(parse_lean_memory(&serde_json::json!({"memory_mib": 0})).is_err());
         assert!(joined.contains("--network tillandsias-enclave"));
         let tail = &args[args.len() - 4..];
         assert!(
@@ -1862,6 +1942,68 @@ mod tests {
         assert!(
             !marker.exists(),
             "the toolchain kept running after its shim was gone"
+        );
+    }
+
+    /// 3022-5sq8: `timeout N lake ...` kills only the `lake` front, never the
+    /// lane client it started; the orphaned client held the socket open and
+    /// the Lean container ran on (7+ minutes on macuahuitl). The client now
+    /// dies with its parent, which closes the socket and stops the program.
+    #[test]
+    fn a_killed_caller_stops_the_toolchain() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("still-running");
+        let script: &'static str = Box::leak(
+            format!(
+                "echo ready; trap 'exit 0' TERM; while :; do touch '{}'; sleep 0.05; done",
+                marker.display()
+            )
+            .into_boxed_str(),
+        );
+        let sock = fake_host(dir.path(), script);
+        let Some(inner) = shim(dir.path(), &sock, &["run"]) else {
+            eprintln!("skip: no python3 on this host");
+            return;
+        };
+        // The caller: a parent that starts the shim and waits, like the lean
+        // front's os.execute. It prints the shim's pid so an orphan can be reaped.
+        let mut caller = std::process::Command::new("/bin/sh");
+        caller
+            .arg("-c")
+            .arg("\"$0\" \"$@\" & echo \"$!\" >&2; wait")
+            .arg(inner.get_program())
+            .args(inner.get_args())
+            .current_dir(dir.path());
+        for (k, v) in inner.get_envs() {
+            if let Some(v) = v {
+                caller.env(k, v);
+            }
+        }
+        let mut child = caller
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut err = std::io::BufReader::new(child.stderr.take().unwrap());
+        let mut pid = String::new();
+        err.read_line(&mut pid).unwrap();
+        let shim_pid = nix::unistd::Pid::from_raw(pid.trim().parse().unwrap());
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut first = String::new();
+        stdout.read_line(&mut first).unwrap();
+        assert_eq!(first, "ready\n", "premise: the toolchain started");
+        // The caller dies (timeout's TERM, or a SIGKILL); the shim is not signalled.
+        child.kill().unwrap();
+        child.wait().unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        let _ = std::fs::remove_file(&marker);
+        std::thread::sleep(Duration::from_millis(400));
+        let ran_on = marker.exists();
+        let _ = nix::sys::signal::kill(shim_pid, nix::sys::signal::Signal::SIGKILL);
+        assert!(
+            !ran_on,
+            "the toolchain kept running after its caller was killed"
         );
     }
 
