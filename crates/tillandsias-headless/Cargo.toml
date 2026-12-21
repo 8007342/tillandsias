@@ -44,6 +44,8 @@ bytes = { workspace = true }
 # defaulted, and a second construction site is where it would drift.
 tokio-util = { workspace = true }
 hyper = { version = "1", features = ["full"] }
+# Order 3006-bqxi: the fleet link reads one request head (already linked via hyper).
+httparse = "1.10"
 futures = "0.3"
 signal-hook = "0.3"
 # 2834-hr7z: the msg-serve mover waits on lane file events instead of polling.
@@ -52,6 +54,9 @@ libc = "0.2"
 chrono = { version = "0.4", features = ["serde"] }
 serde = { workspace = true }
 serde_json = "1"
+# Order 1506-32k5: plan/fleet/peers/<host>.yaml is read and MERGE-rewritten
+# (unknown keys kept for 1548-cii8). Already linked via tillandsias-msg.
+serde_yaml = { workspace = true }
 toml = { workspace = true }
 base64 = { workspace = true }
 sha2 = "0.10"
