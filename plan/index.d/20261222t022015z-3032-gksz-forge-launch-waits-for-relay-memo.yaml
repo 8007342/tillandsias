@@ -1,0 +1,18 @@
+packets:
+  - packet_id: forge-launched-before-the-relay-arms-keeps-relay-off
+    order: 3032-gksz
+    title: "a forge started right after the Windows tray gets the Lemonade relay env, not a stale relay-off"
+    status: ready
+    priority: p2
+    owner_host: memo
+    pickup_role: windows
+    depends_on: []
+    related: [2764-kezp, 2562-lxwr, 2456-lrly]
+    verifiable_closure: "cargo test -p tillandsias-headless -- a_forge_launched_before_the_relay_arms_gets_the_relay_env"
+    context: "Live on memo 2026-12-21, tray 56.12.17.1 with TILLANDSIAS_LEMONADE_RELAY=1: the tray spawned the forge at 02:02:03Z and armed the relay dialer at 02:02:16Z. The lane's env held TILLANDSIAS_LEMONADE_UNAVAILABLE=relay-off and no TILLANDSIAS_LEMONADE_URL, while http://localhost:13305/api/v1/health and /models answered inside the same container. The wrong value lasts for the life of the forge."
+    exit_criteria:
+      - "on today's code a forge started within about 15 s of tray start carries relay-off while the relay answers"
+      - "with the relay opted in, a forge started right after the tray carries the relay env once the relay answers"
+      - "with the relay not opted in, a forge still reports relay-off and its launch is not delayed"
+    events:
+    - {type: filed, ts: "2026-12-22T02:20:15Z", host: memo, summary: "filed by memo at the coordinator's request, with live evidence from memo"}
