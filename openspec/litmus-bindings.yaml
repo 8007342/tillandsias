@@ -815,6 +815,7 @@ specs:
   - litmus:forge-opencode-router-mode
   - litmus:forge-router-transient-retry
   - litmus:forge-start-router
+  - litmus:inference-lemonade-ondemand-options
   - litmus:inference-policy-router-implementation
   - litmus:inference-policy-router-invariants-shape
   - litmus:lemonade-warmth-linux-shape
