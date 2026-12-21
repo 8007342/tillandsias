@@ -47,7 +47,11 @@ case "$PROVIDER" in
         # --agy-login exit 2 unconditionally.
         if ! require_antigravity; then
             echo "ERROR: agy could not be installed in the login container after 3 attempts" >&2
-            echo "(check proxy egress for antigravity.google / antigravity-cli-auto-updater-*.us-central1.run.app)." >&2
+            # 3022-zp9b: the failing step's own words; the proxy only for a failed download.
+            echo "last failure at the ${AGY_INSTALL_STEP:-install} step: ${AGY_INSTALL_ERROR:-(it printed nothing)}" >&2
+            if [ "${AGY_INSTALL_STEP:-}" = download ]; then
+                echo "(the download failed: check the forge proxy's egress for antigravity.google)." >&2
+            fi
             exit 2
         fi
         BIN="$(command -v agy)"

@@ -44,6 +44,8 @@ bytes = { workspace = true }
 # defaulted, and a second construction site is where it would drift.
 tokio-util = { workspace = true }
 hyper = { version = "1", features = ["full"] }
+# Order 3006-bqxi: the fleet link reads one request head (already linked via hyper).
+httparse = "1.10"
 futures = "0.3"
 signal-hook = "0.3"
 # 2834-hr7z: the msg-serve mover waits on lane file events instead of polling.
