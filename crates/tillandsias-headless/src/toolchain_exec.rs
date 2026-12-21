@@ -782,7 +782,7 @@ pub(crate) fn build_pool_exec_args(
         pool.into(),
         "sh".into(),
         "-c".into(),
-        format!("echo $$ > /tmp/tillandsias-call-{call}.pid; exec tillandsias-lean \"$@\""),
+        format!("echo $$ > /tmp/tl-lean-call-{call}.pid; exec tillandsias-lean \"$@\""),
         "sh".into(),
     ]);
     args.extend(req.argv.iter().cloned());
@@ -829,15 +829,18 @@ fn ensure_lean_pool(pool: &str, forge_id: &str, start: &[String]) -> Result<(), 
     if watched.insert(pool.to_string()) {
         let (pool, forge) = (pool.to_string(), forge_id.to_string());
         std::thread::spawn(move || {
-            // Blocks until the forge exits (or is already gone).
-            // Unbounded by design: the forge's lifetime is the pool's.
-            if let Ok(mut w) = crate::podman_command()
-                .args(["wait", &forge])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn_caller_owned_lifetime()
-            {
-                let _ = w.wait();
+            // Blocks until the forge exits (or is already gone), in bounded
+            // hour-long waits: a wait that returns before its bound, for any
+            // reason, ends the forge's watch.
+            const BOUND: Duration = Duration::from_secs(3600);
+            loop {
+                let began = Instant::now();
+                let _ = crate::podman_command()
+                    .args(["wait", &forge])
+                    .output_bounded(BOUND);
+                if began.elapsed() < BOUND {
+                    break;
+                }
             }
             let _ = crate::podman_command()
                 .args(["rm", "--force", "--time", "0", &pool])
@@ -855,7 +858,7 @@ fn ensure_lean_pool(pool: &str, forge_id: &str, start: &[String]) -> Result<(), 
 /// Kill a departed call's process group inside the pool (3022-5sq8 per call).
 fn kill_pool_call(pool: &str, call: &str) {
     let script = format!(
-        "f=/tmp/tillandsias-call-{call}.pid; p=$(cat \"$f\" 2>/dev/null) || exit 0; \
+        "f=/tmp/tl-lean-call-{call}.pid; p=$(cat \"$f\" 2>/dev/null) || exit 0; \
          kill -KILL -- -\"$p\" 2>/dev/null || kill -KILL \"$p\" 2>/dev/null; rm -f \"$f\""
     );
     let _ = crate::podman_command()
@@ -2184,10 +2187,7 @@ mod tests {
                 .any(|w| w == ["--workdir", "/home/forge/src/demo/sub"])
         );
         assert_eq!(ea[ea.len() - 2..], ["lake", "build"]);
-        assert!(
-            ea.iter()
-                .any(|x| x.contains("/tmp/tillandsias-call-1-1.pid"))
-        );
+        assert!(ea.iter().any(|x| x.contains("/tmp/tl-lean-call-1-1.pid")));
 
         let start = build_pool_start_args(&a, "demo", &pool, "src", "cache", "f0rge", &[]);
         let j = start.join(" ");
