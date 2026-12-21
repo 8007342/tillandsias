@@ -333,7 +333,7 @@ mod tools {
             workflow: None,
             models: Vec::new(),
             inputs: vec![input],
-            seed: 0,
+            seed: Some(0),
             prompt: String::new(),
             negative_prompt: String::new(),
             tier: None,

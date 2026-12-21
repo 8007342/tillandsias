@@ -1,0 +1,35 @@
+# @trace spec:accel-capability-probe, order:3034-i563
+#
+# lenovinha 2026-12-21: studio.run_workflow with count=3 on a workflow whose sampler was titled $strength
+# (not $seed) returned three identical images while the result and each provenance sidecar named three
+# different seeds that no node received. A false record is worse than a refusal: a batch without a $seed
+# node is now refused before anything is queued, a single run records the seed its sampler actually
+# carries ($node overrides included), and a workflow with no seed at all records null.
+# Red on linux-next before 3034-i563 (the batch ran and recorded seed+1, seed+2).
+name: litmus:studio-batch-seed-is-applied-or-refused
+spec: accel-capability-probe
+phase: pre-build
+description: "studio.run_workflow refuses count>1 without a $seed node, records only the seed a sampler received (sidecar included), null when none did; a $seed node still steps the batch"
+severity: high
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-headless
+  - cargo is available in PATH
+
+critical_path:
+  - step: "an unseeded batch is refused before queueing; a single run records the $node-overridden seed in result and sidecar; a seedless workflow records null; a $seed batch steps 40, 41"
+    command: "cargo test -p tillandsias-headless --features host-services --bin tillandsias -- studio_tool::tests::a_batch_without_a_seed_node_is_refused_and_records_name_only_used_seeds"
+    timeout_ms: 900000
+
+observability:
+  traces:
+    - "@trace spec:accel-capability-probe"
+  expected_log: "test result: ok. 1 passed"
+  log_fields:
+    spec: "accel-capability-probe"
+    test: "studio-batch-seed-is-applied-or-refused"
+
+rollback:
+  on_failure: "inspect seed_applied and the count>1 refusal in validate, crates/tillandsias-headless/src/studio_tool.rs"
+  command: "grep -n 'seed_applied\\|needs a node titled \\$seed' crates/tillandsias-headless/src/studio_tool.rs"
