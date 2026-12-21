@@ -47,6 +47,8 @@ pub(crate) const MESH_CONTAINER: &str = "tillandsias-warp";
 pub(crate) const MESH_V4: (u32, u32) = (0x6460_0000, 0xfff0_0000);
 /// The line format's version.
 const LINE_VERSION: u64 = 1;
+/// The most readers served at once (doris's review of #2720).
+const MAX_READERS: usize = 32;
 
 /// The first Mesh IPv4 address in `ip -o -4 addr show` output.
 pub(crate) fn parse_mesh_ip(ip_addr_output: &str) -> Option<String> {
@@ -167,10 +169,17 @@ impl EventHub {
     /// returned guard drops.
     #[cfg(unix)]
     pub(crate) fn serve(&self, path: &Path) -> std::io::Result<SocketGuard> {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         use std::os::unix::net::{UnixListener, UnixStream};
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            // doris: a directory this creates is 0700, so the moment between
+            // bind and the 0600 chmod below exposes nothing.
+            if !parent.exists() {
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(parent)?;
+            }
         }
         if path.exists() {
             if UnixStream::connect(path).is_ok() {
@@ -195,6 +204,11 @@ impl EventHub {
                     let mut g = hub.lock();
                     let line = state_line(&g.state, &now_rfc3339());
                     if write_line(&mut s, &line) {
+                        // doris: a client that connects in a loop and never
+                        // reads must not grow the list; the oldest goes.
+                        if g.readers.len() >= MAX_READERS {
+                            g.readers.remove(0);
+                        }
                         g.readers.push(s);
                     }
                 }
@@ -245,16 +259,19 @@ fn read_state() -> MeshState {
 /// One long-lived podman process whose stdout is read line by line until it
 /// ends (the caller-owned stream of check-podman-sync-budgets, 3009-tau8).
 #[cfg(unix)]
-fn stream_lines(args: &[&str], mut each: impl FnMut(&str)) {
+fn stream_lines(args: &[&str], mut each: impl FnMut(&str)) -> StreamEnd {
     use std::io::BufRead;
-    let Ok(mut child) = crate::podman_command()
+    let started = std::time::Instant::now();
+    let mut child = match crate::podman_command()
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn_caller_owned_lifetime()
-    else {
-        return;
+    {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return StreamEnd::NoPodman,
+        Err(_) => return StreamEnd::Ran(std::time::Duration::ZERO),
     };
     if let Some(out) = child.stdout.take() {
         for line in std::io::BufReader::new(out).lines() {
@@ -264,6 +281,38 @@ fn stream_lines(args: &[&str], mut each: impl FnMut(&str)) {
     }
     let _ = child.kill();
     let _ = child.wait();
+    StreamEnd::Ran(started.elapsed())
+}
+
+/// How a source stream ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StreamEnd {
+    /// podman is not installed: the source stops for good.
+    NoPodman,
+    /// It ran this long, then ended.
+    Ran(std::time::Duration),
+}
+
+/// doris's review of #2720: the pause before subscribing again. A stream that
+/// ends at once (podman broken, no podman machine) doubles the pause, up to
+/// five minutes, so a dead podman is not asked every five seconds; a stream
+/// that lived past a minute was healthy, and the pause starts over.
+pub(crate) fn next_pause(
+    prev: std::time::Duration,
+    ran: std::time::Duration,
+) -> std::time::Duration {
+    const FIRST: std::time::Duration = std::time::Duration::from_secs(5);
+    const CAP: std::time::Duration = std::time::Duration::from_secs(300);
+    if ran >= std::time::Duration::from_secs(60) {
+        FIRST
+    } else {
+        (prev * 2).clamp(FIRST, CAP)
+    }
+}
+
+/// There is no node whose address could be watched.
+fn no_node(s: &MeshState) -> bool {
+    matches!(s, MeshState::Down { why } if *why != "no-address")
 }
 
 /// Start both sources for `hub`. They live as long as msg-serve.
@@ -275,8 +324,9 @@ pub(crate) fn spawn_sources(hub: &EventHub) {
         .name("mesh-events-podman".into())
         .spawn(move || {
             let filter = format!("container={MESH_CONTAINER}");
+            let mut pause = std::time::Duration::ZERO;
             loop {
-                stream_lines(
+                let end = stream_lines(
                     &["events", "--filter", &filter, "--format", "{{.Status}}"],
                     |status| {
                         if matches!(status.trim(), "start" | "died" | "remove" | "stop") {
@@ -288,46 +338,53 @@ pub(crate) fn spawn_sources(hub: &EventHub) {
                     },
                 );
                 // The event stream ended (podman restarted, or was killed):
-                // subscribe again. The pause bounds a broken podman's spin; it
-                // is not a poll, nothing is read on it.
-                std::thread::sleep(std::time::Duration::from_secs(5));
-                h.publish(read_state());
+                // subscribe again after a pause that doubles while podman
+                // keeps failing at once (doris's review), and stop for good
+                // when there is no podman at all. Dropping restart_tx then
+                // ends the address source too.
+                match end {
+                    StreamEnd::NoPodman => {
+                        h.publish(MeshState::Down { why: "no-podman" });
+                        return;
+                    }
+                    StreamEnd::Ran(ran) => {
+                        pause = next_pause(pause, ran);
+                        std::thread::sleep(pause);
+                        h.publish(read_state());
+                    }
+                }
             }
         });
     let h = hub.clone();
     let _ = std::thread::Builder::new()
         .name("mesh-events-addr".into())
         .spawn(move || {
+            let mut pause = std::time::Duration::ZERO;
             loop {
-                if matches!(
-                    h.state(),
-                    MeshState::Down {
-                        why: "no-container"
-                    }
-                ) {
-                    // No node to watch: wait for the next start event.
-                    if restart_rx.recv().is_err() {
-                        return;
-                    }
+                // No node to watch (no container, or no podman): wait for the
+                // next start event. The events source ending drops the sender.
+                if no_node(&h.state()) && restart_rx.recv().is_err() {
+                    return;
                 }
-                stream_lines(
+                let end = stream_lines(
                     &["exec", MESH_CONTAINER, "ip", "-o", "monitor", "address"],
                     |_| {
                         h.publish(read_state());
                     },
                 );
+                if end == StreamEnd::NoPodman {
+                    return;
+                }
                 // The monitor ended. Usually its container went: the state
                 // then reads no-container and the loop waits for the next
                 // start. If the container is still there, subscribe again
-                // after the same spin bound as the events stream.
+                // after the same doubling pause as the events stream.
                 h.publish(read_state());
-                if !matches!(
-                    h.state(),
-                    MeshState::Down {
-                        why: "no-container"
-                    }
-                ) {
-                    std::thread::sleep(std::time::Duration::from_secs(5));
+                if let StreamEnd::Ran(ran) = end
+                    && !no_node(&h.state())
+                {
+                    pause = next_pause(pause, ran);
+                    std::thread::sleep(pause);
                 }
             }
         });
@@ -452,5 +509,58 @@ mod tests {
         let mut next = String::new();
         r.read_line(&mut next).unwrap();
         assert_eq!(parse(&next)["mesh"], "up");
+    }
+
+    /// doris's review (1): a source that keeps failing at once is asked again
+    /// less and less often, up to five minutes; a healthy stream resets it.
+    #[test]
+    fn a_failing_source_backs_off_and_a_healthy_one_resets() {
+        use std::time::Duration as D;
+        let quick = D::from_millis(10);
+        let mut p = D::ZERO;
+        let mut seen = Vec::new();
+        for _ in 0..10 {
+            p = next_pause(p, quick);
+            seen.push(p.as_secs());
+        }
+        assert_eq!(seen, vec![5, 10, 20, 40, 80, 160, 300, 300, 300, 300]);
+        assert_eq!(
+            next_pause(D::from_secs(300), D::from_secs(61)),
+            D::from_secs(5)
+        );
+        assert!(no_node(&MeshState::Down { why: "no-podman" }));
+        assert!(no_node(&MeshState::Down {
+            why: "no-container"
+        }));
+        assert!(!no_node(&MeshState::Down { why: "no-address" }));
+    }
+
+    /// doris's review (2, 3): a directory the hub creates is 0700, and a
+    /// client that connects again and again never grows the list past 32.
+    #[cfg(unix)]
+    #[test]
+    fn the_socket_dir_is_private_and_readers_are_capped() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("run/tillandsias/msg-events.sock");
+        let hub = EventHub::detached(MeshState::Down {
+            why: "no-container",
+        });
+        let _guard = hub.serve(&sock).unwrap();
+        let mode = std::fs::metadata(sock.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let mut held = Vec::new();
+        for _ in 0..40 {
+            let mut s = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+            s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut b = [0u8; 1];
+            std::io::Read::read(&mut s, &mut b).unwrap(); // its state line arrived
+            held.push(s);
+        }
+        assert!(hub.lock().readers.len() <= MAX_READERS);
     }
 }
