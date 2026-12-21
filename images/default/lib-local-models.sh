@@ -516,6 +516,8 @@ local_models_default_agent() {
 # so with no internet every default turn and every session-title call failed
 # (doris 2026-12-08, EPROTO). In this lane both become lemonade-router/auto
 # and the default agent is the local router; cloud agents stay selectable.
+# 3019-w9zn: the direct "lemonade" provider is removed and agents on it move to
+# lemonade-router/auto, so every local load goes through the router.
 # Node, not tillandsias-plan: the forge image has no plan binary (measured
 # 2026-12-08), which is why local_models_default_agent was a silent no-op.
 # CAP rule (A1): when $TILLANDSIAS_CAPABILITY_FILE (JSON) says
@@ -534,10 +536,22 @@ if (cap && cap.local_chat === false) { console.log("note:local-models:offline-de
 const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
 cfg.model = "lemonade-router/auto";
 cfg.small_model = "lemonade-router/auto";
+// 3019-w9zn: agents see only the router. A direct lemonade/<id> model reached
+// Lemonade past the router and relay, and Lemonade loaded it on demand with
+// the lane global defaults (ctx 32768, no -ngl): on an 8 GB card a direct pick
+// put Qwen3-14B beside the 4B, both spilling to RAM. Drop the direct provider
+// and move any agent on it to the router; a model a project needs gets a router
+// lane (raw_lanes, as bfs-prover). Lua workers that call inference directly
+// are not OpenCode and are not touched.
+let repointed = 0;
+if (cfg.provider) delete cfg.provider.lemonade;
+for (const a of Object.values(cfg.agent || {})) {
+  if (a && typeof a.model === "string" && a.model.startsWith("lemonade/")) { a.model = "lemonade-router/auto"; repointed++; }
+}
 if (cfg.agent && cfg.agent["Router LemonadeLocal"]) cfg.default_agent = "Router LemonadeLocal";
 fs.writeFileSync(cfgPath + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
 fs.renameSync(cfgPath + ".tmp", cfgPath);
-console.log("note:local-models:offline-defaults model=lemonade-router/auto small_model=lemonade-router/auto default_agent=" + (cfg.default_agent || "-"));
+console.log("note:local-models:offline-defaults model=lemonade-router/auto small_model=lemonade-router/auto default_agent=" + (cfg.default_agent || "-") + " direct-provider=removed agents-repointed=" + repointed);
 ' 2>/dev/null || echo "note:local-models:offline-defaults-not-set (config unreadable)"
     return 0
 }
