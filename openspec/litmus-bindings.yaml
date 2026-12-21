@@ -967,6 +967,7 @@ specs:
   - litmus:pre-push-deletion-only
   - litmus:release-freeze-holds-code
   - litmus:release-gates-run-locally
+  - litmus:score-checks-refusals
   - litmus:skills-single-source-refusals-carry-affordance
   - litmus:timing-telemetry-implausible-guard-shape
   - litmus:tracked-files-unwritten-refusals-carry-affordance
