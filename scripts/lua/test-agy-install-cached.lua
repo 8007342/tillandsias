@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:1968-2wpe, order:307, spec:default-image
+-- @trace order:1968-2wpe, order:307, order:3022-zp9b, spec:default-image
 --
 -- test-agy-install-cached.lua — the forge installs the agy CLI once, onto the
 -- persistent tool-cache volume, and a warm launch neither downloads it nor
@@ -19,6 +19,9 @@
 --             lifecycle line (pre-fix: a fresh container re-downloads)
 --   3 STALE   the stamp is older than the refresh window: one `agy update`,
 --             still zero downloads
+--   4 INSTALLER FAILS  its own stderr reaches AGY_INSTALL_ERROR and the trace,
+--             AGY_INSTALL_STEP=installer (3022-zp9b; pre-fix: 2>/dev/null)
+--   5 DOWNLOAD FAILS   curl's own error, AGY_INSTALL_STEP=download
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-agy-install-cached.lua
 -- Verdict: ok:agy-install-cached:<n> arms | violation:agy-install-cached:<n>-failed
@@ -112,6 +115,41 @@ arm("3 STALE: one agy update, still no download",
     r.code == 0 and count(REL .. "/updates") == 1 and count(REL .. "/downloads") == 1,
     "rc=" .. tostring(r.code) .. " updates=" .. count(REL .. "/updates")
         .. " downloads=" .. count(REL .. "/downloads"))
+
+-- 3022-zp9b: a failing install shows the failing step's own words. A fresh
+-- cache each time; the stub curl is replaced by one that fails as told.
+local function failing(curl_body)
+    proc.run{ argv = { "rm", "-rf", ABS .. "/home" } }
+    fs.mkdir(REL .. "/home")
+    fs.write(REL .. "/stub/curl", "#!/usr/bin/env bash\n" .. curl_body .. "\n")
+    proc.run{ argv = { "chmod", "+x", ABS .. "/stub/curl" } }
+    fs.write(REL .. "/run.sh", table.concat({
+        'trace_lifecycle() { echo "$1 | $2" >> "' .. ABS .. '/lifecycle"; }',
+        "HARNESS_CURL_ROOT=" .. CACHE,
+        "TILLANDSIAS_AGY_RETRY_DELAY_S=0",
+        ". " .. ABS .. "/fn.sh",
+        'require_antigravity; rc=$?',
+        'printf "rc=%s step=%s err=%s\\n" "$rc" "$AGY_INSTALL_STEP" "$AGY_INSTALL_ERROR"',
+    }, "\n") .. "\n")
+    proc.run{ argv = { "rm", "-f", ABS .. "/lifecycle" } }
+    local x = proc.run{ argv = { "bash", ABS .. "/run.sh" }, timeout_ms = 60000,
+        env = { PATH = ABS .. "/stub:/usr/bin:/bin", HOME = ABS .. "/home" } }
+    return (x.stdout or ""), readf(REL .. "/lifecycle")
+end
+
+local o, l = failing(table.concat({
+    'out=""; while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done',
+    [[printf 'echo "agy-installer: unsupported glibc 2.28" >&2; exit 3\n' > "$out"]],
+}, "\n"))
+arm("4 INSTALLER FAILS: its own stderr is in the result and the trace, step=installer",
+    o:find("rc=1 step=installer err=agy-installer: unsupported glibc 2.28", 1, true) ~= nil
+        and l:find("unsupported glibc 2.28", 1, true) ~= nil,
+    o .. " | " .. l:sub(1, 200))
+
+o, l = failing('echo "curl: (5) Could not resolve proxy: proxy" >&2; exit 5')
+arm("5 DOWNLOAD FAILS: curl's own error, step=download",
+    o:find("rc=1 step=download err=curl: (5) Could not resolve proxy: proxy", 1, true) ~= nil,
+    o .. " | " .. l:sub(1, 200))
 
 proc.run{ argv = { "rm", "-rf", ABS } }
 if #failed > 0 then

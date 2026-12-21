@@ -130,12 +130,14 @@ if ! require_antigravity; then
     echo "═══════════════════════════════════════════════════════"
     echo "ERROR: Antigravity CLI (agy) could not be installed."
     echo ""
-    echo "The installer failed after 3 attempts. Common causes:"
-    echo "  - Forge proxy does not allow antigravity.google domains"
-    echo "  - Network timeout during installer download"
-    echo ""
-    echo "To fix: ensure the forge proxy egress allowlist includes"
-    echo "  antigravity-cli-auto-updater-*.us-central1.run.app"
+    # 3022-zp9b: the failing step's own words, not a guess.
+    echo "Failed 3 times, last at the ${AGY_INSTALL_STEP:-install} step. Its output:"
+    printf '  %s\n' "${AGY_INSTALL_ERROR:-(it printed nothing)}"
+    if [ "${AGY_INSTALL_STEP:-}" = download ]; then
+        echo ""
+        echo "The download of https://antigravity.google/cli/install.sh failed: check"
+        echo "the forge proxy's egress for antigravity.google."
+    fi
     echo "═══════════════════════════════════════════════════════"
     echo ""
     exit 1
