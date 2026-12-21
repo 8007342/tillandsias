@@ -57,6 +57,22 @@ local t0 = os.time()
 out, err, code = call("slow.render @/dev/null")
 arm("a slow call is waited for, and returns when answered", code == 0 and out:find("ran slow.render", 1, true) and os.time() - t0 < 10, ("code=%s out=%q took=%ds"):format(code, out, os.time() - t0))
 
+out, err, code = run("printf %s " .. q('{"via":"stdin"}') .. " | " .. env .. "lua " .. q(helper) .. " ok.piped @-")
+arm("@- reads the args from stdin", code == 0 and out:find([["via":"stdin"]], 1, true), ("code=%s out=%q err=%s"):format(code, out, err))
+
+out, err, code = call("--timeout 1 slow.render @/dev/null")
+arm("--timeout shorter than the call: exit 4, named", code == 4 and err:find("within --timeout 1 s", 1, true), ("code=%s err=%s"):format(code, err))
+
+-- A lane that takes the connection and closes it without answering: exit 3,
+-- promptly (the feeder must not hold the helper open).
+local dead = dir .. "/dead.sock"
+os.execute("socat UNIX-LISTEN:" .. q(dead) .. ",fork EXEC:true >/dev/null 2>&1 &")
+for _ = 1, 50 do if os.execute("test -S " .. q(dead)) then break end os.execute("sleep 0.1") end
+t0 = os.time()
+out, err, code = run("TILLANDSIAS_CONTROL_SOCKET=" .. q(dead) .. " lua " .. q(helper) .. " ok.status @/dev/null")
+os.execute("pkill -f " .. q("UNIX-LISTEN:" .. dead))
+arm("a lane that closes without answering: exit 3, promptly", code == 3 and err:find("host_lane=stale", 1, true) and os.time() - t0 < 10, ("code=%s took=%ds err=%s"):format(code, os.time() - t0, err))
+
 out, err, code = call("ok.status " .. q("[1,2]"))
 arm("args that are not an object: exit 2", code == 2 and err:find("JSON object", 1, true), ("code=%s err=%s"):format(code, err))
 

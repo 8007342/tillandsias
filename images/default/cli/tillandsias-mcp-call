@@ -1,7 +1,7 @@
 #!/usr/bin/env lua
 -- tillandsias-mcp-call — call ONE host tool on this lane's MCP socket from a shell.
 --
--- Usage: tillandsias-mcp-call <tool> [@args.json | '<json object>']
+-- Usage: tillandsias-mcp-call [--timeout SECONDS] <tool> [@args.json | @- | '<json object>']
 --        tillandsias-mcp-call --help
 --
 --   tillandsias-mcp-call studio.status @/dev/null
@@ -13,6 +13,10 @@
 --      message is on stderr
 --   2  usage: no tool, unreadable args file, args not a JSON object
 --   3  no lane: the socket is missing, or nothing on the host accepts on it
+--   4  --timeout SECONDS passed before the answer (the call may still run)
+--
+-- @- reads the args from stdin. With no --timeout the call is waited for
+-- however long it takes (a studio render runs for minutes).
 --
 -- The socket is TILLANDSIAS_CONTROL_SOCKET (as for host-browser.sh), else
 -- /run/host/tillandsias-mcp/mcp.sock. The exchange is the lane's NDJSON
@@ -122,18 +126,35 @@ do
 end
 
 -- ── arguments ──
-local tool, spec = arg[1], arg[2]
-if tool == "--help" or tool == "-h" then
-    io.stdout:write("usage: tillandsias-mcp-call <tool> [@args.json | '<json object>']\n")
-    os.exit(0)
+local USAGE = "usage: tillandsias-mcp-call [--timeout SECONDS] <tool> [@args.json | @- | '<json object>']"
+local timeout, pos = nil, {}
+do
+    local i = 1
+    while i <= #arg do
+        local a = arg[i]
+        if a == "--help" or a == "-h" then
+            io.stdout:write(USAGE, "\n")
+            os.exit(0)
+        elseif a == "--timeout" then
+            timeout = tonumber(arg[i + 1] or "")
+            if not timeout or timeout <= 0 or timeout ~= math.floor(timeout) then
+                die(2, "--timeout takes a whole number of seconds")
+            end
+            i = i + 1
+        else
+            pos[#pos + 1] = a
+        end
+        i = i + 1
+    end
 end
-if not tool or tool == "" or tool:sub(1, 1) == "-" then
-    die(2, "usage: tillandsias-mcp-call <tool> [@args.json | '<json object>']")
-end
+local tool, spec = pos[1], pos[2]
+if not tool or tool == "" or tool:sub(1, 1) == "-" then die(2, USAGE) end
 if not tool:match("^[%w_.%-]+$") then die(2, "not a tool name: " .. tool) end
 
 local args_text = "{}"
-if spec and spec:sub(1, 1) == "@" then
+if spec == "@-" then
+    args_text = io.stdin:read("a") or ""
+elseif spec and spec:sub(1, 1) == "@" then
     local path = spec:sub(2)
     local f, why = io.open(path, "rb")
     if not f then die(2, "cannot read the args file: " .. tostring(why)) end
@@ -171,12 +192,16 @@ do
     w:write('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":', '"', tool, '","arguments":', args_text, "}}\n")
     w:close()
 end
--- socat's stdin is the requests and then a sleep that holds the write side
--- open: a half-close after the last request could end the connection before
--- a slow tool answers. Once the reply is in, the sleep is stopped; socat sees
--- end of input and closes.
-local feeder = "echo $$ > " .. q(pidf) .. "; cat " .. q(req) .. "; exec sleep 86400"
-local h = io.popen("sh -c " .. q(feeder) .. " | socat - UNIX-CONNECT:" .. q(sock) .. " 2>/dev/null")
+-- socat reads the requests from the file. shut-none: at the file's end it
+-- does NOT half-close the socket, since a lane may end a half-closed
+-- connection before a slow tool answers. -t is then how long socat keeps
+-- reading the lane after its input ended: --timeout, else a day. A lane that
+-- closes ends socat at once. On the reply, socat is stopped; no other
+-- process is left to hold the pipe open.
+local wait = timeout or 86400
+local started = os.time()
+local h = io.popen("echo $$ > " .. q(pidf) .. "; exec socat -t " .. wait .. " - UNIX-CONNECT:" .. q(sock)
+    .. ",shut-none < " .. q(req) .. " 2>/dev/null")
 local reply
 for line in h:lines() do
     local ok, msg = pcall(decode, line)
@@ -194,6 +219,9 @@ end
 h:close()
 cleanup()
 
+if not reply and timeout and os.time() - started >= timeout then
+    die(4, ("no answer from %s within --timeout %d s; the call may still be running on the host"):format(tool, timeout))
+end
 if not reply then
     die(3, "host_lane=stale: the lane socket " .. sock .. " exists but gave no reply (nothing on the host accepts on it, or the host closed the call); a running tray re-serves it")
 end
