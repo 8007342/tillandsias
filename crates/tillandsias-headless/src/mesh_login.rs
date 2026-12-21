@@ -722,4 +722,25 @@ mod tests {
         assert_eq!(clean_token("a b"), None);
         assert_eq!(clean_token("\n"), None);
     }
+
+    #[test]
+    fn status_names_each_state_in_one_line() {
+        let run = |f: &Fake| {
+            let mut out = Vec::new();
+            let rc = status(f, &mut out);
+            (rc, String::from_utf8(out).unwrap().trim().to_string())
+        };
+        let f = fake();
+        assert_eq!(run(&f), (3, "down:mesh:not-joined".into()));
+        *f.joined.borrow_mut() = true;
+        assert_eq!(run(&f), (0, "ok:mesh:up:100.96.0.7".into()));
+    }
+
+    #[test]
+    fn the_shipped_image_is_pinned_by_digest() {
+        let (repo, digest) = MESH_IMAGE_PIN.split_once("@sha256:").expect("a digest pin");
+        assert_eq!(repo, "docker.io/cloudflare/mesh");
+        assert_eq!(digest.len(), 64);
+        assert!(digest.chars().all(|c| c.is_ascii_hexdigit()));
+    }
 }
