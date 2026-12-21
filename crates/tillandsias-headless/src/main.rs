@@ -1322,6 +1322,7 @@ fn main() {
         "--mesh-logout",
         "--mesh-status",
         "--accept-image-terms",
+        "--replace-token",
         // Order 2080-dhzf: dispatched early (huggingface_login::run_cli).
         "--huggingface-login",
         "--huggingface-logout",
