@@ -319,6 +319,9 @@ pub mod msg_serve;
 // `--dial-once`: the host's X25519 static in its own Vault, the peer record in
 // plan/fleet/peers/, and the Noise XX session pinned to that directory.
 pub mod msg_identity;
+// @trace order:3006-bqxi: one fleet host's models offered to another, over a
+// stream pinned to the same peer directory. Nothing calls it yet.
+mod fleet_link;
 
 pub(crate) const VERSION: &str = include_str!("../../../VERSION");
 

@@ -7861,6 +7861,12 @@
       "from": "crate:tillandsias-headless",
       "kind": "direct",
       "optional": false,
+      "to": "cargo:httparse@1.10.1"
+    },
+    {
+      "from": "crate:tillandsias-headless",
+      "kind": "direct",
+      "optional": false,
       "to": "cargo:hyper@1.9.0"
     },
     {
@@ -61835,7 +61841,7 @@
   "schema": "tillandsias-stack/v1",
   "summary": {
     "components": 59,
-    "edges": 3193,
+    "edges": 3194,
     "license_families": {
       "model": 7,
       "permissive": 1721,
