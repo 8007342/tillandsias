@@ -1865,6 +1865,68 @@ mod tests {
         );
     }
 
+    /// 3022-5sq8: `timeout N lake ...` kills only the `lake` front, never the
+    /// lane client it started; the orphaned client held the socket open and
+    /// the Lean container ran on (7+ minutes on macuahuitl). The client now
+    /// dies with its parent, which closes the socket and stops the program.
+    #[test]
+    fn a_killed_caller_stops_the_toolchain() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("still-running");
+        let script: &'static str = Box::leak(
+            format!(
+                "echo ready; trap 'exit 0' TERM; while :; do touch '{}'; sleep 0.05; done",
+                marker.display()
+            )
+            .into_boxed_str(),
+        );
+        let sock = fake_host(dir.path(), script);
+        let Some(inner) = shim(dir.path(), &sock, &["run"]) else {
+            eprintln!("skip: no python3 on this host");
+            return;
+        };
+        // The caller: a parent that starts the shim and waits, like the lean
+        // front's os.execute. It prints the shim's pid so an orphan can be reaped.
+        let mut caller = std::process::Command::new("/bin/sh");
+        caller
+            .arg("-c")
+            .arg("\"$0\" \"$@\" & echo \"$!\" >&2; wait")
+            .arg(inner.get_program())
+            .args(inner.get_args())
+            .current_dir(dir.path());
+        for (k, v) in inner.get_envs() {
+            if let Some(v) = v {
+                caller.env(k, v);
+            }
+        }
+        let mut child = caller
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut err = std::io::BufReader::new(child.stderr.take().unwrap());
+        let mut pid = String::new();
+        err.read_line(&mut pid).unwrap();
+        let shim_pid = nix::unistd::Pid::from_raw(pid.trim().parse().unwrap());
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut first = String::new();
+        stdout.read_line(&mut first).unwrap();
+        assert_eq!(first, "ready\n", "premise: the toolchain started");
+        // The caller dies (timeout's TERM, or a SIGKILL); the shim is not signalled.
+        child.kill().unwrap();
+        child.wait().unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        let _ = std::fs::remove_file(&marker);
+        std::thread::sleep(Duration::from_millis(400));
+        let ran_on = marker.exists();
+        let _ = nix::sys::signal::kill(shim_pid, nix::sys::signal::Signal::SIGKILL);
+        assert!(
+            !ran_on,
+            "the toolchain kept running after its caller was killed"
+        );
+    }
+
     #[test]
     fn a_tty_session_gives_the_toolchain_a_terminal_input_and_resize() {
         let dir = tempfile::tempdir().unwrap();

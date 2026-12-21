@@ -283,8 +283,26 @@ def run(argv):
         s.close()
 
 
+def die_with_parent():
+    """3022-5sq8: `timeout N lake ...` signals only the front that started
+    this client. Orphaned, the client kept the socket open and the host kept
+    the container running. Die with the parent instead: the socket closes and
+    the host stops the program (TERM, then KILL after 10 s)."""
+    parent = os.getppid()
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(1, signal.SIGKILL, 0, 0, 0)  # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        return
+    if os.getppid() != parent:  # the parent died before prctl took effect
+        os._exit(1)
+
+
 def main():
     argv = sys.argv[1:]
+    die_with_parent()
     prepare()
     sys.exit(run(argv))
 
