@@ -317,6 +317,8 @@ mod huggingface_login;
 // fleet message bus (fsync-then-ack between lane mailboxes, attribution by
 // mount, TTL sweep, wake socket) and the per-forge lane mount. No network.
 pub mod msg_serve;
+// Order 3009-tau8: Mesh node up/down/address-changed lines on msg-events.sock.
+mod mesh_events;
 // @trace order:1506-32k5 — `--msg-serve --mint [--rotate]`, `--accept-once`,
 // `--dial-once`: the host's X25519 static in its own Vault, the peer record in
 // plan/fleet/peers/, and the Noise XX session pinned to that directory.

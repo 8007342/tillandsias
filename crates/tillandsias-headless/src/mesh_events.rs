@@ -1,0 +1,456 @@
+// @trace spec:fleet-vpn, order:3009-tau8
+//! Mesh node state as JSON lines on `msg-events.sock`.
+//!
+//! The fleet-vpn spec: `--mesh-login` SHALL send `up`, `down` and
+//! `address-changed` events on the host message socket, and the current state
+//! once to each reader when it connects, opening no listener of its own. The
+//! host message service (`msg-serve`) is the long-lived process, so it serves
+//! them, on a socket of their own beside the wake socket:
+//!
+//! * `msg.sock` (the mover's `WakeHub`) is untouched: one 0x01 byte per
+//!   delivery, read by `msg recv --wait`. This module has its own hub type and
+//!   never writes there (doris's review of the design, 2026-12-21).
+//! * `msg-events.sock` carries one JSON object per line, every line with
+//!   `"v":1` and an RFC 3339 UTC `ts` from the system clock:
+//!   - `{"v":1,"mesh":"state","up":true,"ip":"100.96.0.7","ts":…}` once, to a
+//!     reader as it connects ("this is now"), also when no node exists
+//!     (`"up":false,"why":"no-container"`);
+//!   - `{"v":1,"mesh":"up","ip":…}`, `{"v":1,"mesh":"down","why":…}` and
+//!     `{"v":1,"mesh":"address-changed","ip":…,"was":…}` when it changes.
+//!
+//! EVENTS, NOT POLLING (coordinator ruling 2026-12-21; no new polling timer
+//! without the operator). Two sources, each a long-lived process:
+//! `podman events --filter container=tillandsias-warp` (start / died) and
+//! `podman exec tillandsias-warp ip -o monitor address`. On any line from
+//! either, the state is read once (`podman exec … ip -o -4 addr show`). A
+//! source that ends is subscribed again: `podman events` at once (after a
+//! short pause so a broken podman cannot spin), the address monitor when the
+//! next `start` arrives. There is no timer.
+//!
+//! A reader whose buffer is full, or who has gone, is dropped: a half-written
+//! line would corrupt the stream, and a reader that reconnects gets the state.
+
+// The hub, its socket and its sources are Unix-only, as the wake socket is;
+// the line format stays testable everywhere.
+#![cfg_attr(not(unix), allow(dead_code))]
+
+use serde_json::{Value, json};
+#[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+/// The Mesh node's container (`mesh_login` starts it).
+pub(crate) const MESH_CONTAINER: &str = "tillandsias-warp";
+/// The Mesh address range, 100.96.0.0/12.
+pub(crate) const MESH_V4: (u32, u32) = (0x6460_0000, 0xfff0_0000);
+/// The line format's version.
+const LINE_VERSION: u64 = 1;
+
+/// The first Mesh IPv4 address in `ip -o -4 addr show` output.
+pub(crate) fn parse_mesh_ip(ip_addr_output: &str) -> Option<String> {
+    ip_addr_output.split_whitespace().find_map(|w| {
+        let addr = w.split('/').next()?;
+        let v: std::net::Ipv4Addr = addr.parse().ok()?;
+        (u32::from(v) & MESH_V4.1 == MESH_V4.0).then(|| addr.to_string())
+    })
+}
+
+/// What the node is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MeshState {
+    Up { ip: String },
+    Down { why: &'static str },
+}
+
+/// Read the state once: no container, a container with no Mesh address, or
+/// an address. `exists` and `addr` are the two podman questions.
+pub(crate) fn observe(exists: bool, addr: Option<&str>) -> MeshState {
+    if !exists {
+        return MeshState::Down {
+            why: "no-container",
+        };
+    }
+    match addr.and_then(parse_mesh_ip) {
+        Some(ip) => MeshState::Up { ip },
+        None => MeshState::Down { why: "no-address" },
+    }
+}
+
+fn stamp(mut v: Value, ts: &str) -> String {
+    v["v"] = json!(LINE_VERSION);
+    v["ts"] = json!(ts);
+    format!("{v}\n")
+}
+
+/// The line a connecting reader gets first.
+pub(crate) fn state_line(s: &MeshState, ts: &str) -> String {
+    stamp(
+        match s {
+            MeshState::Up { ip } => json!({"mesh": "state", "up": true, "ip": ip}),
+            MeshState::Down { why } => json!({"mesh": "state", "up": false, "why": why}),
+        },
+        ts,
+    )
+}
+
+/// The event line for a change, `None` when nothing a reader cares about moved.
+pub(crate) fn transition_line(prev: &MeshState, next: &MeshState, ts: &str) -> Option<String> {
+    let v = match (prev, next) {
+        (MeshState::Up { ip: a }, MeshState::Up { ip: b }) if a == b => return None,
+        (MeshState::Up { ip: was }, MeshState::Up { ip }) => {
+            json!({"mesh": "address-changed", "ip": ip, "was": was})
+        }
+        (MeshState::Down { .. }, MeshState::Up { ip }) => json!({"mesh": "up", "ip": ip}),
+        (MeshState::Up { .. }, MeshState::Down { why }) => json!({"mesh": "down", "why": why}),
+        (MeshState::Down { why: a }, MeshState::Down { why: b }) if a == b => return None,
+        // Down for a new reason (the container went, or came back without an
+        // address) is still down; a reader learns it as a down line.
+        (MeshState::Down { .. }, MeshState::Down { why }) => json!({"mesh": "down", "why": why}),
+    };
+    Some(stamp(v, ts))
+}
+
+fn now_rfc3339() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+struct Inner {
+    state: MeshState,
+    #[cfg(unix)]
+    readers: Vec<std::os::unix::net::UnixStream>,
+}
+
+/// The line channel. Separate from the mover's byte channel by type.
+#[derive(Clone)]
+pub(crate) struct EventHub {
+    inner: Arc<Mutex<Inner>>,
+}
+
+impl EventHub {
+    /// A hub with no socket, starting from `state` (tests and non-unix).
+    pub(crate) fn detached(state: MeshState) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(Inner {
+                state,
+                #[cfg(unix)]
+                readers: Vec::new(),
+            })),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The state readers were last told.
+    pub(crate) fn state(&self) -> MeshState {
+        self.lock().state.clone()
+    }
+
+    /// Take `next` as the state and send its event line (if it is one) to
+    /// every reader. Returns the line sent.
+    pub(crate) fn publish(&self, next: MeshState) -> Option<String> {
+        let mut g = self.lock();
+        let line = transition_line(&g.state, &next, &now_rfc3339());
+        g.state = next;
+        #[cfg(unix)]
+        if let Some(l) = &line {
+            g.readers.retain_mut(|r| write_line(r, l));
+        }
+        line
+    }
+
+    /// Bind `path` and serve it on a thread: each reader that connects gets
+    /// the state line, then every event. The socket file is removed when the
+    /// returned guard drops.
+    #[cfg(unix)]
+    pub(crate) fn serve(&self, path: &Path) -> std::io::Result<SocketGuard> {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::{UnixListener, UnixStream};
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if path.exists() {
+            if UnixStream::connect(path).is_ok() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AddrInUse,
+                    format!("{} is served by a live msg-serve", path.display()),
+                ));
+            }
+            std::fs::remove_file(path)?;
+        }
+        let listener = UnixListener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        let hub = self.clone();
+        std::thread::Builder::new()
+            .name("mesh-events-accept".into())
+            .spawn(move || {
+                for conn in listener.incoming() {
+                    let Ok(mut s) = conn else { continue };
+                    if s.set_nonblocking(true).is_err() {
+                        continue;
+                    }
+                    let mut g = hub.lock();
+                    let line = state_line(&g.state, &now_rfc3339());
+                    if write_line(&mut s, &line) {
+                        g.readers.push(s);
+                    }
+                }
+            })?;
+        Ok(SocketGuard(path.to_path_buf()))
+    }
+}
+
+/// Removes the events socket file when msg-serve stops.
+pub(crate) struct SocketGuard(std::path::PathBuf);
+
+impl Drop for SocketGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Write one whole line; false drops the reader (gone, or its buffer is full,
+/// where a partial write would leave half a line in the stream).
+#[cfg(unix)]
+fn write_line(s: &mut std::os::unix::net::UnixStream, line: &str) -> bool {
+    matches!(s.write(line.as_bytes()), Ok(n) if n == line.len())
+}
+
+// ── the sources (real podman; msg-serve starts them) ─────────────────────────
+
+/// Read the node's state once through podman.
+#[cfg(unix)]
+fn read_state() -> MeshState {
+    let budget = std::time::Duration::from_secs(15);
+    let exists = crate::podman_command()
+        .args(["container", "exists", MESH_CONTAINER])
+        .output_bounded(budget)
+        .is_ok_and(|o| o.status.success());
+    let addr = exists
+        .then(|| {
+            crate::podman_command()
+                .args(["exec", MESH_CONTAINER, "ip", "-o", "-4", "addr", "show"])
+                .output_bounded(budget)
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        })
+        .flatten();
+    observe(exists, addr.as_deref())
+}
+
+/// One long-lived podman process whose stdout is read line by line until it
+/// ends (the caller-owned stream of check-podman-sync-budgets, 3009-tau8).
+#[cfg(unix)]
+fn stream_lines(args: &[&str], mut each: impl FnMut(&str)) {
+    use std::io::BufRead;
+    let Ok(mut child) = crate::podman_command()
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn_caller_owned_lifetime()
+    else {
+        return;
+    };
+    if let Some(out) = child.stdout.take() {
+        for line in std::io::BufReader::new(out).lines() {
+            let Ok(line) = line else { break };
+            each(&line);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Start both sources for `hub`. They live as long as msg-serve.
+#[cfg(unix)]
+pub(crate) fn spawn_sources(hub: &EventHub) {
+    let (restart_tx, restart_rx) = std::sync::mpsc::channel::<()>();
+    let h = hub.clone();
+    let _ = std::thread::Builder::new()
+        .name("mesh-events-podman".into())
+        .spawn(move || {
+            let filter = format!("container={MESH_CONTAINER}");
+            loop {
+                stream_lines(
+                    &["events", "--filter", &filter, "--format", "{{.Status}}"],
+                    |status| {
+                        if matches!(status.trim(), "start" | "died" | "remove" | "stop") {
+                            h.publish(read_state());
+                            if status.trim() == "start" {
+                                let _ = restart_tx.send(());
+                            }
+                        }
+                    },
+                );
+                // The event stream ended (podman restarted, or was killed):
+                // subscribe again. The pause bounds a broken podman's spin; it
+                // is not a poll, nothing is read on it.
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                h.publish(read_state());
+            }
+        });
+    let h = hub.clone();
+    let _ = std::thread::Builder::new()
+        .name("mesh-events-addr".into())
+        .spawn(move || {
+            loop {
+                if matches!(
+                    h.state(),
+                    MeshState::Down {
+                        why: "no-container"
+                    }
+                ) {
+                    // No node to watch: wait for the next start event.
+                    if restart_rx.recv().is_err() {
+                        return;
+                    }
+                }
+                stream_lines(
+                    &["exec", MESH_CONTAINER, "ip", "-o", "monitor", "address"],
+                    |_| {
+                        h.publish(read_state());
+                    },
+                );
+                // The monitor ended. Usually its container went: the state
+                // then reads no-container and the loop waits for the next
+                // start. If the container is still there, subscribe again
+                // after the same spin bound as the events stream.
+                h.publish(read_state());
+                if !matches!(
+                    h.state(),
+                    MeshState::Down {
+                        why: "no-container"
+                    }
+                ) {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                }
+            }
+        });
+    hub.publish(read_state());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TS: &str = "2026-12-21T17:00:00.000Z";
+
+    fn parse(line: &str) -> Value {
+        assert!(line.ends_with('\n'), "one line: {line:?}");
+        serde_json::from_str(line.trim_end()).unwrap()
+    }
+
+    /// doris (1): every line is versioned, and a connecting reader's line is
+    /// its own kind, `state`, also when no node exists (not silence).
+    #[test]
+    fn a_connecting_reader_gets_a_versioned_state_line() {
+        let up = parse(&state_line(
+            &MeshState::Up {
+                ip: "100.96.0.7".into(),
+            },
+            TS,
+        ));
+        assert_eq!(
+            up,
+            json!({"v": 1, "mesh": "state", "up": true, "ip": "100.96.0.7", "ts": TS})
+        );
+        let none = parse(&state_line(&observe(false, None), TS));
+        assert_eq!(
+            none,
+            json!({"v": 1, "mesh": "state", "up": false, "why": "no-container", "ts": TS})
+        );
+    }
+
+    #[test]
+    fn up_down_and_address_changed_are_the_only_events() {
+        let up = |ip: &str| MeshState::Up { ip: ip.into() };
+        let down = MeshState::Down { why: "no-address" };
+        let line = |a: &MeshState, b: &MeshState| transition_line(a, b, TS).map(|l| parse(&l));
+        assert_eq!(line(&down, &up("100.96.0.7")).unwrap()["mesh"], "up");
+        assert_eq!(line(&up("100.96.0.7"), &down).unwrap()["mesh"], "down");
+        let moved = line(&up("100.96.0.7"), &up("100.96.0.9")).unwrap();
+        assert_eq!(moved["mesh"], "address-changed");
+        assert_eq!(
+            (moved["ip"].as_str(), moved["was"].as_str()),
+            (Some("100.96.0.9"), Some("100.96.0.7"))
+        );
+        assert!(line(&up("100.96.0.7"), &up("100.96.0.7")).is_none());
+        assert!(line(&down, &down).is_none());
+        for l in [line(&down, &up("100.96.0.7")).unwrap(), moved] {
+            assert_eq!(l["v"], 1);
+        }
+    }
+
+    #[test]
+    fn the_state_is_read_from_the_container_and_its_address() {
+        assert_eq!(
+            observe(false, Some("inet 100.96.0.7/32")),
+            MeshState::Down {
+                why: "no-container"
+            }
+        );
+        assert_eq!(
+            observe(true, Some("inet 10.0.0.5/24")),
+            MeshState::Down { why: "no-address" }
+        );
+        assert_eq!(
+            observe(
+                true,
+                Some("3: CloudflareWARP inet 100.96.0.7/32 scope global")
+            ),
+            MeshState::Up {
+                ip: "100.96.0.7".into()
+            }
+        );
+    }
+
+    /// doris (2): ts is RFC 3339 UTC from the system clock.
+    #[test]
+    fn ts_is_rfc3339_utc_from_the_clock() {
+        let hub = EventHub::detached(MeshState::Down {
+            why: "no-container",
+        });
+        let line = parse(
+            &hub.publish(MeshState::Up {
+                ip: "100.96.0.7".into(),
+            })
+            .unwrap(),
+        );
+        let ts = line["ts"].as_str().unwrap();
+        let t = chrono::DateTime::parse_from_rfc3339(ts).unwrap();
+        assert_eq!(t.offset().local_minus_utc(), 0, "{ts}");
+        assert!(ts.ends_with('Z'), "{ts}");
+        let age = chrono::Utc::now().signed_duration_since(t);
+        assert!(age.num_seconds().abs() < 60, "{ts} is not now");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reader_gets_the_state_then_each_event() {
+        use std::io::BufRead;
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("msg-events.sock");
+        let hub = EventHub::detached(MeshState::Down {
+            why: "no-container",
+        });
+        let _guard = hub.serve(&sock).unwrap();
+        let s = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let mut r = std::io::BufReader::new(s);
+        let mut first = String::new();
+        r.read_line(&mut first).unwrap();
+        assert_eq!(parse(&first)["mesh"], "state");
+        hub.publish(MeshState::Up {
+            ip: "100.96.0.7".into(),
+        });
+        let mut next = String::new();
+        r.read_line(&mut next).unwrap();
+        assert_eq!(parse(&next)["mesh"], "up");
+    }
+}
