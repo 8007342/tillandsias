@@ -803,15 +803,112 @@ pub(crate) fn build_pool_exec_args(
 /// with exit 137, is the kernel's own record that the memcg killed it.
 pub(crate) fn pool_call_script(call: &str) -> String {
     format!(
-        "echo $$ > /tmp/tl-lean-call-{call}.pid; \
-         k() {{ sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events 2>/dev/null; }}; \
-         b=$(k); tillandsias-lean \"$@\"; rc=$?; \
-         if [ \"$rc\" -eq 137 ] && [ \"$(k)\" != \"$b\" ]; then \
-         echo \"oom-killed: the forge's shared lean container reached its memory limit \
-         ($(cat /sys/fs/cgroup/memory.max 2>/dev/null)); retry with memory_class heavy \
-         for a container of its own\" >&2; fi; exit $rc"
+        "echo $$ > /tmp/tl-lean-call-{call}.pid; {}",
+        oom_named_script(
+            "the forge's shared lean container",
+            "retry with memory_class heavy for a container of its own"
+        )
     )
 }
+
+/// 3030-wjgj: the same OOM naming for a call in a container of its own
+/// (heavy, sized, or a pool overflow), which also ended as a bare exit 137.
+pub(crate) fn one_shot_call_script() -> String {
+    oom_named_script(
+        "this lean call's own container",
+        "retry with memory_class heavy, or a larger memory_mib",
+    )
+}
+
+/// Run `tillandsias-lean "$@"` and, when it exits 137 with the container's
+/// memcg `oom_kill` count risen, say so on stderr. The exit code is kept.
+fn oom_named_script(whose: &str, remedy: &str) -> String {
+    format!(
+        "k() {{ sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events 2>/dev/null; }}; \
+         b=$(k); tillandsias-lean \"$@\"; rc=$?; \
+         if [ \"$rc\" -eq 137 ] && [ \"$(k)\" != \"$b\" ]; then \
+         echo \"oom-killed: {whose} reached its memory limit \
+         ($(cat /sys/fs/cgroup/memory.max 2>/dev/null)); {remedy}\" >&2; fi; exit $rc"
+    )
+}
+
+/// 3030-wjgj: replace a one-shot lean session's entry (`tillandsias-lean`,
+/// right before the request's argv) with [`one_shot_call_script`]. The image
+/// has no ENTRYPOINT, so the command is ours to wrap.
+pub(crate) fn wrap_one_shot(args: &mut Vec<String>, argv_len: usize) {
+    let Some(at) = args.len().checked_sub(argv_len + 1) else {
+        return;
+    };
+    if args[at] != "tillandsias-lean" {
+        return;
+    }
+    args.splice(
+        at..=at,
+        [
+            "sh".to_string(),
+            "-c".to_string(),
+            one_shot_call_script(),
+            "sh".to_string(),
+        ],
+    );
+}
+
+/// Memory reserved by the lean one-shots running now, in bytes.
+static ONE_SHOT_RESERVED: Mutex<u64> = Mutex::new(0);
+
+/// A one-shot's reservation; dropping it releases the memory.
+pub(crate) struct OneShotReservation(u64);
+
+impl Drop for OneShotReservation {
+    fn drop(&mut self) {
+        let mut r = ONE_SHOT_RESERVED.lock().unwrap_or_else(|p| p.into_inner());
+        *r = r.saturating_sub(self.0);
+    }
+}
+
+/// 3030-wjgj: does a one-shot with memory ceiling `need` fit? Two tests,
+/// both on bytes: the ceiling must fit in what the kernel says is available
+/// now (MemAvailable), and all one-shot ceilings together must stay within
+/// three quarters of the host (the most any single lean session may take).
+/// The second covers one-shots started moments ago that have not grown yet,
+/// which MemAvailable cannot see.
+pub(crate) fn one_shot_fits(need: u64, available: u64, reserved: u64, total: u64) -> bool {
+    need <= available && reserved.saturating_add(need) <= total / 4 * 3
+}
+
+/// Reserve `need` for a one-shot, or `None` when it does not fit now. Unknown
+/// host memory admits (the guard never invents a refusal it cannot measure).
+pub(crate) fn admit_one_shot(need: u64) -> Option<OneShotReservation> {
+    let mut r = ONE_SHOT_RESERVED.lock().unwrap_or_else(|p| p.into_inner());
+    if let (Some(available), Some(total)) = (host_mem_available_bytes(), host_mem_total_bytes())
+        && !one_shot_fits(need, available, *r, total)
+    {
+        return None;
+    }
+    *r += need;
+    Some(OneShotReservation(need))
+}
+
+/// MemAvailable from /proc/meminfo, in bytes.
+fn host_mem_available_bytes() -> Option<u64> {
+    let s = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kib: u64 = s
+        .lines()
+        .find(|l| l.starts_with("MemAvailable:"))?
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()?;
+    Some(kib * 1024)
+}
+
+/// `"10752m"` (podman's --memory form) in bytes; 16 GiB when it does not parse.
+pub(crate) fn memory_arg_bytes(m: &str) -> u64 {
+    m.trim_end_matches('m').parse::<u64>().unwrap_or(16 * 1024) << 20
+}
+
+/// How long a refused one-shot is told to wait before asking again.
+const ONE_SHOT_RETRY_AFTER_S: u64 = 60;
 
 /// 3030-wjgj: the memory one normal call is admitted with. A Mathlib-importing
 /// `lake env lean` holds 3-4 GB RSS (macuahuitl, 2026-12-21); 5 GiB leaves it
@@ -1091,6 +1188,8 @@ pub(crate) fn serve_exec(
     // 3025-9dji: a normal lean call runs in the forge's one long-lived lean
     // container; a heavy one (or any other toolchain) keeps its own.
     let mut on_disconnect: Option<Box<dyn Fn() + Send + Sync>> = None;
+    // 3030-wjgj: a one-shot's memory reservation, held until the session ends.
+    let mut reservation: Option<OneShotReservation> = None;
     // 3030-wjgj: held until the session ends; a full pool sends the call to
     // a one-shot container.
     let pool = lean_pool_name(project, &live.forge_id);
@@ -1122,7 +1221,7 @@ pub(crate) fn serve_exec(
         on_disconnect = Some(Box::new(move || kill_pool_call(&pool2, &call2)));
         build_pool_exec_args(&req, project, &pool, &call)
     } else {
-        build_exec_args(
+        let mut a = build_exec_args(
             &req,
             project,
             &name,
@@ -1130,7 +1229,24 @@ pub(crate) fn serve_exec(
             &cache,
             &live.forge_id,
             &proxy,
-        )
+        );
+        if req.toolchain == "lean" {
+            // 3030-wjgj: a one-shot (heavy, sized, or a pool overflow) starts
+            // only when its ceiling fits the host now; never to be killed.
+            let need = memory_arg_bytes(&lean_memory_for(host_mem_total_bytes(), req.memory));
+            match admit_one_shot(need) {
+                Some(r) => reservation = Some(r),
+                None => {
+                    return fail(format!(
+                        "runtime_busy: this lean call needs a container of its own with {} MiB, \
+                         and the host has not that much memory free now; retry_after_s={ONE_SHOT_RETRY_AFTER_S}",
+                        need >> 20
+                    ));
+                }
+            }
+            wrap_one_shot(&mut a, req.argv.len());
+        }
+        a
     };
 
     let spawn = |stdin: Stdio, stdout: Stdio, stderr: Stdio| {
@@ -1165,6 +1281,8 @@ pub(crate) fn serve_exec(
         on_disconnect,
     };
     run_session(&frames, id, reader, &session, spawn);
+    // The session has ended: free its pool slot and one-shot reservation.
+    drop((slot, reservation));
     if dev_server.is_some()
         && let Err(reason) =
             crate::local_web_preview::remove_dev_route(req.toolchain, project, &name, false)
@@ -2275,6 +2393,52 @@ mod tests {
             s.contains("memory_class heavy") && s.ends_with("exit $rc"),
             "{s}"
         );
+    }
+
+    /// 3030-wjgj follow-up: an overflow one-shot is started only when its
+    /// ceiling fits what the host has free; never to be killed. Red before:
+    /// one-shots started whatever the host had.
+    #[test]
+    fn a_one_shot_starts_only_when_its_ceiling_fits_the_host() {
+        const GIB: u64 = 1 << 30;
+        let total = 14 * GIB;
+        let need = memory_arg_bytes("10752m");
+        assert_eq!(need, 10752 << 20);
+        assert!(one_shot_fits(need, 11 * GIB, 0, total), "yoga, idle");
+        assert!(
+            !one_shot_fits(need, 9 * GIB, 0, total),
+            "less available than the ceiling"
+        );
+        // Started moments ago, not grown yet: MemAvailable still looks free,
+        // the reservations say otherwise.
+        assert!(!one_shot_fits(need, 11 * GIB, need, total));
+        assert!(one_shot_fits(4 * GIB, 11 * GIB, 4 * GIB, total));
+    }
+
+    /// 3030-wjgj follow-up: a one-shot names its own OOM kill too, and its
+    /// command (the image has no ENTRYPOINT) is wrapped in place, argv kept.
+    #[test]
+    fn a_one_shot_names_its_oom_kill_and_keeps_its_argv() {
+        let s = one_shot_call_script();
+        assert!(
+            s.contains("-eq 137") && s.contains("oom-killed: this lean call's own container"),
+            "{s}"
+        );
+        assert!(!s.contains("tl-lean-call-"), "no pool pid file: {s}");
+        let req = parse_exec(
+            &json!({"toolchain": "lean", "argv": ["lake", "build"], "memory_class": "heavy"}),
+        )
+        .unwrap();
+        let mut a = build_exec_args(&req, "demo", "n", "v", "c", "0123456789abcdef", &[]);
+        let image = a
+            .iter()
+            .position(|x| x.starts_with("localhost/tillandsias-lean:"))
+            .unwrap();
+        wrap_one_shot(&mut a, req.argv.len());
+        assert_eq!(a[image + 1..image + 3], ["sh", "-c"]);
+        assert_eq!(a[image + 4], "sh");
+        assert_eq!(a[a.len() - 2..], ["lake", "build"]);
+        assert!(!a.contains(&"tillandsias-lean".to_string()));
     }
 
     #[test]
