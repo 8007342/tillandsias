@@ -1,0 +1,34 @@
+# @trace spec:accel-capability-probe, order:3033-bk7q
+#
+# lenovinha 2026-12-21 (RTX 3070 Laptop, 8 GB): a studio job (SDXL + ControlNet) reported evicted_holders=[]
+# and failed with "VRAM grow failed" while Lemonade held an idle Qwen3.5-4B (6.7 GB): the arbiter only asked
+# ollama. On a card under 16 GiB it now unloads idle Lemonade residents, chat models first, until the job
+# fits with headroom; a model with a request in flight is never unloaded; larger or unknown cards are unchanged.
+# Red on linux-next before 3033-bk7q (the small-card arm: nothing evicted).
+name: litmus:studio-job-evicts-idle-lemonade-residents
+spec: accel-capability-probe
+phase: pre-build
+description: "On a card under 16 GiB a studio or image job unloads idle Lemonade residents (chat first) and names them in evicted_holders; a busy one is kept; cards of 16 GiB or more, or of unknown size, are unchanged"
+severity: high
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-headless
+  - cargo is available in PATH
+
+critical_path:
+  - step: "an idle Lemonade chat model is unloaded for a job on an 8 GB card; a busy one is kept; 16 and 24 GiB and unknown cards are left alone"
+    command: "cargo test -p tillandsias-headless --features host-services --bin tillandsias -- gpu_queue::tests::a_studio_job_on_a_small_card_unloads_the_idle_lemonade_chat_model gpu_queue::tests::a_busy_lemonade_model_is_never_unloaded_for_a_job gpu_queue::tests::large_or_unknown_cards_keep_their_lemonade_residents"
+    timeout_ms: 900000
+
+observability:
+  traces:
+    - "@trace spec:accel-capability-probe"
+  expected_log: "test result: ok. 3 passed"
+  log_fields:
+    spec: "accel-capability-probe"
+    test: "studio-job-evicts-idle-lemonade-residents"
+
+rollback:
+  on_failure: "inspect Arbiter::admit_lemonade and SMALL_CARD_BYTES in crates/tillandsias-headless/src/gpu_queue.rs"
+  command: "grep -n 'admit_lemonade\\|SMALL_CARD_BYTES\\|total_bytes' crates/tillandsias-headless/src/gpu_queue.rs"

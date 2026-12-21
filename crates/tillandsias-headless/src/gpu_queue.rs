@@ -167,7 +167,17 @@ pub trait LlmEngine: Send + Sync {
 /// Free device memory, in bytes, or `None` when this host cannot say.
 pub trait VramMeter: Send + Sync {
     fn free_bytes(&self) -> Option<u64>;
+    /// The largest GPU's total memory, or `None` when this host cannot say
+    /// (3033-bk7q: only a card known to be small has its Lemonade residents
+    /// unloaded for a job).
+    fn total_bytes(&self) -> Option<u64> {
+        None
+    }
 }
+
+/// 3033-bk7q: a card under this has no room for a resident chat model and a
+/// studio or image job at once (the same line as linux-cuda-small, 2940-tey7).
+pub const SMALL_CARD_BYTES: u64 = 16 << 30;
 
 /// What the arbiter does with a resident model in the way of a job.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -303,9 +313,13 @@ impl Arbiter {
         if free >= need {
             return evicted;
         }
-        let Some(residents) = self.llm.ps().as_deref().and_then(parse_ps) else {
-            return evicted;
-        };
+        // 3033-bk7q: a host without ollama (Lemonade only) still gets the Lemonade pass below.
+        let residents = self
+            .llm
+            .ps()
+            .as_deref()
+            .and_then(parse_ps)
+            .unwrap_or_default();
         for r in residents {
             if free >= need {
                 break;
@@ -340,7 +354,77 @@ impl Arbiter {
                 .free_bytes()
                 .unwrap_or(free.saturating_add(r.vram_bytes));
         }
+        if free < need {
+            self.admit_lemonade(need, free, &mut evicted);
+        }
         evicted
+    }
+
+    /// 3033-bk7q: on a card known to be under [`SMALL_CARD_BYTES`], unload idle
+    /// Lemonade residents until the job fits with headroom (the 3019/3020 fit
+    /// rule: need + max(1 GiB, free / 10)). Measured on lenovinha 2026-12-21: an
+    /// idle Qwen3.5-4B held 6.7 GB of 8 and a studio job failed with "VRAM grow
+    /// failed" while evicted_holders stayed empty. Chat models go before embedders;
+    /// a model with a request in flight (busy or streaming) is never unloaded, and
+    /// is re-checked right before its unload. Lemonade reloads a model on its next
+    /// request, so chat is displaced for one job, never disabled. A larger card,
+    /// or one whose size is unknown, is left as it was.
+    fn admit_lemonade(&self, need: u64, mut free: u64, evicted: &mut Vec<Evicted>) {
+        if !self
+            .meter
+            .total_bytes()
+            .is_some_and(|t| t < SMALL_CARD_BYTES)
+        {
+            return;
+        }
+        let lem = lemonade();
+        let Some(mut rs) = lem.health().as_deref().and_then(parse_lemonade_health) else {
+            return;
+        };
+        rs.retain(|r| r.device == "gpu" || r.device.is_empty());
+        rs.sort_by_key(|r| u8::from(r.kind != "llm"));
+        for r in rs {
+            if free >= need + SHARED_HEADROOM.max(free / 10) {
+                break;
+            }
+            let busy_now = lem
+                .health()
+                .as_deref()
+                .and_then(parse_lemonade_health)
+                .is_none_or(|now| now.iter().any(|x| x.name == r.name && x.busy));
+            if busy_now {
+                tracing::info!(model = %r.name, "3033-bk7q: Lemonade resident is answering; not unloaded");
+                continue;
+            }
+            if let Err(e) = lem.unload(&r.name) {
+                tracing::warn!(model = %r.name, error = %e, "3033-bk7q: Lemonade unload refused");
+                continue;
+            }
+            let deadline = Instant::now() + self.settle;
+            let gone = loop {
+                let still = lem
+                    .health()
+                    .as_deref()
+                    .and_then(parse_lemonade_health)
+                    .is_none_or(|now| now.iter().any(|x| x.name == r.name));
+                if !still {
+                    break true;
+                }
+                if Instant::now() >= deadline {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            };
+            let after = self.meter.free_bytes().unwrap_or(free);
+            if gone {
+                evicted.push(Evicted {
+                    name: r.name.clone(),
+                    vram_gb: gb(after.saturating_sub(free)),
+                    how: "evicted",
+                });
+            }
+            free = after;
+        }
     }
 
     /// Whether `model` has left `/api/ps` within the settle time (or, when
@@ -888,6 +972,21 @@ impl VramMeter for HostVram {
             .ok()
             .and_then(|m| mem_available_bytes(&m));
         free_bytes_at(std::path::Path::new("/sys"), mem_available)
+    }
+
+    /// nvidia-smi's largest card; `None` elsewhere (an unknown size never
+    /// unloads a Lemonade resident, 3033-bk7q).
+    fn total_bytes(&self) -> Option<u64> {
+        let out = std::process::Command::new("nvidia-smi")
+            .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())?;
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| l.trim().parse::<u64>().ok())
+            .max()
+            .map(|mib| mib * 1024 * 1024)
     }
 }
 
@@ -1668,6 +1767,149 @@ mod tests {
         fn unload(&self, model: &str) -> Result<(), String> {
             self.0.lock().unwrap().retain(|n| n != model);
             Ok(())
+        }
+    }
+
+    /// 3033-bk7q: a Lemonade holding models of known size on a card of `total`
+    /// bytes; `busy` names the models with a request in flight.
+    struct SizedLemonade {
+        held: Mutex<Vec<(String, &'static str, u64)>>,
+        busy: Mutex<Vec<String>>,
+        unloads: Mutex<Vec<String>>,
+    }
+    impl LemonadeEngine for SizedLemonade {
+        fn health(&self) -> Option<String> {
+            let busy = self.busy.lock().unwrap();
+            let items: Vec<String> = self
+                .held
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(n, t, _)| {
+                    format!(
+                        r#"{{"model_name":"{n}","type":"{t}","device":"gpu","is_busy":{}}}"#,
+                        busy.contains(n)
+                    )
+                })
+                .collect();
+            Some(format!(r#"{{"all_models_loaded":[{}]}}"#, items.join(",")))
+        }
+        fn unload(&self, model: &str) -> Result<(), String> {
+            self.unloads.lock().unwrap().push(model.into());
+            self.held.lock().unwrap().retain(|(n, _, _)| n != model);
+            Ok(())
+        }
+    }
+    struct SizedCard(Arc<SizedLemonade>, Option<u64>);
+    impl VramMeter for SizedCard {
+        fn free_bytes(&self) -> Option<u64> {
+            let total = self.1.unwrap_or(8 * GIB);
+            Some(
+                total
+                    - self
+                        .0
+                        .held
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|(_, _, b)| b)
+                        .sum::<u64>(),
+            )
+        }
+        fn total_bytes(&self) -> Option<u64> {
+            self.1
+        }
+    }
+    struct NoOllama;
+    impl LlmEngine for NoOllama {
+        fn ps(&self) -> Option<String> {
+            None
+        }
+        fn unload(&self, _: &str) -> Result<(), String> {
+            Err("no ollama".into())
+        }
+    }
+
+    fn lenovinha_lemonade(busy: &[&str]) -> Arc<SizedLemonade> {
+        Arc::new(SizedLemonade {
+            // measured on lenovinha 2026-12-21: 6.7 GB chat, 0.54 GB embedder, 8 GB card
+            held: Mutex::new(vec![
+                ("Qwen3-Embedding-4B-GGUF".into(), "embedding", 540 << 20),
+                ("Qwen3.5-4B-MTP-GGUF".into(), "llm", 6740 << 20),
+            ]),
+            busy: Mutex::new(busy.iter().map(|s| s.to_string()).collect()),
+            unloads: Mutex::new(vec![]),
+        })
+    }
+
+    fn arbiter_on(lem: &Arc<SizedLemonade>, total: Option<u64>) -> Arbiter {
+        install_lemonade(Some(lem.clone()));
+        Arbiter {
+            llm: Arc::new(NoOllama),
+            meter: Arc::new(SizedCard(lem.clone(), total)),
+            policy: Policy::Evict,
+            settle: Duration::from_millis(300),
+        }
+    }
+
+    /// 3033-bk7q arm 1: on linux-next before this row evicted_holders stayed
+    /// empty and the studio job failed with "VRAM grow failed".
+    #[test]
+    fn a_studio_job_on_a_small_card_unloads_the_idle_lemonade_chat_model() {
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let lem = lenovinha_lemonade(&[]);
+        let ev = arbiter_on(&lem, Some(8 * GIB)).admit(4 * GIB);
+        install_lemonade(None);
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert_eq!(
+            ev[0].name, "Qwen3.5-4B-MTP-GGUF",
+            "the chat model goes first"
+        );
+        assert!(ev[0].vram_gb > 6.0, "{ev:?}");
+        assert_eq!(
+            *lem.unloads.lock().unwrap(),
+            ["Qwen3.5-4B-MTP-GGUF"],
+            "the embedder stays: the job already fits"
+        );
+    }
+
+    /// 3033-bk7q arm 2: a model answering a request is never unloaded.
+    #[test]
+    fn a_busy_lemonade_model_is_never_unloaded_for_a_job() {
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let lem = lenovinha_lemonade(&["Qwen3.5-4B-MTP-GGUF"]);
+        let ev = arbiter_on(&lem, Some(8 * GIB)).admit(4 * GIB);
+        install_lemonade(None);
+        assert!(
+            !lem.unloads
+                .lock()
+                .unwrap()
+                .contains(&"Qwen3.5-4B-MTP-GGUF".to_string()),
+            "{ev:?}"
+        );
+        assert!(ev.iter().all(|e| e.name != "Qwen3.5-4B-MTP-GGUF"));
+    }
+
+    /// 3033-bk7q arm 3: a card of 16 GiB or more, or one of unknown size, is unchanged.
+    #[test]
+    fn large_or_unknown_cards_keep_their_lemonade_residents() {
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for total in [Some(24 * GIB), Some(16 * GIB), None] {
+            let lem = lenovinha_lemonade(&[]);
+            // a need the card cannot meet with the residents in place, so only the gate decides
+            let need = total.unwrap_or(8 * GIB) - (2 * GIB);
+            let ev = arbiter_on(&lem, total).admit(need);
+            install_lemonade(None);
+            assert!(
+                ev.is_empty() && lem.unloads.lock().unwrap().is_empty(),
+                "{total:?}: {ev:?}"
+            );
         }
     }
 
