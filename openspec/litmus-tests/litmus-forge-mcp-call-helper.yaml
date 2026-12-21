@@ -1,0 +1,30 @@
+# @trace spec:host-browser-mcp, order:3036-4fey
+#
+# The forge ships `tillandsias-mcp-call <tool> [@args.json | '<json>']`: one
+# host tool called on the lane's NDJSON socket from a shell, its text on
+# stdout, and an exit code that says what happened (0 ok, 1 the tool's error,
+# 2 usage, 3 no lane). The fixture serves a stub lane through socat inside the
+# built forge image, so it runs the helper as an agent would.
+# NEGATIVE CONTROL (verified 2026-12-21): with socat's stdin ending after the
+# requests (a half-close), the slow-call arm fails with exit 3, because the
+# lane can close before a slow tool answers.
+name: litmus:forge-mcp-call-helper
+spec: host-browser-mcp
+phase: post-build
+description: >
+  The forge image carries tillandsias-mcp-call, and against a stub lane it
+  prints a good result, reports isError and JSON-RPC errors with exit 1,
+  waits for a slow call, passes @file and inline JSON args through, refuses
+  args that are not an object, and names a missing socket with exit 3.
+severity: medium
+size: e2e
+
+preconditions:
+  - workspace contains images/default/cli/tillandsias-mcp-call
+  - workspace contains images/default/cli/test/test-tillandsias-mcp-call.lua
+
+critical_path:
+  - step: "the helper is on PATH in the forge image, and the fixture passes there"
+    command: "FORGE_IMAGE=\"${TILLANDSIAS_FORGE_IMAGE:-$(podman images --format '{{.Repository}}:{{.Tag}}' | grep -E '(^|/)tillandsias-forge:' | head -1)}\"; test -n \"$FORGE_IMAGE\" || { echo 'FAIL: no tillandsias-forge image present'; exit 1; }; podman run --rm --entrypoint lua \"$FORGE_IMAGE\" /opt/agents/tillandsias-cli/test/test-tillandsias-mcp-call.lua /usr/local/bin/tillandsias-mcp-call 2>&1 | tail -1"
+    timeout_ms: 60000
+    expected_behavior: "ok:tillandsias-mcp-call:9/9"
