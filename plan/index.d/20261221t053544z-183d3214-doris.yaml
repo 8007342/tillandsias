@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: every-host-holds-one-x25519-msg-identity-in-its-own-vault-publishes-the-public-half-in-plan-fleet-peers-and-two-hosts-authenticate-with-noise-xx-pinned-to-that-directory
+    field: status
+    value: completed
+    ts: "2026-12-21T05:35:44Z"
+    host: doris
+
+events:
+  - packet_id: every-host-holds-one-x25519-msg-identity-in-its-own-vault-publishes-the-public-half-in-plan-fleet-peers-and-two-hosts-authenticate-with-noise-xx-pinned-to-that-directory
+    event:
+      type: completed
+      ts: "2026-12-21T05:35:44Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 1aef282fe956e064f02f74956eec91ce04f4251f
+  - packet_id: every-host-holds-one-x25519-msg-identity-in-its-own-vault-publishes-the-public-half-in-plan-fleet-peers-and-two-hosts-authenticate-with-noise-xx-pinned-to-that-directory
+    event:
+      type: note
+      ts: "2026-12-21T05:35:44Z"
+      host: doris
+      summary: |-
+        #2700 landed in run 397.
