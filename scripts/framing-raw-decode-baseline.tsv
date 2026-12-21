@@ -31,3 +31,4 @@
 # `Framed::get_mut()`, which is sound only because the Sink half is never used,
 # so the codec write buffer is always empty. Pinned by
 # `a_peer_that_stops_draining_does_not_park_the_writer`.
+1	crates/tillandsias-headless/src/msg_identity.rs	keep	read_frame	production, inside the Noise tunnel: it must read exactly one frame and count every byte (envelope_bytes_read), and a buffered codec reads ahead, so a refused session would count envelope bytes it never asked for; bounded by MAX_FRAME

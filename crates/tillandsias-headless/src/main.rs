@@ -289,8 +289,6 @@ mod experts_probe_host;
 mod npu_placement;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.
 pub mod engine_slots;
-// @trace spec:inference-policy-router: Workload-class policy router and fallback chains.
-pub mod policy_router;
 // @trace order:1505-iky3 — every name Tillandsias mints for Cloudflare (Zero
 // Trust team, virtual network, participant, hostname route, OAuth App),
 // normalized to one alphabet and minted from one canonical table. Pure, no
@@ -8003,7 +8001,7 @@ fn detect_inference_tier() -> &'static str {
 /// ACTUALLY runs, not just the hardware. Retained as the derived `legacy_tier`
 /// field in capabilities.json per spec:accel-capability-probe.
 // @trace spec:accel-capability-probe
-// @trace spec:inference-policy-router: Hardware-aware tier routing and fallback chain.
+// @trace spec:inference-policy-router: Hardware-aware tier choice.
 fn effective_inference_tier() -> &'static str {
     // 2283-u8m6: a GPU podman could not hand over is not delivered.
     if inference_gpu_withheld() {
