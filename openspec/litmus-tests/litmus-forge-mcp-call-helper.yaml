@@ -25,6 +25,6 @@ preconditions:
 
 critical_path:
   - step: "the helper is on PATH in the forge image, and the fixture passes there"
-    command: "FORGE_IMAGE=\"${TILLANDSIAS_FORGE_IMAGE:-$(podman images --format '{{.Repository}}:{{.Tag}}' | grep -E '(^|/)tillandsias-forge:' | head -1)}\"; test -n \"$FORGE_IMAGE\" || { echo 'FAIL: no tillandsias-forge image present'; exit 1; }; podman run --rm --entrypoint lua \"$FORGE_IMAGE\" /opt/agents/tillandsias-cli/test/test-tillandsias-mcp-call.lua /usr/local/bin/tillandsias-mcp-call 2>&1 | tail -1"
+    command: "FORGE_IMAGE=\"${TILLANDSIAS_FORGE_IMAGE:-$(podman images --format '{{.Repository}}:{{.Tag}}' | grep -E '(^|/)tillandsias-forge:' | head -1)}\"; test -n \"$FORGE_IMAGE\" || { echo 'FAIL: no tillandsias-forge image present'; exit 1; }; podman run --rm --entrypoint lua \"$FORGE_IMAGE\" /opt/agents/tillandsias-cli/test/test-tillandsias-mcp-call.lua /usr/local/bin/tillandsias-mcp-call 2>&1"
     timeout_ms: 60000
     expected_behavior: "ok:tillandsias-mcp-call:9/9"
