@@ -29732,6 +29732,7 @@ mod tests {
     /// ORDER 3026-fpsa: an amdgpu render node is the native Vulkan lane, with
     /// no rocminfo needed. Another driver's node, a card node, or no node is not.
     #[test]
+    #[cfg(unix)]
     fn an_amdgpu_render_node_is_detected_without_rocminfo() {
         use std::os::unix::fs::symlink;
         let node = |root: &Path, name: &str, driver: &str| {
