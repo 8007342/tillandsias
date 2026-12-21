@@ -78,7 +78,7 @@ async function experts(res, payload, controller) {
   const body = JSON.stringify({ ...payload, model: String(payload.model).slice(EXPERTS_PREFIX.length) });
   // 2778-zczq: an Experts turn is on the expert lane end to end; expert-serve's
   // own model calls carry the same tag (pipeline::EXPERT_LANE_HEADER).
-  const span = newSpan();
+  const span = newSpan(res);
   span.lane = "expert"; span.role = "EXPERTS"; span.model = String(payload.model).slice(EXPERTS_PREFIX.length);
   let r;
   try {
@@ -119,7 +119,7 @@ const HOP_HEADER = "x-tillandsias-hop";
 // free (awaitSlot; an Experts call gets no back-off), so an embedding never
 // evicts the main lane's model.
 async function embeddings(res, payload, controller) {
-  const span = newSpan();
+  const span = newSpan(res);
   span.lane = onExpertLane() ? "expert" : "main"; span.role = "EMBED";
   const model = String(payload.model || roleModel("EMBED") || "");
   if (!model) { span.outcome = "fit_fail"; emitDecision(span); return fail(res, 404, "No EMBED model is set for this host; set OPENCODE_ROUTER_MODEL_EMBED."); }
@@ -173,7 +173,7 @@ async function rawCompletion(res, payload, controller) {
       : `This host has no raw lanes. Send POST /v1/chat/completions with "messages" instead.`);
   }
   const model = String(rawLanes()[lane]);
-  const span = newSpan();
+  const span = newSpan(res);
   Object.assign(span, { role: "RAW", class: `raw:${lane}`, pinned: true, model, provider: "lemonade" });
   if (onExpertLane()) span.lane = "expert";
   const hide = text => text.replaceAll(model, lane);
@@ -635,8 +635,13 @@ const DECISION_FIELDS = new Set(["v", "kind", "session", "trace", "span", "paren
   "prefix_stable", "prefix_common_bytes",
   "refusal", "fixed_tokens", "bytes_before", "bytes_after", "queue_depth"]);
 const TEXT_FIELDS = /^(prompt|answer|body|content|contents|messages|message|text|query|question|excerpt|completion|system|input)$/i;
-function newSpan() {
-  return { t0: Date.now(), trace: `t-${randomBytes(6).toString("hex")}`, role: "-", model: "-", candidates: 0,
+// The reply names its record (3013-qq2x): a random id, so a caller can look up
+// later which model answered without the API telling it which one did.
+const TURN_HEADER = "x-local-route-turn";
+function newSpan(res) {
+  const trace = `t-${randomBytes(6).toString("hex")}`;
+  if (!res.headersSent) res.setHeader(TURN_HEADER, trace);
+  return { t0: Date.now(), trace, role: "-", model: "-", candidates: 0,
     pinned: false, outcome: "upstream_err" };
 }
 const count = n => Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
@@ -2005,7 +2010,7 @@ function trimTurn(payload, budgetChars) {
 }
 async function route(req, res, payload, controller) {
   if (!Array.isArray(payload.messages)) return fail(res, 400, "messages must be an array.");
-  const span = newSpan();
+  const span = newSpan(res);
   if (onExpertLane()) span.lane = "expert";
   // 2943-f7su: the session (OpenCode's x-opencode-session-id) and what the turn is.
   const session = String(req.headers["x-opencode-session-id"] ?? req.headers["x-session-affinity"] ?? "").slice(0, 128);
@@ -2975,7 +2980,7 @@ async function handle(req, res) {
       // Never serialised: concurrent delegations meet the relay's per-model cap.
       // 2724-v2qd: exactly one router.decision (lane=delegate) per call, sent
       // from finally, after the response is written. Counts and tokens only.
-      const span = newSpan();
+      const span = newSpan(res);
       span.lane = "delegate";
       try {
         return await delegate(res, JSON.parse(raw), controller, span);
