@@ -103,11 +103,30 @@ pub(crate) const JOB_ENV: &[(&str, &str)] = &[
 ];
 
 /// The `podman` arguments that start a job's argv in its lane's forge.
-pub(crate) fn exec_args(checkout: &str, forge_id: &str, argv: &[String]) -> Vec<String> {
+pub(crate) fn exec_args(
+    checkout: &str,
+    forge_id: &str,
+    class: &str,
+    ceiling_bytes: u64,
+    argv: &[String],
+) -> Vec<String> {
     let mut args: Vec<String> = vec!["exec".into(), "-w".into(), checkout.into()];
     for (name, value) in JOB_ENV {
         args.push("-e".into());
         args.push(format!("{name}={value}"));
+    }
+    // 3023-hik5: the job's class, so a toolchain call the job makes (the lean
+    // front) can ask the host for the memory a heavy job needs.
+    args.push("-e".into());
+    args.push(format!("TILLANDSIAS_JOB_CLASS={class}"));
+    // 3030-wjgj: the class's declared ceiling, so a lean call the job makes
+    // gets a container that holds it instead of a slot in the shared pool.
+    if ceiling_bytes > 0 {
+        args.push("-e".into());
+        args.push(format!(
+            "TILLANDSIAS_JOB_CEILING_MIB={}",
+            ceiling_bytes / (1024 * 1024)
+        ));
     }
     args.push(forge_id.into());
     args.extend(argv.iter().cloned());
@@ -1302,13 +1321,20 @@ pub(crate) mod live {
                 let _ = job;
             }
             #[cfg(not(test))]
-            spawn_in_forge(job);
+            {
+                let (class, ceiling) = q
+                    .limits
+                    .get(job.class)
+                    .map(|c| (c.name.clone(), c.ceiling))
+                    .unwrap_or_default();
+                spawn_in_forge(job, class, ceiling);
+            }
         }
     }
 
     /// The argv, as given, in the lane's forge checkout. No shell.
     #[cfg(not(test))]
-    fn spawn_in_forge(job: Job) {
+    fn spawn_in_forge(job: Job, class: String, ceiling: u64) {
         std::thread::spawn(move || {
             let (project, instance) = job.lane.split_once('/').unwrap_or((&job.lane, "default"));
             let outcome = crate::local_web_preview::resolve_live_source(project, instance)
@@ -1317,6 +1343,8 @@ pub(crate) mod live {
                     cmd.args(exec_args(
                         &crate::studio::checkout_dir(project),
                         &lane.forge_id,
+                        &class,
+                        ceiling,
                         &job.argv,
                     ))
                     .stdin(std::process::Stdio::null())
@@ -1381,7 +1409,15 @@ mod tests {
     #[test]
     fn a_job_starts_with_the_forge_environment() {
         let argv: Vec<String> = ["cargo", "test", "-e", "X=1"].map(String::from).to_vec();
-        let args = exec_args("/home/forge/src/p", "forge-id", &argv);
+        let args = exec_args("/home/forge/src/p", "forge-id", "heavy", 18 << 30, &argv);
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-e", "TILLANDSIAS_JOB_CLASS=heavy"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-e", "TILLANDSIAS_JOB_CEILING_MIB=18432"])
+        );
         assert_eq!(args[..3], ["exec", "-w", "/home/forge/src/p"]);
         let at = args.iter().position(|a| a == "forge-id").unwrap();
         assert_eq!(args[at + 1..], argv[..]);

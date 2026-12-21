@@ -289,8 +289,6 @@ mod experts_probe_host;
 mod npu_placement;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.
 pub mod engine_slots;
-// @trace spec:inference-policy-router: Workload-class policy router and fallback chains.
-pub mod policy_router;
 // @trace order:1505-iky3 — every name Tillandsias mints for Cloudflare (Zero
 // Trust team, virtual network, participant, hostname route, OAuth App),
 // normalized to one alphabet and minted from one canonical table. Pure, no
@@ -308,6 +306,8 @@ pub mod cloudflare_oauth;
 // storing through the 1505-iysn Vault functions. Needs Vault, so `vault`-gated.
 #[cfg(feature = "vault")]
 mod cloudflare_login;
+#[cfg(any(feature = "vault", test))]
+mod mesh_login;
 // @trace order:2080-dhzf — `--huggingface-login [--via device|paste]` and
 // `--huggingface-logout`: the device grant over cloudflare_oauth's core, or a
 // pasted token; stored only in Vault. Needs Vault, so `vault`-gated.
@@ -317,6 +317,13 @@ mod huggingface_login;
 // fleet message bus (fsync-then-ack between lane mailboxes, attribution by
 // mount, TTL sweep, wake socket) and the per-forge lane mount. No network.
 pub mod msg_serve;
+// @trace order:1506-32k5 — `--msg-serve --mint [--rotate]`, `--accept-once`,
+// `--dial-once`: the host's X25519 static in its own Vault, the peer record in
+// plan/fleet/peers/, and the Noise XX session pinned to that directory.
+pub mod msg_identity;
+// @trace order:3006-bqxi: one fleet host's models offered to another, over a
+// stream pinned to the same peer directory. Nothing calls it yet.
+mod fleet_link;
 
 pub(crate) const VERSION: &str = include_str!("../../../VERSION");
 
@@ -512,6 +519,15 @@ fn main() {
     // argument, which might be a pasted code), runs on the HOST binary (no
     // container, no singleton) and stores only through the 1505-iysn Vault
     // store. Also listed in known_flags below, per the five-sites rule.
+    // Order 3009-tau8: dispatched early like --cloudflare-login; the node
+    // token is read with echo off and stored only in Vault.
+    #[cfg(feature = "vault")]
+    if user_args
+        .iter()
+        .any(|a| a == "--mesh-login" || a == "--mesh-logout" || a == "--mesh-status")
+    {
+        std::process::exit(mesh_login::run_cli(&user_args));
+    }
     if user_args
         .iter()
         .any(|a| a == "--cloudflare-login" || a == "--cloudflare-logout")
@@ -1301,6 +1317,12 @@ fn main() {
         // here too so no reorder can make them `Unsupported option`.
         "--cloudflare-login",
         "--cloudflare-logout",
+        // Order 3009-tau8: dispatched early (mesh_login::run_cli).
+        "--mesh-login",
+        "--mesh-logout",
+        "--mesh-status",
+        "--accept-image-terms",
+        "--replace-token",
         // Order 2080-dhzf: dispatched early (huggingface_login::run_cli).
         "--huggingface-login",
         "--huggingface-logout",
@@ -1318,6 +1340,12 @@ fn main() {
         // too so no reorder can make it `Unsupported option`.
         "--msg-serve",
         "--once",
+        // Order 1506-32k5: msg_serve::run_cli parses these itself.
+        "--mint",
+        "--rotate",
+        "--accept-once",
+        "--dial-once",
+        "--peers",
         "--refresh-github-token",
         "--github-refresh",
         "--claude-login",
@@ -2305,6 +2333,8 @@ fn print_usage(version: &str) {
     println!("       tillandsias --github-login [--with-token] [--debug]");
     println!("       tillandsias --cloudflare-login [--via device|loopback|qr|paste] [--debug]");
     println!("       tillandsias --msg-serve [--once]");
+    println!("       tillandsias --msg-serve --mint [--rotate] [--peers DIR]");
+    println!("       tillandsias --msg-serve --accept-once ADDR|--dial-once ADDR [--peers DIR]");
     println!("       tillandsias --cloudflare-logout [--debug]");
     println!("       tillandsias --huggingface-login [--via device|paste] [--debug]");
     println!("       tillandsias --huggingface-logout [--debug]");
@@ -2417,7 +2447,10 @@ fn print_usage(version: &str) {
     println!(
         "  --msg-serve    Run the same-host mover of the fleet message bus in the foreground: deliver every lane's outbox \
          into the destination lanes on this host, ack after fsync, sweep at TTL (the tray runs one itself). \
-         --once: one pass and one sweep, then exit"
+         --once: one pass and one sweep, then exit. \
+         --mint [--rotate]: generate this host's X25519 message identity into its own Vault \
+         (secret/fleet/msg/static) and write plan/fleet/peers/<host>.yaml; without --rotate an existing key is kept. \
+         --accept-once/--dial-once ADDR: one Noise XX session pinned to the peer directory (--peers DIR)"
     );
     println!(
         "  --refresh-github-token Refresh GitHub OAuth access token using refresh token in Vault"
@@ -3134,6 +3167,9 @@ fn image_specs(root: &Path, image_name: &str) -> Result<(PathBuf, PathBuf), Stri
         // 2959-c7x8: the opt-in Lean 4 toolchain. Not an INIT image: built on
         // the forge's first `lean`, `lake` or `lean-mcp` (toolchain_exec::prepare).
         "lean" => "images/lean",
+        // 3009-tau8: the Mesh firewall (nftables only). Not an INIT image:
+        // built on the first `--mesh-login`.
+        "mesh-fw" => "images/mesh-fw",
         // 1874-b9tg: local image generation. Not an INIT image: built on
         // first use through ensure_image_exists.
         "imagegen" => "images/imagegen",
@@ -4793,6 +4829,15 @@ fn lane_images_to_ensure<'a>(images: &[&'a str], no_local_inference: bool) -> Ve
         .copied()
         .filter(|i| !(no_local_inference && *i == "inference"))
         .collect()
+}
+
+/// 3009-tau8: the Mesh firewall image's tag, built on first use.
+#[cfg(feature = "vault")]
+pub(crate) fn mesh_fw_image(debug: bool) -> Result<String, String> {
+    let version = VERSION.trim();
+    let root = resolve_runtime_asset_root(version, debug)?;
+    ensure_versioned_images(&root, &["mesh-fw"], version, debug)?;
+    Ok(versioned_image_tag("mesh-fw", version))
 }
 
 fn ensure_versioned_images(
@@ -7955,6 +8000,14 @@ fn detect_inference_tier() -> &'static str {
         if rocm {
             return "gpu-rocm";
         }
+        // ORDER 3026-fpsa: an AMD GPU needs no ROCm userspace for the Vulkan
+        // lane (SLOT-4; the image ships Vulkan, 917-zkge). Measured on yoga
+        // 2026-12-21: Silverblue, no rocminfo, a Radeon 840M on amdgpu, and
+        // this function answered `cpu`, so /dev/dri was never delivered and
+        // Lemonade refused its Vulkan backend ("must be one of: auto, cpu").
+        if amdgpu_render_node_present(Path::new("/sys/class/drm")) {
+            return "gpu-vulkan";
+        }
         // NOTHING ACCELERATED WAS OBSERVED. Before answering "cpu", separate the
         // two things that answer would conflate: "this machine has no
         // accelerator" and "this binary has no probe for the accelerator this
@@ -7981,11 +8034,26 @@ fn detect_inference_tier() -> &'static str {
     }
 }
 
+/// 3026-fpsa: a DRM render node (`renderD*` under `drm`, normally
+/// /sys/class/drm) whose device is bound to the amdgpu driver.
+fn amdgpu_render_node_present(drm: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(drm) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        e.file_name().to_string_lossy().starts_with("renderD")
+            && std::fs::read_link(e.path().join("device/driver"))
+                .ok()
+                .and_then(|t| t.file_name().map(|n| n == "amdgpu"))
+                .unwrap_or(false)
+    })
+}
+
 /// Order 392 & Order 480: the tier agents are TOLD must match what the container
 /// ACTUALLY runs, not just the hardware. Retained as the derived `legacy_tier`
 /// field in capabilities.json per spec:accel-capability-probe.
 // @trace spec:accel-capability-probe
-// @trace spec:inference-policy-router: Hardware-aware tier routing and fallback chain.
+// @trace spec:inference-policy-router: Hardware-aware tier choice.
 fn effective_inference_tier() -> &'static str {
     // 2283-u8m6: a GPU podman could not hand over is not delivered.
     if inference_gpu_withheld() {
@@ -9328,6 +9396,11 @@ fn build_inference_run_args(
                 "--device".into(),
                 "/dev/dri".into(),
             ]);
+        }
+        // 3026-fpsa: native Linux Vulkan (an amdgpu render node). WSL2's
+        // gpu-vulkan arrives through /dev/dxg below and has no /dev/dri.
+        "gpu-vulkan" if Path::new("/dev/dri").exists() => {
+            args.extend(["--device".into(), "/dev/dri".into()]);
         }
         _ => {}
     }
@@ -29556,7 +29629,15 @@ mod tests {
 
         let tier = detect_inference_tier();
         assert!(
-            ["gpu-cuda", "gpu-rocm", "metal", "unmeasured", "cpu"].contains(&tier),
+            [
+                "gpu-cuda",
+                "gpu-rocm",
+                "gpu-vulkan",
+                "metal",
+                "unmeasured",
+                "cpu"
+            ]
+            .contains(&tier),
             "tier grammar violated: {tier}"
         );
         // Order 392: the EFFECTIVE tier is what agents/startup-context are
@@ -29591,8 +29672,12 @@ mod tests {
         );
         // 793-a8e7: an operator who opted in on a WSL2 host sees gpu-vulkan;
         // its arms are pinned in wsl2_vulkan_opt_in_is_explicit_and_needs_both_halves.
+        // 3026-fpsa: a native amdgpu host is gpu-vulkan as hardware.
         if effective == "gpu-vulkan" {
-            assert_eq!(tier, "cpu", "only a cpu host can be lifted to gpu-vulkan");
+            assert!(
+                tier == "cpu" || tier == "gpu-vulkan",
+                "only a cpu host is lifted to gpu-vulkan; got hardware tier {tier}"
+            );
         } else if tier == "gpu-cuda" && !nvidia_cdi_available() {
             assert_eq!(
                 effective, "cpu",
@@ -29674,6 +29759,37 @@ mod tests {
                 assert_eq!(engine_decode_floor(tier, c), None, "{tier} {c:?}");
             }
         }
+    }
+
+    /// ORDER 3026-fpsa: an amdgpu render node is the native Vulkan lane, with
+    /// no rocminfo needed. Another driver's node, a card node, or no node is not.
+    #[test]
+    #[cfg(unix)]
+    fn an_amdgpu_render_node_is_detected_without_rocminfo() {
+        use std::os::unix::fs::symlink;
+        let node = |root: &Path, name: &str, driver: &str| {
+            let dev = root.join(name).join("device");
+            std::fs::create_dir_all(&dev).unwrap();
+            symlink(
+                format!("../../../bus/pci/drivers/{driver}"),
+                dev.join("driver"),
+            )
+            .unwrap();
+        };
+        let amd = tempfile::tempdir().unwrap();
+        node(amd.path(), "card1", "amdgpu");
+        node(amd.path(), "renderD128", "amdgpu");
+        assert!(amdgpu_render_node_present(amd.path()));
+
+        let intel = tempfile::tempdir().unwrap();
+        node(intel.path(), "renderD128", "i915");
+        assert!(!amdgpu_render_node_present(intel.path()));
+
+        let card_only = tempfile::tempdir().unwrap();
+        node(card_only.path(), "card0", "amdgpu");
+        assert!(!amdgpu_render_node_present(card_only.path()));
+
+        assert!(!amdgpu_render_node_present(Path::new("/nonexistent/drm")));
     }
 
     /// ORDER 793-a8e7: the WSL2 Vulkan lane is an explicit opt-in. Without it

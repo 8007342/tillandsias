@@ -21,7 +21,7 @@ critical_path:
   - step: "the lane's re-apply tick against a stub Lemonade (evict-all, wrong ctx, stray, throttle, disabled, control, busy, small) plus the -ngl 99 render, preload vs re-apply args, and the offload note on a fixture lemond log"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-inference-lemonade-profile-reapply.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:inference-lemonade-profile-reapply:19 arms"
+    expected_behavior: "ok:inference-lemonade-profile-reapply:22 arms"
 
 observability:
   traces:

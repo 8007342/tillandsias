@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: one-long-lived-lean-container-per-forge
+    field: next_action
+    value: 'DESIGN (agreed with macuahuitl-fedora 2026-12-21): normal calls share the per-forge long-lived container at today''s min(3/4, 16 GiB) cap; heavy calls (memory_class heavy or memory_mib) keep their own one-shot container with the 3023-hik5 limit. Next: red test (two normal lake calls = two containers), then podman exec into a per-forge container started on first call and stopped with the forge; a killed caller stops only its exec.'
+    ts: "2026-12-21T03:47:58Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261221t034757z
+
+events:
+  - packet_id: one-long-lived-lean-container-per-forge
+    event:
+      type: progress
+      ts: "2026-12-21T03:47:58Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261221t034757z
+      summary: |-
+        status 'DESIGN (agreed with macuahuitl-fedora 2026-12-21): normal calls share the per-forge long-lived container at today's min(3/4, 16 GiB) cap; heavy calls (memory_class heavy or memory_mib) keep their own one-shot container with the 3023-hik5 limit. Next: red test (two normal lake calls = two containers), then podman exec into a per-forge container started on first call and stopped with the forge; a killed caller stops only its exec.' (not terminal) with evidence_refs: 8c666c68b
+  - packet_id: one-long-lived-lean-container-per-forge
+    event:
+      type: note
+      ts: "2026-12-21T03:47:58Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261221t034757z
+      summary: |-
+        record the agreed memory design

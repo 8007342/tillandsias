@@ -131,12 +131,61 @@ fn linux_ram_gb() -> Option<f64> {
 }
 
 fn with_small_npu(base: Option<String>) -> Option<String> {
+    let explicit = std::env::var(PROFILE_ENV).ok();
+    let base = small_cuda_override(base, explicit.as_deref(), largest_gpu_total_mib());
     small_npu_override(
         base,
-        std::env::var(PROFILE_ENV).ok().as_deref(),
+        explicit.as_deref(),
         amd_npu_present(std::path::Path::new("/")),
         linux_ram_gb(),
     )
+}
+
+/// 2940-tey7: the profile a CUDA host with a small card takes.
+pub(crate) const SMALL_CUDA_PROFILE: &str = "linux-cuda-small";
+
+/// Card memory (MiB) from which a CUDA host keeps `linux-cuda`. Measured on
+/// lenovinha (RTX 3070 Laptop, 8 GB): linux-cuda's resident set does not fit,
+/// and llama.cpp's fit silently moves layers to RAM (2.5-3x slower).
+pub(crate) const CUDA_LARGE_MIN_MIB: u64 = 16 * 1024;
+
+/// Pure: turn `linux-cuda` into [`SMALL_CUDA_PROFILE`] when the largest card
+/// is below [`CUDA_LARGE_MIN_MIB`] or its size is unknown. An explicit
+/// profile, or any other answer, is left as it is.
+pub(crate) fn small_cuda_override(
+    base: Option<String>,
+    explicit: Option<&str>,
+    gpu_total_mib: Option<u64>,
+) -> Option<String> {
+    let explicit = explicit.map(str::trim).is_some_and(|p| !p.is_empty());
+    match base {
+        Some(b)
+            if b == "linux-cuda"
+                && !explicit
+                && !gpu_total_mib.is_some_and(|m| m >= CUDA_LARGE_MIN_MIB) =>
+        {
+            Some(SMALL_CUDA_PROFILE.to_string())
+        }
+        other => other,
+    }
+}
+
+/// The largest card's total memory, from the same reading as the host's
+/// memory block (#2525). None when no card reports it.
+#[cfg(not(feature = "host-services"))]
+fn largest_gpu_total_mib() -> Option<u64> {
+    None
+}
+
+/// The largest card's total memory (see above), host-services builds.
+#[cfg(feature = "host-services")]
+fn largest_gpu_total_mib() -> Option<u64> {
+    crate::gpu_memory::read()?
+        .get("gpus")?
+        .as_array()?
+        .iter()
+        .filter_map(|g| g.get("total_mib")?.as_u64())
+        .max()
 }
 
 /// Pure: the experts synthesis model for `profile`: an explicit non-empty
@@ -226,6 +275,44 @@ pub(crate) fn host_side_profile() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_8_gb_cuda_card_takes_linux_cuda_small() {
+        assert_eq!(
+            small_cuda_override(Some("linux-cuda".into()), None, Some(8192)).as_deref(),
+            Some("linux-cuda-small")
+        );
+    }
+
+    #[test]
+    fn a_24_gb_cuda_card_keeps_linux_cuda() {
+        assert_eq!(
+            small_cuda_override(Some("linux-cuda".into()), None, Some(24_564)).as_deref(),
+            Some("linux-cuda")
+        );
+    }
+
+    #[test]
+    fn unknown_card_memory_takes_linux_cuda_small() {
+        assert_eq!(
+            small_cuda_override(Some("linux-cuda".into()), None, None).as_deref(),
+            Some("linux-cuda-small")
+        );
+    }
+
+    #[test]
+    fn small_cuda_override_leaves_explicit_and_other_profiles() {
+        assert_eq!(
+            small_cuda_override(Some("linux-cuda".into()), Some("linux-cuda"), Some(8192))
+                .as_deref(),
+            Some("linux-cuda")
+        );
+        assert_eq!(
+            small_cuda_override(Some("linux".into()), None, Some(8192)).as_deref(),
+            Some("linux")
+        );
+        assert_eq!(small_cuda_override(None, None, Some(8192)), None);
+    }
 
     #[test]
     fn linux_with_gpu_cuda_is_linux_cuda() {

@@ -1,4 +1,4 @@
--- @trace order:2080-zcur, order:2084-senw, order:2158-vrb7, order:2974-q53a
+-- @trace order:2080-zcur, order:2084-senw, order:2158-vrb7, order:2974-q53a, order:2535-cmlu
 -- @env PATH
 --
 -- test-common-fixture.lua — the shared Lua test kit resolves through the
@@ -20,6 +20,7 @@
 --  13 is_abs accepts /x, C:/x and C:\x, and nothing relative
 --  14 a failing arm is named even when its diagnostic was cut inside a character (2322-a756)
 --  15 under direct_shell a stub first on PATH beats the real tool (2974-q53a)
+--  18 every common.verdict function prints its exact line and exits with its code (2535-cmlu)
 --   9 posix_shell is Git's bash.exe on native Windows, else the caller's default ("bash" when none)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-common-fixture.lua
@@ -176,6 +177,22 @@ do
         or fixture.which("only-here-too", "C:\\Windows;" .. w.abs:gsub("/", "\\")) ~= nil
     T:arm("17 which searches a scratch directory, alone and in a list", one ~= nil and two ~= nil and native,
         tostring(one) .. " " .. tostring(two) .. " native=" .. tostring(native))
+end
+
+-- 18 ORDER 2535-cmlu: the line and the exit of each common.verdict function, each in a child.
+do
+    local w, wrong = T:scratch("verdict"), {}
+    for i, c in ipairs({
+        { 'ok("demo", 3)', "ok:demo:3 arms", 0 }, { 'violation("demo", 2)', "violation:demo:2-failed", 1 },
+        { 'skip("demo", "no-tool")', "skip:demo:no-tool", 0 }, { 'refused("demo", "no-repo")', "refused:demo:no-repo", 1 },
+        { 'emit("ok:demo:as written", 0)', "ok:demo:as written", 0 },
+    }) do
+        local f = w.rel .. "/v" .. i .. ".lua"
+        fs.write(f, 'require("common.verdict").' .. c[1] .. "\nout.line(\"ran on\")\n")
+        local r = proc.run{ argv = { fixture.plan_binary(), "script", "run", f }, cwd = root, timeout_ms = 60000 }
+        if r.code ~= c[3] or text.trim(r.stdout or "") ~= c[2] then wrong[#wrong + 1] = c[1] .. " -> rc " .. tostring(r.code) .. " " .. (r.stdout or "") .. (r.stderr or "") end
+    end
+    T:arm("18 every common.verdict function prints its exact line, exits with its code and ends the script", #wrong == 0, table.concat(wrong, " | "))
 end
 
 T:finish()

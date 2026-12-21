@@ -159,4 +159,17 @@ T:arm("case 11: a broken external root blocks, never reports green",
     "rc=" .. tostring(rc) .. " out='" .. out .. "'")
 end
 
+-- case 12 (2717-hcm6): a podman process bounded by a drop guard is counted too
+mk("dropped/crates/fixture/src")
+local one = "fn a() { let _ = cmd.run_until_dropped(f); }\n"
+put("dropped/crates/fixture/src/watch.rs", one .. one)
+local dropped_tree = { TILLANDSIAS_REPO_ROOT = W.abs .. "/dropped", PODMAN_SYNC_SEARCH_ROOT = "crates" }
+rc, out = gate(dropped_tree)
+T:arm("case 12: the reviewed drop-guarded spawns pass", rc == 0 and out == "ok:podman-sync-bounded:0",
+    "rc=" .. tostring(rc) .. " out='" .. out .. "'")
+put("dropped/crates/fixture/src/watch.rs", one .. one .. one)
+rc, out = gate(dropped_tree)
+T:arm("case 13: one more drop-guarded spawn is refused", rc ~= 0 and out == "violation:drop-bounded-spawn-grew:3",
+    "rc=" .. tostring(rc) .. " out='" .. out .. "'")
+
 T:finish()

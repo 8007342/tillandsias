@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-commit-no-gate-step-read-still-forces-a-full-re-gate
+    field: status
+    value: completed
+    ts: "2026-12-20T17:38:42Z"
+    host: doris
+
+events:
+  - packet_id: a-commit-no-gate-step-read-still-forces-a-full-re-gate
+    event:
+      type: completed
+      ts: "2026-12-20T17:38:42Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 3800093950cd5d3ed0994216486821b33e0cd77f
+  - packet_id: a-commit-no-gate-step-read-still-forces-a-full-re-gate
+    event:
+      type: note
+      ts: "2026-12-20T17:38:42Z"
+      host: doris
+      summary: |-
+        Closed without building, agreed with the coordinator. Measured on trunk 2026-12-20: 0 of the last 297 non-merge commits touched only files that no gate step declares, so the proposed change would save nothing. Re-running only the steps whose inputs changed is a separate question for the operator.

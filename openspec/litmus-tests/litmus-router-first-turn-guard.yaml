@@ -3,6 +3,7 @@
 # @trace order:2882-23cm
 # @trace order:2916-irmp
 # @trace order:2918-hy7e
+# @trace order:2994-9374
 #
 # Coordinator review of #2450 (2026-12-15), ruling (c)+(a): linux-cuda's
 # Qwen3-4B advertises 14745, below OpenCode's ~42.3k first turn, so an agent
@@ -20,6 +21,8 @@
 # Order 2918-hy7e: windows' delegate sub-agents are stripped to slim-8k and served
 # by the NPU 4B. Falsified with the router, module and role map before it: SUB-NPU,
 # SUB-POINTER, SUB-CONFIG and SUB-LOG fail.
+# Order 2994-9374: lean is measured from its recorded tools/list. Falsified with the
+# module before it: FITS, LEAN and LEAN-NOT-STARTED fail (lean-mcp is started).
 name: litmus:router-first-turn-guard
 spec: inference-policy-router
 phase: pre-build
@@ -34,12 +37,12 @@ critical_path:
   - step: "every profile: agent models at or above the first turn, generated config, named exemptions, no-reroute negative control, classify stays on the 4B, measured slim prompts fit, full prompt unchanged elsewhere, project AGENTS.md big (deferred to the pointer)/small/impossible at launch, the pointer per tier, the router never truncates"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-first-turn-guard.lua 2>&1"
     timeout_ms: 180000
-    expected_behavior: "ok:router-first-turn-guard:25 arms"
+    expected_behavior: "ok:router-first-turn-guard:33 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "arms AGENTS, CONFIG, EXEMPT, NEGATIVE, POSITIVE, REROUTE, FITS, NEGSLIM, FULL, AGENTS-BIG, AGENTS-SMALL, UNFIXABLE, POINTER-EXPERTS, POINTER-CONTROL, NO-TRUNCATION, SLIM-TOOLS, MISSING-FILE, SUB-NPU, SUB-POINTER, SUB-PREFIX, SUB-LONG, SUB-OTHERS, SUB-CONFIG, SUB-LOG, SUB-GROWS"
+  expected_log: "arms AGENTS, CONFIG, EXEMPT, NEGATIVE, POSITIVE, REROUTE, FITS, NEGSLIM, FULL, AGENTS-BIG, AGENTS-SMALL, UNFIXABLE, POINTER-EXPERTS, POINTER-CONTROL, NO-TRUNCATION, SLIM-TOOLS, MISSING-FILE, SUB-NPU, SUB-POINTER, SUB-PREFIX, SUB-LONG, SUB-OTHERS, SUB-CONFIG, SUB-LOG, SUB-GROWS, LEAN, LEAN-UNKNOWN, LEAN-NOT-STARTED, LEAN-DROPS"
   log_fields:
     spec: "inference-policy-router"
     test: "router-first-turn-guard"

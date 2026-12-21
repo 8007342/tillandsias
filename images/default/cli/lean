@@ -93,8 +93,20 @@ h:close()
 
 if lane == "ready" then
     local envs = "TILLANDSIAS_LANE_TOOLCHAIN=lean"
-    if called == "lean-mcp" then envs = envs .. " TILLANDSIAS_LANE_STDIN=1" end
-    local rc = status(os.execute(envs .. " " .. q(LANE_CLIENT) .. " " .. table.concat(args, " ")))
+    if called == "lean-mcp" then
+        envs = envs .. " TILLANDSIAS_LANE_STDIN=1"
+        -- 2998-pend: answer the harness at once, also while the image is built.
+        local path = LIB_DIR .. "/lean-mcp-front.lua"
+        local chunk = loadfile(path)
+        local front = chunk and chunk()
+        if front then
+            front.serve({ lua = arg[-1] or "lua", self = path, snapshot = LIB_DIR .. "/lean-mcp-snapshot.jsonl",
+                command = envs .. " " .. q(LANE_CLIENT) .. " " .. table.concat(args, " ") })
+        end
+    end
+    -- 3022-5sq8: `exec`, so the lane client's parent is this front and it
+    -- dies with it (flutter-lane's die_with_parent) when timeout kills us.
+    local rc = status(os.execute(envs .. " exec " .. q(LANE_CLIENT) .. " " .. table.concat(args, " ")))
     if rc ~= UNAVAILABLE then os.exit(rc) end
     refuse("host-toolchain-unavailable",
         "the host could not prepare the tillandsias-lean image (see the message above); retry, or run tillandsias-doctor")

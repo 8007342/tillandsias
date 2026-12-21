@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-ledger-core-has-a-checked-model-and-no-implementation
+    order: 3000-9n9t
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [plan, methodology]
+    related: [2997-8se3, 2996-8ddx]
+    owned_files: [crates/tillandsias-plan/src/ledger_core.rs, crates/tillandsias-plan/src/ledger_core_tests.rs]
+    title: "The ledger core has a checked Lean model and no Rust implementation"
+    context: |
+      Asked for by the coordinator on 2026-12-20. The model is lean/Ledger/Core.lean in 8007342/lean at d6f458e, with
+      its design in openspec/changes/proof-provenance/ledger-core.md. This row is the library only: no command prints
+      donors, the heaviest open item or the new regimes. Showing them needs an OpenSpec change and the operator's OK on
+      the wording, and belongs to 2997-8se3.
+    next_action: "port score, regime, report and the line format, and test them against the model"
+    exit_criteria:
+      - "the model's 37 report vectors and 32 parse vectors pass in Rust"
+      - "Lean accepts the Rust answers on at least 1000 random pairs of ledgers, and refuses a changed answer"
+      - "no command's output changes"
+    verifiable_closure: "litmus:ledger-core-matches-its-model"
+    notes: |
+      size: M
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T10:49:17Z", host: doris, summary: "filed at the coordinator's request; split from 2997-8se3, which keeps the wiring"}

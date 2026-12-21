@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-experts-embeddings-run-on-the-intel-npu-through-an-openvino-container
+    order: 2999-2bbz
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [linux, inference, npu, local-experts]
+    related: [2999-w5cj, 2656-qc8s]
+    owned_files: [crates/tillandsias-headless/src/npu_placement.rs, images/openvino]
+    title: "Local Experts embeddings use the GPU on a host with an Intel NPU, because no engine there can serve the NPU"
+    context: |
+      Operator direction, relayed by the coordinator on 2026-12-20. Measured on macuahuitl: the NPU driver works and
+      /dev/accel/accel0 is read-write in tillandsias-inference, but Lemonade 2026.50.5 has no OpenVINO recipe on Linux.
+      Proposal: OpenVINO Model Server in its own enclave container. Its NPU embeddings are a preview feature, shapes are
+      static, and it documents reranking on CPU and GPU only, so the reranker is a separate step.
+      NOTHING is installed or pulled before the operator approves the image and the model in proposal.md.
+    next_action: "operator OK for the image and the embedding model; then tasks 2.1 to 2.5 by hand on macuahuitl"
+    exit_criteria:
+      - "the embedder serves from the NPU, and an index and its queries use one engine (a change of engine builds a new index)"
+      - "the golden retrieval set scores no worse than with the embedder it replaces, and no chunk is cut"
+      - "a failed load there leaves Lemonade's loaded models as they were"
+      - "the reranker is measured on the NPU against the CPU before anything uses it"
+    unscoreable: "needs an Intel NPU and a container image the operator has not approved yet"
+    notes: |
+      size: L
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T10:30:47Z", host: doris, summary: "filed at the coordinator's request; waits for the operator's OK on the image and model"}

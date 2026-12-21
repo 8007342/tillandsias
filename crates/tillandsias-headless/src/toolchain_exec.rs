@@ -377,7 +377,7 @@ fn preparing_reply(toolchain: &str, elapsed: u64) -> Value {
 
 /// A validated exec request. Everything podman sees comes from here or from
 /// the live forge, never straight from the request.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExecRequest {
     pub toolchain: &'static str,
     pub argv: Vec<String>,
@@ -389,6 +389,18 @@ pub(crate) struct ExecRequest {
     pub tty: bool,
     pub rows: u16,
     pub cols: u16,
+    /// 3023-hik5: the lean session's memory request.
+    pub memory: LeanMemory,
+}
+
+/// 3023-hik5: how much memory a lean session asks for. A queued heavy job
+/// (the forge front passes the queue's class) or an explicit request may go
+/// past the 16 GiB default, never past three quarters of the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeanMemory {
+    Normal,
+    Heavy,
+    Mib(u64),
 }
 
 /// `cwd` is relative to the project root: no absolute path, no `..`, no empty
@@ -470,6 +482,23 @@ pub(crate) fn parse_exec(params: &Value) -> Result<ExecRequest, String> {
         tty: params["tty"].as_bool().unwrap_or(false),
         rows: dim("rows", 24),
         cols: dim("cols", 80),
+        memory: parse_lean_memory(params)?,
+    })
+}
+
+/// 3023-hik5: `memory_mib` (a positive integer) wins over `memory_class`
+/// ("heavy"; anything else is the default).
+fn parse_lean_memory(params: &Value) -> Result<LeanMemory, String> {
+    if !params["memory_mib"].is_null() {
+        return params["memory_mib"]
+            .as_u64()
+            .filter(|m| *m > 0)
+            .map(LeanMemory::Mib)
+            .ok_or_else(|| "invalid_memory_mib: expected a positive integer".into());
+    }
+    Ok(match params["memory_class"].as_str() {
+        Some("heavy") => LeanMemory::Heavy,
+        _ => LeanMemory::Normal,
     })
 }
 
@@ -581,13 +610,7 @@ pub(crate) fn build_exec_args(
     proxy_env: &[String],
 ) -> Vec<String> {
     let guest_root = format!("/home/forge/src/{project}");
-    let workdir = if req.cwd_in_cache {
-        format!("{FORGE_CACHE_DIR}/{}", req.cwd)
-    } else if req.cwd.is_empty() {
-        guest_root.clone()
-    } else {
-        format!("{guest_root}/{}", req.cwd)
-    };
+    let workdir = session_workdir(req, project);
     let mut args: Vec<String> = vec![
         "run".into(),
         "--rm".into(),
@@ -621,7 +644,7 @@ pub(crate) fn build_exec_args(
     if req.toolchain == "lean" {
         args.extend(lean_args(
             lean_cache_cap_gb(),
-            &lean_memory_limit(host_mem_total_bytes()),
+            &lean_memory_for(host_mem_total_bytes(), req.memory),
         ));
     }
     if req.tty {
@@ -661,6 +684,257 @@ pub(crate) fn lean_args(cap_gb: u32, memory: &str) -> Vec<String> {
     a
 }
 
+/// The session's working directory in the toolchain container.
+fn session_workdir(req: &ExecRequest, project: &str) -> String {
+    let guest_root = format!("/home/forge/src/{project}");
+    if req.cwd_in_cache {
+        format!("{FORGE_CACHE_DIR}/{}", req.cwd)
+    } else if req.cwd.is_empty() {
+        guest_root
+    } else {
+        format!("{guest_root}/{}", req.cwd)
+    }
+}
+
+// 3025-9dji: ONE long-lived lean container per forge. Every lake/lean call
+// used to start its own container, reloading Mathlib each time, and two
+// starts timed out under load on macuahuitl (exit 69). A normal call now
+// `podman exec`s into the forge's pool container, started on the first call
+// and removed when the forge exits (a `podman wait` on the forge, no
+// polling). A heavy call (3023-hik5: memory_class heavy or memory_mib)
+// keeps a one-shot container sized for it, so the pool keeps today's cap.
+
+/// A call that runs in the forge's shared lean container.
+pub(crate) fn uses_lean_pool(req: &ExecRequest) -> bool {
+    // 3030-wjgj: an explicit request (a queued job's declared ceiling) fits
+    // the pool only when it is no larger than one pool slot.
+    req.toolchain == "lean"
+        && match req.memory {
+            LeanMemory::Normal => true,
+            LeanMemory::Mib(m) => m <= LEAN_POOL_CALL_MIB,
+            LeanMemory::Heavy => false,
+        }
+}
+
+/// The forge's lean pool container: one name per project and forge.
+pub(crate) fn lean_pool_name(project: &str, forge_id: &str) -> String {
+    let short: String = forge_id.chars().take(12).collect();
+    format!("tillandsias-{project}-lean-pool-{short}")
+}
+
+/// `podman run` for the pool: the session's confinement, mounts and lean
+/// environment (from [`build_exec_args`]), detached, idle until a call.
+pub(crate) fn build_pool_start_args(
+    req: &ExecRequest,
+    project: &str,
+    pool: &str,
+    source_volume: &str,
+    cache_volume: &str,
+    forge_id: &str,
+    proxy_env: &[String],
+) -> Vec<String> {
+    let idle = ExecRequest {
+        argv: Vec::new(),
+        cwd: String::new(),
+        cwd_in_cache: false,
+        tty: false,
+        memory: LeanMemory::Normal,
+        ..req.clone()
+    };
+    let mut args = build_exec_args(
+        &idle,
+        project,
+        pool,
+        source_volume,
+        cache_volume,
+        forge_id,
+        proxy_env,
+    );
+    // Detached instead of interactive; the entry is replaced by an idle
+    // process, so the image's per-call setup runs in each exec.
+    let entry = args.pop();
+    debug_assert_eq!(entry.as_deref(), Some("tillandsias-lean"));
+    let image = args.pop().unwrap_or_default();
+    if let Some(i) = args.iter().position(|a| a == "--interactive") {
+        args[i] = "--detach".into();
+    }
+    args.extend([
+        "--label".into(),
+        "tillandsias.toolchain.pool=lean".into(),
+        "--entrypoint".into(),
+        "sleep".into(),
+        image,
+        "infinity".into(),
+    ]);
+    args
+}
+
+/// `podman exec` of one call into the pool. The call records its pid (it is
+/// the leader of its own process group inside the container) so a departed
+/// caller's whole check can be killed: a killed `podman exec` client does
+/// not stop the process it started.
+pub(crate) fn build_pool_exec_args(
+    req: &ExecRequest,
+    project: &str,
+    pool: &str,
+    call: &str,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec!["exec".into(), "--interactive".into()];
+    if req.tty {
+        args.extend(["--tty".into(), "--env".into(), "TERM=xterm-256color".into()]);
+    }
+    args.extend([
+        "--workdir".into(),
+        session_workdir(req, project),
+        pool.into(),
+        "sh".into(),
+        "-c".into(),
+        pool_call_script(call),
+        "sh".into(),
+    ]);
+    args.extend(req.argv.iter().cloned());
+    args
+}
+
+/// The shell one pool call runs. It records its pid (the group leader, for
+/// [`kill_pool_call`]) and, 3030-wjgj, names an OOM kill: a call killed by
+/// the pool's memcg used to reach the caller as a bare exit 137 after
+/// minutes. `oom_kill` in the pool's `memory.events` rising across the call,
+/// with exit 137, is the kernel's own record that the memcg killed it.
+pub(crate) fn pool_call_script(call: &str) -> String {
+    format!(
+        "echo $$ > /tmp/tl-lean-call-{call}.pid; \
+         k() {{ sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events 2>/dev/null; }}; \
+         b=$(k); tillandsias-lean \"$@\"; rc=$?; \
+         if [ \"$rc\" -eq 137 ] && [ \"$(k)\" != \"$b\" ]; then \
+         echo \"oom-killed: the forge's shared lean container reached its memory limit \
+         ($(cat /sys/fs/cgroup/memory.max 2>/dev/null)); retry with memory_class heavy \
+         for a container of its own\" >&2; fi; exit $rc"
+    )
+}
+
+/// 3030-wjgj: the memory one normal call is admitted with. A Mathlib-importing
+/// `lake env lean` holds 3-4 GB RSS (macuahuitl, 2026-12-21); 5 GiB leaves it
+/// headroom, so a 16 GiB pool admits three at once.
+const LEAN_POOL_CALL_MIB: u64 = 5 * 1024;
+
+/// How many normal calls the pool runs at once: its memory over
+/// [`LEAN_POOL_CALL_MIB`], at least one.
+pub(crate) fn lean_pool_slots(mem_total_bytes: Option<u64>) -> usize {
+    let limit = lean_memory_limit(mem_total_bytes);
+    let mib: u64 = limit.trim_end_matches('m').parse().unwrap_or(16 * 1024);
+    usize::try_from(mib / LEAN_POOL_CALL_MIB)
+        .unwrap_or(1)
+        .max(1)
+}
+
+/// Calls running in each pool now.
+static POOL_INFLIGHT: std::sync::LazyLock<Mutex<std::collections::HashMap<String, usize>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// A held slot in one pool; dropping it frees the slot.
+pub(crate) struct PoolSlot(String);
+
+impl Drop for PoolSlot {
+    fn drop(&mut self) {
+        let mut m = POOL_INFLIGHT.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(n) = m.get_mut(&self.0) {
+            *n = n.saturating_sub(1);
+        }
+    }
+}
+
+/// 3030-wjgj: a slot in `pool` when fewer than `slots` calls run in it.
+/// `None` sends the call to a one-shot container of its own instead: every
+/// normal call shared the pool's ONE memcg, and three concurrent Mathlib
+/// imports OOM-killed `lean` seven times in 20 minutes on macuahuitl.
+pub(crate) fn admit_to_pool(pool: &str, slots: usize) -> Option<PoolSlot> {
+    let mut m = POOL_INFLIGHT.lock().unwrap_or_else(|p| p.into_inner());
+    let n = m.entry(pool.to_string()).or_insert(0);
+    if *n >= slots {
+        return None;
+    }
+    *n += 1;
+    Some(PoolSlot(pool.to_string()))
+}
+
+/// Pools this host process already watches (one `podman wait` each).
+static WATCHED_POOLS: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
+
+/// Start the pool unless it runs, and watch its forge: when the forge exits,
+/// the pool is removed. Serialized, so two first calls start one pool.
+fn ensure_lean_pool(pool: &str, forge_id: &str, start: &[String]) -> Result<(), String> {
+    let mut watched = WATCHED_POOLS.lock().unwrap_or_else(|p| p.into_inner());
+    let running = crate::podman_command()
+        .args([
+            "container",
+            "inspect",
+            "--format",
+            "{{.State.Running}}",
+            pool,
+        ])
+        .output_bounded(Duration::from_secs(10))
+        .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "true")
+        .unwrap_or(false);
+    if !running {
+        let _ = crate::podman_command()
+            .args(["rm", "--force", "--time", "0", pool])
+            .output_bounded(Duration::from_secs(30));
+        let out = crate::podman_command()
+            .args(start)
+            .output_bounded(Duration::from_secs(120))
+            .map_err(|_| {
+                "runtime_unavailable: podman did not answer (lean pool start)".to_string()
+            })?;
+        if !out.status.success() {
+            return Err(format!(
+                "runtime_unavailable: the lean pool container did not start: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        watched.remove(pool);
+    }
+    if watched.insert(pool.to_string()) {
+        let (pool, forge) = (pool.to_string(), forge_id.to_string());
+        std::thread::spawn(move || {
+            // Blocks until the forge exits (or is already gone), in bounded
+            // hour-long waits: a wait that returns before its bound, for any
+            // reason, ends the forge's watch.
+            const BOUND: Duration = Duration::from_secs(3600);
+            loop {
+                let began = Instant::now();
+                let _ = crate::podman_command()
+                    .args(["wait", &forge])
+                    .output_bounded(BOUND);
+                if began.elapsed() < BOUND {
+                    break;
+                }
+            }
+            let _ = crate::podman_command()
+                .args(["rm", "--force", "--time", "0", &pool])
+                .output_bounded(Duration::from_secs(30));
+            WATCHED_POOLS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&pool);
+            tracing::info!(spec = "local-web-preview", pool = %pool, "lean pool removed: its forge exited");
+        });
+    }
+    Ok(())
+}
+
+/// Kill a departed call's process group inside the pool (3022-5sq8 per call).
+fn kill_pool_call(pool: &str, call: &str) {
+    let script = format!(
+        "f=/tmp/tl-lean-call-{call}.pid; p=$(cat \"$f\" 2>/dev/null) || exit 0; \
+         kill -KILL -- -\"$p\" 2>/dev/null || kill -KILL \"$p\" 2>/dev/null; rm -f \"$f\""
+    );
+    let _ = crate::podman_command()
+        .args(["exec", pool, "sh", "-c", &script])
+        .output_bounded(Duration::from_secs(15));
+}
+
 /// The memory ceiling of a lean session: the research's 16 GiB (measured
 /// peak 13.9 GB cgroup, page cache included, for a parallel Mathlib-backed
 /// build), but never more than three quarters of the host, so a small host
@@ -670,6 +944,25 @@ pub(crate) fn lean_memory_limit(mem_total_bytes: Option<u64>) -> String {
     let cap = 16 * 1024 * MIB;
     let limit = mem_total_bytes.map_or(cap, |t| (t / 4 * 3).min(cap));
     format!("{}m", (limit / MIB).max(1024))
+}
+
+/// 3023-hik5: the memory of one lean session. Normal keeps
+/// [`lean_memory_limit`]; heavy takes three quarters of the host with no
+/// 16 GiB ceiling (leanchecker was OOM-killed at 16 GiB on a 62 GB host); an
+/// explicit request is clamped to that same three quarters. Unknown host
+/// memory: every kind falls back to the default.
+pub(crate) fn lean_memory_for(mem_total_bytes: Option<u64>, memory: LeanMemory) -> String {
+    const MIB: u64 = 1024 * 1024;
+    let Some(total) = mem_total_bytes else {
+        return lean_memory_limit(None);
+    };
+    let most = total / 4 * 3 / MIB;
+    let mib = match memory {
+        LeanMemory::Normal => return lean_memory_limit(Some(total)),
+        LeanMemory::Heavy => most,
+        LeanMemory::Mib(m) => m.min(most),
+    };
+    format!("{}m", mib.max(1024))
 }
 
 /// MemTotal from /proc/meminfo, in bytes.
@@ -794,15 +1087,51 @@ pub(crate) fn serve_exec(
         std::process::id(),
         SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     );
-    let args = build_exec_args(
-        &req,
-        project,
-        &name,
-        &live.volume,
-        &cache,
-        &live.forge_id,
-        &crate::proxy_env_args(),
-    );
+    let proxy = crate::proxy_env_args();
+    // 3025-9dji: a normal lean call runs in the forge's one long-lived lean
+    // container; a heavy one (or any other toolchain) keeps its own.
+    let mut on_disconnect: Option<Box<dyn Fn() + Send + Sync>> = None;
+    // 3030-wjgj: held until the session ends; a full pool sends the call to
+    // a one-shot container.
+    let pool = lean_pool_name(project, &live.forge_id);
+    let slot = if uses_lean_pool(&req) {
+        admit_to_pool(&pool, lean_pool_slots(host_mem_total_bytes()))
+    } else {
+        None
+    };
+    let args = if slot.is_some() {
+        let start = build_pool_start_args(
+            &req,
+            project,
+            &pool,
+            &live.volume,
+            &cache,
+            &live.forge_id,
+            &proxy,
+        );
+        if let Err(reason) = ensure_lean_pool(&pool, &live.forge_id, &start) {
+            return fail(reason);
+        }
+        let call = format!(
+            "{}-{}",
+            std::process::id(),
+            SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let pool2 = pool.clone();
+        let call2 = call.clone();
+        on_disconnect = Some(Box::new(move || kill_pool_call(&pool2, &call2)));
+        build_pool_exec_args(&req, project, &pool, &call)
+    } else {
+        build_exec_args(
+            &req,
+            project,
+            &name,
+            &live.volume,
+            &cache,
+            &live.forge_id,
+            &proxy,
+        )
+    };
 
     let spawn = |stdin: Stdio, stdout: Stdio, stderr: Stdio| {
         let mut cmd = crate::podman_command();
@@ -833,6 +1162,7 @@ pub(crate) fn serve_exec(
         label: format!("{project}/{name}"),
         notice,
         heartbeat: HEARTBEAT,
+        on_disconnect,
     };
     run_session(&frames, id, reader, &session, spawn);
     if dev_server.is_some()
@@ -860,6 +1190,10 @@ struct Session {
     /// How often the host proves it is alive while the program is quiet
     /// (2069-f58n). Advertised in the result as `heartbeat_s`.
     heartbeat: Duration,
+    /// 3025-9dji: run after the shim disconnects and podman is stopped. A
+    /// call `podman exec`ed into the shared lean container survives its
+    /// podman client, so this kills the call's process group inside it.
+    on_disconnect: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 /// The session engine: spawn through `spawn` (podman in production, any
@@ -1052,6 +1386,9 @@ fn run_session<F>(
                 }
                 let _ = child.kill();
                 let _ = child.wait();
+                if let Some(stop) = &session.on_disconnect {
+                    stop();
+                }
                 tracing::info!(
                     spec = "local-web-preview",
                     session = %session.label,
@@ -1407,6 +1744,38 @@ mod tests {
         assert_eq!(lean_memory_limit(None), "16384m");
         assert_eq!(lean_memory_limit(Some(62 * GIB)), "16384m");
         assert_eq!(lean_memory_limit(Some(4 * GIB)), "3072m");
+        // 3023-hik5: heavy goes to three quarters with no ceiling; an explicit
+        // request is clamped to it; normal is unchanged.
+        let heavy = lean_memory_for(Some(62 * GIB), LeanMemory::Heavy);
+        assert_eq!(heavy, "47616m");
+        assert_eq!(
+            lean_memory_for(Some(62 * GIB), LeanMemory::Normal),
+            "16384m"
+        );
+        assert_eq!(
+            lean_memory_for(Some(62 * GIB), LeanMemory::Mib(30_000)),
+            "30000m"
+        );
+        assert_eq!(
+            lean_memory_for(Some(62 * GIB), LeanMemory::Mib(99_999)),
+            "47616m"
+        );
+        assert_eq!(lean_memory_for(Some(4 * GIB), LeanMemory::Heavy), "3072m");
+        assert_eq!(lean_memory_for(None, LeanMemory::Heavy), "16384m");
+        assert_eq!(
+            parse_lean_memory(&serde_json::json!({"memory_class": "heavy"})),
+            Ok(LeanMemory::Heavy)
+        );
+        assert_eq!(
+            parse_lean_memory(&serde_json::json!({"memory_mib": 2048, "memory_class": "heavy"})),
+            Ok(LeanMemory::Mib(2048))
+        );
+        assert_eq!(
+            parse_lean_memory(&serde_json::json!({})),
+            Ok(LeanMemory::Normal)
+        );
+        assert!(parse_lean_memory(&serde_json::json!({"memory_mib": "lots"})).is_err());
+        assert!(parse_lean_memory(&serde_json::json!({"memory_mib": 0})).is_err());
         assert!(joined.contains("--network tillandsias-enclave"));
         let tail = &args[args.len() - 4..];
         assert!(
@@ -1507,6 +1876,7 @@ mod tests {
                             label: "test".into(),
                             notice: Some("hello from the host".into()),
                             heartbeat,
+                            on_disconnect: None,
                         };
                         let argv = parsed.argv.clone();
                         run_session(&frames, &req["id"], reader, &session, |i, o, e| {
@@ -1862,6 +2232,169 @@ mod tests {
         assert!(
             !marker.exists(),
             "the toolchain kept running after its shim was gone"
+        );
+    }
+
+    /// 3025-9dji: two normal lake calls from one forge run in ONE container
+    /// (today each started its own); a heavy call keeps its own, sized for it.
+    /// 3030-wjgj: a 16 GiB pool admits three Mathlib-sized calls (5 GiB
+    /// each); a fourth goes to a one-shot container instead of the pool's
+    /// one memcg, and a finished call frees its slot. Red before: there was
+    /// no admission, every normal call joined the pool.
+    #[test]
+    fn a_full_pool_sends_the_next_call_to_a_one_shot_container() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(lean_pool_slots(Some(64 * GIB)), 3);
+        assert_eq!(lean_pool_slots(None), 3);
+        assert_eq!(lean_pool_slots(Some(14 * GIB)), 2);
+        assert_eq!(lean_pool_slots(Some(4 * GIB)), 1);
+        let pool = "tillandsias-p-lean-pool-admit-test";
+        let held: Vec<_> = (0..3).map(|_| admit_to_pool(pool, 3)).collect();
+        assert!(held.iter().all(Option::is_some));
+        assert!(
+            admit_to_pool(pool, 3).is_none(),
+            "a fourth call must not join"
+        );
+        drop(held);
+        assert!(
+            admit_to_pool(pool, 3).is_some(),
+            "a finished call frees its slot"
+        );
+    }
+
+    /// 3030-wjgj: an exec the pool's memcg killed names itself to the caller
+    /// (exit 137 with oom_kill rising), and keeps the pid file the
+    /// disconnect kill reads and the call's own exit code.
+    #[test]
+    fn an_oom_killed_pool_call_says_so() {
+        let s = pool_call_script("7-9");
+        assert!(s.starts_with("echo $$ > /tmp/tl-lean-call-7-9.pid;"), "{s}");
+        assert!(s.contains("/sys/fs/cgroup/memory.events"), "{s}");
+        assert!(s.contains("-eq 137") && s.contains("oom-killed:"), "{s}");
+        assert!(
+            s.contains("memory_class heavy") && s.ends_with("exit $rc"),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn two_normal_lean_calls_share_one_container() {
+        let call = |params: Value| parse_exec(&params).unwrap();
+        let a = call(json!({"toolchain": "lean", "argv": ["lake", "build"]}));
+        let b = call(
+            json!({"toolchain": "lean", "argv": ["lake", "env", "lean", "X.lean"], "cwd": "sub"}),
+        );
+        let heavy =
+            call(json!({"toolchain": "lean", "argv": ["lake", "build"], "memory_class": "heavy"}));
+        let sized =
+            call(json!({"toolchain": "lean", "argv": ["lake", "build"], "memory_mib": 30000}));
+        assert!(uses_lean_pool(&a) && uses_lean_pool(&b));
+        assert!(!uses_lean_pool(&heavy) && !uses_lean_pool(&sized));
+        // 3030-wjgj: a queued build job's 18.7 GiB ceiling gets its own
+        // container; a request that fits one slot may share.
+        let build_job =
+            call(json!({"toolchain": "lean", "argv": ["lake", "build"], "memory_mib": 19149}));
+        let small =
+            call(json!({"toolchain": "lean", "argv": ["lake", "build"], "memory_mib": 4096}));
+        assert!(!uses_lean_pool(&build_job) && uses_lean_pool(&small));
+        let pool = lean_pool_name("demo", "0123456789abcdef");
+        assert_eq!(pool, "tillandsias-demo-lean-pool-0123456789ab");
+        let ea = build_pool_exec_args(&a, "demo", &pool, "1-1");
+        let eb = build_pool_exec_args(&b, "demo", &pool, "1-2");
+        for e in [&ea, &eb] {
+            assert_eq!(e[0], "exec", "{e:?}");
+            assert!(e.contains(&pool), "both calls target the one pool: {e:?}");
+        }
+        assert!(
+            eb.windows(2)
+                .any(|w| w == ["--workdir", "/home/forge/src/demo/sub"])
+        );
+        assert_eq!(ea[ea.len() - 2..], ["lake", "build"]);
+        assert!(ea.iter().any(|x| x.contains("/tmp/tl-lean-call-1-1.pid")));
+
+        let start = build_pool_start_args(&a, "demo", &pool, "src", "cache", "f0rge", &[]);
+        let j = start.join(" ");
+        assert_eq!(start[0], "run");
+        assert!(
+            j.contains("--detach") && !j.contains("--interactive"),
+            "{j}"
+        );
+        assert!(j.contains(&format!("--name {pool}")), "{j}");
+        assert!(j.contains("tillandsias.toolchain.forge=f0rge"));
+        assert!(
+            j.contains("--memory="),
+            "the pool keeps the normal lean cap: {j}"
+        );
+        assert!(
+            j.contains("--entrypoint sleep localhost/tillandsias-lean:v"),
+            "{j}"
+        );
+        assert_eq!(start.last().map(String::as_str), Some("infinity"));
+        assert!(
+            !start.iter().any(|x| x == "lake"),
+            "no call's argv in the pool: {j}"
+        );
+    }
+
+    /// 3022-5sq8: `timeout N lake ...` kills only the `lake` front, never the
+    /// lane client it started; the orphaned client held the socket open and
+    /// the Lean container ran on (7+ minutes on macuahuitl). The client now
+    /// dies with its parent, which closes the socket and stops the program.
+    #[test]
+    fn a_killed_caller_stops_the_toolchain() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("still-running");
+        let script: &'static str = Box::leak(
+            format!(
+                "echo ready; trap 'exit 0' TERM; while :; do touch '{}'; sleep 0.05; done",
+                marker.display()
+            )
+            .into_boxed_str(),
+        );
+        let sock = fake_host(dir.path(), script);
+        let Some(inner) = shim(dir.path(), &sock, &["run"]) else {
+            eprintln!("skip: no python3 on this host");
+            return;
+        };
+        // The caller: a parent that starts the shim and waits, like the lean
+        // front's os.execute. It prints the shim's pid so an orphan can be reaped.
+        let mut caller = std::process::Command::new("/bin/sh");
+        caller
+            .arg("-c")
+            .arg("\"$0\" \"$@\" & echo \"$!\" >&2; wait")
+            .arg(inner.get_program())
+            .args(inner.get_args())
+            .current_dir(dir.path());
+        for (k, v) in inner.get_envs() {
+            if let Some(v) = v {
+                caller.env(k, v);
+            }
+        }
+        let mut child = caller
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut err = std::io::BufReader::new(child.stderr.take().unwrap());
+        let mut pid = String::new();
+        err.read_line(&mut pid).unwrap();
+        let shim_pid = nix::unistd::Pid::from_raw(pid.trim().parse().unwrap());
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut first = String::new();
+        stdout.read_line(&mut first).unwrap();
+        assert_eq!(first, "ready\n", "premise: the toolchain started");
+        // The caller dies (timeout's TERM, or a SIGKILL); the shim is not signalled.
+        child.kill().unwrap();
+        child.wait().unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        let _ = std::fs::remove_file(&marker);
+        std::thread::sleep(Duration::from_millis(400));
+        let ran_on = marker.exists();
+        let _ = nix::sys::signal::kill(shim_pid, nix::sys::signal::Signal::SIGKILL);
+        assert!(
+            !ran_on,
+            "the toolchain kept running after its caller was killed"
         );
     }
 

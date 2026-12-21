@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: browser-forwarders-and-networks-leak-and-pin-the-shared-stack
+    field: status
+    value: implemented
+    ts: "2026-12-21T06:50:56Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261221t065055z
+
+events:
+  - packet_id: browser-forwarders-and-networks-leak-and-pin-the-shared-stack
+    event:
+      type: progress
+      ts: "2026-12-21T06:50:56Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261221t065055z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: 293b84282
+  - packet_id: browser-forwarders-and-networks-leak-and-pin-the-shared-stack
+    event:
+      type: note
+      ts: "2026-12-21T06:50:56Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261221t065055z
+      summary: |-
+        all three criteria landed: cf6b4951c exit reap + -fwd- not a lane, eee0c40af idle sweep 1h + cap 6, 1d6c81a17 tray start/Quit orphan sweep; closure test browser_window_exit_reaps_forwarder_and_network green on trunk f2b37c35d

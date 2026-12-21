@@ -298,6 +298,13 @@
       "title": "tillandsias-lean image"
     },
     {
+      "description": "built from images/mesh-fw/Containerfile",
+      "id": "image:mesh-fw",
+      "kind": "container-image",
+      "optional_source": "unknown",
+      "title": "tillandsias-mesh-fw image"
+    },
+    {
       "description": "built from images/proxy/Containerfile",
       "id": "image:proxy",
       "kind": "container-image",
@@ -7861,6 +7868,12 @@
       "from": "crate:tillandsias-headless",
       "kind": "direct",
       "optional": false,
+      "to": "cargo:httparse@1.10.1"
+    },
+    {
+      "from": "crate:tillandsias-headless",
+      "kind": "direct",
+      "optional": false,
       "to": "cargo:hyper@1.9.0"
     },
     {
@@ -7910,6 +7923,12 @@
       "kind": "direct",
       "optional": false,
       "to": "cargo:serde_json@1.0.149"
+    },
+    {
+      "from": "crate:tillandsias-headless",
+      "kind": "direct",
+      "optional": false,
+      "to": "cargo:serde_yaml@0.9.34+deprecated"
     },
     {
       "from": "crate:tillandsias-headless",
@@ -8978,6 +8997,18 @@
       "kind": "direct",
       "optional": false,
       "to": "crate:tillandsias-core"
+    },
+    {
+      "from": "crate:tillandsias-secure-channel",
+      "kind": "direct",
+      "optional": false,
+      "to": "cargo:blake2@0.10.6"
+    },
+    {
+      "from": "crate:tillandsias-secure-channel",
+      "kind": "direct",
+      "optional": false,
+      "to": "cargo:curve25519-dalek@4.1.3"
     },
     {
       "from": "crate:tillandsias-secure-channel",
@@ -11120,6 +11151,18 @@
       "kind": "package",
       "optional": false,
       "to": "pkg:debian:zstd"
+    },
+    {
+      "from": "image:mesh-fw",
+      "kind": "base-image",
+      "optional": false,
+      "to": "oci:docker.io/library/alpine:3.20"
+    },
+    {
+      "from": "image:mesh-fw",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:alpine:nftables"
     },
     {
       "from": "image:proxy",
@@ -20424,7 +20467,7 @@
       "link": "static-link",
       "link_note": "Rust crate compiled into a Tillandsias binary; a *-sys crate may also dynamically link the system library it wraps",
       "name": "blake2",
-      "optional": true,
+      "optional": false,
       "pulled_by": [
         "crate:tillandsias-headless",
         "crate:tillandsias-host-shell",
@@ -21414,7 +21457,7 @@
       "link": "static-link",
       "link_note": "Rust crate compiled into a Tillandsias binary; a *-sys crate may also dynamically link the system library it wraps",
       "name": "curve25519-dalek",
-      "optional": true,
+      "optional": false,
       "pulled_by": [
         "crate:tillandsias-headless",
         "crate:tillandsias-host-shell",
@@ -58002,6 +58045,7 @@
       "optional": false,
       "pulled_by": [
         "image:git",
+        "image:mesh-fw",
         "image:web"
       ],
       "source": "images/git/Containerfile",
@@ -58416,6 +58460,23 @@
       ],
       "source": "images/enclave-fetch/Containerfile",
       "version": "1.1.0-r0"
+    },
+    {
+      "homepage": "https://pkgs.alpinelinux.org/packages?name=nftables",
+      "homepage_kind": "package-index",
+      "id": "pkg:alpine:nftables",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apk; no built image was asked, so no licence is recorded",
+      "name": "nftables",
+      "optional": true,
+      "pulled_by": [
+        "image:mesh-fw"
+      ],
+      "source": "images/mesh-fw/Containerfile",
+      "version": "unknown"
     },
     {
       "homepage": "https://pkgs.alpinelinux.org/packages?name=nss-tools",
@@ -61839,16 +61900,16 @@
   },
   "schema": "tillandsias-stack/v1",
   "summary": {
-    "components": 59,
-    "edges": 3191,
+    "components": 60,
+    "edges": 3197,
     "license_families": {
       "model": 7,
       "permissive": 1721,
       "service": 15,
       "strong-copyleft": 27,
-      "unknown": 165,
+      "unknown": 166,
       "weak-copyleft": 20
     },
-    "nodes": 1955
+    "nodes": 1956
   }
 }

@@ -212,6 +212,7 @@ specs:
   - litmus:fixture-default-target-fixture
   # 1506-ssb5. Same fallback: the forge-plan MCP msg_* tools and the Codex /
   # OpenCode entrypoints' pending-mail-at-session-start line.
+  - litmus:fleet-msg-identity
   - litmus:fleet-msg-mcp
   # 1506-q7ab. Same fallback: the same-host mover (--msg-serve).
   - litmus:fleet-msg-same-host
@@ -788,8 +789,8 @@ specs:
   - litmus:enclave-isolation
   - litmus:inference-engine-parity-shape
   - litmus:inference-engine-slot-boundary-shape
+  - litmus:inference-engine-slots-implementation
   - litmus:inference-llama-server-lane-shape
-  - litmus:inference-policy-router-implementation
   - litmus:inference-slot-no-silent-cpu-fallback
   - litmus:inference-tier-table-migration
   coverage_ratio: 100
@@ -815,13 +816,14 @@ specs:
   - litmus:forge-opencode-router-mode
   - litmus:forge-router-transient-retry
   - litmus:forge-start-router
-  - litmus:inference-policy-router-implementation
+  - litmus:inference-lemonade-ondemand-options
   - litmus:inference-policy-router-invariants-shape
   - litmus:lemonade-warmth-linux-shape
   - litmus:local-experts-lemonade-backend
   - litmus:local-models-experts-context
   - litmus:local-models-role-map
   - litmus:macos-local-chat-profile
+  - litmus:model-backend-table
   - litmus:opencode-local-lanes-parallel-experts
   - litmus:render-surfaces-from-cap
   - litmus:router-ab-verdict
@@ -926,6 +928,8 @@ specs:
   litmus_tests:
   - litmus:a-claim-names-a-workstation
   - litmus:agent-identity-canonical-source-shape
+  - litmus:agent-roles-check
+  - litmus:agent-roles-render
   - litmus:append-event-rejects-unknown-flags-shape
   - litmus:base-ledger-status-loss-shape
   - litmus:build-test-timing-telemetry-shape
@@ -949,6 +953,7 @@ specs:
   - litmus:integration-strategy-consistency
   - litmus:join-the-fleet-idempotent
   - litmus:large-packet-eligibility-doctrine-shape
+  - litmus:ledger-core-matches-its-model
   - litmus:ledger-fragment-convergence
   - litmus:loop-status-append-input-shape
   - litmus:loop-status-count-advisory-shape
@@ -964,6 +969,7 @@ specs:
   - litmus:pre-push-deletion-only
   - litmus:release-freeze-holds-code
   - litmus:release-gates-run-locally
+  - litmus:score-checks-refusals
   - litmus:skills-single-source-refusals-carry-affordance
   - litmus:timing-telemetry-implausible-guard-shape
   - litmus:tracked-files-unwritten-refusals-carry-affordance
@@ -1279,6 +1285,7 @@ specs:
   - litmus:flutter-shim-falls-back-or-refuses-typed
   - litmus:forge-listen-page
   - litmus:lean-image-lake-check
+  - litmus:lean-mcp-answers-while-preparing
   - litmus:local-web-preview
   - litmus:local-web-preview-requirements
   - litmus:preview-leaf-key-only-on-tmpfs
