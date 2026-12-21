@@ -12,7 +12,7 @@ discrete-CUDA host. Raw output, the driver and the prompt script are in
 - **Load:** one model at a time through `/api/v1/load`, `-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 1`.
 - **Tasks:** `scripts/lua/bench-small-models.lua` unchanged (edit, test, diff, toolcall, grounded),
   3 runs, temperature 0, `BENCH_OUTPUT_CAP=4096`. A capped row hit the cap while thinking and is not scored.
-- **Latency:** `ttft.py`, 10 prompts of ~2k tokens (p50/p90 of the server's prompt_ms, prompt cache off),
+- **Latency:** a TTFT probe (script not kept: no Python in the tree; logs kept), 10 prompts of ~2k tokens (p50/p90 of the server's prompt_ms, prompt cache off),
   then 2 prompts of ~21k tokens.
 - **Memory:** `nvidia-smi` memory.used and the server process's RSS.
 
