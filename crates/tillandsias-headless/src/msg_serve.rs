@@ -202,6 +202,12 @@ pub struct MoverConfig {
     pub lax: bool,
     pub skip_fsync: bool,
     pub wake_sock: Option<PathBuf>,
+    /// 3009-tau8: the Mesh events socket, `msg-events.sock` beside the wake
+    /// socket (TILLANDSIAS_MSG_EVENTS_SOCK, honoured only with an explicit
+    /// root). Its own hub type; the wake socket never carries a line.
+    pub events_sock: Option<PathBuf>,
+    /// Start the podman sources of the Mesh events (false in fixtures).
+    pub mesh_sources: bool,
     pub poll: Duration,
     pub sweep_every: Duration,
 }
@@ -224,6 +230,12 @@ impl MoverConfig {
             host: store::local_host_label(),
             lax: seam("TILLANDSIAS_MSG_MOVER_LAX"),
             skip_fsync: seam("TILLANDSIAS_MSG_SKIP_FSYNC"),
+            events_sock: if explicit_root && var("TILLANDSIAS_MSG_EVENTS_SOCK").is_some() {
+                var("TILLANDSIAS_MSG_EVENTS_SOCK").map(PathBuf::from)
+            } else {
+                var("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("tillandsias/msg-events.sock"))
+            },
+            mesh_sources: true,
             wake_sock: store::wake_socket_path(
                 var("TILLANDSIAS_MSG_WAKE_SOCK").map(PathBuf::from),
                 var("XDG_RUNTIME_DIR").map(PathBuf::from),
@@ -363,6 +375,12 @@ pub struct Mover {
     cfg: MoverConfig,
     sync: SyncFn,
     wake: Option<WakeHub>,
+    /// 3009-tau8: the Mesh events hub and its socket file (Unix only).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    events: Option<(
+        crate::mesh_events::EventHub,
+        crate::mesh_events::SocketGuard,
+    )>,
     log: LogFn,
     logged_once: BTreeSet<String>,
     last_sweep: Option<Instant>,
@@ -392,6 +410,7 @@ impl Mover {
             cfg,
             sync: lanefs::fsync,
             wake: None,
+            events: None,
             log,
             logged_once: BTreeSet::new(),
             last_sweep: None,
@@ -458,7 +477,32 @@ impl Mover {
     pub fn start(cfg: MoverConfig, log: LogFn) -> Result<Self, StartRefusal> {
         let lock = take_singleton(&cfg.root)?;
         let wake_path = cfg.wake_sock.clone();
+        let events_path = cfg.events_sock.clone();
+        let mesh_sources = cfg.mesh_sources;
         let mut m = Self::new(cfg, log);
+        // 3009-tau8: the Mesh events socket. A bind failure costs only the
+        // events; the mover runs as before.
+        #[cfg(unix)]
+        if let Some(p) = events_path {
+            use crate::mesh_events::{EventHub, MeshState};
+            let hub = EventHub::detached(MeshState::Down {
+                why: "no-container",
+            });
+            match hub.serve(&p) {
+                Ok(guard) => {
+                    if mesh_sources {
+                        crate::mesh_events::spawn_sources(&hub);
+                    }
+                    m.events = Some((hub, guard));
+                }
+                Err(e) => (m.log)(&format!(
+                    "[msg-serve] no Mesh events socket at {} ({e})",
+                    p.display()
+                )),
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (events_path, mesh_sources);
         m._lock = Some(lock);
         if let Some(p) = wake_path {
             match WakeHub::bind(&p) {
@@ -1210,6 +1254,8 @@ mod tests {
                 lax: false,
                 skip_fsync: false,
                 wake_sock: None,
+                events_sock: None,
+                mesh_sources: false,
                 poll: Duration::from_millis(20),
                 sweep_every: Duration::from_millis(100),
             }
@@ -1696,6 +1742,59 @@ mod tests {
             }
             Ok(_) => panic!("two movers on one store"),
         }
+    }
+
+    /// 3009-tau8, doris's review (3): the byte channel and the line channel
+    /// stay separate. With a Mesh event published at the same moment as a
+    /// delivery, msg.sock carries exactly one 0x01 and nothing else, and the
+    /// events socket carries the state line then the event line.
+    #[test]
+    #[cfg(unix)]
+    fn the_wake_socket_stays_bytes_while_a_mesh_event_goes_out() {
+        use crate::mesh_events::MeshState;
+        use std::io::{BufRead, Read};
+        let fx = Fx::new();
+        let mut cfg = fx.cfg();
+        let sock = fx.root.join("run/msg.sock");
+        let events = fx.root.join("run/msg-events.sock");
+        cfg.wake_sock = Some(sock.clone());
+        cfg.events_sock = Some(events.clone());
+        let mut m = Mover::start(cfg, stderr_log()).unwrap_or_else(|StartRefusal(s)| panic!("{s}"));
+        let mut wake = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+        wake.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let ev = std::os::unix::net::UnixStream::connect(&events).unwrap();
+        ev.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut ev = std::io::BufReader::new(ev);
+        let mut state = String::new();
+        ev.read_line(&mut state).unwrap();
+        assert!(state.contains("\"mesh\":\"state\""), "{state}");
+        m.tick(now()); // accepts the waiter
+        fx.send(&env("m-13", "h/a-default", &["h/b-default"]));
+        let (hub, _) = m.events.as_ref().expect("events hub bound");
+        hub.publish(MeshState::Up {
+            ip: "100.96.0.7".into(),
+        });
+        m.tick(now());
+        let mut got = Vec::new();
+        let mut buf = [0u8; 64];
+        while let Ok(n) = wake.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&buf[..n]);
+        }
+        assert_eq!(
+            got,
+            vec![1u8],
+            "msg.sock must carry one 0x01 and nothing else"
+        );
+        let mut line = String::new();
+        ev.read_line(&mut line).unwrap();
+        assert!(
+            line.contains("\"mesh\":\"up\"") && line.contains("\"v\":1"),
+            "{line}"
+        );
     }
 
     #[test]

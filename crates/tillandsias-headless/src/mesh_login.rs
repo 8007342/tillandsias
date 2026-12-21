@@ -22,7 +22,7 @@ use std::io::Write;
 
 pub(crate) const MESH_NODE_PATH: &str = "secret/cloudflare/mesh-node";
 pub(crate) const MESH_POD: &str = "tillandsias-mesh";
-pub(crate) const MESH_CONTAINER: &str = "tillandsias-warp";
+pub(crate) use crate::mesh_events::{MESH_CONTAINER, parse_mesh_ip};
 pub(crate) const MESH_VOLUME: &str = "tillandsias-mesh-state";
 pub(crate) const MESH_SECRET: &str = "tillandsias-mesh-node-token";
 pub(crate) const MESH_EGRESS_NET: &str = "tillandsias-egress";
@@ -37,8 +37,6 @@ pub(crate) const IMAGE_TERMS_URL: &str = "https://hub.docker.com/r/cloudflare/me
 /// accept its license"); pulled on yoga 2026-12-20T21:03Z, image created
 /// 2026-10-20. An empty pin refuses rather than pulling `latest`.
 pub(crate) const MESH_IMAGE_PIN: &str = "docker.io/cloudflare/mesh@sha256:1c135f07ddac619562f45da5816b25d3ac7663a491c2a065bd83c005007dec5e";
-/// The Mesh address range.
-const MESH_V4: (u32, u32) = (0x6460_0000, 0xfff0_0000); // 100.96.0.0/12
 
 /// Every side effect of the mesh commands.
 pub(crate) trait MeshHost {
@@ -130,15 +128,6 @@ pub(crate) fn node_run_args(image: &str) -> Vec<String> {
     a.push(format!("{MESH_SECRET},type=env,target=MESH_NODE_TOKEN"));
     a.push(image.into());
     a
-}
-
-/// The first Mesh IPv4 address in `ip -o -4 addr show` output.
-pub(crate) fn parse_mesh_ip(ip_addr_output: &str) -> Option<String> {
-    ip_addr_output.split_whitespace().find_map(|w| {
-        let addr = w.split('/').next()?;
-        let v: std::net::Ipv4Addr = addr.parse().ok()?;
-        (u32::from(v) & MESH_V4.1 == MESH_V4.0).then(|| addr.to_string())
-    })
 }
 
 /// The node's Mesh address, `None` when the node is absent or has none.

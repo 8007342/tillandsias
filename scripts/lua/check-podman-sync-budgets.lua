@@ -25,8 +25,14 @@ local raw_allowed = env.get("PODMAN_SYNC_ESCAPE_HATCHES")
 --      or test bundle runs for minutes to about half an hour by design; its
 --      end is the process exit, which the queue waits for as an event (no
 --      poll), and the memory ceiling, not a timeout, bounds it.
--- A seventh needs the same justification here, in the same commit.
-if raw_allowed == nil or raw_allowed == "" then raw_allowed = "6" end
+--   7. mesh_events.rs stream_lines (3009-tau8): the two long-lived Mesh
+--      event sources, `podman events --filter container=tillandsias-warp` and
+--      `podman exec tillandsias-warp ip -o monitor address`, read line by line
+--      for as long as msg-serve runs. Events, not polling (coordinator ruling
+--      2026-12-21); a stream ends with podman or its container and is
+--      subscribed again.
+-- An eighth needs the same justification here, in the same commit.
+if raw_allowed == nil or raw_allowed == "" then raw_allowed = "7" end
 if not text.is_match(raw_allowed, "^-?[0-9]+$") then
     verdict.emit("blocked:podman-sync-bounded:invalid-escape-hatches:" .. raw_allowed, 2)
 end
