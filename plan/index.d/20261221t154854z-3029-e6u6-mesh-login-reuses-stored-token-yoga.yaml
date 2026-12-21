@@ -1,0 +1,17 @@
+packets:
+  - packet_id: mesh-login-reuses-a-stored-node-token
+    order: 3029-e6u6
+    title: "--mesh-login reuses a node token already in Vault instead of asking again; --replace-token asks"
+    status: in_progress
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3009-tau8, 3029-mfwi]
+    verifiable_closure: "cargo test -p tillandsias-headless --features vault a_stored_token_is_reused_unless_replaced"
+    context: "Operator report 2026-12-21 on macuahuitl: the token stored, the node did not start (mesh-fw context, 3029-mfwi), and the re-run asked for the token again. Ref work/3029-e6u6, stacked on #2715; tests run on macuahuitl because yoga is disk-blocked."
+    exit_criteria:
+      - "on today's code a re-run with a stored token reads the terminal again (the test is red)"
+      - "a stored token is reused with skip:mesh-login:token-stored; --replace-token asks once and stores the new token"
+    events:
+    - {type: filed, ts: "2026-12-21T15:48:54Z", host: yoga, summary: "filed and claimed by yoga at the coordinator's request"}
