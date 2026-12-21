@@ -26,6 +26,7 @@ specs:
   - litmus:imagegen-result-carries-engine-timings
   - litmus:imagegen-tier-ladder-from-the-envelope
   - litmus:studio-custom-nodes-come-only-from-the-manifest
+  - litmus:studio-folder-qualified-model-names
   - litmus:studio-job-evicts-idle-lemonade-residents
   coverage_ratio: 100
   last_verified: '2026-07-31'
