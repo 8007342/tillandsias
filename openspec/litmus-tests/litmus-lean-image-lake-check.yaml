@@ -16,11 +16,11 @@ critical_path:
   - step: "Req: lake check accepts a sound project and refuses an added axiom, confined as the host confines a Lean session (pre-fix: bwrap was not found)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lean-image-lake-check.lua 2>&1"
     timeout_ms: 1800000
-    success_pattern: "ok:lean-image-lake-check:5 arms"
+    success_pattern: "ok:lean-image-lake-check:6 arms"
 observability:
   traces:
     - "@trace spec:local-web-preview"
-  expected_log: "ok:lean-image-lake-check:5 arms"
+  expected_log: "ok:lean-image-lake-check:6 arms"
   log_fields:
     spec: "local-web-preview"
     test: "lean-image-lake-check"

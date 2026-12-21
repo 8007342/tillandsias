@@ -13,6 +13,8 @@
 --   3 BUILD    a small project builds (control: the image and volumes work)
 --   4 CHECK    `lake check` accepts it, exit 0
 --   5 AXIOM    `lake check` refuses a project that proves False with an axiom
+--   6 WRAP     COMPARATOR_BWRAP names the image's wrapper, /run/user exists, and the
+--              wrapper runs Lake's sandbox options (with --proc /proc) confined as the host does
 -- When 4 fails, note: lines name the sandbox step that the container refuses.
 --
 -- Usage: TILLANDSIAS_TEST_LEAN_IMAGE=<tag> tillandsias-plan script run \
@@ -72,6 +74,13 @@ end
 
 local r, said = session("command -v bwrap && bwrap --version")
 T:arm("2 BWRAP bwrap is in the image", r.code == 0, said)
+
+-- Lake asks bwrap for a fresh /proc, which the host's confinement refuses; the image
+-- names a wrapper that binds the container /proc instead, and makes /run/user.
+r, said = session('test "$COMPARATOR_BWRAP" = /usr/local/bin/lake-bwrap && test -d /run/user'
+    .. ' && "$COMPARATOR_BWRAP" --ro-bind / / --dev /dev --proc /proc --tmpfs /run/user --unshare-all'
+    .. ' --die-with-parent --cap-drop ALL --new-session -- true')
+T:arm("6 WRAP the image's bwrap wrapper runs Lake's own sandbox options in the host's confinement", r.code == 0, said)
 
 local PROJECT = [==[
 set -e

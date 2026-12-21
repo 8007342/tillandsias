@@ -48,7 +48,8 @@ LABEL io.tillandsias.lean.version="${LEAN_VERSION}"
 # no Tillandsias script is Python), Lua 5.4 for the in-image glue (operator
 # ruling 2026-11-26).
 # bubblewrap: `lake check` and `lake comparator` build the code they judge inside
-# its sandbox and refuse to start without it (2998-96qj).
+# its sandbox and refuse to start without it (2998-96qj). /run/user must exist
+# because the sandbox mounts a tmpfs there over the read-only root.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git zstd ripgrep \
          python3 python3-venv lua5.4 lua-filesystem bubblewrap \
@@ -56,7 +57,18 @@ RUN apt-get update \
     && ln -sf lua5.4 /usr/bin/lua \
     && lua -e 'require "lfs"' \
     && useradd -u 1000 -m -s /bin/bash forge \
-    && mkdir -p /opt/elan /opt/lean-lsp-mcp && chown forge:forge /opt/elan /opt/lean-lsp-mcp
+    && mkdir -p /opt/elan /opt/lean-lsp-mcp && chown forge:forge /opt/elan /opt/lean-lsp-mcp \
+    && mkdir -p /run/user \
+    && printf '%s\n' '#!/bin/sh' \
+         '# 2998-96qj: lake check runs its build under bwrap with --proc /proc. A fresh' \
+         '# procfs mount is refused inside the forge container (podman masks parts of' \
+         '# /proc), so reuse the container /proc read-only. Only bwrap options change.' \
+         'o=1; for a do shift; if [ $o = 1 ] && [ "$a" = --proc ]; then set -- "$@" --ro-bind /proc; else [ "$a" = -- ] && o=0; set -- "$@" "$a"; fi; done' \
+         'exec /usr/bin/bwrap "$@"' > /usr/local/bin/lake-bwrap \
+    && chmod 0755 /usr/local/bin/lake-bwrap
+# Lake runs the sandbox named here instead of bwrap (Lake/CLI/Sandbox.lean). The
+# container keeps every option the host gives it; no mask is lifted (2998-96qj).
+ENV COMPARATOR_BWRAP=/usr/local/bin/lake-bwrap
 
 USER forge
 # The image's elan home is read-only seed material; at run time ELAN_HOME
