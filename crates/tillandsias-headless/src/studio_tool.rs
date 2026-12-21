@@ -510,6 +510,9 @@ pub struct Plan {
     pub models: Vec<ModelFile>,
     pub inputs: Vec<BoundInput>,
     pub seed: u64,
+    /// 3034-i563: whether a node receives `seed` (a `$seed` title, or a workflow
+    /// seed found on a sampler). False: outputs record a null seed.
+    pub seed_applied: bool,
     pub prompt: Option<String>,
     pub negative_prompt: Option<String>,
     pub count: u32,
@@ -907,12 +910,38 @@ pub fn validate(
     if req.overrides.seed.is_some() && seed_nodes == 0 {
         return Err("invalid_arguments: overrides.seed given, but no node is titled $seed".into());
     }
-    let seed = req.overrides.seed.or(base_seed).unwrap_or_else(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64 % 4_294_967_296)
-            .unwrap_or(42)
-    });
+    // 3034-i563: without a $seed node nothing varies the seed per item, so every
+    // item of a batch draws the same picture while the record named seed+1, +2
+    // (lenovinha 2026-12-21: three identical images, three different seeds recorded).
+    if seed_nodes == 0 && req.count > 1 {
+        return Err(format!(
+            "invalid_arguments: count={} needs a node titled $seed: without one every item runs with \
+             the same seed and draws the same output. Title the sampler $seed (a \"$node:<id>.seed\" \
+             override sets one item's seed, not a batch's)",
+            req.count
+        ));
+    }
+    // The seed actually used: a $seed node's (overridden or written), else the one a
+    // node of the workflow carries ($node overrides included); none means none.
+    let written_seed = || {
+        wf.as_object().and_then(|m| {
+            m.values().find_map(|n| {
+                let inp = n.get("inputs")?;
+                inp.get("seed").or_else(|| inp.get("noise_seed"))?.as_u64()
+            })
+        })
+    };
+    let (seed, seed_applied) = if seed_nodes > 0 {
+        let s = req.overrides.seed.or(base_seed).unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64 % 4_294_967_296)
+                .unwrap_or(42)
+        });
+        (s, true)
+    } else {
+        written_seed().map_or((0, false), |s| (s, true))
+    };
     Ok(Plan {
         workflow: wf,
         workflow_path: req.workflow.clone(),
@@ -920,6 +949,7 @@ pub fn validate(
         models,
         inputs,
         seed,
+        seed_applied,
         prompt: req.overrides.prompt.clone(),
         negative_prompt: req.overrides.negative_prompt.clone(),
         count: req.count,
@@ -1498,7 +1528,7 @@ pub fn call(
                     sha256: b.sha256.clone(),
                 })
                 .collect(),
-            seed: plan.seed + u64::from(*i),
+            seed: plan.seed_applied.then(|| plan.seed + u64::from(*i)),
             prompt: plan.prompt.clone().unwrap_or_default(),
             negative_prompt: plan.negative_prompt.clone().unwrap_or_default(),
             tier: plan.tier.clone(),
@@ -1511,7 +1541,7 @@ pub fn call(
         let forge = format!("{FORGE_SCRATCH}/{sub}/{file}");
         let mut out = json!({
             "path": forge,
-            "seed": plan.seed + u64::from(*i),
+            "seed": plan.seed_applied.then(|| plan.seed + u64::from(*i)),
             "provenance_path": format!("{forge}.provenance.json"),
         });
         match kind {
@@ -1555,7 +1585,7 @@ pub fn call(
             "why": "the studio ran the model on the CPU (or partly): the GPU was absent or short of memory; \
                     the output is valid but slow. Free GPU memory and retry for a full GPU run."
         })),
-        "seed": plan.seed,
+        "seed": plan.seed_applied.then_some(plan.seed),
         "count": plan.count,
         "tier": plan.tier,
         "elapsed_s": (elapsed * 100.0).round() / 100.0,
@@ -1997,6 +2027,16 @@ mod tests {
         two["11"] =
             json!({"class_type":"SaveImage","inputs":{"filename_prefix":"b","images":["8",0]}});
         std::fs::write(wf.join("two_saves.api.json"), two.to_string()).unwrap();
+        // 3034-i563: the sampler is titled $strength, as in the lean art run, so no node takes $seed.
+        let mut unseeded = serde_json::from_str::<Value>(&workflow(I1_CKPT, None)).unwrap();
+        unseeded["5"]["_meta"]["title"] = json!("$strength");
+        std::fs::write(wf.join("unseeded.api.json"), unseeded.to_string()).unwrap();
+        let mut seedless = unseeded.clone();
+        seedless["5"]["inputs"]
+            .as_object_mut()
+            .unwrap()
+            .remove("seed");
+        std::fs::write(wf.join("seedless.api.json"), seedless.to_string()).unwrap();
         // 1986-snpx: LayerDiffuse picks its weights by config value.
         let mut layer = serde_json::from_str::<Value>(&workflow(I1_CKPT, None)).unwrap();
         layer["14"] = json!({"class_type":"LayeredDiffusionApply","inputs":{"model":["1",0],"config":"SDXL, Conv Injection","weight":1.0}});
@@ -2869,6 +2909,79 @@ mod tests {
         );
         std::fs::write(dir.path().join("frame.finish.json"), b"{}").unwrap();
         assert!(crate::provenance::parent_of(&png).is_some());
+    }
+
+    /// 3034-i563: lenovinha 2026-12-21 ran count=3 on a workflow whose sampler was
+    /// titled $strength: three identical images, three different seeds recorded.
+    /// Now a batch without a $seed node is refused before anything is queued, a
+    /// single run records the seed the sampler actually carries ($node overrides
+    /// included), and a workflow with no seed at all records null.
+    #[test]
+    fn a_batch_without_a_seed_node_is_refused_and_records_name_only_used_seeds() {
+        let _g = SEAM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let fx = fixture("seed-proj", "a");
+        let engine = Arc::new(Stub::default());
+        install(&fx, engine.clone());
+        let pose = format!("{FORGE_SCRATCH}/in/gk/left_hand.png");
+        let run = |wf: &str, extra: Value| {
+            let mut args =
+                json!({"workflow": format!("tool/art/workflows/{wf}"), "inputs": {"pose": pose}});
+            for (k, v) in extra.as_object().unwrap() {
+                args[k] = v.clone();
+            }
+            call("seed-proj", "a", &args, &mut |_| {})
+        };
+        let batch = run("unseeded.api.json", json!({"count": 3}));
+        let single = run(
+            "unseeded.api.json",
+            json!({"overrides": {"$node:5.seed": 1084}}),
+        );
+        let none = run("seedless.api.json", json!({}));
+        let titled = run(
+            "ok.api.json",
+            json!({"count": 2, "overrides": {"seed": 40}}),
+        );
+        let queued = engine.prompts.lock().unwrap().len();
+        install_seam(None);
+
+        let e = batch.unwrap_err();
+        assert!(
+            e.starts_with("invalid_arguments: count=3 needs a node titled $seed"),
+            "{e}"
+        );
+        assert_eq!(
+            queued, 4,
+            "the refused batch queued nothing (1 + 1 + 2 runs)"
+        );
+
+        let s = single.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(s["seed"], 1084, "the seed node 5 received: {s}");
+        assert_eq!(s["outputs"][0]["seed"], 1084);
+        let host = fx.lane_dir.join(
+            s["outputs"][0]["provenance_path"]
+                .as_str()
+                .unwrap()
+                .strip_prefix(&format!("{FORGE_SCRATCH}/"))
+                .unwrap(),
+        );
+        let prov: Value = serde_json::from_slice(&std::fs::read(host).unwrap()).unwrap();
+        assert_eq!(
+            prov["seed"], 1084,
+            "the sidecar names the same seed: {prov}"
+        );
+
+        let n = none.unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            n["seed"].is_null() && n["outputs"][0]["seed"].is_null(),
+            "no node took a seed: {n}"
+        );
+
+        let t = titled.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(t["outputs"][0]["seed"], 40);
+        assert_eq!(
+            t["outputs"][1]["seed"], 41,
+            "a $seed node still steps the batch: {t}"
+        );
     }
 
     /// ORDER 1995-nodo: `$node:<id>.<input>` reaches any node input beside the
