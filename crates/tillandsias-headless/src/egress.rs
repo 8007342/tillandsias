@@ -56,6 +56,10 @@ const DECLARATIONS: &[(&str, &str)] = &[
         "inference",
         include_str!("../../../images/inference/egress.yaml"),
     ),
+    (
+        "mesh-fw",
+        include_str!("../../../images/mesh-fw/egress.yaml"),
+    ),
     ("proxy", include_str!("../../../images/proxy/egress.yaml")),
     ("router", include_str!("../../../images/router/egress.yaml")),
     ("studio", include_str!("../../../images/studio/egress.yaml")),
