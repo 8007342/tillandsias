@@ -4148,8 +4148,46 @@ fn downgrade_refusal() -> Option<String> {
             );
             None
         }
-        DowngradeVerdict::Refuse { app, image, tag } => Some(refusal_message(&app, &image, &tag)),
+        DowngradeVerdict::Refuse { app, image, tag } => {
+            // 3028-6aee: name every newer tag with what clears it.
+            let tags = tillandsias_image_tags();
+            let held: Vec<(String, Vec<String>)> =
+                tillandsias_core::version_guard::newer_tags(VERSION.trim(), &tags)
+                    .into_iter()
+                    .map(|t| {
+                        let users = containers_using_image(&t);
+                        (t, users)
+                    })
+                    .collect();
+            Some(format!(
+                "{}{}",
+                refusal_message(&app, &image, &tag),
+                tillandsias_core::version_guard::stray_tag_advice(&held)
+            ))
+        }
     }
+}
+
+/// 3028-6aee: every container (running or not) created from `image`. A
+/// podman that cannot answer counts as a user, so untag is never offered on
+/// a guess.
+fn containers_using_image(image: &str) -> Vec<String> {
+    let filter = format!("ancestor={image}");
+    let Ok(out) = podman_cmd_sync()
+        .args(["ps", "-a", "--filter", &filter, "--format", "{{.Names}}"])
+        .output_bounded(OperationKind::Inspect.default_budget())
+    else {
+        return vec!["(podman did not answer)".into()];
+    };
+    if !out.status.success() {
+        return vec!["(podman did not answer)".into()];
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 pub(crate) fn ensure_image_exists(
