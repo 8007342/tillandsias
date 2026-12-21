@@ -41,6 +41,17 @@ receipt id every later `msg status`, log line and `--in-reply-to` refers
 to; a repeated `--id` SHALL print `skip:msg:duplicate:<id>` and write
 nothing.
 
+An envelope MAY carry `traceparent`, a W3C Trace Context value (version 00),
+as a field of its own that does not count against the body budget. `recv`
+SHALL print it in the message's header line. A value that is not a valid
+`traceparent` SHALL be dropped, by `send` and by every reader of the
+envelope, and SHALL NOT cause the message to be refused.
+
+#### Scenario: a bad trace never costs the message
+
+- **WHEN** a lane writes an envelope with `traceparent: nonsense` into its own `outbox/new`
+- **THEN** the message is delivered and the recipient's copy has no `traceparent`
+
 #### Scenario: a token in the body never leaves the lane
 
 - **WHEN** `msg send --to yoga/host --kind FYI` reads a body containing `ghp_` followed by 36 characters

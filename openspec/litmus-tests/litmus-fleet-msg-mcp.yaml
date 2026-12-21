@@ -41,16 +41,16 @@ preconditions:
   - jq is available in PATH
 
 critical_path:
-  - step: "ten arms: surface (with the no-msg_ack negative control), round-trip, secret (negative control), degraded, argv, codex entrypoint, opencode entrypoint, protocol error, late binary, agents roster"
+  - step: "twelve arms: surface (with the no-msg_ack negative control), round-trip, secret (negative control), degraded, argv, codex entrypoint, opencode entrypoint, protocol error, late binary, agents roster, trace, validators"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-fleet-msg-mcp.lua 2>&1"
     timeout_ms: 120000
-    expected_behavior: "ok:fleet-msg-mcp:10/10"
+    expected_behavior: "ok:fleet-msg-mcp:12/12"
 
 observability:
   traces:
     - "@trace order:1506-ssb5"
     - "@trace openspec/changes/fleet-messaging-poc/design.md#decision-1"
-  expected_log: "ok:fleet-msg-mcp:10/10"
+  expected_log: "ok:fleet-msg-mcp:12/12"
   log_fields:
     spec: "ci-release"
     test: "fleet-msg-mcp"
