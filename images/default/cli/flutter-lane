@@ -184,6 +184,14 @@ def run(argv):
     s = connect()
     cwd_root, cwd = project_cwd()
     params = {"toolchain": TOOLCHAIN, "argv": argv, "cwd": cwd, "cwd_root": cwd_root, "tty": tty, "rows": rows, "cols": cols}
+    # 3023-hik5: a queued heavy job (queue.submit sets TILLANDSIAS_JOB_CLASS)
+    # asks for more memory; TILLANDSIAS_LEAN_MEMORY_MIB asks for an amount.
+    # The host clamps both to three quarters of its RAM.
+    if os.environ.get("TILLANDSIAS_JOB_CLASS") == "heavy":
+        params["memory_class"] = "heavy"
+    mib = os.environ.get("TILLANDSIAS_LEAN_MEMORY_MIB", "")
+    if mib.isdigit() and int(mib) > 0:
+        params["memory_mib"] = int(mib)
     s.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tillandsias/exec", "params": params}) + "\n").encode())
 
     buf = b""
