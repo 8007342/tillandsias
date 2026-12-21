@@ -132,6 +132,7 @@ local function failing(curl_body)
         'printf "rc=%s step=%s err=%s\\n" "$rc" "$AGY_INSTALL_STEP" "$AGY_INSTALL_ERROR"',
     }, "\n") .. "\n")
     proc.run{ argv = { "rm", "-f", ABS .. "/lifecycle" } }
+    -- native-argv: require_antigravity is bash (forge-only), run as launch() runs it
     local x = proc.run{ argv = { "bash", ABS .. "/run.sh" }, timeout_ms = 60000,
         env = { PATH = ABS .. "/stub:/usr/bin:/bin", HOME = ABS .. "/home" } }
     return (x.stdout or ""), readf(REL .. "/lifecycle")
