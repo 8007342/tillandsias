@@ -3169,6 +3169,9 @@ fn image_specs(root: &Path, image_name: &str) -> Result<(PathBuf, PathBuf), Stri
         // 2959-c7x8: the opt-in Lean 4 toolchain. Not an INIT image: built on
         // the forge's first `lean`, `lake` or `lean-mcp` (toolchain_exec::prepare).
         "lean" => "images/lean",
+        // 3037-sp91: the opt-in Blender (bpy) toolchain. Not an INIT image:
+        // built on the forge's first `blender-python` (toolchain_exec::prepare).
+        "blender" => "images/blender",
         // 3009-tau8: the Mesh firewall (nftables only). Not an INIT image:
         // built on the first `--mesh-login`.
         "mesh-fw" => "images/mesh-fw",

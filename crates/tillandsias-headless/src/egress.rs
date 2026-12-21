@@ -35,6 +35,11 @@ const DECLARATIONS: &[(&str, &str)] = &[
     ),
     // 2959-c7x8: the opt-in Lean 4 toolchain sibling.
     ("lean", include_str!("../../../images/lean/egress.yaml")),
+    // 3037-sp91: the opt-in Blender (bpy) toolchain sibling.
+    (
+        "blender",
+        include_str!("../../../images/blender/egress.yaml"),
+    ),
     (
         "enclave-fetch",
         include_str!("../../../images/enclave-fetch/egress.yaml"),

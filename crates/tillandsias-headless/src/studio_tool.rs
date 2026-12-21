@@ -596,6 +596,23 @@ fn input_categories(class: &str, key: &str) -> &'static [&'static str] {
 /// recursively), so I1/sdxl-full/x under the `I1` root is `sdxl-full/x`.
 /// The bare basename and `<tier>/<file>` are accepted too.
 fn listed_names(m: &ModelFile, folders: &[String]) -> Vec<String> {
+    let mut names = comfyui_listed_names(m, folders);
+    // 3035-i0fq: every trailing part of the tier path names it too ("sdxl-vae/x" for
+    // tier I1/sdxl-vae), the form macron.dev's committed workflows use, even where
+    // ComfyUI lists only the bare name (validate rewrites it to that). Only names
+    // built here match, so "..", an absolute path or a folder outside the store never does.
+    let parts: Vec<&str> = m.tier.split('/').collect();
+    for i in 1..parts.len() {
+        let n = format!("{}/{}", parts[i..].join("/"), m.cache_name());
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    names
+}
+
+/// The names ComfyUI itself lists `m` under, for these folders (see [`listed_names`]).
+fn comfyui_listed_names(m: &ModelFile, folders: &[String]) -> Vec<String> {
     let mut names = vec![
         m.cache_name().to_string(),
         format!("{}/{}", m.tier, m.cache_name()),
@@ -729,6 +746,8 @@ pub fn validate(
     // 3. Every model file is a pinned, admitted row.
     let mut models: Vec<ModelFile> = Vec::new();
     let mut loader_inputs: Vec<(String, String, String, String, ModelFile)> = Vec::new();
+    // 3035-i0fq: (node, input, bare name) for folder-qualified names, rewritten below.
+    let mut renames: Vec<(String, String, String)> = Vec::new();
     for (id, node) in nodes {
         let inputs = node["inputs"].as_object().expect("checked above");
         let class = node["class_type"].as_str().unwrap_or("");
@@ -781,6 +800,19 @@ pub fn validate(
                     )
                 })?;
                 imagegen_models::register_admits(register, row)?;
+                // 3035-i0fq: a folder-qualified name ("sdxl-full/x") reaches ComfyUI as the bare
+                // name its loader lists, when that name is unambiguous in the input's folders.
+                let folders: Vec<String> = cats.iter().flat_map(|c| model_folders(c)).collect();
+                let named = if !comfyui_listed_names(row, &folders)
+                    .iter()
+                    .any(|n| n == named)
+                    && pinned_model_matches(manifest, row.cache_name(), Some(cats)).len() == 1
+                {
+                    renames.push((id.clone(), key.to_string(), row.cache_name().to_string()));
+                    row.cache_name()
+                } else {
+                    named
+                };
                 loader_inputs.push((
                     id.clone(),
                     class.to_string(),
@@ -793,6 +825,9 @@ pub fn validate(
                 }
             }
         }
+    }
+    for (id, key, bare) in renames {
+        wf[&id]["inputs"][&key] = json!(bare);
     }
     // 4. Every bound input exists; placeholders bind and are rewritten to the
     // studio's view of the volume (D2).
@@ -2376,6 +2411,76 @@ mod tests {
         assert!(pinned_model_in(&manifest, "sdxl_lightning_4step.safetensors", cats).is_some());
         // A lora is not a checkpoint, even though the I1 root walks into I1/lora.
         assert!(pinned_model_in(&manifest, "lora/pixel-art-xl.safetensors", cats).is_none());
+    }
+
+    /// 3035-i0fq: lenovinha 2026-12-21 ran a macron.dev-style workflow with
+    /// vae_name "sdxl-vae/sdxl_vae.safetensors" and got model_refused: the vae
+    /// folders do not include the I1 root, so only the bare name matched. Every
+    /// trailing part of a pinned file's tier path now names it; nothing outside
+    /// the store does.
+    #[test]
+    fn folder_qualified_names_inside_the_store_resolve_and_nothing_else_does() {
+        let manifest = imagegen_models::manifest();
+        let vae = Some(input_categories("VAELoader", "vae_name"));
+        let ckpt = Some(input_categories("CheckpointLoaderSimple", "ckpt_name"));
+        assert_eq!(
+            pinned_model_in(&manifest, "sdxl-vae/sdxl_vae.safetensors", vae)
+                .map(|m| m.tier.as_str()),
+            Some("I1/sdxl-vae"),
+            "red on linux-next before 3035-i0fq"
+        );
+        assert!(pinned_model_in(&manifest, "sdxl-full/sd_xl_base_1.0.safetensors", ckpt).is_some());
+        for bad in [
+            "../sdxl-vae/sdxl_vae.safetensors",
+            "/models/I1/sdxl-vae/sdxl_vae.safetensors",
+            "elsewhere/sdxl_vae.safetensors",
+            "sdxl-vae/../sdxl-vae/sdxl_vae.safetensors",
+        ] {
+            assert!(
+                pinned_model_in(&manifest, bad, vae).is_none(),
+                "{bad} must stay refused"
+            );
+        }
+    }
+
+    /// 3035-i0fq: the folder-qualified VAE reaches the studio as the bare name its
+    /// loader lists; a checkpoint name ComfyUI lists as written is left as written.
+    #[test]
+    fn a_folder_qualified_vae_is_sent_to_the_studio_by_its_listed_name() {
+        let _g = SEAM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let fx = fixture("i0fq-proj", "a");
+        let mut wf = serde_json::from_str::<Value>(&workflow(I1_CKPT, None)).unwrap();
+        wf["1"]["inputs"]["ckpt_name"] = json!("sdxl-full/sd_xl_base_1.0.safetensors");
+        wf["12"] =
+            json!({"class_type":"VAELoader","inputs":{"vae_name":"sdxl-vae/sdxl_vae.safetensors"}});
+        wf["8"]["inputs"]["vae"] = json!(["12", 0]);
+        std::fs::write(
+            fx.project
+                .path()
+                .join("tool/art/workflows/qualified.api.json"),
+            wf.to_string(),
+        )
+        .unwrap();
+        let engine = Arc::new(Stub::default());
+        install(&fx, engine.clone());
+        let pose = format!("{FORGE_SCRATCH}/in/gk/left_hand.png");
+        let r = call(
+            "i0fq-proj",
+            "a",
+            &json!({"workflow":"tool/art/workflows/qualified.api.json","inputs":{"pose":pose}}),
+            &mut |_| {},
+        );
+        let prompts = engine.prompts.lock().unwrap().clone();
+        install_seam(None);
+        r.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            prompts[0]["12"]["inputs"]["vae_name"],
+            "sdxl_vae.safetensors"
+        );
+        assert_eq!(
+            prompts[0]["1"]["inputs"]["ckpt_name"], "sdxl-full/sd_xl_base_1.0.safetensors",
+            "a name ComfyUI lists as written is not rewritten"
+        );
     }
 
     /// ORDER 1986-snpx: a LayerDiffuse workflow fetches the weights its config

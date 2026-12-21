@@ -76,8 +76,8 @@ pub(crate) const GROUPS: &[Group] = &[
     },
     Group {
         prefix: "toolchain.*",
-        does: "prepare an opt-in toolchain image (flutter or lean) shared beside the forge",
-        starts: "toolchain.prepare builds the toolchain image once; the forge's `flutter`, `lean`, `lake` and `lean-mcp` commands call it for you",
+        does: "prepare an opt-in toolchain image (flutter, lean or blender) shared beside the forge",
+        starts: "toolchain.prepare builds the toolchain image once; the forge's `flutter`, `lean`, `lake`, `lean-mcp` and `blender-python` commands call it for you",
         use_when: "a toolchain command reports runtime_not_ready",
     },
     Group {

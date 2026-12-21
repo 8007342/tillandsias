@@ -1,0 +1,18 @@
+packets:
+  - packet_id: next-order-rebuilds-test-no-etxtbsy-under-parallel-load
+    order: 3039-xhf3
+    title: "tests/next_order_rebuilds.rs never starts an executable the test process is still writing (ETXTBSY under parallel load reddened v56.12.21.1)"
+    status: in_progress
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [2527-pbin]
+    unscoreable: "a parallel-load race; scored by the repro below, not a hermetic litmus"
+    verifiable_closure: "TMPDIR on a different filesystem than target/, the test binary 20x in parallel with --test-threads=8 under CPU load: 0 failures (red before: 15/20, Text file busy at :71 and :178)"
+    context: "Coordinator 2026-12-21: two tests failed twice in the v56.12.21.1 --ci-full. Cause measured on yoga: when the binary is copied (no hard link across filesystems), a child forked by another test thread inherits the write fd, so starting the file fails with ETXTBSY. Ref work/3039-xhf3."
+    exit_criteria:
+      - "on today's code the repro fails (measured: 15/20, ExecutableFileBusy)"
+      - "after: 0/40 with the same repro"
+    events:
+    - {type: filed, ts: "2026-12-21T21:05:00Z", host: yoga, summary: "filed and claimed by yoga at the coordinator's request"}

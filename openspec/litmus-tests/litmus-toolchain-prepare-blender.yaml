@@ -1,0 +1,38 @@
+# @trace spec:local-web-preview, order:3037-sp91
+#
+# lenovinha 2026-12-21 and macron.dev 2026-11-14: Blender ran in a forge as the bpy 5.3 wheel, installed by hand
+# (uv python install 3.13, a venv, uv pip install bpy, ~430 MB and two minutes) on every launch. blender is now an
+# opt-in toolchain like flutter and lean: toolchain.prepare blender builds images/blender once, and the forge's
+# blender-python runs a script there against the project. Measured on lenovinha: the image is 1.43 GB and the lean
+# centilean block-out rendered offline as uid 1000 in 48 s.
+# Red on linux-next before 3037-sp91 (invalid_toolchain for blender).
+name: litmus:toolchain-prepare-blender
+spec: local-web-preview
+phase: pre-build
+description: "toolchain.prepare and toolchain.exec know blender: its own prepare slot, blender-python as the only argv[0], the program run with no entry in front, on the project checkout"
+severity: medium
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-headless
+  - cargo is available in PATH
+
+critical_path:
+  - step: "blender parses with blender-python only, runs it from the tillandsias-blender image on the project checkout, and has a slot of its own"
+    command: "cargo test -p tillandsias-headless --features host-services --bin tillandsias -- toolchain_exec::tests::blender_runs_blender_python_from_its_own_image"
+    timeout_ms: 900000
+  - step: "the image, the forge front and its install line exist"
+    command: "grep -c 'blender-python' images/blender/Containerfile images/default/cli/blender-python images/default/Containerfile"
+    timeout_ms: 10000
+
+observability:
+  traces:
+    - "@trace spec:local-web-preview"
+  expected_log: "test result: ok. 1 passed"
+  log_fields:
+    spec: "local-web-preview"
+    test: "toolchain-prepare-blender"
+
+rollback:
+  on_failure: "inspect TOOLCHAINS, BLENDER_PROGRAMS and the program push in build_exec_args, crates/tillandsias-headless/src/toolchain_exec.rs"
+  command: "grep -n 'BLENDER_PROGRAMS\\|\"blender\"' crates/tillandsias-headless/src/toolchain_exec.rs"
