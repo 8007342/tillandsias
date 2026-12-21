@@ -761,7 +761,11 @@ mod tests {
         let (rc, out) = run_login(&f, false);
         assert_eq!(rc, 0, "{out}");
         assert!(out.contains("skip:mesh-login:token-stored"), "{out}");
-        assert_eq!(*f.reads.borrow(), 0, "the stored token must not be asked for");
+        assert_eq!(
+            *f.reads.borrow(),
+            0,
+            "the stored token must not be asked for"
+        );
         let g = fake();
         g.vault.borrow_mut().insert(
             MESH_NODE_PATH.into(),
