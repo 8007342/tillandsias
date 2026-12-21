@@ -184,6 +184,14 @@ def run(argv):
     s = connect()
     cwd_root, cwd = project_cwd()
     params = {"toolchain": TOOLCHAIN, "argv": argv, "cwd": cwd, "cwd_root": cwd_root, "tty": tty, "rows": rows, "cols": cols}
+    # 3023-hik5: a queued heavy job (queue.submit sets TILLANDSIAS_JOB_CLASS)
+    # asks for more memory; TILLANDSIAS_LEAN_MEMORY_MIB asks for an amount.
+    # The host clamps both to three quarters of its RAM.
+    if os.environ.get("TILLANDSIAS_JOB_CLASS") == "heavy":
+        params["memory_class"] = "heavy"
+    mib = os.environ.get("TILLANDSIAS_LEAN_MEMORY_MIB", "")
+    if mib.isdigit() and int(mib) > 0:
+        params["memory_mib"] = int(mib)
     s.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tillandsias/exec", "params": params}) + "\n").encode())
 
     buf = b""
@@ -283,8 +291,26 @@ def run(argv):
         s.close()
 
 
+def die_with_parent():
+    """3022-5sq8: `timeout N lake ...` signals only the front that started
+    this client. Orphaned, the client kept the socket open and the host kept
+    the container running. Die with the parent instead: the socket closes and
+    the host stops the program (TERM, then KILL after 10 s)."""
+    parent = os.getppid()
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(1, signal.SIGKILL, 0, 0, 0)  # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        return
+    if os.getppid() != parent:  # the parent died before prctl took effect
+        os._exit(1)
+
+
 def main():
     argv = sys.argv[1:]
+    die_with_parent()
     prepare()
     sys.exit(run(argv))
 

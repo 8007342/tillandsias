@@ -25,7 +25,7 @@
       "deny": ["skill", "todowrite", "webfetch", "glob", "grep"],
       "deny_by_agent": { "Router LemonadeLocal": ["bash", "edit", "write"], "*": ["task"] },
       "_deny_doc": "Order 2916-irmp (operator 2026-12-17 via coordinator: agents chatty with the Local Experts, using targeted sub-agents; context never cut). Every local agent keeps experts_retrieve. task (1674 tokens) fits only on the orchestrator, Router LemonadeLocal, which delegates to the lemon-* sub-agents and so gives up bash, edit and write (2753 tokens); every other local agent gives up task. glob and grep (765 tokens) are denied on every local agent: bash runs both. Measured with the real overlay files: Router LemonadeLocal 6194, the others 7283, of 7447 (8192 / 1.10).",
-      "drop_order": ["project:agents-md", "instruction:forge-slim-facts.md"],
+      "drop_order": ["roles", "project:agents-md", "instruction:forge-slim-facts.md"],
       "_drop_order_doc": "lowest priority first, dropped at launch only while the measured first turn (with the project's AGENTS.md/CLAUDE.md) is over chat_ctx_size / 1.10: the project's AGENTS.md/CLAUDE.md is deferred first (order 2916-irmp: one pointer line in its place, never truncated), then the forge facts, which outrank it.",
       "local_prompt": {
         "Router LemonadeLocal": "You are Router LemonadeLocal, the orchestrator of the Local Models lane: every model you reach runs on this host. Never call a cloud agent.",
@@ -37,7 +37,7 @@
       "instructions": ["/home/forge/.config-overlay/opencode/instructions/forge-quick-intro.md"],
       "mcp_off": ["host-browser"],
       "mcp_only": { "forge-plan": ["experts_retrieve"] },
-      "drop_order": ["deny:skill", "deny:webfetch", "deny:todowrite", "mcp:git-tools", "mcp:project-info", "mcp:lean", "project:agents-md", "instruction:forge-quick-intro.md", "deny:task", "mcp-tool:forge-plan_experts_retrieve", "mcp:forge-plan"],
+      "drop_order": ["roles", "deny:skill", "deny:webfetch", "deny:todowrite", "mcp:git-tools", "mcp:project-info", "mcp:lean", "project:agents-md", "instruction:forge-quick-intro.md", "deny:task", "mcp-tool:forge-plan_experts_retrieve", "mcp:forge-plan"],
       "_drop_order_doc": "lowest priority first, dropped at launch only while the measured first turn (with the project's AGENTS.md/CLAUDE.md) is over chat_ctx_size / 1.10: the skills listing, webfetch, todowrite, the git-tools and project-info servers, the Lean server (order 2994-9374: it has tools only in a project with a lean-toolchain file), the project's AGENTS.md/CLAUDE.md (deferred to one pointer line that offers the Local Experts first, order 2916-irmp), forge-quick-intro.md, subagents (task), then the Local Experts.",
       "_saves": "tokens per first turn (ceil(chars/3)), OpenCode 1.19.6, empty project: 8 instruction files dropped, forge-quick-intro.md kept -15769 (methodology 581, forge-discovery 1871, cache-discipline 3040, nix-first 1758, openspec-workflow 2730, flutter 238, model-routing 2182, web-services 3369); forge-plan reduced to experts_retrieve -5345 (experts_retrieve alone +508); host-browser MCP (tray-served, not measurable offline) all of it. Kept: task and the lemon-* subagents, skills, project-info, git-tools. Result: worst local agent (local-build, OpenCode base prompt) 21232 of 29789 (32768 / 1.10)."
     }
@@ -211,6 +211,28 @@
         "09762201684b": {"_why": "Order 2944-w9ms (coordinator 2026-12-18): ngl 99 is explicit on all three linux-cuda models. lenovinha measured that without -ngl llama.cpp's automatic fit silently moves layers to RAM, a 2.5-3x slowdown: a 9B at 19 tok/s instead of 61, a 4B-MTP at 128k at 71 tok/s instead of 175; Lemonade's log does not show the split. Here -ngl 99 puts every layer on the card and --n-cpu-moe 36 then moves only the chosen expert tensors to RAM. -ngl at llama.cpp b12973 common/arg.cpp:2797, --no-mmproj-offload at 2589 (mmproj_offload 0; 1 = omitted, the default); neither is reserved by lemond 2026.50.5 llamacpp_server.cpp (validate_custom_args). UNMEASURED on macuahuitl: tok/s before and after, and the lane's note:lane:offload:<model>:<N>/<M> after each load.", "model": "Qwen4-35B-A3B-GGUF", "backend": "llamacpp:cuda", "ctx_size": 262144, "b": 2048, "ub": 512, "ngl": 99, "n_cpu_moe": 36, "fa": "on", "ctk": "q8_0", "ctv": "q8_0", "spec_type": "draft-mtp", "np": 4, "kv_unified": 1, "kv_unified_per_slot": 131072, "ctx_checkpoints": 32, "cache_ram": 8192, "chat_template_kwargs": "{\"preserve_thinking\":true}", "reasoning_budget": 4096, "reasoning_budget_message": "Budget exhausted; answer now from the reasoning so far."}
       },
       "pin": ["Qwen3-Embedding-4B-GGUF"],
+      "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]
+    },
+    "linux-cuda-small": {
+      "_why": "Order 2940-tey7. A CUDA host whose largest card is below 16 GiB, or of unknown size (host_profile.rs small_cuda_override; the lane's TILLANDSIAS_LEMONADE_CUDA_SMALL_RESIDENT_DEFAULT). Measured on lenovinha (RTX 3070 Laptop 8 GB, 13.5 GB RAM) 2026-12-17/20, plan/issues/linux-cuda-small-measurement-2026-12-17.md: Qwen3.5-4B-MTP at 131072 with -ngl 99 runs about 175 tok/s on one stream, bench 4/4, toolcall 3/3, 6.9 GB; the 9B (61 tok/s, 64k ceiling, edit 0/3) and the RAM-spilling 14B (8 tok/s) lose. ONE chat LLM (max_chat_resident 1): a second one spills both to RAM. chat_ctx_size 131072 holds OpenCode's ~44.6k first turn plus 16k (never reduced). The 0.6B embedder runs in RAM (-ngl 0).",
+      "max_resident": 2,
+      "max_chat_resident": 1,
+      "chat_ctx_size": 131072,
+      "roles": {
+        "ROUTER": ["Qwen3.5-4B-MTP-GGUF"],
+        "DELEGATE": ["Qwen3.5-4B-MTP-GGUF"],
+        "FAST": ["Qwen3.5-4B-MTP-GGUF"],
+        "CODE": ["Qwen3.5-4B-MTP-GGUF"],
+        "THINK": ["Qwen3.5-4B-MTP-GGUF"],
+        "VISION": [],
+        "EMBED": ["Qwen3-Embedding-0.6B-GGUF"]
+      },
+      "preload": ["Qwen3-Embedding-0.6B-GGUF", "Qwen3.5-4B-MTP-GGUF"],
+      "param_sets": {
+        "006f9548bdce": {"model": "Qwen3-Embedding-0.6B-GGUF", "backend": "llamacpp:cuda", "ctx_size": 8192, "b": 2048, "ub": 2048, "ngl": 0, "np": 1},
+        "cef61536dea1": {"model": "Qwen3.5-4B-MTP-GGUF", "backend": "llamacpp:cuda", "ctx_size": 131072, "b": 2048, "ub": 512, "ngl": 99, "fa": "on", "ctk": "q8_0", "ctv": "q8_0", "spec_type": "draft-mtp", "np": 4, "kv_unified": 1, "cache_ram": 1024, "mmproj_offload": 0}
+      },
+      "pin": ["Qwen3-Embedding-0.6B-GGUF"],
       "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]
     },
     "macos": {
