@@ -377,6 +377,8 @@ tillandsias_lemonade_provision() {
     done
     if [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ]; then
         tillandsias_lemonade_cuda_residency
+        # Order 3020-2es6: once, after the residency (no timer).
+        tillandsias_lemonade_ondemand_options
         # Order 2941-5cc6: keep that residency. This subshell is already in the
         # background, so the watch loops here for the container's life.
         tillandsias_lemonade_reapply_watch
@@ -801,6 +803,15 @@ _tll_free_mib() {  # $1 gpu|cpu -> whole MiB free, or nothing when unknown
     fi
     printf '%s' "$_tlf_v"
 }
+# THE FIT RULE (order 3020-2es6: factored out of the guard below so every caller,
+# and the relay guard of 3012-zenj, uses one rule): $1 model, $2 catalogue size in
+# GB, $3 ctx, $4 load args -> MiB the model needs (weights * 1.1 + KV at that ctx),
+# or "unknown" when the size is unknown.
+_tll_need_mib() {
+    _tlnm_kv=$(_tll_kv_per_1k "$1" "$4")
+    awk -v g="$2" -v c="${3:-0}" -v k="${_tlnm_kv:-144}" \
+        'BEGIN { if (g == "" || g + 0 <= 0) { print "unknown"; exit } printf "%d", g * 1024 * 1.1 + c / 1024 * k }'
+}
 # $@ the missing models -> those that fit, in order, on stdout; notes on stderr.
 _tll_fit_filter() {
     # The strays this tick unloads first do not count, and their VRAM is freed.
@@ -817,9 +828,7 @@ _tll_fit_filter() {
         _tlff_dev=gpu
         case " $_tlff_args " in *" -ngl 0 "* | *" --gpu-layers 0 "* | *" --n-gpu-layers 0 "*) _tlff_dev=cpu ;; esac
         _tlff_gb=$(awk -v m="$_tlff_m" '$1 == m { print $2; exit }' "$_tll_dir/catalog")
-        _tlff_kv=$(_tll_kv_per_1k "$_tlff_m" "$_tlff_args")
-        _tlff_need=$(awk -v g="$_tlff_gb" -v c="${_tlff_ctx:-0}" -v k="${_tlff_kv:-144}" \
-            'BEGIN { if (g == "" || g + 0 <= 0) { print "unknown"; exit } printf "%d", g * 1024 * 1.1 + c / 1024 * k }')
+        _tlff_need=$(_tll_need_mib "$_tlff_m" "$_tlff_gb" "${_tlff_ctx:-0}" "$_tlff_args")
         _tlff_why=""
         if [ "$_tlff_n" -gt 0 ]; then
             if [ "$_tlff_n" -ge "${TILLANDSIAS_LEMONADE_MAX_LOADED:-3}" ]; then
@@ -856,6 +865,79 @@ _tll_fit_filter() {
         _tlff_out="$_tlff_out $_tlff_m"
     done
     printf '%s' "$_tlff_out"
+}
+
+# ON-DEMAND LOAD OPTIONS (order 3020-2es6, part B of 3019-w9zn; agreed with doris
+# under 3012-zenj, managed loads). A downloaded chat model outside the resident
+# list loads ON DEMAND when a request names it, with lemond's global defaults
+# (ctx 32768, -b 2048 -ub 2048, no -ngl): on lenovinha's 8 GB card that spilled a
+# 14B and a 4B to RAM. Once, at preload (no timer), after the residency, for every
+# such model this saves options that fill ONLY what is missing; a value someone
+# saved is never changed or lowered:
+#   ctx_size      max(32768, TILLANDSIAS_LEMONADE_CTX) when none is saved;
+#   llamacpp_args "-b 2048 -ub 2048 -ngl 99" only when its need (_tll_need_mib at
+#                 that ctx, f16 KV) plus headroom (max 1024 MiB, a tenth of free)
+#                 fits the free VRAM measured now; otherwise none: with an unknown
+#                 fit a guessed -ngl 99 that fails makes lemond evict EVERY model.
+# Resident models (their param_sets) are not touched. On by default (operator,
+# 2026-12-20); off with TILLANDSIAS_LANE_ONDEMAND_OPTIONS=0/off/false. Each decision is one note:lane line.
+tillandsias_lemonade_ondemand_options() {
+    # ON by default: the operator's decision on lenovinha, 2026-12-20 (flag row
+    # 3021-z3t9 closed as decided). Off with 0/off/false.
+    case "$(printf '%s' "${TILLANDSIAS_LANE_ONDEMAND_OPTIONS:-}" | tr 'A-Z' 'a-z')" in
+        0 | off | false) return 0 ;;
+    esac
+    _tll_base="http://${LEMONADE_HOST:-localhost}:$LEMONADE_PORT/api/v1"
+    _tll_dir="${TILLANDSIAS_LANE_REAPPLY_STATE:-/tmp/tillandsias-lane-reapply}"
+    mkdir -p "$_tll_dir" 2>/dev/null || return 0
+    curl -fsS -m 10 "$_tll_base/models" -o "$_tll_dir/ondemand-models.json" </dev/null 2>/dev/null || {
+        echo "[inference] lemonade: note:lane:ondemand-options-skipped:models-unreadable" >&2; return 0; }
+    # The resident list in force (2940-tey7's card-size choice when present).
+    if command -v tillandsias_lemonade_cuda_resident_default >/dev/null 2>&1; then
+        _tloo_list=$(tillandsias_lemonade_cuda_resident_default)
+    else
+        _tloo_list=$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT
+    fi
+    _tloo_want=$(printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$_tloo_list}" | cut -d'|' -f1)
+    _tloo_floor=32768
+    [ "${TILLANDSIAS_LEMONADE_CTX:-0}" -gt "$_tloo_floor" ] 2>/dev/null && _tloo_floor=$TILLANDSIAS_LEMONADE_CTX
+    _tloo_free=$(_tll_free_mib gpu)
+    _tll_objects "$_tll_dir/ondemand-models.json" data > "$_tll_dir/ondemand-objects"
+    while IFS= read -r _tloo_o; do
+        _tloo_m=$(_tll_field "$_tloo_o" id)
+        [ -n "$_tloo_m" ] || continue
+        [ "$(_tll_field "$_tloo_o" downloaded)" = true ] || continue
+        case "$_tloo_o" in *'"embeddings"'* | *'"embedding"'* | *'"reranking"'* | *'"image"'* | *'"tts"'* | *'"transcription"'* | *'"audio"'*) continue ;; esac
+        case "$_tloo_o" in *'"chat"'* | *'"tool-calling"'*) ;; *) continue ;; esac
+        printf '%s\n' "$_tloo_want" | grep -qxF "$_tloo_m" && continue
+        _tloo_ctx=$(_tll_field "$_tloo_o" ctx_size)
+        _tloo_args=$(printf '%s\n' "$_tloo_o" | sed -n 's/.*"llamacpp_args"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+        if [ -n "$_tloo_ctx" ] && [ -n "$_tloo_args" ]; then
+            echo "[inference] lemonade: note:lane:ondemand-options:$_tloo_m:kept (saved by someone else)" >&2
+            continue
+        fi
+        _tloo_c=${_tloo_ctx:-$_tloo_floor}
+        _tloo_a=$_tloo_args; _tloo_why=kept
+        if [ -z "$_tloo_args" ]; then
+            _tloo_need=$(_tll_need_mib "$_tloo_m" "$(_tll_field "$_tloo_o" size)" "$_tloo_c" "")
+            if [ "$_tloo_need" = unknown ] || [ -z "$_tloo_free" ]; then
+                _tloo_why="no-ngl:fit-unknown"
+            elif [ $((_tloo_need + (_tloo_free / 10 > 1024 ? _tloo_free / 10 : 1024))) -le "$_tloo_free" ]; then
+                _tloo_a="-b 2048 -ub 2048 -ngl 99"; _tloo_why="ngl99:$_tloo_need/$_tloo_free"
+            else
+                _tloo_why="no-ngl:$_tloo_need/$_tloo_free"
+            fi
+        fi
+        _tloo_body="{\"model_name\":\"$_tloo_m\",\"ctx_size\":$_tloo_c"
+        [ -n "$_tloo_a" ] && _tloo_body="$_tloo_body,\"llamacpp_args\":\"$(printf '%s' "$_tloo_a" | _tll_json_str)\""
+        _tloo_body="$_tloo_body}"
+        if _tll_post "/models/$_tloo_m/options" "$_tloo_body" 30; then
+            echo "[inference] lemonade: note:lane:ondemand-options:$_tloo_m:ctx=$_tloo_c:$_tloo_why" >&2
+        else
+            echo "[inference] lemonade: note:lane:ondemand-options-not-saved:$_tloo_m" >&2
+        fi
+    done < "$_tll_dir/ondemand-objects"
+    return 0
 }
 
 # One watch step. Returns 0 always; its outcome is the log line.
