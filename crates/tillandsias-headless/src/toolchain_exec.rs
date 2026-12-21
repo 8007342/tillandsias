@@ -816,7 +816,9 @@ const LEAN_POOL_CALL_MIB: u64 = 5 * 1024;
 pub(crate) fn lean_pool_slots(mem_total_bytes: Option<u64>) -> usize {
     let limit = lean_memory_limit(mem_total_bytes);
     let mib: u64 = limit.trim_end_matches('m').parse().unwrap_or(16 * 1024);
-    usize::try_from(mib / LEAN_POOL_CALL_MIB).unwrap_or(1).max(1)
+    usize::try_from(mib / LEAN_POOL_CALL_MIB)
+        .unwrap_or(1)
+        .max(1)
 }
 
 /// Calls running in each pool now.
@@ -2242,9 +2244,15 @@ mod tests {
         let pool = "tillandsias-p-lean-pool-admit-test";
         let held: Vec<_> = (0..3).map(|_| admit_to_pool(pool, 3)).collect();
         assert!(held.iter().all(Option::is_some));
-        assert!(admit_to_pool(pool, 3).is_none(), "a fourth call must not join");
+        assert!(
+            admit_to_pool(pool, 3).is_none(),
+            "a fourth call must not join"
+        );
         drop(held);
-        assert!(admit_to_pool(pool, 3).is_some(), "a finished call frees its slot");
+        assert!(
+            admit_to_pool(pool, 3).is_some(),
+            "a finished call frees its slot"
+        );
     }
 
     /// 3030-wjgj: an exec the pool's memcg killed names itself to the caller
@@ -2256,7 +2264,10 @@ mod tests {
         assert!(s.starts_with("echo $$ > /tmp/tl-lean-call-7-9.pid;"), "{s}");
         assert!(s.contains("/sys/fs/cgroup/memory.events"), "{s}");
         assert!(s.contains("-eq 137") && s.contains("oom-killed:"), "{s}");
-        assert!(s.contains("memory_class heavy") && s.ends_with("exit $rc"), "{s}");
+        assert!(
+            s.contains("memory_class heavy") && s.ends_with("exit $rc"),
+            "{s}"
+        );
     }
 
     #[test]
