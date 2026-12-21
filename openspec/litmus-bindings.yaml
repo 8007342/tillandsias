@@ -736,8 +736,8 @@ specs:
   - litmus:browser-audio-generic-names
   - litmus:browser-ephemeral
   - litmus:browser-open-container-shape
-  - litmus:host-audio-output-only
   - litmus:forge-mcp-call-helper
+  - litmus:host-audio-output-only
   - litmus:host-browser-mcp-lane-socket-shape
   - litmus:host-browser-mcp-shape
   coverage_ratio: 67
