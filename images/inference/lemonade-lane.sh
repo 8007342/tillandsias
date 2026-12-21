@@ -456,6 +456,37 @@ Qwen3-4B-Instruct-2507-GGUF|32768|-b 2048 -ub 512 -ngl 0 -fa on -ctk q8_0 -ctv q
 Qwen4-35B-A3B-GGUF|262144|-b 2048 -ub 512 -ngl 99 --n-cpu-moe 36 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 4 --kv-unified --kv-unified-per-slot 131072 --ctx-checkpoints 32 --cache-ram 8192 --chat-template-kwargs '{"preserve_thinking":true}' --reasoning-budget 4096 --reasoning-budget-message "Budget exhausted; answer now from the reasoning so far."
 RESIDENT
 )
+# Order 2940-tey7 (lenovinha, RTX 3070 Laptop 8 GB, measured 2026-12-17/20;
+#   plan/issues/linux-cuda-small-measurement-2026-12-17.md): a card below 16 GiB,
+#   or one whose size is unknown, takes linux-cuda-small, the list below. The
+#   linux-cuda set does not fit 8 GB, and before this list the experts rungs put
+#   Qwen3-14B beside a 4B there, both spilling to RAM. ONE chat LLM: Qwen3.5-4B-MTP
+#   at 131072 (ctx never reduced; the first OpenCode turn is ~44.6k tokens), every
+#   layer on the card (-ngl 99), the projector in RAM (--no-mmproj-offload): 6.9 GB,
+#   142/255/361 tok/s at 1/2/4 streams. --cache-ram 1024: the default prompt cache
+#   grew a llama-server to 1.85 GB RSS plus 7 GB swap on 13.5 GB RAM; 1024 stayed
+#   flat (yolanda, 3013-ym4n). The 0.6B embedder runs in RAM (-ngl 0): 7.2 GB in all,
+#   embed p90 47 ms.
+TILLANDSIAS_LEMONADE_CUDA_SMALL_RESIDENT_DEFAULT=$(cat <<'RESIDENT'
+Qwen3-Embedding-0.6B-GGUF|8192|-b 2048 -ub 2048 -ngl 0 --parallel 1
+Qwen3.5-4B-MTP-GGUF|131072|-b 2048 -ub 512 -ngl 99 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 4 --kv-unified --cache-ram 1024 --no-mmproj-offload
+RESIDENT
+)
+# Cards below this many MiB, or an unreadable size, take the SMALL list.
+TILLANDSIAS_LANE_CUDA_LARGE_MIN_MIB=${TILLANDSIAS_LANE_CUDA_LARGE_MIN_MIB:-16384}
+
+# The default resident list for this card: linux-cuda's, or linux-cuda-small's
+# when the largest card is below TILLANDSIAS_LANE_CUDA_LARGE_MIN_MIB or unread.
+tillandsias_lemonade_cuda_resident_default() {
+    # TILLANDSIAS_LANE_CUDA_TOTAL_MIB: the card size, read instead of nvidia-smi (tests).
+    _tlc_mib=${TILLANDSIAS_LANE_CUDA_TOTAL_MIB-$("${TILLANDSIAS_LANE_NVIDIA_SMI:-nvidia-smi}" --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null \
+        | awk '$1 + 0 > m { m = $1 + 0 } END { if (m > 0) print m }')}
+    if [ -n "$_tlc_mib" ] && [ "$_tlc_mib" -ge "$TILLANDSIAS_LANE_CUDA_LARGE_MIN_MIB" ]; then
+        printf '%s\n' "$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT"
+    else
+        printf '%s\n' "$TILLANDSIAS_LEMONADE_CUDA_SMALL_RESIDENT_DEFAULT"
+    fi
+}
 # ---------------------------------------------------------------------------
 # LOAD-TIME OFFLOAD NOTE (order 2944-w9ms). After every load the lane sends (the
 # preload above and the re-apply below) it reads llama.cpp's
@@ -614,7 +645,7 @@ tillandsias_lemonade_gated_load() {
 
 tillandsias_lemonade_cuda_residency() {
     _tlr_base="http://${LEMONADE_HOST:-localhost}:$LEMONADE_PORT/api/v1"
-    printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT}" |
+    printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$(tillandsias_lemonade_cuda_resident_default)}" |
         while IFS='|' read -r _tlr_model _tlr_ctx _tlr_args; do
             [ -n "$_tlr_model" ] || continue
             # JSON-escape the args: they carry " (2917-tgbj).
@@ -836,7 +867,7 @@ tillandsias_lemonade_reapply_tick() {
     _tll_now=$(date +%s)
     _tll_next=$(cat "$_tll_dir/next" 2>/dev/null || echo 0)
     [ "$_tll_now" -lt "${_tll_next:-0}" ] && return 0
-    printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT}" \
+    printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$(tillandsias_lemonade_cuda_resident_default)}" \
         | grep '|' > "$_tll_dir/want" || return 0
     _tll_loaded "$_tll_dir/loaded" || return 0
     # lemond is mid-change (loading, evicting): never fight it.
