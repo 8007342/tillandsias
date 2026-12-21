@@ -20,12 +20,12 @@ critical_path:
   - step: "a fresh launch downloads once into the tool cache; a warm launch reuses it; a stale stamp updates without downloading"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-agy-install-cached.lua 2>&1"
     timeout_ms: 120000
-    expected_behavior: "ok:agy-install-cached:4 arms"
+    expected_behavior: "ok:agy-install-cached:6 arms"
 
 observability:
   traces:
     - "@trace spec:default-image"
-  expected_log: "four arms: premise, FRESH, WARM, STALE"
+  expected_log: "six arms: premise, FRESH, WARM, STALE, INSTALLER FAILS, DOWNLOAD FAILS"
   log_fields:
     spec: "default-image"
     test: "agy-install-cached"
