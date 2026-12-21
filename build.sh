@@ -7447,6 +7447,18 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "Litmus bindings reconciliation passed"
 
+    # Order 3038-5jga. Every litmus_tests list in byte order (2793-69kq). The
+    # check lived only in litmus:litmus-bindings-sorted, which the door never
+    # ran, so a PR that appended its binding passed preflight and was evicted
+    # by the land queue before the gate (#2726 and one more, week of
+    # 2026-12-21). As a literal step here, the door runs it too.
+    _step "Checking every litmus_tests list is sorted (2793-69kq)..."
+    if ! _run_lua_decider "scripts/lua/check-litmus-bindings-sorted.lua" 2>&1; then
+        _error "a litmus_tests list is out of byte order, or has a duplicate or a malformed line — see the verdict line above; tillandsias-plan script run scripts/lua/check-litmus-bindings-sorted.lua -- --fix sorts it"
+        exit 1
+    fi
+    _info "Litmus bindings are sorted"
+
     # Order 1397-eppt. CentiColon counts obligations from each spec's `## Status`
     # while tooling reads the litmus registry; 21 pairs disagreed (7 specs
     # counted active that the registry had retired, 3 with no status at all),
