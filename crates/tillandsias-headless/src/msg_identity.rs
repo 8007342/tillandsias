@@ -333,6 +333,48 @@ const PEER_FILE_HEADER: &str = "# Fleet peer record — see plan/fleet/peers/REA
 /// every other key already in the file is kept (1548-cii8 extends this
 /// record). Atomic: temp file then rename.
 pub fn write_peer_file(dir: &Path, host: &str, s: &StoredStatic) -> Result<PathBuf, String> {
+    merge_peer_file(dir, host, |map| {
+        for (k, v) in [
+            ("host", host.to_string()),
+            ("noise_pub", hex(s.keypair.public())),
+            ("noise_fp", s.fingerprint()),
+            ("minted", s.minted.clone()),
+        ] {
+            map.insert(Value::from(k), Value::from(v));
+        }
+    })
+}
+
+/// 3009-tau8: set one field of `<dir>/<host>.yaml` (`Some`) or remove it
+/// (`None`), keeping every other key. `--mesh-login` records `mesh_ip` here
+/// and `--mesh-logout` clears it. Removing from an absent file writes nothing.
+pub fn set_peer_field(
+    dir: &Path,
+    host: &str,
+    key: &str,
+    value: Option<&str>,
+) -> Result<PathBuf, String> {
+    if value.is_none() && !peer_file(dir, host).exists() {
+        return Ok(peer_file(dir, host));
+    }
+    merge_peer_file(dir, host, |map| match value {
+        Some(v) => {
+            map.insert(Value::from("host"), Value::from(host));
+            map.insert(Value::from(key), Value::from(v));
+        }
+        None => {
+            map.remove(Value::from(key));
+        }
+    })
+}
+
+/// Read `<dir>/<host>.yaml` as a mapping (empty when absent), apply `edit`,
+/// and write it back atomically: temp file then rename.
+fn merge_peer_file(
+    dir: &Path,
+    host: &str,
+    edit: impl FnOnce(&mut Mapping),
+) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("peers-dir-create:{}", e.kind()))?;
     let path = peer_file(dir, host);
     let mut map = match std::fs::read(&path) {
@@ -343,14 +385,7 @@ pub fn write_peer_file(dir: &Path, host: &str, s: &StoredStatic) -> Result<PathB
         Err(e) if e.kind() == io::ErrorKind::NotFound => Mapping::new(),
         Err(e) => return Err(format!("peer-file-unreadable:{}", e.kind())),
     };
-    for (k, v) in [
-        ("host", host.to_string()),
-        ("noise_pub", hex(s.keypair.public())),
-        ("noise_fp", s.fingerprint()),
-        ("minted", s.minted.clone()),
-    ] {
-        map.insert(Value::from(k), Value::from(v));
-    }
+    edit(&mut map);
     let body = serde_yaml::to_string(&Value::Mapping(map)).map_err(|_| "peer-file-encode")?;
     let tmp = path.with_extension("yaml.tmp");
     std::fs::write(&tmp, format!("{PEER_FILE_HEADER}{body}"))
@@ -953,6 +988,27 @@ pub fn run(verb: IdentityVerb, peers_flag: Option<&str>, debug: bool) -> i32 {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    /// 3009-tau8: `mesh_ip` is set and cleared without touching any other
+    /// field (the noise keys and fields 1548-cii8 adds stay byte-for-byte),
+    /// and clearing on a host with no record writes nothing.
+    #[test]
+    fn mesh_ip_is_set_and_cleared_keeping_every_other_field() {
+        let t = tempfile::tempdir().unwrap();
+        let p = peer_file(t.path(), "yoga");
+        std::fs::write(&p, "host: yoga\nnoise_pub: ab\nclass_declared: laptop\n").unwrap();
+        set_peer_field(t.path(), "yoga", "mesh_ip", Some("100.96.0.7")).unwrap();
+        let v: Value = serde_yaml::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        assert_eq!(v["mesh_ip"].as_str(), Some("100.96.0.7"));
+        assert_eq!(v["noise_pub"].as_str(), Some("ab"));
+        assert_eq!(v["class_declared"].as_str(), Some("laptop"));
+        set_peer_field(t.path(), "yoga", "mesh_ip", None).unwrap();
+        let v: Value = serde_yaml::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        assert!(v.get("mesh_ip").is_none());
+        assert_eq!(v["class_declared"].as_str(), Some("laptop"));
+        set_peer_field(t.path(), "absent", "mesh_ip", None).unwrap();
+        assert!(!peer_file(t.path(), "absent").exists());
+    }
 
     #[derive(Default)]
     struct MemStore(RefCell<Option<serde_json::Value>>);

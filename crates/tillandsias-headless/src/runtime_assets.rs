@@ -287,6 +287,8 @@ pub(crate) fn image_context_rel(image_name: &str) -> Result<&'static str, String
         // 2055-grzz: the audio studio appliance, built on first use.
         "audio-studio" => Ok("images/audio-studio"),
         "vault" => Ok("images/vault"),
+        // 3009-tau8: the nftables writer --mesh-login runs beside the node.
+        "mesh-fw" => Ok("images/mesh-fw"),
         name if studio_image_id(name).is_some() => Ok("images/studio"),
         other => Err(format!("Unknown image type: {other}")),
     }
@@ -638,5 +640,44 @@ mod tests {
                 std::env::remove_var("XDG_DATA_HOME");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod image_context_parity {
+    // 3029-mfwi: `--mesh-login` failed with "Unknown image type: mesh-fw"
+    // because main.rs image_specs knew the image and this map did not, and
+    // the detached ensure helper resolves through this one.
+    #[test]
+    fn every_image_main_builds_resolves_here() {
+        let main = std::fs::read_to_string(
+            std::path::PathBuf::from(
+                std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+            )
+            .join("src/main.rs"),
+        )
+        .expect("read main.rs");
+        let start = main.find("fn image_specs(").expect("image_specs exists");
+        let body = &main[start..];
+        let end = body.find("\n}\n").expect("image_specs ends");
+        let mut seen = 0;
+        for line in body[..end].lines() {
+            let t = line.trim_start();
+            if !t.starts_with('"') || !t.contains("=> \"images/") {
+                continue;
+            }
+            for name in t.split("=>").next().unwrap().split('|') {
+                let name = name.trim().trim_matches('"');
+                seen += 1;
+                assert!(
+                    super::image_context_rel(name).is_ok(),
+                    "image_specs builds {name} but image_context_rel does not know it"
+                );
+            }
+        }
+        assert!(
+            seen >= 10,
+            "parsed only {seen} image names from image_specs"
+        );
     }
 }

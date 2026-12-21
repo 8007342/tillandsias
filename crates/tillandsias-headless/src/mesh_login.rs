@@ -57,6 +57,22 @@ pub(crate) trait MeshHost {
     fn sleep_secs(&self, s: u64);
     /// The firewall image's tag, built on first use.
     fn fw_image(&self) -> Result<String, String>;
+    /// Set (`Some`) or clear (`None`) `mesh_ip` in this host's
+    /// `plan/fleet/peers/<host>.yaml`, keeping every other field.
+    fn record_mesh_ip(&self, ip: Option<&str>) -> Result<(), String>;
+}
+
+/// Record `ip` in the peer file, or refuse naming the file it could not write.
+fn record_ip(h: &dyn MeshHost, ip: &str, out: &mut dyn Write) -> i32 {
+    match h.record_mesh_ip(Some(ip)) {
+        Ok(()) => 0,
+        Err(e) => refuse(
+            out,
+            &format!("mesh-login:peer-file:{e}"),
+            "the node is up but its Mesh address could not be written to plan/fleet/peers/<host>.yaml",
+            "run `tillandsias --mesh-login` again from the checkout (or set TILLANDSIAS_MSG_PEERS_DIR); a joined node only records its address",
+        ),
+    }
 }
 
 fn args(a: &[&str]) -> Vec<String> {
@@ -157,6 +173,11 @@ fn refuse(out: &mut dyn Write, token: &str, why: &str, remedy: &str) -> i32 {
 /// `--mesh-login`. `accept_terms` is the operator's `--accept-image-terms`.
 pub(crate) fn login(h: &dyn MeshHost, image: &str, accept_terms: bool, out: &mut dyn Write) -> i32 {
     if let Some(ip) = mesh_ip(h) {
+        // A joined node still records its address: this repairs a peer file
+        // an earlier run could not write, and prompts for nothing.
+        if record_ip(h, &ip, out) != 0 {
+            return 1;
+        }
         let _ = writeln!(out, "skip:mesh-login:joined:{ip}");
         return 0;
     }
@@ -354,6 +375,9 @@ fn start_node(h: &dyn MeshHost, image: &str, token: &str, out: &mut dyn Write) -
             );
         }
     }
+    if record_ip(h, &ip, out) != 0 {
+        return 1;
+    }
     let _ = writeln!(out, "ok:mesh-login:joined:{ip}");
     0
 }
@@ -373,6 +397,14 @@ pub(crate) fn logout(h: &dyn MeshHost, out: &mut dyn Write) -> i32 {
             &format!("mesh-logout:vault:{e}"),
             "the node is removed but the token is still in Vault",
             "start Tillandsias so its Vault is up, then run `tillandsias --mesh-logout` again",
+        );
+    }
+    if let Err(e) = h.record_mesh_ip(None) {
+        return refuse(
+            out,
+            &format!("mesh-logout:peer-file:{e}"),
+            "the node and its token are removed but mesh_ip is still in plan/fleet/peers/<host>.yaml",
+            "run `tillandsias --mesh-logout` again from the checkout (or set TILLANDSIAS_MSG_PEERS_DIR)",
         );
     }
     let _ = writeln!(out, "ok:mesh-logout:removed");
@@ -442,6 +474,11 @@ impl MeshHost for LiveHost {
     fn fw_image(&self) -> Result<String, String> {
         crate::mesh_fw_image(self.store.debug)
     }
+    fn record_mesh_ip(&self, ip: Option<&str>) -> Result<(), String> {
+        let dir = crate::msg_identity::peers_dir(None)?;
+        let host = tillandsias_msg::store::local_host_label();
+        crate::msg_identity::set_peer_field(&dir, &host, "mesh_ip", ip).map(|_| ())
+    }
 }
 
 /// The binary's entry for the three flags. Returns the exit code.
@@ -480,6 +517,9 @@ mod tests {
         calls: RefCell<Vec<(Vec<String>, Option<String>)>>,
         joined: RefCell<bool>,
         reads: RefCell<u32>,
+        /// What `record_mesh_ip` last wrote; `peer_fails` makes it refuse.
+        peer_ip: RefCell<Option<String>>,
+        peer_fails: bool,
         wipe_firewall: bool,
         token_line: String,
     }
@@ -544,6 +584,13 @@ mod tests {
         fn sleep_secs(&self, _: u64) {}
         fn fw_image(&self) -> Result<String, String> {
             Ok("localhost/tillandsias-mesh-fw:test".into())
+        }
+        fn record_mesh_ip(&self, ip: Option<&str>) -> Result<(), String> {
+            if self.peer_fails {
+                return Err("no-peers-dir".into());
+            }
+            *self.peer_ip.borrow_mut() = ip.map(str::to_string);
+            Ok(())
         }
     }
 
@@ -655,6 +702,35 @@ mod tests {
         assert_eq!(*f.reads.borrow(), 0);
     }
 
+    /// 3009-tau8 spec: the node's Mesh address is recorded as `mesh_ip` in
+    /// the peer file, on a fresh join and on a second run alike.
+    #[test]
+    fn a_join_records_mesh_ip_in_the_peer_file() {
+        let f = fake();
+        let (rc, out) = run_login(&f, true);
+        assert_eq!(rc, 0, "{out}");
+        assert_eq!(f.peer_ip.borrow().as_deref(), Some("100.96.0.7"));
+        let g = fake();
+        *g.joined.borrow_mut() = true;
+        assert_eq!(run_login(&g, false).0, 0);
+        assert_eq!(g.peer_ip.borrow().as_deref(), Some("100.96.0.7"));
+    }
+
+    #[test]
+    fn an_unwritable_peer_file_is_refused_not_reported_joined() {
+        let f = Fake {
+            peer_fails: true,
+            ..fake()
+        };
+        let (rc, out) = run_login(&f, true);
+        assert_ne!(rc, 0);
+        assert!(
+            out.contains("refused:mesh-login:peer-file:no-peers-dir"),
+            "{out}"
+        );
+        assert!(!out.contains("ok:mesh-login:joined"), "{out}");
+    }
+
     #[test]
     fn unaccepted_image_terms_pull_nothing_and_refuse() {
         let f = fake();
@@ -693,6 +769,7 @@ mod tests {
         let mut out = Vec::new();
         assert_eq!(logout(&f, &mut out), 0);
         assert!(!f.vault.borrow().contains_key(MESH_NODE_PATH));
+        assert_eq!(*f.peer_ip.borrow(), None, "mesh_ip must be cleared");
         let calls = f.calls.borrow();
         for p in [&["rm", "--force"][..], &["pod", "rm"], &["volume", "rm"]] {
             assert!(
