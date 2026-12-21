@@ -809,7 +809,7 @@ pub fn call(
                 .cloned()
                 .chain(d11_inputs.iter().cloned())
                 .collect(),
-            seed: job.seed + i as u64,
+            seed: Some(job.seed + i as u64),
             prompt: job.prompt.clone(),
             negative_prompt: job.negative_prompt.clone(),
             tier: Some(job.tier.tier.clone()),

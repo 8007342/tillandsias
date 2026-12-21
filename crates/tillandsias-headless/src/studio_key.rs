@@ -458,7 +458,7 @@ pub fn provenance_record(
         workflow: None,
         models: weights(),
         inputs: inputs.to_vec(),
-        seed: 0,
+        seed: None,
         prompt: String::new(),
         negative_prompt: String::new(),
         tier: None,
