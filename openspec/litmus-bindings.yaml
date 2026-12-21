@@ -1294,6 +1294,7 @@ specs:
   - litmus:studio-puck-commits-page-data-through-the-front
   - litmus:studio-saves-pass-one-guard-and-are-committed
   - litmus:studio-tina-commits-a-document-through-the-front
+  - litmus:toolchain-prepare-blender
   - litmus:web-audio-serving
   coverage_ratio: 0
   last_verified: null

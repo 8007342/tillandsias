@@ -326,6 +326,9 @@ COPY cli/flutter /opt/agents/tillandsias-cli/bin/flutter
 # 2959-c7x8: `lean`, `lake`, `elan` and `lean-mcp` run in the opt-in tillandsias-lean
 # sibling image, prepared on first use; one Lua front, the name picks the program.
 COPY cli/lean /opt/agents/tillandsias-cli/bin/lean
+# 3037-sp91: `blender-python` runs Blender (bpy 5.3) in the opt-in tillandsias-blender
+# sibling image, prepared on first use; else a bpy venv in the project cache.
+COPY cli/blender-python /opt/agents/tillandsias-cli/bin/blender-python
 # 2998-pend: answers MCP while that image is prepared, from the pinned server's own replies.
 COPY cli/lean-mcp-front.lua cli/lean-mcp-snapshot.jsonl /usr/local/lib/tillandsias/
 # 2005-ccli: content-addressed per-project stage cache (python3, no privilege).
@@ -358,6 +361,7 @@ RUN chmod +x /opt/agents/tillandsias-cli/bin/* \
     && ln -sf /opt/agents/tillandsias-cli/bin/lean /usr/local/bin/lake \
     && ln -sf /opt/agents/tillandsias-cli/bin/lean /usr/local/bin/elan \
     && ln -sf /opt/agents/tillandsias-cli/bin/lean /usr/local/bin/lean-mcp \
+    && ln -sf /opt/agents/tillandsias-cli/bin/blender-python /usr/local/bin/blender-python \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-cache /usr/local/bin/tillandsias-cache \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-impact /usr/local/bin/tillandsias-impact \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-trust /usr/local/bin/tillandsias-trust \
