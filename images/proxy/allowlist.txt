@@ -313,3 +313,48 @@ cdn-lfs-eu-1.hf.co
 .within-temptation.com
 .disturbed1.com
 
+# --- Lean research (order 3032-ysrq) ---
+# Approved by the operator 2026-12-21 to the coordinator (macuahuitl-fedora),
+# "the full list": read-only HTTPS for Lean research in every forge (there is
+# no per-project allowlist yet). EXACT hosts, no leading dot. This reverses
+# the 2026-12-19 note in registries.txt for loogle.lean-lang.org and adds
+# leansearch.net: remote premise search is reachable through the proxy now,
+# though the Lean MCP's own remote tools stay off (LEAN_MCP_DISABLED_TOOLS).
+# www.doi.org, isa-afp.org and mizar.uwb.edu.pl are the redirect targets of
+# doi.org, www.isa-afp.org and mizar.org (measured on macuahuitl: those reset
+# without them). idp.springer.com, Springer's auth redirect, stays off.
+# Papers
+arxiv.org
+export.arxiv.org
+www.alphaxiv.org
+openreview.net
+proceedings.iclr.cc
+papers.nips.cc
+aclanthology.org
+link.springer.com
+doi.org
+www.doi.org
+www.semanticscholar.org
+api.semanticscholar.org
+# Lean and Mathlib
+lean-lang.org
+loogle.lean-lang.org
+leansearch.net
+www.leanexplore.com
+leanprover.zulipchat.com
+# Problems and mathematics
+www.erdosproblems.com
+oeis.org
+mathoverflow.net
+zbmath.org
+www.claymath.org
+# Other proof assistants
+www.isa-afp.org
+isa-afp.org
+isabelle.in.tum.de
+mizar.org
+mizar.uwb.edu.pl
+rocq-prover.org
+# Our own site
+lean.tlatoani.net
+
