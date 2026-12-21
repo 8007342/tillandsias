@@ -18,12 +18,29 @@ fn exe(d: &Path) -> PathBuf {
     ))
 }
 
-/// A link, not a copy: a copy made while another test forks can be "text file
-/// busy" when started. Every stub removes it before writing that path.
+/// ORDER 3039-xhf3: writing an executable excludes starting a process. A
+/// child forked by one test thread inherits, until it execs, every fd open in
+/// the test process, so an executable another thread is still writing has a
+/// writer in that child, and starting the executable then fails with ETXTBSY
+/// ("Text file busy"). Measured on yoga 2026-12-21 with TMPDIR on another
+/// filesystem than target/ (the link below fails, so the binary is copied):
+/// 15 of 20 parallel runs under load failed, at the spawn in next_order and in
+/// two_stale_callers, as in the v56.12.21.1 gate. A rename does not help: the
+/// inherited fd is on the same file. Writers take this lock exclusively,
+/// spawns share it, so no fork happens while an executable is open for writing.
+static EXEC_WRITES: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+fn writing_an_executable() -> std::sync::RwLockWriteGuard<'static, ()> {
+    EXEC_WRITES.write().unwrap_or_else(|p| p.into_inner())
+}
+
+/// A link where the filesystem allows one; otherwise a copy, made under
+/// [`EXEC_WRITES`]. Every stub removes it before writing that path.
 fn place_binary(at: &Path) {
     std::fs::create_dir_all(at.parent().expect("parent")).expect("dir");
     let this = env!("CARGO_BIN_EXE_tillandsias-plan");
     if std::fs::hard_link(this, at).is_err() {
+        let _w = writing_an_executable();
         std::fs::copy(this, at).expect("binary");
     }
 }
@@ -67,8 +84,14 @@ fn next_order(bin: &Path, d: &Path, env: &[(&str, &str)]) -> Output {
         cmd.env_remove(k);
     }
     cmd.envs(env.iter().copied())
-        .output()
-        .expect("run tillandsias-plan")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // The fork happens under the shared lock; the child's run does not hold it.
+    let child = {
+        let _r = EXEC_WRITES.read().unwrap_or_else(|p| p.into_inner());
+        cmd.spawn().expect("run tillandsias-plan")
+    };
+    child.wait_with_output().expect("wait for tillandsias-plan")
 }
 
 fn assert_refused(out: &Output) {
@@ -106,6 +129,8 @@ mod with_a_stub_cargo {
         let body = format!(
             "#!/bin/sh\nPATH=/usr/bin:/bin\necho \"$@\" >> builds\nE=target/release/tillandsias-plan\n{build}"
         );
+        // The stub is an executable the child will start: written under the lock.
+        let _w = writing_an_executable();
         std::fs::write(&p, body).expect("stub");
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     }
