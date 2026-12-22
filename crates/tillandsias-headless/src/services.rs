@@ -155,15 +155,28 @@ pub(crate) fn build_run_args(
     args
 }
 
-/// The enclave containers a service may need, the port it listens on, and
-/// the variable that carries its IP URL (3054-bviw).
-const ENDPOINTS: &[(&str, u16, &str)] = &[
-    (
-        crate::inference_freshness::INFERENCE_CONTAINER,
-        13305,
-        "TILLANDSIAS_INFERENCE_URL",
-    ),
-    ("tillandsias-proxy", 3128, "TILLANDSIAS_PROXY_URL"),
+/// One enclave endpoint a service may need: the container that
+/// serves it, the port it listens on, and the variable that carries its IP
+/// URL (3054-bviw, 3060-g5bw).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Endpoint {
+    pub container: &'static str,
+    pub port: u16,
+    pub var: &'static str,
+}
+
+/// The endpoint table. A new host endpoint is one row here.
+const ENDPOINTS: &[Endpoint] = &[
+    Endpoint {
+        container: crate::inference_freshness::INFERENCE_CONTAINER,
+        port: 13305,
+        var: "TILLANDSIAS_INFERENCE_URL",
+    },
+    Endpoint {
+        container: "tillandsias-proxy",
+        port: 3128,
+        var: "TILLANDSIAS_PROXY_URL",
+    },
 ];
 
 /// The service's environment: the proxy variables every toolchain container
@@ -179,8 +192,21 @@ fn service_env_args() -> Vec<String> {
 /// `--env NAME=http://<ip>:<port>` for each endpoint whose IP is known; an
 /// endpoint that is not running is left out, never given a guessed address.
 pub(crate) fn endpoint_env_args(ip_of: &dyn Fn(&str) -> Option<std::net::IpAddr>) -> Vec<String> {
+    endpoint_env_args_from(ENDPOINTS, ip_of)
+}
+
+/// [`endpoint_env_args`] over a given table.
+pub(crate) fn endpoint_env_args_from(
+    table: &[Endpoint],
+    ip_of: &dyn Fn(&str) -> Option<std::net::IpAddr>,
+) -> Vec<String> {
     let mut args = Vec::new();
-    for (container, port, var) in ENDPOINTS {
+    for Endpoint {
+        container,
+        port,
+        var,
+    } in table
+    {
         if let Some(ip) = ip_of(container) {
             let host = match ip {
                 std::net::IpAddr::V6(v6) => format!("[{v6}]"),
@@ -920,6 +946,56 @@ memory_mib = 16384
         assert_eq!(
             forge_state_from(false, "", "Error: cannot connect to Podman"),
             ForgeState::Unknown
+        );
+    }
+
+    /// 3060-g5bw: the endpoint table is the only code path. A row whose
+    /// container is not running adds no variable and no error; a running one
+    /// adds http://<ip>:<port>, in table order.
+    #[test]
+    fn an_endpoint_row_yields_a_url_only_when_its_container_runs() {
+        let table = [
+            Endpoint {
+                container: "c-up",
+                port: 8080,
+                var: "T_UP_URL",
+            },
+            Endpoint {
+                container: "c-down",
+                port: 9090,
+                var: "T_DOWN_URL",
+            },
+            Endpoint {
+                container: "c-up-too",
+                port: 7070,
+                var: "T_UP_TOO_URL",
+            },
+        ];
+        let ip_of = |c: &str| match c {
+            "c-up" => Some("10.0.42.40".parse().unwrap()),
+            "c-up-too" => Some("10.0.42.41".parse().unwrap()),
+            _ => None,
+        };
+        assert_eq!(
+            endpoint_env_args_from(&table, &ip_of),
+            [
+                "--env",
+                "T_UP_URL=http://10.0.42.40:8080",
+                "--env",
+                "T_UP_TOO_URL=http://10.0.42.41:7070"
+            ]
+        );
+        assert!(endpoint_env_args_from(&table, &|_: &str| None).is_empty());
+        // The production table is that path too: the two variables of 3054.
+        let all = endpoint_env_args(&|_: &str| Some("10.0.42.9".parse().unwrap()));
+        assert_eq!(
+            all,
+            [
+                "--env",
+                "TILLANDSIAS_INFERENCE_URL=http://10.0.42.9:13305",
+                "--env",
+                "TILLANDSIAS_PROXY_URL=http://10.0.42.9:3128"
+            ]
         );
     }
 
