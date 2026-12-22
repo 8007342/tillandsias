@@ -4,6 +4,12 @@
 --
 -- 1 The program must be one this image serves: lean, lake, elan, lean-lsp-mcp.
 --   (Its front doors only: `lake env` runs anything; the container confines.)
+--   Except under the SERVICE entry (tillandsias-lean-service, order 3043-bfsk):
+--   the host runs it only for a project's committed [[services]] command,
+--   which it read from the mirror and validated, so the command is admitted
+--   whatever program it names, as an absolute path. The mode is set by that
+--   entry alone; tillandsias-lean clears TILLANDSIAS_LEAN_ENTRY, so a one-shot
+--   cannot open it, and no one-shot can run the service entry (step 1).
 -- 2 ELAN_HOME is PER PROJECT (on the project cache). The image's pinned
 --   toolchain is linked in; links whose target is gone (an image bump) are
 --   removed, and a default naming a missing toolchain is reset. Toolchains are
@@ -67,7 +73,12 @@ local CAP_GB = tonumber(env("TILLANDSIAS_LEAN_CACHE_CAP_GB", "5")) or 5
 local NEED_MIB = tonumber(env("TILLANDSIAS_LEAN_PROJECT_NEED_MIB", "8192")) or 8192
 
 local prog = arg[1]
-if not PROGRAMS[prog or ""] then
+if env("TILLANDSIAS_LEAN_ENTRY", "") == "service" then
+    if prog == nil or prog:sub(1, 1) ~= "/" then
+        refuse("service-program:" .. tostring(prog),
+            "a [[services]] command starts with an absolute path to the program")
+    end
+elseif not PROGRAMS[prog or ""] then
     refuse("program:" .. tostring(prog), "this image runs lean, lake, elan or lean-lsp-mcp")
 end
 
