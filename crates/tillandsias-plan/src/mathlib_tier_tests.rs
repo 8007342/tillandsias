@@ -57,6 +57,10 @@ fn a_lemma_query_returns_the_mathlib_hit_and_sends_a_v1_search() {
     assert_eq!(asked["v"], 1);
     assert_eq!(asked["kind"], "search");
     assert_eq!(asked["query"], "card_le_card");
+    assert_eq!(
+        asked["mode"], "hybrid",
+        "the one mode that refuses when Mathlib lacks it"
+    );
     assert_eq!(v["status"], "ok", "{v}");
     assert_eq!(v["hits"][0]["name"], "Multiset.card_le_card");
     assert_eq!(v["hits"][0]["score"], 0.95);

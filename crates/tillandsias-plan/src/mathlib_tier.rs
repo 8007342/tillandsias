@@ -99,7 +99,9 @@ pub fn tier(root: &Path, query: &str) -> Option<serde_json::Value> {
 /// [`tier`] against an explicit service address.
 pub fn tier_at(root: &Path, query: &str, addr: &str) -> Option<serde_json::Value> {
     let pinned = manifest_commit(root)?;
-    let request = serde_json::json!({"v": PROTOCOL_V, "kind": "search", "query": query, "k": K});
+    // hybrid, explicitly: the only mode that refuses (no-confident-hit) when Mathlib
+    // lacks the thing asked about; `text` never refuses (PROTOCOL.md, lean-forge).
+    let request = serde_json::json!({"v": PROTOCOL_V, "kind": "search", "query": query, "k": K, "mode": "hybrid"});
     Some(judge(&pinned, addr, ask(addr, &request)))
 }
 
