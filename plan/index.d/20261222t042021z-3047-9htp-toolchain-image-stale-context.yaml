@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: toolchain-prepare-rebuilds-an-image-whose-context-changed-within-one-version
+    order: 3047-9htp
+    title: "p2: toolchain.prepare rebuilds a toolchain image whose build context changed within one VERSION"
+    status: in_progress
+    kind: fix
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3043-bfsk, 3040-3hhg]
+    unscoreable: "pinned by toolchain_exec unit tests over the PrepareHost seam"
+    verifiable_closure: "On today's code toolchain.prepare answers ready whenever localhost/tillandsias-<toolchain>:v<VERSION> exists, so changing images/lean/* without bumping VERSION leaves the stale image in use (3043-bfsk's tillandsias-lean-service never reached a host that had already built that tag). After: prepare answers ready only when the tagged image's io.tillandsias.image.source-digest label equals the digest of the current embedded context; otherwise it starts the build, which the image-ensure path already rebuilds on a label mismatch. services.ensure refuses a stale image the same way, pointing at toolchain.prepare."
+    context: "Coordinator macuahuitl-fedora 2026-12-22, after the 3043-bfsk entry was missing from an existing lean image."
+    exit_criteria:
+      - "A unit test: an image present with a source digest other than the current context's makes prepare start a build, not answer ready (fails on today's code, which answers ready); a present image with the current digest is ready with no build."
+      - "An image whose digest cannot be read (no label) is treated as stale; a context whose digest cannot be computed keeps today's answer."
+    events:
+      - type: filed
+        ts: "2026-12-22T04:20:21Z"
+        host: yoga
+        summary: "Filed at the coordinator's request."

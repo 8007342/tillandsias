@@ -100,7 +100,7 @@ const MAX_ARG_BYTES: usize = 4096;
 /// socket's 4 MiB line cap.
 const OUT_CHUNK: usize = 32 * 1024;
 
-fn image_tag(toolchain: &str) -> String {
+pub(crate) fn image_tag(toolchain: &str) -> String {
     crate::versioned_image_tag(toolchain, crate::VERSION.trim())
 }
 
@@ -152,12 +152,52 @@ impl PrepareSlots {
 
 static PREPARING: PrepareSlots = PrepareSlots::new();
 
-fn image_present(tag: &str) -> Result<bool, String> {
+pub(crate) fn image_present(tag: &str) -> Result<bool, String> {
     let out = crate::podman_command()
         .args(["image", "exists", tag])
         .output_bounded(Duration::from_secs(10))
         .map_err(|_| "runtime_unavailable: podman did not answer (image exists)".to_string())?;
     Ok(out.status.success())
+}
+
+/// 3047-9htp: the source digest an image was built from (its
+/// `io.tillandsias.image.source-digest` label); `None` when podman has no such
+/// image or the image carries no label.
+fn image_source_digest(tag: &str) -> Option<String> {
+    let format = format!(
+        "{{{{index .Labels \"{}\"}}}}",
+        tillandsias_core::image_builder::SOURCE_DIGEST_LABEL
+    );
+    let out = crate::podman_command()
+        .args(["image", "inspect", "--format", &format, tag])
+        .output_bounded(Duration::from_secs(10))
+        .ok()?;
+    let label = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !label.is_empty() && label != "<no value>").then_some(label)
+}
+
+/// 3047-9htp: whether a present image is the one the current context builds.
+/// A context whose digest cannot be computed keeps the old answer (current);
+/// an image with no readable label is stale.
+fn image_is_current(image_digest: Option<&str>, context_digest: Option<&str>) -> bool {
+    match context_digest {
+        None => true,
+        Some(want) => image_digest == Some(want),
+    }
+}
+
+/// 3047-9htp: the toolchain's image exists AND was built from the current
+/// embedded context (a Containerfile change within one VERSION makes it stale).
+pub(crate) fn image_ready(toolchain: &str, debug: bool) -> Result<bool, String> {
+    let tag = image_tag(toolchain);
+    if !image_present(&tag)? {
+        return Ok(false);
+    }
+    let host = LiveHost { debug };
+    Ok(image_is_current(
+        host.image_source_digest(&tag).as_deref(),
+        host.current_digest(toolchain).as_deref(),
+    ))
 }
 
 /// What prepare does next, decided from the failure marker an earlier build
@@ -210,6 +250,8 @@ fn prepare_action(
 /// What prepare needs from the host; the tests fake it.
 trait PrepareHost {
     fn image_present(&self, tag: &str) -> Result<bool, String>;
+    /// 3047-9htp: the source digest the present image was built from.
+    fn image_source_digest(&self, tag: &str) -> Option<String>;
     fn marker(&self, toolchain: &str) -> Option<crate::image_ensure_marker::FailureMarker>;
     fn clear_marker(&self, toolchain: &str);
     fn current_digest(&self, toolchain: &str) -> Option<String>;
@@ -229,6 +271,9 @@ struct LiveHost {
 impl PrepareHost for LiveHost {
     fn image_present(&self, tag: &str) -> Result<bool, String> {
         image_present(tag)
+    }
+    fn image_source_digest(&self, tag: &str) -> Option<String> {
+        image_source_digest(tag)
     }
     fn marker(&self, toolchain: &str) -> Option<crate::image_ensure_marker::FailureMarker> {
         crate::image_ensure_marker_dir()
@@ -288,11 +333,19 @@ fn prepare_with(
     let tag = image_tag(toolchain);
     let mut slot = preparing.lock().unwrap_or_else(|p| p.into_inner());
     match host.image_present(&tag) {
-        Ok(true) => {
+        // 3047-9htp: ready only if it was built from the current context; a
+        // stale one is rebuilt below (the ensure path rebuilds on a label
+        // mismatch).
+        Ok(true)
+            if image_is_current(
+                host.image_source_digest(&tag).as_deref(),
+                host.current_digest(toolchain).as_deref(),
+            ) =>
+        {
             *slot = None;
             return json!({"state": "ready", "image": tag});
         }
-        Ok(false) => {}
+        Ok(_) => {}
         Err(reason) => return json!({"state": "failed", "reason": reason}),
     }
     let marker = host.marker(toolchain);
@@ -598,7 +651,7 @@ pub(crate) fn web_build_argv(argv: &[String]) -> Option<Vec<String>> {
 }
 
 /// The forge's tool-cache volume, read from the LIVE forge's mounts.
-fn forge_cache_volume(forge_id: &str) -> Result<String, String> {
+pub(crate) fn forge_cache_volume(forge_id: &str) -> Result<String, String> {
     let out = crate::podman_command()
         .args(["inspect", "--type", "container", forge_id])
         .output_bounded(Duration::from_secs(10))
@@ -768,6 +821,14 @@ pub(crate) fn build_pool_start_args(
         forge_id,
         proxy_env,
     );
+    // 3045-em32: the pool holds several calls, so it gets the pool's memory,
+    // not one session's.
+    let pool_memory = format!("--memory={}", lean_pool_limit(host_mem_total_bytes()));
+    for a in args.iter_mut() {
+        if a.starts_with("--memory=") {
+            *a = pool_memory.clone();
+        }
+    }
     // Detached instead of interactive; the entry is replaced by an idle
     // process, so the image's per-call setup runs in each exec.
     let entry = args.pop();
@@ -936,7 +997,7 @@ const LEAN_POOL_CALL_MIB: u64 = 5 * 1024;
 /// How many normal calls the pool runs at once: its memory over
 /// [`LEAN_POOL_CALL_MIB`], at least one.
 pub(crate) fn lean_pool_slots(mem_total_bytes: Option<u64>) -> usize {
-    let limit = lean_memory_limit(mem_total_bytes);
+    let limit = lean_pool_limit(mem_total_bytes);
     let mib: u64 = limit.trim_end_matches('m').parse().unwrap_or(16 * 1024);
     usize::try_from(mib / LEAN_POOL_CALL_MIB)
         .unwrap_or(1)
@@ -1013,19 +1074,20 @@ fn ensure_lean_pool(pool: &str, forge_id: &str, start: &[String]) -> Result<(), 
     if watched.insert(pool.to_string()) {
         let (pool, forge) = (pool.to_string(), forge_id.to_string());
         std::thread::spawn(move || {
-            // Blocks until the forge exits (or is already gone), in bounded
-            // hour-long waits: a wait that returns before its bound, for any
-            // reason, ends the forge's watch.
+            // Blocks until the forge is gone, in bounded hour-long waits. A
+            // wait that returns early (podman erred) re-arms unless the
+            // forge's own state says it is gone (3051-bn5c).
             const BOUND: Duration = Duration::from_secs(3600);
-            loop {
-                let began = Instant::now();
-                let _ = crate::podman_command()
-                    .args(["wait", &forge])
-                    .output_bounded(BOUND);
-                if began.elapsed() < BOUND {
-                    break;
-                }
-            }
+            crate::services::watch_until_gone(
+                || {
+                    let _ = crate::podman_command()
+                        .args(["wait", &forge])
+                        .output_bounded(BOUND);
+                },
+                || crate::services::forge_state(&forge),
+                || false,
+                Duration::from_secs(5),
+            );
             let _ = crate::podman_command()
                 .args(["rm", "--force", "--time", "0", &pool])
                 .output_bounded(Duration::from_secs(30));
@@ -1061,10 +1123,38 @@ pub(crate) fn lean_memory_limit(mem_total_bytes: Option<u64>) -> String {
     format!("{}m", (limit / MIB).max(1024))
 }
 
+/// 3045-em32: the memory of the forge's shared lean pool, which runs
+/// [`lean_pool_slots`] normal calls at once: the larger of the session limit
+/// ([`lean_memory_limit`]) and half the host, so a big host runs more calls
+/// (64 GB: 32 GiB, six) and a small one keeps today's figure. Unknown
+/// memory: the session limit.
+pub(crate) fn lean_pool_limit(mem_total_bytes: Option<u64>) -> String {
+    const MIB: u64 = 1024 * 1024;
+    let session = memory_arg_bytes(&lean_memory_limit(mem_total_bytes));
+    let half = mem_total_bytes.map_or(0, |t| t / 2);
+    format!("{}m", (session.max(half) / MIB).max(1024))
+}
+
+/// 3044-77rg: what the job queue's heavy class may grow to on a host with
+/// `total` bytes: its ceiling from `job_classes.toml`, so a heavy one-shot
+/// and a queued heavy job agree on one size.
+fn queue_heavy_ceiling_mib(total: u64) -> Option<u64> {
+    let host = crate::job_queue::HostFigures {
+        mem_total: total,
+        forge_slots: 1,
+    };
+    crate::job_queue::class_limits(&crate::job_queue::Policy::shipped(), host)
+        .into_iter()
+        .find(|c| c.name == "heavy")
+        .map(|c| c.ceiling >> 20)
+}
+
 /// 3023-hik5: the memory of one lean session. Normal keeps
-/// [`lean_memory_limit`]; heavy takes three quarters of the host with no
-/// 16 GiB ceiling (leanchecker was OOM-killed at 16 GiB on a 62 GB host); an
-/// explicit request is clamped to that same three quarters. Unknown host
+/// [`lean_memory_limit`]; heavy takes the job queue's heavy ceiling (3044-77rg;
+/// before, three quarters of the host, above what the queue reserves), never
+/// less than a normal session, with
+/// no 16 GiB cap (leanchecker was OOM-killed at 16 GiB on a 62 GB host); an
+/// explicit request wins and is clamped to three quarters. Unknown host
 /// memory: every kind falls back to the default.
 pub(crate) fn lean_memory_for(mem_total_bytes: Option<u64>, memory: LeanMemory) -> String {
     const MIB: u64 = 1024 * 1024;
@@ -1074,7 +1164,12 @@ pub(crate) fn lean_memory_for(mem_total_bytes: Option<u64>, memory: LeanMemory) 
     let most = total / 4 * 3 / MIB;
     let mib = match memory {
         LeanMemory::Normal => return lean_memory_limit(Some(total)),
-        LeanMemory::Heavy => most,
+        // Never below a normal session: on a small host the queue's heavy
+        // ceiling (half the host) is under the session's three quarters.
+        LeanMemory::Heavy => queue_heavy_ceiling_mib(total)
+            .unwrap_or(most)
+            .max(memory_arg_bytes(&lean_memory_limit(Some(total))) / MIB)
+            .min(most),
         LeanMemory::Mib(m) => m.min(most),
     };
     format!("{}m", mib.max(1024))
@@ -1578,6 +1673,8 @@ mod tests {
     struct FakeHost {
         marker: RefCell<Option<FailureMarker>>,
         digest: String,
+        /// 3047-9htp: the present image's source digest; None: no image.
+        present: Option<String>,
         spawns: Cell<usize>,
         cleared: Cell<usize>,
         outcome: Result<(), String>,
@@ -1588,6 +1685,7 @@ mod tests {
             Self {
                 marker: RefCell::new(marker),
                 digest: "sha256:inputs".into(),
+                present: None,
                 spawns: Cell::new(0),
                 cleared: Cell::new(0),
                 outcome,
@@ -1597,7 +1695,10 @@ mod tests {
 
     impl PrepareHost for FakeHost {
         fn image_present(&self, _tag: &str) -> Result<bool, String> {
-            Ok(false)
+            Ok(self.present.is_some())
+        }
+        fn image_source_digest(&self, _tag: &str) -> Option<String> {
+            self.present.clone().filter(|d| !d.is_empty())
         }
         fn marker(&self, _toolchain: &str) -> Option<FailureMarker> {
             self.marker.borrow().clone()
@@ -1636,6 +1737,38 @@ mod tests {
 
     fn flutter(force: bool) -> Value {
         json!({"toolchain": "flutter", "force": force})
+    }
+
+    /// 3047-9htp: an image built from an older context (same VERSION tag) is
+    /// rebuilt, not reported ready. Red before: prepare answered ready for any
+    /// present tag, so images/lean/* changes never reached a host that had
+    /// built that VERSION (3043-bfsk's service entry, macuahuitl).
+    #[test]
+    fn toolchain_prepare_rebuilds_an_image_whose_context_changed() {
+        static SLOT_STALE: PrepareSlots = PrepareSlots::new();
+        let mut host = FakeHost::new(None, Ok(()));
+        host.present = Some("sha256:older-inputs".into());
+        let reply = prepare_with(&flutter(false), &host, &SLOT_STALE, NOW);
+        assert_ne!(reply["state"], "ready", "{reply}");
+        assert_eq!(host.spawns.get(), 1, "a stale image is rebuilt: {reply}");
+
+        static SLOT_UNLABELLED: PrepareSlots = PrepareSlots::new();
+        let mut host = FakeHost::new(None, Ok(()));
+        host.present = Some(String::new());
+        prepare_with(&flutter(false), &host, &SLOT_UNLABELLED, NOW);
+        assert_eq!(host.spawns.get(), 1, "an image with no label is stale");
+
+        static SLOT_CURRENT: PrepareSlots = PrepareSlots::new();
+        let mut host = FakeHost::new(None, Ok(()));
+        host.present = Some("sha256:inputs".into());
+        let reply = prepare_with(&flutter(false), &host, &SLOT_CURRENT, NOW);
+        assert_eq!(reply["state"], "ready", "{reply}");
+        assert_eq!(host.spawns.get(), 0, "a current image is not rebuilt");
+
+        // No computable context digest: today's answer.
+        assert!(image_is_current(Some("sha256:x"), None));
+        assert!(image_is_current(None, None));
+        assert!(!image_is_current(None, Some("sha256:x")));
     }
 
     /// 1776-v1t4: after a failed build, prepare answers from the marker and
@@ -1922,8 +2055,24 @@ mod tests {
         assert_eq!(lean_memory_limit(Some(4 * GIB)), "3072m");
         // 3023-hik5: heavy goes to three quarters with no ceiling; an explicit
         // request is clamped to it; normal is unchanged.
+        // 3044-77rg: heavy is the queue's heavy ceiling on the host, below the
+        // three quarters it took before (47616m here, 47929 MiB on macuahuitl).
         let heavy = lean_memory_for(Some(62 * GIB), LeanMemory::Heavy);
-        assert_eq!(heavy, "47616m");
+        let queue = crate::job_queue::class_limits(
+            &crate::job_queue::Policy::shipped(),
+            crate::job_queue::HostFigures {
+                mem_total: 62 * GIB,
+                forge_slots: 1,
+            },
+        )
+        .into_iter()
+        .find(|c| c.name == "heavy")
+        .expect("a heavy class")
+        .ceiling;
+        assert_eq!(heavy, format!("{}m", queue >> 20));
+        assert_eq!(heavy, "31744m", "half of 62 GiB: the queue's 50% cap");
+        let on_64 = memory_arg_bytes(&lean_memory_for(Some(64 * GIB), LeanMemory::Heavy));
+        assert!(on_64 < 47_929 << 20, "{on_64}");
         assert_eq!(
             lean_memory_for(Some(62 * GIB), LeanMemory::Normal),
             "16384m"
@@ -2420,7 +2569,14 @@ mod tests {
     #[test]
     fn a_full_pool_sends_the_next_call_to_a_one_shot_container() {
         const GIB: u64 = 1 << 30;
-        assert_eq!(lean_pool_slots(Some(64 * GIB)), 3);
+        // 3045-em32: the pool scales with the host (half of it on a big one).
+        assert_eq!(lean_pool_slots(Some(64 * GIB)), 6);
+        assert_eq!(lean_pool_limit(Some(64 * GIB)), "32768m");
+        assert_eq!(
+            lean_memory_limit(Some(64 * GIB)),
+            "16384m",
+            "a session is unchanged"
+        );
         assert_eq!(lean_pool_slots(None), 3);
         assert_eq!(lean_pool_slots(Some(14 * GIB)), 2);
         assert_eq!(lean_pool_slots(Some(4 * GIB)), 1);
@@ -2543,10 +2699,14 @@ mod tests {
         );
         assert!(j.contains(&format!("--name {pool}")), "{j}");
         assert!(j.contains("tillandsias.toolchain.forge=f0rge"));
-        assert!(
-            j.contains("--memory="),
-            "the pool keeps the normal lean cap: {j}"
+        // 3045-em32: the pool's memory, not one session's, exactly once.
+        let pool_memory = format!("--memory={}", lean_pool_limit(host_mem_total_bytes()));
+        assert_eq!(
+            start.iter().filter(|x| x.starts_with("--memory=")).count(),
+            1,
+            "{j}"
         );
+        assert!(start.contains(&pool_memory), "{pool_memory}: {j}");
         assert!(
             j.contains("--entrypoint sleep localhost/tillandsias-lean:v"),
             "{j}"

@@ -1,0 +1,28 @@
+# @trace spec:default-image, order:3050-h75w
+#
+# A service binary (3040-3hhg) is built in the forge and runs in a toolchain
+# image with an older glibc (the lean image is debian 12, glibc 2.36). The forge
+# carries glibc-static, so a crt-static build on the gnu target is static-pie
+# and runs there and in alpine (musl).
+# NEGATIVE CONTROL (verified 2026-12-22 with a fedora:44 + rust/cargo stand-in): without
+# glibc-static the build arm fails to link ("cannot find -lc", "-lm") and the test
+# answers FAIL: crt-static build failed; with it the test passes on lean v56.12.18.1.
+name: litmus:forge-builds-a-static-binary-for-older-glibc
+spec: default-image
+phase: post-build
+status: active
+description: >
+  Order 3050-h75w. In the built forge image, cargo builds a hello binary with
+  RUSTFLAGS="-C target-feature=+crt-static"; the binary is statically linked
+  and runs in the lean image (older glibc) and in alpine.
+severity: medium
+size: e2e
+
+preconditions:
+  - a tillandsias-forge image and a tillandsias-lean image are present
+
+critical_path:
+  - step: "a crt-static hello built in the forge runs in the lean image and in alpine"
+    command: "imgs=\"$(podman images --format '{{.Repository}}:{{.Tag}}')\"; FORGE_IMAGE=\"${TILLANDSIAS_FORGE_IMAGE:-$(grep -m1 -E '(^|/)tillandsias-forge:' <<<\"$imgs\")}\"; LEAN_IMAGE=\"${TILLANDSIAS_LEAN_IMAGE:-$(grep -m1 -E '(^|/)tillandsias-lean:v' <<<\"$imgs\")}\"; test -n \"$FORGE_IMAGE\" || { echo 'FAIL: no tillandsias-forge image present'; exit 1; }; test -n \"$LEAN_IMAGE\" || { echo 'FAIL: no tillandsias-lean image present'; exit 1; }; d=\"$PWD/target/litmus-static-hello\"; rm -rf \"$d\"; mkdir -p \"$d\"; podman run --rm --user 0 --network none -v \"$d:/w:z\" --entrypoint bash \"$FORGE_IMAGE\" -c 'export CARGO_HOME=/w/cargo-home; cd /w && cargo new -q --vcs none hello && cd hello && RUSTFLAGS=\"-C target-feature=+crt-static\" cargo build -q --release --target x86_64-unknown-linux-gnu --target-dir /w/t && cp /w/t/x86_64-unknown-linux-gnu/release/hello /w/hello-static' || { echo 'FAIL: crt-static build failed in the forge'; exit 1; }; out=\"$(podman run --rm --network none -v \"$d:/w:ro,z\" --entrypoint /w/hello-static \"$LEAN_IMAGE\")\"; test \"$out\" = 'Hello, world!' || { echo 'FAIL: does not run in the lean image'; exit 1; }; out=\"$(podman run --rm --network none -v \"$d:/w:ro,z\" --entrypoint /w/hello-static docker.io/library/alpine:3)\"; test \"$out\" = 'Hello, world!' || { echo 'FAIL: does not run in alpine'; exit 1; }; rm -rf \"$d\"; echo ok:static-hello:lean+alpine"
+    timeout_ms: 300000
+    expected_behavior: "ok:static-hello:lean+alpine"

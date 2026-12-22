@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-image-carries-the-musl-target-for-static-service-binaries
+    order: 3050-h75w
+    title: "Forge image: add the x86_64-unknown-linux-musl Rust std and musl-gcc so a project can build a static service binary"
+    status: ready
+    kind: improvement
+    priority: p3
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: [service-binary-glibc-skew-docs-and-first-stderr]
+    related: [3048-d522, 3040-3hhg]
+    unscoreable: false
+    verifiable_closure: "In a fresh forge, cargo build --target x86_64-unknown-linux-musl of a hello binary links, and file(1) or ldd reports it static."
+    context: >-
+      Coordinator, macuahuitl, 2026-12-22. The forge's Rust has only the
+      x86_64-unknown-linux-gnu and wasm32 targets, with no musl and no rustup,
+      so the 3048-d522 advice to build a service static cannot be followed in
+      the forge. lean-forge will move lemma-finder to musl and test whether
+      tantivy builds there.
+    exit_criteria:
+      - "The forge image ships the x86_64-unknown-linux-musl std and a musl C toolchain (musl-gcc); a litmus check builds a static hello with it and fails on today's image."
+      - "The cheatsheet that advises static service builds names the target and the command."
+    events:
+      - type: filed
+        ts: "2026-12-22T06:11:50Z"
+        host: yoga
+        summary: "Filed from the coordinator's request, a sibling of 3048-d522."

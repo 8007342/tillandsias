@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: lean-setup-links-every-projects-lake-before-any-lean-process
+    order: 3056-9scd
+    title: "lean-setup links .lake for every Lean project under ~/src before any lean-lsp-mcp or lake process starts"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3043-bfsk, 3040-3hhg]
+    unscoreable: false
+    verifiable_closure: "In a fresh forge whose first Lean process is lean-lsp-mcp started from the checkout root, lean/.lake is a symlink to the project cache; with today's code it is not."
+    context: >-
+      Coordinator, macuahuitl, 2026-12-22. After a forge restart, lean/.lake
+      was a real directory on the ~/src tmpfs (created 17:14:52-17:15:11 UTC)
+      holding fresh package clones and no compiled Mathlib, so every check
+      failed "Imports are out of date"; the cache at
+      ~/.cache/tillandsias-project/lean/lake/lean__lean was intact. Cause:
+      lean-setup.lua rule 3 linked only the project found upward from cwd. The
+      lean-mcp front runs from the checkout root (lakefile in lean/) with no
+      LEAN_PROJECT_PATH, and the `lake serve` it starts never passes the front.
+    exit_criteria:
+      - "Before any Lean program runs, lean-setup links .lake for each directory under ~/src holding a lean-toolchain or lakefile, keyed by its path relative to SRC with / as __; a real .lake keeps the move warning."
+      - "A test starting lean-lsp-mcp from the checkout root shows lean/.lake linked to the cache; on today's code it fails."
+    events:
+      - type: filed
+        ts: "2026-12-22T17:19:20Z"
+        host: yoga
+        summary: "Filed from the coordinator's live finding on macuahuitl."

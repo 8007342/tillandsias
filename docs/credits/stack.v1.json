@@ -10119,6 +10119,12 @@
       "from": "image:default-base",
       "kind": "package",
       "optional": false,
+      "to": "pkg:fedora:glibc-static"
+    },
+    {
+      "from": "image:default-base",
+      "kind": "package",
+      "optional": false,
       "to": "pkg:fedora:golang"
     },
     {
@@ -59961,6 +59967,23 @@
       "version": "2.43-9.fc44"
     },
     {
+      "homepage": "https://packages.fedoraproject.org/pkgs/glibc-static/",
+      "homepage_kind": "package-index",
+      "id": "pkg:fedora:glibc-static",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by microdnf; no built image was asked, so no licence is recorded",
+      "name": "glibc-static",
+      "optional": false,
+      "pulled_by": [
+        "image:default-base"
+      ],
+      "source": "images/default/Containerfile.base",
+      "version": "unknown"
+    },
+    {
       "homepage": "https://packages.fedoraproject.org/pkgs/glslang/",
       "homepage_kind": "package-index",
       "id": "pkg:fedora:glslang",
@@ -62197,15 +62220,15 @@
   "schema": "tillandsias-stack/v1",
   "summary": {
     "components": 61,
-    "edges": 3211,
+    "edges": 3212,
     "license_families": {
       "model": 7,
       "permissive": 1721,
       "service": 15,
       "strong-copyleft": 27,
-      "unknown": 178,
+      "unknown": 179,
       "weak-copyleft": 20
     },
-    "nodes": 1968
+    "nodes": 1969
   }
 }

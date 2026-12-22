@@ -102,10 +102,16 @@ COPY --chown=root:root lean-setup.lua /usr/local/lib/tillandsias/lean-setup.lua
 USER root
 # The entry the host runs: Lua prepares the caches, then the shell execs the
 # program so it is the container's process and receives podman's signals.
+# tillandsias-lean-service (3043-bfsk) is the entry for a project's declared
+# [[services]] command, which the host validated: the same setup, without the
+# one-shot program gate. tillandsias-lean clears the mode, so no one-shot opens it.
 RUN printf '%s\n' '#!/bin/sh' \
-      'lua /usr/local/lib/tillandsias/lean-setup.lua "$@" || exit $?' \
+      'TILLANDSIAS_LEAN_ENTRY= lua /usr/local/lib/tillandsias/lean-setup.lua "$@" || exit $?' \
       'exec "$@"' > /usr/local/bin/tillandsias-lean \
-    && chmod 0755 /usr/local/bin/tillandsias-lean \
+    && printf '%s\n' '#!/bin/sh' \
+      'TILLANDSIAS_LEAN_ENTRY=service lua /usr/local/lib/tillandsias/lean-setup.lua "$@" || exit $?' \
+      'exec "$@"' > /usr/local/bin/tillandsias-lean-service \
+    && chmod 0755 /usr/local/bin/tillandsias-lean /usr/local/bin/tillandsias-lean-service \
     && lua -e 'loadfile("/usr/local/lib/tillandsias/lean-setup.lua")'
 USER forge
 WORKDIR /home/forge
