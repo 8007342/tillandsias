@@ -58,5 +58,6 @@ committed_for_project: false
 - `studio.*` is ComfyUI; `webstudio.*` is GrapesJS/Decap/Tina/Puck. They are not the same studio.
 - `studio_unavailable` means the ComfyUI container is not running; starting it from the socket on demand is order 1969-cfyt, not yet shipped.
 - The forge has no browser binary: `browser.open` is the only way to see a page.
+- Model names in a `studio.run_workflow` workflow (3035-i0fq): the bare file name (`sdxl_vae.safetensors`), its tier path (`I1/sdxl-vae/sdxl_vae.safetensors`) or any trailing part of it (`sdxl-vae/sdxl_vae.safetensors`, the form macron.dev's workflows use) all resolve to the pinned file; a short form ComfyUI does not list is sent to it as the bare name. Nothing outside the model store resolves: `..`, an absolute path or another folder is refused `model_refused`.
 
 Studio notes (kumbia forge, 2026-11-03): BiRefNet's alpha is soft (interior pixels read 254, not 255), so threshold it before treating it as a cutout mask. Only `~/.cache/tillandsias-project` survives a forge restart; anything else written in the forge is gone after it.

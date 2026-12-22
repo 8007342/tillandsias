@@ -3152,7 +3152,7 @@ if [[ "$FLAG_INIT" == true ]]; then
     # Ordering is the property being fixed, not the message. Everything that
     # mutates state or gates on external services now happens only once the
     # thing we are about to run is known to exist.
-    if [[ ! -x "$SCRIPT_DIR/target/debug/tillandsias" ]]; then
+    if [[ ! -x "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/tillandsias" ]]; then
         _step "target/debug/tillandsias is absent — building it first (723-whrx)..."
         if ! cargo build -p tillandsias-headless 2>&1; then
             _error "--init needs target/debug/tillandsias and the build failed."
@@ -3160,7 +3160,7 @@ if [[ "$FLAG_INIT" == true ]]; then
             exit 1
         fi
     fi
-    if [[ ! -x "$SCRIPT_DIR/target/debug/tillandsias" ]]; then
+    if [[ ! -x "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/tillandsias" ]]; then
         # Built without error yet still absent: refuse rather than fall through
         # to a confusing exec failure three steps later.
         _error "--init: target/debug/tillandsias is still absent after a successful build."
@@ -3176,7 +3176,7 @@ if [[ "$FLAG_INIT" == true ]]; then
     _check_trace_coverage
     _step "Running tillandsias --init (builds all images with versioned tags)..."
     # Runs on the host where podman works.
-    "$SCRIPT_DIR/target/debug/tillandsias" --init 2>&1
+    "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/tillandsias" --init 2>&1
     # Also prune old images
     _step "Pruning old images..."
     "$PODMAN_CTL" image prune -f 2>/dev/null || true
@@ -3190,7 +3190,7 @@ if [[ "${FLAG_OBSERVATORIUM:-false}" == true ]]; then
     _require_host_build_tools
     (cd "$SCRIPT_DIR" && cargo build --workspace)
     _step "Running tillandsias --observatorium ${OBSERVATORIUM_PROJECT}..."
-    "$SCRIPT_DIR/target/debug/tillandsias" --observatorium "$OBSERVATORIUM_PROJECT"
+    "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/tillandsias" --observatorium "$OBSERVATORIUM_PROJECT"
     exit 0
 fi
 
@@ -4443,7 +4443,7 @@ if [[ "$FLAG_INSTALL" == true ]]; then
     _run cargo build --package tillandsias-headless --bin tillandsias --release --target x86_64-unknown-linux-musl --features tray --manifest-path "$SCRIPT_DIR/Cargo.toml" 2>&1
 
     # Validate musl-static headless launcher
-    RELEASE_BIN="$SCRIPT_DIR/target/x86_64-unknown-linux-musl/release/tillandsias"
+    RELEASE_BIN="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/x86_64-unknown-linux-musl/release/tillandsias"
     if [[ ! -f "$RELEASE_BIN" ]]; then
         _error "Portable headless launcher not found at $RELEASE_BIN"
         exit 1
@@ -5171,6 +5171,35 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _step "Running clippy (strict + listen-vsock)..."
     _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --features listen-vsock -- -D warnings 2>&1
     _info "Clippy (listen-vsock) passed"
+    fi
+
+    # ORDER 2958-m2ya: the tray feature set (what --install ships) and the musl
+    # target were built by no clippy pass, so `render_claims` (dead outside
+    # tests under tray) and a deprecated `libc::time_t` (musl only) sat red on
+    # trunk for anyone who ran them. Same inputs and class gate as above.
+    # shellcheck disable=SC2086
+    if _class_may_skip cargo-clippy-tray $_CARGO_CLIPPY_INPUTS; then
+    # shellcheck disable=SC2086
+    _class_skip_line cargo-clippy-tray $_CARGO_CLIPPY_INPUTS
+    else
+    _step "Running clippy (strict + tray)..."
+    _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless -p tillandsias-metrics --features tillandsias-headless/tray -- -D warnings 2>&1
+    _info "Clippy (tray) passed"
+    fi
+    # The musl target exists only where it is installed (the Linux builder);
+    # elsewhere the pass says it did not run, by name.
+    _musl_targets="$(rustup target list --installed 2>/dev/null || true)"
+    # shellcheck disable=SC2086
+    if _class_may_skip cargo-clippy-musl $_CARGO_CLIPPY_INPUTS; then
+    # shellcheck disable=SC2086
+    _class_skip_line cargo-clippy-musl $_CARGO_CLIPPY_INPUTS
+    elif [[ $'\n'"$_musl_targets"$'\n' != *$'\n'x86_64-unknown-linux-musl$'\n'* ]]; then
+    _info "not-run:cargo-clippy-musl:target-not-installed — x86_64-unknown-linux-musl is not installed here"
+    else
+    _step "Running clippy (strict, musl: tray, then listen-vsock)..."
+    _run cargo clippy --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --bin tillandsias --features tray --target x86_64-unknown-linux-musl -- -D warnings 2>&1
+    _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --features listen-vsock --target x86_64-unknown-linux-musl -- -D warnings 2>&1
+    _info "Clippy (musl) passed"
     fi
 
     # ORDER 1488-m96k: the headless crate WITHOUT its default features (no
@@ -5964,7 +5993,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # the helper directly.
     _step "Checking bench prompt uniqueness (858-ihcb)..."
     if ! _run_lua_decider "scripts/lua/test-bench-prompt-uniqueness.lua" 2>&1; then
-        _error "bench-inference-floor.sh can reach a measured call with a reused prompt — prefill numbers would be cache hits"
+        _error "bench-inference-floor.lua can reach a measured call with a reused prompt — prefill numbers would be cache hits"
         exit 1
     fi
     _info "Bench prompt-uniqueness fixture passed"
@@ -7418,6 +7447,18 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "Litmus bindings reconciliation passed"
 
+    # Order 3038-5jga. Every litmus_tests list in byte order (2793-69kq). The
+    # check lived only in litmus:litmus-bindings-sorted, which the door never
+    # ran, so a PR that appended its binding passed preflight and was evicted
+    # by the land queue before the gate (#2726 and one more, week of
+    # 2026-12-21). As a literal step here, the door runs it too.
+    _step "Checking every litmus_tests list is sorted (2793-69kq)..."
+    if ! _run_lua_decider "scripts/lua/check-litmus-bindings-sorted.lua" 2>&1; then
+        _error "a litmus_tests list is out of byte order, or has a duplicate or a malformed line — see the verdict line above; tillandsias-plan script run scripts/lua/check-litmus-bindings-sorted.lua -- --fix sorts it"
+        exit 1
+    fi
+    _info "Litmus bindings are sorted"
+
     # Order 1397-eppt. CentiColon counts obligations from each spec's `## Status`
     # while tooling reads the litmus registry; 21 pairs disagreed (7 specs
     # counted active that the registry had retired, 3 with no status at all),
@@ -8185,7 +8226,7 @@ if [[ "$FLAG_RELEASE" == true ]]; then
     _step "Building release (native launcher)..."
 
     # Clean old binaries to avoid confusion
-    rm -rf "$SCRIPT_DIR/target/release/tillandsias"
+    rm -rf "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/release/tillandsias"
 
     # Build optimized release binary
     _run cargo build --workspace --release --manifest-path "$SCRIPT_DIR/Cargo.toml" 2>&1
@@ -8196,7 +8237,7 @@ if [[ "$FLAG_RELEASE" == true ]]; then
     "$PODMAN_CTL" image prune -f 2>/dev/null && _info "Dangling images pruned" || true
 
     # Show built artifacts
-    RELEASE_BIN="$SCRIPT_DIR/target/release/tillandsias"
+    RELEASE_BIN="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/release/tillandsias"
     if [[ -f "$RELEASE_BIN" ]]; then
         _info "Binary: tillandsias ($(du -h "$RELEASE_BIN" | cut -f1))"
     fi

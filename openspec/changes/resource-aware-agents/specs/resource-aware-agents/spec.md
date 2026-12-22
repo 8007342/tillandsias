@@ -6,14 +6,15 @@
 
 ### Requirement: Agents can read the host's resources in one small call
 
-The host MUST offer a read-only MCP tool `resources_now`. For each device
+The host MUST offer this as the read-only MCP tool `gpu.status`, written
+`resources_now` below; there MUST NOT be a second tool for it. For each device
 (cpu, gpu per index, npu), it MUST report:
 
 - total and free memory in MiB;
 - the memory kind (`discrete` or `unified`);
 - each resident model with its ctx, lane and whether it is fat;
 - the router's queue depth;
-- pending GPU jobs, with the GB each needs.
+- GPU jobs running and waiting, with the GB each needs.
 
 The answer MUST fit in 1024 tokens. A value the host cannot read MUST be
 `null` with a named reason, never a guess.
@@ -24,6 +25,24 @@ The answer MUST fit in 1024 tokens. A value the host cannot read MUST be
 #### Scenario: A full GPU is visible before a load
 - **WHEN** an agent calls `resources_now` on macuahuitl with Qwen4, the 4B and the embedder resident
 - **THEN** the gpu entry reports free memory under 2.5 GB and lists the three models with their ctx
+
+On `unified` memory a GPU's free figure MUST be the smaller of the GPU
+counter's free figure and the host's free RAM, less the display reserve of
+2568-tj5m (the larger of 2 GiB and 10% of the memory the GPU can use). A host whose free RAM is not
+known MUST report that GPU's free memory as `null`.
+
+> Delta: on doris, 2026-12-18, with Qwen4 on the GPU and a 4B on the NPU, the
+> GPU counter implied 20 GB free while Windows had 8.6 GB of RAM free. The
+> counter does not see the NPU model.
+
+#### Scenario: Unified memory is not counted twice
+- **WHEN** the GPU counter leaves 20 GB and the host has 8.6 GB of RAM free
+- **THEN** the gpu entry reports 8.6 GB less the display reserve
+
+#### Scenario: A VM guest reports the host, not itself
+- **WHEN** an agent in the Windows guest calls `resources_now`
+- **THEN** the RAM and GPU figures are the ones the tray measured on the host
+- **AND** the guest's own memory size is not reported as the host's
 
 #### Scenario: An unreadable counter is null, not zero
 - **WHEN** the GPU memory counter cannot be read
@@ -38,13 +57,19 @@ fits the device's memory kind:
 
 - on `discrete` memory, demote placement by reloading the big model with
   more MoE expert layers on the CPU;
-- on `unified` memory, pause the big model by unloading it between turns.
+- on `unified` memory, unload the big model between turns, after a small
+  chat model from the profile's `gpu_job_chat` is resident.
 
 Under either strategy the broker MUST restore the big model after the job
 ends. It MUST NOT reduce any model's context size. It MUST NOT start the job
-until the freed room has been read back from `resources_now`. Every demote,
-pause and restore MUST be logged as an event that carries the measured cost
-and the room it freed.
+until the room is free: read back from `resources_now` after a demote, or
+Lemonade's answer that the unload is done. Every demote, unload and restore
+MUST be logged with the time it took.
+
+A chat model MUST stay loaded throughout. When no small one can be loaded,
+the big model stays and the job runs beside it. The host reports the state
+only as data, in the relay's `/health` (`tillandsias_gpu_job`), for the
+router to act on. The app MUST NOT show text about it.
 
 #### Scenario: A render on a discrete GPU demotes Qwen4
 - **WHEN** a 6 GB render is submitted on macuahuitl with 2.1 GB free
@@ -52,13 +77,19 @@ and the room it freed.
 - **AND** the render starts only after `resources_now` shows 6 GB free
 - **AND** Qwen4 is restored to its param_set after the render ends
 
-#### Scenario: A render on unified memory pauses Qwen4
-- **WHEN** an image generation is submitted on doris while Qwen4 is resident
-- **THEN** Qwen4 is unloaded between turns, never mid-turn
-- **AND** it is reloaded after the job, at its param_set ctx
+#### Scenario: A render on unified memory leaves the small model loaded
+- **WHEN** an image generation that does not fit is submitted on doris while Qwen4 is resident
+- **THEN** the NPU 4B is resident before Qwen4 is unloaded
+- **AND** Qwen4 is unloaded between turns, never mid-turn
+- **AND** it is reloaded after the job, at the ctx it had or its param_set's, whichever is larger
+
+#### Scenario: No small chat model can be loaded
+- **WHEN** a GPU job needs room and no `gpu_job_chat` model is on the host
+- **THEN** Qwen4 stays loaded
+- **AND** nothing is downloaded
 
 #### Scenario: Context is never the lever
-- **WHEN** any demote or pause is planned
+- **WHEN** any demote or unload is planned
 - **THEN** no load request carries a ctx_size below the model's param_set ctx_size
 
 ### Requirement: A busy fat model is waited for, never replaced by another fat model
@@ -89,15 +120,16 @@ context:
 - measured, not estimated: the first turn is counted with the router's
   token counter.
 
-While a GPU job holds a pause or demote, the orchestrator MUST NOT start a
-turn on the GPU. Work that needs a model in that window goes to the
-sub-agents or waits.
+While a GPU job has the big model unloaded, the router MUST send its turns
+to the small chat model that stayed loaded, when they fit its context.
+Turns that do not fit wait.
 
 #### Scenario: A sub-agent turn fits the NPU 4B
 - **WHEN** the orchestrator delegates a task to a DELEGATE sub-agent on doris
 - **THEN** the sub-agent's first turn is at most 8192 tokens, counted by the router
 - **AND** it is served by qwen3-it-4b-FLM, not by Qwen4
 
-#### Scenario: The orchestrator yields during a render
-- **WHEN** a render holds a pause on doris
-- **THEN** the orchestrator's next turn is not sent to Qwen4 until the render ends
+#### Scenario: Chat continues during a render
+- **WHEN** a chat turn arrives while a render has Qwen4 unloaded on doris
+- **THEN** the NPU 4B answers it
+- **AND** Qwen4 answers the turns after it is loaded again

@@ -79,3 +79,14 @@ Nothing about `--github-login`, the GitHub bundle or its rotation changes.
 - Out of scope: any Cloudflare Tunnel to the public internet; Access
   applications; identity-based Gateway policies (service-token devices share
   one identity); host-native mesh on macOS/Windows.
+
+## Amendment 2026-12-20: `--mesh-login` (3009-tau8)
+
+The operator asked for one command that joins a host to the fleet's
+Cloudflare Mesh and prompts only for the node token: it opens the
+dashboard's add-node page, reads the token with no echo, keeps it in Vault,
+and starts the node in its own network namespace with a firewall that
+admits only the fleet link's port. `--mesh-logout` undoes it. Cloudflare's
+root certificate is never installed. Routing over the mesh (#2697) comes
+after.
+

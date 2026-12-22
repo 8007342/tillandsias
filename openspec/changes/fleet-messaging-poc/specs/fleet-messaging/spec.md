@@ -41,6 +41,17 @@ receipt id every later `msg status`, log line and `--in-reply-to` refers
 to; a repeated `--id` SHALL print `skip:msg:duplicate:<id>` and write
 nothing.
 
+An envelope MAY carry `traceparent`, a W3C Trace Context value (version 00),
+as a field of its own that does not count against the body budget. `recv`
+SHALL print it in the message's header line. A value that is not a valid
+`traceparent` SHALL be dropped, by `send` and by every reader of the
+envelope, and SHALL NOT cause the message to be refused.
+
+#### Scenario: a bad trace never costs the message
+
+- **WHEN** a lane writes an envelope with `traceparent: nonsense` into its own `outbox/new`
+- **THEN** the message is delivered and the recipient's copy has no `traceparent`
+
 #### Scenario: a token in the body never leaves the lane
 
 - **WHEN** `msg send --to yoga/host --kind FYI` reads a body containing `ghp_` followed by 36 characters
@@ -198,6 +209,20 @@ so it survives the container.
 
 - **WHEN** a well-formed envelope whose body contains `hvs.` followed by 24 characters is written directly into `outbox/new`
 - **THEN** the mover moves it to `dead/` with `refused:msg:secret-shaped:vault-token` and delivers nothing
+
+### Requirement: a lane can list the agents running on its host
+
+Each forge launch SHALL record, outside every lane directory, the address,
+harness and project of the agent it starts. On its TTL sweep, and on no timer
+of its own, the mover SHALL write into every lane a roster of the recorded
+agents whose containers run, each with an expiry 180 s ahead. `msg agents` and
+the `fleet_agents` MCP tool SHALL print the entries that have not expired. A
+host with no launch record SHALL NOT be asked which containers run.
+
+#### Scenario: a stopped forge leaves the list
+
+- **WHEN** a listed forge stops
+- **THEN** the next roster omits it, and a roster no mover renews lists nothing after its expiry
 
 ### Requirement: peers authenticate with Noise XX pinned to the directory in the tree
 

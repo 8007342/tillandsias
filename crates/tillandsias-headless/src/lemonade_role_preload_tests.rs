@@ -143,6 +143,21 @@ fn linux_cuda_loads_each_chat_model_at_its_own_ctx() {
     assert_eq!(t.ctx_for("other"), 8192);
 }
 
+/// 2963-qydd: a chat model's llamacpp_args from the role map go into its load; a
+/// model with none loads as before.
+#[test]
+fn a_chat_load_carries_the_profiles_llamacpp_args() {
+    let json = r#"{"profiles":{"t":{"max_resident":2,"chat_ctx_size":8192,"preload":["m","n"],
+        "roles":{"FAST":["m","n"]},"llamacpp_args":{"m":"--cache-ram 1024"}}}}"#;
+    let s = preload_set(json, "t").unwrap();
+    let body = |id: &str| -> serde_json::Value {
+        serde_json::from_str(&load_body_with(id, &s, None)).unwrap()
+    };
+    assert_eq!(body("m")["llamacpp_args"], "--cache-ram 1024");
+    assert_eq!(body("m")["ctx_size"], 8192);
+    assert!(body("n").get("llamacpp_args").is_none(), "{}", body("n"));
+}
+
 #[test]
 fn gate_flag_off_never_asks_host_mode() {
     let r = gate(None, || panic!("host mode must not be probed"));

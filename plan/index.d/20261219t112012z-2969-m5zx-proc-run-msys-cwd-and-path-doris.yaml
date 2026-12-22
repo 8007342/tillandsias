@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: proc-run-takes-msys-cwd-and-colon-path-on-windows
+    order: 2969-m5zx
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, plan, lua, testing]
+    related: [2453-ap8y, 2969-76pb]
+    title: "on native Windows proc.run refuses a /c/... cwd and passes a ':'-joined PATH through, so stubs and bash are not found"
+    context: |
+      Measured on doris, 2026-12-19: 403 of the 864 Lua fixtures that mention neither WSL nor a VM were run natively on trunk
+      9605b6e7c; 106 exited 1. Scripts build cwd from `pwd` and PATH as stub .. ":" .. inherited. 18 of the 106 stop failing with
+      both translated in the door. The rest have other causes.
+    next_action: "translate both in proc.run on Windows only; leave every other system unchanged"
+    exit_criteria:
+      - "a child runs in a /c/... cwd and finds a program that only a ':'-joined PATH names"
+    verifiable_closure: "lua_predicate unit tests, and test-drain-queue-bare-refuses.lua and test-agy-install-cached.lua on native Windows"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-19T11:20:12Z", host: doris, summary: "from the first native Windows sweep of the Lua fixtures"}

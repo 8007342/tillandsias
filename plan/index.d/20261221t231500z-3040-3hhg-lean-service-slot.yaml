@@ -1,0 +1,18 @@
+packets:
+  - packet_id: a-project-declared-long-lived-service-container-per-forge
+    order: 3040-3hhg
+    title: "A project-declared long-lived service container per forge, with its own memory budget, admitted against host memory, reachable from its forge only"
+    status: in_progress
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3025-9dji, 3030-wjgj]
+    unscoreable: "unpinnable-until-the-guard-exists: the unit tests land with the fix (config parse, run args, admission); a live warm-Lean run is the coordinator's on macuahuitl"
+    verifiable_closure: "cargo test -p tillandsias-headless --features listen-vsock services_ (config parse, podman run args with --network container:<forge>, admission refusal)"
+    context: "Coordinator 2026-12-21, the operator's Mathlib-search push. lean-forge measured: exact?'s lemma table costs 4.6 s on first use per process, then three calls take 153 ms; only a process that stays alive keeps it warm. Wanted: a slot of 2 warm Lean processes (~6 GB each with the table) plus tools/lemma-finder serve (<1 GB), budget ~16 GB, separate from the 16 GiB normal-call pool. Declared in .tillandsias/config.toml; host owns start/stop/restart; dies with the forge; forge-only reachability; counted in host admission like a heavy one-shot (#2721). Interface agreed with lean-forge. Ref work/3040-3hhg."
+    exit_criteria:
+      - "on today's code a forge has no way to keep a Lean process alive across calls outside the 16 GiB pool"
+      - "after: a declared service starts on request in a container sharing the forge's network namespace, with --memory at its budget, refused with retry_after when the host lacks the memory, restarted when it exits, removed when the forge exits"
+    events:
+    - {type: filed, ts: "2026-12-21T23:15:00Z", host: yoga, summary: "filed and claimed by yoga at the coordinator's request"}

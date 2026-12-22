@@ -15,6 +15,7 @@ local C = require("common.cargotest").new(T)
 local ROOT = fixture.repo_root()
 local MAIN, TRAY, CALL = "crates/tillandsias-headless/src/main.rs", "crates/tillandsias-headless/src/tray/mod.rs", "spawn_cloudflare_token_rotation_scheduler"
 local M = "vault_bootstrap::cloudflare_token_rotation_tests::cloudflare_token_rotation_"
+if fixture.posix_shell() ~= "bash" then T:skip("windows-cannot-build-the-unix-only-features-tray-and-listen-vsock") end
 local fake = C:build("tillandsias-headless", "tillandsias-fake-cloudflare")
 local BASE = { "-p", "tillandsias-headless", "--features", "tray,listen-vsock", "--bins" }
 local function run(filter, include, e)

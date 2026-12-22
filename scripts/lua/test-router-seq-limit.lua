@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2935-w5e4, order:2875-3w9v, order:2765-6kud, spec:inference-policy-router
+-- @trace order:2965-g4cx, order:2935-w5e4, order:2875-3w9v, order:2765-6kud, spec:inference-policy-router
 --
 -- test-router-seq-limit.lua — OpenCode's limit.context for each local model is
 -- what ONE sequence of that model's server can hold, so OpenCode compacts
@@ -20,7 +20,7 @@
 --               unified np 2 at 65536 -> 65536, np 1 at 65536 -> 65536, and a
 --               role model with no param_set -> chat_ctx_size 131072 (fallback)
 --   2 WRITE     opencode_router_limits writes those per-model limits (and
---               output = a quarter, at most 8192) into opencode.json, from
+--               output = a quarter, at most 16384) into opencode.json, from
 --               the router's /v1/limits (not the static fallback)
 --   3 STATIC    with the router down, the same per-model limits from the role
 --               map's param_sets; a model without one keeps chat_ctx_size
@@ -31,6 +31,11 @@
 --   5 NEGATIVE  negative control: today's flat 65536 on every model is caught
 --               as over-claiming for the models whose server holds less
 --   6 POSITIVE  positive control: the written limits over-claim nothing
+--   7 ALIAS-CUDA (2965-g4cx) linux-cuda with Qwen3.6-MTP (no param_set)
+--               downloaded: auto gets Qwen4's per-slot 131072/114688/16384,
+--               live and static (macuahuitl 06:34Z: it got the 262144 pool)
+--   8 NOTE      the startup note says "context 131072 per-slot"
+--   9 PARITY    every profile: static == router per chat model and alias
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-seq-limit.lua
 -- Verdict: ok:router-seq-limit:<n> arms | violation:router-seq-limit:<n>-failed
@@ -99,6 +104,18 @@ const runLimits = async (port, file, profile, rolesFile) => { writeFileSync(file
   return { note, limits: Object.fromEntries(Object.entries(c.provider.lemonade.models).map(([k, m]) => [k, m.limit || {}])),
     auto: c.provider["lemonade-router"].models.auto.limit || {} };
 };
+// 2965-g4cx: the same, with the given lemonade model ids and the alias.
+const runLimitsAll = async (port, file, profile, rolesFile, ids) => {
+  writeFileSync(file, JSON.stringify({ provider: { "lemonade-router": { models: { auto: { name: "auto" } } },
+    lemonade: { models: Object.fromEntries(ids.map(id => [id, { id, name: id }])) } } }));
+  const env = { ...process.env, OPENCODE_ROUTER_PORT: String(port), OPENCODE_ROUTER_ROLES_FILE: rolesFile, OPENCODE_ROUTER_HOST_PROFILE: profile, OPENCODE_ROUTER_LIMITS_WAIT_MS: "1500" };
+  delete env.TILLANDSIAS_SCRIPT_RUNNER_BIN;
+  const note = (await promisify(execFile)("bash", ["-c", 'source "$1"; opencode_router_limits "$2"', "_", lib, file], { encoding: "utf8", env })).stdout.trim();
+  const c = JSON.parse(readFileSync(file, "utf8"));
+  const lem = c.provider.lemonade?.models || {};
+  return { note, auto: c.provider["lemonade-router"].models.auto.limit || {},
+    models: Object.fromEntries(ids.map(id => [id, lem[id]?.limit?.context ?? 0])) };
+};
 // The verifier the negative control runs: a model whose advertised context is
 // above what one sequence of its server holds over-claims.
 const overclaims = (limits, want) => Object.keys(want).filter(id => !(limits[id]?.context > 0) || limits[id].context > want[id]);
@@ -118,6 +135,30 @@ const r2 = await startRouter(base, base + 2, realRoles, "linux-cuda");
 const real = await getLimits(base + 2);
 out.real = { qwen4: real.models?.["Qwen4-35B-A3B-GGUF"]?.context ?? 0, small: real.models?.["Qwen3-4B-Instruct-2507-GGUF"]?.context ?? 0 };
 r2.kill();
+// 2965-g4cx PARITY: for EVERY profile of the real role map, every chat-role
+// model downloaded (Qwen3.6-35B-A3B-MTP too, which has no param_set), the
+// router's /v1/limits and the static path agree per model and on the routed
+// aliases' limit; and linux-cuda's alias says Qwen4's per-slot 131072.
+const rm = JSON.parse(readFileSync(realRoles, "utf8"));
+const CHAT = ["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "VISION"];
+out.parity = {};
+let port = base + 20;
+for (const [name, p] of Object.entries(rm.profiles || {})) {
+  const ids = [...new Set(CHAT.flatMap(r => p.roles?.[r] || []))];
+  if (!ids.length) continue;
+  MODELS = ids.map(model);
+  const lc = cfg + "." + name;
+  writeFileSync(lc + ".models", "");
+  const rp = port++;
+  const rr = await startRouter(base, rp, realRoles, name);
+  const lv = await getLimits(rp);
+  const lw = await runLimitsAll(rp, lc + ".live", name, realRoles, ids);
+  rr.kill();
+  const st = await runLimitsAll(port++ + 500, lc + ".static", name, realRoles, ids);
+  out.parity[name] = { router: { top: lv.context, input: lv.input, output: lv.output,
+      models: Object.fromEntries(ids.map(id => [id, lv.models?.[id]?.context ?? 0])) },
+    live: lw, static: st };
+}
 const flat = Object.fromEntries(IDS.map(id => [id, { context: 65536, output: 8192 }]));
 out.negative = overclaims(flat, WANT);
 out.positive = overclaims(out.write.limits, WANT);
@@ -145,7 +186,7 @@ local function eq_all(got, field)
 end
 local function out_ok(limits)
     for id, l in pairs(limits) do
-        local want = math.max(1024, math.min(8192, math.floor((r.want[id] or 0) / 4)))
+        local want = math.max(1024, math.min(16384, math.floor((r.want[id] or 0) / 4)))
         if l.output ~= want then return false, id .. " output " .. tostring(l.output) end
     end
     return true, ""
@@ -163,6 +204,38 @@ arm("3 STATIC with the router down, the same limits from the role map's param_se
     why3 .. " " .. r.static.note)
 arm("4 REAL linux-cuda: Qwen4-35B-A3B 131072 (262144 unified, capped by kv_unified_per_slot 131072; 2935-w5e4), Qwen3-4B 32768",
     r.real.qwen4 == 131072 and r.real.small == 32768, json.encode(r.real))
+-- 2965-g4cx arms.
+local P = r.parity or {}
+local cuda = P["linux-cuda"] or {}
+local ca, cs = (cuda.live or {}).auto or {}, (cuda.static or {}).auto or {}
+arm("7 ALIAS-CUDA linux-cuda with Qwen3.6-MTP (no param_set) downloaded: the routed alias gets Qwen4's per-slot 131072/114688/16384, live and static (was the 262144 pool)",
+    (cuda.router or {}).top == 131072 and ca.context == 131072 and ca.input == 114688 and ca.output == 16384
+    and cs.context == 131072 and cs.input == 114688 and cs.output == 16384
+    and ((cuda.router or {}).models or {})["Qwen4-35B-A3B-GGUF"] == 131072,
+    json.encode(cuda.router) .. " live=" .. json.encode(ca) .. " static=" .. json.encode(cs))
+arm("8 NOTE the startup note names the per-slot context (live and static)",
+    ((cuda.live or {}).note or ""):find("context 131072 per-slot", 1, true) ~= nil
+    and ((cuda.static or {}).note or ""):find("context 131072 per-slot", 1, true) ~= nil
+    and ((cuda.static or {}).note or ""):find("static-profile", 1, true) ~= nil,
+    tostring((cuda.live or {}).note) .. " | " .. tostring((cuda.static or {}).note))
+local bad, seen = {}, 0
+for name, v in pairs(P) do
+    seen = seen + 1
+    local la, sa = (v.live or {}).auto or {}, (v.static or {}).auto or {}
+    if (v.router or {}).top ~= la.context or la.context ~= sa.context or la.input ~= sa.input or la.output ~= sa.output then
+        bad[#bad + 1] = name .. ":alias router=" .. tostring((v.router or {}).top) .. " live=" .. tostring(la.context) .. " static=" .. tostring(sa.context)
+    end
+    for id, c in pairs((v.router or {}).models or {}) do
+        local lc, sc = ((v.live or {}).models or {})[id], ((v.static or {}).models or {})[id]
+        -- 0 in both: below first_turn_tokens, not offered to OpenCode (the same drop in both paths).
+        if lc ~= sc or (lc ~= 0 and c ~= lc) then bad[#bad + 1] = name .. ":" .. id .. " router=" .. tostring(c) .. " live=" .. tostring(lc) .. " static=" .. tostring(sc) end
+    end
+end
+table.sort(bad)
+local ws = P["windows-small"] or {}
+arm("9 PARITY every profile: the static path equals the router's seqLimit per chat model and on the alias (windows-small 8192 included)",
+    seen >= 5 and #bad == 0 and ((ws.static or {}).auto or {}).context == 8192 and (ws.router or {}).top == 8192,
+    "profiles=" .. seen .. " " .. table.concat(bad, "; "))
 local neg = table.concat(r.negative or {}, ",")
 arm("5 NEGATIVE today's flat 65536 is caught for the models whose server holds less",
     -- 2935-w5e4: Main (unified 131072) now holds more than 65536, so it is not caught.

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-retrieval-authority-and-dedup
+    field: status
+    value: completed
+    ts: "2026-12-19T01:53:26Z"
+    host: memo
+
+events:
+  - packet_id: experts-retrieval-authority-and-dedup
+    event:
+      type: completed
+      ts: "2026-12-19T01:53:26Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2551 merged 3c531e089: experts retrieval ranks by source authority (canonical 1.06 / curated 1.03 / code 1.00 / pointer 0.94, ordering only) and collapses near-duplicates (Jaccard>=0.9) with also_in; fields operator-approved 2026-12-19

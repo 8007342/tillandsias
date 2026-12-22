@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 699-usxc).
+#
+# lake-check-needs-bubblewrap-in-the-lean-image.status was ALREADY 'in_progress', so no field changed — but the caller
+# supplied a note, and discarding it silently is what this packet is about.
+events:
+  - packet_id: lake-check-needs-bubblewrap-in-the-lean-image
+    event:
+      type: note
+      ts: "2026-12-21T06:45:32Z"
+      host: doris
+      summary: |-
+        Claimed. macuahuitl measured bwrap working under the host's real Lean args with nothing loosened; adding the package and a test.

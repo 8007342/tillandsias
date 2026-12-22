@@ -86,6 +86,8 @@ arm("10 DRIVER configured is ok", rc == 0 and o == "ok:hooks-armed:" .. WANT, rc
 fs.mkdir(REL .. "/norepo")
 local nr = proc.run({ argv = { "mktemp", "-d", "/tmp/hooks-armed-norepo.XXXXXX" }, timeout_ms = 10000 })
 local nrd = text.trim(nr.stdout or "")
+-- Windows: the program under test needs the drive path of Git Bash's /tmp.
+if ROOT:match("^%a:") then nrd = text.trim(proc.run({ argv = { "cygpath", "-m", nrd }, timeout_ms = 10000 }).stdout or "") end
 rc, o = check(nrd)
 arm("6 NOREPO a non-checkout is blocked", rc == 2 and o == "blocked:hooks:not-a-checkout", rc .. " " .. o)
 if nrd ~= "" then proc.run({ argv = { "rmdir", nrd }, timeout_ms = 10000 }) end

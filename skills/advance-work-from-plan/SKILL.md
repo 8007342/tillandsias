@@ -942,13 +942,13 @@ git grep -nE '^(<<<<<<<|=======|>>>>>>>)( |$)' && { echo "CONFLICT MARKER PRESEN
 #    shared probe, because the binary is usually not on PATH.
 _yc_plan="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _yc_plan=""
 if command -v tillandsias-policy >/dev/null 2>&1; then
-  yamlcheck() { tillandsias-policy validate-yaml "$1"; }
+  yamlcheck() { tillandsias-policy validate-yaml "${1}"; }
 elif [ -n "$_yc_plan" ]; then
-  yamlcheck() { "$_yc_plan" validate-yaml "$1" >/dev/null; }
+  yamlcheck() { "$_yc_plan" validate-yaml "${1}" >/dev/null; }
 elif command -v yq >/dev/null 2>&1; then
-  yamlcheck() { yq . "$1" >/dev/null; }
+  yamlcheck() { yq . "${1}" >/dev/null; }
 elif command -v ruby >/dev/null 2>&1; then
-  yamlcheck() { ruby -ryaml -e "YAML.load_file('$1')"; }
+  yamlcheck() { ruby -ryaml -e "YAML.load_file('${1}')"; }
 else
   echo "no sanctioned YAML validator available — do NOT substitute python3"; exit 1
 fi
@@ -1060,7 +1060,7 @@ status `ready`. The packet closes only when every agent named in
     gated on a metric nothing feeds either never lifts or lifts because the
     absence reads as calm.
 
-    `scripts/check-cycle-flow-log-fresh.sh` refuses a log that no cycle has fed
+    `scripts/lua/check-cycle-flow-log-fresh.lua` refuses a log that no cycle has fed
     while commits kept landing. It is bound to `litmus:cycle-flow-telemetry-shape`
     rather than to `./build.sh --check`, because every host's log is stale today
     and a blocking gate step would refuse the whole fleet's landings at once.

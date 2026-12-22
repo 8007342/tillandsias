@@ -1,0 +1,21 @@
+packets:
+  - packet_id: experts-corpus-cache-key-config-hash
+    order: 2973-xneg
+    status: ready
+    kind: chore
+    priority: p3
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [experts, local-models, litmus]
+    related: [2970-ekcw, 2808-zm4k]
+    title: "key the experts corpus cache on commit + chunker/embedder config hash + plan binary version"
+    verifiable_closure: "litmus:experts-retrieval-b-frozen-set gains the arms; scripts/lua/experts-retrieval-b-set.lua corpus mode rebuilds when the chunker config, embedder config or plan binary version changes at the same corpus commit; arm: a warm cache with a changed chunker hash is a miss and reports drift; control: an unchanged key is a hit"
+    context: |
+      Found while re-freezing set B (2970-ekcw, PR #2602): corpus mode reuses a cached chunk list keyed only on the
+      corpus commit, so a chunker change can hide behind a warm cache until --fresh yes. Coordinator 2026-12-19: key on
+      the commit PLUS the chunker/embedder config hash and the binary's own version.
+    next_action: "On work/2973-xneg: extend the cache key, add the miss/hit arms."
+    events:
+    - {type: filed, ts: "2026-12-19T12:41:51Z", host: memo, summary: "p3 chore: corpus cache key includes chunker/embedder config and binary version"}

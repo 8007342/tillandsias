@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-retrieval-b-refreeze-drift-report
+    field: status
+    value: completed
+    ts: "2026-12-19T13:53:25Z"
+    host: memo
+
+events:
+  - packet_id: experts-retrieval-b-refreeze-drift-report
+    event:
+      type: completed
+      ts: "2026-12-19T13:53:25Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2602 merged: retrieval set B re-frozen 32826->33401 chunks (207 targets present, 4 decoy ids +575, sha 3ff5c187); refreeze mode; drift prints drift:experts-frozen-set:corpus=N:frozen=M:frozen_at:refreeze=<cmd> plus moved/missing; count-only drift warns green (coordinator accepted), moved/missing red; litmus 12 arms

@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: policy-router-module-has-no-caller
+    field: next_action
+    value: 'retire, ruled through the coordinator on 2026-12-20: remove policy_router.rs, images/inference/policy-router.toml and the implementation litmus; mark CLASS-1, ROUTE-1, 2, 3 and 5, ADAPT-1 to 4 and NEG-1 and 2 retired; keep ROUTE-4. The pause of background work on battery is dropped, with no new row'
+    ts: "2026-12-20T09:31:57Z"
+    host: doris
+    replaces_sha256: "339c211ac8c8563fd7eb7cdccd640a7e1af7de627bf3c9ff95704430d2e03179"
+
+events:
+  - packet_id: policy-router-module-has-no-caller
+    event:
+      type: note
+      ts: "2026-12-20T09:31:57Z"
+      host: doris
+      summary: |-
+        decision reported by the coordinator

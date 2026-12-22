@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: delegation-by-resource
+    event:
+      type: progress
+      ts: "2026-12-18T23:58:18Z"
+      agent_id: windows-doris-claude-20261218t235818z
+      host: doris
+      summary: |-
+        Correction, measured on doris 2026-12-18 in a live forge: windows' delegate sub-agents run on the resident Qwen4, not the NPU 4B, because a real turn (6.9k to 7.9k tokens) plus the router's 2048 does not fit 8192. The slim prompt is still worth it. Two small tasks (list a folder, read package.json scripts), four runs each. Qwen4 slim (trunk): 8 of 8 right, 34 to 125 s. Qwen4 full prompt (before #2548): 8 of 8 hit a 420 s limit, two sub-agent answers right; the one slot re-read about 44k tokens (about 225 s) on most switches. NPU 4B at ctx 16384, slim: read 4 of 4, list 0 of 4; the same with glob and grep allowed. GPU 4B full prompt: 8 of 8 hit a 240 s limit. Not shipped: raising the NPU ctx, and reading tillandsias_memory in the router. The latter passed a cold load of the GPU 4B beside Qwen4 that took 12.5 GB and left 14 MiB of RAM, as coldLoadRefused counts the file size only; that arm was stopped, so GPU 4B slim has no result. Open: count the context cache and unified memory in coldLoadRefused; yield the GPU while a pause or demote holds.

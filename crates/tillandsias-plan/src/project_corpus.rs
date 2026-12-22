@@ -138,6 +138,10 @@ pub struct ProjectCorpus {
     pub coverage: BTreeMap<String, DirCoverage>,
     /// Files whose chunks came from the previous build unchanged.
     pub reused_files: usize,
+    /// ORDER 2937-xdxy: `chunks[..base_count]` are the existing tiers
+    /// (specs, cheatsheets, top-level docs, forge), embedded and published
+    /// first; the rest is the project queue, embedded in the background.
+    pub base_count: usize,
 }
 
 impl ProjectCorpus {
@@ -161,6 +165,115 @@ impl ProjectCorpus {
                 line
             })
             .collect()
+    }
+}
+
+/// ORDER 2937-xdxy: the project queue's file name, beside chunks.jsonl.
+pub const PROJECT_QUEUE: &str = "project.jsonl";
+
+/// ORDER 2937-xdxy: the embed order's class of a project file. 0 = specs,
+/// plan, AGENTS.md, docs and other prose; 1 = source (then by recency);
+/// 2 = tests; 3 = everything else (manifests, data, text).
+pub fn value_class(rel: &str) -> u8 {
+    let lower = rel.to_ascii_lowercase();
+    let base = lower.rsplit('/').next().unwrap_or(&lower);
+    let first = lower.split('/').next().unwrap_or("");
+    if ["plan", "docs", "doc", "openspec", "specs", "methodology"].contains(&first)
+        || base == "agents.md"
+        || base == "claude.md"
+        || base.starts_with("readme")
+        || base.ends_with(".md")
+        || base.ends_with(".markdown")
+    {
+        return 0;
+    }
+    let testy = lower.split('/').any(|seg| {
+        matches!(
+            seg,
+            "test" | "tests" | "__tests__" | "spec" | "integration_test" | "testdata"
+        )
+    }) || base.contains("_test.")
+        || base.contains(".test.")
+        || base.contains(".spec.")
+        || base.starts_with("test_");
+    if testy {
+        return 2;
+    }
+    match classify(rel, 0) {
+        FileClass::Source(_) => 1,
+        _ => 3,
+    }
+}
+
+/// ORDER 2937-xdxy: each file's last-change time (unix seconds): the newest
+/// commit touching it in `repo`'s git log, else its mtime under `root`.
+pub fn file_recency<'a>(
+    root: &Path,
+    repo: Option<&Path>,
+    paths: impl Iterator<Item = &'a str>,
+) -> HashMap<String, i64> {
+    let mut git: HashMap<String, i64> = HashMap::new();
+    if let Some(repo) = repo
+        && let Ok(o) = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["log", "--format=%x01%ct", "--name-only", "--no-renames"])
+            .stderr(std::process::Stdio::null())
+            .output()
+        && o.status.success()
+    {
+        let mut ts = 0i64;
+        for l in String::from_utf8_lossy(&o.stdout).lines() {
+            if let Some(t) = l.strip_prefix('\u{1}') {
+                ts = t.trim().parse().unwrap_or(0);
+            } else if !l.is_empty() {
+                // Newest first: the first sighting is the last change.
+                git.entry(l.to_string()).or_insert(ts);
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for p in paths {
+        if out.contains_key(p) {
+            continue;
+        }
+        let t = git.get(p).copied().unwrap_or_else(|| {
+            std::fs::metadata(root.join(p))
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0)
+        });
+        out.insert(p.to_string(), t);
+    }
+    out
+}
+
+/// ORDER 2937-xdxy: put the project queue (`chunks[base_count..]`) in value
+/// order: class ([`value_class`]), source newest-first by `recency`, then
+/// path; a file's own chunks keep their order. Ids are renumbered.
+pub fn order_by_value(pc: &mut ProjectCorpus, recency: &HashMap<String, i64>) {
+    let split = pc.base_count.min(pc.chunks.len());
+    let queue = &mut pc.chunks[split..];
+    queue.sort_by(|a, b| {
+        let (ca, cb) = (value_class(&a.path), value_class(&b.path));
+        let ra = if ca == 1 {
+            recency.get(&a.path).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        let rb = if cb == 1 {
+            recency.get(&b.path).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        ca.cmp(&cb)
+            .then(rb.cmp(&ra))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    for (i, c) in pc.chunks.iter_mut().enumerate() {
+        c.id = i;
     }
 }
 
@@ -407,10 +520,13 @@ pub fn load_prev(dir: &Path) -> (HashMap<String, String>, HashMap<String, Vec<Ch
             }
         }
     }
-    if let Ok(t) = std::fs::read_to_string(dir.join("chunks.jsonl")) {
-        for l in t.lines() {
-            if let Ok(c) = serde_json::from_str::<Chunk>(l) {
-                by_path.entry(c.path.clone()).or_default().push(c);
+    // 2937-xdxy: the project chunks live in project.jsonl (the queue).
+    for name in ["chunks.jsonl", PROJECT_QUEUE] {
+        if let Ok(t) = std::fs::read_to_string(dir.join(name)) {
+            for l in t.lines() {
+                if let Ok(c) = serde_json::from_str::<Chunk>(l) {
+                    by_path.entry(c.path.clone()).or_default().push(c);
+                }
             }
         }
     }
@@ -436,6 +552,7 @@ pub fn chunk_project_corpus(root: &Path, prev: Option<&Path>) -> ProjectCorpus {
         }
         pc.chunks.push(c);
     }
+    pc.base_count = pc.chunks.len();
     let covered: HashSet<String> = base_paths.keys().cloned().collect();
 
     // 2. Everything else.
@@ -1216,12 +1333,21 @@ pub fn chunk_toml(rel: &str, kind: &str, text: &str) -> Vec<Chunk> {
 
 /// Write chunks.jsonl, files.jsonl and coverage.tsv to `out`.
 pub fn write_outputs(pc: &ProjectCorpus, out: &Path) -> std::io::Result<()> {
-    let mut chunks = String::new();
-    for c in &pc.chunks {
-        chunks.push_str(&serde_json::to_string(c).map_err(std::io::Error::other)?);
-        chunks.push('\n');
+    // 2937-xdxy: chunks.jsonl holds the existing tiers only (embedded and
+    // published before anything else); project.jsonl is the project queue in
+    // value order, embedded in the background (crate::project_embed).
+    let split = pc.base_count.min(pc.chunks.len());
+    for (name, part) in [
+        ("chunks.jsonl", &pc.chunks[..split]),
+        (PROJECT_QUEUE, &pc.chunks[split..]),
+    ] {
+        let mut body = String::new();
+        for c in part {
+            body.push_str(&serde_json::to_string(c).map_err(std::io::Error::other)?);
+            body.push('\n');
+        }
+        std::fs::write(out.join(name), body)?;
     }
-    std::fs::write(out.join("chunks.jsonl"), chunks)?;
     let mut files = String::new();
     for f in &pc.files {
         files.push_str(&serde_json::to_string(f).map_err(std::io::Error::other)?);

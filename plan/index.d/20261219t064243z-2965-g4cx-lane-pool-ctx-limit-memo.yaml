@@ -1,0 +1,27 @@
+packets:
+  - packet_id: lane-limits-pool-ctx-and-overflow-replay
+    order: 2965-g4cx
+    status: ready
+    kind: bug
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, opencode-router, lemonade]
+    related: [2952-5rcx, 2943-f7su]
+    title: "macuahuitl 2026-12-19 06:34Z: lane limits used pool ctx 262144 not per-slot 131072; continue replayed overflow"
+    context: |
+      demon_attack --prompt lane (v56.12.19.1, incl. #2557 and #2541) died at 06:34:57Z after ~4 h with
+      fail:harness-continue-exhausted:harness=opencode:attempts=2:reason=context-overflow:rc=1. At start it logged
+      note:opencode-limits:set (12 models, context 262144, output 16384, source profile): the generated OpenCode
+      config gave the pool ctx, not Qwen4's per-slot 131072, so OpenCode never compacted before the slot filled,
+      and the bounded --continue (#2557) replayed the same overflowing session twice.
+    next_action: "Land work/2965-g4cx: limits for the routed aliases = the narrowest agent model per-slot limit (router and static path agree); a role model with no param_set does not disable the per-slot guard; a context-overflow continue reseeds a fresh session"
+    exit_criteria:
+      - "linux-cuda: lemonade-router limit.context 131072, input 114688, output 16384, live and static"
+      - "the startup note reports the per-slot context"
+      - "a context-overflow continue never resends the identical oversize context"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus arms in router-seq-limit and harness-supervisor, written with the fix"
+    events:
+    - {type: filed, ts: "2026-12-19T06:42:43Z", host: memo, summary: "macuahuitl 2026-12-19 06:34Z incident"}

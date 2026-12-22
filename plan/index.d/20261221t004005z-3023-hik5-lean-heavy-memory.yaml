@@ -1,0 +1,26 @@
+packets:
+  - packet_id: heavy-lean-calls-get-three-quarters-of-host-ram
+    order: 3023-hik5
+    title: "a heavy-class Lean call gets 3/4 of host RAM, not the 16 GiB cap that OOM-kills leanchecker on a 62 GB host"
+    status: in_progress
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3022-5sq8]
+    owned_files:
+      - crates/tillandsias-headless/src/toolchain_exec.rs
+      - crates/tillandsias-headless/src/job_queue.rs
+      - images/default/cli/flutter-lane
+    verifiable_closure: "litmus:lean-heavy-memory-limit (unit tests in toolchain_exec: a heavy call on a 62 GiB host carries --memory 47616m; red on today's code, which gives 16384m)"
+    context: |
+      Relayed by macuahuitl-fedora 2026-12-20. lean_memory_limit() returns min(3/4 host RAM, 16 GiB) as podman --memory.
+      leanchecker on LeanBoard.Proofs.Erdos835Known on macuahuitl (62 GB): memcg usage 16777216kB = limit, 14 GB swapped,
+      OOM-killed after 127 s. The heavy queue class does not reach the Lean container, and nothing per call can raise it.
+      Operator rule: big hosts run bigger. Normal calls keep today's cap.
+    exit_criteria:
+      - "on today's code a heavy call's podman args carry --memory=16384m on a 62 GiB host (the test is red)"
+      - "a heavy call gets 3/4 of host RAM with no 16 GiB ceiling (about 47616m on 62 GiB); normal calls keep min(3/4, 16 GiB)"
+      - "an explicit per-call memory request is clamped to 3/4 of host RAM"
+    events:
+    - {type: filed, ts: "2026-12-21T00:40:05Z", host: yoga, summary: "filed for macuahuitl-fedora; urgent p1 ahead of 3022-5sq8"}

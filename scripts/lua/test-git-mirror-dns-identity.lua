@@ -24,7 +24,7 @@ local NET = env.get("TILLANDSIAS_DNS_FIXTURE_NET")
 if not NET or NET == "" then NET = "tillandsias-enclave" end
 local A, B = "dnsfixa", "dnsfixb"
 local created
-if not fixture.which("podman") then T:refuse("no-podman") end
+if not fixture.which("podman") then verdict.could_not_run("git-mirror-dns-identity", "no podman on this host") end
 if T:run{ "podman", "image", "exists", IMAGE }.code ~= 0 then T:refuse("no-image", IMAGE) end
 
 local function remove() T:run{ "podman", "rm", "-f", "tillandsias-git-" .. A, "tillandsias-git-" .. B } end

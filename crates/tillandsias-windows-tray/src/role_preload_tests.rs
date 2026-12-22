@@ -727,6 +727,61 @@ fn the_chat_policy_comes_from_the_windows_profile() {
     assert!(chat_policy(ROLE_MAP_JSON, "no-such-profile").is_err());
 }
 
+/// 2918-ciqi lands dark: no stand-in, so no model is ever moved for a GPU job,
+/// unless the host sets the flag to exactly 1.
+#[test]
+fn gpu_jobs_move_no_model_unless_the_host_flag_is_on() {
+    let of = |flag| gpu_job_stand_ins(ROLE_MAP_JSON, "windows", flag);
+    for off in [None, Some(""), Some("0"), Some("true")] {
+        assert!(of(off).is_empty(), "{off:?}");
+    }
+    let on = of(Some("1"));
+    assert_eq!(on, ["qwen3-it-4b-FLM"]);
+    let p = chat_policy(ROLE_MAP_JSON, "windows").unwrap();
+    assert!(on.iter().all(|m| p.roles.contains(m) && !p.fat.contains(m)));
+}
+
+/// 2962-xts7: llama.cpp keeps old prompts in RAM, up to 8 GB for each model, unless
+/// told less. Every chat model the tray preloads on llama.cpp names its limit.
+#[test]
+fn every_preloaded_llamacpp_chat_model_limits_its_prompt_cache() {
+    let set = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    let mut total = 0;
+    for m in set.models.iter().filter(|m| set.chat.contains(m)) {
+        if m.ends_with("-FLM") {
+            continue;
+        }
+        let args = set.llamacpp_args.get(m).map_or("", String::as_str);
+        let mut words = args.split_whitespace();
+        let limit = words
+            .find(|w| *w == "--cache-ram")
+            .and_then(|_| words.next()?.parse::<u64>().ok());
+        total += limit.unwrap_or_else(|| panic!("{m} has no --cache-ram: {args:?}"));
+    }
+    assert!((1..=6144).contains(&total), "{total} MiB in all");
+}
+
+/// 3013-ym4n: windows-small preloads no llama.cpp chat model, but loads one on
+/// demand, so every llama.cpp chat model in its roles names a limit. 1024 MiB at
+/// most on a 15 GB host, and not 0, which rereads every earlier prompt.
+#[test]
+fn every_windows_small_llamacpp_chat_model_limits_its_prompt_cache() {
+    let p = chat_policy(ROLE_MAP_JSON, "windows-small").unwrap();
+    let set = preload_set(ROLE_MAP_JSON, "windows-small").unwrap();
+    let mut seen = 0;
+    for m in set.chat.iter().filter(|m| !m.ends_with("-FLM")) {
+        seen += 1;
+        let args = p.llamacpp_args.get(m).map_or("", String::as_str);
+        let mut words = args.split_whitespace();
+        let limit = words
+            .find(|w| *w == "--cache-ram")
+            .and_then(|_| words.next()?.parse::<u64>().ok())
+            .unwrap_or_else(|| panic!("{m} has no --cache-ram: {args:?}"));
+        assert!((1..=1024).contains(&limit), "{m}: {limit} MiB");
+    }
+    assert!(seen >= 2, "only {seen} llama.cpp chat models seen");
+}
+
 /// 2708-uk9j: the operator added Qwen3.8-27B-ThinkingCoder to THINK as a fat
 /// swap-in (2026-12-08); ChatGuard had refused it `not-a-role`.
 #[test]

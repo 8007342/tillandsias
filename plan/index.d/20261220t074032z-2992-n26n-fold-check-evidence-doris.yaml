@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: append-vs-origin-check-compares-the-whole-ledger-when-a-branch-adds-evidence
+    order: 2992-n26n
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [lua, gates]
+    related: [2970-zb52, 2971-4pq2, 2285-cbtf]
+    owned_files: [scripts/lua/check-append-vs-origin-fold.lua, scripts/lua/test-append-vs-origin-fold.lua, openspec/litmus-tests/litmus-append-vs-origin-fold.yaml]
+    title: "One new file under plan/evidence makes the append-vs-origin check compare the whole ledger, and on Windows it runs out of time"
+    context: |
+      Measured by doris on Windows, 2026-12-20, on a branch level with trunk: a bare run of check-append-vs-origin-fold.lua
+      took 3 s. With one added file under plan/evidence it stopped at its 300 s limit with
+      could-not-run:append-vs-origin:deadline:300s:checked=556.
+      The bare run narrows to changed fragments only when every other changed file under plan/ is in plan/issues. Evidence
+      files are not read by a fold either, but they switch the narrowing off.
+      A branch that is behind a trunk which added evidence hits the same thing until it merges.
+    next_action: "treat plan/evidence/ like plan/issues in the narrowing; doris has this change ready locally"
+    exit_criteria:
+      - "a bare run with an added plan/evidence file compares only the changed fragments, and a fixture arm fails without the change"
+      - "a changed plan/index.yaml still compares the whole ledger"
+    verifiable_closure: "litmus:append-vs-origin-fold"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+    - {type: filed, ts: "2026-12-20T07:40:32Z", host: doris, summary: "found while gating 2991-5g5v"}

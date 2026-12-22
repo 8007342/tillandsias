@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: ghost-trace-windows-wsl-runtime-outnumbers-the-real-spec
+    field: status
+    value: completed
+    ts: "2026-12-19T16:56:42Z"
+    host: doris
+
+events:
+  - packet_id: ghost-trace-windows-wsl-runtime-outnumbers-the-real-spec
+    event:
+      type: completed
+      ts: "2026-12-19T16:56:42Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: d4e9a209b check-ghost-traces.lua ok
+  - packet_id: ghost-trace-windows-wsl-runtime-outnumbers-the-real-spec
+    event:
+      type: note
+      ts: "2026-12-19T16:56:42Z"
+      host: doris
+      summary: |-
+        Done by 1410-ugvw: no file outside plan/ and openspec/changes/ cites spec:windows-wsl-runtime. The check reports baseline=0 current=0, 2026-12-19.

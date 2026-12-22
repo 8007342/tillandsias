@@ -38,7 +38,7 @@ pub(crate) const INFERENCE_CONTAINER: &str = "tillandsias-inference";
 /// image this build would run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum InferenceState {
-    /// No container by that name: left to the forge launch.
+    /// No container by that name: created by `--ensure-enclave` (2975-gvgd).
     Absent,
     /// Running this build's image: untouched.
     Current,
@@ -46,8 +46,9 @@ pub(crate) enum InferenceState {
     NotRunning { status: String },
     /// Running another build's image: recreate.
     OldVersion { image: String },
-    /// podman did not answer readably: do nothing, say so.
-    Unknown,
+    /// podman did not answer readably: refuse by name, never `ok:`
+    /// (2975-gvgd). `detail` is a one-line summary of what podman said.
+    Unknown { detail: String },
 }
 
 impl InferenceState {
@@ -62,7 +63,7 @@ impl InferenceState {
             Self::Current => "current",
             Self::NotRunning { .. } => "not-running",
             Self::OldVersion { .. } => "old-version",
-            Self::Unknown => "unknown",
+            Self::Unknown { .. } => "unknown",
         }
     }
 }
@@ -71,11 +72,11 @@ impl InferenceState {
 pub(crate) fn classify(inspect_line: &str, want_image: &str) -> InferenceState {
     let line = inspect_line.trim();
     let Some((status, image)) = line.split_once('|') else {
-        return InferenceState::Unknown;
+        return unknown(format!("unreadable inspect output: {line}"));
     };
     let (status, image) = (status.trim(), image.trim());
     if status.is_empty() {
-        return InferenceState::Unknown;
+        return unknown(format!("empty state in inspect output: {line}"));
     }
     if status != "running" {
         return InferenceState::NotRunning {
@@ -92,21 +93,100 @@ pub(crate) fn classify(inspect_line: &str, want_image: &str) -> InferenceState {
 
 /// Inspect the inference container through the podman seam.
 pub(crate) fn inspect_inference(want_image: &str) -> InferenceState {
-    let Ok(out) = podman_output(&[
+    // `container inspect`, never a bare `inspect`: with the inference IMAGE
+    // present and no container, a bare inspect matches the image and fails on
+    // .State, which read as unknown and refused the create (yoga 2026-12-20).
+    let out = match podman_output(&[
+        "container",
         "inspect",
         "--format",
         "{{.State.Status}}|{{.ImageName}}",
         INFERENCE_CONTAINER,
-    ]) else {
-        return InferenceState::Unknown;
+    ]) {
+        Ok(out) => out,
+        Err(e) => return unknown(format!("podman could not be run: {e}")),
     };
     if out.status.success() {
         return classify(&String::from_utf8_lossy(&out.stdout), want_image);
     }
-    if crate::vault_bootstrap::inspect_says_absent(&String::from_utf8_lossy(&out.stderr)) {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if says_absent(&stderr) {
         InferenceState::Absent
     } else {
-        InferenceState::Unknown
+        unknown(format!(
+            "podman inspect exited {}: {}",
+            out.status.code().unwrap_or(-1),
+            stderr.trim()
+        ))
+    }
+}
+
+/// podman's "this container does not exist" across versions and transports:
+/// `no such container`, `no such object`, and the remote/machine wording
+/// `no container with name or ID ... found` (2975-gvgd).
+fn says_absent(stderr: &str) -> bool {
+    crate::vault_bootstrap::inspect_says_absent(stderr)
+        || stderr
+            .to_ascii_lowercase()
+            .contains("no container with name or id")
+}
+
+/// An `Unknown` whose detail is one bounded line (it lands in a refusal token).
+fn unknown(detail: String) -> InferenceState {
+    let one: String = detail
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(200)
+        .collect();
+    InferenceState::Unknown { detail: one }
+}
+
+/// The ensure decision for one inspected state (2975-gvgd). `create` runs the
+/// normal launch path (same image, network, sockets and names as a forge
+/// launch); it is called for an absent container and for one just retired.
+/// Running current: untouched. Unknown: a named refusal, never `ok:`.
+pub(crate) fn ensure_with<F>(want_image: &str, create: F) -> Result<&'static str, String>
+where
+    F: FnOnce() -> Result<(), String>,
+{
+    let (state, removed) = retire_stale_inference(want_image);
+    match &state {
+        InferenceState::Current => Ok(state.token()),
+        InferenceState::Unknown { detail } => Err(format!(
+            "refused:inference-ensure:unknown:{detail}\n  \
+             why: podman did not say whether {INFERENCE_CONTAINER} exists, so ensure can \
+             neither reuse nor create it, and an ok: here would be a silent degrade.\n  \
+             remedy: run `podman inspect {INFERENCE_CONTAINER}` and fix what it reports \
+             (podman socket/machine up, storage readable), then re-run \
+             `tillandsias --ensure-enclave`."
+        )),
+        InferenceState::Absent => {
+            eprintln!("[tillandsias] {INFERENCE_CONTAINER} is absent; creating it as {want_image}");
+            create()?;
+            Ok("created")
+        }
+        InferenceState::NotRunning { .. } | InferenceState::OldVersion { .. } => {
+            eprintln!(
+                "[tillandsias] {INFERENCE_CONTAINER} is {} ({state:?}); recreating it as {want_image}",
+                state.token()
+            );
+            if !removed {
+                return Err(format!(
+                    "refused:inference-ensure:remove-failed:{}\n  \
+                     why: {INFERENCE_CONTAINER} is {} and podman did not remove it, so a recreate \
+                     would reuse the stale container.\n  \
+                     remedy: read `podman inspect {INFERENCE_CONTAINER}` and `podman logs \
+                     {INFERENCE_CONTAINER}`, remove it with `podman rm --force {INFERENCE_CONTAINER}`, \
+                     then re-run `tillandsias --ensure-enclave`.",
+                    state.token(),
+                    state.token()
+                ));
+            }
+            create()?;
+            Ok("recreated")
+        }
     }
 }
 
@@ -149,8 +229,8 @@ mod tests {
                 image: "localhost/tillandsias-inference:v0.5.1.1".into()
             }
         );
-        assert_eq!(classify("", WANT), InferenceState::Unknown);
-        assert_eq!(classify("garbage", WANT), InferenceState::Unknown);
+        assert_eq!(classify("", WANT).token(), "unknown");
+        assert_eq!(classify("garbage", WANT).token(), "unknown");
     }
 
     /// A fake podman that answers inspect with `$FAKE_INSPECT` (or a
@@ -168,13 +248,19 @@ mod tests {
             let bin = dir.path().join("podman");
             let answer = if inspect == "absent" {
                 "echo 'Error: no such object: \"tillandsias-inference\"' >&2; exit 125".to_string()
+            } else if inspect == "image-only" {
+                // Real podman with the IMAGE present and no container: an
+                // untyped inspect finds the image, whose object has no .State.
+                "echo 'Error: template: inspect:1:19: executing \"inspect\" at <.State.Status>: can'\\''t evaluate field State in type interface {}' >&2; exit 125".to_string()
+            } else if inspect == "error" {
+                "echo 'Error: cannot connect to Podman socket' >&2; exit 125".to_string()
             } else {
                 format!("printf '%s\\n' '{inspect}'")
             };
             std::fs::write(
                 &bin,
                 format!(
-                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1\" in\n  inspect) {answer} ;;\n  rm) exit 0 ;;\nesac\nexit 0\n",
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1\" in\n  container) if [ '{inspect}' = image-only ]; then echo 'Error: no such container \"tillandsias-inference\"' >&2; exit 125; fi; shift; {answer} ;;\n  inspect) {answer} ;;\n  rm) exit 0 ;;\nesac\nexit 0\n",
                     log.display()
                 ),
             )
@@ -266,5 +352,81 @@ mod tests {
         let (state, _) = retire_stale_inference(WANT);
         assert_eq!(state, InferenceState::Absent);
         assert!(!fake.calls().lines().any(|l| l.starts_with("rm ")));
+    }
+
+    // ---- litmus:ensure-enclave-missing-inference-creates (2975-gvgd) ----
+
+    fn ensure_recording(fake_inspect: &str) -> (Result<&'static str, String>, bool, String) {
+        let fake = FakePodman::new(fake_inspect);
+        let mut created = false;
+        let r = ensure_with(WANT, || {
+            created = true;
+            Ok(())
+        });
+        (r, created, fake.calls())
+    }
+
+    // A host that has the inference IMAGE but no container yet (fresh --init,
+    // or the container was removed) must read as absent and create it.
+    // An untyped `podman inspect` matched the image and refused as unknown.
+    #[test]
+    fn ensure_with_only_the_image_present_creates_the_container() {
+        let _seam = crate::runtime_assets::podman_seam_lock();
+        let _env = crate::runtime_assets::env_lock();
+        let (r, created, calls) = ensure_recording("image-only");
+        assert_eq!(r, Ok("created"), "calls: {calls}");
+        assert!(created, "{calls}");
+    }
+
+    #[test]
+    fn ensure_missing_inference_creates_it() {
+        let _seam = crate::runtime_assets::podman_seam_lock();
+        let _env = crate::runtime_assets::env_lock();
+        let (r, created, calls) = ensure_recording("absent");
+        assert_eq!(
+            r,
+            Ok("created"),
+            "absent must print ok:inference-ensured:created"
+        );
+        assert!(created, "absent must run the create path");
+        assert!(!calls.lines().any(|l| l.starts_with("rm ")), "{calls}");
+    }
+
+    #[test]
+    fn ensure_unknown_podman_error_is_refused_never_ok() {
+        let _seam = crate::runtime_assets::podman_seam_lock();
+        let _env = crate::runtime_assets::env_lock();
+        let (r, created, _) = ensure_recording("error");
+        let err = r.expect_err("an unknown podman error must refuse, never ok");
+        assert!(
+            err.starts_with("refused:inference-ensure:unknown:")
+                && err.contains("cannot connect to Podman socket")
+                && err.contains("remedy:"),
+            "{err}"
+        );
+        assert!(
+            !err.lines().any(|l| l.trim_start().starts_with("ok:")),
+            "{err}"
+        );
+        assert!(!created, "an unknown state must never create");
+    }
+
+    #[test]
+    fn ensure_running_current_is_unchanged() {
+        let _seam = crate::runtime_assets::podman_seam_lock();
+        let _env = crate::runtime_assets::env_lock();
+        let (r, created, calls) =
+            ensure_recording("running|localhost/tillandsias-inference:v0.5.1.2");
+        assert_eq!(r, Ok("current"));
+        assert!(!created);
+        assert!(!calls.lines().any(|l| l.starts_with("rm ")), "{calls}");
+    }
+
+    #[test]
+    fn remote_no_container_wording_is_absent() {
+        assert!(says_absent(
+            "Error: no container with name or ID \"tillandsias-inference\" found"
+        ));
+        assert!(!says_absent("Error: cannot connect to Podman socket"));
     }
 }

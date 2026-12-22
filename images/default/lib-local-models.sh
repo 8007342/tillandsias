@@ -260,7 +260,10 @@ opencode_router_limits() {
         OC_PROFILE="${OPENCODE_ROUTER_HOST_PROFILE:-}" OC_WAIT_MS="${OPENCODE_ROUTER_LIMITS_WAIT_MS:-8000}" node -e '
 const fs = require("fs");
 const env = process.env;
-const out = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
+// 2952-5rcx: outputLimit of the router (at most 16384: the compaction reserve).
+const out = ctx => Math.max(1024, Math.min(16384, Math.floor(ctx / 4)));
+// 2943-f7su: inputLimit of the router: per-seq less a tool-burst headroom.
+const inp = ctx => ctx > 0 ? ctx - Math.min(16384, Math.floor(ctx / 8)) : 0;
 // 2875-3w9v: seqLimit of images/default/opencode-router.mjs, same constants.
 const seq = (ctx, np, unified) => {
   ctx = Math.floor(Number(ctx) || 0); if (ctx <= 0) return 0;
@@ -287,9 +290,27 @@ const seq = (ctx, np, unified) => {
       if (!f || f._treatment === true || !f.model) continue;
       const s0 = seq(Number(f.ctx_size) || ctx, f.np, f.kv_unified === 1);
       const c = Number(f.kv_unified_per_slot) > 0 ? Math.min(s0, Number(f.kv_unified_per_slot)) : s0;
-      if (c > 0) models[f.model] = { context: c, output: out(c) };
+      if (c > 0) models[f.model] = { context: c, input: inp(c), output: out(c) };
     }
-    const top = Math.max(0, ...Object.values(models).map(v => v.context)) || ctx;
+    // 2965-g4cx: the routed aliases get the widest agent model of the chat
+    // roles whose limit is KNOWN (the router limits() rule): a role model with
+    // no param_set loads at chat_ctx_size with its llamacpp_args; with neither
+    // its limit is a guess and never sets the alias.
+    const args = p.llamacpp_args || {};
+    const chat = new Set(["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "VISION"].flatMap(r => p.roles?.[r] || []));
+    for (const id of chat) {
+      if (models[id]) continue;
+      const a = String(args[id] ?? "");
+      const np = Number(a.match(/(?:^|\s)(?:--parallel|-np)[\s=]+(\d+)(?:\s|$)/)?.[1]) || 1;
+      const c = seq(ctx, np, /(?:^|\s)(?:--kv-unified|-kvu)(?:\s|$)/.test(a));
+      if (c > 0) models[id] = { context: c, input: inp(c), output: out(c), guessed: !Object.hasOwn(args, id) };
+    }
+    const floor0 = Number(p.first_turn_tokens) || Number(map.first_turn_tokens) || 0;
+    const roleM = [...chat].map(id => models[id]).filter(v => v?.context > 0);
+    const anyFits = roleM.some(v => v.context >= floor0);
+    const agentLim = roleM.filter(v => (!floor0 || !anyFits || v.context >= floor0) && !v.guessed).map(v => v.context);
+    const top = (agentLim.length ? Math.max(...agentLim) : Math.max(0, ...Object.values(models).map(v => v.context))) || ctx;
+    for (const v of Object.values(models)) delete v.guessed;
     // bare: a lemonade model with no param_set keeps the old limit, chat_ctx_size.
     lim = { context: top, output: out(top), source: "static-profile", models, bare: ctx,
       first_turn_tokens: Number(p.first_turn_tokens) || Number(map.first_turn_tokens) || 0 };
@@ -302,7 +323,7 @@ const seq = (ctx, np, unified) => {
     for (const [key, m] of Object.entries(models)) {
       const own = lim.models?.[m.id || key];
       const ctx = own?.context || (name === "lemonade" && lim.bare) || lim.context;
-      m.limit = { context: ctx, output: own?.output || out(ctx) };
+      m.limit = { context: ctx, input: own?.input || inp(ctx), output: own?.output || out(ctx) };
       n++;
     }
   }
@@ -341,9 +362,13 @@ const seq = (ctx, np, unified) => {
       }
     }
   }
+  // 2943-f7su: OpenCode 1.19.6 compaction knobs for the local lanes: auto
+  // (the default, stated so a later edit cannot drop it) and prune, which marks
+  // old tool outputs compacted before the window fills. An operator value wins.
+  cfg.compaction = { auto: true, prune: true, ...(cfg.compaction || {}) };
   fs.writeFileSync(env.OC_CFG + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
   fs.renameSync(env.OC_CFG + ".tmp", env.OC_CFG);
-  console.log(`note:opencode-limits:set (${n} models, context ${lim.context}, output ${lim.output || out(lim.context)}, source ${lim.source}, first-turn ${firstTurn}${floor ? " " + floor : ""}${dropped.length ? ", not-agent " + dropped.join(" ") : ""})`);
+  console.log(`note:opencode-limits:set (${n} models, context ${lim.context} per-slot, output ${lim.output || out(lim.context)}, source ${lim.source}, first-turn ${firstTurn}${floor ? " " + floor : ""}${dropped.length ? ", not-agent " + dropped.join(" ") : ""})`);
 })().catch(e => console.log(`note:opencode-limits:not-set (${e.message})`));
 ' 2>/dev/null || echo "note:opencode-limits:not-set (config unreadable)"
     return 0
@@ -491,6 +516,8 @@ local_models_default_agent() {
 # so with no internet every default turn and every session-title call failed
 # (doris 2026-12-08, EPROTO). In this lane both become lemonade-router/auto
 # and the default agent is the local router; cloud agents stay selectable.
+# 3019-w9zn: the direct "lemonade" provider is removed and agents on it move to
+# lemonade-router/auto, so every local load goes through the router.
 # Node, not tillandsias-plan: the forge image has no plan binary (measured
 # 2026-12-08), which is why local_models_default_agent was a silent no-op.
 # CAP rule (A1): when $TILLANDSIAS_CAPABILITY_FILE (JSON) says
@@ -509,10 +536,22 @@ if (cap && cap.local_chat === false) { console.log("note:local-models:offline-de
 const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
 cfg.model = "lemonade-router/auto";
 cfg.small_model = "lemonade-router/auto";
+// 3019-w9zn: agents see only the router. A direct lemonade/<id> model reached
+// Lemonade past the router and relay, and Lemonade loaded it on demand with
+// the lane global defaults (ctx 32768, no -ngl): on an 8 GB card a direct pick
+// put Qwen3-14B beside the 4B, both spilling to RAM. Drop the direct provider
+// and move any agent on it to the router; a model a project needs gets a router
+// lane (raw_lanes, as bfs-prover). Lua workers that call inference directly
+// are not OpenCode and are not touched.
+let repointed = 0;
+if (cfg.provider) delete cfg.provider.lemonade;
+for (const a of Object.values(cfg.agent || {})) {
+  if (a && typeof a.model === "string" && a.model.startsWith("lemonade/")) { a.model = "lemonade-router/auto"; repointed++; }
+}
 if (cfg.agent && cfg.agent["Router LemonadeLocal"]) cfg.default_agent = "Router LemonadeLocal";
 fs.writeFileSync(cfgPath + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
 fs.renameSync(cfgPath + ".tmp", cfgPath);
-console.log("note:local-models:offline-defaults model=lemonade-router/auto small_model=lemonade-router/auto default_agent=" + (cfg.default_agent || "-"));
+console.log("note:local-models:offline-defaults model=lemonade-router/auto small_model=lemonade-router/auto default_agent=" + (cfg.default_agent || "-") + " direct-provider=removed agents-repointed=" + repointed);
 ' 2>/dev/null || echo "note:local-models:offline-defaults-not-set (config unreadable)"
     return 0
 }

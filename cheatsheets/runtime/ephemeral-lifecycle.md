@@ -283,28 +283,21 @@ podman images | grep tillandsias-forge
 # Version embedded in image metadata (see spec:init-command)
 ```
 
-### Version Mismatch Detection
-```rust
-// In src-tauri/src/handlers.rs (conceptual)
-fn check_image_staleness() -> bool {
-    let binary_version = env!("TILLANDSIAS_FULL_VERSION");
-    let image_tag = format!("tillandsias-forge:v{}", binary_version);
-    
-    // Check if image exists AND has matching version
-    podman_image_exists(&image_tag)
-        .is_ok()
-}
+### When an Image Is Rebuilt
 
-// If image missing or version mismatch → rebuild
-```
+The version tag does not decide whether an image is rebuilt. Its content does.
 
-### Rebuild on Update
-```
-Old state:  tillandsias-forge:v0.1.37.25 exists
-New state:  Binary updated to v0.1.37.26
-            tillandsias-forge:v0.1.37.26 does NOT exist
-Result:     Trigger rebuild, discard v0.1.37.25 images
-```
+For each image, Tillandsias computes a digest of the files and build arguments that go into it, and compares that with the `io.tillandsias.image.source-digest` label on the images in the store:
+
+| The store has | Tillandsias |
+|---|---|
+| An image with that digest and the current tags | Skips it |
+| An image with that digest, but a tag is missing or stale | Only moves the tags |
+| No image with that digest | Builds that image |
+
+So a new version with unchanged content builds nothing, and images are decided one by one. `forge` also depends on `forge-base`, and `chromium-framework` on `chromium-core`: a change in the base rebuilds both.
+
+Source: `decide_image_build` in `crates/tillandsias-core/src/image_builder.rs` and `run_init` in `crates/tillandsias-headless/src/main.rs`.
 
 ## Host Pristineness Guarantee
 

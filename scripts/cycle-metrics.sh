@@ -193,6 +193,9 @@
 
 set -uo pipefail
 
+# 2974-q53a: jq.exe ends every line with CRLF, and `read` keeps the CR. --binary writes plain newlines.
+case "${OSTYPE:-}" in cygwin*|msys*) jq() { command jq --binary "$@"; } ;; esac
+
 
 # ORDER 799-tb7q — resolve `jq` through the shared host-preferred /
 # toolbox-fallback dispatch instead of assuming the host has it.

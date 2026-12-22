@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: centicolon-grade-out-dir-check-misreads-windows-paths
+    field: status
+    value: completed
+    ts: "2026-12-19T06:46:06Z"
+    host: windows
+
+events:
+  - packet_id: centicolon-grade-out-dir-check-misreads-windows-paths
+    event:
+      type: completed
+      ts: "2026-12-19T06:46:06Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 7572e6c0f test-centicolon-grade.lua ok:centicolon-grade:20 arms on Windows and Linux
+  - packet_id: centicolon-grade-out-dir-check-misreads-windows-paths
+    event:
+      type: note
+      ts: "2026-12-19T06:46:06Z"
+      host: windows
+      summary: |-
+        The path check was already right after the Lua port. Two other causes were found on doris: quotes in an argument were lost on the way to MSYS grep, and the file list exceeded the command-line limit.

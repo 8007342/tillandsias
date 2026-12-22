@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lane-reapply-watch-dies-under-set-e
+    field: status
+    value: completed
+    ts: "2026-12-19T00:15:01Z"
+    host: memo
+
+events:
+  - packet_id: lane-reapply-watch-dies-under-set-e
+    event:
+      type: completed
+      ts: "2026-12-19T00:15:01Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2554 merged 4273d3755: re-apply watch survives set -e (set +e, window created first, exit logged); fit guard never loads what won't fit and never evicts; linux-cuda classifier on CPU (-ngl 0, ctx 32768 unchanged); shared JSON escaper; litmus profile-reapply 19 arms

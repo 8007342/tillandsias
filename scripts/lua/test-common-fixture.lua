@@ -1,4 +1,5 @@
--- @trace order:2080-zcur, order:2084-senw, order:2158-vrb7
+-- @trace order:2080-zcur, order:2084-senw, order:2158-vrb7, order:2974-q53a, order:2535-cmlu
+-- @env PATH
 --
 -- test-common-fixture.lua — the shared Lua test kit resolves through the
 -- runner's `require` and does what its users rely on.
@@ -18,6 +19,8 @@
 --  12 which finds a spawnable tool on PATH, nil when absent (2257-qnt7)
 --  13 is_abs accepts /x, C:/x and C:\x, and nothing relative
 --  14 a failing arm is named even when its diagnostic was cut inside a character (2322-a756)
+--  15 under direct_shell a stub first on PATH beats the real tool (2974-q53a)
+--  18 every common.verdict function prints its exact line and exits with its code (2535-cmlu)
 --   9 posix_shell is Git's bash.exe on native Windows, else the caller's default ("bash" when none)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-common-fixture.lua
@@ -143,6 +146,53 @@ do
     local o = (r.stdout or "") .. (r.stderr or "")
     T:arm("14 a failing arm is named even when its diagnostic ends inside a UTF-8 character",
         r.code == 1 and text.contains(o, "FAIL: named") and text.contains(o, "caf?") and text.contains(o, "violation:cut:1-failed"), tostring(r.code) .. " " .. o:gsub("[\128-\255]", "?"))
+end
+
+-- 15 ORDER 2974-q53a: under direct_shell a stub of a real tool, first on PATH, is the one that runs.
+do
+    local w = T:scratch("stub")
+    fs.mkdir(w.rel .. "/bin")
+    fs.write(w.rel .. "/bin/uname", "#!/bin/sh\necho stub-uname\n")
+    T:must{ "chmod", "+x", w.abs .. "/bin/uname" }
+    local r = T:run{ fixture.direct_shell(), "-s", stdin = "uname\n", timeout_ms = 20000,
+        env = { PATH = w.abs .. "/bin:" .. (env.get("PATH") or "/usr/bin:/bin") } }
+    T:arm("15 under direct_shell a stub first on PATH beats the real tool", text.trim(r.stdout or "") == "stub-uname",
+        fixture.direct_shell() .. " ran " .. tostring(r.stdout) .. tostring(r.stderr))
+end
+
+-- 16 ORDER 2974-q53a: an arm that skips on these two never skips off Windows.
+T:arm("16 makes_links and keeps_modes are true everywhere but Windows",
+    fixture.posix_shell() ~= "bash" or (fixture.makes_links() and fixture.keeps_modes()),
+    "links=" .. tostring(fixture.makes_links()) .. " modes=" .. tostring(fixture.keeps_modes()))
+
+-- 17 ORDER 2974-q53a: which() searches the directory it is given in the kit's own spelling
+-- (C:/x on Windows), alone and second in a list. It found nothing there, so an "absent" arm passed.
+do
+    local w = T:scratch("which")
+    fs.write(w.rel .. "/only-here-too", "#!/bin/sh\nexit 0\n")
+    T:must{ "chmod", "+x", w.abs .. "/only-here-too" }
+    local one, two = fixture.which("only-here-too", w.abs), fixture.which("only-here-too", "/usr/bin:" .. w.abs)
+    -- A native Windows PATH, as a runner not started from Git's bash has it.
+    local native = fixture.posix_shell() == "bash"
+        or fixture.which("only-here-too", "C:\\Windows;" .. w.abs:gsub("/", "\\")) ~= nil
+    T:arm("17 which searches a scratch directory, alone and in a list", one ~= nil and two ~= nil and native,
+        tostring(one) .. " " .. tostring(two) .. " native=" .. tostring(native))
+end
+
+-- 18 ORDER 2535-cmlu: the line and the exit of each common.verdict function, each in a child.
+do
+    local w, wrong = T:scratch("verdict"), {}
+    for i, c in ipairs({
+        { 'ok("demo", 3)', "ok:demo:3 arms", 0 }, { 'violation("demo", 2)', "violation:demo:2-failed", 1 },
+        { 'skip("demo", "no-tool")', "skip:demo:no-tool", 0 }, { 'refused("demo", "no-repo")', "refused:demo:no-repo", 1 },
+        { 'emit("ok:demo:as written", 0)', "ok:demo:as written", 0 },
+    }) do
+        local f = w.rel .. "/v" .. i .. ".lua"
+        fs.write(f, 'require("common.verdict").' .. c[1] .. "\nout.line(\"ran on\")\n")
+        local r = proc.run{ argv = { fixture.plan_binary(), "script", "run", f }, cwd = root, timeout_ms = 60000 }
+        if r.code ~= c[3] or text.trim(r.stdout or "") ~= c[2] then wrong[#wrong + 1] = c[1] .. " -> rc " .. tostring(r.code) .. " " .. (r.stdout or "") .. (r.stderr or "") end
+    end
+    T:arm("18 every common.verdict function prints its exact line, exits with its code and ends the script", #wrong == 0, table.concat(wrong, " | "))
 end
 
 T:finish()

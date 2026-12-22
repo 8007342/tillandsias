@@ -20,6 +20,10 @@
 --   9 late-binary ONE server started before the binary exists answers degraded, then queues
 --                 once it is installed (1746-4q34). One process, two requests, two fifos:
 --                 a fresh server per request could never see a stale path
+--  10 agents      fleet_agents lists a live roster entry and leaves out an expired one
+--  11 trace       msg_send carries a traceparent beside the body to msg_recv, and drops a bad one
+--  12 validators  a valid plan_query still answers (its check is in the same file), and msg_send
+--                 refuses a traceparent that is not a string
 --
 -- Verdict: ok:fleet-msg-mcp:<n>/<n> | violation:fleet-msg-mcp:<n>-failed
 
@@ -91,14 +95,24 @@ T:arm("3 secret: NEGATIVE refused with why and remedy, nothing written", has(got
     and before ~= "" and snap(OUTBOX) == before, got)
 
 -- 4
+if fixture.posix_shell() ~= "bash" then
+    out.line("skip: 4 Windows cannot start the script that stands in for an old plan binary")
+else
 fs.write(W.rel .. "/bin/stub-plan", "#!/usr/bin/env bash\ncase \"${1:-}\" in\n    capabilities) printf 'answer\\ncheck\\nstatus\\n' ;;\n    *) exit 1 ;;\nesac\n")
 T:must{ "chmod", "+x", W.abs .. "/bin/stub-plan" }
+-- Both with and without a tillandsias-plan on PATH: without one the capability helper has
+-- nothing to run on, and the server used to pass the old binary's empty output off as an answer.
+local bare = {}
+for d in env.get("PATH"):gmatch("[^:]+") do if T:run{ "test", "-e", d .. "/tillandsias-plan" }.code ~= 0 then bare[#bare + 1] = d end end
 local bad = {}
-for tool, args in pairs{ msg_send = '{"to":["h/b"],"body":"FYI:x:y"}', msg_recv = "{}", msg_list = "{}", msg_status = '{"id":"m-x"}' } do
-    local t = call(tool, args, lane(W.abs, "a-default", { TILLANDSIAS_PLAN_BIN = W.abs .. "/bin/stub-plan", TILLANDSIAS_PLAN_INDEX = ROOT .. "/plan/index.yaml" }))
-    if parse(t).confidence ~= "unsupported" then bad[#bad + 1] = tool .. "=[" .. t .. "]" end
+for where, path in pairs{ with = W.abs .. "/bin:" .. env.get("PATH"), without = table.concat(bare, ":") } do
+for tool, args in pairs{ fleet_agents = "{}", msg_send = '{"to":["h/b"],"body":"FYI:x:y"}', msg_recv = "{}", msg_list = "{}", msg_status = '{"id":"m-x"}' } do
+    local t = call(tool, args, lane(W.abs, "a-default", { PATH = path, TILLANDSIAS_PLAN_BIN = W.abs .. "/bin/stub-plan", TILLANDSIAS_PLAN_INDEX = ROOT .. "/plan/index.yaml" }))
+    if parse(t).confidence ~= "unsupported" then bad[#bad + 1] = tool .. " " .. where .. "=[" .. t .. "]" end
+end
 end
 T:arm("4 degraded: without the msg capability every msg tool answers confidence=unsupported", #bad == 0, table.concat(bad, " "))
+end
 
 -- 5
 local src = fs.read(FP)
@@ -122,6 +136,45 @@ for i, who in ipairs{ "codex", "opencode" } do
     T:arm((5 + i) .. " " .. who .. ": the entrypoint prints the pending count and the inbox is untouched", r.code == 0 and has(o, "1 pending message(s)") and fs.exists(box .. "/new/m-fixture-1"),
         "rc=" .. tostring(r.code) .. " " .. o)
 end
+
+-- 10
+local function agent(h, exp) return "- address: " .. H .. "/b-default\n  harness: " .. h .. "\n  project: b\n  since: " .. NOW .. "\n  expires: " .. exp .. "\n" end
+fs.write(W.rel .. "/state/tillandsias/msg/lanes/a-default/agents.yaml", agent("codex", "2999-01-01T00:00:00Z") .. agent("claude", "2026-01-01T00:00:00Z"))
+got = call("fleet_agents", "{}")
+-- The default-target guard also runs this with ./target/release, which can be older than the checkout.
+-- The litmus pins 12/12, so a current binary that loses the verb is still red there.
+if has(got, "refused:msg:unknown-verb:agents") then
+    log.raw("note: arm 10 not run: this plan binary is older than `msg agents`")
+else
+    T:arm("10 agents: fleet_agents names the live agent's address and harness, and not the expired one", got == H .. "/b-default harness=codex project=b since=" .. NOW, got)
+end
+
+-- 11 (2995-5qfh)
+local TP = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+local function traced(tp)
+    local r = call("msg_send", '{"to":["' .. H .. '/b-default"],"body":"FYI:2995-5qfh:trace","traceparent":"' .. tp .. '"}')
+    local tid = r:match("^ok:msg:queued:(m%-%S+)$")
+    return r, tid, tid and fs.read(OUTBOX .. "/new/" .. tid) or ""
+end
+local sent, tid, mail = traced(TP)
+-- An older ./target/release binary, as for arm 10; the litmus pins 12/12.
+if has(sent, "unknown-flag:--traceparent") then
+    log.raw("note: arm 11 not run: this plan binary is older than `msg send --traceparent`")
+else
+    local into = W.rel .. "/state/tillandsias/msg/lanes/b-default/inbox"
+    fs.mkdir(into .. "/new"); fs.mkdir(into .. "/cur")
+    if tid then fs.write(into .. "/new/" .. tid, mail) end
+    local seen = call("msg_recv", '{"keep":true}', lane(W.abs, "b-default", { TILLANDSIAS_PLAN_BIN = PLAN, TILLANDSIAS_PLAN_INDEX = ROOT .. "/plan/index.yaml" }))
+    local bad, bid, bmail = traced("not-a-trace")
+    T:arm("11 trace: a traceparent reaches msg_recv beside the body, and a bad one is dropped with the message still sent",
+        has(seen, " traceparent=" .. TP) and bid ~= nil and has(bmail, "FYI:2995-5qfh:trace") and not has(bmail, "traceparent"), sent .. " / " .. seen .. " / " .. bad .. " / " .. bmail)
+end
+
+-- 12 (2995-5qfh): the traceparent check once landed inside plan_query's validator and refused every query
+local q12, vq, rawq = call("plan_query", '{"status":"ready","limit":1}')
+local _, vt, rawt = call("msg_send", '{"to":["' .. H .. '/b-default"],"body":"FYI:x:y","traceparent":7}')
+T:arm("12 validators: plan_query answers a valid query, and msg_send refuses a traceparent that is not a string",
+    vq.error == nil and q12:sub(1, 1) == "[" and vt.error ~= nil and vt.error.code == -32602, rawq:sub(1, 300) .. " / " .. rawt:sub(1, 300))
 
 -- 8
 local _, v8, raw8 = call("msg_send", '{"body":"FYI:x:y"}')

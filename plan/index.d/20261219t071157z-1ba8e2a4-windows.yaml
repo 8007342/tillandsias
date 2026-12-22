@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: windows-version-is-read-through-cmd-by-its-full-path
+    field: status
+    value: completed
+    ts: "2026-12-19T07:11:57Z"
+    host: windows
+
+events:
+  - packet_id: windows-version-is-read-through-cmd-by-its-full-path
+    event:
+      type: completed
+      ts: "2026-12-19T07:11:57Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 7a4815ee3 the_windows_version_is_read_from_the_system_cmd, batch_files_are_known_by_any_name_windows_runs_them_under and a_batch_file_gets_hostile_arguments_whole_or_not_at_all ok
+  - packet_id: windows-version-is-read-through-cmd-by-its-full-path
+    event:
+      type: note
+      ts: "2026-12-19T07:11:57Z"
+      host: windows
+      summary: |-
+        All three tests pass on doris. detect_host_os, the other caller of cmd, had no users and was deleted.

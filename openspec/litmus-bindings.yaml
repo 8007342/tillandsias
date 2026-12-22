@@ -25,7 +25,10 @@ specs:
   - litmus:imagegen-image-is-first-use-and-placement-is-read-from-the-log
   - litmus:imagegen-result-carries-engine-timings
   - litmus:imagegen-tier-ladder-from-the-envelope
+  - litmus:studio-batch-seed-is-applied-or-refused
   - litmus:studio-custom-nodes-come-only-from-the-manifest
+  - litmus:studio-folder-qualified-model-names
+  - litmus:studio-job-evicts-idle-lemonade-residents
   coverage_ratio: 100
   last_verified: '2026-07-31'
 - spec_id: agent-cheatsheets
@@ -212,6 +215,7 @@ specs:
   - litmus:fixture-default-target-fixture
   # 1506-ssb5. Same fallback: the forge-plan MCP msg_* tools and the Codex /
   # OpenCode entrypoints' pending-mail-at-session-start line.
+  - litmus:fleet-msg-identity
   - litmus:fleet-msg-mcp
   # 1506-q7ab. Same fallback: the same-host mover (--msg-serve).
   - litmus:fleet-msg-same-host
@@ -240,6 +244,7 @@ specs:
   - litmus:installer-reprovisions-on-install
   - litmus:installer-swap-atomicity
   - litmus:land-queue-attest-fetch
+  - litmus:land-queue-hold-set-mid-run
   - litmus:land-queue-host-door-names-its-cause
   - litmus:land-queue-removes-candidate-strays
   - litmus:land-refusals-carry-affordance
@@ -347,6 +352,7 @@ specs:
   litmus_tests:
   - litmus:cli-mode-shape
   - litmus:headless-cloud-one-shot-backstop
+  - litmus:headless-prompt-exit-code-passthrough
   - litmus:podman-idiomatic-launch-routing
   coverage_ratio: 67
   last_verified: '2026-05-16'
@@ -413,6 +419,7 @@ specs:
   - litmus:binary-e2e-smoke
   - litmus:build-ci-dispatch-shape
   - litmus:build-dev-cache-ca-trap-cleared
+  - litmus:build-install-uses-cargo-target-dir
   - litmus:build-sh-darwin-install-refusal
   - litmus:build-sh-darwin-tool-remediation
   - litmus:ci-full-refreshes-stale-plan-binary
@@ -545,6 +552,7 @@ specs:
   - litmus:expert-groundtruth-harness
   - litmus:expert-refresh-cargo-target-shape
   - litmus:experts-config-data-ranks
+  - litmus:experts-retrieve-authority
   - litmus:experts-retrieve-exact-mode
   - litmus:forge-entrypoints-source-agent-profile
   - litmus:forge-environment-discoverability-install-shape
@@ -729,6 +737,7 @@ specs:
   - litmus:browser-audio-generic-names
   - litmus:browser-ephemeral
   - litmus:browser-open-container-shape
+  - litmus:forge-mcp-call-helper
   - litmus:host-audio-output-only
   - litmus:host-browser-mcp-lane-socket-shape
   - litmus:host-browser-mcp-shape
@@ -757,18 +766,24 @@ specs:
   - litmus:configure-ollama-refusals-carry-affordance
   - litmus:dev-inference-ensure-refusals-carry-affordance
   - litmus:enclave-isolation
+  - litmus:ensure-enclave-missing-inference-creates
   - litmus:inference-container-implementation-shape
   - litmus:inference-deferred-model-pulls
   - litmus:inference-engine-payload-and-tuning
   - litmus:inference-engine-slot-boundary-shape
   - litmus:inference-firstrun-default-models-shape
   - litmus:inference-gpu-device-args
+  - litmus:inference-lemonade-auto-evict-off
   - litmus:inference-lemonade-backend-switch
+  - litmus:inference-lemonade-flm-pinned
+  - litmus:inference-lemonade-load-churn-rate-floor
+  - litmus:inference-lemonade-profile-reapply
   - litmus:inference-lemonade-web-app-provisioned
   - litmus:inference-model-preload-policy
   - litmus:inference-model-warm-timing
   - litmus:inference-readiness-probe-shape
   - litmus:inference-tier-probe-shape
+  - litmus:lane-teardown-keeps-aggregate-summary
   - litmus:npu-vendor-tier-line
   coverage_ratio: 85
   last_verified: '2026-07-29'
@@ -778,8 +793,9 @@ specs:
   - litmus:enclave-isolation
   - litmus:inference-engine-parity-shape
   - litmus:inference-engine-slot-boundary-shape
+  - litmus:inference-engine-slots-implementation
   - litmus:inference-llama-server-lane-shape
-  - litmus:inference-policy-router-implementation
+  - litmus:inference-slot-no-silent-cpu-fallback
   - litmus:inference-tier-table-migration
   coverage_ratio: 100
   last_verified: '2026-07-30'
@@ -804,22 +820,25 @@ specs:
   - litmus:forge-opencode-router-mode
   - litmus:forge-router-transient-retry
   - litmus:forge-start-router
-  - litmus:inference-policy-router-implementation
+  - litmus:inference-lemonade-ondemand-options
   - litmus:inference-policy-router-invariants-shape
   - litmus:lemonade-warmth-linux-shape
   - litmus:local-experts-lemonade-backend
   - litmus:local-models-experts-context
   - litmus:local-models-role-map
   - litmus:macos-local-chat-profile
+  - litmus:model-backend-table
   - litmus:opencode-local-lanes-parallel-experts
   - litmus:render-surfaces-from-cap
   - litmus:router-ab-verdict
+  - litmus:router-compaction-loop
   - litmus:router-context-meter
   - litmus:router-curated-emit
   - litmus:router-decision-span
   - litmus:router-delegate
   - litmus:router-experts-passthrough
   - litmus:router-first-turn-guard
+  - litmus:router-gpu-job-displacement
   - litmus:router-meter-dump
   - litmus:router-prefix-stable
   - litmus:router-resident-guard
@@ -828,6 +847,9 @@ specs:
   - litmus:router-tokenize-relay
   - litmus:router-turn-count
   - litmus:router-turn-knobs
+  - litmus:router-upstream-busy-queue
+  - litmus:router-upstream-overflow
+  - litmus:slim-tool-tradeoff-report
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command
@@ -910,6 +932,8 @@ specs:
   litmus_tests:
   - litmus:a-claim-names-a-workstation
   - litmus:agent-identity-canonical-source-shape
+  - litmus:agent-roles-check
+  - litmus:agent-roles-render
   - litmus:append-event-rejects-unknown-flags-shape
   - litmus:base-ledger-status-loss-shape
   - litmus:build-test-timing-telemetry-shape
@@ -933,6 +957,7 @@ specs:
   - litmus:integration-strategy-consistency
   - litmus:join-the-fleet-idempotent
   - litmus:large-packet-eligibility-doctrine-shape
+  - litmus:ledger-core-matches-its-model
   - litmus:ledger-fragment-convergence
   - litmus:loop-status-append-input-shape
   - litmus:loop-status-count-advisory-shape
@@ -948,6 +973,7 @@ specs:
   - litmus:pre-push-deletion-only
   - litmus:release-freeze-holds-code
   - litmus:release-gates-run-locally
+  - litmus:score-checks-refusals
   - litmus:skills-single-source-refusals-carry-affordance
   - litmus:timing-telemetry-implausible-guard-shape
   - litmus:tracked-files-unwritten-refusals-carry-affordance
@@ -1262,6 +1288,7 @@ specs:
   - litmus:device-catalogue-shape
   - litmus:flutter-shim-falls-back-or-refuses-typed
   - litmus:forge-listen-page
+  - litmus:lean-mcp-answers-while-preparing
   - litmus:local-web-preview
   - litmus:local-web-preview-requirements
   - litmus:preview-leaf-key-only-on-tmpfs
@@ -1270,6 +1297,7 @@ specs:
   - litmus:studio-puck-commits-page-data-through-the-front
   - litmus:studio-saves-pass-one-guard-and-are-committed
   - litmus:studio-tina-commits-a-document-through-the-front
+  - litmus:toolchain-prepare-blender
   - litmus:web-audio-serving
   coverage_ratio: 0
   last_verified: null
@@ -1383,6 +1411,7 @@ specs:
   - litmus:pty-attach-project-threading-symmetric
   - litmus:tray-import-surface-os-only
   - litmus:tray-status-text-helpers-symmetric
+  - litmus:windows-connect-is-bounded-and-exits
   - litmus:windows-tray-architectural-invariants
   - litmus:windows-tray-diagnose-cli-surface
   - litmus:wire-unreachable-chip-text-symmetric

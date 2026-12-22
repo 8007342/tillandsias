@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2722-eyvg, order:2724-v2qd, spec:inference-policy-router
+-- @trace order:2722-eyvg, order:2724-v2qd, order:2930-frvk, spec:inference-policy-router
 --
 -- test-router-decision-span.lua — router.decision (lane A of openspec change
 -- router-adaptive-runtime-and-ab-testing, exit criteria A1 and A3): the real
@@ -72,7 +72,9 @@ local NP, CTX = tonumber(FIELDS.np), tonumber(FIELDS.ctx_size)
 -- (2875-3w9v: the 4B runs at 32768 now; the 65536 twin stays a vector).
 local NP1_ID
 for _, v in ipairs(json.parse(fs.read("scripts/lua/testdata/param-set/vectors.json")).vectors or {}) do
-    if v.fields.model == MODEL and tonumber(v.fields.np) == 1 and tonumber(v.fields.ctx_size) == CTX then NP1_ID = v.id end
+    if v.fields.model == MODEL and tonumber(v.fields.np) == 1 and tonumber(v.fields.ctx_size) == CTX
+        and tonumber(v.fields.ngl) == tonumber(FIELDS.ngl)  -- 2944-w9ms: ngl too
+        and tonumber(v.fields.cache_ram) == tonumber(FIELDS.cache_ram) then NP1_ID = v.id end  -- 2976-aghe: cache_ram too
 end
 if not NP1_ID then verdict.could_not_run(NAME, "vectors.json has no np=1 vector for " .. MODEL) end
 
@@ -182,8 +184,13 @@ for _, k in ipairs({ "v", "kind", "session", "trace", "span", "parent", "harness
     -- 2891-v9mr: the per-turn decision fields (test-router-turn-knobs.lua holds their values)
     "ts_ms", "provider", "model_version", "class", "thinking", "reasoning_budget", "max_tokens", "est_ctx", "seq_limit",
     "tokens_in", "tokens_out", "latency_ms",
+    -- 2930-frvk: the turn's agent kind, task id and previous calls (test-router-turn-knobs.lua arm 13 holds their values)
+    "agent", "tools_sig", "tools_offered", "conv", "tool_calls", "task_calls", "experts_calls", "tool_names",
     -- 2938-qxq6: prompt-prefix stability (test-router-prefix-stable.lua holds their values)
-    "prefix_stable", "prefix_common_bytes" }) do ALLOW[k] = true end
+    "prefix_stable", "prefix_common_bytes",
+    -- 2918-gnyp: turns still waiting for the model (test-router-model-slots.lua holds its values)
+    "queue_depth",
+    "refusal", "fixed_tokens", "bytes_before", "bytes_after" }) do ALLOW[k] = true end
 local REQUIRED = { "v", "kind", "session", "trace", "harness", "profile", "lane", "role", "model", "candidates",
     "param_set", "params_source", "total", "outcome" }
 local stray = {}

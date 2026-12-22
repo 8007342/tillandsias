@@ -71,7 +71,24 @@ pub struct Envelope {
     pub row: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
+    /// 2995-5qfh: the W3C trace this message belongs to, outside the body budget.
+    /// Anything that is not one is dropped on reading, whoever wrote the file.
+    #[serde(
+        default,
+        deserialize_with = "lenient_traceparent",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub traceparent: Option<String>,
     pub body: String,
+}
+
+/// 2995-5qfh: a bad trace field never costs the message that carries it.
+fn lenient_traceparent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let value = serde_yaml::Value::deserialize(d)?;
+    Ok(value
+        .as_str()
+        .and_then(shape::valid_traceparent)
+        .map(str::to_string))
 }
 
 impl Envelope {
@@ -828,7 +845,26 @@ mod tests {
             kind: "FYI".into(),
             row: None,
             in_reply_to: None,
+            traceparent: None,
             body: "FYI:x:y\n- 1506-q7ab".into(),
+        }
+    }
+
+    /// 2995-5qfh: a lane can write its outbox file without the CLI.
+    #[test]
+    fn a_bad_traceparent_in_a_file_is_dropped_and_the_message_still_reads() {
+        let good = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        let plain = env("m-1", "h/b").to_yaml();
+        assert!(!plain.contains("traceparent"), "{plain}");
+        let read = |v: &str| {
+            Envelope::from_yaml(format!("{plain}traceparent: {v}\n").as_bytes())
+                .expect("the message reads")
+        };
+        assert_eq!(read(good).traceparent.as_deref(), Some(good));
+        for bad in ["nonsense", "7", "[a, b]", "{a: b}", "null"] {
+            let e = read(bad);
+            assert_eq!(e.traceparent, None, "{bad}");
+            assert_eq!(e.body, env("m-1", "h/b").body);
         }
     }
 

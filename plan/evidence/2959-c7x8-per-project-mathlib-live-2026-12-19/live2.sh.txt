@@ -1,0 +1,26 @@
+#!/bin/bash
+# 2959-c7x8 second live run: per-project ELAN_HOME and MATHLIB_CACHE_DIR, no shared volume.
+cd /home/tlatoani/claudia/agent-clones/lean-measure/live
+source ./run2.sh
+IMG=localhost/tillandsias-lean:probe
+echo "== image"; podman image inspect $IMG --format '{{.Id}} {{.Size}}'
+echo "== lake new proofs math (fetches Mathlib's cache)"
+run /home/forge/src/demo lake new proofs math 2>&1 | grep -v "^Downloaded\|^Unpacked\|^Decompressing" | tail -8
+echo "== lake exe cache get (explicit)"
+run /home/forge/src/demo/proofs lake exe cache get 2>&1 | tail -4
+cat > /home/tlatoani/claudia/agent-clones/lean-measure/Demo.lean <<'LEAN'
+import Mathlib
+
+theorem demo_sq_nonneg (x : ℝ) : 0 ≤ x ^ 2 + 1 := by
+  have h : 0 ≤ x ^ 2 := sq_nonneg x
+  linarith
+
+#print axioms demo_sq_nonneg
+LEAN
+podman run --rm -i --userns=keep-id -v lp-src:/s $IMG tee /s/demo/proofs/Proofs/Demo.lean < ../Demo.lean >/dev/null
+echo "== lake build Proofs.Demo"
+run /home/forge/src/demo/proofs lake build Proofs.Demo 2>&1 | tail -6
+echo "== where the bytes are"
+podman run --rm --userns=keep-id -v lp-src:/s -v lp-cache:/c $IMG sh -c 'ls -la /s/demo/proofs/.lake; cat /s/demo/proofs/lean-toolchain; du -sh /c/lean/lake/* /c/lean/mathlib /c/lean/elan; ls -la /c/lean/elan/toolchains'
+echo "== volumes"; podman volume ls --format '{{.Name}}' | grep -i lean || echo "no lean volume"
+echo done-live2

@@ -1,0 +1,29 @@
+packets:
+  - packet_id: router-first-turn-goes-to-the-fastest-measured-resident-lane
+    order: 3027-t2sp
+    title: "the router sends a first turn (and classify work) to the lane with the fastest measured TTFT that has a resident model: NPU, then iGPU, then CPU on yoga"
+    status: ready
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3026-fpsa, 2918-hy7e, 3007-avci]
+    verifiable_closure: "litmus:router-first-turn-fastest-lane (a router fixture with an NPU model resident and measured TTFTs NPU<iGPU<CPU: the first turn lands on the NPU model; red on today's code, which sends it to the llamacpp lane)"
+    context: |
+      Asked by macuahuitl-fedora 2026-12-21 from yoga's measurement (Qwen3-1.7B, 4.1k-token prompt, 128 decode,
+      no other load, 3 runs each): NPU qwen3-1.7b-FLM TTFT 3.50-3.66 s, decode 35.4-35.7 tok/s; iGPU Vulkan Q4_0
+      (with 3026-fpsa) 6.17-6.36 s, 31.2-31.5; CPU Q4_0 22.2-23.8 s, 24.0-24.8. Earlier, Qwen3-4B (3007-avci):
+      NPU TTFT 6.3 s vs 840M 18.5 s at 4085 tokens.
+      Wanted: the order comes from TTFT measured and recorded per lane (not hardcoded); the first turn and classify
+      work go to the fastest lane whose model is resident. Operator rules kept: a big host never picks a smaller
+      rung, and context is never reduced (a lane whose model cannot hold the prompt is not a candidate).
+      OWNERSHIP: this is router (Local Models) work. memo owns the router (2918-hy7e) and the operator's standing
+      rule for yoga's fleet passes is "never take Local Models rows (memo/doris own them)". Filed by yoga at the
+      coordinator's request; yoga implements only with the operator's go-ahead, or memo/doris take it.
+      Depends on 3026-fpsa (#2714) for the iGPU lane on yoga.
+    exit_criteria:
+      - "on today's code yoga's first turn goes to the llamacpp lane even with an NPU model resident (the test is red)"
+      - "with measured TTFTs recorded per lane, the first turn and classify work go to the fastest resident lane that fits the prompt"
+      - "no rung is chosen below the host's floor and no context is reduced to make a lane fit"
+    events:
+    - {type: filed, ts: "2026-12-21T06:51:48Z", host: yoga, summary: "filed for macuahuitl-fedora; router work owned by memo, yoga takes it only with the operator's go-ahead"}

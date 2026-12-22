@@ -39,7 +39,7 @@ T:arm("C rev answers a sha, and false (git's answer) for a missing ref", r1 == a
     tostring(r1) .. " / " .. tostring(r2))
 
 -- "/" : the scratch kit lives inside the checkout, so any scratch dir is in a repo
-local g1 = G.git_dir("/")
+local g1 = G.git_dir((A.abs:match("^%a:") or "") .. "/")
 T:arm("D git_dir is false outside a repository", g1 == false, tostring(g1))
 
 -- D2: a .git FILE is a repository marker git can reject in its own words. Inside

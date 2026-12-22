@@ -191,6 +191,13 @@
       "title": "tillandsias-audio-studio image"
     },
     {
+      "description": "built from images/blender/Containerfile",
+      "id": "image:blender",
+      "kind": "container-image",
+      "optional_source": "unknown",
+      "title": "tillandsias-blender image"
+    },
+    {
       "description": "built from images/builder/Containerfile",
       "id": "image:builder",
       "kind": "container-image",
@@ -289,6 +296,20 @@
       "optional": true,
       "optional_source": "generator-table",
       "title": "tillandsias-inference image"
+    },
+    {
+      "description": "built from images/lean/Containerfile",
+      "id": "image:lean",
+      "kind": "container-image",
+      "optional_source": "unknown",
+      "title": "tillandsias-lean image"
+    },
+    {
+      "description": "built from images/mesh-fw/Containerfile",
+      "id": "image:mesh-fw",
+      "kind": "container-image",
+      "optional_source": "unknown",
+      "title": "tillandsias-mesh-fw image"
     },
     {
       "description": "built from images/proxy/Containerfile",
@@ -7854,6 +7875,12 @@
       "from": "crate:tillandsias-headless",
       "kind": "direct",
       "optional": false,
+      "to": "cargo:httparse@1.10.1"
+    },
+    {
+      "from": "crate:tillandsias-headless",
+      "kind": "direct",
+      "optional": false,
       "to": "cargo:hyper@1.9.0"
     },
     {
@@ -7878,6 +7905,12 @@
       "from": "crate:tillandsias-headless",
       "kind": "direct",
       "optional": false,
+      "to": "cargo:notify@8.2.0"
+    },
+    {
+      "from": "crate:tillandsias-headless",
+      "kind": "direct",
+      "optional": false,
       "to": "cargo:qrcode@0.14.1"
     },
     {
@@ -7897,6 +7930,12 @@
       "kind": "direct",
       "optional": false,
       "to": "cargo:serde_json@1.0.149"
+    },
+    {
+      "from": "crate:tillandsias-headless",
+      "kind": "direct",
+      "optional": false,
+      "to": "cargo:serde_yaml@0.9.34+deprecated"
     },
     {
       "from": "crate:tillandsias-headless",
@@ -8430,6 +8469,12 @@
       "from": "crate:tillandsias-macos-tray",
       "kind": "direct",
       "optional": false,
+      "to": "crate:tillandsias-browser-mcp"
+    },
+    {
+      "from": "crate:tillandsias-macos-tray",
+      "kind": "direct",
+      "optional": false,
       "to": "crate:tillandsias-control-wire"
     },
     {
@@ -8443,6 +8488,12 @@
       "kind": "direct",
       "optional": false,
       "to": "crate:tillandsias-host-shell"
+    },
+    {
+      "from": "crate:tillandsias-macos-tray",
+      "kind": "direct",
+      "optional": false,
+      "to": "crate:tillandsias-lemonade-relay"
     },
     {
       "from": "crate:tillandsias-macos-tray",
@@ -8491,6 +8542,12 @@
       "kind": "direct",
       "optional": false,
       "to": "cargo:serde_json@1.0.149"
+    },
+    {
+      "from": "crate:tillandsias-metrics",
+      "kind": "direct",
+      "optional": false,
+      "to": "cargo:sha2@0.10.9"
     },
     {
       "from": "crate:tillandsias-metrics",
@@ -8947,6 +9004,18 @@
       "kind": "direct",
       "optional": false,
       "to": "crate:tillandsias-core"
+    },
+    {
+      "from": "crate:tillandsias-secure-channel",
+      "kind": "direct",
+      "optional": false,
+      "to": "cargo:blake2@0.10.6"
+    },
+    {
+      "from": "crate:tillandsias-secure-channel",
+      "kind": "direct",
+      "optional": false,
+      "to": "cargo:curve25519-dalek@4.1.3"
     },
     {
       "from": "crate:tillandsias-secure-channel",
@@ -9631,6 +9700,96 @@
       "kind": "package",
       "optional": false,
       "to": "pypi:torch"
+    },
+    {
+      "from": "image:blender",
+      "kind": "base-image",
+      "optional": false,
+      "to": "oci:docker.io/library/python:3.13-slim-bookworm"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libdecor-0-0"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libegl1"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libgl1"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libgomp1"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libice6"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libsm6"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libwayland-client0"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libx11-6"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libxext6"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libxfixes3"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libxi6"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libxkbcommon0"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libxrender1"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libxxf86vm1"
     },
     {
       "from": "image:builder",
@@ -11023,6 +11182,78 @@
       "kind": "package",
       "optional": false,
       "to": "pkg:fedora:zstd"
+    },
+    {
+      "from": "image:lean",
+      "kind": "base-image",
+      "optional": false,
+      "to": "oci:docker.io/library/debian:bookworm-slim"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:ca-certificates"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:curl"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:git"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:lua-filesystem"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:lua5.4"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:python3"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:python3-venv"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:ripgrep"
+    },
+    {
+      "from": "image:lean",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:zstd"
+    },
+    {
+      "from": "image:mesh-fw",
+      "kind": "base-image",
+      "optional": false,
+      "to": "oci:docker.io/library/alpine:3.20"
+    },
+    {
+      "from": "image:mesh-fw",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:alpine:nftables"
     },
     {
       "from": "image:proxy",
@@ -20327,7 +20558,7 @@
       "link": "static-link",
       "link_note": "Rust crate compiled into a Tillandsias binary; a *-sys crate may also dynamically link the system library it wraps",
       "name": "blake2",
-      "optional": true,
+      "optional": false,
       "pulled_by": [
         "crate:tillandsias-headless",
         "crate:tillandsias-host-shell",
@@ -21317,7 +21548,7 @@
       "link": "static-link",
       "link_note": "Rust crate compiled into a Tillandsias binary; a *-sys crate may also dynamically link the system library it wraps",
       "name": "curve25519-dalek",
-      "optional": true,
+      "optional": false,
       "pulled_by": [
         "crate:tillandsias-headless",
         "crate:tillandsias-host-shell",
@@ -57905,6 +58136,7 @@
       "optional": false,
       "pulled_by": [
         "image:git",
+        "image:mesh-fw",
         "image:web"
       ],
       "source": "images/git/Containerfile",
@@ -57955,6 +58187,7 @@
       "optional": false,
       "pulled_by": [
         "image:flutter",
+        "image:lean",
         "image:warp"
       ],
       "source": "images/flutter/Containerfile",
@@ -57994,6 +58227,22 @@
       ],
       "source": "images/audio-studio/Containerfile",
       "version": "3.12.16-slim-bookworm"
+    },
+    {
+      "homepage": "https://hub.docker.com/_/python",
+      "homepage_kind": "registry",
+      "id": "oci:docker.io/library/python:3.13-slim-bookworm",
+      "license": "unknown",
+      "license_family": "unknown",
+      "link": "container-image",
+      "link_note": "base image layer of a Tillandsias-built image",
+      "name": "docker.io/library/python:3.13-slim-bookworm",
+      "optional": false,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "3.13-slim-bookworm"
     },
     {
       "homepage": "https://hub.docker.com/_/ubuntu",
@@ -58320,6 +58569,23 @@
       "version": "1.1.0-r0"
     },
     {
+      "homepage": "https://pkgs.alpinelinux.org/packages?name=nftables",
+      "homepage_kind": "package-index",
+      "id": "pkg:alpine:nftables",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apk; no built image was asked, so no licence is recorded",
+      "name": "nftables",
+      "optional": true,
+      "pulled_by": [
+        "image:mesh-fw"
+      ],
+      "source": "images/mesh-fw/Containerfile",
+      "version": "unknown"
+    },
+    {
       "homepage": "https://pkgs.alpinelinux.org/packages?name=nss-tools",
       "homepage_kind": "package-index",
       "id": "pkg:alpine:nss-tools",
@@ -58458,6 +58724,7 @@
         "image:imagegen-corridorkey",
         "image:imagegen-cuda",
         "image:imagegen-studio",
+        "image:lean",
         "image:webkit"
       ],
       "source": "images/audio-studio/Containerfile",
@@ -58493,6 +58760,7 @@
       "optional": true,
       "pulled_by": [
         "image:flutter",
+        "image:lean",
         "image:webkit"
       ],
       "source": "images/flutter/Containerfile",
@@ -58599,10 +58867,45 @@
         "image:flutter",
         "image:imagegen-corridorkey",
         "image:imagegen-cuda",
-        "image:imagegen-studio"
+        "image:imagegen-studio",
+        "image:lean"
       ],
       "source": "images/flutter/Containerfile",
       "version": "1:2.39.5-0+deb12u3"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=libdecor-0-0",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libdecor-0-0",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libdecor-0-0",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "0.1.1-2"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=libegl1",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libegl1",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libegl1",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "1.7.0-1build1"
     },
     {
       "homepage": "https://packages.debian.org/search?keywords=libgl1",
@@ -58616,10 +58919,11 @@
       "name": "libgl1",
       "optional": true,
       "pulled_by": [
+        "image:blender",
         "image:imagegen-corridorkey",
         "image:imagegen-studio"
       ],
-      "source": "images/imagegen-corridorkey/Containerfile",
+      "source": "images/blender/Containerfile",
       "version": "1.6.0-1"
     },
     {
@@ -58652,10 +58956,45 @@
       "name": "libgomp1",
       "optional": true,
       "pulled_by": [
+        "image:blender",
         "image:imagegen-cuda"
       ],
-      "source": "images/imagegen/Containerfile.cuda",
+      "source": "images/blender/Containerfile",
       "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=libice6",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libice6",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libice6",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "2:1.0.10-1build3"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=libsm6",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libsm6",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libsm6",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "2:1.2.3-1build3"
     },
     {
       "homepage": "https://packages.debian.org/search?keywords=libsndfile1",
@@ -58675,6 +59014,142 @@
       "version": "1.2.0-1+deb12u1"
     },
     {
+      "homepage": "https://packages.debian.org/search?keywords=libwayland-client0",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libwayland-client0",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libwayland-client0",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "1.21.0-1"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=libx11-6",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libx11-6",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libx11-6",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "2:1.8.4-2+deb12u2"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=libxext6",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libxext6",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libxext6",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "2:1.3.4-1+b1"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=libxfixes3",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libxfixes3",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libxfixes3",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "1:6.0.0-2"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=libxi6",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libxi6",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libxi6",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "2:1.8-1+b1"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=libxkbcommon0",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libxkbcommon0",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libxkbcommon0",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "1.5.0-1"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=libxrender1",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libxrender1",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libxrender1",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "1:0.9.10-1.1"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=libxxf86vm1",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libxxf86vm1",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libxxf86vm1",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "1:1.1.4-1+b2"
+    },
+    {
       "homepage": "https://packages.debian.org/search?keywords=lua-filesystem",
       "homepage_kind": "package-index",
       "id": "pkg:debian:lua-filesystem",
@@ -58691,6 +59166,7 @@
         "image:imagegen-corridorkey",
         "image:imagegen-cuda",
         "image:imagegen-studio",
+        "image:lean",
         "image:web-wrangler",
         "image:webkit"
       ],
@@ -58737,6 +59213,7 @@
         "image:imagegen-corridorkey",
         "image:imagegen-cuda",
         "image:imagegen-studio",
+        "image:lean",
         "image:web-wrangler",
         "image:webkit"
       ],
@@ -58793,6 +59270,57 @@
       ],
       "source": "images/webkit/Containerfile",
       "version": "1:16.1+dfsg1-2ubuntu10.1"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=python3",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:python3",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; no built image was asked, so no licence is recorded",
+      "name": "python3",
+      "optional": true,
+      "pulled_by": [
+        "image:lean"
+      ],
+      "source": "images/lean/Containerfile",
+      "version": "unknown"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=python3-venv",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:python3-venv",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; no built image was asked, so no licence is recorded",
+      "name": "python3-venv",
+      "optional": true,
+      "pulled_by": [
+        "image:lean"
+      ],
+      "source": "images/lean/Containerfile",
+      "version": "unknown"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=ripgrep",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:ripgrep",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; no built image was asked, so no licence is recorded",
+      "name": "ripgrep",
+      "optional": true,
+      "pulled_by": [
+        "image:lean"
+      ],
+      "source": "images/lean/Containerfile",
+      "version": "unknown"
     },
     {
       "homepage": "https://packages.debian.org/search?keywords=rubberband-cli",
@@ -58863,6 +59391,23 @@
       ],
       "source": "images/flutter/Containerfile",
       "version": "5.4.1-1+deb12u2"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=zstd",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:zstd",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; no built image was asked, so no licence is recorded",
+      "name": "zstd",
+      "optional": true,
+      "pulled_by": [
+        "image:lean"
+      ],
+      "source": "images/lean/Containerfile",
+      "version": "unknown"
     },
     {
       "homepage": "https://packages.fedoraproject.org/pkgs/bash/",
@@ -61651,16 +62196,16 @@
   },
   "schema": "tillandsias-stack/v1",
   "summary": {
-    "components": 58,
-    "edges": 3176,
+    "components": 61,
+    "edges": 3211,
     "license_families": {
       "model": 7,
       "permissive": 1721,
       "service": 15,
       "strong-copyleft": 27,
-      "unknown": 160,
+      "unknown": 178,
       "weak-copyleft": 20
     },
-    "nodes": 1950
+    "nodes": 1968
   }
 }

@@ -32,6 +32,10 @@
 
 set -euo pipefail
 
+# 2974-q53a: jq.exe ends every line with CRLF, so `read` took detail="true\r" and plan_status
+# ignored detail=true on Windows. --binary writes plain newlines.
+case "${OSTYPE:-}" in cygwin*|msys*) jq() { command jq --binary "$@"; } ;; esac
+
 # Launch-state directory written by lib-common.sh::ensure_forge_experts.
 # tmpfs — dies with the container. MUST agree with FORGE_EXPERTS_STATE_DIR.
 FORGE_EXPERTS_STATE_DIR="${FORGE_EXPERTS_STATE_DIR:-/dev/shm/tillandsias-experts}"
@@ -153,6 +157,16 @@ expert_capability_refresh() {
 capability_gap() {
     _cg_sub="$1"
     expert_capability_refresh
+    # 2974-q53a: `none` also means the probe had nothing to run its helper on (no
+    # tillandsias-plan on PATH, and PLAN_BIN too old for `script run`). Reading
+    # that as "no gap" called the old binary and passed its empty output off as an
+    # answer. A binary that is here is asked for its own manifest.
+    if [ "${TILLANDSIAS_EXPERT_CAP_NOW:-none}" = none ] && [ -n "$PLAN_BIN" ]; then
+        TILLANDSIAS_EXPERT_CAP_NOW="$("$PLAN_BIN" capabilities </dev/null 2>/dev/null \
+            | awk '/^[a-z][a-z0-9-]*\r?$/ { sub(/\r$/, ""); printf "%s%s", s, $0; s = "," }' || true)"
+        [ -n "$TILLANDSIAS_EXPERT_CAP_NOW" ] || TILLANDSIAS_EXPERT_CAP_NOW="stale-binary"
+        [ "${TILLANDSIAS_EXPERT_CAP_BLOCKED:--}" != "-" ] || TILLANDSIAS_EXPERT_CAP_BLOCKED="$_cg_sub"
+    fi
     case "${TILLANDSIAS_EXPERT_CAP_NOW:-none}" in
         none)
             # No binary at all — binary_missing_error / the envelope constructors
@@ -1023,8 +1037,8 @@ mcp_embed_pair() {
 # The binary reads TILLANDSIAS_EMBED_ENDPOINT and nothing else, so this server
 # used to exec it bare and answer "unsupported: no embedding endpoint" in every
 # forge whose env did not already carry the endpoint (the stock one), while the
-# same call with the endpoint set retrieved at 0.733. When the variable is
-# unset, the pair now comes from mcp_embed_pair -> lib-embed-endpoint.sh
+# same call with the endpoint set retrieved at 0.733. The pair always comes
+# from mcp_embed_pair -> lib-embed-endpoint.sh
 # resolve_embed_pair, the one resolver expert-serve and expert_capability use
 # (2749-mune), and is exported for the exec. A pair that cannot be resolved is
 # refused with the RESOLVER's verdict and remedy, never a bare "unsupported".
@@ -1038,15 +1052,24 @@ FP_EXPERT_LANE_HEADER="X-Tillandsias-Lane: expert"
 # scripts/spec-index-ensure.sh is building (it writes <root>/.build.progress as
 # "<done> <todo> <chunks> <started-epoch>" under <root>/.build.lock), print the typed not-ready
 # JSON and return 0; otherwise print nothing and return 1. A stale progress file
-# never blocks: no lock dir, or a dead lock pid with progress no newer than the
-# published `current`, is a killed builder's leftover. Same rule as
+# never blocks: no lock dir, a lock and progress both untouched for longer than
+# TILLANDSIAS_SPEC_INDEX_STALE_S (2995-u4dq), or a dead lock pid with progress no
+# newer than the published `current`, is a killed builder's leftover. Same rule as
 # tillandsias_plan::spec_index::build_in_progress.
 spec_index_not_ready() {
-    local root="$1" question="${2:-}" done todo _chunks started _rest pid live=0 token written retry=""
+    local root="$1" question="${2:-}" done todo _chunks started _rest pid live=0 token written retry="" beat
     [ -n "$root" ] && [ -r "$root/.build.progress" ] || return 1
     read -r done todo _chunks started _rest < "$root/.build.progress" 2>/dev/null || return 1
     case "$done:$todo" in *[!0-9:]* | :* | *:) return 1 ;; esac
     [ -d "$root/.build.lock" ] || return 1
+    beat="$root/.build.lock/pid"
+    [ -e "$beat" ] || beat="$root/.build.lock"
+    [ "$root/.build.progress" -nt "$beat" ] && beat="$root/.build.progress"
+    beat="$(date -r "$beat" +%s 2>/dev/null)" || beat=""
+    case "$beat" in
+        '' | *[!0-9]*) ;;
+        *) [ $(( $(date +%s) - beat )) -gt "${TILLANDSIAS_SPEC_INDEX_STALE_S:-900}" ] && return 1 ;;
+    esac
     if [ ! -f "$root/.build.lock/pid" ]; then
         live=1
     else
@@ -1122,12 +1145,13 @@ experts_retrieve_envelope() {
         unsupported_envelope "this tillandsias-plan (${PLAN_BIN}) predates experts-retrieve (2677-iicq) — why: the binary this server resolved cannot serve the subcommand; remedy: install a current one (cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}) and call again, since this server re-resolves the binary on every call; if it still answers this, restart the MCP server (or the agent session) — experts state: $(experts_state_line)"
         return 0
     fi
-    if [ -z "${TILLANDSIAS_EMBED_ENDPOINT:-}" ]; then
-        sidx="$(sed -n 2p <<< "$(_tillandsias_spec_index_paths)")"
-        if ! mcp_embed_pair "$sidx"; then
-            unsupported_envelope "no embedding pair for the index model $(embed_index_model "$sidx" 2>/dev/null || printf 'backend-default') — why: ${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-unreachable:embed-pair:none} (lib-embed-endpoint.sh resolve_embed_pair); remedy: ${TILLANDSIAS_EMBED_REMEDY:-start-the-inference-service-or-set-TILLANDSIAS_EMBED_ENDPOINT} — experts state: $(experts_state_line)"
-            return 0
-        fi
+    # ORDER 2998-gz4j: always pair, as spec_answer does. A forge's launch exports
+    # an endpoint, so pairing only when it was unset sent the index's Lemonade
+    # model to ollama (404). An endpoint that lists the model is still used first.
+    sidx="$(sed -n 2p <<< "$(_tillandsias_spec_index_paths)")"
+    if ! mcp_embed_pair "$sidx"; then
+        unsupported_envelope "no embedding pair for the index model $(embed_index_model "$sidx" 2>/dev/null || printf 'backend-default') — why: ${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-unreachable:embed-pair:none} (lib-embed-endpoint.sh resolve_embed_pair); remedy: ${TILLANDSIAS_EMBED_REMEDY:-start-the-inference-service-or-set-TILLANDSIAS_EMBED_ENDPOINT} — experts state: $(experts_state_line)"
+        return 0
     fi
     "$PLAN_BIN" experts-retrieve --root "${TILLANDSIAS_REPO_ROOT:-.}" ${shape[@]+"${shape[@]}"} -- "$question" 2>/dev/null \
         || unsupported_envelope "tillandsias-plan experts-retrieve exited non-zero — why: the binary failed after the embed pair resolved (${TILLANDSIAS_EMBED_ENDPOINT:-?} ${TILLANDSIAS_EMBED_MODEL:-?}); remedy: run tillandsias-plan experts-retrieve -- <question> by hand and fix what it prints — experts state: $(experts_state_line)"
@@ -1660,9 +1684,10 @@ while IFS= read -r line; do
                 {"name":"plan_decompose","description":"ADVERSARIAL DECOMPOSITION (order 920-pxg6). Decompose a natural-language query into adversarial prompt variants for concurrent hallucination-reducing dispatch. Returns a JSON array of {prompt, kind} pairs. Consumer is unaware this happens — transparent black box.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"The natural-language query to decompose, e.g. \"how does the plan expert work\""}},"required":["query"]}},
                 {"name":"plan_collect","description":"COLLECTION DEDUP (order 920-pxg6). Collect and deduplicate validated adversarial inference responses (first-wins seen-set dedup). Reads a JSON array of response objects from stdin, returns the collected envelope. All validated responses survive — no confidence threshold, no merging.","inputSchema":{"type":"object","properties":{"responses":{"type":"array","description":"Array of validated response objects with answer, citations, confidence, query_kind, source_prompt, why, affordances, why_not fields"}},"required":["responses"]}},
                 {"name":"expert_capability","description":"ORDER 569. Answer three questions about this session's expert WITHOUT reading source: what can I use RIGHT NOW, what would be available if this forge were RELAUNCHED (i.e. what the mounted checkout's sources provide), and is my current work therefore BLOCKED pending a relaunch. Returns the pinned machine line `expert_capability: now=<csv|none|stale-binary> after_relaunch=<csv|none> skew=<none|pending-build|relaunch-required|relaunch-regresses> blocked_capabilities=<csv|-> lost_on_relaunch=<csv|->` plus the one-sentence action. Read `skew` first: `pending-build` means WAIT AND RETRY (the async launch build will deliver it in this session); `relaunch-required` means retrying is FUTILE and you must relaunch the forge or rebuild by hand. Call this whenever an expert tool returns confidence=unsupported — it distinguishes 'the plan has no answer' from 'this binary cannot answer'.","inputSchema":{"type":"object","properties":{}}},
-                {"name":"msg_send","description":"FLEET MESSAGING (order 1506-ssb5). Send a message from this lane to one or more <host>/<lane> addresses or @groups, wrapping `tillandsias-plan msg send`. The body travels as a JSON-RPC argument, never as a CLI argv token — it is piped to the CLI on stdin. Prints the stable receipt id at once (`ok:msg:queued:<id>`); msg_status answers whether it was delivered. Refused, with why + remedy, when the body is over the 600-byte/8-line KIND-first budget, looks secret-shaped (a GitHub/Vault/AWS token, a private key, a bearer/JWT-shaped string, …), the TTL is out of 60..604800 bounds, or the reply target is unknown or a broadcast. THERE IS NO msg_ack TOOL: an ack means the destination mailbox durably accepted the message and is written by the infrastructure alone, never by an agent (operator ruling 2026-09-29) — read it with msg_status.","inputSchema":{"type":"object","properties":{"to":{"type":"array","items":{"type":"string","minLength":1},"description":"one or more <host>/<lane> addresses (ask the recipient for msg_recv's whoami line), or @group / @all-hosts / @<host>/*"},"body":{"type":"string","description":"KIND on line 1 (HEADS-UP, ACK, LANDED, BLOCKED, ASK, FYI), at most 8 lines and 600 bytes total"},"kind":{"type":"string","description":"must agree with the KIND on line 1 of body when both are given"},"row":{"type":"string","description":"a ledger order token this message is about, e.g. 1506-ssb5"},"in_reply_to":{"type":"string","description":"an id this lane received or sent; refused when that id named a broadcast"},"ttl":{"type":"integer","minimum":60,"maximum":604800,"description":"seconds before an unread message is dropped; default 86400"},"id":{"type":"string","minLength":1,"description":"an idempotent id; a repeated id is skip:msg:duplicate:<id> rather than a second send"}},"required":["to","body"],"additionalProperties":false}},
+                {"name":"msg_send","description":"FLEET MESSAGING (order 1506-ssb5). Send a message from this lane to one or more <host>/<lane> addresses or @groups, wrapping `tillandsias-plan msg send`. The body travels as a JSON-RPC argument, never as a CLI argv token — it is piped to the CLI on stdin. Prints the stable receipt id at once (`ok:msg:queued:<id>`); msg_status answers whether it was delivered. Refused, with why + remedy, when the body is over the 600-byte/8-line KIND-first budget, looks secret-shaped (a GitHub/Vault/AWS token, a private key, a bearer/JWT-shaped string, …), the TTL is out of 60..604800 bounds, or the reply target is unknown or a broadcast. THERE IS NO msg_ack TOOL: an ack means the destination mailbox durably accepted the message and is written by the infrastructure alone, never by an agent (operator ruling 2026-09-29) — read it with msg_status.","inputSchema":{"type":"object","properties":{"to":{"type":"array","items":{"type":"string","minLength":1},"description":"one or more <host>/<lane> addresses (ask the recipient for msg_recv's whoami line), or @group / @all-hosts / @<host>/*"},"body":{"type":"string","description":"KIND on line 1 (HEADS-UP, ACK, LANDED, BLOCKED, ASK, FYI), at most 8 lines and 600 bytes total"},"kind":{"type":"string","description":"must agree with the KIND on line 1 of body when both are given"},"row":{"type":"string","description":"a ledger order token this message is about, e.g. 1506-ssb5"},"in_reply_to":{"type":"string","description":"an id this lane received or sent; refused when that id named a broadcast"},"ttl":{"type":"integer","minimum":60,"maximum":604800,"description":"seconds before an unread message is dropped; default 86400"},"id":{"type":"string","minLength":1,"description":"an idempotent id; a repeated id is skip:msg:duplicate:<id> rather than a second send"},"traceparent":{"type":"string"}},"required":["to","body"],"additionalProperties":false}},
                 {"name":"msg_recv","description":"FLEET MESSAGING (order 1506-ssb5). List this lane's inbox (new then cur, ordered by from/seq), wrapping `tillandsias-plan msg recv`. Reading is LOCAL bookkeeping only and is NEVER reported back to the sender — there is no read receipt. `keep:true` leaves inbox/new untouched instead of moving read messages to cur (what a session start uses, so it can never silently consume mail); the default moves them. A seq gap since the last recv in this lane is printed with a `gap:` prefix. Messages past their TTL are dropped and not printed.","inputSchema":{"type":"object","properties":{"keep":{"type":"boolean","description":"leave inbox/new untouched instead of moving read messages to inbox/cur"},"wait":{"type":"integer","minimum":0,"maximum":3600,"description":"block up to this many seconds for a new message to arrive"}},"additionalProperties":false}},
                 {"name":"msg_list","description":"FLEET MESSAGING (order 1506-ssb5). List envelope headers in this lane's inbox, outbox and/or dead boxes (id, from, to, kind, ts), wrapping `tillandsias-plan msg list`. Unlike msg_recv this never moves anything and never drops expired messages.","inputSchema":{"type":"object","properties":{"box":{"type":"string","enum":["inbox","outbox","dead"],"description":"omit to list all three"}},"additionalProperties":false}},
+                {"name":"fleet_agents","description":"FLEET AGENTS (order 2538-fagt). List the agents running in forges on this host, whatever their harness, wrapping `tillandsias-plan msg agents`. One line per agent: its <host>/<lane> address, which msg_send takes, then harness, project and since. An agent leaves the list within three minutes of its forge stopping. Agents on other hosts are not listed yet. Prints `none` when no agent is listed.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
                 {"name":"coord","description":"FLEET COORDINATOR (order 1826-gi8e). A best-effort warm cache in front of the git ledger, wrapping `tillandsias-plan coord`. Every answer carries `source`. action next: the ledger's next work minus orders other hosts hold live overlays on (source coordinator+git-ledger); when the coordinator is unconfigured or unreachable it still answers from the git ledger (source git-ledger). Other actions: join, send (body), recv (since), overview_get, claim_overlay (order), release (order, token), claims; offline they return source unavailable with the reason. An overlay is never authoritative: the git claim event still flips status. No receipts or acks.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["join","send","recv","overview_get","claim_overlay","release","claims","next"]},"ns":{"type":"string","minLength":1},"body":{"type":"string","minLength":1},"order":{"type":"string","minLength":1},"token":{"type":"string","minLength":1},"since":{"type":"integer","minimum":0},"ttl_s":{"type":"integer","minimum":1},"pickup_role":{"type":"string","minLength":1}},"required":["action"],"additionalProperties":false}},
                 {"name":"msg_status","description":"FLEET MESSAGING (order 1506-ssb5). Read one message's receipt by the id msg_send returned, wrapping `tillandsias-plan msg status`: `pending` | `acked:<host>/<lane>@<ts>` then `via:<rung>` | `undelivered:<reason>`; a broadcast prints `broadcast:<n>` then one line per recipient. THERE IS NO msg_ack TOOL — this is the only way to learn whether a send was delivered; the ack itself is written by the infrastructure, never by an agent (operator ruling 2026-09-29).","inputSchema":{"type":"object","properties":{"id":{"type":"string","minLength":1,"description":"the id msg_send printed after ok:msg:queued:"}},"required":["id"],"additionalProperties":false}}
 ]
@@ -1950,7 +1975,7 @@ TOOLS_JSON
                         and ([keys[] | select(
                             . != "to" and . != "body" and . != "kind"
                             and . != "row" and . != "in_reply_to"
-                            and . != "ttl" and . != "id"
+                            and . != "ttl" and . != "id" and . != "traceparent"
                         )] | length == 0)
                         and ((.to | type) == "array") and ((.to | length) > 0)
                         and (all(.to[]; type == "string" and length > 0))
@@ -1959,6 +1984,7 @@ TOOLS_JSON
                         and ((has("row") | not) or ((.row|type)=="string" and (.row|length)>0))
                         and ((has("in_reply_to") | not) or ((.in_reply_to|type)=="string" and (.in_reply_to|length)>0))
                         and ((has("id") | not) or ((.id|type)=="string" and (.id|length)>0))
+                        and ((has("traceparent") | not) or ((.traceparent|type)=="string"))
                         and ((has("ttl") | not) or ((.ttl|type)=="number" and (.ttl|floor)==.ttl))
                     ' >/dev/null 2>&1; then
                         invalid_params=1
@@ -1973,11 +1999,13 @@ TOOLS_JSON
                         _ms_irt=$(printf '%s' "$args" | jq -r '.in_reply_to // empty')
                         _ms_ttl=$(printf '%s' "$args" | jq -r '.ttl // empty')
                         _ms_id=$(printf '%s' "$args" | jq -r '.id // empty')
+                        _ms_tp=$(printf '%s' "$args" | jq -r '.traceparent // empty')
                         [ -n "$_ms_kind" ] && _ms_args+=(--kind "$_ms_kind")
                         [ -n "$_ms_row" ] && _ms_args+=(--row "$_ms_row")
                         [ -n "$_ms_irt" ] && _ms_args+=(--in-reply-to "$_ms_irt")
                         [ -n "$_ms_ttl" ] && _ms_args+=(--ttl "$_ms_ttl")
                         [ -n "$_ms_id" ] && _ms_args+=(--id "$_ms_id")
+                        [ -n "$_ms_tp" ] && _ms_args+=(--traceparent "$_ms_tp")
                         # The body itself is the ONE value here that must never
                         # touch argv; msg_send_tool pipes it to the CLI's stdin.
                         _ms_body=$(printf '%s' "$args" | jq -r '.body')
@@ -2021,6 +2049,7 @@ TOOLS_JSON
                         fi
                     fi
                     ;;
+                "fleet_agents") result=$(msg_query agents) ;;
                 "msg_status")
                     if ! printf '%s' "$args" | jq -e '
                         type == "object"

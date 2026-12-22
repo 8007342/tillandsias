@@ -35,7 +35,7 @@
 -- `ok: ssh-lane-refuses-when-unwired PASS` line (the litmus reads it), or
 -- violation:ssh-lane-refuses-when-unwired:<failed>.
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()  -- native git cannot clone Git Bash's /c/... (830-t4qp)
 local SRC = "crates/tillandsias-headless/src/main.rs"
 local HOLD = env.get("TILLANDSIAS_TEST_SSH_LANE_HOLD")
 local FIXED = "Pushes REFUSE. The anonymous mirror redirect above is NOT used in their"

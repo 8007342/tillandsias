@@ -717,17 +717,20 @@ pub fn call(
     if let Some(s) = &staged {
         job.aux.init = Some(s.engine.clone());
     }
-    // D3 (1956-x7xp): one GPU queue per host, shared with the studio.
-    let q0 = Instant::now();
-    let turn = gpu_queue::wait_for_gpu(&mut |position| progress(Progress::Queued { position }));
-    // 1957-emar: with the device ours, make room: the weights plus 1 GiB of
-    // activations, evicting a resident LLM when free VRAM is short.
+    // What the job needs: the weights plus 1 GiB of activations.
     let need: u64 = imagegen_models::files_for_tier(&imagegen_models::manifest(), &job.tier.tier)
         .iter()
         .chain(job.aux.files().iter())
         .map(|m| m.bytes)
         .sum::<u64>()
         + (1 << 30);
+    // D3 (1956-x7xp): one GPU queue per host, shared with the studio.
+    let q0 = Instant::now();
+    let turn = gpu_queue::wait_for_gpu(Some(need), &mut |position| {
+        progress(Progress::Queued { position })
+    });
+    // 1957-emar: with the device ours, make room, evicting a resident LLM when
+    // free VRAM is short.
     let a0 = Instant::now();
     let queue_ms = a0.duration_since(q0).as_millis() as u64;
     let evicted = gpu_queue::arbiter().admit(need);
@@ -806,7 +809,7 @@ pub fn call(
                 .cloned()
                 .chain(d11_inputs.iter().cloned())
                 .collect(),
-            seed: job.seed + i as u64,
+            seed: Some(job.seed + i as u64),
             prompt: job.prompt.clone(),
             negative_prompt: job.negative_prompt.clone(),
             tier: Some(job.tier.tier.clone()),

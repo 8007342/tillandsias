@@ -84,6 +84,85 @@ pub(crate) fn probe_health() -> Result<(u16, String), String> {
     )
 }
 
+/// The host-side Experts commands' one way to the enclave's Lemonade (2977-45dt).
+/// The host's loopback port first (macOS, Windows, a dev host that publishes
+/// it); else, on a Linux host where Lemonade runs only inside the inference
+/// container on the internal enclave network, a `curl` run INSIDE that
+/// container through `podman exec`, so no port is ever published. `Err` names
+/// both failures; a caller must report it as unreachable, never as empty.
+pub(crate) fn lemonade_call(
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    timeout: Duration,
+) -> Result<(u16, String), String> {
+    let local = match http_call(PROBE_HOST, PROBE_PORT, method, path, body, timeout) {
+        Ok(r) => return Ok(r),
+        Err(e) => e,
+    };
+    let Some(container) = crate::accel_probe::resolve_inference_container() else {
+        return Err(format!(
+            "host localhost:{PROBE_PORT}: {local}; no inference container"
+        ));
+    };
+    let argv = container_curl_argv(&container, method, path, body.is_some(), timeout);
+    let out = tillandsias_podman::podman_cmd_sync()
+        .args(&argv)
+        .output_bounded_with_stdin(
+            body.unwrap_or("").as_bytes(),
+            timeout + Duration::from_secs(10),
+        )
+        .map_err(|e| format!("host: {local}; podman exec {container}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "host: {local}; podman exec {container}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    split_curl_output(&String::from_utf8_lossy(&out.stdout))
+        .ok_or_else(|| format!("host: {local}; podman exec {container}: no status line"))
+}
+
+/// `podman exec` argv for one request to Lemonade from inside its container.
+pub(crate) fn container_curl_argv(
+    container: &str,
+    method: &str,
+    path: &str,
+    has_body: bool,
+    timeout: Duration,
+) -> Vec<String> {
+    let mut a: Vec<String> = ["exec", "-i", container, "curl", "-sS", "-m"]
+        .map(String::from)
+        .to_vec();
+    a.push(timeout.as_secs().max(1).to_string());
+    a.extend([
+        "-X".into(),
+        method.into(),
+        "-w".into(),
+        "\n%{http_code}".into(),
+    ]);
+    if has_body {
+        a.extend(
+            [
+                "-H",
+                "Content-Type: application/json",
+                "--data-binary",
+                "@-",
+            ]
+            .map(String::from),
+        );
+    }
+    a.push(format!("http://localhost:{PROBE_PORT}{path}"));
+    a
+}
+
+/// curl's body followed by `\n<status>` (from `-w`), split back apart.
+pub(crate) fn split_curl_output(stdout: &str) -> Option<(u16, String)> {
+    let (body, code) = stdout.rsplit_once('\n')?;
+    let code: u16 = code.trim().parse().ok()?;
+    (code != 0).then(|| (code, body.to_string()))
+}
+
 /// One HTTP/1.0 request to `host:port`, connecting only to a loopback
 /// resolution of `host` (a name, e.g. `localhost`). `body` is JSON when set.
 /// Returns (status, body). Used by the probe and by `gpu_queue::HostLemonade`
@@ -261,6 +340,31 @@ pub(crate) fn cached_host_mode() -> HostMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 2977-45dt: the container route, no published port.
+    #[test]
+    fn the_container_route_curls_lemonade_from_inside_the_inference_container() {
+        let a = container_curl_argv(
+            "tillandsias-inference",
+            "POST",
+            "/api/v1/load",
+            true,
+            Duration::from_secs(30),
+        );
+        assert_eq!(&a[..3], ["exec", "-i", "tillandsias-inference"]);
+        assert_eq!(a[3], "curl");
+        assert!(a.windows(2).any(|w| w == ["--data-binary", "@-"]));
+        assert_eq!(a.last().unwrap(), "http://localhost:13305/api/v1/load");
+        let g = container_curl_argv("c", "GET", "/api/v1/health", false, Duration::from_secs(5));
+        assert!(!g.iter().any(|x| x == "--data-binary"));
+        assert_eq!(
+            split_curl_output("{\"status\":\"ok\"}\n200"),
+            Some((200, "{\"status\":\"ok\"}".to_string()))
+        );
+        // curl prints 000 when it never got an answer: that is not a reading.
+        assert_eq!(split_curl_output("\n000"), None);
+        assert_eq!(split_curl_output("garbage"), None);
+    }
     use std::cell::Cell;
 
     fn ok(body: &str) -> impl FnOnce() -> Result<(u16, String), String> {

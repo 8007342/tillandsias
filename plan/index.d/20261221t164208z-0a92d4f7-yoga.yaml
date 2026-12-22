@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: mesh-login-reuses-a-stored-node-token
+    field: status
+    value: implemented
+    ts: "2026-12-21T16:42:08Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261221t164206z
+
+events:
+  - packet_id: mesh-login-reuses-a-stored-node-token
+    event:
+      type: progress
+      ts: "2026-12-21T16:42:08Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261221t164206z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: 3ab9c846c
+  - packet_id: mesh-login-reuses-a-stored-node-token
+    event:
+      type: note
+      ts: "2026-12-21T16:42:08Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261221t164206z
+      summary: |-
+        PR 2718 landed in land run 403

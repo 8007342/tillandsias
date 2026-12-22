@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: windows-installer-calls-wsl-in-a-form-powershell-5-1-aborts-on-any-stderr-line
+    field: status
+    value: completed
+    ts: "2026-12-20T02:31:37Z"
+    host: doris
+
+events:
+  - packet_id: windows-installer-calls-wsl-in-a-form-powershell-5-1-aborts-on-any-stderr-line
+    event:
+      type: completed
+      ts: "2026-12-20T02:31:37Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: c5792df25
+  - packet_id: windows-installer-calls-wsl-in-a-form-powershell-5-1-aborts-on-any-stderr-line
+    event:
+      type: note
+      ts: "2026-12-20T02:31:37Z"
+      host: doris
+      summary: |-
+        #2639 landed: all five wsl calls go through cmd.exe, and the fixture runs both forms under powershell.exe. On trunk, native Windows: ok:installer-probes-by-attempt-not-by-help:12 arms. --install, --unregister and --shutdown were not run for real
