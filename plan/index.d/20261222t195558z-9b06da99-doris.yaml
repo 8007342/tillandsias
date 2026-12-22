@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-retrieve-tells-agents-about-the-mathlib-object
+    order: 3058-3ee4
+    status: in_progress
+    kind: docs
+    priority: p3
+    desired_release: v0.5
+    pickup_role: worker
+    capability_tags: [experts, lean]
+    related: [3024-zimc]
+    claimed_by: doris
+    title: "experts_retrieve says what its mathlib object holds"
+    context: |
+      Since #2733 (3024-zimc) a Lean project's retrieve answer carries a mathlib object. The tool description
+      did not say so. The operator approved one sentence for it on 2026-12-22.
+    next_action: "Land work/3058-3ee4: the sentence, plus the three slim profiles' first_turn_tokens raised to the measured size."
+    exit_criteria:
+      - "the experts_retrieve description names the mathlib object, its ok shape and its refusal statuses"
+      - "test-router-first-turn-guard passes 33 arms with the longer description"
+    verifiable_closure: "litmus:router-first-turn-guard"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-22T19:55:58Z", host: doris, summary: "filed for the operator-approved experts_retrieve sentence"}
