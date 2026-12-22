@@ -462,6 +462,27 @@ pub struct ProjectConfig {
 
     /// The `[forge]` section (order 2006-srcr).
     pub forge: Option<ProjectForgeConfig>,
+
+    /// `[[services]]` (order 3040-3hhg): long-lived service containers the
+    /// host starts on request beside a forge, each with its own budget.
+    #[serde(default)]
+    pub services: Vec<ServiceConfig>,
+}
+
+/// One `[[services]]` entry (order 3040-3hhg). The host validates it before
+/// use (headless `services.rs`); here it is only the shape.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ServiceConfig {
+    /// The name a forge asks for, `[a-z0-9-]`, at most 32 characters.
+    pub name: String,
+    /// The toolchain image the service runs in; `lean` is the only one.
+    pub toolchain: String,
+    /// argv, run under the image's entry (for lean, `tillandsias-lean`).
+    pub command: Vec<String>,
+    /// The loopback port the service listens on; the readiness probe's target.
+    pub port: u16,
+    /// The container's hard memory limit, in MiB.
+    pub memory_mib: u32,
 }
 
 /// The `[imagegen]` section of per-project config.

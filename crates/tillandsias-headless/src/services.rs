@@ -1,0 +1,604 @@
+// @trace spec:mcp-tool-socket, order:3040-3hhg
+//! Project-declared long-lived service containers, one per forge and name.
+//!
+//! A project declares a service in its committed `.tillandsias/config.toml`
+//! (`[[services]]`: name, toolchain, command, port, memory_mib); the host reads
+//! it from the mirror, so a forge cannot widen it at runtime. A forge asks for
+//! it with `services.ensure`; the host:
+//!
+//! - admits it only when its budget fits the host now, by the one-shot rule of
+//!   3030-wjgj (MemAvailable, and all one-shot ceilings within three quarters
+//!   of the host), and holds that reservation for the service's life;
+//! - runs it in the toolchain image with a lean session's confinement, mounts
+//!   and caches, under the image's entry, `--memory` at the budget, in the
+//!   FORGE's network namespace (`--network container:<forge>`): it listens on
+//!   the forge's loopback, reachable from that forge and nothing else;
+//! - answers `running` only once the port accepts (bounded, 120 s);
+//! - restarts it when its command exits (5 s doubling to 5 min, reset after
+//!   10 min up): recycling inside the service is the project's supervisor's;
+//! - removes it when the forge exits, or on `services.stop`.
+//!
+//! Why: a Lean process keeps exact?'s lemma table warm only while it lives
+//! (lean-forge, 2026-12-21: 4.6 s on first use, then three calls in 153 ms),
+//! and the 16 GiB normal-call pool is the wrong place for a 16 GB slot.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tillandsias_core::config::ServiceConfig;
+
+use crate::toolchain_exec::{ExecRequest, LeanMemory, OneShotReservation};
+
+/// The toolchains a service may run in.
+const TOOLCHAINS: &[&str] = &["lean"];
+const MIN_MIB: u32 = 512;
+const MAX_MIB: u32 = 65536;
+/// How long `services.ensure` waits for the port to accept.
+pub(crate) const READY_BOUND: Duration = Duration::from_secs(120);
+/// How long a refused service is told to wait.
+const RETRY_AFTER_S: u64 = 60;
+
+/// A declaration checked for use: the toolchain is one the host supports,
+/// the name is a container-name fragment, the port and budget are in range.
+pub(crate) fn validate(c: &ServiceConfig) -> Result<(), String> {
+    let name_ok = !c.name.is_empty()
+        && c.name.len() <= 32
+        && c.name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !name_ok {
+        return Err(format!(
+            "invalid_service: name {:?} must be 1-32 of [a-z0-9-]",
+            c.name
+        ));
+    }
+    if !TOOLCHAINS.contains(&c.toolchain.as_str()) {
+        return Err(format!(
+            "invalid_service: {}: toolchain {:?} is not one of {TOOLCHAINS:?}",
+            c.name, c.toolchain
+        ));
+    }
+    if c.command.is_empty() || c.command.iter().any(String::is_empty) {
+        return Err(format!(
+            "invalid_service: {}: command must be a non-empty argv",
+            c.name
+        ));
+    }
+    if c.port < 1024 {
+        return Err(format!(
+            "invalid_service: {}: port {} must be 1024 or above",
+            c.name, c.port
+        ));
+    }
+    if !(MIN_MIB..=MAX_MIB).contains(&c.memory_mib) {
+        return Err(format!(
+            "invalid_service: {}: memory_mib {} must be {MIN_MIB}..={MAX_MIB}",
+            c.name, c.memory_mib
+        ));
+    }
+    Ok(())
+}
+
+/// The service's container: one per project, forge and name.
+pub(crate) fn container_name(project: &str, forge_id: &str, name: &str) -> String {
+    let short: String = forge_id.chars().take(12).collect();
+    format!("tillandsias-{project}-svc-{name}-{short}")
+}
+
+/// `podman run` for a service: a lean session's arguments (confinement,
+/// mounts, caches, lean environment), detached, in the forge's network
+/// namespace, `--memory` at the budget, and the command under the image's
+/// entry. The project directory is the working directory.
+pub(crate) fn build_run_args(
+    svc: &ServiceConfig,
+    project: &str,
+    source_volume: &str,
+    cache_volume: &str,
+    forge_id: &str,
+    proxy_env: &[String],
+) -> Vec<String> {
+    let toolchain: &'static str = if svc.toolchain == "lean" { "lean" } else { "" };
+    let req = ExecRequest {
+        toolchain,
+        argv: svc.command.clone(),
+        cwd: String::new(),
+        cwd_in_cache: false,
+        tty: false,
+        rows: 0,
+        cols: 0,
+        memory: LeanMemory::Mib(u64::from(svc.memory_mib)),
+    };
+    let name = container_name(project, forge_id, &svc.name);
+    let mut args = crate::toolchain_exec::build_exec_args(
+        &req,
+        project,
+        &name,
+        source_volume,
+        cache_volume,
+        forge_id,
+        proxy_env,
+    );
+    // Detached, not interactive or removed on exit: the host restarts it.
+    args.retain(|a| a != "--rm");
+    for a in args.iter_mut() {
+        if a == "--interactive" {
+            *a = "--detach".into();
+        } else if a.starts_with("--memory=") {
+            *a = format!("--memory={}m", svc.memory_mib);
+        }
+    }
+    // The forge's network namespace instead of the enclave network: the
+    // service is on the forge's loopback only.
+    if let Some(i) = args.iter().position(|a| a == "--network") {
+        args[i + 1] = format!("container:{forge_id}");
+    }
+    // Labels before the image, which build_exec_args put after its options.
+    let image = crate::toolchain_exec::image_tag(toolchain);
+    let at = args.iter().position(|a| *a == image).unwrap_or(args.len());
+    args.splice(
+        at..at,
+        [
+            "--label".to_string(),
+            format!("tillandsias.service={}", svc.name),
+        ],
+    );
+    args
+}
+
+/// The readiness probe, run in the service container: the port accepts.
+pub(crate) fn probe_args(container: &str, port: u16) -> Vec<String> {
+    vec![
+        "exec".into(),
+        container.into(),
+        "bash".into(),
+        "-c".into(),
+        format!("exec 3<>/dev/tcp/127.0.0.1/{port}"),
+    ]
+}
+
+/// The pause before restart `n` (0-based): 5 s doubling to 5 min.
+pub(crate) fn restart_pause(n: u32) -> Duration {
+    Duration::from_secs((5u64 << n.min(6)).min(300))
+}
+
+/// A service the host started and supervises.
+struct Running {
+    /// Dropping it releases the service's memory reservation.
+    _reservation: Option<OneShotReservation>,
+    /// Set by `services.stop` and the forge watch: the supervisor stops.
+    stopped: Arc<std::sync::atomic::AtomicBool>,
+    port: u16,
+}
+
+static RUNNING: std::sync::LazyLock<Mutex<HashMap<String, Running>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn podman(args: &[String], bound: Duration) -> Option<std::process::Output> {
+    crate::podman_command()
+        .args(args)
+        .output_bounded(bound)
+        .ok()
+}
+
+fn is_running(container: &str) -> bool {
+    podman(
+        &[
+            "container".into(),
+            "inspect".into(),
+            "--format".into(),
+            "{{.State.Running}}".into(),
+            container.into(),
+        ],
+        Duration::from_secs(10),
+    )
+    .is_some_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "true")
+}
+
+fn accepts(container: &str, port: u16) -> bool {
+    podman(&probe_args(container, port), Duration::from_secs(5)).is_some_and(|o| o.status.success())
+}
+
+fn remove(container: &str) {
+    let _ = podman(
+        &[
+            "rm".into(),
+            "--force".into(),
+            "--time".into(),
+            "5".into(),
+            container.into(),
+        ],
+        Duration::from_secs(30),
+    );
+}
+
+/// The last `lines` lines of the service's output.
+pub(crate) fn logs(container: &str, lines: u32) -> String {
+    podman(
+        &[
+            "logs".into(),
+            "--tail".into(),
+            lines.to_string(),
+            container.into(),
+        ],
+        Duration::from_secs(10),
+    )
+    .map(|o| {
+        let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
+        s.push_str(&String::from_utf8_lossy(&o.stderr));
+        s
+    })
+    .unwrap_or_default()
+}
+
+/// The declaration named `name` in the project's committed config.
+fn declared(project: &str, name: &str) -> Result<ServiceConfig, String> {
+    let cfg = crate::project_config_from_mirror(project).ok_or_else(|| {
+        format!("unknown_service: {project} declares no [[services]] in its committed .tillandsias/config.toml")
+    })?;
+    let svc = cfg
+        .services
+        .into_iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| format!("unknown_service: {project} declares no service named {name:?}"))?;
+    validate(&svc)?;
+    Ok(svc)
+}
+
+/// What a forge's `services.*` call resolved to.
+struct Target {
+    svc: ServiceConfig,
+    forge_id: String,
+    container: String,
+    source_volume: String,
+}
+
+fn target(project: &str, instance: &str, name: &str) -> Result<Target, String> {
+    let svc = declared(project, name)?;
+    let live = crate::local_web_preview::resolve_live_source(project, instance)?;
+    let container = container_name(project, &live.forge_id, &svc.name);
+    Ok(Target {
+        svc,
+        forge_id: live.forge_id,
+        container,
+        source_volume: live.volume,
+    })
+}
+
+fn state_json(state: &str, t: &Target, extra: serde_json::Value) -> serde_json::Value {
+    let mut v = serde_json::json!({
+        "service": t.svc.name,
+        "state": state,
+        "endpoint": format!("127.0.0.1:{}", t.svc.port),
+    });
+    if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+        o.extend(e.clone());
+    }
+    v
+}
+
+/// `services.ensure`: start the service unless it runs, then wait for its
+/// port. `running`, `not-ready` (with the log tail) or an error.
+pub(crate) fn ensure(
+    project: &str,
+    instance: &str,
+    name: &str,
+) -> Result<serde_json::Value, String> {
+    let t = target(project, instance, name)?;
+    let image = crate::toolchain_exec::image_tag(&t.svc.toolchain);
+    if !crate::toolchain_exec::image_present(&image)? {
+        return Err(format!(
+            "runtime_not_ready: the {} image is not prepared yet; call toolchain.prepare first",
+            t.svc.toolchain
+        ));
+    }
+    {
+        let mut running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+        let supervised = running.contains_key(&t.container);
+        if !supervised || !is_running(&t.container) {
+            if supervised {
+                // Its supervisor is restarting it; do not start a second one.
+                drop(running);
+                return Ok(wait_ready(&t));
+            }
+            let need = u64::from(t.svc.memory_mib) << 20;
+            let reservation = match crate::toolchain_exec::admit_one_shot(need) {
+                Some(r) => Some(r),
+                None => {
+                    return Err(format!(
+                        "runtime_busy: service {} needs {} MiB and the host has not that much memory free now; retry_after_s={RETRY_AFTER_S}",
+                        t.svc.name, t.svc.memory_mib
+                    ));
+                }
+            };
+            let cache = crate::toolchain_exec::forge_cache_volume(&t.forge_id)?;
+            let args = build_run_args(
+                &t.svc,
+                project,
+                &t.source_volume,
+                &cache,
+                &t.forge_id,
+                &crate::proxy_env_args(),
+            );
+            remove(&t.container);
+            let out = podman(&args, Duration::from_secs(120))
+                .ok_or("runtime_unavailable: podman did not answer (service start)")?;
+            if !out.status.success() {
+                return Err(format!(
+                    "runtime_unavailable: service {} did not start: {}",
+                    t.svc.name,
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+            let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            running.insert(
+                t.container.clone(),
+                Running {
+                    _reservation: reservation,
+                    stopped: stopped.clone(),
+                    port: t.svc.port,
+                },
+            );
+            supervise(t.container.clone(), t.forge_id.clone(), stopped);
+        }
+    }
+    Ok(wait_ready(&t))
+}
+
+fn wait_ready(t: &Target) -> serde_json::Value {
+    let began = Instant::now();
+    while began.elapsed() < READY_BOUND {
+        if accepts(&t.container, t.svc.port) {
+            return state_json("running", t, serde_json::json!({}));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    state_json(
+        "not-ready",
+        t,
+        serde_json::json!({
+            "why": format!("the port did not accept within {} s", READY_BOUND.as_secs()),
+            "log_tail": logs(&t.container, 40),
+        }),
+    )
+}
+
+/// Restart the container whenever it exits, until stopped; remove it when
+/// the forge exits. Two threads, each blocked in one `podman wait`.
+fn supervise(container: String, forge_id: String, stopped: Arc<std::sync::atomic::AtomicBool>) {
+    use std::sync::atomic::Ordering;
+    let (c, s) = (container.clone(), stopped.clone());
+    let _ = std::thread::Builder::new()
+        .name("service-supervise".into())
+        .spawn(move || {
+            let mut restarts = 0u32;
+            loop {
+                let began = Instant::now();
+                let _ = podman(
+                    &["wait".into(), c.clone()],
+                    Duration::from_secs(86400 * 365),
+                );
+                if s.load(Ordering::SeqCst) {
+                    return;
+                }
+                if began.elapsed() >= Duration::from_secs(600) {
+                    restarts = 0;
+                }
+                std::thread::sleep(restart_pause(restarts));
+                restarts += 1;
+                if s.load(Ordering::SeqCst) {
+                    return;
+                }
+                let started = podman(&["start".into(), c.clone()], Duration::from_secs(60))
+                    .is_some_and(|o| o.status.success());
+                if !started {
+                    // Gone (removed by hand, or its forge went): stop watching.
+                    forget(&c);
+                    return;
+                }
+            }
+        });
+    let _ = std::thread::Builder::new()
+        .name("service-forge-watch".into())
+        .spawn(move || {
+            // Bounded hour-long waits, as the lean pool's watch: a wait that
+            // returns early means the forge exited.
+            const BOUND: Duration = Duration::from_secs(3600);
+            loop {
+                let began = Instant::now();
+                let _ = podman(&["wait".into(), forge_id.clone()], BOUND);
+                if began.elapsed() < BOUND || stopped.load(Ordering::SeqCst) {
+                    break;
+                }
+            }
+            stopped.store(true, Ordering::SeqCst);
+            remove(&container);
+            forget(&container);
+        });
+}
+
+fn forget(container: &str) {
+    RUNNING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(container);
+}
+
+/// `services.status`: the declared service's state, without starting it.
+pub(crate) fn status(
+    project: &str,
+    instance: &str,
+    name: &str,
+) -> Result<serde_json::Value, String> {
+    let t = target(project, instance, name)?;
+    let supervised = RUNNING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&t.container)
+        .map(|r| r.port);
+    let state = match (is_running(&t.container), supervised) {
+        (true, _) if accepts(&t.container, t.svc.port) => "running",
+        (true, _) => "not-ready",
+        (false, Some(_)) => "restarting",
+        (false, None) => "stopped",
+    };
+    Ok(state_json(
+        state,
+        &t,
+        serde_json::json!({"memory_mib": t.svc.memory_mib}),
+    ))
+}
+
+/// `services.stop`: stop supervising and remove the container; its memory
+/// reservation is released.
+pub(crate) fn stop(project: &str, instance: &str, name: &str) -> Result<serde_json::Value, String> {
+    let t = target(project, instance, name)?;
+    if let Some(r) = RUNNING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(&t.container)
+    {
+        r.stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    remove(&t.container);
+    Ok(state_json("stopped", &t, serde_json::json!({})))
+}
+
+/// `services.logs`: the last lines of the service's output.
+pub(crate) fn service_logs(
+    project: &str,
+    instance: &str,
+    name: &str,
+    lines: u32,
+) -> Result<serde_json::Value, String> {
+    let t = target(project, instance, name)?;
+    Ok(state_json(
+        if is_running(&t.container) {
+            "running"
+        } else {
+            "stopped"
+        },
+        &t,
+        serde_json::json!({"log": logs(&t.container, lines.clamp(1, 500))}),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lean_search() -> ServiceConfig {
+        ServiceConfig {
+            name: "lean-search".into(),
+            toolchain: "lean".into(),
+            command: vec![
+                "/home/forge/.cache/tillandsias-project/cargo/target/release/lemma-finder".into(),
+                "serve".into(),
+                "--port".into(),
+                "7701".into(),
+            ],
+            port: 7701,
+            memory_mib: 16384,
+        }
+    }
+
+    /// The declaration lean-forge commits parses from config.toml as written.
+    #[test]
+    fn services_parse_from_the_project_config() {
+        let cfg: tillandsias_core::config::ProjectConfig = toml::from_str(
+            r#"
+[[services]]
+name = "lean-search"
+toolchain = "lean"
+command = ["/home/forge/.cache/tillandsias-project/cargo/target/release/lemma-finder", "serve", "--port", "7701"]
+port = 7701
+memory_mib = 16384
+"#,
+        )
+        .expect("parses");
+        assert_eq!(cfg.services, vec![lean_search()]);
+        assert!(validate(&cfg.services[0]).is_ok());
+        let none: tillandsias_core::config::ProjectConfig = toml::from_str("").expect("empty");
+        assert!(none.services.is_empty(), "no [[services]] is no services");
+    }
+
+    #[test]
+    fn services_refuse_a_declaration_out_of_range() {
+        let bad = |f: fn(&mut ServiceConfig)| {
+            let mut s = lean_search();
+            f(&mut s);
+            validate(&s).unwrap_err()
+        };
+        assert!(bad(|s| s.name = "Lean Search".into()).contains("name"));
+        assert!(bad(|s| s.toolchain = "flutter".into()).contains("toolchain"));
+        assert!(bad(|s| s.command.clear()).contains("command"));
+        assert!(bad(|s| s.port = 80).contains("port"));
+        assert!(bad(|s| s.memory_mib = 100).contains("memory_mib"));
+        assert!(bad(|s| s.memory_mib = 1 << 20).contains("memory_mib"));
+    }
+
+    /// Red before 3040-3hhg: nothing ran a lean process outside a call. The
+    /// run arguments: detached, never removed on exit (the host restarts it),
+    /// in the forge's network namespace, the budget as --memory, the lean
+    /// session's confinement and caches, and the command under the entry.
+    #[test]
+    fn services_run_in_the_forge_netns_with_its_budget() {
+        let forge = "0123456789abcdef0123";
+        let a = build_run_args(&lean_search(), "demo", "src-vol", "cache-vol", forge, &[]);
+        let has = |s: &str| a.iter().any(|x| x == s);
+        assert!(
+            has("--detach") && !has("--interactive") && !has("--rm"),
+            "{a:?}"
+        );
+        let net = a.iter().position(|x| x == "--network").expect("--network");
+        assert_eq!(
+            a[net + 1],
+            format!("container:{forge}"),
+            "the forge's loopback only"
+        );
+        assert!(!has(crate::ENCLAVE_NET), "not on the enclave network");
+        assert!(has("--memory=16384m"), "{a:?}");
+        assert_eq!(a.iter().filter(|x| x.starts_with("--memory=")).count(), 1);
+        assert!(has("--cap-drop=ALL"));
+        assert!(a.iter().any(|x| x.contains("source=cache-vol")));
+        assert!(has("tillandsias.service=lean-search"));
+        let image = a
+            .iter()
+            .position(|x| x.starts_with("localhost/tillandsias-lean:"))
+            .expect("image");
+        assert!(a[..image].contains(&"tillandsias.service=lean-search".to_string()));
+        assert_eq!(a[image + 1], "tillandsias-lean", "under the image's entry");
+        assert_eq!(a[image + 2..], lean_search().command[..]);
+        let name = a.iter().position(|x| x == "--name").expect("--name");
+        assert_eq!(a[name + 1], "tillandsias-demo-svc-lean-search-0123456789ab");
+    }
+
+    #[test]
+    fn services_restart_backs_off_and_the_probe_targets_the_port() {
+        let secs: Vec<u64> = (0..8).map(|n| restart_pause(n).as_secs()).collect();
+        assert_eq!(secs, [5, 10, 20, 40, 80, 160, 300, 300]);
+        assert_eq!(
+            probe_args("c", 7701)[2..],
+            ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/7701"]
+        );
+    }
+
+    /// Admission is the one-shot rule: 16 GiB does not fit a 14 GiB host.
+    #[test]
+    fn services_are_admitted_by_host_memory() {
+        const GIB: u64 = 1 << 30;
+        let need = u64::from(lean_search().memory_mib) << 20;
+        assert!(!crate::toolchain_exec::one_shot_fits(
+            need,
+            11 * GIB,
+            0,
+            14 * GIB
+        ));
+        assert!(crate::toolchain_exec::one_shot_fits(
+            need,
+            40 * GIB,
+            0,
+            64 * GIB
+        ));
+    }
+}
