@@ -488,7 +488,7 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                 // 3040-3hhg: project-declared long-lived services.
                 serde_json::json!({
                     "name": "services.ensure",
-                    "description": "Start a long-lived service this project declares in its committed .tillandsias/config.toml ([[services]]: name, toolchain, command, port, memory_mib), unless it already runs, and wait (at most 120 s) until its port accepts. It runs beside this forge in the toolchain image, on THIS forge's loopback only, with its own memory budget, and is restarted when it exits and removed when the forge exits. Returns state running with endpoint 127.0.0.1:<port>, or not-ready with the log tail. runtime_busy with retry_after_s means the host lacks the memory now.",
+                    "description": "Start a long-lived service this project declares in its committed .tillandsias/config.toml ([[services]]: name, toolchain, command, port, memory_mib), unless it already runs, and wait (at most 120 s) until its port accepts. It runs beside this forge in the toolchain image, on THIS forge's loopback only, with its own memory budget, and is restarted when it exits and removed when the forge exits. Returns state running with endpoint 127.0.0.1:<port>, or not-ready with the log tail; a service that exits first is reported at once with first_error, its first stderr line. Build a service binary static (musl) or inside the toolchain image: one built in this forge needs a newer glibc than the toolchain image has (GLIBC_2.39 not found). runtime_busy with retry_after_s means the host lacks the memory now.",
                     "inputSchema": {
                         "type": "object",
                         "properties": { "name": { "type": "string" } },
@@ -1030,7 +1030,9 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                         .and_then(serde_json::Value::as_u64)
                         .map_or(100, |n| u32::try_from(n).unwrap_or(500));
                     let out = match tool_name {
-                        "services.ensure" => crate::services::ensure(project_label, instance, name),
+                        "services.ensure" => {
+                            crate::services::ensure(project_label, instance, name, debug)
+                        }
                         "services.status" => crate::services::status(project_label, instance, name),
                         "services.stop" => crate::services::stop(project_label, instance, name),
                         _ => crate::services::service_logs(project_label, instance, name, lines),

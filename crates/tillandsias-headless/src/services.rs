@@ -13,7 +13,10 @@
 //!   and caches, under the image's entry, `--memory` at the budget, in the
 //!   FORGE's network namespace (`--network container:<forge>`): it listens on
 //!   the forge's loopback, reachable from that forge and nothing else;
-//! - answers `running` only once the port accepts (bounded, 120 s);
+//! - answers `running` only once the port accepts (bounded, 120 s), and
+//!   `not-ready` with the first stderr line as soon as the container stops
+//!   first (3048-d522); build a service binary static (musl) or inside the
+//!   toolchain image: a forge-built one needs the forge's newer glibc;
 //! - restarts it when its command exits (5 s doubling to 5 min, reset after
 //!   10 min up): recycling inside the service is the project's supervisor's;
 //! - removes it when the forge exits, or on `services.stop`.
@@ -289,12 +292,15 @@ pub(crate) fn ensure(
     project: &str,
     instance: &str,
     name: &str,
+    debug: bool,
 ) -> Result<serde_json::Value, String> {
     let t = target(project, instance, name)?;
-    let image = crate::toolchain_exec::image_tag(&t.svc.toolchain);
-    if !crate::toolchain_exec::image_present(&image)? {
+    // 3047-9htp: present AND built from the current context; a stale image
+    // (its Containerfile changed within one VERSION) is rebuilt by prepare.
+    if !crate::toolchain_exec::image_ready(&t.svc.toolchain, debug)? {
         return Err(format!(
-            "runtime_not_ready: the {} image is not prepared yet; call toolchain.prepare first",
+            "runtime_not_ready: the {} image is not prepared, or was built from an older \
+             image context; call toolchain.prepare first",
             t.svc.toolchain
         ));
     }
@@ -352,21 +358,90 @@ pub(crate) fn ensure(
 }
 
 fn wait_ready(t: &Target) -> serde_json::Value {
-    let began = Instant::now();
-    while began.elapsed() < READY_BOUND {
-        if accepts(&t.container, t.svc.port) {
-            return state_json("running", t, serde_json::json!({}));
-        }
-        std::thread::sleep(Duration::from_secs(1));
+    let ready = wait_ready_with(
+        || accepts(&t.container, t.svc.port),
+        || is_running(&t.container),
+        || stderr_logs(&t.container, 40),
+        READY_BOUND,
+        Duration::from_secs(1),
+    );
+    match ready {
+        Ready::Running => state_json("running", t, serde_json::json!({})),
+        Ready::Exited(first) => state_json(
+            "not-ready",
+            t,
+            serde_json::json!({
+                "why": format!("the service exited before its port accepted: {first}"),
+                "first_error": first,
+                "log_tail": logs(&t.container, 40),
+            }),
+        ),
+        Ready::TimedOut => state_json(
+            "not-ready",
+            t,
+            serde_json::json!({
+                "why": format!("the port did not accept within {} s", READY_BOUND.as_secs()),
+                "log_tail": logs(&t.container, 40),
+            }),
+        ),
     }
-    state_json(
-        "not-ready",
-        t,
-        serde_json::json!({
-            "why": format!("the port did not accept within {} s", READY_BOUND.as_secs()),
-            "log_tail": logs(&t.container, 40),
-        }),
+}
+
+/// How a wait for a service's port ended.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Ready {
+    Running,
+    /// The container stopped first; its first error line (3048-d522).
+    Exited(String),
+    TimedOut,
+}
+
+/// Poll until the port accepts, the container stops, or `bound` passes.
+/// A stopped container is reported at once with its first stderr line: a
+/// forge-built binary in an older-glibc image ("GLIBC_2.39 not found") used
+/// to read as a bare not-ready after the whole bound (macuahuitl, 2026-12-22).
+pub(crate) fn wait_ready_with(
+    accepts: impl Fn() -> bool,
+    running: impl Fn() -> bool,
+    stderr: impl Fn() -> String,
+    bound: Duration,
+    tick: Duration,
+) -> Ready {
+    let began = Instant::now();
+    while began.elapsed() < bound {
+        if accepts() {
+            return Ready::Running;
+        }
+        if !running() {
+            return Ready::Exited(first_error_line(&stderr()));
+        }
+        std::thread::sleep(tick);
+    }
+    Ready::TimedOut
+}
+
+/// The first non-blank line of a service's stderr, or a note that it wrote none.
+pub(crate) fn first_error_line(stderr: &str) -> String {
+    stderr
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map_or_else(|| "(no stderr output)".to_string(), str::to_string)
+}
+
+/// The last `lines` lines of the service's stderr alone.
+fn stderr_logs(container: &str, lines: u32) -> String {
+    podman(
+        &[
+            "logs".into(),
+            "--tail".into(),
+            lines.to_string(),
+            container.into(),
+        ],
+        Duration::from_secs(10),
     )
+    .map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
+    .unwrap_or_default()
 }
 
 /// Restart the container whenever it exits, until stopped; remove it when
@@ -581,6 +656,46 @@ memory_mib = 16384
         assert_eq!(a[image + 2..], lean_search().command[..]);
         let name = a.iter().position(|x| x == "--name").expect("--name");
         assert_eq!(a[name + 1], "tillandsias-demo-svc-lean-search-0123456789ab");
+    }
+
+    /// 3048-d522: a service that dies at start is reported at once, with its
+    /// first stderr line, not after the whole readiness bound.
+    #[test]
+    fn services_report_an_early_exit_with_its_first_stderr_line() {
+        let glibc = "\n/srv/lemma-finder: /lib64/libc.so.6: version `GLIBC_2.39' not found (required by /srv/lemma-finder)\nsecond line\n";
+        let began = Instant::now();
+        let r = wait_ready_with(
+            || false,
+            || false,
+            || glibc.to_string(),
+            Duration::from_secs(120),
+            Duration::from_millis(1),
+        );
+        assert!(began.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            r,
+            Ready::Exited(
+                "/srv/lemma-finder: /lib64/libc.so.6: version `GLIBC_2.39' not found (required by /srv/lemma-finder)".into()
+            )
+        );
+        assert_eq!(first_error_line(" \n"), "(no stderr output)");
+        // A port that accepts wins over everything; a live silent one times out.
+        let ok = wait_ready_with(
+            || true,
+            || false,
+            String::new,
+            Duration::from_secs(1),
+            Duration::ZERO,
+        );
+        assert_eq!(ok, Ready::Running);
+        let slow = wait_ready_with(
+            || false,
+            || true,
+            String::new,
+            Duration::from_millis(20),
+            Duration::from_millis(1),
+        );
+        assert_eq!(slow, Ready::TimedOut);
     }
 
     #[test]
