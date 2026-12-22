@@ -15,7 +15,7 @@
 //!   the forge's loopback, reachable from that forge and nothing else;
 //! - answers `running` only once the port accepts (bounded, 120 s), and
 //!   `not-ready` with the first stderr line as soon as the container stops
-//!   first (3048-d522); build a service binary static (musl) or inside the
+//!   first (3048-d522); build a service binary static (crt-static, 3050-h75w) or inside the
 //!   toolchain image: a forge-built one needs the forge's newer glibc;
 //! - restarts it when its command exits (5 s doubling to 5 min, reset after
 //!   10 min up): recycling inside the service is the project's supervisor's;
