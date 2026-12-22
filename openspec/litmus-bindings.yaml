@@ -376,6 +376,7 @@ specs:
   - litmus:default-image-containerfile-shape
   - litmus:flaky-installs-background
   - litmus:forge-agent-result-format
+  - litmus:forge-builds-a-static-binary-for-older-glibc
   - litmus:forge-copilot-harness
   - litmus:forge-diagnostics-annex
   - litmus:forge-diagnostics-e2e
