@@ -351,7 +351,7 @@ pub(crate) fn ensure(
                     port: t.svc.port,
                 },
             );
-            supervise(t.container.clone(), t.forge_id.clone(), stopped);
+            supervise(t.container.clone(), t.forge_id.clone(), stopped, args);
         }
     }
     Ok(wait_ready(&t))
@@ -446,7 +446,12 @@ fn stderr_logs(container: &str, lines: u32) -> String {
 
 /// Restart the container whenever it exits, until stopped; remove it when
 /// the forge exits. Two threads, each blocked in one `podman wait`.
-fn supervise(container: String, forge_id: String, stopped: Arc<std::sync::atomic::AtomicBool>) {
+fn supervise(
+    container: String,
+    forge_id: String,
+    stopped: Arc<std::sync::atomic::AtomicBool>,
+    run_args: Vec<String>,
+) {
     use std::sync::atomic::Ordering;
     let (c, s) = (container.clone(), stopped.clone());
     let _ = std::thread::Builder::new()
@@ -470,13 +475,21 @@ fn supervise(container: String, forge_id: String, stopped: Arc<std::sync::atomic
                 if s.load(Ordering::SeqCst) {
                     return;
                 }
-                let started = podman(&["start".into(), c.clone()], Duration::from_secs(60))
-                    .is_some_and(|o| o.status.success());
-                if !started {
-                    // Gone (removed by hand, or its forge went): stop watching.
-                    forget(&c);
-                    return;
-                }
+                // A removed container is re-created from its declaration
+                // (3052-6fdg); a failed revive backs off and retries until
+                // services.stop or the forge's exit sets `stopped`.
+                let outcome = revive(
+                    || {
+                        podman(&["start".into(), c.clone()], Duration::from_secs(60))
+                            .is_some_and(|o| o.status.success())
+                    },
+                    || container_exists(&c),
+                    || {
+                        podman(&run_args, Duration::from_secs(120))
+                            .is_some_and(|o| o.status.success())
+                    },
+                );
+                tracing::info!(spec = "mcp-tool-socket", container = %c, ?outcome, "service revive");
             }
         });
     let _ = std::thread::Builder::new()
@@ -499,6 +512,47 @@ fn supervise(container: String, forge_id: String, stopped: Arc<std::sync::atomic
             remove(&container);
             forget(&container);
         });
+}
+
+/// How one restart attempt of a service ended.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Revive {
+    Started,
+    /// The container was gone, so it was created again from its declaration.
+    Recreated,
+    /// Neither worked; the supervisor backs off and tries again.
+    Failed,
+}
+
+/// Start the stopped container; if podman says it no longer exists, create
+/// it again. An unreadable answer creates nothing: a second container with
+/// the same name must never be attempted on a guess.
+pub(crate) fn revive(
+    start: impl Fn() -> bool,
+    exists: impl Fn() -> Option<bool>,
+    create: impl Fn() -> bool,
+) -> Revive {
+    if start() {
+        return Revive::Started;
+    }
+    match exists() {
+        Some(false) if create() => Revive::Recreated,
+        _ => Revive::Failed,
+    }
+}
+
+/// Whether podman knows the container: `None` when it does not answer clearly.
+fn container_exists(container: &str) -> Option<bool> {
+    let o = podman(
+        &["container".into(), "exists".into(), container.into()],
+        Duration::from_secs(10),
+    )?;
+    // podman container exists: 0 = yes, 1 = no, anything else = error.
+    match o.status.code() {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
 }
 
 /// What podman says about a forge.
@@ -808,6 +862,49 @@ memory_mib = 16384
             forge_state_from(false, "", "Error: cannot connect to Podman"),
             ForgeState::Unknown
         );
+    }
+
+    /// 3052-6fdg: a service whose container was removed is created again;
+    /// the old supervisor gave up and forgot it, so status said stopped.
+    #[test]
+    fn services_supervisor_recreates_a_removed_container() {
+        use std::cell::Cell;
+        let created = Cell::new(0u32);
+        let r = revive(
+            || false,
+            || Some(false),
+            || {
+                created.set(created.get() + 1);
+                true
+            },
+        );
+        assert_eq!((r, created.get()), (Revive::Recreated, 1));
+        // A stopped container is only started.
+        let c = Cell::new(0u32);
+        let r = revive(
+            || true,
+            || panic!("no inspect when start works"),
+            || {
+                c.set(1);
+                true
+            },
+        );
+        assert_eq!((r, c.get()), (Revive::Started, 0));
+        // podman unreadable, or the container still there: create nothing.
+        for exists in [None, Some(true)] {
+            let c = Cell::new(0u32);
+            let r = revive(
+                || false,
+                || exists,
+                || {
+                    c.set(1);
+                    true
+                },
+            );
+            assert_eq!((r, c.get()), (Revive::Failed, 0), "{exists:?}");
+        }
+        // A create that fails is a failure, retried by the supervisor.
+        assert_eq!(revive(|| false, || Some(false), || false), Revive::Failed);
     }
 
     #[test]
