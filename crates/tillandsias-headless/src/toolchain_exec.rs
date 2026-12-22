@@ -897,8 +897,19 @@ pub(crate) fn one_shot_fits(need: u64, available: u64, reserved: u64, total: u64
 /// Reserve `need` for a one-shot, or `None` when it does not fit now. Unknown
 /// host memory admits (the guard never invents a refusal it cannot measure).
 pub(crate) fn admit_one_shot(need: u64) -> Option<OneShotReservation> {
+    admit_one_shot_at(need, host_mem_available_bytes(), host_mem_total_bytes())
+}
+
+/// [`admit_one_shot`] against given host figures. 3042-ramx: the studio's RAM
+/// admission shares this rule and these reservations, so a lean one-shot and
+/// a studio job never both count on the same free memory.
+pub(crate) fn admit_one_shot_at(
+    need: u64,
+    available: Option<u64>,
+    total: Option<u64>,
+) -> Option<OneShotReservation> {
     let mut r = ONE_SHOT_RESERVED.lock().unwrap_or_else(|p| p.into_inner());
-    if let (Some(available), Some(total)) = (host_mem_available_bytes(), host_mem_total_bytes())
+    if let (Some(available), Some(total)) = (available, total)
         && !one_shot_fits(need, available, *r, total)
     {
         return None;
@@ -926,7 +937,7 @@ pub(crate) fn memory_arg_bytes(m: &str) -> u64 {
 }
 
 /// How long a refused one-shot is told to wait before asking again.
-const ONE_SHOT_RETRY_AFTER_S: u64 = 60;
+pub(crate) const ONE_SHOT_RETRY_AFTER_S: u64 = 60;
 
 /// 3030-wjgj: the memory one normal call is admitted with. A Mathlib-importing
 /// `lake env lean` holds 3-4 GB RSS (macuahuitl, 2026-12-21); 5 GiB leaves it

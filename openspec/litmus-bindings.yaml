@@ -1294,6 +1294,7 @@ specs:
   - litmus:preview-leaf-key-only-on-tmpfs
   - litmus:studio-decap-commits-a-hugo-entry-through-the-front
   - litmus:studio-grapesjs-saves-through-the-shared-endpoint
+  - litmus:studio-job-admits-against-host-ram
   - litmus:studio-puck-commits-page-data-through-the-front
   - litmus:studio-saves-pass-one-guard-and-are-committed
   - litmus:studio-tina-commits-a-document-through-the-front

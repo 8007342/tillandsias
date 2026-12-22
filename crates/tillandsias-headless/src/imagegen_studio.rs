@@ -213,7 +213,15 @@ pub struct StudioBudget {
     pub memory_max_mib: u64,
     pub swap_max_mib: u64,
     pub cpus: u32,
+    /// 3042-ramx (operator 2026-12-22, amending forge-uncapped-resources): a
+    /// hard ceiling, set only on a host under [`LOW_RAM_MIB`]: 75% of MemTotal,
+    /// with as much swap again. Larger hosts stay uncapped.
+    pub ceiling_mib: Option<u64>,
 }
+
+/// 3042-ramx: below this MemTotal a studio gets a ceiling (lenovinha, 13.5 GB,
+/// had a whole-host OOM kill the studio mid-job on 2026-12-21).
+pub const LOW_RAM_MIB: u64 = 24 * 1024;
 
 /// Floor so a busy host still gets a studio that can load a small model.
 const STUDIO_FLOOR_MIB: u64 = 1024;
@@ -232,6 +240,8 @@ impl StudioBudget {
             memory_max_mib: max,
             swap_max_mib: max,
             cpus: (nproc / 2).max(1),
+            ceiling_mib: (mem_total_mib > 0 && mem_total_mib < LOW_RAM_MIB)
+                .then_some(cap.max(STUDIO_FLOOR_MIB)),
         }
     }
 
@@ -259,16 +269,29 @@ impl StudioBudget {
     /// `--oom-score-adj=1000` in [`run_args`], so the kernel kills it before
     /// the forge. The sizes above are kept only as advisory figures.
     pub fn podman_args(&self) -> Vec<String> {
-        vec![
+        let mut a = vec![
             "--memory-reservation=0".to_string(),
             "--cgroup-conf=memory.high=max".to_string(),
-            "--cgroup-conf=memory.swap.max=max".to_string(),
             "--pids-limit=-1".to_string(),
-        ]
+        ];
+        match self.ceiling_mib {
+            // 3042-ramx: a low-RAM host caps the studio; swap up to the same again.
+            Some(c) => {
+                a.push(format!("--memory={c}m"));
+                a.push(format!("--memory-swap={}m", c.saturating_mul(2)));
+            }
+            None => a.push("--cgroup-conf=memory.swap.max=max".to_string()),
+        }
+        a
     }
 
     pub fn describe(&self) -> String {
-        "uncapped (memory.high/max, swap, pids = max), oom_score_adj=1000".to_string()
+        match self.ceiling_mib {
+            Some(c) => format!(
+                "capped on a low-RAM host (memory.max {c} MiB, swap {c} MiB), pids = max, oom_score_adj=1000"
+            ),
+            None => "uncapped (memory.high/max, swap, pids = max), oom_score_adj=1000".to_string(),
+        }
     }
 }
 
@@ -1042,7 +1065,7 @@ mod tests {
             forge.memory_low_mib > 0,
             "the forge protects its working set"
         );
-        let budget = StudioBudget::for_host(13_811, 9_000, 16);
+        let budget = StudioBudget::for_host(32_000, 20_000, 16);
         let p = plan_explicit(std::path::Path::new("/nonexistent-cache"));
         let a = run_args(&p, "proj", "v", false, &budget);
         for flag in [
@@ -1054,7 +1077,8 @@ mod tests {
         ] {
             assert!(a.contains(&flag), "missing {flag}: {a:?}");
         }
-        // Operator ruling 2026-11-13: the studio carries no cap at all.
+        // Operator ruling 2026-11-13: the studio carries no cap at all, on a host
+        // of 24 GB or more (3042-ramx caps only a low-RAM host).
         assert!(
             !a.iter().any(|s| s.starts_with("--memory=")
                 || s.starts_with("--memory-swap")
@@ -1062,5 +1086,37 @@ mod tests {
             "{a:?}"
         );
         assert!(budget.describe().starts_with("uncapped"));
+    }
+
+    /// 3042-ramx (operator 2026-12-22): a host under 24 GB caps the studio at
+    /// 75% of MemTotal with as much swap again; a larger host stays uncapped.
+    #[test]
+    fn a_low_ram_host_caps_the_studio_and_a_large_one_does_not() {
+        let p = plan_explicit(std::path::Path::new("/nonexistent-cache"));
+        let small = StudioBudget::for_host(13_811, 9_000, 16);
+        assert_eq!(
+            small.ceiling_mib,
+            Some(13_811 * 3 / 4),
+            "red on linux-next before 3042-ramx"
+        );
+        let a = run_args(&p, "proj", "v", false, &small);
+        assert!(
+            a.contains(&format!("--memory={}m", 13_811 * 3 / 4)),
+            "{a:?}"
+        );
+        assert!(
+            a.contains(&format!("--memory-swap={}m", 13_811 * 3 / 4 * 2)),
+            "{a:?}"
+        );
+        assert!(a.contains(&"--oom-score-adj=1000".to_string()), "{a:?}");
+        assert!(small.describe().starts_with("capped on a low-RAM host"));
+        for big in [
+            StudioBudget::for_host(LOW_RAM_MIB, 20_000, 16),
+            StudioBudget::for_host(0, 0, 8),
+        ] {
+            assert_eq!(big.ceiling_mib, None, "{big:?}");
+            let a = run_args(&p, "proj", "v", false, &big);
+            assert!(!a.iter().any(|s| s.starts_with("--memory=")), "{a:?}");
+        }
     }
 }

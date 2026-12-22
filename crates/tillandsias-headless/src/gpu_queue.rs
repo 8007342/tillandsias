@@ -281,13 +281,15 @@ fn gb(bytes: u64) -> f64 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Evicted {
     pub name: String,
+    /// 3042-ramx: what the holder is (llm, embedding, ...), never assumed.
+    pub kind: String,
     pub vram_gb: f64,
     pub how: &'static str,
 }
 
 impl Evicted {
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({ "name": self.name, "kind": "llm", "vram_gb": self.vram_gb, "how": self.how })
+        serde_json::json!({ "name": self.name, "kind": self.kind, "vram_gb": self.vram_gb, "how": self.how })
     }
 }
 
@@ -345,6 +347,7 @@ impl Arbiter {
             if self.gone(&r.name, how == "waited") {
                 evicted.push(Evicted {
                     name: r.name.clone(),
+                    kind: "llm".into(),
                     vram_gb: gb(r.vram_bytes),
                     how,
                 });
@@ -419,6 +422,11 @@ impl Arbiter {
             if gone {
                 evicted.push(Evicted {
                     name: r.name.clone(),
+                    kind: if r.kind.is_empty() {
+                        "llm".into()
+                    } else {
+                        r.kind.clone()
+                    },
                     vram_gb: gb(after.saturating_sub(free)),
                     how: "evicted",
                 });
@@ -549,7 +557,7 @@ impl Arbiter {
                 ));
             }
             return Ok(
-                serde_json::json!({ "evicted": Evicted { name: r.name.clone(), vram_gb: gb(r.vram_bytes), how: "evicted" }.to_json() }),
+                serde_json::json!({ "evicted": Evicted { name: r.name.clone(), kind: "llm".into(), vram_gb: gb(r.vram_bytes), how: "evicted" }.to_json() }),
             );
         }
         let lem = lemonade();
@@ -1868,6 +1876,8 @@ mod tests {
             "the chat model goes first"
         );
         assert!(ev[0].vram_gb > 6.0, "{ev:?}");
+        // 3042-ramx: the holder's own Lemonade type, never a blanket "llm".
+        assert_eq!(ev[0].to_json()["kind"], "llm");
         assert_eq!(
             *lem.unloads.lock().unwrap(),
             ["Qwen3.5-4B-MTP-GGUF"],
