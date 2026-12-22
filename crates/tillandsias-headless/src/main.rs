@@ -24409,9 +24409,19 @@ fn forge_src_high_water_mb(project_name: &str) -> Option<u32> {
 /// game`, its config lives only on `game`, and HEAD is `main`, so reading HEAD
 /// sized the tmpfs at the floor.
 fn forge_declared_src_mb(project_name: &str) -> Option<u32> {
+    let git = mirror_git(project_name);
+    let (branch, mb) = declared_src_mb_on_seed_branch(&git)?;
+    eprintln!(
+        "[tillandsias] [forge-launch] [forge] src_mb = {mb} read from the mirror's '{branch}'"
+    );
+    Some(mb)
+}
+
+/// One git command in the project's mirror container; stdout on success.
+fn mirror_git(project_name: &str) -> impl Fn(&[&str]) -> Option<String> {
     let container = format!("tillandsias-git-{project_name}");
     let repo = format!("/srv/git/{project_name}");
-    let git = |args: &[&str]| -> Option<String> {
+    move |args: &[&str]| -> Option<String> {
         let mut probe = podman_command();
         let mut argv: Vec<String> = vec![
             "exec".into(),
@@ -24423,12 +24433,20 @@ fn forge_declared_src_mb(project_name: &str) -> Option<u32> {
         argv.extend(args.iter().map(|a| a.to_string()));
         probe.args(argv);
         podman_command_output(probe, false).ok()
-    };
-    let (branch, mb) = declared_src_mb_on_seed_branch(&git)?;
-    eprintln!(
-        "[tillandsias] [forge-launch] [forge] src_mb = {mb} read from the mirror's '{branch}'"
-    );
-    Some(mb)
+    }
+}
+
+/// 3040-3hhg: the committed `.tillandsias/config.toml` on the branch the
+/// forge checks out (the same rule as `[forge] src_mb`), read from the mirror,
+/// so a forge cannot widen a declaration at runtime. `None` when there is no
+/// config or it does not parse.
+#[cfg(feature = "host-services")]
+pub(crate) fn project_config_from_mirror(
+    project_name: &str,
+) -> Option<tillandsias_core::config::ProjectConfig> {
+    let git = mirror_git(project_name);
+    let (_, text) = seed_branch_config_text(&git)?;
+    toml::from_str(&text).ok()
 }
 
 /// The integration and default branches named by a discipline seed, in the
@@ -24481,6 +24499,17 @@ fn discipline_seed_branch_candidates(seed: &str) -> Vec<String> {
 fn declared_src_mb_on_seed_branch(
     git: &dyn Fn(&[&str]) -> Option<String>,
 ) -> Option<(String, u32)> {
+    let (branch, text) = seed_branch_config_text(git)?;
+    let mb = toml::from_str::<tillandsias_core::config::ProjectConfig>(&text)
+        .ok()?
+        .forge?
+        .src_mb?;
+    Some((branch, mb))
+}
+
+/// The branch the forge checks out (see [`declared_src_mb_on_seed_branch`])
+/// and its `.tillandsias/config.toml` text.
+fn seed_branch_config_text(git: &dyn Fn(&[&str]) -> Option<String>) -> Option<(String, String)> {
     let exists =
         |b: &str| git(&["rev-parse", "--verify", "-q", &format!("refs/heads/{b}")]).is_some();
     let mut chosen = None;
@@ -24505,11 +24534,7 @@ fn declared_src_mb_on_seed_branch(
         })
         .unwrap_or_else(|| "HEAD".into());
     let text = git(&["show", &format!("{branch}:.tillandsias/config.toml")])?;
-    let mb = toml::from_str::<tillandsias_core::config::ProjectConfig>(&text)
-        .ok()?
-        .forge?
-        .src_mb?;
-    Some((branch, mb))
+    Some((branch, text))
 }
 
 /// The podman argv for [`forge_mirror_pack_size_kb`]: `count-objects -v`
@@ -25643,6 +25668,9 @@ mod studio_stages;
 // mcp_socket (1713-1dnx), so the VM guest's forges get `flutter` too.
 #[cfg(feature = "host-services")]
 mod toolchain_exec;
+// 3040-3hhg: project-declared service containers, beside the toolchains.
+#[cfg(feature = "host-services")]
+mod services;
 
 /// Spawn a terminal-launcher child and reap it on a detached thread.
 ///
