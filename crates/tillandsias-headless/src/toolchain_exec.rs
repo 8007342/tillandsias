@@ -1074,19 +1074,20 @@ fn ensure_lean_pool(pool: &str, forge_id: &str, start: &[String]) -> Result<(), 
     if watched.insert(pool.to_string()) {
         let (pool, forge) = (pool.to_string(), forge_id.to_string());
         std::thread::spawn(move || {
-            // Blocks until the forge exits (or is already gone), in bounded
-            // hour-long waits: a wait that returns before its bound, for any
-            // reason, ends the forge's watch.
+            // Blocks until the forge is gone, in bounded hour-long waits. A
+            // wait that returns early (podman erred) re-arms unless the
+            // forge's own state says it is gone (3051-bn5c).
             const BOUND: Duration = Duration::from_secs(3600);
-            loop {
-                let began = Instant::now();
-                let _ = crate::podman_command()
-                    .args(["wait", &forge])
-                    .output_bounded(BOUND);
-                if began.elapsed() < BOUND {
-                    break;
-                }
-            }
+            crate::services::watch_until_gone(
+                || {
+                    let _ = crate::podman_command()
+                        .args(["wait", &forge])
+                        .output_bounded(BOUND);
+                },
+                || crate::services::forge_state(&forge),
+                || false,
+                Duration::from_secs(5),
+            );
             let _ = crate::podman_command()
                 .args(["rm", "--force", "--time", "0", &pool])
                 .output_bounded(Duration::from_secs(30));

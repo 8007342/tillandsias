@@ -482,20 +482,85 @@ fn supervise(container: String, forge_id: String, stopped: Arc<std::sync::atomic
     let _ = std::thread::Builder::new()
         .name("service-forge-watch".into())
         .spawn(move || {
-            // Bounded hour-long waits, as the lean pool's watch: a wait that
-            // returns early means the forge exited.
+            // Bounded hour-long waits. An early return is NOT proof the forge
+            // exited: podman wait also returns at once when podman errs. The
+            // forge's own state decides (3051-bn5c).
             const BOUND: Duration = Duration::from_secs(3600);
-            loop {
-                let began = Instant::now();
-                let _ = podman(&["wait".into(), forge_id.clone()], BOUND);
-                if began.elapsed() < BOUND || stopped.load(Ordering::SeqCst) {
-                    break;
-                }
-            }
+            let fid = forge_id.clone();
+            watch_until_gone(
+                || {
+                    let _ = podman(&["wait".into(), fid.clone()], BOUND);
+                },
+                || forge_state(&fid),
+                || stopped.load(Ordering::SeqCst),
+                Duration::from_secs(5),
+            );
             stopped.store(true, Ordering::SeqCst);
             remove(&container);
             forget(&container);
         });
+}
+
+/// What podman says about a forge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ForgeState {
+    Running,
+    /// Stopped, or no longer known to podman.
+    Gone,
+    /// podman did not answer, or answered something else: decide nothing.
+    Unknown,
+}
+
+pub(crate) fn forge_state(forge_id: &str) -> ForgeState {
+    let out = podman(
+        &[
+            "container".into(),
+            "inspect".into(),
+            "--format".into(),
+            "{{.State.Running}}".into(),
+            forge_id.into(),
+        ],
+        Duration::from_secs(10),
+    );
+    match out {
+        None => ForgeState::Unknown,
+        Some(o) => forge_state_from(
+            o.status.success(),
+            &String::from_utf8_lossy(&o.stdout),
+            &String::from_utf8_lossy(&o.stderr),
+        ),
+    }
+}
+
+/// Read one `podman container inspect --format {{.State.Running}}` answer.
+pub(crate) fn forge_state_from(ok: bool, stdout: &str, stderr: &str) -> ForgeState {
+    match (ok, stdout.trim()) {
+        (true, "true") => ForgeState::Running,
+        (true, "false") => ForgeState::Gone,
+        (false, _) if stderr.to_ascii_lowercase().contains("no such container") => ForgeState::Gone,
+        _ => ForgeState::Unknown,
+    }
+}
+
+/// Block until the forge is gone or `stopped` is set. `wait` blocks until
+/// the forge may have exited; only `state() == Gone` ends the watch, so a
+/// wait that returned because podman erred never removes a live service.
+pub(crate) fn watch_until_gone(
+    wait: impl Fn(),
+    state: impl Fn() -> ForgeState,
+    stopped: impl Fn() -> bool,
+    pause: Duration,
+) {
+    loop {
+        if stopped() {
+            return;
+        }
+        wait();
+        if stopped() || state() == ForgeState::Gone {
+            return;
+        }
+        std::thread::sleep(pause);
+    }
 }
 
 fn forget(container: &str) {
@@ -696,6 +761,53 @@ memory_mib = 16384
             Duration::from_millis(1),
         );
         assert_eq!(slow, Ready::TimedOut);
+    }
+
+    /// 3051-bn5c: a `podman wait` that returns at once (podman erred) while
+    /// the forge still runs must not end the watch; only a gone forge does.
+    /// macuahuitl 2026-12-22: the old rule removed a live lean-search.
+    #[test]
+    fn services_forge_watch_rearms_when_wait_returns_but_the_forge_runs() {
+        use std::cell::Cell;
+        let waits = Cell::new(0u32);
+        let states = [
+            ForgeState::Running,
+            ForgeState::Unknown,
+            ForgeState::Running,
+            ForgeState::Gone,
+        ];
+        let i = Cell::new(0usize);
+        watch_until_gone(
+            || waits.set(waits.get() + 1),
+            || {
+                let s = states[i.get()];
+                i.set(i.get() + 1);
+                s
+            },
+            || false,
+            Duration::ZERO,
+        );
+        assert_eq!(waits.get(), 4, "the watch ended before the forge was gone");
+        // stopped ends it at once, with no wait.
+        let w = Cell::new(0u32);
+        watch_until_gone(
+            || w.set(w.get() + 1),
+            || ForgeState::Running,
+            || true,
+            Duration::ZERO,
+        );
+        assert_eq!(w.get(), 0);
+        // The inspect answers.
+        assert_eq!(forge_state_from(true, "true\n", ""), ForgeState::Running);
+        assert_eq!(forge_state_from(true, "false\n", ""), ForgeState::Gone);
+        assert_eq!(
+            forge_state_from(false, "", "Error: no such container tillandsias-x-forge"),
+            ForgeState::Gone
+        );
+        assert_eq!(
+            forge_state_from(false, "", "Error: cannot connect to Podman"),
+            ForgeState::Unknown
+        );
     }
 
     #[test]
