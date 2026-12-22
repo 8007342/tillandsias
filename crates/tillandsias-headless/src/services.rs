@@ -155,6 +155,65 @@ pub(crate) fn build_run_args(
     args
 }
 
+/// The enclave containers a service may need, the port it listens on, and
+/// the variable that carries its IP URL (3054-bviw).
+const ENDPOINTS: &[(&str, u16, &str)] = &[
+    (
+        crate::inference_freshness::INFERENCE_CONTAINER,
+        13305,
+        "TILLANDSIAS_INFERENCE_URL",
+    ),
+    ("tillandsias-proxy", 3128, "TILLANDSIAS_PROXY_URL"),
+];
+
+/// The service's environment: the proxy variables every toolchain container
+/// gets, plus each enclave endpoint as an IP URL resolved on the host now. A
+/// static (crt-static) service cannot resolve `inference` or `proxy`, so it
+/// reads these instead.
+fn service_env_args() -> Vec<String> {
+    let mut env = crate::proxy_env_args();
+    env.extend(endpoint_env_args(&|c| enclave_ip(c)));
+    env
+}
+
+/// `--env NAME=http://<ip>:<port>` for each endpoint whose IP is known; an
+/// endpoint that is not running is left out, never given a guessed address.
+pub(crate) fn endpoint_env_args(ip_of: &dyn Fn(&str) -> Option<std::net::IpAddr>) -> Vec<String> {
+    let mut args = Vec::new();
+    for (container, port, var) in ENDPOINTS {
+        if let Some(ip) = ip_of(container) {
+            let host = match ip {
+                std::net::IpAddr::V6(v6) => format!("[{v6}]"),
+                std::net::IpAddr::V4(v4) => v4.to_string(),
+            };
+            args.push("--env".into());
+            args.push(format!("{var}=http://{host}:{port}"));
+        }
+    }
+    args
+}
+
+/// The container's IP on the enclave network, from podman.
+fn enclave_ip(container: &str) -> Option<std::net::IpAddr> {
+    let o = podman(
+        &[
+            "container".into(),
+            "inspect".into(),
+            "--format".into(),
+            format!(
+                "{{{{(index .NetworkSettings.Networks \"{}\").IPAddress}}}}",
+                tillandsias_podman::ENCLAVE_NETWORK
+            ),
+            container.into(),
+        ],
+        Duration::from_secs(10),
+    )?;
+    if !o.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&o.stdout).trim().parse().ok()
+}
+
 /// The readiness probe, run in the service container: the port accepts.
 pub(crate) fn probe_args(container: &str, port: u16) -> Vec<String> {
     vec![
@@ -330,7 +389,7 @@ pub(crate) fn ensure(
                 &t.source_volume,
                 &cache,
                 &t.forge_id,
-                &crate::proxy_env_args(),
+                &service_env_args(),
             );
             remove(&t.container);
             let out = podman(&args, Duration::from_secs(120))
@@ -808,6 +867,44 @@ memory_mib = 16384
             forge_state_from(false, "", "Error: cannot connect to Podman"),
             ForgeState::Unknown
         );
+    }
+
+    /// 3054-bviw: a service gets the enclave endpoints as IP URLs, so a
+    /// crt-static binary never resolves `inference`; a stopped endpoint is
+    /// left out rather than guessed.
+    #[test]
+    fn services_get_enclave_endpoints_as_ip_urls() {
+        let ip_of = |c: &str| match c {
+            "tillandsias-inference" => Some("10.0.42.28".parse().unwrap()),
+            _ => None,
+        };
+        let env = endpoint_env_args(&ip_of);
+        assert_eq!(
+            env,
+            ["--env", "TILLANDSIAS_INFERENCE_URL=http://10.0.42.28:13305"]
+        );
+        let v6 = endpoint_env_args(&|c: &str| {
+            (c == "tillandsias-proxy").then(|| "fd00::7".parse().unwrap())
+        });
+        assert_eq!(v6, ["--env", "TILLANDSIAS_PROXY_URL=http://[fd00::7]:3128"]);
+        // The variables reach the container: they sit before the image.
+        let a = build_run_args(
+            &lean_search(),
+            "demo",
+            "src-vol",
+            "cache-vol",
+            "0123456789abcdef",
+            &env,
+        );
+        let image = a
+            .iter()
+            .position(|x| x.starts_with("localhost/tillandsias-lean"))
+            .expect("image");
+        let var = a
+            .iter()
+            .position(|x| x.starts_with("TILLANDSIAS_INFERENCE_URL="))
+            .expect("var");
+        assert!(var < image, "{a:?}");
     }
 
     #[test]

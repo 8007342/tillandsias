@@ -412,6 +412,7 @@ specs:
   - litmus:opencode-vault-auth-content
   - litmus:provider-limit-relay
   - litmus:provider-usage-limit
+  - litmus:static-service-reaches-inference-by-ip-env
   coverage_ratio: 80
   last_verified: '2026-07-24'
 - spec_id: dev-build

@@ -103,8 +103,16 @@ RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target x86_64-
 The binary is in `target/x86_64-unknown-linux-gnu/release/`. It is fully
 static, so it runs in the Lean image and in Alpine. A static binary cannot look
 up host names: bind and connect by IP, such as `127.0.0.1`. The service listens
-on the forge's loopback, so it needs no names. The musl target is not
-available: Fedora's Rust has no musl standard library.
+on the forge's loopback, so it needs no names. To reach the rest of the
+enclave, read these variables instead of using a name such as `inference`;
+each is an IP URL the host looked up when the service started:
+
+- `TILLANDSIAS_INFERENCE_URL`: the local model server, such as `http://10.0.42.28:13305`
+- `TILLANDSIAS_PROXY_URL`: the web proxy, such as `http://10.0.42.5:3128`
+
+A variable is missing when its container was not running at that moment.
+
+The musl target is not available: Fedora's Rust has no musl standard library.
 
 If the service exits before its port accepts, `services.ensure` answers
 `not-ready` at once and gives its first stderr line in `first_error`.
