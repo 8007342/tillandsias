@@ -88,6 +88,16 @@ The remote search tools (`lean_leansearch`, `lean_loogle`, `lean_leanfinder`,
 `lean_hammer_premise`) are turned off. They would send your goals to outside
 services.
 
+## Long-lived services (`services.ensure`)
+
+A project can declare a service, such as a lemma search, in `[[services]]` of
+its committed `.tillandsias/config.toml`. The service runs in the Lean image,
+not in the forge. The Lean image has an older glibc than the forge, so a binary
+built in the forge can fail there with `GLIBC_2.39 not found`. Build the
+service binary static (musl), or build it inside the Lean image. If the
+service exits before its port accepts, `services.ensure` answers `not-ready`
+at once and gives its first stderr line in `first_error`.
+
 ## Common pitfalls
 
 - **`sorry` compiles.** `lake build` succeeds with a warning. Always check with `#print axioms`.
