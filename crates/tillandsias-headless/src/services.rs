@@ -136,6 +136,12 @@ pub(crate) fn build_run_args(
     // Labels before the image, which build_exec_args put after its options.
     let image = crate::toolchain_exec::image_tag(toolchain);
     let at = args.iter().position(|a| *a == image).unwrap_or(args.len());
+    // 3043-bfsk: the service entry, not the one-shot one, whose program gate
+    // admits only lean, lake, elan and lean-lsp-mcp. The command is the
+    // project's committed declaration, validated above.
+    if toolchain == "lean" && args.get(at + 1).map(String::as_str) == Some("tillandsias-lean") {
+        args[at + 1] = "tillandsias-lean-service".into();
+    }
     args.splice(
         at..at,
         [
@@ -567,7 +573,11 @@ memory_mib = 16384
             .position(|x| x.starts_with("localhost/tillandsias-lean:"))
             .expect("image");
         assert!(a[..image].contains(&"tillandsias.service=lean-search".to_string()));
-        assert_eq!(a[image + 1], "tillandsias-lean", "under the image's entry");
+        assert_eq!(
+            a[image + 1],
+            "tillandsias-lean-service",
+            "under the service entry"
+        );
         assert_eq!(a[image + 2..], lean_search().command[..]);
         let name = a.iter().position(|x| x == "--name").expect("--name");
         assert_eq!(a[name + 1], "tillandsias-demo-svc-lean-search-0123456789ab");
