@@ -100,7 +100,7 @@ const MAX_ARG_BYTES: usize = 4096;
 /// socket's 4 MiB line cap.
 const OUT_CHUNK: usize = 32 * 1024;
 
-fn image_tag(toolchain: &str) -> String {
+pub(crate) fn image_tag(toolchain: &str) -> String {
     crate::versioned_image_tag(toolchain, crate::VERSION.trim())
 }
 
@@ -152,7 +152,7 @@ impl PrepareSlots {
 
 static PREPARING: PrepareSlots = PrepareSlots::new();
 
-fn image_present(tag: &str) -> Result<bool, String> {
+pub(crate) fn image_present(tag: &str) -> Result<bool, String> {
     let out = crate::podman_command()
         .args(["image", "exists", tag])
         .output_bounded(Duration::from_secs(10))
@@ -598,7 +598,7 @@ pub(crate) fn web_build_argv(argv: &[String]) -> Option<Vec<String>> {
 }
 
 /// The forge's tool-cache volume, read from the LIVE forge's mounts.
-fn forge_cache_volume(forge_id: &str) -> Result<String, String> {
+pub(crate) fn forge_cache_volume(forge_id: &str) -> Result<String, String> {
     let out = crate::podman_command()
         .args(["inspect", "--type", "container", forge_id])
         .output_bounded(Duration::from_secs(10))
