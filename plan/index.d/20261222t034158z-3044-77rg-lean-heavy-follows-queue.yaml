@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: lean-heavy-one-shot-follows-the-queue-heavy-class
+    order: 3044-77rg
+    title: "p2: a lean one-shot's heavy size follows the job queue's heavy class ceiling"
+    status: in_progress
+    kind: fix
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3023-hik5, 3030-wjgj]
+    unscoreable: "a sizing rule, pinned by toolchain_exec unit tests that compute both sides from job_classes.toml"
+    verifiable_closure: "On today's code memory_class heavy on a 64 GB host asks for three quarters of it (47929 MiB on macuahuitl), above the queue's heavy ceiling of 31.2 GiB, so a heavy job the queue admitted can be refused by one-shot admission. After: heavy asks for the queue heavy class's ceiling on that host (job_queue::class_limits over job_classes.toml), never above three quarters; memory_mib still overrides it."
+    context: "From lean-forge via macuahuitl-fedora 2026-12-22: a heavy-class job was refused runtime_busy asking 47929 MiB."
+    exit_criteria:
+      - "A unit test: lean_memory_for(64 GiB, Heavy) equals the heavy class ceiling from class_limits on a 64 GiB host and is below 47929 MiB (fails on today's code, which answers three quarters)."
+      - "memory_mib keeps winning and stays clamped to three quarters; Normal is unchanged."
+    events:
+      - type: filed
+        ts: "2026-12-22T03:41:58Z"
+        host: yoga
+        summary: "Filed from macuahuitl-fedora's relay of lean-forge's finding."
