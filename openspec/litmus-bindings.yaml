@@ -1290,6 +1290,7 @@ specs:
   - litmus:device-catalogue-shape
   - litmus:flutter-shim-falls-back-or-refuses-typed
   - litmus:forge-listen-page
+  - litmus:lean-lake-links-every-project-before-lean-runs
   - litmus:lean-mcp-answers-while-preparing
   - litmus:lean-service-entry-admits-the-declared-command
   - litmus:local-web-preview
