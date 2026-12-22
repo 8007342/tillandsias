@@ -12,7 +12,8 @@ const NOT_READY: &str = r#"{"v":1,"refused":"not-ready","detail":"not-ready: emb
 const BAD_VERSION: &str = r#"{"detail":"this service speaks v1","refused":"bad-version","v":1}"#;
 
 fn project(tag: &str, commit: Option<&str>) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("mathlib-tier-{tag}-{}", std::process::id()));
+    // Removed at process exit (2408-rkvd).
+    let d = crate::test_scratch::path(format!("mathlib-tier-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     if let Some(c) = commit {
