@@ -40863,15 +40863,14 @@ esac
         let _guard = env_lock();
         let home = ScratchHome::new();
         let lock = PathBuf::from(ca_dir()).join(".ca-generation.lock");
-        let (asked, held) = (home.path().join("asked"), home.path().join("held"));
+        let asked = home.path().join("asked");
         let stub = home.path().join("podman-stub");
         std::fs::write(
             &stub,
             format!(
-                "#!/bin/sh\n: > '{}'\n[ -d '{}' ] && : > '{}'\necho 'no such object' >&2\nexit 125\n",
-                asked.display(),
+                "#!/bin/sh\nif [ -d '{}' ]; then w=held; else w=free; fi\necho \"$w $*\" >> '{}'\necho 'no such object' >&2\nexit 125\n",
                 lock.display(),
-                held.display()
+                asked.display()
             ),
         )
         .unwrap();
@@ -40888,11 +40887,23 @@ esac
             }
         }
         minted.expect("ensure_ca_bundle");
+        // 3046-ef9j: judge only the mint's own call. TILLANDSIAS_PODMAN_BIN is
+        // process-wide, and tests that build a TrayService (podman --version,
+        // no seam lock) can run this stub while the mint holds the lock: that
+        // made this test fail in about half of full runs.
+        let calls = std::fs::read_to_string(&asked).unwrap_or_default();
+        let mint: Vec<&str> = calls
+            .lines()
+            .filter(|l| l.contains("inspect") && l.contains("tillandsias-vault"))
+            .collect();
         assert!(
-            asked.exists(),
-            "the mint asked podman (the test has a subject)"
+            !mint.is_empty(),
+            "the mint asked podman (the test has a subject): {calls:?}"
         );
-        assert!(!held.exists(), "podman ran while the mint lock was held");
+        assert!(
+            mint.iter().all(|l| l.starts_with("free ")),
+            "podman ran while the mint lock was held: {mint:?}"
+        );
     }
 
     /// 2755-qxiv: the forge argv builder, called from a test thread that holds
