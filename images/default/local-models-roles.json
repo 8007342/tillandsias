@@ -78,7 +78,7 @@
     "windows-small": {
       "_why": "Low-power Windows host (yolanda: Ryzen AI 7 350, XDNA2 NPU + Radeon 860M, 15 GB). Operator 2026-12-17: local models and Local Experts run at the same time, NPU first, then GPU. Chat home is qwen3-it-4b-FLM on the NPU, so the embedder keeps the GPU. Measured there 2026-12-17, Lemonade 2026.47.1, ~1440-token prompt, one run each: NPU 4B reads 555 and writes 19.6 tok/s, GPU 4B (Qwen3-4B-Instruct-2507-GGUF) 238 and 13.8; embed p50 while chat runs 231 ms (NPU chat) vs 527 ms (GPU chat), 181 ms alone; three 1380-token sub-agent requests at once 10.7 s on the NPU (queued one by one) vs 18.7 s on the GPU with --parallel 4 --kv-unified. The GPU 4B is the fallback: the NPU load failed once, on 2026-12-11. chat_ctx_size stays 8192: at 16384 the NPU 4B loads but its first long prompt fails (0xc01e0200), at 32768 it does not load. Ternary-Bonsai-2.5-27B is not a role: its load failed (500) on 15 GB. ROUTER, FAST and DELEGATE share one home list so first picks do not evict each other. EMBED stays Qwen3-Embedding-0.6B-GGUF, the model the expert index is built with. Selected by the tray below 48 GB (role_preload::windows_profile_for); the forge learns it from the relay /health.",
       "first_turn_prompt": "slim-8k",
-      "first_turn_tokens": 7842,
+      "first_turn_tokens": 7994,
       "max_resident": 2,
       "chat_ctx_size": 8192,
       "_cache_ram_why": "Order 3013-ym4n. llama.cpp keeps old prompts in RAM, up to 8192 MiB for each model by default. Measured on yolanda 2026-12-20 (15.2 GB, Radeon 860M, Vulkan, Lemonade 2026.51.5), Qwen3-4B-Instruct-2507-GGUF, five new prompts of ~2727 tokens, llama-server private memory after the first and the fifth: no limit 4210 -> 6130 MB, --parallel 1 the same, --cache-ram 0 flat at 4207, --cache-ram 1024 flat at 5362 from the third. Going back to an earlier prompt takes 0.3 s with the cache and 8.3 s at 0, so it is limited, not turned off.",
@@ -129,7 +129,7 @@
       "_cache_ram_why": "Order 2962-xts7. No prompt cache limit is set: not measured on this host class. llama.cpp's default is up to 8192 MiB of RAM for each model. To set one, add --cache-ram <MiB> for the model under llamacpp_args.",
       "_why": "memo-class host (iGPU, one GPU backend per container): at most 3 resident models (embed + router + one coder); a fourth evicts, and model churn froze an iGPU host. ROUTER and DELEGATE: Qwen3-4B-Instruct-2507-GGUF (memo's measurement; never gpt-oss-20b, which scored 0/10 on the 780M with a small max_tokens). The heavy coder is left unset until memo measures one: set OPENCODE_ROUTER_MODEL_CODE on the host.",
       "first_turn_prompt": "slim-32k",
-      "first_turn_tokens": 23670,
+      "first_turn_tokens": 23825,
       "max_resident": 3,
       "chat_ctx_size": 32768,
       "roles": {
@@ -153,7 +153,7 @@
       "_cache_ram_why": "Order 2962-xts7. No prompt cache limit is set: not measured on this host class. llama.cpp's default is up to 8192 MiB of RAM for each model. To set one, add --cache-ram <MiB> for the model under llamacpp_args.",
       "_why": "Order 2946-wvya. Small Linux host with an AMD XDNA NPU (yoga: Ryzen AI 5 340, Radeon 840M, 14 GiB), selected below 24 GiB when an amdxdna device has its /dev/accel node (host_profile.rs). Measured on yoga 2026-12-17/18, evidence in plan/evidence/linux-npu-experts-yoga-2026-12-17. The NPU holds ONE FastFlowLM model: qwen3-it-4b-FLM, which serves DELEGATE and is pinned as the experts synthesis model (experts.synth_model), so a role change never reloads it. It scored 13/15 on the experts bench with 3/3 declined, 18/20 valid tool calls, and 35/36 router agreement, but at 1.2 s a classify call against 0.37 s for the GPU 4B; so ROUTER and FAST stay on Qwen3-4B-Instruct-2507-GGUF on the GPU, preloaded, or #2531's classifier_absent path would send every turn to CODE. qwen3.5-2b-FLM was measured and rejected for tools: experts 12/15, tool calls 16/20 (it calls experts_retrieve for a haiku), router 26/36. chat_ctx_size 16384: with the router and embedder loaded it leaves ~5 GB free, first token 26 s on a 12k-token prompt cold and 1.35 s on the next turn (FLM prefix cache). 24576 failed to load the NPU model twice on 14 GiB. 8192 is NOT the safe choice: FLM 1.0.14 at --ctx-len 8192 resets its backend on a 5.5k-token prompt every time while a 513-token prompt works (an FLM fault to report upstream). first_turn_prompt slim-8k leaves ~8k of conversation. The placement block's NF row is the report half of this: the router reads this profile, not the placement block.",
       "first_turn_prompt": "slim-8k",
-      "first_turn_tokens": 7842,
+      "first_turn_tokens": 7994,
       "max_resident": 3,
       "chat_ctx_size": 16384,
       "roles": {
