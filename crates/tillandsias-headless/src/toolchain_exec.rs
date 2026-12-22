@@ -768,6 +768,14 @@ pub(crate) fn build_pool_start_args(
         forge_id,
         proxy_env,
     );
+    // 3045-em32: the pool holds several calls, so it gets the pool's memory,
+    // not one session's.
+    let pool_memory = format!("--memory={}", lean_pool_limit(host_mem_total_bytes()));
+    for a in args.iter_mut() {
+        if a.starts_with("--memory=") {
+            *a = pool_memory.clone();
+        }
+    }
     // Detached instead of interactive; the entry is replaced by an idle
     // process, so the image's per-call setup runs in each exec.
     let entry = args.pop();
@@ -936,7 +944,7 @@ const LEAN_POOL_CALL_MIB: u64 = 5 * 1024;
 /// How many normal calls the pool runs at once: its memory over
 /// [`LEAN_POOL_CALL_MIB`], at least one.
 pub(crate) fn lean_pool_slots(mem_total_bytes: Option<u64>) -> usize {
-    let limit = lean_memory_limit(mem_total_bytes);
+    let limit = lean_pool_limit(mem_total_bytes);
     let mib: u64 = limit.trim_end_matches('m').parse().unwrap_or(16 * 1024);
     usize::try_from(mib / LEAN_POOL_CALL_MIB)
         .unwrap_or(1)
@@ -1061,10 +1069,38 @@ pub(crate) fn lean_memory_limit(mem_total_bytes: Option<u64>) -> String {
     format!("{}m", (limit / MIB).max(1024))
 }
 
+/// 3045-em32: the memory of the forge's shared lean pool, which runs
+/// [`lean_pool_slots`] normal calls at once: the larger of the session limit
+/// ([`lean_memory_limit`]) and half the host, so a big host runs more calls
+/// (64 GB: 32 GiB, six) and a small one keeps today's figure. Unknown
+/// memory: the session limit.
+pub(crate) fn lean_pool_limit(mem_total_bytes: Option<u64>) -> String {
+    const MIB: u64 = 1024 * 1024;
+    let session = memory_arg_bytes(&lean_memory_limit(mem_total_bytes));
+    let half = mem_total_bytes.map_or(0, |t| t / 2);
+    format!("{}m", (session.max(half) / MIB).max(1024))
+}
+
+/// 3044-77rg: what the job queue's heavy class may grow to on a host with
+/// `total` bytes: its ceiling from `job_classes.toml`, so a heavy one-shot
+/// and a queued heavy job agree on one size.
+fn queue_heavy_ceiling_mib(total: u64) -> Option<u64> {
+    let host = crate::job_queue::HostFigures {
+        mem_total: total,
+        forge_slots: 1,
+    };
+    crate::job_queue::class_limits(&crate::job_queue::Policy::shipped(), host)
+        .into_iter()
+        .find(|c| c.name == "heavy")
+        .map(|c| c.ceiling >> 20)
+}
+
 /// 3023-hik5: the memory of one lean session. Normal keeps
-/// [`lean_memory_limit`]; heavy takes three quarters of the host with no
-/// 16 GiB ceiling (leanchecker was OOM-killed at 16 GiB on a 62 GB host); an
-/// explicit request is clamped to that same three quarters. Unknown host
+/// [`lean_memory_limit`]; heavy takes the job queue's heavy ceiling (3044-77rg;
+/// before, three quarters of the host, above what the queue reserves), never
+/// less than a normal session, with
+/// no 16 GiB cap (leanchecker was OOM-killed at 16 GiB on a 62 GB host); an
+/// explicit request wins and is clamped to three quarters. Unknown host
 /// memory: every kind falls back to the default.
 pub(crate) fn lean_memory_for(mem_total_bytes: Option<u64>, memory: LeanMemory) -> String {
     const MIB: u64 = 1024 * 1024;
@@ -1074,7 +1110,12 @@ pub(crate) fn lean_memory_for(mem_total_bytes: Option<u64>, memory: LeanMemory) 
     let most = total / 4 * 3 / MIB;
     let mib = match memory {
         LeanMemory::Normal => return lean_memory_limit(Some(total)),
-        LeanMemory::Heavy => most,
+        // Never below a normal session: on a small host the queue's heavy
+        // ceiling (half the host) is under the session's three quarters.
+        LeanMemory::Heavy => queue_heavy_ceiling_mib(total)
+            .unwrap_or(most)
+            .max(memory_arg_bytes(&lean_memory_limit(Some(total))) / MIB)
+            .min(most),
         LeanMemory::Mib(m) => m.min(most),
     };
     format!("{}m", mib.max(1024))
@@ -1922,8 +1963,24 @@ mod tests {
         assert_eq!(lean_memory_limit(Some(4 * GIB)), "3072m");
         // 3023-hik5: heavy goes to three quarters with no ceiling; an explicit
         // request is clamped to it; normal is unchanged.
+        // 3044-77rg: heavy is the queue's heavy ceiling on the host, below the
+        // three quarters it took before (47616m here, 47929 MiB on macuahuitl).
         let heavy = lean_memory_for(Some(62 * GIB), LeanMemory::Heavy);
-        assert_eq!(heavy, "47616m");
+        let queue = crate::job_queue::class_limits(
+            &crate::job_queue::Policy::shipped(),
+            crate::job_queue::HostFigures {
+                mem_total: 62 * GIB,
+                forge_slots: 1,
+            },
+        )
+        .into_iter()
+        .find(|c| c.name == "heavy")
+        .expect("a heavy class")
+        .ceiling;
+        assert_eq!(heavy, format!("{}m", queue >> 20));
+        assert_eq!(heavy, "31744m", "half of 62 GiB: the queue's 50% cap");
+        let on_64 = memory_arg_bytes(&lean_memory_for(Some(64 * GIB), LeanMemory::Heavy));
+        assert!(on_64 < 47_929 << 20, "{on_64}");
         assert_eq!(
             lean_memory_for(Some(62 * GIB), LeanMemory::Normal),
             "16384m"
@@ -2420,7 +2477,14 @@ mod tests {
     #[test]
     fn a_full_pool_sends_the_next_call_to_a_one_shot_container() {
         const GIB: u64 = 1 << 30;
-        assert_eq!(lean_pool_slots(Some(64 * GIB)), 3);
+        // 3045-em32: the pool scales with the host (half of it on a big one).
+        assert_eq!(lean_pool_slots(Some(64 * GIB)), 6);
+        assert_eq!(lean_pool_limit(Some(64 * GIB)), "32768m");
+        assert_eq!(
+            lean_memory_limit(Some(64 * GIB)),
+            "16384m",
+            "a session is unchanged"
+        );
         assert_eq!(lean_pool_slots(None), 3);
         assert_eq!(lean_pool_slots(Some(14 * GIB)), 2);
         assert_eq!(lean_pool_slots(Some(4 * GIB)), 1);
@@ -2543,10 +2607,14 @@ mod tests {
         );
         assert!(j.contains(&format!("--name {pool}")), "{j}");
         assert!(j.contains("tillandsias.toolchain.forge=f0rge"));
-        assert!(
-            j.contains("--memory="),
-            "the pool keeps the normal lean cap: {j}"
+        // 3045-em32: the pool's memory, not one session's, exactly once.
+        let pool_memory = format!("--memory={}", lean_pool_limit(host_mem_total_bytes()));
+        assert_eq!(
+            start.iter().filter(|x| x.starts_with("--memory=")).count(),
+            1,
+            "{j}"
         );
+        assert!(start.contains(&pool_memory), "{pool_memory}: {j}");
         assert!(
             j.contains("--entrypoint sleep localhost/tillandsias-lean:v"),
             "{j}"
