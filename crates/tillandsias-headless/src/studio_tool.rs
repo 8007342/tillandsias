@@ -1269,6 +1269,56 @@ pub fn precheck_models(engine: &dyn StudioEngine, plan: &Plan) -> Result<(), Str
     Ok(())
 }
 
+/// 3042-ramx: what ComfyUI holds in host RAM on top of the weights it could
+/// not place on the GPU (Python, torch, CUDA context, decoded images),
+/// measured at about 2 GiB on lenovinha.
+const STUDIO_RAM_OVERHEAD: u64 = 2 << 30;
+
+/// Host RAM a job needs: its weights beyond free VRAM, plus the overhead. A
+/// host whose VRAM cannot be measured counts every weight in RAM.
+fn studio_ram_need(need: u64, vram_free: Option<u64>) -> u64 {
+    need.saturating_sub(vram_free.unwrap_or(0)) + STUDIO_RAM_OVERHEAD
+}
+
+fn gib(b: u64) -> f64 {
+    b as f64 / f64::from(1u32 << 30)
+}
+
+/// MemAvailable, MemTotal and free VRAM now, in bytes.
+fn host_memory_now() -> (Option<u64>, Option<u64>, Option<u64>) {
+    // Under test the host is unknown (which admits) unless a test sets it.
+    #[cfg(test)]
+    return TEST_HOST_MEMORY
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .unwrap_or((None, None, None));
+    #[cfg(not(test))]
+    {
+        let field = |key: &str| {
+            std::fs::read_to_string("/proc/meminfo")
+                .ok()?
+                .lines()
+                .find(|l| l.starts_with(key))?
+                .split_whitespace()
+                .nth(1)?
+                .parse::<u64>()
+                .ok()
+                .map(|kib| kib * 1024)
+        };
+        (
+            field("MemAvailable:"),
+            field("MemTotal:"),
+            gpu_queue::arbiter().meter.free_bytes(),
+        )
+    }
+}
+
+/// Test seam for [`host_memory_now`]: (MemAvailable, MemTotal, free VRAM).
+#[cfg(test)]
+#[allow(clippy::type_complexity)]
+pub(crate) static TEST_HOST_MEMORY: Mutex<Option<(Option<u64>, Option<u64>, Option<u64>)>> =
+    Mutex::new(None);
+
 /// Fixture seam: a stub engine, a scratch root and a project checkout.
 pub struct Seam {
     pub engine: Arc<dyn StudioEngine>,
@@ -1497,6 +1547,23 @@ pub fn call(
     // 1957-emar: make room, evicting a resident LLM when free VRAM is short.
     let evicted = gpu_queue::arbiter().admit(need);
     stages.mark("vram_admit");
+    // 3042-ramx: the weights that do not fit in free VRAM stay in host RAM.
+    // A job whose share does not fit MemAvailable (and the lean one-shots'
+    // reservations) waits instead: lenovinha 2026-12-21, 13.5 GB, had the
+    // studio OOM-killed mid-job.
+    let (available, total, vram_free) = host_memory_now();
+    let ram_need = studio_ram_need(need, vram_free);
+    let Some(_ram) = crate::toolchain_exec::admit_one_shot_at(ram_need, available, total) else {
+        drop(turn);
+        return Err(format!(
+            "runtime_busy: this job needs about {:.1} GiB of host RAM beside the GPU (its weights that do not fit in \
+             free VRAM, plus the studio's own), and {:.1} GiB is available; retry_after_s={}. \
+             Close other heavy work, or use a workflow with fewer or smaller models",
+            gib(ram_need),
+            gib(available.unwrap_or(0)),
+            crate::toolchain_exec::ONE_SHOT_RETRY_AFTER_S
+        ));
+    };
     let mut produced: Vec<(u32, String, String)> = Vec::new();
     let mut placement = String::from("unknown");
     let mut failure = None;
@@ -3014,6 +3081,47 @@ mod tests {
         );
         std::fs::write(dir.path().join("frame.finish.json"), b"{}").unwrap();
         assert!(crate::provenance::parent_of(&png).is_some());
+    }
+
+    /// 3042-ramx: lenovinha 2026-12-21 (13.5 GB RAM) had the studio OOM-killed
+    /// mid-job: admission checked only VRAM. A job whose weights beyond free
+    /// VRAM, plus the studio's own 2 GiB, exceed MemAvailable is now refused
+    /// runtime_busy with retry_after_s before any prompt is queued; one that
+    /// fits runs.
+    #[test]
+    fn a_studio_job_that_does_not_fit_host_ram_waits_runtime_busy() {
+        let _g = SEAM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let fx = fixture("ramx-proj", "a");
+        let engine = Arc::new(Stub::default());
+        install(&fx, engine.clone());
+        let pose = format!("{FORGE_SCRATCH}/in/gk/left_hand.png");
+        let args = json!({"workflow": "tool/art/workflows/ok.api.json", "inputs": {"pose": pose}});
+        const G: u64 = 1 << 30;
+        let set = |m| *TEST_HOST_MEMORY.lock().unwrap() = m;
+        set(Some((Some(2 * G), Some(13 * G), Some(0))));
+        let short = call("ramx-proj", "a", &args, &mut |_| {});
+        let queued_short = engine.prompts.lock().unwrap().len();
+        set(Some((Some(12 * G), Some(16 * G), Some(0))));
+        let fits = call("ramx-proj", "a", &args, &mut |_| {});
+        set(None);
+        install_seam(None);
+        let e = short.unwrap_err();
+        assert!(
+            e.starts_with("runtime_busy:"),
+            "red on linux-next before 3042-ramx: {e}"
+        );
+        assert!(e.contains("retry_after_s=60"), "{e}");
+        assert_eq!(queued_short, 0, "nothing queued for the refused job");
+        fits.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(engine.prompts.lock().unwrap().len(), 1);
+        assert!(
+            studio_ram_need(5 * G, Some(8 * G)) == 2 * G,
+            "weights on the GPU cost no RAM"
+        );
+        assert!(
+            studio_ram_need(5 * G, None) == 7 * G,
+            "unmeasured VRAM counts every weight"
+        );
     }
 
     /// 3034-i563: lenovinha 2026-12-21 ran count=3 on a workflow whose sampler was
