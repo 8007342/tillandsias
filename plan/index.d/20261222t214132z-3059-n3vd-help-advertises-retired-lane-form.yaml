@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: help-advertises-the-retired-bare-project-lane-form
+    order: 3059-n3vd
+    title: "tillandsias --help advertises `--opencode <project>`, which is refused and calls an owner/repo a \"local checkout\""
+    status: ready
+    kind: bug
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: []
+    unscoreable: false
+    verifiable_closure: "tillandsias --help shows the --cloud <owner>/<repo> form for each lane, and a bare <owner>/<repo> is accepted as cloud or refused naming --cloud, not \"local checkout\"."
+    context: >-
+      Found in the v56.12.22.1 in-place smoke on yoga, 2026-12-22. Details and
+      exact output: plan/issues/smoke-v56-12-22-1-yoga-2026-12-22.md (finding
+      smoke-2212-1). The smoke itself passed.
+    exit_criteria:
+      - "--help lists the --cloud <owner>/<repo> form for --opencode, --claude and --opencode-web, and no bare-<project> form."
+      - "tillandsias --opencode <owner>/<repo> either runs as --cloud <owner>/<repo> --opencode or is refused with a message that names --cloud and does not say \"local checkout\"."
+    events:
+      - type: filed
+        ts: "2026-12-22T21:41:32Z"
+        host: yoga
+        summary: "Filed from the v56.12.22.1 in-place smoke; see plan/issues/smoke-v56-12-22-1-yoga-2026-12-22.md."
