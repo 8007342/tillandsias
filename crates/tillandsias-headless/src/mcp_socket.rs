@@ -1030,7 +1030,9 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                         .and_then(serde_json::Value::as_u64)
                         .map_or(100, |n| u32::try_from(n).unwrap_or(500));
                     let out = match tool_name {
-                        "services.ensure" => crate::services::ensure(project_label, instance, name),
+                        "services.ensure" => {
+                            crate::services::ensure(project_label, instance, name, debug)
+                        }
                         "services.status" => crate::services::status(project_label, instance, name),
                         "services.stop" => crate::services::stop(project_label, instance, name),
                         _ => crate::services::service_logs(project_label, instance, name, lines),

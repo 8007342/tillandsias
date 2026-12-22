@@ -289,12 +289,15 @@ pub(crate) fn ensure(
     project: &str,
     instance: &str,
     name: &str,
+    debug: bool,
 ) -> Result<serde_json::Value, String> {
     let t = target(project, instance, name)?;
-    let image = crate::toolchain_exec::image_tag(&t.svc.toolchain);
-    if !crate::toolchain_exec::image_present(&image)? {
+    // 3047-9htp: present AND built from the current context; a stale image
+    // (its Containerfile changed within one VERSION) is rebuilt by prepare.
+    if !crate::toolchain_exec::image_ready(&t.svc.toolchain, debug)? {
         return Err(format!(
-            "runtime_not_ready: the {} image is not prepared yet; call toolchain.prepare first",
+            "runtime_not_ready: the {} image is not prepared, or was built from an older \
+             image context; call toolchain.prepare first",
             t.svc.toolchain
         ));
     }

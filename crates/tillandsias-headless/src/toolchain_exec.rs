@@ -160,6 +160,46 @@ pub(crate) fn image_present(tag: &str) -> Result<bool, String> {
     Ok(out.status.success())
 }
 
+/// 3047-9htp: the source digest an image was built from (its
+/// `io.tillandsias.image.source-digest` label); `None` when podman has no such
+/// image or the image carries no label.
+fn image_source_digest(tag: &str) -> Option<String> {
+    let format = format!(
+        "{{{{index .Labels \"{}\"}}}}",
+        tillandsias_core::image_builder::SOURCE_DIGEST_LABEL
+    );
+    let out = crate::podman_command()
+        .args(["image", "inspect", "--format", &format, tag])
+        .output_bounded(Duration::from_secs(10))
+        .ok()?;
+    let label = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !label.is_empty() && label != "<no value>").then_some(label)
+}
+
+/// 3047-9htp: whether a present image is the one the current context builds.
+/// A context whose digest cannot be computed keeps the old answer (current);
+/// an image with no readable label is stale.
+fn image_is_current(image_digest: Option<&str>, context_digest: Option<&str>) -> bool {
+    match context_digest {
+        None => true,
+        Some(want) => image_digest == Some(want),
+    }
+}
+
+/// 3047-9htp: the toolchain's image exists AND was built from the current
+/// embedded context (a Containerfile change within one VERSION makes it stale).
+pub(crate) fn image_ready(toolchain: &str, debug: bool) -> Result<bool, String> {
+    let tag = image_tag(toolchain);
+    if !image_present(&tag)? {
+        return Ok(false);
+    }
+    let host = LiveHost { debug };
+    Ok(image_is_current(
+        host.image_source_digest(&tag).as_deref(),
+        host.current_digest(toolchain).as_deref(),
+    ))
+}
+
 /// What prepare does next, decided from the failure marker an earlier build
 /// left (1776-brk3), so a failed build is never respawned on every call
 /// (1776-v1t4).
@@ -210,6 +250,8 @@ fn prepare_action(
 /// What prepare needs from the host; the tests fake it.
 trait PrepareHost {
     fn image_present(&self, tag: &str) -> Result<bool, String>;
+    /// 3047-9htp: the source digest the present image was built from.
+    fn image_source_digest(&self, tag: &str) -> Option<String>;
     fn marker(&self, toolchain: &str) -> Option<crate::image_ensure_marker::FailureMarker>;
     fn clear_marker(&self, toolchain: &str);
     fn current_digest(&self, toolchain: &str) -> Option<String>;
@@ -229,6 +271,9 @@ struct LiveHost {
 impl PrepareHost for LiveHost {
     fn image_present(&self, tag: &str) -> Result<bool, String> {
         image_present(tag)
+    }
+    fn image_source_digest(&self, tag: &str) -> Option<String> {
+        image_source_digest(tag)
     }
     fn marker(&self, toolchain: &str) -> Option<crate::image_ensure_marker::FailureMarker> {
         crate::image_ensure_marker_dir()
@@ -288,11 +333,19 @@ fn prepare_with(
     let tag = image_tag(toolchain);
     let mut slot = preparing.lock().unwrap_or_else(|p| p.into_inner());
     match host.image_present(&tag) {
-        Ok(true) => {
+        // 3047-9htp: ready only if it was built from the current context; a
+        // stale one is rebuilt below (the ensure path rebuilds on a label
+        // mismatch).
+        Ok(true)
+            if image_is_current(
+                host.image_source_digest(&tag).as_deref(),
+                host.current_digest(toolchain).as_deref(),
+            ) =>
+        {
             *slot = None;
             return json!({"state": "ready", "image": tag});
         }
-        Ok(false) => {}
+        Ok(_) => {}
         Err(reason) => return json!({"state": "failed", "reason": reason}),
     }
     let marker = host.marker(toolchain);
@@ -1578,6 +1631,8 @@ mod tests {
     struct FakeHost {
         marker: RefCell<Option<FailureMarker>>,
         digest: String,
+        /// 3047-9htp: the present image's source digest; None: no image.
+        present: Option<String>,
         spawns: Cell<usize>,
         cleared: Cell<usize>,
         outcome: Result<(), String>,
@@ -1588,6 +1643,7 @@ mod tests {
             Self {
                 marker: RefCell::new(marker),
                 digest: "sha256:inputs".into(),
+                present: None,
                 spawns: Cell::new(0),
                 cleared: Cell::new(0),
                 outcome,
@@ -1597,7 +1653,10 @@ mod tests {
 
     impl PrepareHost for FakeHost {
         fn image_present(&self, _tag: &str) -> Result<bool, String> {
-            Ok(false)
+            Ok(self.present.is_some())
+        }
+        fn image_source_digest(&self, _tag: &str) -> Option<String> {
+            self.present.clone().filter(|d| !d.is_empty())
         }
         fn marker(&self, _toolchain: &str) -> Option<FailureMarker> {
             self.marker.borrow().clone()
@@ -1636,6 +1695,38 @@ mod tests {
 
     fn flutter(force: bool) -> Value {
         json!({"toolchain": "flutter", "force": force})
+    }
+
+    /// 3047-9htp: an image built from an older context (same VERSION tag) is
+    /// rebuilt, not reported ready. Red before: prepare answered ready for any
+    /// present tag, so images/lean/* changes never reached a host that had
+    /// built that VERSION (3043-bfsk's service entry, macuahuitl).
+    #[test]
+    fn toolchain_prepare_rebuilds_an_image_whose_context_changed() {
+        static SLOT_STALE: PrepareSlots = PrepareSlots::new();
+        let mut host = FakeHost::new(None, Ok(()));
+        host.present = Some("sha256:older-inputs".into());
+        let reply = prepare_with(&flutter(false), &host, &SLOT_STALE, NOW);
+        assert_ne!(reply["state"], "ready", "{reply}");
+        assert_eq!(host.spawns.get(), 1, "a stale image is rebuilt: {reply}");
+
+        static SLOT_UNLABELLED: PrepareSlots = PrepareSlots::new();
+        let mut host = FakeHost::new(None, Ok(()));
+        host.present = Some(String::new());
+        prepare_with(&flutter(false), &host, &SLOT_UNLABELLED, NOW);
+        assert_eq!(host.spawns.get(), 1, "an image with no label is stale");
+
+        static SLOT_CURRENT: PrepareSlots = PrepareSlots::new();
+        let mut host = FakeHost::new(None, Ok(()));
+        host.present = Some("sha256:inputs".into());
+        let reply = prepare_with(&flutter(false), &host, &SLOT_CURRENT, NOW);
+        assert_eq!(reply["state"], "ready", "{reply}");
+        assert_eq!(host.spawns.get(), 0, "a current image is not rebuilt");
+
+        // No computable context digest: today's answer.
+        assert!(image_is_current(Some("sha256:x"), None));
+        assert!(image_is_current(None, None));
+        assert!(!image_is_current(None, Some("sha256:x")));
     }
 
     /// 1776-v1t4: after a failed build, prepare answers from the marker and
