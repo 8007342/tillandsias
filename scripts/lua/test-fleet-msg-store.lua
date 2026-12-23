@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1506-nvqt, order:2368-efqj, openspec/changes/fleet-messaging-poc/specs/fleet-messaging/spec.md
 --
 -- test-fleet-msg-store.lua — the fleet message bus's LOCAL store: `tillandsias-plan msg`

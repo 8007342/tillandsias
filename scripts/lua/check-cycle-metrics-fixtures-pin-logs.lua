@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, order:2150-vf2v
 --
 -- check-cycle-metrics-fixtures-pin-logs.lua — priority:build-speed.

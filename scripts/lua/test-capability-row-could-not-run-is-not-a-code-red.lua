@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2251-iyiu, order:1765-q7rg, order:1128-4ffr
 --
 -- test-capability-row-could-not-run-is-not-a-code-red.lua — gate step 275

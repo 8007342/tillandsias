@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR TILLANDSIAS_CHECK_LOG_INDEX TILLANDSIAS_RELEASE_TIER_MAX_AGE_DAYS
 -- @trace order:890-27mv, order:1174-6r4k, order:888-vgs8, order:2409-qbgu, spec:ci-release
 --

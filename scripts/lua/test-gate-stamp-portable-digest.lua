@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:851-gpb5, order:2333-rqjn, order:1066-xxsu
 --
 -- test-gate-stamp-portable-digest.lua — gate-stamp.sh's SHA-256 dispatch. A Mac

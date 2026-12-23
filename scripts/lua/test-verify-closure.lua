@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1443-qwpj, spec:meta-orchestration
 -- scripts/lua/verify-closure.lua over a scratch ledger and a scratch repo holding the script the
 -- closures name. The arms that matter are the ones that must NOT accept: a wrong count, a

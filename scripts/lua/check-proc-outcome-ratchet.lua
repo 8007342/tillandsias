@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2768-ys8s
 --
 -- check-proc-outcome-ratchet.lua — SHRINK-ONLY list of deciders that call

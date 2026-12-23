@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_REPO_ROOT
 -- @trace order:1834-ujsf, spec:local-coding-delegation, order:2427-ldrr
 --

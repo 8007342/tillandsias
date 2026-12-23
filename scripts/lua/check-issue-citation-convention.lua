@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:meta-orchestration, order:881-29me, order:889-twhe, order:2800-fxsm
 -- @env TILLANDSIAS_ISSUE_CITATION_DIR TILLANDSIAS_ISSUE_CITATION_BASE TILLANDSIAS_ISSUE_CITATION_HEAD TILLANDSIAS_GATE_DIFF_BASE
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:372
 -- The uninstaller removes its own PATH block from the user's dotfiles and nothing else.
 -- Those files predate the install and outlive it, so the failure that matters is "the user

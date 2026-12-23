@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:forge-environment-discoverability, plan/issues/populate-hot-paths-fails-silent-and-traces-success, order:2375-psb9
 -- @env PATH HOME
 --

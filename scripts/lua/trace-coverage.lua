@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release
 --
 -- trace-coverage.lua — compute the evidence bundle's trace_coverage_summary from the annotations

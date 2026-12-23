@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1375-tsfu, order:1247-jq4e, order:1443-xkwb, order:2701-gr4c
 -- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_BOOTSTRAP_ALLOWLIST GIT_CEILING_DIRECTORIES TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

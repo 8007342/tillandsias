@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:init-command, order:1276-2hc6, order:2306-3hr6
 -- @env TILLANDSIAS_HEADLESS_SRC OS
 -- test-windows-host-lane-refusal.lua (ported from the .sh). Pin 1276-2hc6: the Windows headless launcher REFUSES --init on

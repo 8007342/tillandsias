@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2755-8jmx
 --
 -- test-cold-start-advice.lua — every "still preparing" reply tells an agent how to wait.

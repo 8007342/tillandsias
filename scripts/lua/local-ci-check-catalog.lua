@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2223-bzsn, spec:ci-release
 --
 -- local-ci-check-catalog.lua — local-ci.sh to Lua, slice 3 (2223-bzsn): the

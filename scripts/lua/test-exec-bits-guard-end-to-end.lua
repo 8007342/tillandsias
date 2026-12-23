@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_EXEC_BITS_RUNNER
 -- @trace order:731-d89b, order:1116-vps5, order:2754-yygq
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:research-records
 -- @trace order:1809-dwqf
 -- @env TILLANDSIAS_RESEARCH_DIR

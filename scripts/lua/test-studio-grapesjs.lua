@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_TEST_FORGE_IMAGE TILLANDSIAS_TEST_CHROMIUM_IMAGE PATH HOME XDG_RUNTIME_DIR
 -- @trace order:1861-nmpp, order:1860-auhm, order:2108-dptd
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1087-h2z9, order:865-q4wp, order:1632-y3ir
 --
 -- check-markdown-distillation.lua — PORTED from check-markdown-distillation.sh

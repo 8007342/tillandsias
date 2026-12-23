@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2681-apqb, order:392, spec:inference-container
 -- @env PATH
 --

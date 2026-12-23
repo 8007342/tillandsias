@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2774-d5e3
 --
 -- check-no-loopback-ip-literal.lua — refuses a NEW numeric loopback literal

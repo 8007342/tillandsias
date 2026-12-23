@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2700-ph25, order:824-6qxh
 -- @env PATH RELABEL_DIR
 --

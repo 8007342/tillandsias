@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:default-image, order:1864-qymj, order:2182-flrp
 -- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_TEST_FORGE_IMAGE
 --

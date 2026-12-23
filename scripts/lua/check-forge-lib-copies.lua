@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:default-image, order:2047-ci2k, order:2049-xjsb
 -- @env TILLANDSIAS_FORGE_IMAGE_DIR
 --

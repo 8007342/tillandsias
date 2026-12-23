@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1397-eppt, order:2302-pspt
 --
 -- test-spec-registry-status.lua — the spec/registry status guard

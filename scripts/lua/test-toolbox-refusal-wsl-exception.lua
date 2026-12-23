@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:922-curm, order:2262-7t6f, spec:methodology-accountability
 -- inputs: scripts/lua/test-toolbox-refusal-wsl-exception.lua scripts/with-tillandsias-builder.sh
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1251-54p3, order:1384-ddua
 -- check-seam-writers-canonical.lua — every writer of a process-global seam
 -- variable (default TILLANDSIAS_PODMAN_BIN) in a crate takes the canonical lock

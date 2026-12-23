@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME CARGO_TARGET_DIR TILLANDSIAS_CLOUDFLARE_LOGIN_BIN
 -- @trace order:1505-kc5f, order:1758-wdvf, order:1713-3v3f, order:1770-z575, order:2382-ubmc
 --

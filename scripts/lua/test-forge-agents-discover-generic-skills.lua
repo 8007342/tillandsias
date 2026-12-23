@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1743-h9rz, order:1446-qkx4, order:1517-p83m
 --
 -- test-forge-agents-discover-generic-skills.lua — every agent a forge can run

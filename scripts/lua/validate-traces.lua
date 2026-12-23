@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:spec-traceability, spec:methodology-accountability, gap:OBS-004, spec:spec-trace-coverage-threshold
 --
 -- validate-traces.lua — the trace validator. Ported from a .sh of the same name (2622-vtrc) that

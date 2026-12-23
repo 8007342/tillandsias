@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2699-7r59, order:824-6qxh
 -- @env PATH HOME TILLANDSIAS_INFERENCE_ENDPOINT TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 --

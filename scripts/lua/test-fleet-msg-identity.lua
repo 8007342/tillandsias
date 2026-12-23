@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1506-32k5, openspec/changes/fleet-messaging-poc/design.md (Decision 4)
 -- @env PATH HOME CARGO_TARGET_DIR TILLANDSIAS_MSG_SERVE_BIN
 --

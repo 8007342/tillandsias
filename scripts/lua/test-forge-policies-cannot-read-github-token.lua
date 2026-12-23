@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR
 -- @trace spec:tillandsias-vault, order:2357-5quw
 --

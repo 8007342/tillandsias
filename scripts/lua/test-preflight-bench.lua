@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2275-fcpy
 -- inputs: scripts/lua/test-preflight-bench.lua build.sh lib/lua/common/ crates/tillandsias-plan/
 --

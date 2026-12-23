@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1235-rfub, order:2112-nlrf, order:2929-hn6f, spec:ci-release
 -- @env PATH CARGO TILLANDSIAS_NATIVE_LINT_PLATFORM GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 -- @env-profile cargo macos-toolchain

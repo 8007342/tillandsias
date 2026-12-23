@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1590-j20f
 --
 -- check-manifest-dir-env.lua — refuse a NEW compile-time

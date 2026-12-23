@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_MACOS_STOCK_ROOT
 -- @read-env TILLANDSIAS_MACOS_STOCK_ROOT
 -- @trace spec:macos-native-tray, order:1420-umka, order:980-xcaf

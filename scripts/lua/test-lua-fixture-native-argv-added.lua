@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2246-fkea
 --
 -- test-lua-fixture-native-argv-added.lua — pins

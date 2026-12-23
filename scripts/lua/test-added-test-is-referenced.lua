@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_ADDED_TEST_RUNNER
 -- @trace spec:ci-release, order:1325-ygq5, order:2306-y8sg, order:2632-fmvu
 --

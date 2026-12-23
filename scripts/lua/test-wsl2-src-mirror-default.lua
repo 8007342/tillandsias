@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1924-gyff, order:667-kfyn
 -- @env PATH
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:147, order:1533-ew3n, spec:podman-idiomatic-patterns, order:2361-y7pf
 --
 -- test-tray-refresh-no-polling.lua — scripts/lua/check-tray-refresh-no-polling.lua judges Windows-only

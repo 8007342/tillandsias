@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_MCP_LIVE_BUILD_STAMP TILLANDSIAS_MCP_LIVE_BUILD_MAX_AGE TILLANDSIAS_MCP_LIVE_BUILD_NOW TILLANDSIAS_AGENT_ID TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:823-u3k9, order:799-j4xd, order:801-m9tk, order:737-zcj5, order:1388, order:2761-h4fg
 -- @trace invariant:plan_is_queried_via_mcp_server_avoiding_heuristic_parsing

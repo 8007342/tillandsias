@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:923-rmtw, order:801-kqme, order:653-zzkb, order:2591-pjxg, spec:proxy-container
 -- @env PATH HOME XDG_CONFIG_HOME TILLANDSIAS_CONTAINERS_CONF TILLANDSIAS_HEADLESS_MAIN TILLANDSIAS_SKIP_SOURCE_CHECK
 --

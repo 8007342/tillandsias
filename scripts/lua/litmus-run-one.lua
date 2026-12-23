@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2096-y7sx, order:956-llei
 -- @env-profile podman
 --

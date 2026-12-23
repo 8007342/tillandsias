@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2432-ik2d, order:2174-dail, order:2429-u3rp, spec:ci-release
 -- @env PATH HOME TMPDIR
 --

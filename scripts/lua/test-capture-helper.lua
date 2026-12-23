@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:899-6pwv, order:2593-6hga
 --
 -- test-capture-helper.lua — fixture for scripts/capture.sh. Port of

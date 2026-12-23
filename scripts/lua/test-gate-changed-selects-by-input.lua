@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1916-tsel, order:1916-gbct, order:2344-zk8r, spec:ci-release
 -- @env GATE_CHANGED_FX_INNER
 --

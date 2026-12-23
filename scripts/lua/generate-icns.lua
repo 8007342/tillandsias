@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2096-y7sx
 --
 -- generate-icns.lua — regenerate crates/tillandsias-macos-tray/assets/icon.icns

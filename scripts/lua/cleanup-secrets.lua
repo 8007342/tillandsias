@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:secrets-management, spec:podman-secrets-integration, spec:secret-rotation, order:2615-vddv
 -- @env TILLANDSIAS_PODMAN TILLANDSIAS_PODMAN_ARGS XDG_RUNTIME_DIR
 --

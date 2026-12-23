@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1388-pfys, order:2380-psba
 -- @env PATH HOME TMPDIR
 --

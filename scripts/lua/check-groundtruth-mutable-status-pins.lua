@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:680-zphp, order:865-x2mf, spec:forge-environment-discoverability, order:2066-obsv
 -- @env TILLANDSIAS_GROUNDTRUTH_LEDGER_ROOT TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

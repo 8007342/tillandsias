@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1460-3gja, order:1588-bzre
 --
 -- test-litmus-empty-spec-refused.lua — PORTED from

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1404-4x3r, order:2207-vswc
 --
 -- test-drain-queue-bare-refuses.lua — PORTED from

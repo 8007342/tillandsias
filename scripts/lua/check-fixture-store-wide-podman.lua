@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2745-5pec, order:2738-8yf8
 --
 -- check-fixture-store-wide-podman.lua — refuse a test or gate step that empties

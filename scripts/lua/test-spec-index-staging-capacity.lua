@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:964-zedm, order:967-xq5e, order:2357-42x9
 --
 -- test-spec-index-staging-capacity.lua — spec-index-ensure.sh stages where the payload FITS (the

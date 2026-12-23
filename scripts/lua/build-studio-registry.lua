@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1860-auhm, spec:web-studio-lane
 --
 -- build-studio-registry.lua — evaluate images/studio/registry.lua (pure data,

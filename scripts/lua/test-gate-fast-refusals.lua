@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1009-gccx, order:1142-85zx, order:2342-9f4k
 -- @env TILLANDSIAS_GATE_FAST_REFUSAL_E2E
 --

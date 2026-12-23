@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1281-pgit, order:2108-hmfx
 --
 -- test-install-macos-swap-is-interruptible.lua — ported from

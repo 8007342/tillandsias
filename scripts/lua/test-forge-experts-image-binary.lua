@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:2683-3q5h, spec:expert-serve-grounded-pipeline
 --

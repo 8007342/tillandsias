@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1776-ch4m
 -- @env TILLANDSIAS_LAUNCH_IMAGES_SCAN
 --

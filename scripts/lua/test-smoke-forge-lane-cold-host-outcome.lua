@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, order:1190-swen, order:2596-5ntx
 --
 -- test-smoke-forge-lane-cold-host-outcome.lua — order 1190-swen.

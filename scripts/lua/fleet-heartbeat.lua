@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:856-s56y, order:864-t4nq, order:864-w7rc, order:872-c9nd, order:872-k4pv, order:1196-5hva, order:2901-25p5, order:2902-fhfa
 -- @env PATH HOME TILLANDSIAS_HEARTBEAT_SILENT_MINS TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

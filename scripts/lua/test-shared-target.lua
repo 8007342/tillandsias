@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1807-shtg, order:1840-2p9v, order:2145-fexh, order:2230-iqyu
 -- @env TILLANDSIAS_SHARED_TARGET_WAIT
 --

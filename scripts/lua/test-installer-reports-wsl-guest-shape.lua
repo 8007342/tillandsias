@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_INSTALLER_SRC
 -- @trace spec:init-command
 -- @trace order:1339-r9xv, order:1560-uam3, order:2296-9jg3

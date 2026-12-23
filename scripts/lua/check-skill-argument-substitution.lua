@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1004-ynn8
 -- @env SKILLS_CHECK_ROOT
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1570-25iq, order:599-4wzr, order:1087-h2z9, order:831-ezea
 --
 -- audit-guard-activation.lua — "a guard nobody can prove is running is not a

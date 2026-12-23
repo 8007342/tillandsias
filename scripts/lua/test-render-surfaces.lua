@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2685-3262
 --
 -- test-render-surfaces.lua: render-surfaces.lua must render, from a CAP, ONLY

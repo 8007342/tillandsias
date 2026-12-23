@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1064-5hv2, order:1586-gway, order:2342-9f4k
 --
 -- test-hook-phase-instrumentation.lua — the pre-commit hook reports its own per-phase

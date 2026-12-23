@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR SCORABLE_PIN_SHA
 -- @trace order:1331-884p, order:2386-zxgc, order:2406-7f88, order:2790-nnae
 --

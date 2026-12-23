@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2685-8mn5
 --
 -- test-context-meter.lua — the context meter (scripts/lua/context-meter.lua)

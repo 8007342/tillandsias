@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace gap:OBS-004, spec:spec-trace-coverage-threshold, order:1077-vzwq, order:1069-c9w6, order:2367-d5gx
 --
 -- test-trace-coverage.lua — scripts/lua/validate-traces.lua --coverage-threshold. Every arm about the

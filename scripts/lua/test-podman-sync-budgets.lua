@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:714-4r6w, order:795-hzpg, order:2400-prg4, spec:podman-orchestration
 --
 -- test-podman-sync-budgets.lua — fixture for scripts/lua/check-podman-sync-budgets.lua

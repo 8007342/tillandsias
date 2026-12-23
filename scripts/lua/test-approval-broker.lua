@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:approval-record, order:1879-5jkt, order:2707-pvj3
 -- @env TILLANDSIAS_HEADLESS_BIN
 --

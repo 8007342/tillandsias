@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_FALSE_PASS_OUT
 -- @trace spec:spec-traceability
 --

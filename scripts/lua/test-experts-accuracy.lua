@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2685-8mn5
 -- @env PATH HOME
 -- inputs: scripts/lua/check-experts-accuracy.lua lib/lua/common/

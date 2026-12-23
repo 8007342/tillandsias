@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1924-dcoy, order:1384-bqhy
 -- @env TILLANDSIAS_HOST_KIND TILLANDSIAS_SKIP_TOOLBOX container HOME PATH TMPDIR CARGO_TARGET_DIR
 --

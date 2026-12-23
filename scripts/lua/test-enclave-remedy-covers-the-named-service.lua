@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1219-dcma, order:975-rsgm, order:2301-2r4s, spec:enclave-network
 --
 -- test-enclave-remedy-covers-the-named-service.lua — the way out a guard prints

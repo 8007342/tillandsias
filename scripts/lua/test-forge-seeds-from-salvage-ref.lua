@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1350-8hmy, order:2342-9f4k
 --
 -- test-forge-seeds-from-salvage-ref.lua — a forge seeded from a salvage/* ref

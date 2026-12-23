@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1594-mtc3
 --
 -- test-relay-preflight-deleted-fixture.lua — relay-preflight's phase 5 does not

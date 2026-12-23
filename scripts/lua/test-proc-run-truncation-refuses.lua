@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2800-b8st, order:1443-esm5, spec:meta-orchestration
 --
 -- test-proc-run-truncation-refuses.lua — a CLIPPED capture is an error unless the

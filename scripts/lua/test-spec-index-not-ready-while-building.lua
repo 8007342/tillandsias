@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2812-hm9s, spec:expert-serve-grounded-pipeline
 --
 -- test-spec-index-not-ready-while-building.lua — while scripts/spec-index-ensure.sh

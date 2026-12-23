@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2685-8mn5
 -- @env CONTEXT_BUDGET_DIR
 --

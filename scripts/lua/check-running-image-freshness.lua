@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR CONTAINER_HOST
 -- @trace spec:git-mirror-service, spec:user-runtime-lifecycle, spec:litmus-framework, order:422, order:2669-gp3e
 --

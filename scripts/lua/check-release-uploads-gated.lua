@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1406-9ctt, order:756-rfdr, order:1582-c32p, spec:binary-signing
 --
 -- check-release-uploads-gated.lua — every `gh release upload <tag> <dir>/*` in

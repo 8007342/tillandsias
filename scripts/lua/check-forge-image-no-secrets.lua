@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2004-in3v, order:1918-wfrg
 -- @env TILLANDSIAS_FORGE_IMAGE_DIR
 -- @env TILLANDSIAS_LAUNCHER_SRC_DIR

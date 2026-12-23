@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1194-davi, order:1570-25iq, order:2412-ewmt
 --

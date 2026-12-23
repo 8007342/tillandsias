@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_FORGE_IMAGE
 -- @trace spec:git-mirror-service, order:321, order:2368-efqj
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_FINDINGS_REMOTE_REF
 -- @trace order:741-3y48, order:737-zcj5, order:743-rhr4, order:743-yej2, order:2761-h4fg
 -- @trace spec:meta-orchestration

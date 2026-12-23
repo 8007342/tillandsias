@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1310-rec6, spec:git-mirror-service
 -- @env TILLANDSIAS_GIT_IMAGE
 -- inputs: scripts/lua/test-mirror-healthcheck-quiet.lua images/git/healthcheck.sh VERSION lib/lua/common/ crates/tillandsias-plan/

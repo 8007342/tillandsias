@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1776-brk3, openspec/changes/on-demand-image-ensure/design.md
 -- @env PATH
 -- @env CARGO_TARGET_DIR

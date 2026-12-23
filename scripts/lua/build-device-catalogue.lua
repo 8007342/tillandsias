@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1643-q3at
 --
 -- build-device-catalogue.lua — merge the vendored device sources into ONE

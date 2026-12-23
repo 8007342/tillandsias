@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:git-mirror-service, order:2286-5agy
 -- @env CARGO_TARGET_DIR TILLANDSIAS_FORGE_IMAGE TILLANDSIAS_PARITY_ROOT
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1846-dykd
 --
 -- release-website-marker.lua — ported from scripts/release-website-marker.sh,

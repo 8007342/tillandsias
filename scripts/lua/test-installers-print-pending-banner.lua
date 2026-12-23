@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1380-zmpi, order:1639-8gfw, order:2111-inst
 --
 -- test-installers-print-pending-banner.lua — fixture for the PENDING ACTIONS

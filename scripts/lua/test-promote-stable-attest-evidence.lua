@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:2802-uqt4, order:2252-ck7h, order:2876-kqhn, spec:ci-release
 -- inputs: scripts/promote-stable.sh scripts/lua/check-smoke-attested.lua lib/lua/common/ crates/tillandsias-plan/

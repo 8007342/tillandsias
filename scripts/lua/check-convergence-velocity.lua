@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env CARGO_TARGET_DIR
 -- @trace spec:observability-convergence, order:2068-cqis
 -- @cheatsheet runtime/plan-discipline.md

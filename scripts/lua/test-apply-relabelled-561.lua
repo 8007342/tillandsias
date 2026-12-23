@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2700-ph25, order:824-6qxh
 -- @env PATH HOME
 -- inputs: scripts/lua/apply-relabelled-561.lua scripts/refusal-calibration/results-relabelled-561-nomic.tsv scripts/refusal-calibration/results-wide-579-nomic.tsv lib/lua/common/

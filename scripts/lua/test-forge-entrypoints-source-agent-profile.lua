@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1517-p83m, order:2302-yqv5, spec:forge-environment-discoverability
 --
 -- test-forge-entrypoints-source-agent-profile.lua — every agent entrypoint loads

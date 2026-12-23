@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_LEL_SKEW_CHECKOUT
 -- @trace order:2778-q569, order:2763-q2jq, order:2768-kxhz, order:2677-iicq, order:2575-lmxd, order:2693-masq, spec:forge-environment-discoverability
 --

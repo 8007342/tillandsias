@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:815-yace, order:2083-6k44, spec:ci-release
 -- @env TILLANDSIAS_SPEC_PATHS_SPECS TILLANDSIAS_SPEC_PATHS_ROOT TILLANDSIAS_SPEC_PATHS_BASELINE
 --

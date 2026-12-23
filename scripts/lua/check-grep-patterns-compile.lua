@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2007-vy3p, order:2006-wahn
 -- @env TILLANDSIAS_GREP_SCAN_ROOT
 -- @read-env TILLANDSIAS_GREP_SCAN_ROOT

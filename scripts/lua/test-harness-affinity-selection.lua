@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:555, order:2344-zk8r, spec:ci-release
 --
 -- test-harness-affinity-selection.lua — a forge cycle that knows its harness

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_LONG_RUNNING_VIEW TILLANDSIAS_LONG_RUNNING_INDEX TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace spec:meta-orchestration, order:251, order:943-26rx, order:964-tzmp, order:2384-5fj5
 --

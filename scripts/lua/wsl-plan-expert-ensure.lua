@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_WSL_BUILD_DISTRO TILLANDSIAS_WSL_FAKE_UNAME
 -- @trace order:770-ehym, order:2421-7wvs
 --

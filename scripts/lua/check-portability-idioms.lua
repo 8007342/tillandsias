@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1570-g4rx, order:1130-i6xj, spec:ci-release
 -- @env TILLANDSIAS_PORTABILITY_ROOT
 -- @read-env TILLANDSIAS_PORTABILITY_ROOT

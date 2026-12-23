@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2920-uhht, order:914-ahsy, spec:opencode-web-session-otp
 -- @env XDG_RUNTIME_DIR
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1260-2qgi, spec:meta-orchestration, order:2385-psbb
 -- @env PATH HOME TILLANDSIAS_WSL_DISTRO
 --

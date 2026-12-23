@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2805-6etw
 -- inputs: scripts/lua/check-nix-builder-e2e.lua scripts/nix-toolbox.sh lib/lua/common/proc.lua images/default/ca-path.txt
 -- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN

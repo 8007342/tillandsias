@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1716-t2gi
 --
 -- refresh-image-pins.lua — write images/image-pins.yaml, the record that

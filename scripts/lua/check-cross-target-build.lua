@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_CROSS_TARGET CARGO_TARGET_DIR
 -- @trace spec:ci-release, order:656-spux, order:958-w4kq
 --

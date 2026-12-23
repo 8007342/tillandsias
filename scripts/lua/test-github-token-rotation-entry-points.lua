@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1489-8qd6, order:2300-6m9m, spec:gh-auth-script
 --
 -- test-github-token-rotation-entry-points.lua — every resident Tillandsias process runs the

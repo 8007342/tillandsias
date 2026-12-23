@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2712-eqbm, order:2143-z5uj, spec:ci-release
 --
 -- test-plan-lane-paths-shared.lua — the land queue's lane=plan-only classifier

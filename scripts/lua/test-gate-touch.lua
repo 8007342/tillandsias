@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1599-egzz
 --
 -- test-gate-touch.lua — every gate build.sh runs touches the gating

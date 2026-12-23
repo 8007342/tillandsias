@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1759-6z2m, order:1705-bgen, spec:git-mirror-service
 --
 -- test-forge-empty-project-starts.lua — a forge launched on an EMPTY project

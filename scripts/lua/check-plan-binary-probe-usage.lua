@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:721-nyev, order:751-vega, order:1060-428m, order:1128-j9fc, order:2701-gr4c, spec:ci-release
 -- @env PATH HOME PLAN_PROBE_ROOT PLAN_PROBE_ENTRY_SCAN LITMUS_SCAN_DIR
 --

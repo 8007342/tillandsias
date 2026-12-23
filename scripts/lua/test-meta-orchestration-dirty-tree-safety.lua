@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:meta-orchestration, order:1247-b46r, order:2348-ak6u
 --
 -- test-meta-orchestration-dirty-tree-safety.lua — PORTED from

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:cheatsheet-tooling, spec:cheatsheet-source-layer, order:2679-uemx, order:1459-b5fh
 -- @env LC_ALL HOME CARGO_HOME CARGO_TARGET_DIR
 -- preflight: serial — cargo-builds the tillandsias-policy binary into the shared target/ that other guards execute

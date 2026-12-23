@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace spec:forge-git-identity-anonymization, order:1453-7rzd, order:1668-8jmq, order:2344-zk8r, order:2814-nxrf
 --

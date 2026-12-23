@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1302-7j8p, order:2221-vjqb, order:2124-mwzr
 --

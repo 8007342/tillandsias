@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1419-zydw, order:2294-y3iu
 --
 -- test-litmus-no-plan-binary.lua — the litmus runner refuses ONCE, by name, when

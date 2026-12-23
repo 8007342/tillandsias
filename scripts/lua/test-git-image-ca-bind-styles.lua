@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2018-cabd, order:1998-mvrs, order:2319-fmgy
 -- @env PATH HOME XDG_RUNTIME_DIR
 --

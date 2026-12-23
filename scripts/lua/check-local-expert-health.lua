@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_INFERENCE_ENDPOINT TILLANDSIAS_INFERENCE_MODEL HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy
 -- @trace order:1584-ik5v
 --

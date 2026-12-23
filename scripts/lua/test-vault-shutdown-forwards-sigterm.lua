@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1134-u934, order:1140-i6ct, order:2207-v7x2, order:2859-vktr, spec:tillandsias-vault
 -- @env TILLANDSIAS_LIVE_VAULT_FIXTURE TILLANDSIAS_VAULT_CONTAINER TILLANDSIAS_VAULT_STOP_GRACE TILLANDSIAS_VAULT_ENTRYPOINT
 --

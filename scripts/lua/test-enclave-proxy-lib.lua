@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_ENCLAVE_PROXY_LIB TILLANDSIAS_HEADLESS_MAIN
 -- @trace order:923-rmtw, order:801-kqme, order:883-ncrs, order:2387-b6v2
 --

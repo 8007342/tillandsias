@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2930-frvk, order:2916-irmp, order:2886-qv5i, order:2935-w5e4, order:2938-qxq6, spec:inference-policy-router
 -- @env HOME XDG_STATE_HOME LOCALAPPDATA STT_LOG STT_CUTOFF STT_FORMAT STT_JSON STT_PROFILE STT_NO_GIT GIT_CEILING_DIRECTORIES
 -- @read-env STT_LOG

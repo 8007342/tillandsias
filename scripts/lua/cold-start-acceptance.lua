@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1625-9qyw, order:1663-6mns, spec:local-web-preview, spec:inference-engine-slots
 -- @env XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 --

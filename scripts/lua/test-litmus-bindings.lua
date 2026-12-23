@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:660-ryhn, spec:ci-release, order:2386-lrg1
 --
 -- test-litmus-bindings.lua — hermetic fixture for scripts/lua/check-litmus-bindings.lua, run

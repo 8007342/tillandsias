@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:default-image, spec:forge-as-only-runtime
 -- @trace spec:cli-diagnostics, spec:runtime-diagnostics-stream
 -- @env HOME CARGO_HOME CARGO_TARGET_DIR PATH

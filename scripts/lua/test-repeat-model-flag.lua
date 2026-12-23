@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1437-m5yx, order:2302-pspt
 --
 -- test-repeat-model-flag.lua — the `claude)` arm of ./repeat passes --model and

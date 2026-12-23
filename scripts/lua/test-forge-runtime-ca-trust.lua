@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_FORGE_IMAGE
 -- @trace spec:transparent-https-caching, order:1495-p7ek, order:2368-efqj
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_STRANDED_HOURS TILLANDSIAS_STRANDED_NOW_EPOCH
 -- @trace spec:methodology-accountability, order:946-pdpi, order:641-e2qa, order:2653-5uka
 --

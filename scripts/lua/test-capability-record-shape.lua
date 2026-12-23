@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:inference-policy-router
 -- @trace order:2686-wvip
 --

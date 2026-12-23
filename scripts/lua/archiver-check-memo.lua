@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_ARCHIVER_MEMO TILLANDSIAS_ARCHIVER_BACKEND
 -- @trace order:911-m7js, order:2118-tnut, order:2644-5mi4
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1956-bh6j (spec: openspec/changes/studio-asset-pipeline, design D4)
 --
 -- test-studio-node-pins.lua — the ComfyUI studio's custom nodes and the

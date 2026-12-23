@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:mcp-tool-socket
 -- @trace order:1929-gfxy, order:2080-zcur
 --

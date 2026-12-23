@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2223-bzsn, spec:ci-release
 -- @env TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

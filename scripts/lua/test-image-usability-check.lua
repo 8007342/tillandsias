@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_PODMAN
 -- @trace order:1073-dqtx, order:2412-ewmt, order:2027-e2cf
 -- inputs: scripts/lua/verify-image-usable.lua lib/lua/common/ crates/tillandsias-plan/

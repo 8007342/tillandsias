@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1602-3ave
 --
 -- test-land-queue-eviction-comment.lua — a gate-failed eviction comment

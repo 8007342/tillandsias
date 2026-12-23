@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1132-r4mt, order:1141-vf9w, order:2239-crf7
 --
 -- test-archiver-concurrent-check.lua — two archiver --check runs in ONE

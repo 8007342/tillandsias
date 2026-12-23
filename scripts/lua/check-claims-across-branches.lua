@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_XBRANCH_CLAIM_HOST TILLANDSIAS_XBRANCH_ANCESTOR_SKIP TILLANDSIAS_WORKSTATION TILLANDSIAS_HOST_KIND
 -- @trace spec:meta-orchestration, order:1034-whsp, order:1104-w9np, order:1423-ydy3, order:1435-ebcx, order:1948-xbaf, order:2316-6kzg, order:2323-wwaa
 --

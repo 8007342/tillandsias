@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1600-nn5b
 --
 -- check-worktree-add-cleanup.lua — a fixture that `git worktree add`s into THIS

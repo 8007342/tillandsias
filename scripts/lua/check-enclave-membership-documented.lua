@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1527-v7cy, order:245, spec:enclave-network
 -- @env TILLANDSIAS_ENCLAVE_SPEC TILLANDSIAS_ENCLAVE_SRC_ROOT
 -- @read-env TILLANDSIAS_ENCLAVE_SPEC TILLANDSIAS_ENCLAVE_SRC_ROOT

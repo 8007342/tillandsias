@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1140-i6ct, order:2301-eny9, order:2859-vktr, spec:tillandsias-vault
 --
 -- The guard 1140-i6ct's `unscoreable: unpinnable-until-the-guard-exists` was

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1280-58kq, order:2111-inst
 --
 -- test-install-macos-announces-its-pin.lua — ORDER 1280-58kq. Ported from

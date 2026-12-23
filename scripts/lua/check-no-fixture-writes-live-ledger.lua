@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2118-9awa
 --
 -- check-no-fixture-writes-live-ledger.lua — PORTED from

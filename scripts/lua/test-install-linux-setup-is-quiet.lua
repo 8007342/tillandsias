@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:host-state-lifecycle, order:1738-wqmt
 --
 -- test-install-linux-setup-is-quiet.lua — install.sh runs the SOFT reset and

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1375-6pnd, order:2061-cpnt, order:2159-n9sa, order:2386-lrg1
 -- @env PATH LITMUS_SELECTION_SPEC
 --

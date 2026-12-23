@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:init-command
 -- @trace order:1928-s9ae, order:2302-pspt
 --

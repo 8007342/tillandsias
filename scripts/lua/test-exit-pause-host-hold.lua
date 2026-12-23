@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1457-r8yi, order:1600-h359, spec:simplified-tray-ux
 --
 -- test-exit-pause-host-hold.lua — the Lua port of test-exit-pause-host-hold.sh.

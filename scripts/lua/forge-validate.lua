@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:default-image, order:732-z8ef, order:756-2jnj, order:2885-2nfw
 -- @env FORGE_VALIDATE_CHECK_DIR
 -- @env-profile cargo net-egress podman session vault

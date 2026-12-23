@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1324-emdf
 --
 -- test-smoke-gate-precedes-destruction.lua — the smoke runbook reads its

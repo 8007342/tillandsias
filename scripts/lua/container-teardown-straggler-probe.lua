@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:tray-app, order:386, order:2613-6hia
 -- @env PATH
 --

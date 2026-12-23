@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2997-fh7r, spec:methodology-accountability
 --
 -- test-evidence-credit-sum.lua — check-evidence-credit-sum.lua passes on the

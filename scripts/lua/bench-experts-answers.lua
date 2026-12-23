@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env BENCH_DIR BENCH_URL BENCH_MODEL BENCH_LABEL BENCH_SUFFIX BENCH_BODY TILLANDSIAS_PLAN_BIN
 --
 -- bench-experts-answers.lua — does a SMALL model answer project questions

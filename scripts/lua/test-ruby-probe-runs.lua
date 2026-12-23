@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1597-rrku, order:770-ifeg
 -- @env PATH
 --

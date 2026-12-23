@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:967-xq5e, order:2303-h6qe
 --
 -- test-embed-endpoint-derivation.lua — pin images/default/lib-embed-endpoint.sh.

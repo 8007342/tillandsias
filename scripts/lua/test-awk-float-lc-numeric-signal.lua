@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1587-qqzs, order:2278-x4tw
 -- @env PATH
 -- preflight: serial — times a 1 s TERM grace, which a guard running beside it can stretch

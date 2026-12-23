@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1459-b5fh, order:1585-hb8w, spec:cheatsheet-tooling
 --
 -- test-cheatsheet-index-byte-order.lua — PORTED from

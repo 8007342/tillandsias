@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1505-hedu, order:1247-amcu, order:2197-h5kv
 --
 -- test-release-preflight-affordances.lua — PORTED from

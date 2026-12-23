@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1130-i6xj, order:1570-g4rx, order:2118-9awa, order:2400-prg4, spec:ci-release
 --
 -- test-portability-idioms.lua — the closure fixture for 1130-i6xj. Ported from

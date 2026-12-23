@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:776-cm74, order:2302-yqv5, spec:user-runtime-lifecycle
 --
 -- test-hash-image-sources.lua — canonical skills take part in the forge image

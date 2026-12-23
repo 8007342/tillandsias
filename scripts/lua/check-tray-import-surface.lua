@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:windows-native-tray, order:620-duta, order:1667-6rtp
 -- @env TILLANDSIAS_IMPORT_FIXTURE TILLANDSIAS_TRAY_EXE
 --

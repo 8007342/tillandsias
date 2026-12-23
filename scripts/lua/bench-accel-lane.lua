@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_BENCH_ENDPOINT TILLANDSIAS_BENCH_CHUNKS TILLANDSIAS_BENCH_LOCUS PATH
 -- @trace spec:accel-capability-probe, order:802-2536, order:2918-h7xz
 --

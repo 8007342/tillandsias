@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2423-86ca, order:2422-4yak, order:1916-tsel, spec:ci-release
 -- @env GATE_CHANGED_FX_INNER
 -- inputs: scripts/gate-changed.sh lib/lua/common/ crates/tillandsias-plan/

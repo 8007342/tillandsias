@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2788-ruqk
 -- inputs: scripts/hooks/pre-commit-openspec.sh lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME

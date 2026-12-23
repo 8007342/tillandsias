@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:methodology-accountability, order:695-nvnd, order:930-i6x4, order:940-f77j, order:2368-efqj
 --
 -- test-gate-stamp.lua — scripts/gate-stamp.sh in a scratch repository. The stamp can fail

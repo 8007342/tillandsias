@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:methodology-accountability, order:2531-skmg
 -- @env PATH HOME
 --

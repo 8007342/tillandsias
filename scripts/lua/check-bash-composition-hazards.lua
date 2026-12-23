@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1252-r72q, order:1268-fx87, spec:ci-release
 --
 -- check-bash-composition-hazards.lua — PORTED from

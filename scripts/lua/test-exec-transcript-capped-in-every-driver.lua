@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:795-vq6b, spec:host-guest-transport
 -- @env TILLANDSIAS_TEST_FILE
 --
