@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:984-i4k2, order:2341-324y, spec:meta-orchestration
 --
 -- test-expert-capability-behaviour-skew.lua — the behaviour half of the expert

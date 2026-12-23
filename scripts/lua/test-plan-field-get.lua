@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1261-bn7v, order:2635-8in4, spec:ci-release
 --
 -- test-plan-field-get.lua — the folded-long-form-field primitive. Ported from

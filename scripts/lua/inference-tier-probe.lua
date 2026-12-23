@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:inference-container, order:392, order:2681-apqb, order:2656-qc8s
 -- @env PATH TILLANDSIAS_NPU_SYSFS_ROOT
 --

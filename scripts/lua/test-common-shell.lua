@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2775-rq38, order:2815-heta
 -- @env PATH HOME TMPDIR TILLANDSIAS_CS_SKEW_CHECKOUT
 --

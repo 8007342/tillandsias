@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env MO_FULL_HOST TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN PATH HOME TILLANDSIAS_ETC_HOSTNAME TILLANDSIAS_REPO_ROOT
 -- @trace order:2872-ntxp, order:742-ye7w, order:651-2x5s, order:848-bx2q, order:2764-phiz
 -- @trace spec:meta-orchestration

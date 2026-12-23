@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2745-5pec
 --
 -- test-fixture-store-wide-podman.lua — pins check-fixture-store-wide-podman.lua,

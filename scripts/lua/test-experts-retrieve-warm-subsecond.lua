@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_CACHE_HOME TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_EMBED_MODEL TILLANDSIAS_SPEC_INDEX_DIR FORGE_SPEC_INDEX_DIR FORGE_SPEC_INDEX_ROOT
 -- @trace order:2677-iicq, order:927-2q4w, spec:expert-serve-grounded-pipeline
 --

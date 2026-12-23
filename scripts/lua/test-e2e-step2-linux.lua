@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2783-xzrz
 -- inputs: scripts/lua/e2e-step2-linux.lua scripts/plan-binary-probe.sh lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME

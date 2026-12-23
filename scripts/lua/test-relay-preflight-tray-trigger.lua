@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2065-skdk
 --
 -- test-relay-preflight-tray-trigger.lua — relay-preflight runs its

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1087-h2z9, order:1630-dwab, order:2775-rq38
 -- @env CARGO_TARGET_DIR
 -- preflight: serial — cargo-builds the tillandsias-policy binary into the shared target/ that other guards execute

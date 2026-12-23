@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1915-gtph, order:2301-2r4s
 --
 -- test-gate-phase-rows-carry-run-id.lua — one gate run's phase rows and its

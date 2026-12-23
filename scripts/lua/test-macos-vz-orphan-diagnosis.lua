@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:vm-provisioning-lifecycle
 -- @trace order:1253-gina, order:2293-vzod
 -- @env TILLANDSIAS_TRAY_BIN HOME

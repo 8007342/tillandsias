@@ -567,6 +567,7 @@ specs:
   - litmus:forge-impact-plan-in-image
   - litmus:forge-lsp-availability-shape
   - litmus:forge-plan-expert-build-shape
+  - litmus:forge-push-affordances
   - litmus:forge-stage-cache-cli
   - litmus:forge-stage-cache-in-image
   - litmus:forge-trust-refresh-cli
