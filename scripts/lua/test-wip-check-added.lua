@@ -1,4 +1,4 @@
--- @env PATH HOME
+-- @env PATH HOME TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:2806-gfdp, order:1367-2sbc
 -- inputs: crates/tillandsias-plan/src/main.rs scripts/lua/check-wip-added-fragments.lua scripts/hooks/pre-push-local-gate.sh scripts/gate-stamp.sh scripts/plan-lane-paths.txt scripts/plan-binary-probe.sh lib/lua/common/
 --
@@ -22,9 +22,13 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("wip-check-added")
-local PLAN, ROOT = fixture.plan_binary(), fixture.repo_root()
-if PLAN == "" then T:refuse("no-plan-binary") end
-if not PLAN:find("^/") then PLAN = ROOT .. "/" .. PLAN:gsub("^%./", "") end
+-- 3062-vbnw: the binary running this script always exists, so prefer it; otherwise
+-- resolve inside the checkout and make it absolute before any cwd change.
+local ROOT = fixture.repo_root()
+local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
+if PLAN == "" then PLAN = fixture.plan_binary() end
+if PLAN ~= "" and not PLAN:find("^/") and not PLAN:find("^%a:[/\\]") then PLAN = ROOT .. "/" .. PLAN:gsub("^%./", "") end
+if PLAN == "" or not (T:run{ PLAN, "capabilities", timeout_ms = 30000 }.stdout or ""):find("wip-check-added", 1, true) then verdict.could_not_run("wip-check-added", "no tillandsias-plan resolves (build one: cargo build --release -p tillandsias-plan)") end
 if not fixture.which("bash") then T:skip("no-bash (the hook is bash)") end
 local W = T:scratch("wip")
 
@@ -37,7 +41,7 @@ local function world(name, held)
     local d = W.abs .. "/" .. name
     local base = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = W.abs, GIT_CONFIG_NOSYSTEM = "1",
         GIT_AUTHOR_NAME = "l", GIT_AUTHOR_EMAIL = "l@t", GIT_COMMITTER_NAME = "l", GIT_COMMITTER_EMAIL = "l@t",
-        TILLANDSIAS_PLAN_BIN = PLAN }
+        TILLANDSIAS_PLAN_BIN = PLAN, TILLANDSIAS_SCRIPT_RUNNER_BIN = PLAN }
     local function g(...)
         local spec = { "git", ... }
         spec.cwd, spec.env, spec.timeout_ms = d .. "/work", base, 60000
