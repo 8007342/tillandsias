@@ -247,6 +247,7 @@ specs:
   - litmus:land-queue-hold-set-mid-run
   - litmus:land-queue-host-door-names-its-cause
   - litmus:land-queue-removes-candidate-strays
+  - litmus:land-queue-restores-local-version-bump
   - litmus:land-refusals-carry-affordance
   # 1137-da83. scripts/test-*.sh is not globbed by build.sh, so a fixture runs
   # only because a binding names it; without this line the land-verdict fixture
