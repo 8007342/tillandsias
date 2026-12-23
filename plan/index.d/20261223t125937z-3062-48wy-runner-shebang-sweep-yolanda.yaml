@@ -1,0 +1,26 @@
+packets:
+  - packet_id: runner-shebang-sweep-over-existing-lua-scripts
+    order: 3062-48wy
+    status: blocked
+    kind: feature
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [lua, scripts, forge]
+    related: [2865-vqbj]
+    blocked_by: [3062-envh, 3062-s6sc, 3062-mydu, 3062-zfpa, 3062-ww63, 3062-vbnw]
+    title: "Give every existing top-level scripts/lua/*.lua the runner shebang and mode 100755"
+    context: |
+      Split out of #2427 (2865-vqbj) on 2026-12-23. Operator 2026-12-14: a forge agent ran ./scripts/lua/<x>.lua and met
+      "Permission denied". #2427 keeps the gh shim, push affordances and the loader fix (script_run::shebang_as_comment,
+      so a shebang no longer breaks chunk loads), and gives the shebang only to the script it adds.
+      The sweep itself touched about 1340 scripts, so the gate re-ran every fixture: run 424 found six pre-existing reds
+      outside any gate step (the blocked_by rows), and the gate took three hours. The sweep recipe is on
+      salvage/yolanda/20261223-2865-vqbj-r3 (14 new scripts had been added since the previous merge, so it goes stale fast).
+    next_action: "After the six rows close and #2427 lands: add the line and the bit to every top-level script, restore arm 5 of test-forge-push-affordances to cover them all (seen >= 1000), and land it early in a run."
+    exit_criteria:
+      - "every top-level scripts/lua/*.lua is 100755 and starts with the runner shebang"
+      - "./scripts/lua/<x>.lua runs from a forge shell"
+    verifiable_closure: "litmus:forge-push-affordances, arm 5 over every script"
+    events:
+    - {type: filed, ts: "2026-12-23T12:59:37Z", host: yolanda, summary: "split out of 2865-vqbj at the coordinator's request; blocked on six fixture reds"}
