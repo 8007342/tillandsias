@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1958-yfib, order:1958-jyfk
 -- @env TILLANDSIAS_CARGO_METADATA
 --

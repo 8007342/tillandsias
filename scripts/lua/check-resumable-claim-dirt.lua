@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME HOSTNAME CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_WORKSTATION TILLANDSIAS_AGENT_ID TILLANDSIAS_RESUME_NOW_EPOCH TILLANDSIAS_RESUME_TTL_HOURS
 -- @trace order:833-fpe7, order:851-cduu, order:859-b2zc, spec:meta-orchestration
 --

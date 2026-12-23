@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1442-wyf9, order:2212-2m8s, spec:forge-environment-discoverability
 --
 -- test-install-hooks-refuses-global-hookspath.lua — PORTED from

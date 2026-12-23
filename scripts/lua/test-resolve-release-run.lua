@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:601-462g, order:2312-psb3, spec:ci-release
 --
 -- test-resolve-release-run.lua — the release-run resolver

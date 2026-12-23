@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1525-c6jm, order:795-imz3
 --
 -- check-no-spawn-in-if-not.lua — PORTED from check-no-spawn-in-if-not.sh,

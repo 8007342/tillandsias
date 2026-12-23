@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_GATE_DIFF_BASE
 -- @trace spec:ci-release, order:1226-jb8y, order:1227-fegu
 --

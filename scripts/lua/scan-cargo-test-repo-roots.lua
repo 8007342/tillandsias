@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2175-ctin
 --
 -- scan-cargo-test-repo-roots.lua — the repo paths the cargo test steps can READ,

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:litmus-framework, order:765-mza8, order:1643-q3at
 --
 -- check-litmus-dead-inputs.lua — order 765-mza8, the 634-39ik/698-7n6q family.

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace spec:dev-build, order:777-amku, order:634-39ik, order:2373-f26m
 --

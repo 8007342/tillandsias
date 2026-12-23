@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1776-d5k2
 -- @env PATH HOME TILLANDSIAS_HEADLESS_BIN
 --

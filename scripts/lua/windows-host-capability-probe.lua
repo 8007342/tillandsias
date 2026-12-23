@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_WINHOST_PS_JSON_FILE
 -- @read-env TILLANDSIAS_WINHOST_PS_JSON_FILE
 -- @trace order:806-2r4s, order:809-7e4m, order:808-7yrd, order:2421-7wvs

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2791-hz3c, order:2788-ttv7, order:2790-nnae, order:977-448j, order:976-kk6x
 -- @env TILLANDSIAS_GATE_DIFF_BASE PATH HOME TMPDIR
 --

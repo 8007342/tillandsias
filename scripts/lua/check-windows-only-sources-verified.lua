@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2243-wosv, order:738-3pft, order:801-ajcd, order:739-6r6n
 -- @env WINDOWS_ONLY_ROOT
 -- @env WINDOWS_ONLY_STAMP

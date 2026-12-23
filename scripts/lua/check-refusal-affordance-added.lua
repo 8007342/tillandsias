@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1470-v67y, order:2754-yygq, spec:methodology-accountability
 -- @env TILLANDSIAS_AFFORDANCE_BASE TILLANDSIAS_GATE_DIFF_BASE
 --

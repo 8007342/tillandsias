@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:meta-orchestration, order:1441-myz3, order:1247-amcu, order:2896-6x5s
 -- @env PATH HOME XDG_CACHE_HOME OPENSPEC_PIN_NPM OPENSPEC_PIN_CACHE
 -- @env-profile net-egress

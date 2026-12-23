@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH TMPDIR
 -- @trace order:1375-rn9b, order:2073-i4jr, order:2079-sgp4, order:2380-wjrd
 --

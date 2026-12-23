@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2244-ge9s, order:2365-mskt
 --
 -- test-metrics-isolation-keeps-off-the-shared-log.lua — gate step 380

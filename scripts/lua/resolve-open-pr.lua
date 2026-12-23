@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:601-462g, spec:ci-release
 -- @env GH
 --

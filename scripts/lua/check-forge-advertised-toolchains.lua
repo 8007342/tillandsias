@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:forge-welcome, order:1637-5765
 -- @env TILLANDSIAS_FORGE_IMAGE_DIR
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, plan 698-7n6q, order:2223-afpl
 -- @env TILLANDSIAS_FRAGMENT_PARSE_BASE TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 --

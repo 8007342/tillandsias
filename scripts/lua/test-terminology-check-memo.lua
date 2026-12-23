@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1054-zvq4, order:2301-eny9, order:2624-8gcd
 --
 -- The terminology-check memo hits only on an unchanged dictionary AND unchanged

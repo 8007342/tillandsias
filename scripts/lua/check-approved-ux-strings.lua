@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2257-ba7e, order:626-w3fn, order:1642-cc54, spec:tray-ux
 --
 -- check-approved-ux-strings.lua — every end-user UX string in the table below is

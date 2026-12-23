@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_TERMINOLOGY_DICT TILLANDSIAS_LOCALE_DIR
 -- @read-env TILLANDSIAS_TERMINOLOGY_DICT TILLANDSIAS_LOCALE_DIR
 -- @trace order:629-t6bx, spec:tray-ui-integration, order:1500-gu5r, order:1247-nx5c

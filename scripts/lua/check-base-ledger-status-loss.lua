@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME BASE_STATUS_LOSS_ROOT BASE_STATUS_LOSS_INDEX TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:751-i9mb, order:787-f7dh, spec:methodology-accountability, order:2390-byz6
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1068-phrh, spec:install-progress
 --
 -- test-install-refuses-unverified-asset.lua — scripts/install.sh never installs a

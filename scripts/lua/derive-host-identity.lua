@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:851-gpb5, order:2895-csx4
 -- @env PATH TILLANDSIAS_HOST_KIND TILLANDSIAS_ACCEL_DEV_ROOT
 --

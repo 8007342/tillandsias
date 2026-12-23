@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- inputs: build.sh
 -- @trace order:2948-nars, order:1807-shtg, spec:dev-build

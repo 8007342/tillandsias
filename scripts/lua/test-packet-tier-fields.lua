@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1437-khnx, order:1832-5a9z, spec:meta-orchestration, order:2385-psbb
 -- inputs: methodology/convergence.yaml methodology/distributed-work.yaml plan/index.yaml scripts/agent-identity.sh scripts/build-image.sh lib/lua/common/host_identity.lua scripts/lib/tool-dispatch.sh scripts/lua/check-claims-across-branches.lua scripts/lua/test-capability-routing.lua scripts/lua/test-claims-across-branches.lua scripts/nix-toolbox.sh scripts/plan-binary-probe.sh scripts/lua/select-work-batch.lua lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME TMPDIR

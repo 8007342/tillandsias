@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:cheatsheet-tooling, spec:cheatsheets-license-tiered
 -- @trace order:782-avtk, order:1572-nqx5
 --

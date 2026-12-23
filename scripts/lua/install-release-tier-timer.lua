@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env XDG_CONFIG_HOME HOME USER TILLANDSIAS_REPO_ROOT
 -- @trace order:890-27mv, order:856-s56y, order:1174-6r4k, order:2881-aa6r
 --

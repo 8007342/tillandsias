@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:265, order:2621-4ktd
 -- @env PATH LIVENESS_GIT_BEFORE_HEAD
 --

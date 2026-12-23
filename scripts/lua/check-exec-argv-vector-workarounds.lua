@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:837-et6t, order:795-zshi, order:1576-yqmc, spec:vsock-exec-authz
 -- @env TILLANDSIAS_EXEC_ARGV_SCAN_ROOT
 -- @read-env TILLANDSIAS_EXEC_ARGV_SCAN_ROOT

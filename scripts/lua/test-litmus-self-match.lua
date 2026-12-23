@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1459-mqvd, order:2232-k8jc
 -- @env CARGO_TARGET_DIR
 --

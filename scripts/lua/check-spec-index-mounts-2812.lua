@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2812-tyme, spec:forge-cache-dual
 --
 -- check-spec-index-mounts-2812.lua — every forge lane pins the per-project

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1958-yfib, order:1958-jyfk
 --
 -- build-package-licence-register.lua — ask each LOCALLY BUILT Tillandsias image

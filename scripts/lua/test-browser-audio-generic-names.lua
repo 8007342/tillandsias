@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1769-9gna
 -- @env PATH XDG_RUNTIME_DIR TILLANDSIAS_CHROMIUM_FRAMEWORK_IMAGE TILLANDSIAS_WEBKIT_IMAGE
 --

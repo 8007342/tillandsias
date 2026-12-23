@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PWD
 -- @env TILLANDSIAS_GATE_MEMORY_FLOOR_MB
 -- @env TILLANDSIAS_GATE_MEMORY_OSRELEASE

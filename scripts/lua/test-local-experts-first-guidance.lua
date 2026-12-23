@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2886-b77f, spec:forge-environment-discoverability
 --
 -- test-local-experts-first-guidance.lua — operator direction 2026-12-16: the

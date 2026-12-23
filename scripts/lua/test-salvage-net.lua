@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:874-w2gc, order:1148-3439, order:2789-536n
 -- @env PATH HOME TMPDIR HOSTNAME TILLANDSIAS_WORKSTATION
 --

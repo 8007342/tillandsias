@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2995-u4dq, order:2839-asi9, order:2828-f77a, order:2812-hm9s, order:2657-2i7f
 --
 -- test-forge-expert-corpus-build-window.lua — while forge-expert-corpus.sh

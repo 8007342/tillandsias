@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1026-ps4n
 -- A timing record survives the death of the shell that measured it, or the log says so.
 -- pirria 2026-09-04: the harness killed the smoke's supervising shell, timing_emit never

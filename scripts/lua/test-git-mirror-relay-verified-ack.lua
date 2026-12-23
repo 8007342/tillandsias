@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:git-mirror-service, order:318, order:369, order:2342-9f4k
 --
 -- test-git-mirror-relay-verified-ack.lua — offline: a configured upstream failure

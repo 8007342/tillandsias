@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1471-8ydv, order:2235-zkmx
 --
 -- test-gate-host-memory-figure.lua — a WSL2 gate's memory floor judges the

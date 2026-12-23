@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_TOOLCHAIN_PIN_ROOT
 -- @read-env TILLANDSIAS_TOOLCHAIN_PIN_ROOT
 -- @trace order:1562-tc7p

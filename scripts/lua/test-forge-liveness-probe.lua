@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:265, order:2341-324y, order:2621-4ktd
 --
 -- test-forge-liveness-probe.lua — scripts/lua/forge-liveness-probe.lua over scratch

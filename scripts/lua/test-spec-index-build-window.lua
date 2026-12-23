@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2995-u4dq, order:2828-f77a, order:2812-hm9s, order:2810-m76n
 --
 -- test-spec-index-build-window.lua — while the spec index builds, a reader in

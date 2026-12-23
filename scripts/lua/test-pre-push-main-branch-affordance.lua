@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1443-sb9b, spec:branch-discipline, order:2340-psb5
 -- @env PATH HOME
 --

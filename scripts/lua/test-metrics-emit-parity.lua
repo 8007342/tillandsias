@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR
 -- @trace order:2804-rvnj, order:682-emvg, order:682-epud, order:765-dfry, order:1119-6wn6, order:1299-s2sv
 -- inputs: scripts/cycle-metrics.sh scripts/metrics-log-path.sh crates/tillandsias-plan/src/metrics_emit.rs crates/tillandsias-plan/

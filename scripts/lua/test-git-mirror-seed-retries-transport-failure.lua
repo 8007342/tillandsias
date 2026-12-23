@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1910-nb6m, spec:git-mirror-service
 --
 -- test-git-mirror-seed-retries-transport-failure.lua — the empty-mirror seed

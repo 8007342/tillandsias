@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:766-7zqf, order:2708-itkj
 -- @env PATH HOME
 -- inputs: scripts/lua/generate-dashboard.lua scripts/build-image.sh scripts/plan-binary-probe.sh lib/lua/common/

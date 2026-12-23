@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace spec:git-mirror-service, order:2289-bxzm
 --

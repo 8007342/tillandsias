@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2066-obsv, spec:observatorium-dashboard
 --
 -- test-observatorium-npm-test.lua — the observatorium's own test suite in the

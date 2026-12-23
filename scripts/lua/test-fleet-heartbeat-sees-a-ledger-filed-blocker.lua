@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1196-5hva, order:2901-25p5, order:2902-fhfa, spec:observability-metrics
 --

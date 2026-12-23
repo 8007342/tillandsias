@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2112-nlrf, order:1235-rfub
 --
 -- test-native-lint-hold.lua — the land queue HOLDS, rather than evicts, a PR

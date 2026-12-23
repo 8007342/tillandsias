@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2243-urcy
 --
 -- nextest-to-libtest.lua — rewrite a `cargo nextest run` log into the

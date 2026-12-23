@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:923-rmtw, order:801-kqme, spec:proxy-container
 -- @env PATH HOME
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2031-z4rm, spec:command-runtime
 -- @env TILLANDSIAS_ENV_HYGIENE_SCAN_ROOT
 --

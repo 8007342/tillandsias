@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2471-8ifv, spec:ci-release
 -- inputs: scripts/land-queue.sh scripts/lua/check-native-lint-attested.lua lib/lua/common/land_queue_fixture.lua
 -- @env PATH HOME TMPDIR

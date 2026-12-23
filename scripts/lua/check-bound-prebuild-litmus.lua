@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2725-mghs, order:2868-26c2, order:2723-zfsa, order:748-tkjx, spec:ci-release
 --
 -- check-bound-prebuild-litmus.lua — run the pre-build litmus tests bound to the

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1611-imnj
 -- @env TILLANDSIAS_CHECKOUT_WRITERS_SCAN_DIR TILLANDSIAS_CHECKOUT_WRITERS_DECLARED
 --

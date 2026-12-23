@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1004-inkc, order:1616-njfd
 -- @env TILLANDSIAS_EXPECT_NONE_SCAN_ROOT
 --

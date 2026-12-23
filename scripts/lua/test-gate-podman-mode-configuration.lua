@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:podman-orchestration, spec:dev-build, plan 797-r6tc, order:1576-luas
 -- @env PATH XDG_RUNTIME_DIR
 --

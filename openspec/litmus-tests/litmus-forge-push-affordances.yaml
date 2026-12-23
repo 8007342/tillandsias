@@ -8,7 +8,7 @@
 name: litmus:forge-push-affordances
 spec: forge-environment-discoverability
 phase: pre-build
-description: the forge gh shim prints one push-lane line and exits 1 without reading input, the image links it ahead of /usr/bin/gh, and no forge refusal outside a shrink-only baseline lacks its alternative; every top-level scripts/lua/*.lua is 100755 with the runner shebang and runs directly
+description: the forge gh shim prints one push-lane line and exits 1 without reading input, the image links it ahead of /usr/bin/gh, and no forge refusal outside a shrink-only baseline lacks its alternative; the script it adds is 100755 with the runner shebang and runs directly, and every Lua chunk loader reads that line as a comment
 severity: medium
 size: instant
 

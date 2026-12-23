@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @env TILLANDSIAS_COPILOT_AUTH_SRC
 -- @trace order:2063-nfag, spec:tillandsias-vault

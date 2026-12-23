@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1138-qvjf, order:803-rbqf
 --
 -- check-integration-tests-reach-production.lua — order 1138-qvjf: an

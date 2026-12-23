@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2220-yj8f, spec:spec-traceability
 --
 -- local-ci-strict-specs.lua — local-ci.sh to Lua, slice 2 (2220-yj8f): the

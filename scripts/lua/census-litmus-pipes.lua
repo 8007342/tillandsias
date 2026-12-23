@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1800-nvsc, order:1624-bv73
 --
 -- census-litmus-pipes.lua — the counter for the `litmus-piped-commands`

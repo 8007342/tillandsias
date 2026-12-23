@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_HOOK_SRC
 -- @trace spec:ci-release, order:1307-kic6
 --

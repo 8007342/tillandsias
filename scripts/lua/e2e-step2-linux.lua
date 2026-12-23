@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2783-xzrz, order:2115-jkdv, order:2679-v7nr, order:900-z3kv, order:386, order:1181-bkem
 -- @env TILLANDSIAS_E2E_STEP2_PLAN TILLANDSIAS_E2E_STEP2_CLEAR XDG_CACHE_HOME HOME PATH
 --

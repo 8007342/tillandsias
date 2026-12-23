@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME CARGO_TARGET_DIR CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN
 -- @trace order:1269-6fcn, order:2354-5biy
 -- inputs: .github/workflows/release.yml crates/tillandsias-embed/build.rs crates/tillandsias-embed/src/collect.rs

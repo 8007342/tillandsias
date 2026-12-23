@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- inputs: plan/index.yaml plan/loop_status.md scripts/lua/check-promote-gate.lua scripts/promote-stable.sh scripts/lua/release-website-marker.lua VERSION lib/lua/common/ crates/tillandsias-plan/ plan/index.d/ plan/issues/ plan/loop_status.d/
 -- @trace spec:ci-release, order:864-8tqv, order:1061-zd83, order:2296-pn45, order:2404-grd6

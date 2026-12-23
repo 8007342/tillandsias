@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:cheatsheet-tooling
 --
 -- validate-spec-cheatsheet-binding.lua — audit spec-to-cheatsheet binding completeness.

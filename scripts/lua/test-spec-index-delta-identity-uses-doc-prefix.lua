@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2685-wtgt, order:2657-393q
 --
 -- test-spec-index-delta-identity-uses-doc-prefix.lua — the delta refresh's

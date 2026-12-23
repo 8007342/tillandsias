@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN KEEP
 -- @trace order:1153-j2nm, order:1261-bn7v, order:1354-dw8x, order:2824-9nm4, order:2525-prow
 --

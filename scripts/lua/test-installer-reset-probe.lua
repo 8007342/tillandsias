@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1449-4qqu, order:1565-qtuk, order:2254-y7rp
 --
 -- test-installer-reset-probe.lua — install-windows.ps1's --reset-state probe

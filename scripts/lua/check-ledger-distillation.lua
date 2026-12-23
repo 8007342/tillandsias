@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:versioning, spec:ci-release, order:914-nkc4, order:1879-5jkt
 --
 -- check-ledger-distillation.lua: report when the README release ledger has

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_PROVENANCE_REPO TILLANDSIAS_PROVENANCE_REF
 -- @read-env TILLANDSIAS_PROVENANCE_REPO TILLANDSIAS_PROVENANCE_REF
 -- @trace order:1315-4a7j, spec:ci-release

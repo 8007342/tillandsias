@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN XDG_CONFIG_HOME GH_CONFIG_DIR
 -- @trace order:2296-pn45, order:2252-ck7h, order:2802-uqt4, spec:ci-release
 --

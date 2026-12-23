@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:829-dkuc, order:1166-99mk, order:1167-ga24, order:1168-bbbe, order:1169-zw44, spec:ci-release
 -- @env DEAD_ENV_ROOT
 --

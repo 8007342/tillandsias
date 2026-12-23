@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1523-rxt6, order:2182-flrp, spec:ci-release
 -- @env PATH HOME USER XDG_RUNTIME_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

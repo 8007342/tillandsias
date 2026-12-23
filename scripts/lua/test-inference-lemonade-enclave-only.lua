@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2555-xx2m, order:2557-9tjn, spec:inference-container
 --
 -- test-inference-lemonade-enclave-only.lua — the Lemonade beside ollama in the inference

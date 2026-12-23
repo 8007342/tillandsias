@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1247-nx5c, order:1247-amcu, order:801-kqme, spec:nix-cache-service
 --
 -- test-nix-cache-service-affordance.lua — every blocked:nix-cache:* verdict of

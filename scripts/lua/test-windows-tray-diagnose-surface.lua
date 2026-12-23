@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:windows-native-tray, order:624-cf9f, order:2301-eny9, order:2306-3hr6
 -- @env OS
 --

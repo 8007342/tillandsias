@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1500-gu5r, order:1518-8p5k, order:2181-dlcp, order:2672-nn9p, spec:ci-release
 -- @env PATH HOME TILLANDSIAS_PREFLIGHT_TIMEOUT TILLANDSIAS_DOOR_DECIDER_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

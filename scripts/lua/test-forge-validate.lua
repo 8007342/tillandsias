@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:732-z8ef, order:756-2jnj, order:1561-47a8, order:2360-ud6i, order:2885-2nfw, spec:default-image
 --
 -- test-forge-validate.lua — scripts/lua/forge-validate.lua classifies PASS, SKIP and FAIL

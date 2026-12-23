@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:proxy-container, order:245, order:1663-6mns
 -- @env TILLANDSIAS_PROXY_CONF TILLANDSIAS_PROXY_CONSUMER_ROOT
 --

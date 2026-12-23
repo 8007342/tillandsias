@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:890-nkdz, order:1105-h8vr, order:1592-idmu
 --
 -- test-cycle-metrics-mix-label.lua — PORTED from test-cycle-metrics-mix-label.sh

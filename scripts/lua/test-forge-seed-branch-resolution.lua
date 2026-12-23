@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1362-u8ww, order:2303-h6qe, spec:git-mirror-service
 --
 -- test-forge-seed-branch-resolution.lua — a forge clone never takes its branch

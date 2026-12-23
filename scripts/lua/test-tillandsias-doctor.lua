@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:forge-environment-discoverability, spec:mcp-tool-socket, order:1874-6p63
 -- @env PATH
 --

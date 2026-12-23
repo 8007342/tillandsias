@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1929-gfxy
 --
 -- test-litmus-count-floors.lua — the three growth-fragile "N passed" pins that

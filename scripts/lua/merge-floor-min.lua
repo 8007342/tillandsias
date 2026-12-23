@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2118-asur
 -- @env TILLANDSIAS_MERGE_OURS TILLANDSIAS_MERGE_THEIRS
 --

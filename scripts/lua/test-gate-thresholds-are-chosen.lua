@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1083-gzqj, order:2302-yqv5
 --
 -- test-gate-thresholds-are-chosen.lua — a number a gate compares against must

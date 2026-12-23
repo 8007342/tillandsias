@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- pre-push-main-branch-affordance.lua — refuse a push to the protected
 -- default branch, and SAY WHAT TO DO INSTEAD (order 1443-sb9b).
 -- @trace order:1443-sb9b, spec:branch-discipline

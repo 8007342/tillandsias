@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME CARGO_HOME RUSTUP_HOME
 -- @trace order:1181-bkem, spec:app-lifecycle, order:2367-d5gx
 --

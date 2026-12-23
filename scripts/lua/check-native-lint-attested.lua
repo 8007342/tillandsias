@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1235-rfub, order:2112-nlrf, spec:ci-release
 -- @env TILLANDSIAS_NATIVE_LINT_BASE TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_NATIVE_LINT_UNATTESTED
 --

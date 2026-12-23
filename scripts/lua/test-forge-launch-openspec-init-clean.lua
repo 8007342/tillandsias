@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace plan/issues/forge-opsx-skill-sync-dirties-checkout-2026-07-31.md (order 1422-w3p8)
 -- @trace order:2333-rqjn
 --

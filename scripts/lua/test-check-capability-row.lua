@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN
 -- @trace order:2807-srgq, order:2790-6788, order:850-bif2, order:889-ewvt, order:1159-g96c, order:1165-xkjh, spec:accel-capability-probe
 --

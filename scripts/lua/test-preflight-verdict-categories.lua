@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1353-ryhq, spec:ci-release, order:2385-psbb
 -- @env PATH HOME TILLANDSIAS_PREFLIGHT_LIVE TOOLBOX_PATH container TILLANDSIAS_SKIP_TOOLBOX TILLANDSIAS_SHARED_TARGET_HELD TILLANDSIAS_SHARED_TARGET CARGO_TARGET_DIR
 --

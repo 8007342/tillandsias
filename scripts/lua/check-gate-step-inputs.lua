@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2157-ginp
 --
 -- check-gate-step-inputs.lua — every gate step's recorded STEP_READS still

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env HOME
 -- @trace order:1315-d4qd, order:2109-umac
 --

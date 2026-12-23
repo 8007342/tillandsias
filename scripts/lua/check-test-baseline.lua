@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_TEST_BASELINE_ROOT TILLANDSIAS_TEST_KNOWN_RED
 -- @stdin 67108864
 -- @trace spec:ci-release, order:2763-gz9t

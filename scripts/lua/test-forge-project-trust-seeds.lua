@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_TEST_REAL_AGY
 -- @trace order:1447-nmq3, order:2387-b6v2
 --

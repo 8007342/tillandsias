@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2234-gmmc, spec:spec-traceability
 -- @env TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

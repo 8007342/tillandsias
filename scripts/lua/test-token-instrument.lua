@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- preflight: gate-only — runs scripts/cycle-metrics.sh's reporting path ~10 times, each a full ledger fold (the .sh measured 25 s uncapped on yoga 2026-09-29)
 -- @env PATH HOME
 -- @trace order:1119-6wn6, order:2150-vf2v, order:1437-gbwi

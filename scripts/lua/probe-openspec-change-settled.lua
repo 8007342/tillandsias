@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- ORDER 1935-m5ps (and 1935-dape, -w558, -9upa, -uaez, -wxpw).
 -- Closure probe for the OpenSpec stale-change triage rows: a change is SETTLED
 -- when openspec/changes/<name>/ is gone (archived) or every task in its

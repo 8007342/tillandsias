@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace spec:default-image, order:1437-y2wu, order:2320-b5vv
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1303-2d5g, order:1611-imnj, order:2387-lrg2, spec:litmus-framework
 --
 -- test-litmus-parse-instruments-agree.lua — `run-litmus-test.sh --parse-only` used to answer

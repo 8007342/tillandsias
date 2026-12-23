@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:1968-psy9, order:441, order:1922-rann, spec:git-mirror-service
 --

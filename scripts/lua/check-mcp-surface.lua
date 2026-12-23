@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_MCP_SURFACE_STAMP TILLANDSIAS_EXPERT_HEALTH_LOG TILLANDSIAS_MCP_SURFACE_MAX_AGE TILLANDSIAS_MCP_SURFACE_NOW TILLANDSIAS_AGENT_ID TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:801-m9tk, order:737-zcj5, order:770-f6u4, order:531, order:1125-92xa, order:2761-h4fg
 -- @trace invariant:plan_is_queried_via_mcp_server_avoiding_heuristic_parsing

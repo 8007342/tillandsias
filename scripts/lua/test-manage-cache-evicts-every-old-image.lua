@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:podman-image-eviction, spec:disk-usage-detection, gap:TR-006, order:2616-epjf
 -- @env PATH HOME
 --

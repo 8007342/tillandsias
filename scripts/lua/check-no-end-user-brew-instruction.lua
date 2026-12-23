@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:956-llei, order:799-tb7q, order:1428-3kdu
 --
 -- check-no-end-user-brew-instruction.lua — PORTED from

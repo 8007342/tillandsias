@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:git-mirror-service, spec:forge-hot-cold-split, spec:litmus-framework
 -- @trace order:2207-vswc
 --

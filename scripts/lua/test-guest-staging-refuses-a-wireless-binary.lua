@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_GUEST_STAGING_SRC
 -- @trace spec:ci-release, order:1308-9ej7
 --

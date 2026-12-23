@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:829-dkuc, order:1167-ga24, order:2712-rx5c
 --
 -- test-dead-env-branches.lua — the dead-env-branch detector's planted-fixture

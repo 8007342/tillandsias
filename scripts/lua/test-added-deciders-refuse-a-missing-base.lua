@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2241-f8jg
 --
 -- test-added-deciders-refuse-a-missing-base.lua — `git rev-parse --verify

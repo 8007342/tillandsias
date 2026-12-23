@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:host-state-lifecycle, order:1437-8c6p, order:2108-hmfx
 --
 -- test-install-macos-setup-is-quiet.lua — install-macos.sh runs the SOFT reset,

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2243-wosv
 -- @env TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

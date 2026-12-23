@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:default-image, spec:tillandsias-vault, spec:podman-secrets-integration, order:431, order:1787-i2ir, order:2756-ktwv
 -- @env PATH HOME TILLANDSIAS_FORGE_OPENCODE_BIN
 --

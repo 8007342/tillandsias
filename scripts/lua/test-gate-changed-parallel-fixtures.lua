@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1931-steb
 --
 -- test-gate-changed-parallel-fixtures.lua — ./build.sh --changed runs its

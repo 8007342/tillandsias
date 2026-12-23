@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:1846-dykd, order:2300-j4cv, spec:ci-release
 --

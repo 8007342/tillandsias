@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1073-dqtx, order:2006-me5t
 -- @env-profile podman
 -- @env TILLANDSIAS_PODMAN

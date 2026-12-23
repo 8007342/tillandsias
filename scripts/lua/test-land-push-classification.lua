@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1366-d5v2, order:1524-7gn7, order:2209-jw2t
 -- @env TILLANDSIAS_LAND_UNDER_TEST
 -- @env PATH

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1053-a7qr, order:1526-gv3t
 --
 -- check-cheatsheet-source-anchors.lua — PORTED from

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1802-fbld
 -- @env TILLANDSIAS_FAST_BUILD_ROOT
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2262-bke7, order:898-zhf3
 --
 -- test-release-runbook-tag-order.lua — skills/merge-to-main-and-release/SKILL.md

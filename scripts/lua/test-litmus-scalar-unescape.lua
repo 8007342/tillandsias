@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:litmus-framework, order:2282-peuy, order:875-v7hv
 --
 -- test-litmus-scalar-unescape.lua — run-litmus-test.sh reads a step's fields with

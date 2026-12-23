@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace spec:install-progress, spec:linux-native-portable-executable, order:2316-6kzg
 --

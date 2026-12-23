@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:default-image, spec:forge-as-only-runtime, order:2167-wshb
 -- @env PATH HOME CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN TILLANDSIAS_POLICY_TARGET_PARENT TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

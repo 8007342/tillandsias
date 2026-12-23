@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2920-uhht, spec:opencode-web-session-otp
 -- @env PATH HOME
 --

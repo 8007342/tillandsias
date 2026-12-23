@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:cheatsheet-tooling, spec:default-image
 -- @trace order:448
 --

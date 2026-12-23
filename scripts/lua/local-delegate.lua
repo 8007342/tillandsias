@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1833-ytbe, spec:local-coding-delegation
 --
 -- local-delegate.lua — the decider behind scripts/local-delegate.sh. It hands

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1667-jna9, spec:host-browser-mcp
 -- @env PATH
 --

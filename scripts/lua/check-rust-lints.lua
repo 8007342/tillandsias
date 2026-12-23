@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1631-6w8z
 -- @env CARGO_TARGET_DIR TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_RUST_LINTS_BASE
 -- preflight: own-deadline — cargo fmt takes ~5 s and a touched crate's clippy 10-60 s under taskpolicy -b, past the 5 s guard deadline, so the door runs these beside the roster against its whole budget

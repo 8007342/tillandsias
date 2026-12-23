@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1194-davi, order:2118-9mk4
 -- @env TILLANDSIAS_UNRUNNABLE_BASE TILLANDSIAS_GATE_DIFF_BASE
 --

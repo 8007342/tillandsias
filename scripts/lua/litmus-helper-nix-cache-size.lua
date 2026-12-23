@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env GH_TOKEN GITHUB_TOKEN HOME PATH
 -- @read-env GH_TOKEN GITHUB_TOKEN
 -- @trace spec:ci-release

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1021-a944, order:965-sxec, order:1631-6w8z, order:2356-d66j
 --
 -- test-fragment-events-land-callsite.lua — a gate that could not RUN a check must never

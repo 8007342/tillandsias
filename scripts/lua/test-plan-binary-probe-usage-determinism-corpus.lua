@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1130-qk7d, order:2181-dlcp
 -- @env PATH HOME TILLANDSIAS_DETERMINISM_CORPUS_RUNS TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

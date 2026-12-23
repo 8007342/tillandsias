@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME USER LANG
 -- @trace order:2830-svmj, order:1667-jna9, order:919-vvyv, spec:expert-serve-grounded-pipeline
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2731-rt75, order:2734-azki, spec:ci-release
 --
 -- check-litmus-step-scripts-exist.lua — every repo script a litmus step's

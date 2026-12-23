@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:917-zkge, order:2247-fb89
 --
 -- test-probe-nix-capability-evidence.lua — the nix-capability probe's EVIDENCE

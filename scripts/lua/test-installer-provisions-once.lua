@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH SystemRoot TEMP TMP
 -- @trace order:1565-qtuk, order:1323-5taw, spec:host-state-lifecycle, order:2367-d5gx
 --

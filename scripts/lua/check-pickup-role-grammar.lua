@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, order:632-retq, order:635-qpx8
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_PICKUP_ROLE_INPUT TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2918-exrb
 -- @env PLACE_URL PLACE_RUNS PLACE_GPU_BACKEND PLACE_NPU_MODEL PLACE_OUT
 --

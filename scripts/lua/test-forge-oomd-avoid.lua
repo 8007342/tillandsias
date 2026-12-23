@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 -- @trace order:1913-ebv8
 --

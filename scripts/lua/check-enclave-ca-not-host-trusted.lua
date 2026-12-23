@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1762-bano, order:1761-bvyn
 -- @env TILLANDSIAS_HOST_TRUST_SCAN
 --

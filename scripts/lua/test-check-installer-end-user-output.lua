@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1561-47a8, order:1561-9f4x, order:1560-uam3, order:1639-8gfw, spec:host-state-lifecycle
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

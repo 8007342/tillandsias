@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2246-fkea, order:2218-x4s3, order:2084-senw
 -- @env TILLANDSIAS_NATIVE_ARGV_BASE TILLANDSIAS_GATE_DIFF_BASE
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_DESLOP_LEDGER_DIR TILLANDSIAS_DESLOP_CURRENT_ORDER TILLANDSIAS_DESLOP_NOW TILLANDSIAS_DESLOP_HOST TILLANDSIAS_PLAN_BIN PATH HOME CARGO_TARGET_DIR
 -- @trace order:829-dkuc, order:2664-fm7u, spec:methodology-accountability
 --

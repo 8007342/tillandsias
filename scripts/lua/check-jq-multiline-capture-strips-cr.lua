@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1049-s35z, order:1696-gz2y
 --
 -- check-jq-multiline-capture-strips-cr.lua — a jq capture that can yield MORE

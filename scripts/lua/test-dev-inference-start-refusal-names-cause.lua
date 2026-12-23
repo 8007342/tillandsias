@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1248-j6vd
 -- @env TILLANDSIAS_DEVINF_UNDER_TEST
 --

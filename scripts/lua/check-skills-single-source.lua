@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:methodology-accountability, order:631-wpkd, order:1255-rvr7, order:1247-amcu, order:2590-bauf, order:2913-w2di
 -- @env PATH HOME SKILLS_CHECK_ROOT SKILLS_CHECK_RUNTIMES
 --

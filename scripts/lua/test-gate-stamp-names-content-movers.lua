@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:970-7fqk, order:930-i6x4, order:1142-85zx, order:2360-ud6i, spec:ci-release
 --
 -- test-gate-stamp-names-content-movers.lua — `gate-stamp.sh movers` names paths whose

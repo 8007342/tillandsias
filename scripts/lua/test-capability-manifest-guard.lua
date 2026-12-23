@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:forge-environment-discoverability
 -- @trace order:583-dv9n, order:1114-p2ht, order:2197-h5kv
 --

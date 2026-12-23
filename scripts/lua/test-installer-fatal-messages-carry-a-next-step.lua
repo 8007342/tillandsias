@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1247-ert9, order:1247-amcu, spec:ci-release
 -- @env TILLANDSIAS_INSTALLER_SRC
 -- @read-env TILLANDSIAS_INSTALLER_SRC

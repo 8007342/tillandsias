@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_FRAGMENT_BACKLOG_THRESHOLD
 -- @trace spec:methodology-accountability
 -- @trace order:941-trcf, order:1577-568c

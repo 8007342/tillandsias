@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:767-nkkq, order:2312-d2gf, order:2952-5rcx, order:2965-g4cx, order:2957-d7vr, order:2980-spf4, spec:default-image
 --
 -- test-harness-supervisor.lua — hermetic arms for images/default/

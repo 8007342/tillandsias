@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1043-kvvn, order:1545-qdb5
 --
 -- check-unique-bin-names.lua — PORTED from check-unique-bin-names.sh (carried

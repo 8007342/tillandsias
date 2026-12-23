@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1337-7jr5, order:2167-gmfl, order:2375-ch7i
 --
 -- test-gate-memory-wsl2-guest.lua — inside a WSL2 guest /proc/meminfo is the utility VM's

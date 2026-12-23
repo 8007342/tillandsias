@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1925-ided, order:2301-2r4s, spec:methodology-accountability
 --
 -- test-gate-pins-surface-root.lua — the gate names its own checkout as the plan

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2349-b3u2, order:2327-ahqf, order:2357-42x9
 --
 -- check-litmus-step-phase.lua — a litmus STEP declares no `phase:`, and a FILE only one a run selects.

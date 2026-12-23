@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_AGENT_ID TILLANDSIAS_WORKSTATION HOSTNAME
 -- @trace order:1115-srfr, spec:ci-release
 --

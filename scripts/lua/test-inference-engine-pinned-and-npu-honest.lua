@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1118-d3b6, order:2332-rxkr
 --
 -- test-inference-engine-pinned-and-npu-honest.lua — the inference engine is pinned and its

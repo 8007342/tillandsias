@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1084-nzqc, order:1130-qk7d, order:2141-2m3f, order:1443-xkwb, order:2701-gr4c
 -- @env PATH HOME TMPDIR TILLANDSIAS_SIGPIPE_ROOT TILLANDSIAS_SIGPIPE_BASE TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_BOOTSTRAP_ALLOWLIST
 --

@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2998-pend, spec:lean-forge-toolchain
 -- @env PATH HOME XDG_RUNTIME_DIR
 --

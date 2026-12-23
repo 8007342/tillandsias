@@ -1,4 +1,3 @@
-#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1528-gxzf, order:1395-ue3i, order:2860-wp5r
 -- @env TILLANDSIAS_REPO_ROOT TILLANDSIAS_CENTICOLON_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
