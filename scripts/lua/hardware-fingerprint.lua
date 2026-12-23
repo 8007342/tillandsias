@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:805-r98w, order:1375-2x4e, order:2880-3k7a
 -- @env HOME PATH TILLANDSIAS_INSTALLED_BIN
 -- @env-inherit XDG_CACHE_HOME

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:2747-uhab, spec:default-image
 --

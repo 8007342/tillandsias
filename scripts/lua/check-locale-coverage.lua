@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2096-pq2g, spec:shell-prompt-localization-fr, spec:shell-prompt-localization-ja, spec:help-system-localization
 --
 -- check-locale-coverage.lua — the forge's locale bundles and help scripts are

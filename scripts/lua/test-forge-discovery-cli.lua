@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2380-ds8v, order:482d, order:659-8faj, spec:forge-environment-discoverability
 --
 -- test-forge-discovery-cli.lua — tillandsias-inventory, -services and -models are stock Lua

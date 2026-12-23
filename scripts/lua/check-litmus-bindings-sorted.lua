@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_LITMUS_BINDINGS
 -- @trace order:2793-69kq
 --

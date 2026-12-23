@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2886-b77f, spec:forge-environment-discoverability
 -- @env EQPT_USAGE_LOG EQPT_DECISION_LOG EQPT_TURNS
 -- @read-env EQPT_USAGE_LOG EQPT_DECISION_LOG

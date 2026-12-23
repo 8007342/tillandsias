@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:git-mirror-service, order:301, order:2356-d66j
 --
 -- test-git-mirror-ref-convergence.lua — the git mirror's reconciliation fetch must not

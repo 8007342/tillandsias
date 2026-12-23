@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:knowledge-source-of-truth
 --
 -- fetch-debug-source.lua — PORTED from fetch-debug-source.sh: fetch an external

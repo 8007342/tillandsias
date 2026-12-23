@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:721-77yu, order:2706-pxc6
 -- @env PATH HOME TILLANDSIAS_PIN_SCAN_DIR TILLANDSIAS_LITMUS_DIR TILLANDSIAS_LITMUS_BINDINGS
 --

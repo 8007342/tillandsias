@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2252-ck7h
 --
 -- check-smoke-attested.lua — may this release candidate be promoted? Only if

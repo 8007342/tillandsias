@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1072-b7eq, order:1063-nraf, order:1087-h2z9, order:1384-bqhy, order:2355-ncuh
 --
 -- test-gate-step-append-no-conflict.lua — two hosts adding a gate step must not conflict.

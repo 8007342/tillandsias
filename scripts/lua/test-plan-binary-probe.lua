@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, order:2815-heta, order:783-jdeh, order:1142-wn2k, order:1415-my8j, order:2710-nyjs, order:2527-pbin
 -- @env PATH HOME
 -- inputs: scripts/plan-binary-probe.sh lib/lua/common/ build.sh

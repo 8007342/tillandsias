@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1302-7j8p, order:2124-mwzr
 --
 -- check-gate-step-regimes.lua — every gate step carries a usable SECOND-REGIME

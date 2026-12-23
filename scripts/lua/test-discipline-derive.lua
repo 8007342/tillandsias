@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1446-664f, order:2312-d2gf, spec:branch-discipline
 --
 -- test-discipline-derive.lua — `tillandsias-plan discipline derive` and the

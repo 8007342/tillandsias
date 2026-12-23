@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1176-fn2p, order:1526-gv3t
 --
 -- check-oom-postmortem.lua — PORTED from check-oom-postmortem.sh, byte for

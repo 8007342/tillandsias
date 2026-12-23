@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR
 -- @trace order:1814-x78v, order:1815-tei4, order:2392-kww7, spec:expert-serve-grounded-pipeline, order:2367-d5gx
 --

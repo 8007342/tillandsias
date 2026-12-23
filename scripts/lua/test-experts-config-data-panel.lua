@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH EXPERTS_FIXTURE_EMBED_ENDPOINT EXPERTS_FIXTURE_EMBED_MODEL EXPERTS_PANEL_STRICT TILLANDSIAS_RETRIEVE_LEXICAL
 -- @trace order:2964-b9pq, order:2960-yzyf, spec:forge-environment-discoverability
 --

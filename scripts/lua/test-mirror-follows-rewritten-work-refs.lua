@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1606-25nf, spec:git-mirror-service
 --
 -- test-mirror-follows-rewritten-work-refs.lua — the mirror's reconcile pass

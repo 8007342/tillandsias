@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR TOOLBOX_PATH container
 -- inputs: .gitignore plan/index.yaml rust-toolchain.toml scripts/archive-plan-packets.lua scripts/archive-plan-packets.rb scripts/archive-plan-packets.sh scripts/lua/check-archive-answerability.lua lib/lua/common/archive_tree_copy.lua scripts/ensure_toolbox.sh scripts/native-scratch-dir.sh scripts/plan-binary-probe.sh scripts/podman-neutralize-proxy.sh scripts/with-tillandsias-builder.sh scripts/with-wsl2-builder.sh lib/lua/common/ crates/tillandsias-plan/
 -- @trace order:965-sxec, order:2186-niam, order:2367-wtse

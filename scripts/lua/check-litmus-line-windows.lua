@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:925-erjs, order:748-tkjx, order:634-39ik, order:624-cf9f, order:2066-obsv
 -- @env TILLANDSIAS_LITMUS_TESTS_DIR TILLANDSIAS_LINE_WINDOW_DISPOSITIONS
 --

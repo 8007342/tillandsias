@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2080-zcur
 --
 -- test-build-image-network-isolation.lua (1955-chrn) — a podman build argv never pairs

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1385-h6uz, order:2233-vxu9
 --
 -- Pins images/default/opencode-tool-start-follower.sh: the prompted opencode

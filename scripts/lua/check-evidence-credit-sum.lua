@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2997-fh7r, spec:methodology-accountability
 --
 -- check-evidence-credit-sum.lua — the evidence credits of a requirement add up

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1592-idmu, spec:ci-release
 -- @env TILLANDSIAS_PLAN_BIN
 -- @env TILLANDSIAS_SCRIPT_RUNNER_BIN

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2248-zcqh, order:1916-tsel
 --
 -- test-gate-changed-intake.lua — pins `scripts/gate-changed.sh --intake`, the

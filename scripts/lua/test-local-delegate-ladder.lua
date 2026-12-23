@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1834-ujsf, spec:local-coding-delegation, order:2330-sn77
 --

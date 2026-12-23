@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:forge-environment-discoverability, order:2207-vswc
 --
 -- test-mcp-server-resilience.lua — PORTED from test-mcp-server-resilience.sh

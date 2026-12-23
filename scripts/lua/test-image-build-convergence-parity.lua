@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR
 -- @trace order:2765-38p7, spec:init-incremental-builds, spec:litmus-framework
 --

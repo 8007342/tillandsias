@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1284-jf86, order:900-z3kv, order:2378-hcxg
 --

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:host-state-lifecycle, order:1559-sqzp, order:1437-3iux, order:2205-cepb
 --
 -- test-installer-reset-kind.lua — PORTED from test-installer-reset-kind.sh

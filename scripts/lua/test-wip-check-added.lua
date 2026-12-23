@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:2806-gfdp, order:1367-2sbc
 -- inputs: crates/tillandsias-plan/src/main.rs scripts/lua/check-wip-added-fragments.lua scripts/hooks/pre-push-local-gate.sh scripts/gate-stamp.sh scripts/plan-lane-paths.txt scripts/plan-binary-probe.sh lib/lua/common/

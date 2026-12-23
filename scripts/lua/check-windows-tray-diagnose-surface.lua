@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:windows-native-tray, order:624-cf9f, order:2306-3hr6
 -- @env TRAY_DIAGNOSE_FIXTURE_FILE TRAY_DIAGNOSE_WINDOWS_USERS OS WSLENV
 -- check-windows-tray-diagnose-surface.lua (ported from the .sh): the Windows tray's diagnostic surface is asserted by

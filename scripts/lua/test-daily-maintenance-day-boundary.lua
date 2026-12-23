@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:895-j8ag, order:2375-ch7i, order:801-qasc, order:2674-49rr
 --
 -- test-daily-maintenance-day-boundary.lua — the daily-maintenance gate's day boundary is

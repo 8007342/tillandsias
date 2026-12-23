@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2823-myv4
 --
 -- test-opencode-tui-defaults.lua — the OpenCode and Local Models lanes open

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2215-beb5, order:1242-4x53, order:880-tdwn, spec:methodology-accountability
 -- @env CARGO_TARGET_DIR
 -- @env RUSTFLAGS
