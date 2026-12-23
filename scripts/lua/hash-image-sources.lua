@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PWD
 -- @trace spec:init-incremental-builds, order:2924-5j9m
 --

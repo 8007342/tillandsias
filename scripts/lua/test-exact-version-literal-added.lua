@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:968-uhzg, order:2305-zm8j, spec:methodology-accountability
 --
 -- test-exact-version-literal-added.lua — drives

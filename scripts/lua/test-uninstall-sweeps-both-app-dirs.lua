@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1365-tjav, order:1401-p3k7, order:2109-umac
 --
 -- test-uninstall-sweeps-both-app-dirs.lua — fixture for the macOS uninstall

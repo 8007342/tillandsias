@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME OS SYSTEMROOT
 -- @trace order:1004-vsh2, order:1055-6yp8, order:2343-3ch4
 --

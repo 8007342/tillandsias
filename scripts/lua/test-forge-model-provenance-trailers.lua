@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2886-qv5i, spec:forge-git-identity-anonymization
 --
 -- test-forge-model-provenance-trailers.lua — every agent commit in a forge says which

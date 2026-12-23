@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:850-bif2, spec:accel-capability-probe, order:1125-wi4d, order:1546-b8ba, order:2898-habu
 -- @env LOCALAPPDATA TILLANDSIAS_HEADLESS_BIN TILLANDSIAS_HOST_KIND
 -- @env-profile podman

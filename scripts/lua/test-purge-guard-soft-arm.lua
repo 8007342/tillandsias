@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace spec:host-state-lifecycle, order:1559-2uw3, order:1437-3iux
 --
