@@ -1,0 +1,28 @@
+packets:
+  - packet_id: merge-hook-licence-check-calls-windows-timeout-exe
+    order: 3061-kvuj
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.6
+    pickup_role: windows
+    capability_tags: [hooks, bash-policy, windows]
+    related: [2094-h3rq]
+    title: "The pre-merge hook's licence-PR check runs bare `timeout`, which is TIMEOUT.EXE on Windows, so every agent merge there is refused"
+    context: |
+      Found by yolanda, 2026-12-23, merging a macron.dev PR (a plain content PR, not a licence PR). Refusal, verbatim:
+        refused:bash-policy:no-agent-merge
+        why: `gh pr merge 4`: the hook could not resolve the pull request's head to rule out a licence PR (gh exited 1 ERROR: Invalid syntax. Default option is not allowed more than '1' time(s).
+        Type "TIMEOUT /?" for usage.); it fails closed (2094-h3rq)
+      Cause: crates/tillandsias-plan/src/bash_policy.rs resolve_merges spawns Command::new("timeout").arg("10").arg(gh)...
+      On Windows that resolves to C:\Windows\System32\timeout.exe (a pause command), which rejects the arguments, so the
+      lookup always errors and the hook fails closed. A Linux host passed the same PR's check and merged it.
+      Fail-closed is right; the lookup is what is broken. Every Windows agent merge is refused.
+    next_action: "Bound the gh call inside Rust (spawn, then wait with a 10 s deadline and kill), not through an external timeout, so it works the same on every OS. Keep the fail-closed path. Test: a stub gh that sleeps past the deadline is refused; a stub that prints a non-licence head is allowed; both on Windows."
+    exit_criteria:
+      - "on a Windows host, `gh pr merge <n>` of a non-licence PR passes the hook, and a licence PR is still refused"
+      - "a gh lookup slower than 10 s is still bounded and fails closed"
+    verifiable_closure: "the two stub-gh tests, run on Windows and Linux"
+    unscoreable: "needs a Windows host for the first criterion"
+    events:
+    - {type: filed, ts: "2026-12-23T02:06:48Z", host: yolanda, summary: "filed at the coordinator's request; not claimed, yolanda is at WIP 3 of 3"}
