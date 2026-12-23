@@ -1,5 +1,5 @@
 -- @trace order:2007-uvtl
--- @env PATH
+-- @env PATH HOME
 --
 -- test-uv-venv-survives-forge-replacement.lua — a venv on the persistent
 -- project cache keeps a working bin/python when the forge container (and so
@@ -29,9 +29,20 @@ local ROOT = text.trim(top.stdout or "")
 if top.status ~= "exited" or top.code ~= 0 or ROOT == "" then
     verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer")
 end
+-- 3062-ww63: a preflight that starts from a bare PATH still finds the uv the
+-- installer put in ~/.local/bin or ~/.cargo/bin; only a host with none is could-not-run.
+local HOMEDIR = env.get("HOME") or ""
 local uvv = sh({ "uv", "--version" })
+if (uvv.status ~= "exited" or uvv.code ~= 0) and HOMEDIR ~= "" then
+    for _, dir in ipairs({ HOMEDIR .. "/.local/bin", HOMEDIR .. "/.cargo/bin" }) do
+        local cand = sh({ dir .. "/uv", "--version" })
+        if cand.status == "exited" and cand.code == 0 then
+            PATH = dir .. ":" .. PATH; uvv = cand; break
+        end
+    end
+end
 if uvv.status ~= "exited" or uvv.code ~= 0 then
-    verdict.could_not_run(NAME, "uv is not on PATH")
+    verdict.could_not_run(NAME, "uv is not on PATH, nor in ~/.local/bin or ~/.cargo/bin (install uv, or put it on PATH)")
 end
 
 local failed, passed = {}, 0
