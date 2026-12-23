@@ -226,6 +226,7 @@ Illustration only, using the planning fleet of 15 hosts from
 | 1 % (the 2026-11-06 soft goal) | 1,000 | about 302 min | 10 | fewer than 1 |
 | 5 % (the 2026-11-06 hard limit) | 5,000 | about 60 min | 50 | about 3 |
 | 50 % | 50,000 | about 6 min | 500 | about 33 |
+| **60 % (operator ruling 2026-12-23, the starting value)** | 60,000 | about 5 min | 600 | 40 |
 
 The first row shows why the question must be asked: at the 2026-11-06 soft
 goal a host may write less than once a day, which is not message passing. The
@@ -434,9 +435,11 @@ change.
 
 ## 12. Open questions for the operator
 
-1. **The quota share.** On 2026-11-06 you set "soft under 1 %, hard 5 %" of
-   each free quota. At 1 % a host may write less than once a day (§5d). What
-   share of the KV free allowance may message passing use?
+1. **The quota share. ANSWERED 2026-12-23:** the operator set 60 % of the KV
+   free allowance as the starting share for message passing, superseding the
+   2026-11-06 "soft under 1 %, hard 5 %" for this use only, and to be lowered
+   from OpenTelemetry measurements once runtime results exist. The limits
+   table (§8) starts at 60 %; a task lowers it from measured traffic.
 2. **The read interval.** Is a host reading each peer's document once an hour
    acceptable? Is anything faster (the 5 % row needs about 60 minutes for 15
    hosts) approved?
