@@ -93,7 +93,7 @@ local lua_n = 0
 for _, p in ipairs(changed) do
     if p:find("%.lua$") and fs.exists(at(p)) then
         lua_n = lua_n + 1
-        local f, err = load(fs.read(at(p)) or "", "@" .. p)
+        local f, err = load(((fs.read(at(p)) or ""):gsub("^#!", "--")), "@" .. p)
         if not f then problems[#problems + 1] = "lua-parse:" .. tostring(err) end
     end
 end

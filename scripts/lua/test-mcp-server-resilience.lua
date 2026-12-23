@@ -9,12 +9,14 @@
 -- mid-session, the client saw "MCP error -32000: Connection closed", and every
 -- project-info tool deregistered for the rest of the session.
 --
--- Usage: script run scripts/lua/test-mcp-server-resilience.lua sigpipe|malformed
+-- Usage: script run scripts/lua/test-mcp-server-resilience.lua [sigpipe|malformed]
+-- With no mode, both run (3062-mydu).
 -- The servers run from the checkout (cwd), stdin fed by the runner.
 --
 -- GRAMMAR (the verdict, last line):
 --   ok:project-info-survives-sigpipe
 --   ok:mcp-servers-survive-malformed-line
+--   ok:mcp-server-resilience:both-modes   (no mode given)
 --   fail:<detail>   (exit 1)
 
 local PROJECT_INFO = "images/default/config-overlay/mcp/project-info.sh"
@@ -32,7 +34,7 @@ local function serve(server, requests)
     return proc.run{ argv = { "bash", server }, stdin = requests, timeout_ms = 120000 }
 end
 
-if MODE == "sigpipe" then
+local function sigpipe()
     -- A fixture long enough that `tail -n +100 | head -n 5` leaves tail tens
     -- of thousands of lines still to write when head exits — the
     -- guaranteed-SIGPIPE window that killed the live server.
@@ -47,9 +49,10 @@ if MODE == "sigpipe" then
     local o = r.stdout or ""
     if not o:find('"id":1', 1, true) then fail("first-request-unanswered") end
     if not o:find('"id":2', 1, true) then fail("followup-request-unanswered") end
-    cleanup()
-    verdict.emit("ok:project-info-survives-sigpipe", 0)
-elseif MODE == "malformed" then
+    return "ok:project-info-survives-sigpipe"
+end
+
+local function malformed()
     local req = 'this is not json\n{"jsonrpc":"2.0","id":7,"method":"tools/list"}\n'
     for _, server in ipairs({ PROJECT_INFO, FORGE_PLAN }) do
         local base = server:match("([^/]+)$")
@@ -57,7 +60,20 @@ elseif MODE == "malformed" then
         if r.code ~= 0 then fail(base .. "-died-on-malformed-line-rc-" .. tostring(r.code)) end
         if not (r.stdout or ""):find('"id":7', 1, true) then fail(base .. "-no-reply-after-malformed-line") end
     end
+    return "ok:mcp-servers-survive-malformed-line"
+end
+
+if MODE == "sigpipe" or MODE == "malformed" then
+    local v = (MODE == "sigpipe") and sigpipe() or malformed()
     cleanup()
-    verdict.emit("ok:mcp-servers-survive-malformed-line", 0)
+    verdict.emit(v, 0)
+elseif MODE == "" then
+    -- 3062-mydu: a bare run, as preflight-fixtures-default-target makes it,
+    -- runs both modes rather than reading its own usage line as red.
+    local a, b = sigpipe(), malformed()
+    out.line(a)
+    out.line(b)
+    cleanup()
+    verdict.emit("ok:mcp-server-resilience:both-modes", 0)
 end
 fail("usage-sigpipe-or-malformed")

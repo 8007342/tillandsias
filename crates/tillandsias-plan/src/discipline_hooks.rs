@@ -391,7 +391,7 @@ pub fn run_hook(root: &Path, event: &str, git_args: &[String]) -> i32 {
         }
         lua.globals().set("arg", arg).map_err(|e| e.to_string())?;
         let values: mlua::MultiValue = lua
-            .load(&source)
+            .load(crate::script_run::shebang_as_comment(&source).as_ref())
             .set_name(format!("={name}"))
             .eval()
             .map_err(|e| e.to_string())?;

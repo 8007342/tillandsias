@@ -135,11 +135,13 @@ def main(argv):
         return 0 if argv else 2
     if argv != ["check"]:
         sys.stderr.write(f"refused:{TOOL}:usage: only `check` is supported\n")
+        sys.stderr.write("remedy: run `tillandsias-trust check` instead\n")
         return 2
     try:
         return check()
     except Refusal as r:
         sys.stderr.write(f"refused:{TOOL}:{r.reason}: {r.detail}\n")
+        sys.stderr.write(f"remedy: `{TOOL} --help` says what each reason means and what to run instead\n")
         return 2
 
 
