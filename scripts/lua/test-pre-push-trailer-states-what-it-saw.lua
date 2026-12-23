@@ -36,7 +36,10 @@ local function has(s, x) return s:find(x, 1, true) ~= nil end
 -- (preflight-fixtures-default-target refused exactly that, run 311).
 local PB = fixture.plan_binary()
 if PB == "" then T:refuse("no-plan-binary: build target/release/tillandsias-plan in this checkout") end
-local PBENV = { TILLANDSIAS_PLAN_BIN = PB, TILLANDSIAS_SCRIPT_RUNNER_BIN = PB }
+-- The hook stops first on a host whose remote probe answers unreachable (2239-rmun),
+-- so a landing host with no reach to the remote never got to the trailer (run 396).
+-- The subject here is the trailer, not reach: skip the probe, the hook's own way out.
+local PBENV = { TILLANDSIAS_PLAN_BIN = PB, TILLANDSIAS_SCRIPT_RUNNER_BIN = PB, TILLANDSIAS_SKIP_REMOTE_PROBE = "1" }
 
 T:must{ "git", "-C", ROOT, "worktree", "add", "--no-checkout", "--detach", "-q", WT, "HEAD", timeout_ms = 120000 }
 -- lib/lua too: the hook runs Lua checkers (check-scorable-obligation-added since 2790-nnae) that require common.*

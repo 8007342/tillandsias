@@ -85,6 +85,14 @@
 --  28 LEAN-NOT-STARTED neither run starts lean-mcp (a planted one leaves a mark)
 --  29 LEAN-DROPS   a Lean project whose AGENTS.md leaves no room gives up the
 --               servers in drop_order; windows-small keeps lean off
+-- Order 3001-5ccz (a project's roles, as `roles render` writes them):
+--  30 ROLES-COUNTED linux: a role's name and purpose are in the first turn of
+--               every agent that may call it, and of no other
+--  31 ROLES-FIRST over budget on either slim tier the local roles go before any
+--               other piece, and the config is then the one without roles
+--  32 ROLES-AS-DECLARED a role keeps its own prompt and tool list on a slim
+--               tier; one whose MCP server the tier switches off is left out
+--  33 ROLES-OWN-TURN a role is measured by the tools it declares
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-first-turn-guard.lua
 -- Verdict: ok:router-first-turn-guard:<n> arms | violation:router-first-turn-guard:<n>-failed
@@ -198,6 +206,7 @@ async function promptRun(name, opts = {}) {
   if (opts.agentsMd) writeFileSync(`${proj}/AGENTS.md`, opts.agentsMd);
   if (opts.lean != null) { mkdirSync(`${proj}/${opts.lean}`, { recursive: true }); writeFileSync(`${proj}/${opts.lean}/lean-toolchain`, "leanprover/lean4:v4.37.1\n"); }
   if (opts.leanCmd) cfg.mcp.lean.command = [opts.leanCmd];
+  if (opts.agentRoles) { Object.assign(cfg.agent, opts.agentRoles); writeFileSync(`${dir}/${tag}/agent-roles.json`, JSON.stringify({ agent: opts.agentRoles })); }
   writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
   const before = readFileSync(file, "utf8");
   const env = { ...process.env, OPENCODE_ROUTER_ROLES_FILE: opts.roles || rolesPath, OPENCODE_ROUTER_HOST_PROFILE: name,
@@ -215,7 +224,7 @@ async function promptRun(name, opts = {}) {
   let sub = null; try { sub = JSON.parse(readFileSync(`${dir}/${tag}/first-turn-subagent.json`, "utf8")); } catch {}
   // 2918-hy7e: what the step changed, apart from the delegate sub-agents.
   const rest = c => JSON.stringify({ ...c, agent: Object.fromEntries(Object.entries(c.agent).filter(([, a]) => !/\/delegate$/.test(a?.model || ""))) });
-  return { name, note, sub, subPath: `${dir}/${tag}/first-turn-subagent.json`, rest_unchanged: rest(gen) === rest(JSON.parse(before)),
+  return { name, note, gen: opts.keep ? gen : undefined, by_agent: Object.fromEntries((m.agents || []).map(a => [a.agent, a.tokens])), sub, subPath: `${dir}/${tag}/first-turn-subagent.json`, rest_unchanged: rest(gen) === rest(JSON.parse(before)),
     delegate_permission: gen.agent["lemon-delegate"]?.permission || {}, measure: m, unchanged: readFileSync(file, "utf8") === before, instructions: (gen.instructions || []).length,
     deferPath: `${dir}/${tag}/first-turn-defer.json`, task: local.filter(a => a.permission?.task !== "deny").length, tools_by: Object.fromEntries(Object.entries(gen.agent).filter(([, a]) => /^lemonade/.test(a?.model || ""))
       .map(([k, a]) => [k, { experts: a.permission?.["forge-plan_experts_retrieve"] !== "deny", task: a.permission?.task !== "deny" }])),
@@ -262,6 +271,29 @@ out.lean = {
   small: await promptRun("windows-small", { leanCmd, lean: "." }),
   started: existsSync(`${dir}/lean-started`),
 };
+// 3001-5ccz: the roles of a project, in the form `roles render` gives them.
+const role = (purpose, allow) => ({ description: purpose, mode: "subagent", model: "lemonade-router/delegate",
+  permission: { "*": "deny", ...Object.fromEntries(allow.map(t => [t, "allow"])), task: { "*": "deny" } }, prompt: "ROLE-PROMPT find it.\n", steps: 4 });
+{
+  const purpose = "Finds lemmas. ".repeat(60), finder = { "lemon-finder": role(purpose, ["read", "grep", "glob"]) };
+  const same = (a, b) => JSON.stringify(a.gen) === JSON.stringify(b.gen);
+  const R = out.roles = { cost: Math.floor(purpose.length / 3) };
+  const plain = await promptRun("linux", { keep: true }), with1 = await promptRun("linux", { keep: true, agentRoles: finder });
+  R.plain = plain.by_agent; R.with1 = with1.by_agent; R.with1_dropped = with1.dropped;
+  const cloud = await promptRun("linux", { agentRoles: { "cloud-finder": { ...finder["lemon-finder"], model: "opencode/big-pickle" } } });
+  R.cloud = cloud.by_agent;
+  // Enough purposes to go over the budget; without them it fits.
+  const many = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`lemon-r${i}`, role("Proves one lemma. ".repeat(600), ["read"])]));
+  R.first = [];
+  for (const name of ["linux", "windows-small"]) {
+    const q = await promptRun(name, { keep: true, agentRoles: many }), none = await promptRun(name, { keep: true });
+    R.first.push({ name, dropped: q.dropped, same: same(q, none), tokens: q.worst.tokens, budget: q.budget, note: q.note });
+  }
+  const prover = { "lemon-prover": role("Proves.", ["read", "lean_*"]) };
+  const small = await promptRun("windows-small", { keep: true, agentRoles: { ...finder, ...prover } });
+  R.kept = JSON.stringify(small.gen.agent["lemon-finder"]) === JSON.stringify(finder["lemon-finder"]);
+  R.small = { agents: Object.keys(small.gen.agent), note: small.note, dropped: small.dropped };
+}
 // 15: the router applies the launch's deferral to a local turn (stale file too).
 async function deferTurn(q) {
   const agents = readFileSync(`${q.proj}/AGENTS.md`, "utf8");
@@ -561,6 +593,34 @@ arm("28 LEAN-NOT-STARTED the launch step never starts lean-mcp", L.started == fa
 arm("29 LEAN-DROPS over budget the Lean server goes with the others in drop_order; windows-small keeps it off",
     tok(L.full) <= (tonumber((L.full or {}).budget) or 0) and table.concat((L.full or {}).dropped or {}, " "):find("mcp:lean", 1, true) ~= nil
         and L.full.lean_on == false and L.small ~= nil and L.small.lean_on == false, table.concat((L.full or {}).dropped or {}, " ") .. " " .. tok(L.full))
+
+local R = r.roles or {}
+local callers, counted_bad = 0, {}
+for agent, n in pairs(R.plain or {}) do
+    local d, may = ((R.with1 or {})[agent] or 0) - n, agent:find("^local%-") or agent:find("^lemon%-") or agent:find("^Router ")
+    if agent == "lemon-experts" then may = nil end
+    if may and d >= R.cost and d < R.cost + 30 then callers = callers + 1
+    elseif may or d ~= 0 then counted_bad[#counted_bad + 1] = agent .. ":+" .. d end
+    if not agent:find("^local%-") and (R.cloud or {})[agent] ~= n then counted_bad[#counted_bad + 1] = agent .. ":cloud-counted" end
+end
+arm("30 ROLES-COUNTED linux: a role's name and purpose are in the first turn of every agent that may call it, and of no other",
+    callers >= 4 and #counted_bad == 0 and #(R.with1_dropped or { 1 }) == 0, "cost " .. tostring(R.cost) .. " callers " .. callers .. " " .. table.concat(counted_bad, " "))
+local first_bad = {}
+for _, q in ipairs(R.first or {}) do
+    if table.concat(q.dropped, ",") ~= "roles" or not q.same or q.tokens > q.budget then
+        first_bad[#first_bad + 1] = q.name .. " dropped=" .. table.concat(q.dropped, ",") .. " same=" .. tostring(q.same) .. " " .. q.tokens .. "/" .. q.budget
+    end
+end
+arm("31 ROLES-FIRST over budget on either slim tier the local roles go before any other piece, and nothing else changes",
+    #(R.first or {}) == 2 and #first_bad == 0, table.concat(first_bad, " | "))
+local RS = R.small or {}
+arm("32 ROLES-AS-DECLARED windows-small: a role keeps its own prompt and tools; one that needs the Lean server it switches off is left out with its reason",
+    R.kept == true and has(RS.agents, "lemon-finder") and not has(RS.agents, "lemon-prover") and #(RS.dropped or { 1 }) == 0
+        and (RS.note or ""):find("note:agent-role:prover:unavailable:tool-not-in-lane:mcp:lean", 1, true) ~= nil,
+    "kept=" .. tostring(R.kept) .. " agents=" .. table.concat(RS.agents or {}, ",") .. " " .. tostring(RS.note))
+local own, coder = (R.with1 or {})["lemon-finder"], (R.plain or {})["lemon-coder"]
+arm("33 ROLES-OWN-TURN a role is measured by the tools it declares, not by every tool of the lane",
+    own ~= nil and coder ~= nil and own < coder - 3000, tostring(own) .. " vs lemon-coder " .. tostring(coder))
 
 if #failed > 0 then
     out.line("remedy: agentModels() in images/default/opencode-router.mjs and the first-turn block of opencode_router_limits in images/default/lib-local-models.sh; a profile no model can serve names why in first_turn_exempt")

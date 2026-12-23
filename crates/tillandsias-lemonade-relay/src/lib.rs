@@ -1709,8 +1709,34 @@ impl Relay {
             _ => None,
         };
         let mut seen: Vec<u8> = Vec::new();
+        // 3010-7cev: Lemonade is silent while it reads a long prompt, so a
+        // caller that left is seen on its own side, not at the next write. Its
+        // end of stream counts as leaving; dropping `upstream` stops the turn.
+        let mut extra = [0u8; 1024];
         loop {
-            match tokio::time::timeout(idle, upstream.read(&mut chunk)).await {
+            let read = async {
+                loop {
+                    tokio::select! {
+                        biased;
+                        got = upstream.read(&mut chunk) => return Some(got),
+                        more = guest.read(&mut extra) => {
+                            // Bytes after the request are ignored, as before.
+                            if !matches!(more, Ok(n) if n > 0) {
+                                return None;
+                            }
+                        }
+                    }
+                }
+            };
+            let got = match tokio::time::timeout(idle, read).await {
+                Ok(None) => {
+                    tracing::info!(%lane, route, "lemonade relay: caller left; request dropped");
+                    break;
+                }
+                Ok(Some(got)) => Ok(got),
+                Err(e) => Err(e),
+            };
+            match got {
                 Ok(Ok(0)) => break,
                 Ok(Ok(n)) => {
                     if std::mem::take(&mut first)

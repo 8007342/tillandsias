@@ -289,8 +289,6 @@ mod experts_probe_host;
 mod npu_placement;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.
 pub mod engine_slots;
-// @trace spec:inference-policy-router: Workload-class policy router and fallback chains.
-pub mod policy_router;
 // @trace order:1505-iky3 — every name Tillandsias mints for Cloudflare (Zero
 // Trust team, virtual network, participant, hostname route, OAuth App),
 // normalized to one alphabet and minted from one canonical table. Pure, no
@@ -308,6 +306,8 @@ pub mod cloudflare_oauth;
 // storing through the 1505-iysn Vault functions. Needs Vault, so `vault`-gated.
 #[cfg(feature = "vault")]
 mod cloudflare_login;
+#[cfg(any(feature = "vault", test))]
+mod mesh_login;
 // @trace order:2080-dhzf — `--huggingface-login [--via device|paste]` and
 // `--huggingface-logout`: the device grant over cloudflare_oauth's core, or a
 // pasted token; stored only in Vault. Needs Vault, so `vault`-gated.
@@ -317,6 +317,15 @@ mod huggingface_login;
 // fleet message bus (fsync-then-ack between lane mailboxes, attribution by
 // mount, TTL sweep, wake socket) and the per-forge lane mount. No network.
 pub mod msg_serve;
+// Order 3009-tau8: Mesh node up/down/address-changed lines on msg-events.sock.
+mod mesh_events;
+// @trace order:1506-32k5 — `--msg-serve --mint [--rotate]`, `--accept-once`,
+// `--dial-once`: the host's X25519 static in its own Vault, the peer record in
+// plan/fleet/peers/, and the Noise XX session pinned to that directory.
+pub mod msg_identity;
+// @trace order:3006-bqxi: one fleet host's models offered to another, over a
+// stream pinned to the same peer directory. Nothing calls it yet.
+mod fleet_link;
 
 pub(crate) const VERSION: &str = include_str!("../../../VERSION");
 
@@ -512,6 +521,15 @@ fn main() {
     // argument, which might be a pasted code), runs on the HOST binary (no
     // container, no singleton) and stores only through the 1505-iysn Vault
     // store. Also listed in known_flags below, per the five-sites rule.
+    // Order 3009-tau8: dispatched early like --cloudflare-login; the node
+    // token is read with echo off and stored only in Vault.
+    #[cfg(feature = "vault")]
+    if user_args
+        .iter()
+        .any(|a| a == "--mesh-login" || a == "--mesh-logout" || a == "--mesh-status")
+    {
+        std::process::exit(mesh_login::run_cli(&user_args));
+    }
     if user_args
         .iter()
         .any(|a| a == "--cloudflare-login" || a == "--cloudflare-logout")
@@ -1301,6 +1319,12 @@ fn main() {
         // here too so no reorder can make them `Unsupported option`.
         "--cloudflare-login",
         "--cloudflare-logout",
+        // Order 3009-tau8: dispatched early (mesh_login::run_cli).
+        "--mesh-login",
+        "--mesh-logout",
+        "--mesh-status",
+        "--accept-image-terms",
+        "--replace-token",
         // Order 2080-dhzf: dispatched early (huggingface_login::run_cli).
         "--huggingface-login",
         "--huggingface-logout",
@@ -1318,6 +1342,12 @@ fn main() {
         // too so no reorder can make it `Unsupported option`.
         "--msg-serve",
         "--once",
+        // Order 1506-32k5: msg_serve::run_cli parses these itself.
+        "--mint",
+        "--rotate",
+        "--accept-once",
+        "--dial-once",
+        "--peers",
         "--refresh-github-token",
         "--github-refresh",
         "--claude-login",
@@ -2305,6 +2335,8 @@ fn print_usage(version: &str) {
     println!("       tillandsias --github-login [--with-token] [--debug]");
     println!("       tillandsias --cloudflare-login [--via device|loopback|qr|paste] [--debug]");
     println!("       tillandsias --msg-serve [--once]");
+    println!("       tillandsias --msg-serve --mint [--rotate] [--peers DIR]");
+    println!("       tillandsias --msg-serve --accept-once ADDR|--dial-once ADDR [--peers DIR]");
     println!("       tillandsias --cloudflare-logout [--debug]");
     println!("       tillandsias --huggingface-login [--via device|paste] [--debug]");
     println!("       tillandsias --huggingface-logout [--debug]");
@@ -2321,14 +2353,18 @@ fn print_usage(version: &str) {
     println!("       tillandsias --reset-guest [--debug]");
     println!("       tillandsias --reset-state [--debug]");
     println!("       tillandsias --stop-all");
-    println!("       tillandsias --opencode <project> [--prompt <text>] [--debug|--diagnostics]");
-    println!("       tillandsias --codex <project> [--debug|--diagnostics]");
-    println!("       tillandsias --claude <project> [--no-remote-control] [--debug|--diagnostics]");
-    println!("       tillandsias --bash <project> [--debug|--diagnostics]");
-    println!("       tillandsias --copilot <project> [--debug|--diagnostics]");
-    println!("       tillandsias --local-models <project> [--debug|--diagnostics]");
     println!(
-        "       tillandsias --opencode-web <project> [--prompt <text>] [--debug|--diagnostics]"
+        "       tillandsias --cloud <owner>/<repo> --opencode [--prompt <text>] [--debug|--diagnostics]"
+    );
+    println!("       tillandsias --cloud <owner>/<repo> --codex [--debug|--diagnostics]");
+    println!(
+        "       tillandsias --cloud <owner>/<repo> --claude [--no-remote-control] [--debug|--diagnostics]"
+    );
+    println!("       tillandsias --cloud <owner>/<repo> --bash [--debug|--diagnostics]");
+    println!("       tillandsias --cloud <owner>/<repo> --copilot [--debug|--diagnostics]");
+    println!("       tillandsias --cloud <owner>/<repo> --local-models [--debug|--diagnostics]");
+    println!(
+        "       tillandsias --cloud <owner>/<repo> --opencode-web [--prompt <text>] [--debug|--diagnostics]"
     );
     println!("       tillandsias --observatorium <project> [--port <port>]");
     println!("  --headless     Run in headless mode (no UI)");
@@ -2417,7 +2453,10 @@ fn print_usage(version: &str) {
     println!(
         "  --msg-serve    Run the same-host mover of the fleet message bus in the foreground: deliver every lane's outbox \
          into the destination lanes on this host, ack after fsync, sweep at TTL (the tray runs one itself). \
-         --once: one pass and one sweep, then exit"
+         --once: one pass and one sweep, then exit. \
+         --mint [--rotate]: generate this host's X25519 message identity into its own Vault \
+         (secret/fleet/msg/static) and write plan/fleet/peers/<host>.yaml; without --rotate an existing key is kept. \
+         --accept-once/--dial-once ADDR: one Noise XX session pinned to the peer directory (--peers DIR)"
     );
     println!(
         "  --refresh-github-token Refresh GitHub OAuth access token using refresh token in Vault"
@@ -3134,6 +3173,12 @@ fn image_specs(root: &Path, image_name: &str) -> Result<(PathBuf, PathBuf), Stri
         // 2959-c7x8: the opt-in Lean 4 toolchain. Not an INIT image: built on
         // the forge's first `lean`, `lake` or `lean-mcp` (toolchain_exec::prepare).
         "lean" => "images/lean",
+        // 3037-sp91: the opt-in Blender (bpy) toolchain. Not an INIT image:
+        // built on the forge's first `blender-python` (toolchain_exec::prepare).
+        "blender" => "images/blender",
+        // 3009-tau8: the Mesh firewall (nftables only). Not an INIT image:
+        // built on the first `--mesh-login`.
+        "mesh-fw" => "images/mesh-fw",
         // 1874-b9tg: local image generation. Not an INIT image: built on
         // first use through ensure_image_exists.
         "imagegen" => "images/imagegen",
@@ -4112,8 +4157,46 @@ fn downgrade_refusal() -> Option<String> {
             );
             None
         }
-        DowngradeVerdict::Refuse { app, image, tag } => Some(refusal_message(&app, &image, &tag)),
+        DowngradeVerdict::Refuse { app, image, tag } => {
+            // 3028-6aee: name every newer tag with what clears it.
+            let tags = tillandsias_image_tags();
+            let held: Vec<(String, Vec<String>)> =
+                tillandsias_core::version_guard::newer_tags(VERSION.trim(), &tags)
+                    .into_iter()
+                    .map(|t| {
+                        let users = containers_using_image(&t);
+                        (t, users)
+                    })
+                    .collect();
+            Some(format!(
+                "{}{}",
+                refusal_message(&app, &image, &tag),
+                tillandsias_core::version_guard::stray_tag_advice(&held)
+            ))
+        }
     }
+}
+
+/// 3028-6aee: every container (running or not) created from `image`. A
+/// podman that cannot answer counts as a user, so untag is never offered on
+/// a guess.
+fn containers_using_image(image: &str) -> Vec<String> {
+    let filter = format!("ancestor={image}");
+    let Ok(out) = podman_cmd_sync()
+        .args(["ps", "-a", "--filter", &filter, "--format", "{{.Names}}"])
+        .output_bounded(OperationKind::Inspect.default_budget())
+    else {
+        return vec!["(podman did not answer)".into()];
+    };
+    if !out.status.success() {
+        return vec!["(podman did not answer)".into()];
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 pub(crate) fn ensure_image_exists(
@@ -4793,6 +4876,15 @@ fn lane_images_to_ensure<'a>(images: &[&'a str], no_local_inference: bool) -> Ve
         .copied()
         .filter(|i| !(no_local_inference && *i == "inference"))
         .collect()
+}
+
+/// 3009-tau8: the Mesh firewall image's tag, built on first use.
+#[cfg(feature = "vault")]
+pub(crate) fn mesh_fw_image(debug: bool) -> Result<String, String> {
+    let version = VERSION.trim();
+    let root = resolve_runtime_asset_root(version, debug)?;
+    ensure_versioned_images(&root, &["mesh-fw"], version, debug)?;
+    Ok(versioned_image_tag("mesh-fw", version))
 }
 
 fn ensure_versioned_images(
@@ -7955,6 +8047,14 @@ fn detect_inference_tier() -> &'static str {
         if rocm {
             return "gpu-rocm";
         }
+        // ORDER 3026-fpsa: an AMD GPU needs no ROCm userspace for the Vulkan
+        // lane (SLOT-4; the image ships Vulkan, 917-zkge). Measured on yoga
+        // 2026-12-21: Silverblue, no rocminfo, a Radeon 840M on amdgpu, and
+        // this function answered `cpu`, so /dev/dri was never delivered and
+        // Lemonade refused its Vulkan backend ("must be one of: auto, cpu").
+        if amdgpu_render_node_present(Path::new("/sys/class/drm")) {
+            return "gpu-vulkan";
+        }
         // NOTHING ACCELERATED WAS OBSERVED. Before answering "cpu", separate the
         // two things that answer would conflate: "this machine has no
         // accelerator" and "this binary has no probe for the accelerator this
@@ -7981,11 +8081,26 @@ fn detect_inference_tier() -> &'static str {
     }
 }
 
+/// 3026-fpsa: a DRM render node (`renderD*` under `drm`, normally
+/// /sys/class/drm) whose device is bound to the amdgpu driver.
+fn amdgpu_render_node_present(drm: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(drm) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        e.file_name().to_string_lossy().starts_with("renderD")
+            && std::fs::read_link(e.path().join("device/driver"))
+                .ok()
+                .and_then(|t| t.file_name().map(|n| n == "amdgpu"))
+                .unwrap_or(false)
+    })
+}
+
 /// Order 392 & Order 480: the tier agents are TOLD must match what the container
 /// ACTUALLY runs, not just the hardware. Retained as the derived `legacy_tier`
 /// field in capabilities.json per spec:accel-capability-probe.
 // @trace spec:accel-capability-probe
-// @trace spec:inference-policy-router: Hardware-aware tier routing and fallback chain.
+// @trace spec:inference-policy-router: Hardware-aware tier choice.
 fn effective_inference_tier() -> &'static str {
     // 2283-u8m6: a GPU podman could not hand over is not delivered.
     if inference_gpu_withheld() {
@@ -9328,6 +9443,11 @@ fn build_inference_run_args(
                 "--device".into(),
                 "/dev/dri".into(),
             ]);
+        }
+        // 3026-fpsa: native Linux Vulkan (an amdgpu render node). WSL2's
+        // gpu-vulkan arrives through /dev/dxg below and has no /dev/dri.
+        "gpu-vulkan" if Path::new("/dev/dri").exists() => {
+            args.extend(["--device".into(), "/dev/dri".into()]);
         }
         _ => {}
     }
@@ -24293,9 +24413,19 @@ fn forge_src_high_water_mb(project_name: &str) -> Option<u32> {
 /// game`, its config lives only on `game`, and HEAD is `main`, so reading HEAD
 /// sized the tmpfs at the floor.
 fn forge_declared_src_mb(project_name: &str) -> Option<u32> {
+    let git = mirror_git(project_name);
+    let (branch, mb) = declared_src_mb_on_seed_branch(&git)?;
+    eprintln!(
+        "[tillandsias] [forge-launch] [forge] src_mb = {mb} read from the mirror's '{branch}'"
+    );
+    Some(mb)
+}
+
+/// One git command in the project's mirror container; stdout on success.
+fn mirror_git(project_name: &str) -> impl Fn(&[&str]) -> Option<String> {
     let container = format!("tillandsias-git-{project_name}");
     let repo = format!("/srv/git/{project_name}");
-    let git = |args: &[&str]| -> Option<String> {
+    move |args: &[&str]| -> Option<String> {
         let mut probe = podman_command();
         let mut argv: Vec<String> = vec![
             "exec".into(),
@@ -24307,12 +24437,20 @@ fn forge_declared_src_mb(project_name: &str) -> Option<u32> {
         argv.extend(args.iter().map(|a| a.to_string()));
         probe.args(argv);
         podman_command_output(probe, false).ok()
-    };
-    let (branch, mb) = declared_src_mb_on_seed_branch(&git)?;
-    eprintln!(
-        "[tillandsias] [forge-launch] [forge] src_mb = {mb} read from the mirror's '{branch}'"
-    );
-    Some(mb)
+    }
+}
+
+/// 3040-3hhg: the committed `.tillandsias/config.toml` on the branch the
+/// forge checks out (the same rule as `[forge] src_mb`), read from the mirror,
+/// so a forge cannot widen a declaration at runtime. `None` when there is no
+/// config or it does not parse.
+#[cfg(feature = "host-services")]
+pub(crate) fn project_config_from_mirror(
+    project_name: &str,
+) -> Option<tillandsias_core::config::ProjectConfig> {
+    let git = mirror_git(project_name);
+    let (_, text) = seed_branch_config_text(&git)?;
+    toml::from_str(&text).ok()
 }
 
 /// The integration and default branches named by a discipline seed, in the
@@ -24365,6 +24503,17 @@ fn discipline_seed_branch_candidates(seed: &str) -> Vec<String> {
 fn declared_src_mb_on_seed_branch(
     git: &dyn Fn(&[&str]) -> Option<String>,
 ) -> Option<(String, u32)> {
+    let (branch, text) = seed_branch_config_text(git)?;
+    let mb = toml::from_str::<tillandsias_core::config::ProjectConfig>(&text)
+        .ok()?
+        .forge?
+        .src_mb?;
+    Some((branch, mb))
+}
+
+/// The branch the forge checks out (see [`declared_src_mb_on_seed_branch`])
+/// and its `.tillandsias/config.toml` text.
+fn seed_branch_config_text(git: &dyn Fn(&[&str]) -> Option<String>) -> Option<(String, String)> {
     let exists =
         |b: &str| git(&["rev-parse", "--verify", "-q", &format!("refs/heads/{b}")]).is_some();
     let mut chosen = None;
@@ -24389,11 +24538,7 @@ fn declared_src_mb_on_seed_branch(
         })
         .unwrap_or_else(|| "HEAD".into());
     let text = git(&["show", &format!("{branch}:.tillandsias/config.toml")])?;
-    let mb = toml::from_str::<tillandsias_core::config::ProjectConfig>(&text)
-        .ok()?
-        .forge?
-        .src_mb?;
-    Some((branch, mb))
+    Some((branch, text))
 }
 
 /// The podman argv for [`forge_mirror_pack_size_kb`]: `count-objects -v`
@@ -25527,6 +25672,9 @@ mod studio_stages;
 // mcp_socket (1713-1dnx), so the VM guest's forges get `flutter` too.
 #[cfg(feature = "host-services")]
 mod toolchain_exec;
+// 3040-3hhg: project-declared service containers, beside the toolchains.
+#[cfg(feature = "host-services")]
+mod services;
 
 /// Spawn a terminal-launcher child and reap it on a detached thread.
 ///
@@ -29556,7 +29704,15 @@ mod tests {
 
         let tier = detect_inference_tier();
         assert!(
-            ["gpu-cuda", "gpu-rocm", "metal", "unmeasured", "cpu"].contains(&tier),
+            [
+                "gpu-cuda",
+                "gpu-rocm",
+                "gpu-vulkan",
+                "metal",
+                "unmeasured",
+                "cpu"
+            ]
+            .contains(&tier),
             "tier grammar violated: {tier}"
         );
         // Order 392: the EFFECTIVE tier is what agents/startup-context are
@@ -29591,8 +29747,12 @@ mod tests {
         );
         // 793-a8e7: an operator who opted in on a WSL2 host sees gpu-vulkan;
         // its arms are pinned in wsl2_vulkan_opt_in_is_explicit_and_needs_both_halves.
+        // 3026-fpsa: a native amdgpu host is gpu-vulkan as hardware.
         if effective == "gpu-vulkan" {
-            assert_eq!(tier, "cpu", "only a cpu host can be lifted to gpu-vulkan");
+            assert!(
+                tier == "cpu" || tier == "gpu-vulkan",
+                "only a cpu host is lifted to gpu-vulkan; got hardware tier {tier}"
+            );
         } else if tier == "gpu-cuda" && !nvidia_cdi_available() {
             assert_eq!(
                 effective, "cpu",
@@ -29674,6 +29834,37 @@ mod tests {
                 assert_eq!(engine_decode_floor(tier, c), None, "{tier} {c:?}");
             }
         }
+    }
+
+    /// ORDER 3026-fpsa: an amdgpu render node is the native Vulkan lane, with
+    /// no rocminfo needed. Another driver's node, a card node, or no node is not.
+    #[test]
+    #[cfg(unix)]
+    fn an_amdgpu_render_node_is_detected_without_rocminfo() {
+        use std::os::unix::fs::symlink;
+        let node = |root: &Path, name: &str, driver: &str| {
+            let dev = root.join(name).join("device");
+            std::fs::create_dir_all(&dev).unwrap();
+            symlink(
+                format!("../../../bus/pci/drivers/{driver}"),
+                dev.join("driver"),
+            )
+            .unwrap();
+        };
+        let amd = tempfile::tempdir().unwrap();
+        node(amd.path(), "card1", "amdgpu");
+        node(amd.path(), "renderD128", "amdgpu");
+        assert!(amdgpu_render_node_present(amd.path()));
+
+        let intel = tempfile::tempdir().unwrap();
+        node(intel.path(), "renderD128", "i915");
+        assert!(!amdgpu_render_node_present(intel.path()));
+
+        let card_only = tempfile::tempdir().unwrap();
+        node(card_only.path(), "card0", "amdgpu");
+        assert!(!amdgpu_render_node_present(card_only.path()));
+
+        assert!(!amdgpu_render_node_present(Path::new("/nonexistent/drm")));
     }
 
     /// ORDER 793-a8e7: the WSL2 Vulkan lane is an explicit opt-in. Without it
@@ -40676,15 +40867,14 @@ esac
         let _guard = env_lock();
         let home = ScratchHome::new();
         let lock = PathBuf::from(ca_dir()).join(".ca-generation.lock");
-        let (asked, held) = (home.path().join("asked"), home.path().join("held"));
+        let asked = home.path().join("asked");
         let stub = home.path().join("podman-stub");
         std::fs::write(
             &stub,
             format!(
-                "#!/bin/sh\n: > '{}'\n[ -d '{}' ] && : > '{}'\necho 'no such object' >&2\nexit 125\n",
-                asked.display(),
+                "#!/bin/sh\nif [ -d '{}' ]; then w=held; else w=free; fi\necho \"$w $*\" >> '{}'\necho 'no such object' >&2\nexit 125\n",
                 lock.display(),
-                held.display()
+                asked.display()
             ),
         )
         .unwrap();
@@ -40701,11 +40891,23 @@ esac
             }
         }
         minted.expect("ensure_ca_bundle");
+        // 3046-ef9j: judge only the mint's own call. TILLANDSIAS_PODMAN_BIN is
+        // process-wide, and tests that build a TrayService (podman --version,
+        // no seam lock) can run this stub while the mint holds the lock: that
+        // made this test fail in about half of full runs.
+        let calls = std::fs::read_to_string(&asked).unwrap_or_default();
+        let mint: Vec<&str> = calls
+            .lines()
+            .filter(|l| l.contains("inspect") && l.contains("tillandsias-vault"))
+            .collect();
         assert!(
-            asked.exists(),
-            "the mint asked podman (the test has a subject)"
+            !mint.is_empty(),
+            "the mint asked podman (the test has a subject): {calls:?}"
         );
-        assert!(!held.exists(), "podman ran while the mint lock was held");
+        assert!(
+            mint.iter().all(|l| l.starts_with("free ")),
+            "podman ran while the mint lock was held: {mint:?}"
+        );
     }
 
     /// 2755-qxiv: the forge argv builder, called from a test thread that holds

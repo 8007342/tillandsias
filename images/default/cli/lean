@@ -104,7 +104,9 @@ if lane == "ready" then
                 command = envs .. " " .. q(LANE_CLIENT) .. " " .. table.concat(args, " ") })
         end
     end
-    local rc = status(os.execute(envs .. " " .. q(LANE_CLIENT) .. " " .. table.concat(args, " ")))
+    -- 3022-5sq8: `exec`, so the lane client's parent is this front and it
+    -- dies with it (flutter-lane's die_with_parent) when timeout kills us.
+    local rc = status(os.execute(envs .. " exec " .. q(LANE_CLIENT) .. " " .. table.concat(args, " ")))
     if rc ~= UNAVAILABLE then os.exit(rc) end
     refuse("host-toolchain-unavailable",
         "the host could not prepare the tillandsias-lean image (see the message above); retry, or run tillandsias-doctor")

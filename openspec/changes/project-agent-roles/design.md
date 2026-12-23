@@ -113,6 +113,17 @@ stays clean.
 - **Same name as a native agent of the project**: the project's own native file wins and the role is left out, with a
   note. Claude Code documents that order; for OpenCode the translation applies it.
 
+Found while writing the renderer (3001-bef6):
+
+- **`may_call` does nothing on Claude Code.** Its documentation says that the list in `Agent(...)` is ignored inside a
+  sub-agent, so the entry would let a role start any agent. A role never gets `Agent` there; the main agent calls both.
+- **`local-*` roles are left out on Claude Code.** Its models all run in the cloud.
+- **The lane's facts are one JSON file**: `tools`, `models` by tier, and `native_agents`, which names the image's own
+  agents too, because a role called `coder` would otherwise replace `lemon-coder`. On OpenCode a local tier must name a
+  `lemonade-router/` model and a cloud tier must not; anything else is refused.
+- **OpenCode's public pages describe a newer format.** The entries use the `permission` map of the forge's own config.
+  Task 1 has to show that 1.19.6 honours it, `steps` included.
+
 Roles cost context. Each adds its name and purpose to the caller's first turn. On the slim local tiers they are the
 first thing dropped when the measured first turn is over budget, before any existing tool.
 

@@ -118,7 +118,7 @@ function scenario(name, loaded, o = {}) {
   writeFileSync(S.log, "lemond starting\n");
   const env = { PATH, HOME: `${d}/home`, LANG: "C", LEMONADE_HOST: "localhost", LEMONADE_PORT: String(port),
     LEMONADE_ROOT: `${d}/root`, TILLANDSIAS_LANE_REAPPLY_STATE: `${d}/state`,
-    TILLANDSIAS_LANE_LEMOND_LOG: S.log, TILLANDSIAS_INFERENCE_TIER: "gpu-cuda", ...(o.env || {}) };
+    TILLANDSIAS_LANE_LEMOND_LOG: S.log, TILLANDSIAS_INFERENCE_TIER: "gpu-cuda", TILLANDSIAS_LANE_CUDA_TOTAL_MIB: "24564", ...(o.env || {}) };
   if (!o.realList) env.TILLANDSIAS_LEMONADE_CUDA_RESIDENT = o.want ?? WANT;
   const ticks = o.ticks || 1;
   const fn = o.preload ? "tillandsias_lemonade_cuda_residency" : "tillandsias_lemonade_reapply_tick";
@@ -154,6 +154,9 @@ await scenario("reapply", [], { realList: true, offload: REAL, env: V4 });
 // Default (verbosity off): no -lv sent, one verbosity-off note per load, log not read.
 await scenario("vdefault", [], { realList: true, offload: REAL });
 // Cls has no -ngl 99: a short count is reported, not called partial. Big prints no line.
+// 2940-tey7: an 8 GB card, and a card nvidia-smi cannot read, take the small list.
+await scenario("smallcard", [], { realList: true, preload: true, env: { TILLANDSIAS_LANE_CUDA_TOTAL_MIB: "8192" } });
+await scenario("unknowncard", [], { realList: true, preload: true, env: { TILLANDSIAS_LANE_CUDA_TOTAL_MIB: "" } });
 await scenario("nopin", [], { offload: { Emb: "37/37", Cls: "30/41" }, env: V4 });
 // 2950-sviz
 const NOCLS = () => [ld("Emb", 8192), ld("Big", 131072)];
@@ -286,7 +289,7 @@ arm("13 VERBOSITY-OFF by default no load sends -lv, each of the 3 loads logs off
 local roles = json.parse(fs.read("images/default/local-models-roles.json"))
 local leak = {}
 for pname, p in pairs(roles.profiles or {}) do
-    if pname ~= "linux-cuda" then
+    if pname ~= "linux-cuda" and pname ~= "linux-cuda-small" then
         for _, f in pairs(p.param_sets or {}) do
             if f.ngl ~= nil or f.mmproj_offload ~= nil then leak[#leak + 1] = pname end
         end
@@ -295,8 +298,17 @@ for pname, p in pairs(roles.profiles or {}) do
         end
     end
 end
-arm("12 CONTROL no profile other than linux-cuda declares ngl or mmproj_offload", #leak == 0, table.concat(leak, ","))
+arm("12 CONTROL no profile other than linux-cuda and linux-cuda-small declares ngl or mmproj_offload", #leak == 0, table.concat(leak, ","))
 
+-- 2940-tey7 arms
+local function small_ok(s)
+    local m = load_of(s, "Qwen3.5-4B-MTP-GGUF")
+    return ops(s) == "load:Qwen3-Embedding-0.6B-GGUF load:Qwen3.5-4B-MTP-GGUF"
+        and m ~= nil and text.contains(R[s].log, "Qwen3.5-4B-MTP-GGUF (ctx 131072)")
+end
+arm("20 SMALL-CARD an 8 GB card preloads the 0.6B embedder and ONE chat model, Qwen3.5-4B-MTP at 131072", small_ok("smallcard"), show("smallcard"))
+arm("21 UNKNOWN-CARD a card of unknown size takes the small list too", small_ok("unknowncard"), show("unknowncard"))
+arm("22 LARGE-CARD control: a 24 GB card keeps linux-cuda's list", ops("preload"):find("Qwen4%-35B%-A3B%-GGUF") ~= nil, show("preload"))
 -- 2950-sviz arms
 local function count(s, u) local k = 0; for _, c in ipairs(R[s].calls) do if c.u == u then k = k + 1 end end; return k end
 arm("14 SET-E the watch under set -e with a fresh state dir re-loads the missing classifier and runs a second tick",

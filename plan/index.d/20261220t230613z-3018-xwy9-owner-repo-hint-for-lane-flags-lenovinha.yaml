@@ -1,0 +1,25 @@
+packets:
+  - packet_id: owner-repo-argument-suggests-cloud-launch
+    order: 3018-xwy9
+    status: ready
+    kind: bug
+    priority: p3
+    size: S
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [cli, forge]
+    related: []
+    title: "`tillandsias --local-models owner/repo` calls owner/repo a local checkout; it should suggest `--cloud owner/repo --local-models`"
+    context: |
+      Operator on lenovinha 2026-12-20, v56.12.18.1: `tillandsias --local-models 8007342/lean` printed
+      "launching from a local checkout ('8007342/lean') is no longer supported ... tillandsias --cloud <owner>/<repo> --local-models".
+      The argument is plainly a GitHub owner/repo, not a path; the message should name it as such and print the exact
+      command with the argument filled in. The same applies to every lane flag (--opencode, --claude, --bash, ...).
+    next_action: "When a lane argument matches owner/repo and is not an existing path, print the filled-in --cloud command; test one lane flag and one real path."
+    exit_criteria:
+      - "on today's code the message for --local-models 8007342/lean says local checkout and prints placeholders (fails); after the fix it prints `tillandsias --cloud 8007342/lean --local-models`"
+      - "an existing relative path that looks like a/b still gets the local-checkout message"
+    unscoreable: "the CLI test lands with the fix"
+    events:
+    - {type: filed, ts: "2026-12-20T23:06:13Z", host: lenovinha, summary: "operator hit it on lenovinha 2026-12-20; filed at macuahuitl-fedora's request"}

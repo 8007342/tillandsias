@@ -4,6 +4,12 @@
 --
 -- 1 The program must be one this image serves: lean, lake, elan, lean-lsp-mcp.
 --   (Its front doors only: `lake env` runs anything; the container confines.)
+--   Except under the SERVICE entry (tillandsias-lean-service, order 3043-bfsk):
+--   the host runs it only for a project's committed [[services]] command,
+--   which it read from the mirror and validated, so the command is admitted
+--   whatever program it names, as an absolute path. The mode is set by that
+--   entry alone; tillandsias-lean clears TILLANDSIAS_LEAN_ENTRY, so a one-shot
+--   cannot open it, and no one-shot can run the service entry (step 1).
 -- 2 ELAN_HOME is PER PROJECT (on the project cache). The image's pinned
 --   toolchain is linked in; links whose target is gone (an image bump) are
 --   removed, and a default naming a missing toolchain is reset. Toolchains are
@@ -67,7 +73,12 @@ local CAP_GB = tonumber(env("TILLANDSIAS_LEAN_CACHE_CAP_GB", "5")) or 5
 local NEED_MIB = tonumber(env("TILLANDSIAS_LEAN_PROJECT_NEED_MIB", "8192")) or 8192
 
 local prog = arg[1]
-if not PROGRAMS[prog or ""] then
+if env("TILLANDSIAS_LEAN_ENTRY", "") == "service" then
+    if prog == nil or prog:sub(1, 1) ~= "/" then
+        refuse("service-program:" .. tostring(prog),
+            "a [[services]] command starts with an absolute path to the program")
+    end
+elseif not PROGRAMS[prog or ""] then
     refuse("program:" .. tostring(prog), "this image runs lean, lake, elan or lean-lsp-mcp")
 end
 
@@ -174,23 +185,55 @@ else
 end
 
 -- 3: .lake on the durable cache, made before lake runs.
-local lake = root and (root .. "/.lake")
-local lake_mode = lake and mode(lake)
-if root and LAKE_DIR ~= "" and under_src(root) and root ~= SRC then
-    local key = root:sub(#SRC + 2):gsub("/", "__")
+local function link_lake(proj)
+    if LAKE_DIR == "" or not under_src(proj) or proj == SRC then return end
+    local l = proj .. "/.lake"
+    local key = proj:sub(#SRC + 2):gsub("/", "__")
     local target = LAKE_DIR .. "/" .. key
-    if lake_mode == nil then
-        if not is_dir(root) then lfs.mkdir(root) end
+    local m = mode(l)
+    if m == nil then
+        if not is_dir(proj) then lfs.mkdir(proj) end
         if not mkdir_p(target) then
             refuse("lake-dir:" .. target, "the project cache is not writable; run tillandsias-doctor")
         end
-        lfs.link(target, lake, true)
-        lake_mode = "link"
-    elseif lake_mode == "directory" then
-        say(root .. "/.lake is a directory on the ~/src tmpfs (RAM, lost with the forge); move it with: mv "
-            .. lake .. " " .. target .. " && ln -s " .. target .. " " .. lake)
+        lfs.link(target, l, true)
+    elseif m == "directory" then
+        say(proj .. "/.lake is a directory on the ~/src tmpfs (RAM, lost with the forge); move it with: mv "
+            .. l .. " " .. target .. " && ln -s " .. target .. " " .. l)
     end
 end
+
+-- Every Lean project under ~/src, not only the one this command names
+-- (3056-9scd): the lean-mcp front runs from the checkout root, and a
+-- `lake serve` it starts never passes this front, so a project below the
+-- root would get a real .lake on the tmpfs (macuahuitl 2026-12-22: fresh
+-- clones and no Mathlib build, "Imports are out of date"). Three levels deep;
+-- hidden directories and node_modules are skipped.
+local function lean_projects(dir, depth, found)
+    if depth < 0 then return found end
+    if exists(dir .. "/lean-toolchain") or exists(dir .. "/lakefile.lean") or exists(dir .. "/lakefile.toml") then
+        found[#found + 1] = dir
+        return found
+    end
+    local ok, iter, state = pcall(lfs.dir, dir)
+    if not ok then return found end
+    for name in iter, state do
+        if name:sub(1, 1) ~= "." and name ~= "node_modules" then
+            local p = dir .. "/" .. name
+            if mode(p) == "directory" then lean_projects(p, depth - 1, found) end
+        end
+    end
+    return found
+end
+
+if root then link_lake(root) end
+if LAKE_DIR ~= "" and is_dir(SRC) then
+    for _, proj in ipairs(lean_projects(SRC, 3, {})) do
+        if proj ~= root then link_lake(proj) end
+    end
+end
+local lake = root and (root .. "/.lake")
+local lake_mode = lake and mode(lake)
 
 -- 4: before Mathlib is unpacked into a project that has none.
 local function fetch_kind(w)

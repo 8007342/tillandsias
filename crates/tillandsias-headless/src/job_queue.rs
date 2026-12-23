@@ -102,12 +102,57 @@ pub(crate) const JOB_ENV: &[(&str, &str)] = &[
     ),
 ];
 
+/// How many stderr lines a failed job keeps, and the most bytes read to find
+/// them: a job that floods stderr costs at most this much memory.
+pub(crate) const STDERR_TAIL_LINES: usize = 40;
+pub(crate) const STDERR_KEEP_BYTES: usize = 16 * 1024;
+
+/// The last `n` lines of `text`.
+pub(crate) fn tail_lines(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// Read `r` to its end, keeping only its last `keep` bytes.
+pub(crate) fn read_tail(mut r: impl std::io::Read, keep: usize) -> String {
+    let mut kept: std::collections::VecDeque<u8> = std::collections::VecDeque::new();
+    let mut buf = [0u8; 4096];
+    while let Ok(n) = r.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        kept.extend(&buf[..n]);
+        let over = kept.len().saturating_sub(keep);
+        kept.drain(..over);
+    }
+    String::from_utf8_lossy(kept.make_contiguous()).into_owned()
+}
+
 /// The `podman` arguments that start a job's argv in its lane's forge.
-pub(crate) fn exec_args(checkout: &str, forge_id: &str, argv: &[String]) -> Vec<String> {
+pub(crate) fn exec_args(
+    checkout: &str,
+    forge_id: &str,
+    class: &str,
+    ceiling_bytes: u64,
+    argv: &[String],
+) -> Vec<String> {
     let mut args: Vec<String> = vec!["exec".into(), "-w".into(), checkout.into()];
     for (name, value) in JOB_ENV {
         args.push("-e".into());
         args.push(format!("{name}={value}"));
+    }
+    // 3023-hik5: the job's class, so a toolchain call the job makes (the lean
+    // front) can ask the host for the memory a heavy job needs.
+    args.push("-e".into());
+    args.push(format!("TILLANDSIAS_JOB_CLASS={class}"));
+    // 3030-wjgj: the class's declared ceiling, so a lean call the job makes
+    // gets a container that holds it instead of a slot in the shared pool.
+    if ceiling_bytes > 0 {
+        args.push("-e".into());
+        args.push(format!(
+            "TILLANDSIAS_JOB_CEILING_MIB={}",
+            ceiling_bytes / (1024 * 1024)
+        ));
     }
     args.push(forge_id.into());
     args.extend(argv.iter().cloned());
@@ -349,6 +394,9 @@ pub(crate) struct Job {
     pub events: u64,
     pub last_event: Option<Value>,
     pub launches: u32,
+    /// The last lines of a failed run's stderr (3053-y59n). Memory only: it
+    /// is never written to disk and goes with the queue.
+    pub stderr_tail: Option<String>,
 }
 
 /// The closed set of refusal reasons.
@@ -580,6 +628,7 @@ impl JobQueue {
                 events: 0,
                 last_event: None,
                 launches: 0,
+                stderr_tail: None,
             },
         );
         if !self.lanes.iter().any(|l| l == lane) {
@@ -763,6 +812,11 @@ impl JobQueue {
 
     /// A running job exited. The caller then delivers [`Self::on_event`].
     pub(crate) fn on_exit(&mut self, id: &str, exit_code: i32) {
+        self.on_exit_with(id, exit_code, String::new());
+    }
+
+    /// A job's exit, with its captured stderr; kept only when it failed.
+    pub(crate) fn on_exit_with(&mut self, id: &str, exit_code: i32, stderr: String) {
         let Some(job) = self.jobs.get_mut(id) else {
             return;
         };
@@ -770,8 +824,10 @@ impl JobQueue {
             return;
         }
         job.state = if exit_code == 0 {
+            job.stderr_tail = None;
             State::Done { exit_code }
         } else {
+            job.stderr_tail = Some(tail_lines(&stderr, STDERR_TAIL_LINES));
             State::Failed {
                 reason: format!("exit-code-{exit_code}"),
             }
@@ -949,6 +1005,9 @@ impl JobQueue {
             State::Failed { reason } | State::Escalated { reason } => v["reason"] = json!(reason),
             _ => {}
         }
+        if let (State::Failed { .. }, Some(t)) = (&job.state, &job.stderr_tail) {
+            v["stderr_tail"] = json!(t);
+        }
         if let Some(e) = &job.last_event {
             v["last_event"] = e.clone();
         }
@@ -1100,7 +1159,7 @@ pub(crate) fn tool_descriptors(policy: &Policy, host: HostFigures) -> Vec<Value>
         }),
         json!({
             "name": STATUS,
-            "description": "One ticket's state: queued (with its position, the one rule holding it: pressure, memory, class-limit, turn, reserved-behind or backoff, and this computer's class_limits), running, done, failed, cancelled or escalated. Answers for only this lane's tickets: another lane's id answers as unknown, and of other lanes you learn only a position count. Starts nothing.",
+            "description": "One ticket's state: queued (with its position, the one rule holding it: pressure, memory, class-limit, turn, reserved-behind or backoff, and this computer's class_limits), running, done, failed (with stderr_tail: the last 40 lines its command wrote to stderr, held in memory only), cancelled or escalated. Answers for only this lane's tickets: another lane's id answers as unknown, and of other lanes you learn only a position count. Starts nothing.",
             "inputSchema": ticket_schema,
         }),
         json!({
@@ -1302,13 +1361,20 @@ pub(crate) mod live {
                 let _ = job;
             }
             #[cfg(not(test))]
-            spawn_in_forge(job);
+            {
+                let (class, ceiling) = q
+                    .limits
+                    .get(job.class)
+                    .map(|c| (c.name.clone(), c.ceiling))
+                    .unwrap_or_default();
+                spawn_in_forge(job, class, ceiling);
+            }
         }
     }
 
     /// The argv, as given, in the lane's forge checkout. No shell.
     #[cfg(not(test))]
-    fn spawn_in_forge(job: Job) {
+    fn spawn_in_forge(job: Job, class: String, ceiling: u64) {
         std::thread::spawn(move || {
             let (project, instance) = job.lane.split_once('/').unwrap_or((&job.lane, "default"));
             let outcome = crate::local_web_preview::resolve_live_source(project, instance)
@@ -1317,23 +1383,32 @@ pub(crate) mod live {
                     cmd.args(exec_args(
                         &crate::studio::checkout_dir(project),
                         &lane.forge_id,
+                        &class,
+                        ceiling,
                         &job.argv,
                     ))
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null());
+                    .stderr(std::process::Stdio::piped());
                     let mut child = cmd
                         .spawn_caller_owned_lifetime()
                         .map_err(|e| format!("podman exec: {e}"))?;
+                    // stdout is discarded, so reading stderr to its end and
+                    // then waiting cannot deadlock (3053-y59n).
+                    let stderr = child
+                        .stderr
+                        .take()
+                        .map(|e| read_tail(e, STDERR_KEEP_BYTES))
+                        .unwrap_or_default();
                     child
                         .wait()
-                        .map(|s| s.code().unwrap_or(-1))
+                        .map(|s| (s.code().unwrap_or(-1), stderr))
                         .map_err(|e| format!("waiting for the job: {e}"))
                 });
             let l = live();
             let mut q = l.queue.lock().unwrap_or_else(|p| p.into_inner());
             match outcome {
-                Ok(code) => q.on_exit(&job.id, code),
+                Ok((code, stderr)) => q.on_exit_with(&job.id, code, stderr),
                 Err(e) => q.on_start_failed(&job.id, "forge-not-running", &e),
             }
             let admitted = q.on_event(now(), snapshot());
@@ -1381,7 +1456,15 @@ mod tests {
     #[test]
     fn a_job_starts_with_the_forge_environment() {
         let argv: Vec<String> = ["cargo", "test", "-e", "X=1"].map(String::from).to_vec();
-        let args = exec_args("/home/forge/src/p", "forge-id", &argv);
+        let args = exec_args("/home/forge/src/p", "forge-id", "heavy", 18 << 30, &argv);
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-e", "TILLANDSIAS_JOB_CLASS=heavy"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-e", "TILLANDSIAS_JOB_CEILING_MIB=18432"])
+        );
         assert_eq!(args[..3], ["exec", "-w", "/home/forge/src/p"]);
         let at = args.iter().position(|a| a == "forge-id").unwrap();
         assert_eq!(args[at + 1..], argv[..]);
@@ -1473,6 +1556,40 @@ mod tests {
             },
         );
         assert_ne!(d, d64, "another host reads other figures");
+    }
+
+    /// 3053-y59n: a failed job's status carries the tail of its stderr; a
+    /// job that succeeded carries none. macuahuitl 2026-12-22: two build
+    /// jobs ended exit 1 and left no output anywhere.
+    #[test]
+    fn a_failed_jobs_status_carries_its_stderr_tail() {
+        let mut q = queue();
+        let s = snap(ROOM_FOR_ONE_BUILD);
+        let bad = q.submit("a", &job("bad", "build", true)).unwrap();
+        q.on_event(0, s);
+        let noisy: String = (1..=100).map(|i| format!("line {i}\n")).collect();
+        q.on_exit_with(
+            &bad,
+            1,
+            format!("{noisy}error[E0425]: cannot find value `x`\n"),
+        );
+        let v = q.status("a", &bad).unwrap();
+        assert_eq!(v["state"], "failed", "{v}");
+        let tail = v["stderr_tail"].as_str().expect("a stderr tail");
+        assert!(
+            tail.ends_with("error[E0425]: cannot find value `x`"),
+            "{tail}"
+        );
+        assert_eq!(tail.lines().count(), STDERR_TAIL_LINES);
+        let good = q.submit("a", &job("good", "build", true)).unwrap();
+        q.on_event(5, s);
+        q.on_exit_with(&good, 0, "warning: unused\n".into());
+        assert!(q.status("a", &good).unwrap().get("stderr_tail").is_none());
+        // The reader keeps only the last bytes of a flood.
+        let flood = "x".repeat(STDERR_KEEP_BYTES * 3) + "\nlast";
+        let kept = read_tail(flood.as_bytes(), STDERR_KEEP_BYTES);
+        assert_eq!(kept.len(), STDERR_KEEP_BYTES);
+        assert!(kept.ends_with("\nlast"));
     }
 
     /// 2094-ay52 arm 1.

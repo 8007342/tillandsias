@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lean-front-builds-its-image-on-first-use-without-jq
+    field: status
+    value: implemented
+    ts: "2026-12-21T16:49:36Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261221t164935z
+
+events:
+  - packet_id: lean-front-builds-its-image-on-first-use-without-jq
+    event:
+      type: progress
+      ts: "2026-12-21T16:49:36Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261221t164935z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: 71c6dc1bf
+  - packet_id: lean-front-builds-its-image-on-first-use-without-jq
+    event:
+      type: note
+      ts: "2026-12-21T16:49:36Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261221t164935z
+      summary: |-
+        already true on trunk (2959-c7x8): flutter-lane prepare() polls toolchain_prepare, which builds images/lean via ensure_image_exists; measured on yoga 2026-12-21 from no Lean image: tillandsias --retry-image lean built localhost/tillandsias-lean (7.59 GB), lake --version runs, jq absent and unused anywhere on the lean path. lenovinha's hand build and jq layer were hand-scripting, not a missing feature. bubblewrap still absent: doris PR 2678 (2998-96qj).

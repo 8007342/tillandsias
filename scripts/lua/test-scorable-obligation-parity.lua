@@ -1,5 +1,5 @@
 #!/usr/bin/env -S tillandsias-plan script run
--- @trace order:2788-ttv7, order:2790-nnae
+-- @trace order:2788-ttv7, order:2790-nnae, order:2791-hz3c
 -- @env PATH HOME TMPDIR
 --
 -- test-scorable-obligation-parity.lua — pins scripts/lua/check-scorable-obligation-added.lua
@@ -63,8 +63,10 @@ local function frag(name, body, how)
 end
 local RENV = { PATH = PATH0, HOME = R.abs, TMPDIR = env.get("TMPDIR"), GIT_CONFIG_NOSYSTEM = "1",
     TILLANDSIAS_GATE_DIFF_BASE = BASE }
-local function same(name, want, want_rc, want_err_lines)
-    local l = run({ PLAN, "script", "run", "scripts/lua/check-scorable-obligation-added.lua" }, { env = RENV })
+local function same(name, want, want_rc, want_err_lines, base)
+    local argv = { PLAN, "script", "run", "scripts/lua/check-scorable-obligation-added.lua" }
+    if base then argv[5] = "--"; argv[6] = base end
+    local l = run(argv, { env = RENV })
     local lo = text.trim(l.stdout or "")
     local nerr = #text.lines(l.stderr or "")
     T:arm(name, lo == want and l.code == want_rc and nerr == want_err_lines,
@@ -128,5 +130,13 @@ same("16 UNINDENTED a column-0 packet list with a deeper closure line is read as
 -- 17 a fragment without a packets: line is not counted
 frag("20300101t000000z-a.yaml", "events:\n  - packet_id: x\n    event: {type: note}\n", "committed")
 same("17 SKIP a fragment with no packets: line counts nothing", "skip:no-new-packets", 0, 0)
+
+-- 18-19 a base nothing can be compared with is not "nothing new" (2791-hz3c)
+frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-none\n", "committed")
+same("18 NO BASE a base ref that does not exist is refused by name", "refused:scorable-obligation:base-unresolvable:origin/no-such-branch", 1, 3, "origin/no-such-branch")
+local tree = text.trim(git("rev-parse", BASE .. "^{tree}").stdout or "")
+local orphan = text.trim(git("commit-tree", tree, "-m", "unrelated").stdout or "")
+frag("20300101t000000z-a.yaml", "packets:\n  - packet_id: row-none\n", "committed")
+same("19 NO HISTORY a base that shares no commit with HEAD is refused too", "refused:scorable-obligation:base-unresolvable:" .. orphan, 1, 3, orphan)
 
 T:finish()

@@ -28,6 +28,7 @@ RUN microdnf install -y --nogpgcheck --setopt=install_weak_deps=0 \
         golang gopls \
         rust cargo clippy rustfmt rust-analyzer cargo-deny \
         rust-std-static-wasm32-unknown-unknown \
+        glibc-static \
         python3-pip python3-mypy python3-pytest python3-lsp-server \
         ruff poetry pipx uv black pylint yamllint \
         pnpm yarnpkg \
@@ -62,6 +63,13 @@ RUN microdnf install -y --nogpgcheck --setopt=install_weak_deps=0 \
 # ship a std the compiler rejects (E0514), and checks the sysroot really has it.
 # It is in THIS layer on purpose: a separate RUN rewrote the 56 MB rpm database
 # into its own layer (measured 179 MB layer for a 113 MB package).
+# ↑ glibc-static (order 3050-h75w): a project service binary (3040-3hhg) runs in a
+# toolchain image with an older glibc than the forge's, so one built here fails
+# "GLIBC_2.39 not found". `RUSTFLAGS="-C target-feature=+crt-static"` on the gnu
+# target links it static-pie, which also runs on debian 12 (glibc 2.36) and alpine
+# (measured 2026-12-22). musl is a dead end on Fedora 44: no musl std package, the
+# upstream one is refused by Fedora's rustc (E0514), and -Zbuild-std cannot link
+# (Fedora's libunwind.a is glibc-fortified, rust-src has no llvm-project).
 
 # ── Agent binaries ─────────────────────────────────────────────
 # Agent harnesses are installed EVERY_LAUNCH by ensure_forge_harnesses

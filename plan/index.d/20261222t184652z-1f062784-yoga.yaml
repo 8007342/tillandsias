@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lean-setup-links-every-projects-lake-before-any-lean-process
+    field: status
+    value: implemented
+    ts: "2026-12-22T18:46:52Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261222t184651z
+
+events:
+  - packet_id: lean-setup-links-every-projects-lake-before-any-lean-process
+    event:
+      type: progress
+      ts: "2026-12-22T18:46:52Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261222t184651z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: 82723a6aa
+  - packet_id: lean-setup-links-every-projects-lake-before-any-lean-process
+    event:
+      type: note
+      ts: "2026-12-22T18:46:52Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261222t184651z
+      summary: |-
+        #2746 landed: lean-setup links .lake for every Lean project under ~/src before any Lean program

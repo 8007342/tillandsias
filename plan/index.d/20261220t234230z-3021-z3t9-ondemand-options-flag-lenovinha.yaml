@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-ondemand-options-flag-is-turned-on-or-removed-by-its-deadline
+    order: 3021-z3t9
+    status: pending
+    kind: decision
+    priority: p2
+    desired_release: v0.5
+    pickup_role: operator
+    capability_tags: [local-models, inference, cuda, lemonade]
+    related: [3020-2es6, 3019-w9zn, 3012-zenj]
+    owned_files: [images/inference/lemonade-lane.sh]
+    title: "TILLANDSIAS_LANE_ONDEMAND_OPTIONS: turn it on or remove it by 2027-01-31"
+    context: |
+      3020-2es6 (#2709) lands dark. At preload the inference lane saves options for every downloaded non-resident chat
+      model only when the inference container has TILLANDSIAS_LANE_ONDEMAND_OPTIONS set to 1, on or true. The options
+      fill only missing fields, use ctx of at least 32768, and add -ngl 99 only when the fit is known with headroom.
+      Only the operator turns a flag on. What to check first: a live run on an 8 GB card (lenovinha) with the flag on.
+      A model loaded on demand there must carry the saved options and stay on the GPU when it fits, and no model may
+      be evicted.
+    next_action: "The operator runs lenovinha's inference with the flag on after #2709 lands and reviews the note:lane:ondemand-options lines; then turns it on by default, or removes the step."
+    exit_criteria:
+      - "by 2027-01-31 the flag is on by default, or tillandsias_lemonade_ondemand_options is removed"
+    unscoreable: "an operator decision with a date; no fixture decides it"
+    notes: |
+      size: S
+      deadline: 2027-01-31
+    events:
+    - {type: filed, ts: "2026-12-20T23:42:30Z", host: lenovinha, summary: "filed with the dark landing of 3020-2es6, as every flag is"}

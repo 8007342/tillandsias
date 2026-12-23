@@ -88,6 +88,35 @@ The remote search tools (`lean_leansearch`, `lean_loogle`, `lean_leanfinder`,
 `lean_hammer_premise`) are turned off. They would send your goals to outside
 services.
 
+## Long-lived services (`services.ensure`)
+
+A project can declare a service, such as a lemma search, in `[[services]]` of
+its committed `.tillandsias/config.toml`. The service runs in the Lean image,
+not in the forge. The Lean image has an older glibc than the forge, so a binary
+built in the forge can fail there with `GLIBC_2.39 not found`. Build the
+service binary static, or build it inside the Lean image. For Rust:
+
+```sh
+RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target x86_64-unknown-linux-gnu
+```
+
+The binary is in `target/x86_64-unknown-linux-gnu/release/`. It is fully
+static, so it runs in the Lean image and in Alpine. A static binary cannot look
+up host names: bind and connect by IP, such as `127.0.0.1`. The service listens
+on the forge's loopback, so it needs no names. To reach the rest of the
+enclave, read these variables instead of using a name such as `inference`;
+each is an IP URL the host looked up when the service started:
+
+- `TILLANDSIAS_INFERENCE_URL`: the local model server, such as `http://10.0.42.28:13305`
+- `TILLANDSIAS_PROXY_URL`: the web proxy, such as `http://10.0.42.5:3128`
+
+A variable is missing when its container was not running at that moment.
+
+The musl target is not available: Fedora's Rust has no musl standard library.
+
+If the service exits before its port accepts, `services.ensure` answers
+`not-ready` at once and gives its first stderr line in `first_error`.
+
 ## Common pitfalls
 
 - **`sorry` compiles.** `lake build` succeeds with a warning. Always check with `#print axioms`.

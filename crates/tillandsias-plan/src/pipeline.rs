@@ -1870,7 +1870,22 @@ pub fn run_retrieve_with(
     query: &str,
     opts: &RetrieveOptions,
 ) -> serde_json::Value {
-    with_index_coverage(run_retrieve_inner(entry, cfg, query, opts), entry)
+    let v = with_index_coverage(run_retrieve_inner(entry, cfg, query, opts), entry);
+    with_mathlib_tier(v, &cfg.root, query)
+}
+
+/// ORDER 3024-zimc: a Lean project's answer gains a `mathlib` object from its
+/// lemma-finder service (see [`crate::mathlib_tier`]). Any other project's
+/// answer is unchanged.
+pub fn with_mathlib_tier(
+    mut v: serde_json::Value,
+    root: &std::path::Path,
+    query: &str,
+) -> serde_json::Value {
+    if let (Some(t), Some(obj)) = (crate::mathlib_tier::tier(root, query), v.as_object_mut()) {
+        obj.insert("mathlib".into(), t);
+    }
+    v
 }
 
 fn run_retrieve_inner(

@@ -46,6 +46,12 @@ local LANE = "images/inference/lemonade-lane.sh"
 local ROLES = "images/default/local-models-roles.json"
 local VECTORS = "scripts/lua/testdata/param-set/vectors.json"
 local PROFILE = "linux-cuda"
+-- 2940-tey7: each CUDA profile and the lane list it loads. linux-cuda-small is
+-- the 8 GB tier (a card below 16 GiB, or unknown; host_profile.rs).
+local PAIRS = {
+    { PROFILE, "TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT" },
+    { "linux-cuda-small", "TILLANDSIAS_LEMONADE_CUDA_SMALL_RESIDENT_DEFAULT" },
+}
 local BACKEND = "llamacpp:cuda"
 
 -- llamacpp arg -> param_set field; true = takes a value, false = a switch (1);
@@ -134,9 +140,9 @@ local function id_of(fields)
 end
 
 -- The resident lines of the lane's default list.
-local function lane_lines(lane_text)
+local function lane_lines(lane_text, var)
     -- 2917-tgbj: a quoted heredoc (the args carry ' and " for lemond's parser).
-    local body = lane_text:match("TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=%$%(cat <<'RESIDENT'\n(.-)\nRESIDENT\n")
+    local body = lane_text:match("\n" .. (var or "TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT") .. "=%$%(cat <<'RESIDENT'\n(.-)\nRESIDENT\n")
     if not body then return nil end
     local out = {}
     for line in body:gmatch("[^\n]+") do
@@ -190,11 +196,13 @@ local function chat_models(profile)
 end
 
 -- Every disagreement between one lane text and one decoded role map.
-local function check(lane_text, roles)
+local function check(lane_text, roles, pname, var)
+    pname = pname or PROFILE
+    var = var or "TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT"
     local problems = {}
-    local function bad(s) problems[#problems + 1] = s end
-    local profile = roles.profiles and roles.profiles[PROFILE]
-    if not profile then bad("role map has no " .. PROFILE .. " profile"); return problems, 0 end
+    local function bad(s) problems[#problems + 1] = pname .. ": " .. s end
+    local profile = roles.profiles and roles.profiles[pname]
+    if not profile then bad("role map has no " .. pname .. " profile"); return problems, 0 end
     local sets = profile.param_sets or {}
     local by_model = {}
     for key, fields in pairs(sets) do
@@ -215,8 +223,8 @@ local function check(lane_text, roles)
             bad("treatment param_set " .. key .. " names " .. tostring(fields.model) .. ", which has no default param_set")
         end
     end
-    local lines = lane_lines(lane_text)
-    if not lines then bad(LANE .. " has no TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=$(cat <<'RESIDENT' ... RESIDENT)"); return problems, 0 end
+    local lines = lane_lines(lane_text, var)
+    if not lines then bad(LANE .. " has no " .. var .. "=$(cat <<'RESIDENT' ... RESIDENT)"); return problems, 0 end
     local resident = {}
     local chat = chat_models(profile)
     local ctx_of = {}
@@ -255,6 +263,17 @@ local function check(lane_text, roles)
             end
         end
     end
+    -- 2940-tey7: a small card holds one chat LLM; a second one spills to RAM.
+    local cap_chat = tonumber(profile.max_chat_resident)
+    if cap_chat then
+        local nchat = 0
+        local embed = {}
+        for _, m in ipairs((profile.roles or {}).EMBED or {}) do embed[m] = true end
+        for _, l in ipairs(lines) do
+            if l.model and not embed[l.model] then nchat = nchat + 1 end
+        end
+        if nchat > cap_chat then bad(nchat .. " chat models resident, max_chat_resident is " .. cap_chat) end
+    end
     for _, m in ipairs(profile.preload or {}) do
         if not by_model[m] then bad("preloaded " .. m .. " has no param_set") end
         if not resident[m] then bad("preloaded " .. m .. " has no resident line in the lane") end
@@ -291,8 +310,8 @@ if nvec < 2 then verdict.could_not_run(NAME, VECTORS .. " holds fewer than two v
 
 -- Negative controls: each mutation of the real pair must be caught.
 -- A lane mutation edits only the resident list, never the comments above it.
-local function in_body(l, pat, rep)
-    local pre, body, post = l:match("^(.-TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=%$%(cat <<'RESIDENT'\n)(.-)(\nRESIDENT\n.*)$")
+local function in_body(l, pat, rep, var)
+    local pre, body, post = l:match("^(.-\n" .. (var or "TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT") .. "=%$%(cat <<'RESIDENT'\n)(.-)(\nRESIDENT\n.*)$")
     if not body then return l end
     return pre .. (body:gsub(pat, rep, 1)) .. post
 end
@@ -368,7 +387,24 @@ local controls = {
         r.profiles[PROFILE].param_sets[id_of(f)] = f
         return l, r end },
 }
+-- 2940-tey7: the small tier is checked too. Its main model loses -ngl 99, or
+-- a second chat LLM joins its one-model resident list: each must be caught.
+local SMALL_VAR = PAIRS[2][2]
+local small_controls = {
+    { "lane small main model loses ngl", function(l, r)
+        return in_body(l, "(Qwen3%.5%-4B%-MTP%-GGUF|[^\n]-) %-ngl 99", "%1", SMALL_VAR), r end },
+    { "lane small second chat model", function(l, r)
+        return in_body(l, "\n", "\nQwen3-14B-GGUF|32768|-b 2048 -ub 2048 --parallel 1\n", SMALL_VAR), r end },
+}
 local ncontrol = 0
+for _, c in ipairs(small_controls) do
+    local l, r = c[2](lane_text, roles())
+    if l == lane_text then verdict.could_not_run(NAME, "negative control did not apply: " .. c[1]) end
+    if #check(l, r, PAIRS[2][1], SMALL_VAR) == 0 then
+        verdict.emit("violation:" .. NAME .. ":negative-control-passed:" .. c[1]:gsub("%s", "-"), 1)
+    end
+    ncontrol = ncontrol + 1
+end
 for _, c in ipairs(controls) do
     local l, r = c[2](lane_text, roles())
     if c[1]:sub(1, 4) == "lane" and l == lane_text then
@@ -411,11 +447,16 @@ do
     end
 end
 
-local problems, n = check(lane_text, roles())
+local problems, n = {}, 0
+for _, pair in ipairs(PAIRS) do
+    local p, k = check(lane_text, roles(), pair[1], pair[2])
+    for _, x in ipairs(p) do problems[#problems + 1] = x end
+    n = n + k
+end
 if #problems > 0 then
     for _, p in ipairs(problems) do out.line("FAIL: " .. p) end
     out.line("why: the router names a param_set id in every router.decision span; a lane arg that disagrees with the role map is attributed to the wrong parameters")
-    out.line("remedy: change " .. LANE .. " and " .. ROLES .. " profiles." .. PROFILE .. ".param_sets together, and key each param_set by the id this check prints")
+    out.line("remedy: change " .. LANE .. " and " .. ROLES .. " profiles." .. PROFILE .. ".param_sets (and linux-cuda-small with its SMALL list) together, and key each param_set by the id this check prints")
     verdict.emit("violation:" .. NAME .. ":" .. #problems .. "-problems", 1)
 end
 out.line("ok: " .. nvec .. " shared vectors, " .. ncontrol .. " negative controls caught")
