@@ -339,7 +339,7 @@ impl LuaRuntime {
         let source = std::fs::read_to_string(path)
             .map_err(|e| LuaError::LoadError(format!("{}: {e}", path.display())))?;
         self.lua
-            .load(&source)
+            .load(crate::script_run::shebang_as_comment(&source).as_ref())
             .set_name(path.display().to_string())
             .exec()
             .map_err(|e| LuaError::RuntimeError(format!("{}: {e}", path.display())))

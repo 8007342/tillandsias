@@ -992,7 +992,7 @@ fn install_require(lua: &Lua) -> LuaResult<()> {
         let src = resolve_module_source(&name, &rel, &root, script_root.as_deref())
             .map_err(LuaError::RuntimeError)?;
         let v: LuaValue = lua
-            .load(&src)
+            .load(shebang_as_comment(&src).as_ref())
             .set_name(format!("@{rel}"))
             .set_mode(mlua::ChunkMode::Text)
             .call(())?;
@@ -1116,11 +1116,7 @@ fn run_to_verdict(
         }
         let _ = lua.globals().set("arg", t);
     }
-    // A shebang line becomes a comment, so line numbers in errors stay true.
-    let body = match src.strip_prefix("#!") {
-        Some(rest) => format!("--{rest}"),
-        None => src.to_string(),
-    };
+    let body = shebang_as_comment(&src).into_owned();
     // @trace order:1534-puyz
     // A caught verdict/error cannot keep executing or launch a new child. The
     // independent supervisors enforce cancellation even before this hook runs.
@@ -1907,5 +1903,16 @@ mod tests {
         assert_eq!(parse_duration("2m"), Some(Duration::from_secs(120)));
         assert_eq!(parse_duration("7"), Some(Duration::from_secs(7)));
         assert_eq!(parse_duration("x"), None);
+    }
+}
+
+/// A leading `#!` line becomes a Lua comment, so a script that carries the
+/// runner shebang also loads as a chunk (predicates, modules, hooks), and line
+/// numbers in errors stay true. Lua's `load()` rejects `#!`; only the standalone
+/// interpreter skips it (2865-vqbj: the shebang sweep broke predicate loads).
+pub fn shebang_as_comment(src: &str) -> std::borrow::Cow<'_, str> {
+    match src.strip_prefix("#!") {
+        Some(rest) => std::borrow::Cow::Owned(format!("--{rest}")),
+        None => std::borrow::Cow::Borrowed(src),
     }
 }
