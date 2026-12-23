@@ -83,16 +83,25 @@ end
 -- One check per work root at a time: two archivers sharing $WORK would wipe
 -- each other's tree mid-suite. The lock is held by a child for the whole run
 -- (a Lua script cannot hold an fd); it lets go when the release file appears,
--- and gives up on its own after two hours if this process died first.
+-- or within a second of this runner exiting (3063-j9p2), and after two hours
+-- at most. 3063-j9p2: it used to wait only for the release file, so a gate
+-- killed mid-check left the holder, reparented to systemd --user, keeping
+-- the lock for up to 2 h; every later check failed lock-timeout and the land
+-- queue read trunk red (macuahuitl, runs 421 and 429). The runner's PID is
+-- the parent of a child this script starts.
 local holder, RELEASE
 if fixture.which("flock") then
     local MARK = WORK .. "/.lock.held." .. tostring(time.now_ms())
     RELEASE = MARK .. ".release"
-    holder = proc.spawn({ argv = { "flock", "-w", "1800", "-E", "75", WORK .. "/.lock", "sh", "-c",
-        ': > "$1"; n=0; while [ ! -e "$2" ] && [ "$n" -lt 7200 ]; do sleep 1; n=$((n+1)); done; rm -f "$1" "$2"',
-        "sh", MARK, RELEASE }, timeout_ms = 9000000 })
+    -- No /proc (darwin): "" here, and the holder waits as it did before.
+    local RUNNER_PID = (run{ "cat", "/proc/self/stat" }.stdout or ""):match("^%d+ %b() %S+ (%d+)") or ""
+    holder = proc.spawn({ argv = { "flock", "-w", "600", "-E", "75", WORK .. "/.lock", "sh", "-c",
+        ': > "$1"; n=0; while [ ! -e "$2" ] && [ "$n" -lt 7200 ] && { [ -z "$3" ] || kill -0 "$3" 2>/dev/null; }; do sleep 1; n=$((n+1)); done; rm -f "$1" "$2"',
+        "sh", MARK, RELEASE, RUNNER_PID }, timeout_ms = 9000000 })
     local held = false
-    for _ = 1, 18100 do
+    -- 600 s, inside check-archiver-ready-set's 900 s budget, so a held lock
+    -- answers lock-timeout instead of the caller timing out (3063-j9p2).
+    for _ = 1, 6100 do
         if run{ "test", "-e", MARK }.outcome == "ran" then held = true; break end
         run{ "sleep", "0.1" }
     end
