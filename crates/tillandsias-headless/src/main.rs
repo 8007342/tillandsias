@@ -2353,14 +2353,18 @@ fn print_usage(version: &str) {
     println!("       tillandsias --reset-guest [--debug]");
     println!("       tillandsias --reset-state [--debug]");
     println!("       tillandsias --stop-all");
-    println!("       tillandsias --opencode <project> [--prompt <text>] [--debug|--diagnostics]");
-    println!("       tillandsias --codex <project> [--debug|--diagnostics]");
-    println!("       tillandsias --claude <project> [--no-remote-control] [--debug|--diagnostics]");
-    println!("       tillandsias --bash <project> [--debug|--diagnostics]");
-    println!("       tillandsias --copilot <project> [--debug|--diagnostics]");
-    println!("       tillandsias --local-models <project> [--debug|--diagnostics]");
     println!(
-        "       tillandsias --opencode-web <project> [--prompt <text>] [--debug|--diagnostics]"
+        "       tillandsias --cloud <owner>/<repo> --opencode [--prompt <text>] [--debug|--diagnostics]"
+    );
+    println!("       tillandsias --cloud <owner>/<repo> --codex [--debug|--diagnostics]");
+    println!(
+        "       tillandsias --cloud <owner>/<repo> --claude [--no-remote-control] [--debug|--diagnostics]"
+    );
+    println!("       tillandsias --cloud <owner>/<repo> --bash [--debug|--diagnostics]");
+    println!("       tillandsias --cloud <owner>/<repo> --copilot [--debug|--diagnostics]");
+    println!("       tillandsias --cloud <owner>/<repo> --local-models [--debug|--diagnostics]");
+    println!(
+        "       tillandsias --cloud <owner>/<repo> --opencode-web [--prompt <text>] [--debug|--diagnostics]"
     );
     println!("       tillandsias --observatorium <project> [--port <port>]");
     println!("  --headless     Run in headless mode (no UI)");

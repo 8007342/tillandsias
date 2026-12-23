@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: fixture-red-outside-gate-forge-prompt-lua-shipped
+    field: status
+    value: completed
+    ts: "2026-12-23T13:26:40Z"
+    host: yolanda
+    agent_id: windows-yolanda-claude-20261223t132636z
+
+events:
+  - packet_id: fixture-red-outside-gate-forge-prompt-lua-shipped
+    event:
+      type: completed
+      ts: "2026-12-23T13:26:40Z"
+      host: yolanda
+      agent_id: windows-yolanda-claude-20261223t132636z
+      summary: |-
+        status 'completed' with evidence_refs: Not a pre-existing red: the fixture passes on trunk af0629c93 (4 arms). On the sweep tree (salvage/yolanda/20261223-2865-vqbj-r3) arm 3 PARITY fails with drifted=check-readme-discipline.lua: the sweep added the runner shebang to scripts/lua/check-readme-discipline.lua but not to its shipped copy images/default/lua/check-readme-discipline.lua. The filing said the cause was unrelated to the sweep; that was wrong. Folded into 3062-48wy.

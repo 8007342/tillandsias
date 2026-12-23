@@ -1,0 +1,22 @@
+packets:
+  - packet_id: fixture-red-outside-gate-uv-venv-survives-forge-replacement
+    order: 3062-ww63
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.6
+    capability_tags: [litmus, fixtures, gate]
+    related: [2865-vqbj, 3062-48wy]
+    title: "Fixture test-uv-venv-survives-forge-replacement is red when run outside the gate regime, and no gate step covers it"
+    context: |
+      Reported by the land queue on #2427 (2865-vqbj), run 424, 2026-12-23: its preflight-fixtures-default-target step
+      re-runs every fixture a diff touches outside the gate regime. The runner-shebang sweep touched this one and it
+      was red twice on the same tree, with a cause unrelated to the sweep. Read from the coordinator's summary of
+      that gate log, not reproduced by yolanda: uv is not on PATH in that regime.
+      It blocks the shebang sweep (3062-48wy): any change that touches the file meets this red.
+    next_action: "Run scripts/lua/test-uv-venv-survives-forge-replacement.lua the way preflight-fixtures-default-target does; fix the red, or wire the fixture to a gate step whose regime provides what it needs."
+    exit_criteria:
+      - "test-uv-venv-survives-forge-replacement passes in the preflight-fixtures-default-target regime, or that step skips it with a named reason"
+    verifiable_closure: "litmus:uv-venv-survives-forge-replacement in the preflight-fixtures-default-target regime"
+    events:
+    - {type: filed, ts: "2026-12-23T12:59:37Z", host: yolanda, summary: "filed at the coordinator's request; left unassigned"}
