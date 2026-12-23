@@ -60,6 +60,26 @@ if not run({ "podman", "pull", "-q", IMAGE }, 600000).ok then
     verdict.emit("could-not-run:forge-oomd-avoid:pull", 2)
 end
 
+-- 3062-etg4: cleanup that outlives the runner. On 2026-12-22 a gate killed
+-- mid-fixture left both containers running at memory.high for 2 h on
+-- macuahuitl; the host's memory PSI read full ~80% and every gate slowed to
+-- ~3 h. Lua cannot catch SIGKILL, so the cleanup lives in a user service
+-- outside this process tree: it waits for this runner to exit (on any path)
+-- and then removes the containers and stops the slice. Stale names from an
+-- earlier leak are swept first, and each payload has a hard lifetime cap.
+local NAMES = { "ebv8-litmus-a", "ebv8-litmus-b" }
+local LIFETIME_S = "300" -- above arm 1's 3-minute wait for oomd
+local stale = run({ "podman", "ps", "-a", "--format", "{{.Names}}", "--filter", "name=^ebv8-litmus-" })
+for n in (stale.stdout or ""):gmatch("%S+") do run({ "podman", "rm", "-f", "-t", "0", n }) end
+local runner = (run({ "cat", "/proc/self/stat" }).stdout or ""):match("^%d+ %b() %S+ (%d+)")
+if not runner or not run({ "systemd-run", "--user", "--collect", "--quiet",
+    "--unit=ebv8-litmus-reaper-" .. tostring(time.now_ms()),
+    "--property=ExecStopPost=podman rm -f -t 0 " .. table.concat(NAMES, " "),
+    "--property=ExecStopPost=systemctl --user stop " .. SLICE,
+    "tail", "--pid=" .. runner, "-f", "/dev/null" }).ok then
+    verdict.emit("could-not-run:forge-oomd-avoid:reaper", 2)
+end
+
 -- ARM 1: one pressure run per placement of the mark.
 local set = run({ "systemctl", "--user", "--no-ask-password", "set-property", "--runtime", SLICE,
     -- 2093-am6t: MemorySwapMax=0 keeps the fixture hermetic. With host swap
@@ -72,11 +92,14 @@ if not set.ok then
 end
 
 local function pressure_run(marked)
-    local names = { "ebv8-litmus-a", "ebv8-litmus-b" }
+    local names = NAMES
     for _, n in ipairs(names) do
         run({ "podman", "rm", "-f", "-t", "0", n })
-        local r = run({ "podman", "run", "-d", "--rm", "--pull=never", "--name", n,
-            "--cgroup-parent=" .. SLICE, "--userns=keep-id", IMAGE, "sh", "-c", "tail /dev/zero" })
+        -- --init puts catatonit at PID 1, which passes SIGTERM on (the old
+        -- `sh -c` PID 1 ignored it); `timeout` ends the payload at
+        -- LIFETIME_S. As PID 1 itself, timeout exits 125 before starting it.
+        local r = run({ "podman", "run", "-d", "--rm", "--init", "--pull=never", "--stop-timeout", "2", "--name", n,
+            "--cgroup-parent=" .. SLICE, "--userns=keep-id", IMAGE, "timeout", LIFETIME_S, "tail", "/dev/zero" })
         if not r.ok then return nil, "run:" .. n end
         local sc = scope_of(n)
         if not sc then return nil, "scope:" .. n end
