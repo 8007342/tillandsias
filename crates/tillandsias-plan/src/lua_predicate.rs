@@ -2135,7 +2135,7 @@ impl PredicateRegistry {
         // Compile it once here so a syntax error is a registration failure
         // rather than a surprise at the first call.
         let lua = build_environment(class)?;
-        lua.load(source)
+        lua.load(crate::script_run::shebang_as_comment(source).as_ref())
             .exec()
             .map_err(|e| LuaError::LoadError(format!("predicate {name}: {e}")))?;
         let _: LuaFunction = lua
@@ -2204,7 +2204,7 @@ impl PredicateRegistry {
 
         let reads = ReadLog::default();
         let lua = build_environment_logged(class, reads.clone())?;
-        lua.load(&source)
+        lua.load(crate::script_run::shebang_as_comment(&source).as_ref())
             .exec()
             .map_err(|e| LuaError::VmError(format!("predicate {name}: {e}")))?;
         let f: LuaFunction = lua
@@ -2389,6 +2389,20 @@ mod tests {
         .expect("register replacement source");
         assert!(!reg.eval("changed", rel).expect("replacement evaluation"));
         assert_eq!(reg.cache_hits, 1, "replacement may not be a cache hit");
+    }
+
+    /// A predicate file that carries the runner shebang still registers and
+    /// evaluates: Lua's load() rejects a `#!` first line (2865-vqbj).
+    #[test]
+    fn a_predicate_with_a_runner_shebang_loads() {
+        let mut reg = PredicateRegistry::new();
+        reg.register(
+            "sb",
+            PredicateClass::Cacheable,
+            "#!/usr/bin/env -S tillandsias-plan script run\nfunction sb(x) return x == 'y' end",
+        )
+        .expect("a shebang first line must not be a syntax error");
+        assert!(reg.eval("sb", "y").expect("evaluates"));
     }
 
     /// The read log captures observed bytes before a later file replacement.
