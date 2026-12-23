@@ -150,7 +150,8 @@ if exists(chromium) then
     local stored_page = fs.read(site .. "/index.html") or ""
     if text.contains(stored_page, "studio-selftest") then log.raw("browser-arm=stored")
     else log.raw("browser-arm=not-stored"); check(false, "the editor in a browser did not save its edit") end
-    check(fs.exists(site .. "/.tillandsias/studio/grapesjs/project.json"), "project data not saved under .tillandsias/studio/grapesjs")
+    -- 5eb25731b: the site files are the whole save; no studio-state file.
+    check(not fs.exists(site .. "/.tillandsias/studio/grapesjs/project.json"), "the editor wrote a studio-state file (project.json)")
     check(text.contains(dom.stdout or "", "gjs-editor"), "GrapesJS did not initialise in the browser")
 else
     log.raw("browser-arm=could-not-run:no-chromium-image:" .. tostring(chromium))
