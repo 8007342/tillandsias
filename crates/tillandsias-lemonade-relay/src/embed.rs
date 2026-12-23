@@ -59,6 +59,9 @@ pub fn parse_loaded_models(body: &[u8]) -> Result<Vec<String>, String> {
 pub struct HttpEmbedAdmin {
     pub upstream: std::net::SocketAddr,
     pub timeout: std::time::Duration,
+    /// How long a `/load` may take (2685-jycj). Longer than the guards' own
+    /// load waits, so a slow load ends on their bound and not on `timeout`.
+    pub load_timeout: std::time::Duration,
 }
 
 impl HttpEmbedAdmin {
@@ -67,15 +70,29 @@ impl HttpEmbedAdmin {
         Ok(Self {
             upstream,
             timeout: std::time::Duration::from_secs(10),
+            load_timeout: std::time::Duration::from_secs(120),
         })
     }
 
     async fn call(&self, method: &str, path: &str, body: Option<&str>) -> io::Result<Vec<u8>> {
+        self.call_within(self.timeout, method, path, body).await
+    }
+
+    /// [`Self::call`] with its own bound on the answer; connecting keeps `timeout`.
+    async fn call_within(
+        &self,
+        t: std::time::Duration,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> io::Result<Vec<u8>> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let t = self.timeout;
-        let mut sock = tokio::time::timeout(t, tokio::net::TcpStream::connect(self.upstream))
-            .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "lemonade connect timeout"))??;
+        let mut sock =
+            tokio::time::timeout(self.timeout, tokio::net::TcpStream::connect(self.upstream))
+                .await
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::TimedOut, "lemonade connect timeout")
+                })??;
         let host = crate::upstream_host_header(self.upstream);
         let req = match body {
             Some(b) => format!(
@@ -115,7 +132,8 @@ impl EmbedAdmin for HttpEmbedAdmin {
     }
     fn load(&self, body: String) -> BoxFuture<'_, io::Result<()>> {
         Box::pin(async move {
-            self.call("POST", "/api/v1/load", Some(&body)).await?;
+            self.call_within(self.load_timeout, "POST", "/api/v1/load", Some(&body))
+                .await?;
             Ok(())
         })
     }

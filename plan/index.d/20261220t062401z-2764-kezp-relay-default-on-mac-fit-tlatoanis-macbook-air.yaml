@@ -1,0 +1,17 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air from an in-session operator report and ruling, 2026-12-20.
+events:
+  - packet_id: macos-local-experts-out-of-the-box
+    event:
+      type: note
+      ts: "2026-12-20T06:24:01Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        (a) is operator-approved in-session: on macOS the relay runs when host Lemonade answers, and TILLANDSIAS_LEMONADE_RELAY=0 always wins. The operator also ruled the guest smaller (4 GiB, 2 if enough) because inference now runs on the host. With the relay on, a Local Models forge on v56.12.18.1 (M5, 16 GB) still failed, for four reasons, all measured and fixed in the same PR: (1) the Mac relay never named its profile in /health, so the forge fell back to windows and asked for Qwen3.6-35B, refused not-a-role; (2) HttpEmbedAdmin gave a /load 10 s, now 120 s so the guards' own waits decide; (3) Bonsai-8B with Lemonade's f16 KV cache ran out of Metal memory at ctx 65536 and 49152, now q8_0 K/V with flash attention; (4) the full first turn (48,792 tokens) took 606 s on Lemonade's 600 s timeout (one run passed, the next failed), now slim-32k at ctx 49152, where 23,142 tokens took 116 s. Guest memory under a real forge: 4 GiB kept 1.7 GiB available with no swap; 2 GiB fell to 283 MiB with 960 MiB swapped, so the cap is 4 GiB. NOT yet proven: the four fixes together in a published build; the live proof is the next in-place darwin smoke with a Local Models forge. OPEN, unexplained: one forge start on 2026-12-20 got model-not-approved for Qwen3-Embedding-0.6B-GGUF and its spec index did not build; the same model answered minutes later.
+  - packet_id: remove-shell-role-profile-fallback
+    event:
+      type: note
+      ts: "2026-12-20T06:24:01Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        The macOS half of exit criterion 4: the Mac tray's relay now reports its profile (macos or macos-large) as tillandsias_profile in /health, the channel lib-local-models.sh already reads, so a Mac forge no longer falls back to windows. The shell fallback itself stays, and is still reached if /health does not answer.
