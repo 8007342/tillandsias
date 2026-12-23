@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-oomd-avoid-fixture-never-leaks-its-containers
+    order: 3062-etg4
+    title: "test-forge-oomd-avoid.lua leaves ebv8-litmus-* containers at memory.high when its runner is killed mid-fixture"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [1913-ebv8, 2093-am6t]
+    unscoreable: false
+    verifiable_closure: "Kill the runner mid-fixture, and no ebv8-litmus-* container survives 60 s; on today's code both do."
+    context: >-
+      Coordinator, macuahuitl, 2026-12-23. ebv8-litmus-a and ebv8-litmus-b
+      (fedora-minimal:44, tillandsias-ebv8-litmus.slice, memory.high 200 MiB) sat
+      running for 2 h after a gate, most likely one killed mid-fixture. At
+      memory.high the host's memory PSI read 'full' ~80% with 43 GB available,
+      and every gate slowed to ~3 h. rm -f needed SIGKILL; SIGTERM did nothing in
+      10 s (the payload's PID 1 was `sh -c`).
+    exit_criteria:
+      - "The fixture cleans up on every exit path, including SIGTERM and SIGKILL of the runner: a cleanup outside the runner's process tree, a sweep of stale ebv8-litmus-* names, and an init that passes SIGTERM on."
+      - "Each container has a hard lifetime cap, so a leak expires by itself."
+      - "Killing the runner mid-fixture leaves no ebv8-litmus-* container after 60 s; today's code leaves both."
+    events:
+      - type: filed
+        ts: "2026-12-23T12:51:03Z"
+        host: yoga
+        summary: "Filed from the coordinator's finding on macuahuitl."
