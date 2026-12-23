@@ -41,7 +41,7 @@ end
 
 local version = text.trim(fs.read("VERSION") or "")
 local image = arg[1]
-if image == nil or image == "" then image = "tillandsias-inference:v" .. version end
+if image == nil or image == "" then image = "localhost/tillandsias-inference:v" .. version end
 local cache = env.get("HOME") .. "/.cache/tillandsias/models"
 
 out.line("[diagnostic] Starting inference container isolation test...")
