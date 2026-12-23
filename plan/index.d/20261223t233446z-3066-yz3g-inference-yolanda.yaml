@@ -1,0 +1,20 @@
+packets:
+  - packet_id: fixture-red-outside-gate-inference
+    order: 3066-yz3g
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.6
+    capability_tags: [litmus, fixtures, gate]
+    related: [3062-48wy]
+    title: "test-inference cannot start its container: unqualified image name under short-name enforcement"
+    context: |
+      Found by relay-preflight on the runner-shebang sweep (3062-48wy, cf0f44fa2) on 2026-12-23. Reproduced on trunk by the coordinator: 'failed to start inference container: Error: short-name resolution enforced but cannot prompt without a TTY'. The diagnostic names an image without a registry. On yolanda it is could-not-run (no podman), so only a podman host shows it.
+      It blocks the sweep, which touches every fixture.
+    next_action: "Fully qualify the image name the inference diagnostic starts (registry/name:tag)."
+    exit_criteria:
+      - "bash scripts/preflight-fixtures-default-target.sh scripts/lua/test-inference.lua prints ok on trunk"
+    verifiable_closure: "the preflight-fixtures-default-target run on scripts/lua/test-inference.lua"
+    unscoreable: "a Lua fixture with no litmus binding; closure is its preflight-fixtures-default-target run"
+    events:
+    - {type: filed, ts: "2026-12-23T23:34:46Z", host: yolanda, summary: "filed for the sweep's relay-preflight; left unassigned"}

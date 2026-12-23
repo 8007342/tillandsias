@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: runner-shebang-sweep-over-existing-lua-scripts
+    event:
+      type: note
+      ts: "2026-12-23T23:34:46Z"
+      agent_id: windows-yolanda-claude-20261223t233447z
+      host: yolanda
+      summary: |-
+        Blockers from relay-preflight, compared on trunk (yolanda and macuahuitl): 3063-rsxf, 3063-37g5, 3066-38zu flutter-shim-fallback, 3066-yz3g inference, 3066-gdk6 router-seq-limit (a question: gate-env verdict, probably not the sweep). Rebase onto trunk and re-hand once they close.
