@@ -131,6 +131,15 @@ pub struct ForgeConfig {
     /// @trace spec:cheatsheets-license-tiered
     #[serde(default)]
     pub pull_cache_ram_mb: Option<u32>,
+
+    /// Cap (GB) on each project's Mathlib download cache in the opt-in Lean
+    /// sibling (project cache `lean/mathlib/`, never shared). Before a cache
+    /// fetch the oldest files are removed until the cache is under it. One
+    /// Mathlib revision is ~0.45 GB compressed (measured 2026-12-18).
+    /// Default: `None` (5 GB, about ten revisions).
+    /// @trace order:2959-c7x8
+    #[serde(default)]
+    pub lean_cache_cap_gb: Option<u32>,
 }
 
 impl Default for ForgeConfig {
@@ -139,6 +148,7 @@ impl Default for ForgeConfig {
             hot_path_max_mb: default_hot_path_max_mb(),
             hot_path_inflation: default_hot_path_inflation(),
             pull_cache_ram_mb: None,
+            lean_cache_cap_gb: None,
         }
     }
 }
@@ -452,6 +462,27 @@ pub struct ProjectConfig {
 
     /// The `[forge]` section (order 2006-srcr).
     pub forge: Option<ProjectForgeConfig>,
+
+    /// `[[services]]` (order 3040-3hhg): long-lived service containers the
+    /// host starts on request beside a forge, each with its own budget.
+    #[serde(default)]
+    pub services: Vec<ServiceConfig>,
+}
+
+/// One `[[services]]` entry (order 3040-3hhg). The host validates it before
+/// use (headless `services.rs`); here it is only the shape.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ServiceConfig {
+    /// The name a forge asks for, `[a-z0-9-]`, at most 32 characters.
+    pub name: String,
+    /// The toolchain image the service runs in; `lean` is the only one.
+    pub toolchain: String,
+    /// argv, run under the image's entry (for lean, `tillandsias-lean`).
+    pub command: Vec<String>,
+    /// The loopback port the service listens on; the readiness probe's target.
+    pub port: u16,
+    /// The container's hard memory limit, in MiB.
+    pub memory_mib: u32,
 }
 
 /// The `[imagegen]` section of per-project config.

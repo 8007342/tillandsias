@@ -14,6 +14,11 @@ piped into a shell is never swallowed by a `flutter` line inside it (1637-5765).
 
 Exit codes: flutter's own, or 69 when the host cannot run it (no lane socket,
 the image failed to build, the project is not attached).
+
+Order 2959-c7x8: the same client serves the opt-in Lean toolchain. The forge's
+`lean` front sets TILLANDSIAS_LANE_TOOLCHAIN=lean (default flutter) and passes
+the program (lean, lake, elan, lean-lsp-mcp) as the first argument; an MCP
+server over stdio sets TILLANDSIAS_LANE_STDIN=1 so its stdin is forwarded.
 """
 import base64
 import json
@@ -27,6 +32,9 @@ import time
 SOCKET = os.environ.get("TILLANDSIAS_CONTROL_SOCKET", "/run/host/tillandsias-mcp/mcp.sock")
 PROJECT = os.environ.get("TILLANDSIAS_PROJECT", "")
 UNAVAILABLE = 69
+TOOLCHAIN = os.environ.get("TILLANDSIAS_LANE_TOOLCHAIN", "flutter") or "flutter"
+NAME = {"flutter": "Flutter", "lean": "Lean", "blender": "Blender"}.get(TOOLCHAIN, TOOLCHAIN)
+FORCE_STDIN = os.environ.get("TILLANDSIAS_LANE_STDIN") == "1"
 # 2069-f58n: how long the host may take to answer a request line. A socket
 # whose backlog accepts but which nothing serves (a tray mid handover) used to
 # hold this client in S with 0 s CPU for 40 min, and the forge test lock with it.
@@ -37,7 +45,7 @@ MISSED_BEATS = 4
 
 
 def die(msg):
-    sys.stderr.write(f"flutter (tillandsias): {msg}\n")
+    sys.stderr.write(f"{TOOLCHAIN} (tillandsias): {msg}\n")
     sys.exit(UNAVAILABLE)
 
 
@@ -74,7 +82,7 @@ def connect():
     except OSError:
         die(
             f"the host toolchain service is not reachable at {SOCKET}. "
-            "Flutter runs in a shared sibling image that the Tillandsias tray "
+            f"{NAME} runs in a shared sibling image that the Tillandsias tray "
             "provides to this forge; launch the forge from the tray."
         )
     return s
@@ -99,7 +107,7 @@ def prepare():
     shown = False
     tty = sys.stderr.isatty()
     while True:
-        resp = call("tools/call", {"name": "toolchain_prepare", "arguments": {"toolchain": "flutter"}})
+        resp = call("tools/call", {"name": "toolchain_prepare", "arguments": {"toolchain": TOOLCHAIN}})
         if "error" in resp:
             die(resp["error"].get("message", "toolchain_prepare failed"))
         # A CallToolResult (1696-gz2y): the payload is structuredContent.
@@ -107,12 +115,12 @@ def prepare():
         state = result.get("structuredContent", result)
         if state.get("state") == "ready":
             if shown:
-                sys.stderr.write(("\r" if tty else "") + "Flutter is ready." + (" " * 40) + "\n")
+                sys.stderr.write(("\r" if tty else "") + f"{NAME} is ready." + (" " * 40) + "\n")
             return
         if state.get("state") == "failed":
             if shown:
                 sys.stderr.write("\n")
-            die(state.get("reason", "preparing Flutter failed"))
+            die(state.get("reason", f"preparing {NAME} failed"))
         # 1776-v1t4: the host says how long to wait. A wait past a minute
         # means the image is not coming soon (the operator's ruling: busy,
         # try again later, never an error): say so and exit EX_TEMPFAIL (75)
@@ -121,10 +129,10 @@ def prepare():
         if retry_after > 60:
             if shown:
                 sys.stderr.write("\n")
-            sys.stderr.write(state.get("message") or f"Flutter is not ready yet; try again in {-(-retry_after // 60)} min.")
+            sys.stderr.write(state.get("message") or f"{NAME} is not ready yet; try again in {-(-retry_after // 60)} min.")
             sys.stderr.write("\n")
             sys.exit(75)
-        line = "Preparing Flutter (one time, a few minutes)"
+        line = f"Preparing {NAME} (one time, a few minutes)"
         if "step" in state and "total" in state:
             line += f": step {state['step']}/{state['total']}"
         line += f", {state.get('elapsed_s', 0)} s"
@@ -152,13 +160,15 @@ def project_cwd():
     worktrees = os.path.join(cache, "worktrees")
     if here.startswith(worktrees + "/"):
         return "cache", os.path.relpath(here, cache)
-    die(f"run flutter inside the project, under {root}, or in a worktree under {worktrees}/<name>")
+    die(f"run {TOOLCHAIN} inside the project, under {root}, or in a worktree under {worktrees}/<name>")
 
 
 def reads_stdin(argv, tty):
     """Whether this session forwards stdin: a terminal, or `flutter run`."""
-    if tty:
+    if tty or FORCE_STDIN:
         return True
+    if TOOLCHAIN != "flutter":
+        return False
     command = next((a for a in argv if not a.startswith("-")), "")
     return command == "run"
 
@@ -173,7 +183,21 @@ def run(argv):
             pass
     s = connect()
     cwd_root, cwd = project_cwd()
-    params = {"toolchain": "flutter", "argv": argv, "cwd": cwd, "cwd_root": cwd_root, "tty": tty, "rows": rows, "cols": cols}
+    params = {"toolchain": TOOLCHAIN, "argv": argv, "cwd": cwd, "cwd_root": cwd_root, "tty": tty, "rows": rows, "cols": cols}
+    # 3023-hik5: a queued heavy job (queue.submit sets TILLANDSIAS_JOB_CLASS)
+    # asks for more memory; TILLANDSIAS_LEAN_MEMORY_MIB asks for an amount.
+    # The host clamps both to three quarters of its RAM.
+    if os.environ.get("TILLANDSIAS_JOB_CLASS") == "heavy":
+        params["memory_class"] = "heavy"
+    mib = os.environ.get("TILLANDSIAS_LEAN_MEMORY_MIB", "")
+    if mib.isdigit() and int(mib) > 0:
+        params["memory_mib"] = int(mib)
+    # 3030-wjgj: any other queued job asks for its class's declared ceiling,
+    # so a build job's 18.7 GiB is not squeezed into a slot of the shared pool.
+    ceiling = os.environ.get("TILLANDSIAS_JOB_CEILING_MIB", "")
+    if "memory_mib" not in params and "memory_class" not in params \
+            and ceiling.isdigit() and int(ceiling) > 0:
+        params["memory_mib"] = int(ceiling)
     s.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tillandsias/exec", "params": params}) + "\n").encode())
 
     buf = b""
@@ -273,8 +297,26 @@ def run(argv):
         s.close()
 
 
+def die_with_parent():
+    """3022-5sq8: `timeout N lake ...` signals only the front that started
+    this client. Orphaned, the client kept the socket open and the host kept
+    the container running. Die with the parent instead: the socket closes and
+    the host stops the program (TERM, then KILL after 10 s)."""
+    parent = os.getppid()
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(1, signal.SIGKILL, 0, 0, 0)  # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        return
+    if os.getppid() != parent:  # the parent died before prctl took effect
+        os._exit(1)
+
+
 def main():
     argv = sys.argv[1:]
+    die_with_parent()
     prepare()
     sys.exit(run(argv))
 

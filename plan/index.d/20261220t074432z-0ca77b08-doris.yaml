@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: windows-tray-pump-wakes-on-demand-not-every-100-ms
+    field: next_action
+    value: 'measure on Windows when no forge is in use: restart the tray and count its context switches over 60 idle seconds, first with the installed build, then with the build of #2664. Fewer than 60 is the goal. Then mark #2664 ready; it is a tested draft'
+    ts: "2026-12-20T07:44:32Z"
+    host: doris
+    replaces_sha256: "b637d35055dae481a6c418b78b55aac562a9a4c320b57c5b5000ace32db84d01"
+
+events:
+  - packet_id: windows-tray-pump-wakes-on-demand-not-every-100-ms
+    event:
+      type: note
+      ts: "2026-12-20T07:44:32Z"
+      host: doris
+      summary: |-
+        released: the measurement needs a tray restart and a forge is in use

@@ -76,6 +76,11 @@ fs.write(d.rel .. "/iso/scripts/lua/mo-full-attest.lua", fs.read("scripts/lua/mo
 for _, m in ipairs{ "mofull_host", "git", "proc", "shell" } do
     fs.write(d.rel .. "/iso/lib/lua/common/" .. m .. ".lua", fs.read("lib/lua/common/" .. m .. ".lua"))
 end
+if not fixture.makes_links() then
+    out.line("skip: 11 11b no symlinks on this host: the PATH holding bash alone is a link to it")
+    T:finish()
+    return
+end
 local BASHBIN = fixture.which("bash")
 if not BASHBIN then T:refuse("setup:no-bash") end
 T:must{ "ln", "-s", BASHBIN, d.abs .. "/isobin/bash" }

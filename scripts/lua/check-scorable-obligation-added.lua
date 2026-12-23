@@ -1,4 +1,4 @@
--- @trace order:2788-ttv7, order:2790-nnae, order:977-448j, order:976-kk6x
+-- @trace order:2791-hz3c, order:2788-ttv7, order:2790-nnae, order:977-448j, order:976-kk6x
 -- @env TILLANDSIAS_GATE_DIFF_BASE PATH HOME TMPDIR
 --
 -- check-scorable-obligation-added.lua — refuse a NEWLY FILED packet that carries
@@ -17,6 +17,7 @@
 --   violation:scorable-obligation-missing:<n>            1
 -- plus, where the .sh had none (2768-ys8s): git that could not run refuses
 --   refused:scorable-obligation:git-could-not-run        1
+--   refused:scorable-obligation:base-unresolvable:<base> 1   (2791-hz3c)
 -- The .sh's `|| true` read a git that never started as "no new packets".
 --
 -- THE BLOCK PARSER replicates _BLOCK_AWK rule by rule, in order, including the
@@ -393,16 +394,25 @@ local function git(...)
         err("  remedy: make git runnable here and re-run; this is not 'no new packets'\n")
         verdict.emit("refused:scorable-obligation:git-could-not-run", 1)
     end
-    -- "failed" (a bad base, say) contributes nothing, as the .sh's `|| true` did.
-    return r.outcome == "ran" and (r.stdout or "") or ""
+    -- "failed" contributes nothing, as the .sh's `|| true` did; the second value says why.
+    if r.outcome == "ran" then return r.stdout or "" end
+    return "", text.lines(text.trim(r.stderr or ""))[1] or "git gave no reason"
 end
 
 -- ── changed: added vs BASE...HEAD, staged-added, untracked; sort -u ─────────
 local changed = {}
 if not DUMP then
 local seen = {}
+-- 2791-hz3c: a base that is missing, or shares no history with HEAD, is not "no new packets".
+local since_base, why = git("diff", "--name-only", "--diff-filter=A", BASE .. "...HEAD", "--", "plan/index.d/")
+if why then
+    err("  why: the fragments this branch adds are read against " .. BASE .. ", and git cannot compare with it, so none was judged\n")
+    err("  git: " .. why .. "\n")
+    err("  remedy: fetch that ref (git fetch origin), or name another with TILLANDSIAS_GATE_DIFF_BASE\n")
+    verdict.emit("refused:scorable-obligation:base-unresolvable:" .. BASE, 1)
+end
 for _, out in ipairs({
-    git("diff", "--name-only", "--diff-filter=A", BASE .. "...HEAD", "--", "plan/index.d/"),
+    since_base,
     git("diff", "--name-only", "--cached", "--diff-filter=A", "--", "plan/index.d/"),
     git("ls-files", "--others", "--exclude-standard", "--", "plan/index.d/"),
 }) do

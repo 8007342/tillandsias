@@ -1,0 +1,52 @@
+# @trace order:3037-sp91, spec:local-web-preview
+#
+# The opt-in Blender toolchain sibling: Blender as the bpy wheel (Blender as a
+# Python module, GPL-3.0) on CPython 3.13, which the wheel requires. A forge
+# runs `blender-python <script.py> [args]` (images/default/cli/blender-python)
+# and the host runs it here against the forge's own project, so a block-out or
+# render script needs no per-launch install (lenovinha 2026-12-21: a forge
+# repeated a 430 MB, two-minute `uv pip install bpy` on every launch).
+#
+# Headless: no display, no GPU passthrough. Cycles renders on the CPU and
+# EEVEE needs no window under bpy's background mode. The X/GL libraries below
+# are what the wheel's shared objects link against, measured with ldd.
+FROM docker.io/library/python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
+
+LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
+LABEL io.tillandsias.toolchain="blender"
+
+ARG BPY_VERSION=5.3.0
+ARG BPY_X64_SHA256=5850cd39369e4cd8c67ed067d39ec1e57426103ddc709436e13209b56665c6a0
+ARG TARGETARCH
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+         libx11-6 libxrender1 libxxf86vm1 libxfixes3 libxi6 libxkbcommon0 libsm6 libice6 \
+         libgl1 libegl1 libgomp1 libxext6 libwayland-client0 libdecor-0-0 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -u 1000 -m -s /bin/bash forge
+
+# The wheel is fetched by its pinned version and platform and checked against
+# its PyPI sha256 before pip installs it beside numpy.
+RUN set -eu; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    test "$arch" = amd64 || { echo "bpy ships no linux wheel for $arch" >&2; exit 1; }; \
+    whl="bpy-${BPY_VERSION}-cp313-cp313-manylinux_2_28_x86_64.whl"; \
+    python -m venv /opt/bpy; \
+    /opt/bpy/bin/pip download --no-cache-dir --no-deps --only-binary=:all: \
+      --python-version 3.13 --platform manylinux_2_28_x86_64 -d /tmp "bpy==${BPY_VERSION}"; \
+    test -f "/tmp/${whl}"; \
+    echo "${BPY_X64_SHA256}  /tmp/${whl}" | sha256sum -c -; \
+    /opt/bpy/bin/pip install --no-cache-dir "numpy>=1.26,<3" "/tmp/${whl}"; \
+    rm "/tmp/${whl}"
+
+# A wrapper, not a symlink: a venv's python finds its site-packages from the
+# pyvenv.cfg beside the path it was called by, so a link in /usr/local/bin
+# would run the base interpreter without bpy.
+RUN printf '#!/bin/sh\nexec /opt/bpy/bin/python "$@"\n' > /usr/local/bin/blender-python \
+    && chmod 0755 /usr/local/bin/blender-python \
+    && blender-python -c 'import bpy; print("bpy", bpy.app.version_string)'
+
+USER forge
+WORKDIR /home/forge
+ENV BLENDER_USER_RESOURCES=/home/forge/.cache/tillandsias-project/blender

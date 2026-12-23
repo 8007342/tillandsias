@@ -49,6 +49,20 @@ import { freemem, totalmem } from "node:os";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://localhost:13305/api/v1").replace(/\/+$/, "");
+// 2999-w5cj: a second model backend (OpenVINO Model Server, for an Intel NPU).
+// A model goes to the backend that has it. Unset: one backend, as before.
+const openvino = (process.env.TILLANDSIAS_OPENVINO_URL || "").replace(/\/+$/, "");
+async function openvinoHas(model, signal) {
+  if (!openvino) return false;
+  try {
+    const r = await fetch(`${openvino}/models/${encodeURIComponent(model)}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
+    await r.arrayBuffer();
+    return r.ok;
+  } catch (e) {
+    if (signal.aborted) throw e;
+    return false;
+  }
+}
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
 // Local Experts (2679-ssp7, lane W2 of hybrid-cloud-frontier-local-experts):
 // tillandsias-experts/<domain> is served by expert-serve, the grounded
@@ -64,7 +78,7 @@ async function experts(res, payload, controller) {
   const body = JSON.stringify({ ...payload, model: String(payload.model).slice(EXPERTS_PREFIX.length) });
   // 2778-zczq: an Experts turn is on the expert lane end to end; expert-serve's
   // own model calls carry the same tag (pipeline::EXPERT_LANE_HEADER).
-  const span = newSpan();
+  const span = newSpan(res);
   span.lane = "expert"; span.role = "EXPERTS"; span.model = String(payload.model).slice(EXPERTS_PREFIX.length);
   let r;
   try {
@@ -105,16 +119,25 @@ const HOP_HEADER = "x-tillandsias-hop";
 // free (awaitSlot; an Experts call gets no back-off), so an embedding never
 // evicts the main lane's model.
 async function embeddings(res, payload, controller) {
-  const span = newSpan();
+  const span = newSpan(res);
   span.lane = onExpertLane() ? "expert" : "main"; span.role = "EMBED";
   const model = String(payload.model || roleModel("EMBED") || "");
   if (!model) { span.outcome = "fit_fail"; emitDecision(span); return fail(res, 404, "No EMBED model is set for this host; set OPENCODE_ROUTER_MODEL_EMBED."); }
   span.model = model;
+  span.provider = "lemonade";
+  const notServed = () => fail(res, 502, `model-not-served:${model}`);
   let r;
   try {
-    const catalog = await inventory(controller.signal).then(c => c.catalog ?? c, () => []);
-    await awaitSlot(catalog.find(m => m.id === model) ?? { id: model, labels: ["embeddings"] }, catalog, controller.signal);
-    r = await upstreamFetch(`${upstream}/embeddings`, { method: "POST", headers: jsonHeaders, body: JSON.stringify({ ...payload, model }) }, controller.signal);
+    // 2999-w5cj: Lemonade is asked nothing about the other backend's model, so
+    // it neither loads nor unloads for it.
+    const other = await openvinoHas(model, controller.signal);
+    if (other) span.provider = "openvino";
+    else {
+      const catalog = await inventory(controller.signal).then(c => c.catalog ?? c, () => []);
+      if (openvino && catalog.length && !catalog.some(m => m.id === model)) { span.provider = undefined; emitDecision(span); return notServed(); }
+      await awaitSlot(catalog.find(m => m.id === model) ?? { id: model, labels: ["embeddings"] }, catalog, controller.signal);
+    }
+    r = await upstreamFetch(`${other ? openvino : upstream}/embeddings`, { method: "POST", headers: jsonHeaders, body: JSON.stringify({ ...payload, model }) }, controller.signal);
     span.outcome = r.ok ? "ok" : "upstream_err";
   } catch (e) {
     if (e instanceof Busy) {
@@ -123,11 +146,95 @@ async function embeddings(res, payload, controller) {
     }
     span.outcome = controller.signal.aborted ? "cancelled" : "upstream_err"; emitDecision(span);
     if (controller.signal.aborted) return;
+    if (span.provider === "openvino") return notServed();
     return fail(res, 502, unreachable(e.cause?.code || e.message));
   }
   res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store" });
   res.end(Buffer.from(await r.arrayBuffer()));
   emitDecision(span);
+}
+// POST /v1/completions (3011-bx8e): a bare prompt, sent on as it came, with no
+// chat template. A prover takes a proof state and returns one tactic. The
+// caller names a lane from the host profile's raw_lanes ({ lane: model id }).
+// The router picks nothing, and the model id stays out of every reply: agents
+// do not see backends. Which model answered is in router.decision.
+const rawLanes = () => PROFILE.raw_lanes && typeof PROFILE.raw_lanes === "object" ? PROFILE.raw_lanes : {};
+const rawLane = payload => {
+  const name = String(payload?.model || "").replace(/^lemonade-router\//, "");
+  return Object.hasOwn(rawLanes(), name) ? name : null;
+};
+async function rawCompletion(res, payload, controller) {
+  const { signal } = controller;
+  const lane = rawLane(payload);
+  if (!lane) {
+    const lanes = Object.keys(rawLanes());
+    return fail(res, 404, lanes.length
+      ? `/v1/completions takes a raw lane as "model": ${lanes.join(", ")}. For any other model, send POST /v1/chat/completions with "messages".`
+      : `This host has no raw lanes. Send POST /v1/chat/completions with "messages" instead.`);
+  }
+  const model = String(rawLanes()[lane]);
+  const span = newSpan(res);
+  Object.assign(span, { role: "RAW", class: `raw:${lane}`, pinned: true, model, provider: "lemonade" });
+  if (onExpertLane()) span.lane = "expert";
+  const hide = text => text.replaceAll(model, lane);
+  const body = JSON.stringify({ ...payload, model });
+  const send = () => upstreamFetch(`${upstream}/completions`, { method: "POST", headers: jsonHeaders, body }, signal);
+  const usage = text => {
+    const u = [...text.matchAll(/"(prompt|completion)_tokens"\s*:\s*(\d+)/g)];
+    for (const [, kind, n] of u) span[kind === "prompt" ? "tokIn" : "tokOut"] = Number(n);
+  };
+  let release = null;
+  try {
+    release = await takeSlot(model, signal);
+    // As for a chat turn: a send that loads holds serial() until it answers.
+    const r = await serial(async () => {
+      const models = await inventory(signal), catalog = models.catalog ?? models;
+      const entry = catalog.find(m => m.id === model && m.downloaded);
+      if (!entry) return null;
+      await awaitSlot(entry, catalog, signal);
+      if (isResident(lastHealth, model)) return send;
+      if (await coldLoadRefused(entry, lastHealth, catalog, signal)) throw new Busy(`${lane} is not loaded and does not fit beside the loaded models`);
+      const loaded = await send();
+      return () => loaded;
+    }).then(go => go && go());
+    if (!r) {
+      span.outcome = "fit_fail";
+      return fail(res, 404, `model-not-served:${lane}: its model is not downloaded on this host. Use another lane from GET /v1/models, or ask the operator to download it.`);
+    }
+    span.outcome = r.ok ? "ok" : "upstream_err";
+    const type = r.headers.get("content-type") || "application/json";
+    res.writeHead(r.status, { "content-type": type, "cache-control": "no-store" });
+    if (!/event-stream/.test(type) || !r.body) {
+      const text = await r.text();
+      usage(text);
+      return res.end(hide(text));
+    }
+    // Whole lines only, so an id split across two chunks is still replaced.
+    const decoder = new TextDecoder();
+    let rest = "";
+    for await (const chunk of r.body) {
+      const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+      rest = lines.pop();
+      if (lines.length) { const text = lines.join("\n") + "\n"; usage(text); res.write(hide(text)); }
+    }
+    rest += decoder.decode();
+    res.end(hide(rest));
+  } catch (e) {
+    if (signal.aborted) { span.outcome = "cancelled"; return; }
+    if (e instanceof Busy || e instanceof Held) {
+      span.outcome = "busy";
+      if (onExpertLane()) return refuseExpert(res, hide(e.message));
+      if (!res.headersSent) res.setHeader("retry-after", String(RETRY_AFTER_S));
+      return fail(res, 503, busyText(hide(e.message)));
+    }
+    span.outcome = "upstream_err";
+    // fail() cuts the connection once part of an answer is out, so a broken
+    // answer never reads as a finished one.
+    return fail(res, 502, unreachable(e.cause?.code || hide(e.message)));
+  } finally {
+    release?.();
+    emitDecision(span);
+  }
 }
 // The back-off schedule's length for the calling lane: Experts get none.
 const backoffTries = () => onExpertLane() ? 0 : BACKOFF_S.length;
@@ -177,6 +284,7 @@ function loadProfile() {
         subagent_floor: p.subagent_prompt ? Number(p.subagent_first_turn_tokens) || 0 : 0,
         context_budget: Number(p.context_budget) || 0, chat_ctx_size: Number(p.chat_ctx_size) || 0,
         param_sets: p.param_sets || {}, llamacpp_args: p.llamacpp_args || {}, fat: p.fat || [],
+        raw_lanes: p.raw_lanes || {}, // 3011-bx8e
         turn_knobs: p.turn_knobs ?? map.turn_knobs ?? {} };
     } catch {}
   }
@@ -527,8 +635,13 @@ const DECISION_FIELDS = new Set(["v", "kind", "session", "trace", "span", "paren
   "prefix_stable", "prefix_common_bytes",
   "refusal", "fixed_tokens", "bytes_before", "bytes_after", "queue_depth"]);
 const TEXT_FIELDS = /^(prompt|answer|body|content|contents|messages|message|text|query|question|excerpt|completion|system|input)$/i;
-function newSpan() {
-  return { t0: Date.now(), trace: `t-${randomBytes(6).toString("hex")}`, role: "-", model: "-", candidates: 0,
+// The reply names its record (3013-qq2x): a random id, so a caller can look up
+// later which model answered without the API telling it which one did.
+const TURN_HEADER = "x-local-route-turn";
+function newSpan(res) {
+  const trace = `t-${randomBytes(6).toString("hex")}`;
+  if (!res.headersSent) res.setHeader(TURN_HEADER, trace);
+  return { t0: Date.now(), trace, role: "-", model: "-", candidates: 0,
     pinned: false, outcome: "upstream_err" };
 }
 const count = n => Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
@@ -572,7 +685,7 @@ function decisionEvent(span) {
     tok_out: count(span.tokOut), tok_s_x100: span.tokOut && gen > 0 ? count(span.tokOut * 100000 / gen) : undefined,
     outcome: span.outcome,
     // 2891-v9mr: the per-turn decision, named for OpenTelemetry (see OTEL_MAP).
-    ts_ms: count(span.t0), provider: span.model !== "-" && span.lane !== "expert" ? "lemonade" : undefined,
+    ts_ms: count(span.t0), provider: span.provider ?? (span.model !== "-" && span.lane !== "expert" ? "lemonade" : undefined),
     model_version: span.model !== "-" ? curatedToken(span.modelVersion || "unknown") : undefined,
     // 2943-f7su: class is a short enum (CODE, delegate:TRANSCRIBE, expert); capped at
     // 20 (2918-gnyp: queue_depth took the room) so a full span with the 2943 fields stays under the 2048-byte event cap.
@@ -1897,7 +2010,7 @@ function trimTurn(payload, budgetChars) {
 }
 async function route(req, res, payload, controller) {
   if (!Array.isArray(payload.messages)) return fail(res, 400, "messages must be an array.");
-  const span = newSpan();
+  const span = newSpan(res);
   if (onExpertLane()) span.lane = "expert";
   // 2943-f7su: the session (OpenCode's x-opencode-session-id) and what the turn is.
   const session = String(req.headers["x-opencode-session-id"] ?? req.headers["x-session-affinity"] ?? "").slice(0, 128);
@@ -2803,7 +2916,7 @@ async function handle(req, res) {
   if (req.method === "GET" && req.url === "/v1/models") {
     res.writeHead(200, jsonHeaders);
     return res.end(JSON.stringify({ object: "list",
-      data: [...["auto", ...Object.keys(PINNED)].map(id => ({ id, object: "model", owned_by: "lemonade-router" })),
+      data: [...["auto", ...Object.keys(PINNED), ...Object.keys(rawLanes())].map(id => ({ id, object: "model", owned_by: "lemonade-router" })),
         ...EXPERT_DOMAINS.map(d => ({ id: EXPERTS_PREFIX + d, object: "model", owned_by: "tillandsias-experts" }))] }));
   }
   // 2765-6kud: the context and output limits OpenCode needs to auto-compact,
@@ -2867,7 +2980,7 @@ async function handle(req, res) {
       // Never serialised: concurrent delegations meet the relay's per-model cap.
       // 2724-v2qd: exactly one router.decision (lane=delegate) per call, sent
       // from finally, after the response is written. Counts and tokens only.
-      const span = newSpan();
+      const span = newSpan(res);
       span.lane = "delegate";
       try {
         return await delegate(res, JSON.parse(raw), controller, span);
@@ -2901,6 +3014,22 @@ async function handle(req, res) {
       return;
     }
   }
+  if (req.method === "POST" && req.url === "/v1/completions") {
+    const controller = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+    try {
+      let raw = "";
+      for await (const part of req) {
+        raw += part;
+        if (raw.length > 4 * 1024 * 1024) return fail(res, 413, "Request is too large.");
+      }
+      const payload = JSON.parse(raw);
+      return await laneStore.run(callLane(req, payload), () => rawCompletion(res, payload, controller));
+    } catch (e) {
+      if (!controller.signal.aborted) fail(res, 400, `Local router error: ${e.message}`);
+      return;
+    }
+  }
   const isRoute = req.url === "/v1/route" && (req.method === "GET" || req.method === "POST");
   if (!isRoute && (req.method !== "POST" || req.url !== "/v1/chat/completions")) return fail(res, 404, "Not found.");
   const controller = new AbortController();
@@ -2925,6 +3054,8 @@ async function handle(req, res) {
           return fail(res, 508, `Loop refused: expert-serve's own model call named ${payload.model}, which this router hands back to expert-serve.`);
         return await experts(res, payload, controller);
       }
+      // 3011-bx8e: a raw lane has no chat template; another model must not answer for it.
+      if (!isRoute && rawLane(payload)) return fail(res, 400, `${rawLane(payload)} takes a bare prompt, not chat messages. Send POST /v1/completions with {"model": "${rawLane(payload)}", "prompt": "<text>"}.`);
       // A chat turn takes serial() itself, for selection and loading only.
       if (!isRoute) deferProjectFile(payload);
       await (isRoute ? serial(() => routeOnly(res, payload, controller)) : route(req, res, payload, controller));

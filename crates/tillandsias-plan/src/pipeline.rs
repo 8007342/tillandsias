@@ -293,6 +293,9 @@ pub enum PostError {
     Failed,
     /// The Local Router refused the Experts call; the reason is typed.
     Refused(answer::SkipReason),
+    /// The relay already runs as many requests as this lane may have (429,
+    /// `lane-concurrency-cap`, a plain-text body). Nothing ran: ask again later.
+    LaneBusy,
 }
 
 /// A router refusal from the status and body: 503/429 with
@@ -363,6 +366,9 @@ pub fn http_post_json_typed(
         .and_then(|c| c.parse::<u16>().ok())
         .unwrap_or(0);
     let (_, payload) = resp.split_once("\r\n\r\n").ok_or(failed)?;
+    if status == 429 && payload.contains("lane-concurrency-cap") {
+        return Err(PostError::LaneBusy);
+    }
     let parsed: Option<serde_json::Value> = serde_json::from_str(payload).ok().or_else(|| {
         // Chunked transfer framing survives a naive read; the JSON object is
         // still contiguous between its outermost braces.
@@ -652,7 +658,7 @@ pub fn chat_completion_ctx_typed(
                     return Ok(a);
                 }
             }
-            Err(PostError::Failed) => {}
+            Err(PostError::Failed | PostError::LaneBusy) => {}
         }
     }
     chat_completion_seeded(base, model, system, user, max_tokens, seed, timeout)
@@ -1129,7 +1135,7 @@ pub async fn run_grounded(
             match v {
                 Ok(v) => qvecs[i] = Some(v),
                 Err(PostError::Refused(r)) => embed_refused = Some(r),
-                Err(PostError::Failed) => {}
+                Err(PostError::Failed | PostError::LaneBusy) => {}
             }
         }
     }
@@ -1263,8 +1269,12 @@ pub async fn run_grounded(
                     ) {
                         Ok(a) => ExplainOutcome::Answered(a),
                         Err(PostError::Refused(r)) => ExplainOutcome::RouterRefused(r),
-                        Err(PostError::Failed) if left().is_zero() => ExplainOutcome::TimedOut,
-                        Err(PostError::Failed) => ExplainOutcome::EndpointFailed,
+                        Err(PostError::Failed | PostError::LaneBusy) if left().is_zero() => {
+                            ExplainOutcome::TimedOut
+                        }
+                        Err(PostError::Failed | PostError::LaneBusy) => {
+                            ExplainOutcome::EndpointFailed
+                        }
                     }
                 };
                 explain_verify::run_ladder(
@@ -1860,7 +1870,22 @@ pub fn run_retrieve_with(
     query: &str,
     opts: &RetrieveOptions,
 ) -> serde_json::Value {
-    with_index_coverage(run_retrieve_inner(entry, cfg, query, opts), entry)
+    let v = with_index_coverage(run_retrieve_inner(entry, cfg, query, opts), entry);
+    with_mathlib_tier(v, &cfg.root, query)
+}
+
+/// ORDER 3024-zimc: a Lean project's answer gains a `mathlib` object from its
+/// lemma-finder service (see [`crate::mathlib_tier`]). Any other project's
+/// answer is unchanged.
+pub fn with_mathlib_tier(
+    mut v: serde_json::Value,
+    root: &std::path::Path,
+    query: &str,
+) -> serde_json::Value {
+    if let (Some(t), Some(obj)) = (crate::mathlib_tier::tier(root, query), v.as_object_mut()) {
+        obj.insert("mathlib".into(), t);
+    }
+    v
 }
 
 fn run_retrieve_inner(
@@ -1927,7 +1952,7 @@ fn run_retrieve_inner(
         Err(e) => {
             let refused = refusal_note(match e {
                 PostError::Refused(r) => Some(r),
-                PostError::Failed => None,
+                PostError::Failed | PostError::LaneBusy => None,
             });
             let mut v = unsupported(
                 format!(

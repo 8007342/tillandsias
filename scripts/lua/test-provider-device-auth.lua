@@ -70,7 +70,8 @@ local m = T:run{ "stat", "-c", "%a", W .. "/home/.claude/.credentials.json" }
 if m.code ~= 0 then m = T:run{ "stat", "-f", "%Lp", W .. "/home/.claude/.credentials.json" } end
 local mode = text.trim(m.stdout or "")
 T:arm("2.1 restore materialises the credential file", r.code == 0 and body ~= "", "rc=" .. tostring(r.code))
-T:arm("2.2 credential file is 0600", r.code == 0 and mode == "600", "mode=" .. mode)
+if fixture.keeps_modes() then T:arm("2.2 credential file is 0600", r.code == 0 and mode == "600", "mode=" .. mode)
+else out.line("skip: 2.2 this host keeps no unix file modes (Windows)") end
 T:arm("2.3 opaque document byte-identical", r.code == 0 and body == DOC, "document corrupted")
 
 -- [3] stubbed restore emits the agy env channel

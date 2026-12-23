@@ -1,0 +1,32 @@
+# @trace spec:inference-policy-router
+name: litmus:model-backend-table
+spec: inference-policy-router
+phase: pre-build
+status: active
+description: >
+  Order 2999-w5cj. A forge may have a second model backend (an OpenVINO server
+  for an Intel NPU) beside Lemonade. The router's embeddings endpoint and
+  resolve_embed_pair send a request to the backend that has its model. One
+  backend being down changes nothing on the other, and with one backend
+  configured everything is as before.
+severity: medium
+size: quick
+preconditions:
+  - workspace contains images/default/opencode-router.mjs
+  - node on PATH (else could-not-run)
+critical_path:
+  - step: "Req: two stub backends, the real router and the real resolver; each model reaches its own backend, and Lemonade is asked nothing about the other's (pre-fix: the OpenVINO model waited for room in Lemonade)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-model-backend-table.lua 2>&1"
+    timeout_ms: 240000
+    success_pattern: "ok:model-backend-table:12 arms"
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "ok:model-backend-table:12 arms"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "model-backend-table"
+rollback:
+  on_failure: >
+    Unset TILLANDSIAS_OPENVINO_URL: there is one backend again.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-model-backend-table.lua"

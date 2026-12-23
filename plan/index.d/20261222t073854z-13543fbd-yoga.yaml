@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: queue-status-carries-a-failed-jobs-stderr-tail
+    event:
+      type: note
+      ts: "2026-12-22T07:38:54Z"
+      agent_id: linux-yoga-claude-20261222t073854z
+      host: yoga
+      summary: |-
+        Design choice: the stderr tail is held in the queue's memory (last 40 lines, read bounded to 16 KiB) and never written to disk; the 'ephemeral forge-log area' named in the exit criteria does not exist in the code, and in-memory meets the no-persistence rule with nothing to clean up. PR #2744 (55343ecf4).

@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: something-force-removes-a-live-service-container
+    order: 3051-bn5c
+    title: "A live service container is force-removed by an unknown caller; find it and make service containers survive sweeps"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3040-3hhg, 3047-9htp]
+    unscoreable: false
+    verifiable_closure: "A test in which a forge or orphan cleanup pass runs while a supervised service container lives shows the container still present afterwards; on today's code the same test fails."
+    context: >-
+      Coordinator, macuahuitl, 2026-12-22. At 07:01:20 UTC
+      tillandsias-lean-svc-lean-search-66b310c3e6c5 logged "container died"
+      and then "remove", both from one podman process (pid 1327951) in the
+      same second: the shape of podman rm -f. It was not OOM (10.2 GB peak
+      against 16 GiB, no kernel OOM line), and lean-forge says it did not stop
+      it. Candidates: a stray services.stop; a forge or orphan sweep that does
+      not know tillandsias-*-svc-* containers; the stale-image path of #2739.
+    exit_criteria:
+      - "The caller of the removal is named, citing file and line."
+      - "A test running that cleanup pass beside a live supervised service container shows the container survives; on today's code it fails."
+    events:
+      - type: filed
+        ts: "2026-12-22T07:10:30Z"
+        host: yoga
+        summary: "Filed from the coordinator's live lean-forge run on macuahuitl."

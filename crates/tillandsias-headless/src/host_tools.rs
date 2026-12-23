@@ -76,8 +76,8 @@ pub(crate) const GROUPS: &[Group] = &[
     },
     Group {
         prefix: "toolchain.*",
-        does: "prepare an opt-in toolchain image (flutter) shared beside the forge",
-        starts: "toolchain.prepare builds the toolchain image once; the forge's `flutter` command calls it for you",
+        does: "prepare an opt-in toolchain image (flutter, lean or blender) shared beside the forge",
+        starts: "toolchain.prepare builds the toolchain image once; the forge's `flutter`, `lean`, `lake`, `lean-mcp` and `blender-python` commands call it for you",
         use_when: "a toolchain command reports runtime_not_ready",
     },
     Group {
@@ -163,7 +163,7 @@ pub(crate) fn instructions() -> String {
 pub(crate) fn index_descriptor() -> serde_json::Value {
     serde_json::json!({
         "name": INDEX_TOOL,
-        "description": "Which host tool does what, grouped: preview.* (local web preview, starts a sibling web container), toolchain.* (flutter image), image.* (local image generation), studio.* (headless ComfyUI pipeline), browser.* (host browser windows), cloudflare.* (read-only account views), queue.* (start a heavy job when the computer has room), watch.* (wait for a queued job's next event), webstudio.* (visual co-edit studios). Call it when you are unsure which tool starts what. Starts nothing.",
+        "description": "Which host tool does what, grouped: preview.* (local web preview, starts a sibling web container), toolchain.* (flutter or lean image), image.* (local image generation), studio.* (headless ComfyUI pipeline), browser.* (host browser windows), cloudflare.* (read-only account views), queue.* (start a heavy job when the computer has room), watch.* (wait for a queued job's next event), webstudio.* (visual co-edit studios). Call it when you are unsure which tool starts what. Starts nothing.",
         "inputSchema": { "type": "object", "properties": {} }
     })
 }

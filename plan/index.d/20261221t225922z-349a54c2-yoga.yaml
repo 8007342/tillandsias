@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: next-order-rebuilds-test-no-etxtbsy-under-parallel-load
+    field: status
+    value: implemented
+    ts: "2026-12-21T22:59:22Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261221t225921z
+
+events:
+  - packet_id: next-order-rebuilds-test-no-etxtbsy-under-parallel-load
+    event:
+      type: progress
+      ts: "2026-12-21T22:59:22Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261221t225921z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: c482d6efe
+  - packet_id: next-order-rebuilds-test-no-etxtbsy-under-parallel-load
+    event:
+      type: note
+      ts: "2026-12-21T22:59:22Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261221t225921z
+      summary: |-
+        #2730 merged (land run 406): executable writes exclude spawns in next_order_rebuilds; repro 15/20 to 0/20

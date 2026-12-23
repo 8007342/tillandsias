@@ -1,0 +1,23 @@
+#!/bin/bash
+cd /home/tlatoani/claudia/agent-clones/lean-measure/live
+source ./run.sh
+run /home/forge/src/demo lake new proofs math 2>&1 | grep -v "^Downloaded" | tail -5
+cat > /tmp/claude-lean-Demo.lean <<'LEAN'
+import Mathlib
+
+theorem demo_sq_nonneg (x : ℝ) : 0 ≤ x ^ 2 + 1 := by
+  have h : 0 ≤ x ^ 2 := sq_nonneg x
+  linarith
+
+theorem demo_open (n : ℕ) (h : 2 ≤ n) : 1 < n := by
+  omega
+
+#print axioms demo_sq_nonneg
+LEAN
+podman run --rm -i --userns=keep-id -v lp-src:/s localhost/tillandsias-lean:probe tee /s/demo/proofs/Proofs/Demo.lean < /tmp/claude-lean-Demo.lean >/dev/null
+rm -f /tmp/claude-lean-Demo.lean
+run /home/forge/src/demo/proofs lake build Proofs.Demo 2>&1 | tail -6
+run /home/forge/src/demo/proofs lake env lean Proofs/Demo.lean
+podman run --rm --userns=keep-id -v lp-src:/s -v lp-cache:/c -v tillandsias-lean-cache-probe:/l localhost/tillandsias-lean:probe ls -la /s/demo/proofs/.lake
+podman run --rm --userns=keep-id -v lp-cache:/c -v tillandsias-lean-cache-probe:/l localhost/tillandsias-lean:probe du -sh /c/lean/lake/demo__proofs /l/mathlib /l/elan
+echo done-step2

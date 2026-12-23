@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-linux-forge-can-load-and-unload-models-on-the-enclave-lemonade
+    order: 3012-zenj
+    status: pending
+    kind: design
+    priority: p1
+    desired_release: v0.5
+    pickup_role: operator
+    capability_tags: [security, inference]
+    related: [2555-xx2m, 2609-kncz, 2799-px3k, 3006-bqxi]
+    owned_files: [images/inference/lemonade-lane.sh]
+    title: "on Linux a forge can load, unload, pull and delete models, because nothing sits in front of Lemonade"
+    context: |
+      The rule is that the host loads models and a forge never does. On Linux outside host mode, forges reach Lemonade at
+      inference:13305, where lemond itself listens (images/inference/lemonade-lane.sh, --host 0.0.0.0) with no key and no
+      route list. The refusals live in the forge's own router and in tillandsias-lemonade-relay, and a forge that calls
+      inference:13305 directly passes neither. Read from the code on 2026-12-20 by doris; macuahuitl confirms that no
+      refusal was ever seen there. Not tried with a real /load, which could evict a running model.
+      Option: a relay takes over inference:13305 and lemond moves behind it, reachable only by that relay. It would reuse
+      the relay crate's route list. It changes a live address that every Linux forge uses.
+    next_action: "The operator decides whether to put a relay in front of the enclave Lemonade, or accepts that a forge can change which models are loaded."
+    exit_criteria:
+      - "the operator's decision is recorded on this row"
+      - "if a relay is chosen: a fixture shows POST /api/v1/load, unload, pull and delete refused at inference:13305 from a forge, and chat, completions and embeddings served"
+    unscoreable: "an operator decision; the litmus is named when a relay is chosen"
+    notes: |
+      size: M
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T19:30:41Z", host: doris, summary: "found while tracing how BFS-Prover is called"}

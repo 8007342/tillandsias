@@ -1,0 +1,73 @@
+#!/usr/bin/env lua
+-- blender-python — run a Python script with Blender (bpy 5.3) for this forge's project.
+--
+-- The forge image carries no Blender. Over the lane's MCP socket the shared
+-- lane client asks the host to prepare the opt-in tillandsias-blender image
+-- once (toolchain.prepare blender), then runs `blender-python <args>` there
+-- against this project's files, streaming the output back (3037-sp91). A
+-- forge used to repeat a 430 MB, two-minute `uv pip install bpy` on every
+-- launch (lenovinha 2026-12-21, macron.dev 2026-11-14).
+--
+--   blender-python lean/art/tools/blockout_centilean.py
+--   blender-python -c 'import bpy; print(bpy.app.version_string)'
+--
+-- When the host cannot, in order:
+--   1 a bpy venv in the durable project cache,
+--     $TILLANDSIAS_PROJECT_CACHE/bpy/venv/bin/python, runs instead;
+--   2 otherwise a typed refusal names why and the remedy:
+--       refused:blender-python:<reason> remedy=<what to do>
+--     with exit 69 (EX_UNAVAILABLE).
+--
+-- Stock Lua 5.4. Every argument is single-quoted by q().
+--
+-- @trace order:3037-sp91, spec:local-web-preview
+
+local function q(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
+local function env(n, d) local v = os.getenv(n); if v == nil or v == "" then return d end return v end
+local function status(ok, how, n)
+    if how == "signal" then return 128 + (n or 0) end
+    return n or (ok and 0 or 1)
+end
+
+local LIB_DIR = env("TILLANDSIAS_FLUTTER_LIB_DIR", "/usr/local/lib/tillandsias")
+local LANE_CLIENT = env("TILLANDSIAS_FLUTTER_LANE_CLIENT", "/opt/agents/tillandsias-cli/libexec/flutter-lane")
+local CACHE = env("TILLANDSIAS_PROJECT_CACHE", "/home/forge/.cache/tillandsias-project")
+local UNAVAILABLE = 69
+
+local args = {}
+for i = 1, #arg do args[#args + 1] = q(arg[i]) end
+local ARGS = #args > 0 and (" " .. table.concat(args, " ")) or ""
+
+local h = io.popen("bash -c " .. q("source " .. q(LIB_DIR .. "/lib-lane.sh")
+    .. " 2>/dev/null || lane_socket_state() { echo unknown; }; lane_socket_state"))
+local lane = (h:read("a") or ""):gsub("\n+$", "")
+h:close()
+
+local why
+if lane == "ready" then
+    local rc = status(os.execute("TILLANDSIAS_LANE_TOOLCHAIN=blender exec " .. q(LANE_CLIENT) .. " blender-python" .. ARGS))
+    if rc ~= UNAVAILABLE then os.exit(rc) end
+    why = "host-toolchain-unavailable"
+else
+    why = "lane-" .. lane
+end
+
+local venv = CACHE .. "/bpy/venv/bin/python"
+if os.execute("[ -x " .. q(venv) .. " ]") then
+    io.stderr:write("blender-python (tillandsias): host toolchain unavailable (" .. why .. "); using the cached bpy venv at " .. venv .. "\n")
+    io.stderr:flush()
+    os.exit(status(os.execute("exec " .. q(venv) .. ARGS)))
+end
+
+local remedy
+if why == "lane-stale" then
+    remedy = "the lane socket exists but nothing on the host accepts; with the tray running it is re-served within a second, then retry (tillandsias-doctor shows host_lane)"
+elseif why == "lane-absent" or why == "lane-unset" then
+    remedy = "this forge was launched without a host lane; relaunch it from the tray, or create a bpy venv at " .. CACHE .. "/bpy/venv (Python 3.13, pip install bpy==5.3.0)"
+elseif why == "host-toolchain-unavailable" then
+    remedy = "the host could not prepare the tillandsias-blender image (see the message above); retry, or create a bpy venv at " .. CACHE .. "/bpy/venv"
+else
+    remedy = "lib-lane.sh is missing from " .. LIB_DIR .. ", so the lane cannot be judged; run tillandsias-doctor"
+end
+io.stderr:write("refused:blender-python:" .. why .. " remedy=" .. remedy .. "\n")
+os.exit(UNAVAILABLE)

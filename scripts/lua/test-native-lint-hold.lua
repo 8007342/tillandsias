@@ -29,6 +29,7 @@ local ROOT = fixture.repo_root()
 local PKG, CRATE = "tillandsias-macos-tray", "crates/tillandsias-macos-tray"
 local PLAN = fixture.plan_binary()
 if PLAN == "" then T:refuse("no-plan-binary", "the checker is Lua and needs a plan binary to run") end
+if fixture.posix_shell() ~= "bash" then T:skip("windows-cannot-run-a-script-as-cargo") end
 
 local r = T:scratch("repo")
 local R = r.abs

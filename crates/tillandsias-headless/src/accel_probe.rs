@@ -382,10 +382,8 @@ pub struct HostInfo {
     /// a battery. Nothing on that host had looked. The row was not
     /// under-annotated, it was WRONG, and no consumer could see it.
     ///
-    /// This matters beyond tidiness because the inference policy router
-    /// suspends background work on battery (spec inference-policy-router,
-    /// ADAPT-2). A laptop that reports `false` because nobody probed it is a
-    /// laptop the router will never throttle.
+    /// This matters beyond tidiness: anything that saves power on battery would
+    /// never act on a laptop that reports `false` because nobody probed it.
     ///
     /// `serde(default)` so a document filed before this field was optional —
     /// including the fixtures under `scripts/fixtures/hardware-fingerprint/` —

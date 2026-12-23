@@ -1346,6 +1346,20 @@ fn emit_timing(name: &str, line: &str, code: i32, elapsed: Duration) {
 /// load) before the signal thread reached `exit(128 + signo)`.
 static TERMINATING: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
+/// Send on what the script wrote with `io.write`, which C's stdio still holds.
+/// On Windows `std::process::exit` skips C's own exit-time flush, so that text
+/// was lost (2974-q53a); elsewhere it arrived after the runner's verdict line.
+fn flush_lua_output() {
+    unsafe extern "C" {
+        fn fflush(stream: *mut std::ffi::c_void) -> std::ffi::c_int;
+    }
+    // SAFETY: fflush(NULL) is standard C: it flushes every open output stream
+    // of the one C runtime that the vendored Lua shares with this binary.
+    unsafe {
+        fflush(std::ptr::null_mut());
+    }
+}
+
 /// Every exit of `cli_run` after the handler is installed goes through here.
 /// While a termination is in progress the main thread parks: the signal
 /// thread finishes the cleanup and exits 128+signal, so the caller reads the
@@ -1612,6 +1626,7 @@ pub fn cli_run(args: &[String]) -> ! {
             t0.elapsed().as_millis()
         );
     }
+    flush_lua_output();
     // ORDER 2049-w2q6: a helper's stdout is the script's alone; the runner's
     // own line (only ever a refusal) goes to stderr.
     if helper {

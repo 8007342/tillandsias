@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: studio-jobs-admit-against-host-ram-and-the-studio-has-a-memory-ceiling
+    order: 3042-ramx
+    unscoreable: "unpinnable-until-the-guard-exists: openspec/litmus-tests/litmus-studio-job-admits-against-host-ram.yaml lands with the fix"
+    status: pending
+    kind: fix
+    priority: p1
+    desired_release: v0.5
+    pickup_role: implementer
+    capability_tags: [studio, imagegen, memory, admission]
+    related: [3033-bk7q, 3030-wjgj, 2721]
+    owned_files: [crates/tillandsias-headless/src/gpu_queue.rs, crates/tillandsias-headless/src/imagegen_studio.rs, crates/tillandsias-headless/src/toolchain_exec.rs]
+    title: "p1: studio jobs are admitted against host RAM as well as VRAM, and the studio container has a memory ceiling"
+    context: |
+      lenovinha 2026-12-21 (v56.12.21.1, 13.5 GB RAM, 8 GB card): the first SDXL + ControlNet union + IP-Adapter
+      + ViT-H job had tillandsias-lean-studio killed by the kernel OOM killer mid-job (18:54:10). podman inspect
+      shows Memory=0; job admission checks VRAM only. The retry ran at 2.0 GB MemAvailable with 6.2 GB swap used.
+    next_action: |
+      Admit studio jobs against MemAvailable and the one-shot reservations (reuse toolchain_exec admit_one_shot,
+      #2721's rule; no second admission function); refuse runtime_busy with retry_after. Start the studio with a
+      --memory ceiling derived from host RAM; on low-RAM hosts start ComfyUI with --lowvram or a smaller cache.
+      Fold in the nit: evicted_holders labels an embedding model "kind":"llm".
+    exit_criteria:
+      - "on linux-next before this row a studio job whose estimated RAM exceeds MemAvailable is admitted and the studio container has Memory=0; after it the job is refused runtime_busy with retry_after and the container carries a ceiling"
+    notes: |
+      size: M. Coordinator shape from macuahuitl-fedora 2026-12-21. Lemonade reapply-wont-fit after an eviction stays as is (lazy reload).
+    events:
+      - type: filed
+        ts: "2026-12-22T02:57:14Z"
+        host: lenovinha
+        agent_id: linux-lenovinha-claude-20261222t025714z
+        summary: "filed from the v56.12.21.1 live studio checks on lenovinha"

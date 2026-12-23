@@ -475,14 +475,54 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                 // forge's `flutter` shim polls it and shows the progress.
                 serde_json::json!({
                     "name": "toolchain.prepare",
-                    "description": "Prepare an opt-in toolchain for this lane. STARTS a one-time build of the shared toolchain image (flutter) beside the forge. Never blocks: returns state ready, preparing (with retry_after_s, and while it builds the step and elapsed seconds) or failed. Preparing is not an error: call again after retry_after_s. force: true rebuilds an image whose last build failed now. The forge's `flutter` command calls this for you.",
+                    "description": "Prepare an opt-in toolchain for this lane. STARTS a one-time build of the shared toolchain image beside the forge: flutter, lean (Lean 4 with lake and lean-lsp-mcp) or blender (Blender 5.3 as the bpy module). Never blocks: returns state ready, preparing (with retry_after_s, and while it builds the step and elapsed seconds) or failed. Preparing is not an error: call again after retry_after_s. force: true rebuilds an image whose last build failed now. The forge's `flutter`, `lean`, `lake`, `lean-mcp` and `blender-python` commands call this for you.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "toolchain": { "type": "string", "enum": ["flutter"] },
+                            "toolchain": { "type": "string", "enum": ["flutter", "lean", "blender"] },
                             "force": { "type": "boolean", "default": false }
                         },
                         "required": ["toolchain"]
+                    }
+                }),
+                // 3040-3hhg: project-declared long-lived services.
+                serde_json::json!({
+                    "name": "services.ensure",
+                    "description": "Start a long-lived service this project declares in its committed .tillandsias/config.toml ([[services]]: name, toolchain, command, port, memory_mib), unless it already runs, and wait (at most 120 s) until its port accepts. It runs beside this forge in the toolchain image, on THIS forge's loopback only, with its own memory budget, and is restarted when it exits and removed when the forge exits. Returns state running with endpoint 127.0.0.1:<port>, or not-ready with the log tail; a service that exits first is reported at once with first_error, its first stderr line. Build a service binary static (Rust: RUSTFLAGS=\"-C target-feature=+crt-static\" cargo build --target x86_64-unknown-linux-gnu) or inside the toolchain image: a dynamic one built in this forge needs a newer glibc than the toolchain image has (GLIBC_2.39 not found). A static binary cannot resolve host names, so bind and connect by IP (127.0.0.1); the service gets TILLANDSIAS_INFERENCE_URL and TILLANDSIAS_PROXY_URL, IP URLs the host resolved at start, for the enclave endpoints. runtime_busy with retry_after_s means the host lacks the memory now.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": { "name": { "type": "string" } },
+                        "required": ["name"]
+                    }
+                }),
+                serde_json::json!({
+                    "name": "services.status",
+                    "description": "The state of a declared service (running, not-ready, restarting or stopped), its endpoint and budget. Starts nothing.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": { "name": { "type": "string" } },
+                        "required": ["name"]
+                    }
+                }),
+                serde_json::json!({
+                    "name": "services.stop",
+                    "description": "Stop a declared service and release its memory budget. services.ensure starts it again.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": { "name": { "type": "string" } },
+                        "required": ["name"]
+                    }
+                }),
+                serde_json::json!({
+                    "name": "services.logs",
+                    "description": "The last lines of a declared service's output (stdout and stderr). Starts nothing.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "lines": { "type": "integer", "minimum": 1, "maximum": 500, "default": 100 }
+                        },
+                        "required": ["name"]
                     }
                 }),
             ];
@@ -980,6 +1020,32 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                         crate::toolchain_exec::prepare(&req["params"]["arguments"], debug)
                     )
                 }),
+                "services.ensure" | "services.status" | "services.stop" | "services.logs" => {
+                    let name = args
+                        .and_then(|a| a.get("name"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    let lines = args
+                        .and_then(|a| a.get("lines"))
+                        .and_then(serde_json::Value::as_u64)
+                        .map_or(100, |n| u32::try_from(n).unwrap_or(500));
+                    let out = match tool_name {
+                        "services.ensure" => {
+                            crate::services::ensure(project_label, instance, name, debug)
+                        }
+                        "services.status" => crate::services::status(project_label, instance, name),
+                        "services.stop" => crate::services::stop(project_label, instance, name),
+                        _ => crate::services::service_logs(project_label, instance, name, lines),
+                    };
+                    match out {
+                        Ok(result) => serde_json::json!({
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(result)
+                        }),
+                        Err(e) => serde_json::json!({
+                            "error": { "code": -32000, "message": e }
+                        }),
+                    }
+                }
                 "preview.status" => {
                     match rt.block_on(crate::local_web_preview::status(project_label, instance)) {
                         Ok(result) => serde_json::json!({

@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-project-can-keep-paths-out-of-its-experts-index
+    order: 3031-8n8w
+    status: pending
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: worker
+    capability_tags: [experts, lean]
+    related: [3024-zimc]
+    title: "A project can keep paths out of its Local Experts index"
+    context: |
+      Filed for macuahuitl-fedora from the lean forge. In the Lean project, experts_retrieve indexes site/blob/*.txt,
+      old snapshots of its Lean files (some still with sorry), and they crowd out the current files. The ask is a
+      project-level ignore list, honoured by the indexer; site/blob/*.txt is the first case.
+      Related, smaller (ties to 3024-zimc): for a Mathlib lemma question, experts_retrieve returns project files with
+      above_floor: true, confident but wrong. The floor does not know the question type.
+    next_action: "Decide where the list lives (a file in .tillandsias/ or a key in the project config, matching what the project already has), make the indexer skip it, and drop ignored chunks already in the index."
+    exit_criteria:
+      - "a file under an ignored path is not returned by experts_retrieve; on today's code it is"
+      - "removing a path from the list brings it back at the next index refresh"
+    unscoreable: "the fixture is part of this row's work; it will bind a litmus when written"
+    notes: |
+      size: M
+    events:
+    - {type: filed, ts: "2026-12-21T17:07:59Z", host: doris, summary: "filed at macuahuitl-fedora's request from the lean forge"}

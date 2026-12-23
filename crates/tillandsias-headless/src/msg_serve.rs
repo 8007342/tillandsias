@@ -55,6 +55,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tillandsias_msg::lanefs::{self, Lane, SyncFn};
+use tillandsias_msg::presence;
 use tillandsias_msg::shape;
 use tillandsias_msg::store::{self, Accept, Envelope};
 
@@ -123,6 +124,24 @@ pub struct ForgeLaneMount {
 }
 
 impl ForgeLaneMount {
+    /// 2538-fagt: record the agent this launch starts, for `msg agents`. A
+    /// failed write costs the listing, never the launch.
+    pub fn announce(&self, container: &str, harness: &str, project: &str) {
+        let Some(root) = self.source.parent().and_then(Path::parent) else {
+            return;
+        };
+        let l = presence::Launch {
+            container: container.into(),
+            address: format!("{}/{}", self.host, self.lane),
+            harness: harness.into(),
+            project: project.into(),
+            since: store::fmt_ts(Utc::now()),
+        };
+        if let Err(e) = presence::record_launch(root, &l) {
+            eprintln!("[msg-serve] agent in lane {} not recorded: {e}", self.lane);
+        }
+    }
+
     /// The podman argv, rendered exactly as ContainerSpec renders a
     /// read-write bind (`relabel=shared` so SELinux lets the forge write).
     pub fn podman_args(&self) -> Vec<String> {
@@ -183,6 +202,12 @@ pub struct MoverConfig {
     pub lax: bool,
     pub skip_fsync: bool,
     pub wake_sock: Option<PathBuf>,
+    /// 3009-tau8: the Mesh events socket, `msg-events.sock` beside the wake
+    /// socket (TILLANDSIAS_MSG_EVENTS_SOCK, honoured only with an explicit
+    /// root). Its own hub type; the wake socket never carries a line.
+    pub events_sock: Option<PathBuf>,
+    /// Start the podman sources of the Mesh events (false in fixtures).
+    pub mesh_sources: bool,
     pub poll: Duration,
     pub sweep_every: Duration,
 }
@@ -205,6 +230,12 @@ impl MoverConfig {
             host: store::local_host_label(),
             lax: seam("TILLANDSIAS_MSG_MOVER_LAX"),
             skip_fsync: seam("TILLANDSIAS_MSG_SKIP_FSYNC"),
+            events_sock: if explicit_root && var("TILLANDSIAS_MSG_EVENTS_SOCK").is_some() {
+                var("TILLANDSIAS_MSG_EVENTS_SOCK").map(PathBuf::from)
+            } else {
+                var("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("tillandsias/msg-events.sock"))
+            },
+            mesh_sources: true,
             wake_sock: store::wake_socket_path(
                 var("TILLANDSIAS_MSG_WAKE_SOCK").map(PathBuf::from),
                 var("XDG_RUNTIME_DIR").map(PathBuf::from),
@@ -344,9 +375,17 @@ pub struct Mover {
     cfg: MoverConfig,
     sync: SyncFn,
     wake: Option<WakeHub>,
+    /// 3009-tau8: the Mesh events hub and its socket file (Unix only).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    events: Option<(
+        crate::mesh_events::EventHub,
+        crate::mesh_events::SocketGuard,
+    )>,
     log: LogFn,
     logged_once: BTreeSet<String>,
     last_sweep: Option<Instant>,
+    /// 2538-fagt: the running containers, or `None` when podman cannot say.
+    running: fn() -> Option<BTreeSet<String>>,
     /// The flock on `<root>/.mover.lock`, held for the mover's life.
     _lock: Option<std::fs::File>,
     /// 2834-hr7z: what wakes [`Mover::serve`]. Lane file events, a signal
@@ -371,9 +410,11 @@ impl Mover {
             cfg,
             sync: lanefs::fsync,
             wake: None,
+            events: None,
             log,
             logged_once: BTreeSet::new(),
             last_sweep: None,
+            running: running_containers,
             _lock: None,
             wake_tx,
             wake_rx,
@@ -436,7 +477,32 @@ impl Mover {
     pub fn start(cfg: MoverConfig, log: LogFn) -> Result<Self, StartRefusal> {
         let lock = take_singleton(&cfg.root)?;
         let wake_path = cfg.wake_sock.clone();
+        let events_path = cfg.events_sock.clone();
+        let mesh_sources = cfg.mesh_sources;
         let mut m = Self::new(cfg, log);
+        // 3009-tau8: the Mesh events socket. A bind failure costs only the
+        // events; the mover runs as before.
+        #[cfg(unix)]
+        if let Some(p) = events_path {
+            use crate::mesh_events::{EventHub, MeshState};
+            let hub = EventHub::detached(MeshState::Down {
+                why: "no-container",
+            });
+            match hub.serve(&p) {
+                Ok(guard) => {
+                    if mesh_sources {
+                        crate::mesh_events::spawn_sources(&hub);
+                    }
+                    m.events = Some((hub, guard));
+                }
+                Err(e) => (m.log)(&format!(
+                    "[msg-serve] no Mesh events socket at {} ({e})",
+                    p.display()
+                )),
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (events_path, mesh_sources);
         m._lock = Some(lock);
         if let Some(p) = wake_path {
             match WakeHub::bind(&p) {
@@ -502,10 +568,12 @@ impl Mover {
         t
     }
 
-    /// The TTL sweep of every lane.
+    /// The TTL sweep of every lane, and the renewal of the agents' roster.
     pub fn sweep(&mut self, now: DateTime<Utc>) -> usize {
         let mut n = 0;
-        for lane in self.lanes() {
+        let lanes = self.lanes();
+        presence::refresh(&self.cfg.root, &lanes, now, self.running);
+        for lane in lanes {
             match store::sweep_lane(&lane_dir(&self.cfg.root, &lane), now) {
                 Ok(s) => {
                     let k = s.inbox + s.outbox_expired + s.dead + s.receipts;
@@ -1002,6 +1070,17 @@ fn take_singleton(root: &Path) -> Result<std::fs::File, StartRefusal> {
         .map_err(|e| StartRefusal(format!("refused:msg-serve:store-unwritable:{e}")))
 }
 
+fn running_containers() -> Option<BTreeSet<String>> {
+    let mut cmd = tillandsias_podman::podman_cmd_sync();
+    cmd.args(["ps", "--format", "{{.Names}}"]);
+    let out = cmd
+        .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
+        .ok()
+        .filter(|o| o.status.success())?;
+    let names = String::from_utf8_lossy(&out.stdout);
+    Some(names.lines().map(|n| n.trim().to_string()).collect())
+}
+
 fn stderr_log() -> LogFn {
     Arc::new(|s: &str| eprintln!("{s}"))
 }
@@ -1022,29 +1101,68 @@ pub fn spawn_resident(stop: impl Fn() -> bool + Send + 'static) {
 }
 
 pub const USAGE: &str = "usage: tillandsias --msg-serve [--once]
+       tillandsias --msg-serve --mint [--rotate] [--peers DIR]
+       tillandsias --msg-serve --accept-once ADDR | --dial-once ADDR [--peers DIR]
   the same-host mover of the fleet message bus: delivers every lane's outbox
   into the destination lanes' inboxes on this host, acks after fsync, sweeps
-  at TTL. --once runs one pass and one sweep and exits.";
+  at TTL. --once runs one pass and one sweep and exits.
+  --mint (order 1506-32k5) generates this host's X25519 message identity into
+  its own Vault and writes plan/fleet/peers/<host>.yaml; an existing key is
+  kept unless --rotate. --accept-once / --dial-once run ONE Noise XX session
+  pinned to the peer directory (default ./plan/fleet/peers).";
 
-/// `tillandsias --msg-serve [--once]`. Returns the exit code.
+/// `tillandsias --msg-serve [--once]`, or one identity verb
+/// (crate::msg_identity). Returns the exit code.
 pub fn run_cli(args: &[String]) -> i32 {
+    use crate::msg_identity::{self, IdentityVerb};
+    let usage = |other: &str| {
+        eprintln!("refused:msg-serve:usage:{other}");
+        eprintln!(
+            "  why: --msg-serve takes --once, or one of --mint [--rotate] / --accept-once ADDR / --dial-once ADDR with an optional --peers DIR (and --debug); the store and the seams come from the environment"
+        );
+        eprintln!("  remedy: run `tillandsias --msg-serve` or `tillandsias --msg-serve --once`");
+        eprintln!("{USAGE}");
+        2
+    };
     let mut once = false;
-    for a in args {
+    let mut debug = false;
+    let mut rotate = false;
+    let mut peers: Option<String> = None;
+    let mut verbs: Vec<IdentityVerb> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
         match a.as_str() {
-            "--msg-serve" | "--debug" => {}
+            "--msg-serve" => {}
+            "--debug" => debug = true,
             "--once" => once = true,
-            other => {
-                eprintln!("refused:msg-serve:usage:{other}");
-                eprintln!(
-                    "  why: --msg-serve takes only --once (and --debug); the store and the seams come from the environment"
-                );
-                eprintln!(
-                    "  remedy: run `tillandsias --msg-serve` or `tillandsias --msg-serve --once`"
-                );
-                eprintln!("{USAGE}");
-                return 2;
+            "--mint" => verbs.push(IdentityVerb::Mint { rotate: false }),
+            "--rotate" => rotate = true,
+            flag @ ("--accept-once" | "--dial-once" | "--peers") => {
+                let Some(v) = it.next().filter(|v| !v.starts_with("--")) else {
+                    return usage(&format!("{flag}:missing-value"));
+                };
+                match flag {
+                    "--accept-once" => verbs.push(IdentityVerb::AcceptOnce(v.clone())),
+                    "--dial-once" => verbs.push(IdentityVerb::DialOnce(v.clone())),
+                    _ => peers = Some(v.clone()),
+                }
             }
+            other => return usage(other),
         }
+    }
+    if verbs.len() > 1 || (!verbs.is_empty() && once) {
+        return usage("one-verb-at-a-time");
+    }
+    if let Some(mut verb) = verbs.pop() {
+        if let IdentityVerb::Mint { rotate: r } = &mut verb {
+            *r = rotate;
+        } else if rotate {
+            return usage("--rotate-without-mint");
+        }
+        return msg_identity::run(verb, peers.as_deref(), debug);
+    }
+    if rotate || peers.is_some() {
+        return usage("--rotate/--peers-without-an-identity-verb");
     }
     let cfg = MoverConfig::from_env();
     let mut m = match Mover::start(cfg, stderr_log()) {
@@ -1136,6 +1254,8 @@ mod tests {
                 lax: false,
                 skip_fsync: false,
                 wake_sock: None,
+                events_sock: None,
+                mesh_sources: false,
                 poll: Duration::from_millis(20),
                 sweep_every: Duration::from_millis(100),
             }
@@ -1223,6 +1343,7 @@ mod tests {
             kind: "FYI".into(),
             row: None,
             in_reply_to: None,
+            traceparent: None,
             body: BODY.into(),
         }
     }
@@ -1528,6 +1649,25 @@ mod tests {
     }
 
     #[test]
+    fn a_launched_agent_is_listed_in_every_lane_while_its_forge_runs() {
+        let fx = Fx::new();
+        let lane = prepare_forge_lane_in(&fx.root, "a", None).unwrap();
+        lane.announce("tillandsias-a-forge-codex", "codex", "a");
+        let mut m = fx.mover();
+        m.running = || Some(["tillandsias-a-forge-codex".to_string()].into());
+        m.sweep(Utc::now());
+        for l in [HOST_LANE, "a-default", "b-default"] {
+            let got = presence::live(&fx.dir(l), Utc::now());
+            assert_eq!(got.len(), 1, "{l}");
+            assert_eq!(got[0].harness, "codex");
+            assert_eq!(got[0].address, format!("{}/a-default", lane.host));
+        }
+        m.running = || Some(BTreeSet::new());
+        m.sweep(Utc::now());
+        assert!(presence::live(&fx.dir("b-default"), Utc::now()).is_empty());
+    }
+
+    #[test]
     fn an_unacked_message_expires_undelivered() {
         let fx = Fx::new();
         fx.send(&Envelope {
@@ -1602,6 +1742,59 @@ mod tests {
             }
             Ok(_) => panic!("two movers on one store"),
         }
+    }
+
+    /// 3009-tau8, doris's review (3): the byte channel and the line channel
+    /// stay separate. With a Mesh event published at the same moment as a
+    /// delivery, msg.sock carries exactly one 0x01 and nothing else, and the
+    /// events socket carries the state line then the event line.
+    #[test]
+    #[cfg(unix)]
+    fn the_wake_socket_stays_bytes_while_a_mesh_event_goes_out() {
+        use crate::mesh_events::MeshState;
+        use std::io::{BufRead, Read};
+        let fx = Fx::new();
+        let mut cfg = fx.cfg();
+        let sock = fx.root.join("run/msg.sock");
+        let events = fx.root.join("run/msg-events.sock");
+        cfg.wake_sock = Some(sock.clone());
+        cfg.events_sock = Some(events.clone());
+        let mut m = Mover::start(cfg, stderr_log()).unwrap_or_else(|StartRefusal(s)| panic!("{s}"));
+        let mut wake = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+        wake.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let ev = std::os::unix::net::UnixStream::connect(&events).unwrap();
+        ev.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut ev = std::io::BufReader::new(ev);
+        let mut state = String::new();
+        ev.read_line(&mut state).unwrap();
+        assert!(state.contains("\"mesh\":\"state\""), "{state}");
+        m.tick(now()); // accepts the waiter
+        fx.send(&env("m-13", "h/a-default", &["h/b-default"]));
+        let (hub, _) = m.events.as_ref().expect("events hub bound");
+        hub.publish(MeshState::Up {
+            ip: "100.96.0.7".into(),
+        });
+        m.tick(now());
+        let mut got = Vec::new();
+        let mut buf = [0u8; 64];
+        while let Ok(n) = wake.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&buf[..n]);
+        }
+        assert_eq!(
+            got,
+            vec![1u8],
+            "msg.sock must carry one 0x01 and nothing else"
+        );
+        let mut line = String::new();
+        ev.read_line(&mut line).unwrap();
+        assert!(
+            line.contains("\"mesh\":\"up\"") && line.contains("\"v\":1"),
+            "{line}"
+        );
     }
 
     #[test]

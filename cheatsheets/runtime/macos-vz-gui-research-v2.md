@@ -8,6 +8,8 @@ sources:
   - openspec/specs/vm-idiomatic-layer/spec.md
   - https://developer.apple.com/documentation/virtualization
   - https://developer.apple.com/documentation/virtualization/vzvirtualmachineview
+  - https://developer.apple.com/documentation/virtualization/vzvirtiographicsdeviceconfiguration
+  - https://developer.apple.com/documentation/virtualization/running-gui-linux-in-a-virtual-machine-on-a-mac
   - https://github.com/cirruslabs/tart
   - https://www.spice-space.org/
   - https://github.com/virtio-win/kvm-guest-drivers-windows/wiki/Vioinput
@@ -27,6 +29,8 @@ tier: bundled
 ## Provenance
 
 - Apple Developer — `Virtualization` framework: `VZVirtualMachineView`, graphics device classes
+- Apple Developer — [`VZVirtioGraphicsDeviceConfiguration`](https://developer.apple.com/documentation/virtualization/vzvirtiographicsdeviceconfiguration): "a Virtio graphics device for a Linux VM", macOS 13.0 and later (read 2026-12-20)
+- Apple Developer — [Running GUI Linux in a virtual machine on a Mac](https://developer.apple.com/documentation/virtualization/running-gui-linux-in-a-virtual-machine-on-a-mac): the sample assigns a Linux VM to a `VZVirtualMachineView` (read 2026-12-20)
 - Tart (`github.com/cirruslabs/tart`) — third-party VZ tooling; precedent for headless+screen access
 - spice-space.org — Spice protocol reference (open-source remote display)
 - virtio-gpu — kernel-side virtio graphics device (used by qemu and others)
@@ -41,12 +45,12 @@ This cheatsheet captures the v2 research surface. It is **not implementation gui
 
 ## The hard constraint
 
-Apple's `Virtualization.framework` provides `VZVirtualMachineView` (an NSView for displaying a guest's framebuffer) — but **only for macOS guests**, not Linux. `VZGraphicsDeviceConfiguration` is a macOS-guest-only feature.
+Apple's `Virtualization.framework` provides `VZVirtualMachineView` (an NSView for displaying a guest's framebuffer). For a Linux guest, macOS 13.0 and later provide `VZVirtioGraphicsDeviceConfiguration`, a Virtio graphics device (virtio-gpu). An earlier version of this sheet said both were for macOS guests only; that was wrong.
 
-For a Linux guest, the framework provides no display protocol. The host process must implement display passthrough on top of one of:
+The limit is the shape of the display: the view shows the guest's whole desktop, not one window per app. Apple's pages do not mention 3D acceleration for the Linux guest. To show single app windows, the host process must implement display passthrough on top of one of:
 
 1. virtio-vsock + a remote display protocol (Spice, VNC, custom)
-2. virtio-gpu (rendered into a buffer the host can read)
+2. virtio-gpu, available for Linux guests since macOS 13.0
 3. shared memory + a custom Wayland compositor on the host
 4. X11 forwarding over the existing vsock
 
@@ -81,15 +85,15 @@ This is the empirical anchor: the tech is **feasible on Apple Silicon**. It was 
 
 ### Option B — virtio-gpu + Spice viewer
 
-**Stack**: VZ Linux guest with virtio-gpu (RESEARCH: does VZ expose virtio-gpu to Linux guests? — likely NO in current macOS releases; this is the gap) → Spice server inside guest → host-side Spice viewer.
+**Stack**: VZ Linux guest with virtio-gpu (VZ offers it to Linux guests since macOS 13.0) → Spice server inside guest → host-side Spice viewer.
 
 | Pros | Cons |
 |---|---|
 | Lower latency than VNC (<50ms target) | Spice ecosystem is QEMU-centric; macOS clients are rare |
-| Smarter framebuffer encoding | Requires virtio-gpu support in VZ that is not documented |
+| Smarter framebuffer encoding | VZ shows virtio-gpu in its own view; pairing it with Spice is untested |
 | Clipboard, USB redirect, audio | Native Spice viewer on macOS requires Homebrew + GTK4 |
 
-**Recommendation**: monitor Apple's `Virtualization.framework` release notes for virtio-gpu support; if it lands, this becomes the preferred path. As of macOS 15.x: not available.
+**Recommendation**: virtio-gpu is available, so try it with `VZVirtualMachineView` first; Spice is needed only if that view is not enough.
 
 ### Option C — X11 + XQuartz forwarding
 
@@ -126,7 +130,7 @@ This is the empirical anchor: the tech is **feasible on Apple Silicon**. It was 
 
 ## Recommendation for the v2 spec
 
-**Start with Option A (VNC over vsock) as MVP**, then upgrade to Option B (virtio-gpu + Spice) if/when VZ exposes virtio-gpu to Linux guests.
+**Start with Option A (VNC over vsock) as MVP**, then evaluate Option B: VZ has offered virtio-gpu to Linux guests since macOS 13.0.
 
 ```
 v2 MVP target:
@@ -142,7 +146,7 @@ v2 MVP target:
 
 These need empirical answers before the v2 spec is normative:
 
-1. **Does VZ on macOS 15.x expose virtio-gpu to Linux guests?** Test by building a guest config with `VZVirtioGraphicsDeviceConfiguration` (if it exists in the SDK) and observing whether the guest's kernel sees a `virtio-gpu` device. If yes, Option B becomes plausible.
+1. **Does our guest's kernel drive the Virtio graphics device?** The API exists (macOS 13.0 and later). Build a guest config with `VZVirtioGraphicsDeviceConfiguration` and check that the guest sees a `virtio-gpu` device.
 2. **Latency budget acceptable for users?** Need 30+ minute pilot sessions with real developers on real M-series machines. The target is "comfortable for reading PRs / clicking through deploys"; not "AAA gaming".
 3. **Multi-monitor support.** Apple Screen Sharing handles guest-side multi-monitor when the guest VNC server supports it. tigervnc does; x11vnc partially. Decide one server.
 4. **Security boundary for the display stream.** VNC traffic between the in-VM server and the host VNC viewer crosses vsock; vsock has no encryption. Either tunnel through SSH (re-introduces auth complexity) or accept that vsock-on-localhost is implicit boundary. The v2 spec must pick.

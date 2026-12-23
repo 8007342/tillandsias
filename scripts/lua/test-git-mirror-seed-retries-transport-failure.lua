@@ -40,6 +40,11 @@ if not SEED then
 end
 -- The real git is found on this PATH; the fake git sits in front of it.
 local REAL_PATH = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
+-- Windows: git is in a folder of its own, and a PATH entry must be spelled /c/..., not C:/...
+local WIN = S:match("^%a:") ~= nil
+local function msys(p) return (p:gsub("\\", "/"):gsub("^(%a):", function(d) return "/" .. d:lower() end)) end
+if WIN then REAL_PATH = msys(require("common.fixture").which("git") or ""):gsub("/[^/]*$", "") .. ":" .. REAL_PATH end
+local PS = msys(S)
 
 fs.mkdir(REL .. "/bin")
 fs.write(REL .. "/seed-mirror.sh", SEED)
@@ -80,10 +85,10 @@ local function case(name, fails, err, delays)
     git(d .. "/mirror.git", { "remote", "add", "origin", d .. "/src" })
     local env = {}
     for k, v in pairs(BASE) do env[k] = v end
-    env.PATH = S .. "/bin:" .. REAL_PATH
+    env.PATH = PS .. "/bin:" .. REAL_PATH
     env.FAKE_COUNT, env.FAKE_FAILS, env.FAKE_ERR = d .. "/count", tostring(fails), err
     env.SEED_RETRY_DELAYS = delays
-    local r = proc.run({ argv = { "sh", S .. "/seed-mirror.sh", d .. "/mirror.git" }, env = env, timeout_ms = 60000 })
+    local r = proc.run({ argv = { WIN and require("common.fixture").direct_shell() or "sh", S .. "/seed-mirror.sh", d .. "/mirror.git" }, env = env, timeout_ms = 60000 })
     local count = tonumber(text.trim(fs.read(REL .. "/" .. name .. "/count") or "0")) or 0
     local seeded = git(d .. "/mirror.git", { "rev-parse", "--verify", "--quiet", "refs/heads/main" })
     return r.code, (r.stdout or "") .. (r.stderr or ""), count, seeded

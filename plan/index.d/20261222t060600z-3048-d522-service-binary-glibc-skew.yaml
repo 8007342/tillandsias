@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: service-binary-glibc-skew-docs-and-first-stderr
+    order: 3048-d522
+    title: "Services: document static/in-image builds and surface the first stderr line when a service never gets ready"
+    status: ready
+    kind: improvement
+    priority: p3
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3040-3hhg, 3043-bfsk]
+    unscoreable: false
+    verifiable_closure: "A test where the service command exits at once with a stderr line shows that line in the services.ensure refusal, and that refusal arrives before the 120 s readiness timeout."
+    context: >-
+      Coordinator finding on macuahuitl, 2026-12-22. A project binary built in
+      the forge (glibc 2.43) crash-loops inside an older-glibc toolchain image
+      with "GLIBC_2.39 not found". services.ensure reports only not-ready, and
+      only after 120 s.
+    exit_criteria:
+      - "The services docs say to build a service static (musl) or inside its toolchain image."
+      - "When the service container exits before it is ready, services.ensure returns the first stderr line in its refusal; on today's code the same test fails."
+    events:
+      - type: filed
+        ts: "2026-12-22T06:06:00Z"
+        host: yoga
+        summary: "Filed from the coordinator's live 3040-3hhg run on macuahuitl."

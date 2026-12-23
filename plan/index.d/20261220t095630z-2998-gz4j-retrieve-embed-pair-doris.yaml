@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-retrieve-pairs-endpoint-and-model-only-when-no-endpoint-is-set
+    order: 2998-gz4j
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, local-experts, mcp]
+    related: [2749-mune, 2768-kxhz]
+    owned_files: [images/default/config-overlay/mcp/forge-plan.sh, scripts/lua/test-embed-pair-one-source.lua]
+    title: "experts_retrieve sends the index's Lemonade embedding model to Ollama when the forge already has an embedding endpoint"
+    context: |
+      Reported by the coordinator on 2026-12-20; the Lean forge relaunch waits on it.
+      experts_retrieve_envelope in forge-plan.sh calls mcp_embed_pair only when TILLANDSIAS_EMBED_ENDPOINT is unset. A
+      forge's launch exports that variable, so the inherited endpoint is used without asking whether it serves the
+      index's model, and Ollama answers 404. spec_answer always pairs the two.
+    next_action: "always call mcp_embed_pair in experts_retrieve_envelope, with a failing test first"
+    exit_criteria:
+      - "with an inherited endpoint that does not serve the index's model, experts_retrieve uses the endpoint that does"
+      - "when no endpoint serves the model, it refuses by name and does not run the binary"
+    verifiable_closure: "litmus:embed-pair-one-source"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+    - {type: filed, ts: "2026-12-20T09:56:30Z", host: doris, summary: "filed at the coordinator's request; no earlier row or claim found on trunk"}

@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-experts-has-a-mathlib-tier-pre-embedded-with-the-8b
+    field: next_action
+    value: 'Use Qwen3-Embedding-4B cut to 512 dimensions, stored as int8, not the 8B (lean-forge trial 2, 2026-12-21: right declaration in the top 10 on 891 MathlibQR questions 69.8% for the 4B, 66.7% for the 8B at 4096 dimensions, 66.6% for the 4B with bge-reranker-v2-m3 on its top 50; 350,136 declarations = 179 MB of vectors + 125 MB of records). Embed the signature with its name, without type binders, then the docstring. Refuse below a best score of 0.755. Tie the index to one Mathlib commit and refuse on a mismatch. Reuse tools/lemma-finder in 8007342/lean; numbers in its plan/mathlib-access.md, "Result of trial 2".'
+    ts: "2026-12-21T20:01:00Z"
+    host: doris
+    replaces_sha256: "dffe90900af3e4caf39be34cc9ec65d9a342f62538b08d22765c6cd3d7fdebad"
+
+events:
+  - packet_id: local-experts-has-a-mathlib-tier-pre-embedded-with-the-8b
+    event:
+      type: note
+      ts: "2026-12-21T20:01:00Z"
+      host: doris
+      summary: |-
+        lean-forge's trial 2 favours the 4B at 512 dimensions; relayed at macuahuitl-fedora's request.

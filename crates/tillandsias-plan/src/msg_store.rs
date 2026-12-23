@@ -169,9 +169,10 @@ fn io_refusal(what: &str, e: io::Error) -> Outcome {
 pub const MSG_USAGE: &str = "usage: tillandsias-plan msg <verb> [--lane <lane>]
   whoami                                   print <host>/<lane>
   send --to <addr|@group> [--to …] [--kind K] [--row <order>] [--in-reply-to <id>]
-       [--ttl <s>] [--id <id>] [--body-file <path>]   (body on stdin otherwise; never argv)
+       [--ttl <s>] [--id <id>] [--traceparent <w3c>] [--body-file <path>]   (body on stdin otherwise; never argv)
   recv [--keep] [--json] [--wait <s>]      print inbox/new + inbox/cur by (from, seq)
   list [--box inbox|outbox|dead]
+  agents [--json]                          the agents running on this host, with their addresses
   status <id>                              pending | acked:<mailbox>@<ts> + via:<rung> | undelivered:<reason>
   lint [--body-file <path>]                the shape and secret checks alone
   gc                                       the TTL sweep of this lane, by hand
@@ -184,6 +185,7 @@ struct Flags {
     kind: Option<String>,
     row: Option<String>,
     in_reply_to: Option<String>,
+    traceparent: Option<String>,
     ttl: Option<String>,
     id: Option<String>,
     body_file: Option<PathBuf>,
@@ -214,6 +216,7 @@ fn parse_flags(args: &[String]) -> Result<Flags, Outcome> {
             "--kind" => f.kind = Some(val(i)?),
             "--row" => f.row = Some(val(i)?),
             "--in-reply-to" => f.in_reply_to = Some(val(i)?),
+            "--traceparent" => f.traceparent = Some(val(i)?),
             "--ttl" => f.ttl = Some(val(i)?),
             "--id" => f.id = Some(val(i)?),
             "--body-file" => f.body_file = Some(PathBuf::from(val(i)?)),
@@ -294,6 +297,7 @@ pub fn run(args: &[String], env: &MsgEnv, stdin: &mut dyn Read, now: DateTime<Ut
         "send" => send(env, &f, stdin, now),
         "recv" => recv(env, &f, now),
         "list" => list(env, &f),
+        "agents" => agents(env, &f, now),
         "status" => status(env, &f, now),
         "lint" => lint(&f, stdin, env),
         "gc" => gc_verb(env, &f, now),
@@ -304,7 +308,7 @@ pub fn run(args: &[String], env: &MsgEnv, stdin: &mut dyn Read, now: DateTime<Ut
         ),
         other => refuse(
             format!("refused:msg:unknown-verb:{other}"),
-            "the msg verbs are whoami, send, recv, list, status, lint and gc",
+            "the msg verbs are whoami, send, recv, list, agents, status, lint and gc",
             "run `tillandsias-plan msg` for the grammar",
         ),
     }
@@ -629,6 +633,11 @@ fn send(env: &MsgEnv, f: &Flags, stdin: &mut dyn Read, now: DateTime<Utc>) -> Ou
         kind: kind.to_string(),
         row: f.row.clone(),
         in_reply_to: f.in_reply_to.clone(),
+        traceparent: f
+            .traceparent
+            .as_deref()
+            .and_then(shape::valid_traceparent)
+            .map(str::to_string),
         body,
     };
     let yaml = match serde_yaml::to_string(&env_rec) {
@@ -756,6 +765,9 @@ fn recv(env: &MsgEnv, f: &Flags, now: DateTime<Utc>) -> Outcome {
             if let Some(r) = &e.in_reply_to {
                 head.push_str(&format!(" in_reply_to={r}"));
             }
+            if let Some(t) = &e.traceparent {
+                head.push_str(&format!(" traceparent={t}"));
+            }
             out.push_str(&head);
             out.push('\n');
             for l in e.body.lines() {
@@ -832,6 +844,31 @@ fn list(env: &MsgEnv, f: &Flags) -> Outcome {
         }
     }
     Outcome::ok(out)
+}
+
+/// 2538-fagt: the roster the mover keeps in this lane, expired entries left out.
+fn agents(env: &MsgEnv, f: &Flags, now: DateTime<Utc>) -> Outcome {
+    let lane = match resolve_lane(env, f) {
+        Ok(l) => l,
+        Err(o) => return o,
+    };
+    let live = tillandsias_msg::presence::live(&env.lane_dir(&lane), now);
+    if f.json {
+        return match serde_json::to_string(&live) {
+            Ok(s) => Outcome::ok(s + "\n"),
+            Err(e) => io_refusal("agents", io::Error::other(e)),
+        };
+    }
+    if live.is_empty() {
+        return Outcome::ok("none\n");
+    }
+    let line = |a: &tillandsias_msg::presence::Agent| {
+        format!(
+            "{} harness={} project={} since={}\n",
+            a.address, a.harness, a.project, a.since
+        )
+    };
+    Outcome::ok(live.iter().map(line).collect::<String>())
 }
 
 fn status(env: &MsgEnv, f: &Flags, now: DateTime<Utc>) -> Outcome {
@@ -952,6 +989,30 @@ mod tests {
     }
 
     #[test]
+    fn agents_lists_the_live_roster_and_leaves_out_the_expired() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(t.path(), Some("b-default"));
+        assert_eq!(run_s(&e, &["agents"], "", now()).out, "none\n");
+        let dir = t.path().join("lanes/b-default");
+        ensure_lane(&dir).unwrap();
+        let entry = |h: &str, exp: &str| {
+            format!(
+                "- address: hosta/a-default\n  harness: {h}\n  project: a\n  since: 2026-09-29T21:00:00Z\n  expires: {exp}\n"
+            )
+        };
+        let body =
+            entry("codex", "2026-09-29T22:01:00Z") + &entry("claude", "2026-09-29T22:00:00Z");
+        fs::write(dir.join("agents.yaml"), body).unwrap();
+        assert_eq!(
+            run_s(&e, &["agents"], "", now()).out,
+            "hosta/a-default harness=codex project=a since=2026-09-29T21:00:00Z\n"
+        );
+        let j = run_s(&e, &["agents", "--json"], "", now()).out;
+        let v: serde_json::Value = serde_json::from_str(&j).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 1);
+    }
+
+    #[test]
     fn whoami_refuses_without_a_lane_and_prints_the_address_with_one() {
         let t = tempfile::tempdir().unwrap();
         let o = run_s(&env(t.path(), None), &["whoami"], "", now());
@@ -989,6 +1050,34 @@ mod tests {
         let id2 = queued_id(&run_s(&e, &["send", "--to", "hostb/host"], BODY, now()));
         let e2: Envelope = read_yaml(&lane.join("outbox/new").join(&id2)).unwrap();
         assert_eq!(e2.seq, 2);
+    }
+
+    /// 2995-5qfh: the trace travels beside a full body, and a bad one is dropped.
+    #[test]
+    fn a_traceparent_travels_outside_the_body_budget() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(t.path(), Some("host"));
+        let tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        let head = "FYI:2995-5qfh:";
+        let body = format!("{head}{}", "w ".repeat(300))[..600].replace(' ', "-");
+        let sent = |extra: &[&str]| {
+            let mut args = vec!["send", "--to", "hosta/host"];
+            args.extend(extra);
+            let o = run_s(&e, &args, &body, now());
+            let file = e.lane_dir("host").join("outbox/new").join(queued_id(&o));
+            let got: Envelope = read_yaml(&file).unwrap();
+            (got, file)
+        };
+        let (got, file) = sent(&["--traceparent", tp]);
+        assert_eq!(got.body.len(), shape::BODY_MAX_BYTES);
+        assert_eq!(got.traceparent.as_deref(), Some(tp));
+        let inbox = e.lane_dir("host").join("inbox/new");
+        fs::copy(&file, inbox.join(&got.id)).unwrap();
+        let o = run_s(&e, &["recv", "--keep"], "", now());
+        assert!(o.out.contains(&format!(" traceparent={tp}\n")), "{}", o.out);
+        let (got, file) = sent(&["--traceparent", "not-a-trace"]);
+        assert_eq!(got.traceparent, None);
+        assert!(!fs::read_to_string(file).unwrap().contains("traceparent"));
     }
 
     #[test]
@@ -1317,6 +1406,7 @@ mod tests {
             kind: "FYI".into(),
             row: None,
             in_reply_to: None,
+            traceparent: None,
             body: BODY.into(),
         };
         mailbox_accept(&lane, &mk("m-bcast", true), now()).unwrap();
@@ -1355,6 +1445,7 @@ mod tests {
                 kind: "FYI".into(),
                 row: None,
                 in_reply_to: None,
+                traceparent: None,
                 body: BODY.into(),
             };
             mailbox_accept(&lane, &e, now()).unwrap();

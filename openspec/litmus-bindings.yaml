@@ -25,7 +25,10 @@ specs:
   - litmus:imagegen-image-is-first-use-and-placement-is-read-from-the-log
   - litmus:imagegen-result-carries-engine-timings
   - litmus:imagegen-tier-ladder-from-the-envelope
+  - litmus:studio-batch-seed-is-applied-or-refused
   - litmus:studio-custom-nodes-come-only-from-the-manifest
+  - litmus:studio-folder-qualified-model-names
+  - litmus:studio-job-evicts-idle-lemonade-residents
   coverage_ratio: 100
   last_verified: '2026-07-31'
 - spec_id: agent-cheatsheets
@@ -212,6 +215,7 @@ specs:
   - litmus:fixture-default-target-fixture
   # 1506-ssb5. Same fallback: the forge-plan MCP msg_* tools and the Codex /
   # OpenCode entrypoints' pending-mail-at-session-start line.
+  - litmus:fleet-msg-identity
   - litmus:fleet-msg-mcp
   # 1506-q7ab. Same fallback: the same-host mover (--msg-serve).
   - litmus:fleet-msg-same-host
@@ -372,6 +376,7 @@ specs:
   - litmus:default-image-containerfile-shape
   - litmus:flaky-installs-background
   - litmus:forge-agent-result-format
+  - litmus:forge-builds-a-static-binary-for-older-glibc
   - litmus:forge-copilot-harness
   - litmus:forge-diagnostics-annex
   - litmus:forge-diagnostics-e2e
@@ -407,6 +412,7 @@ specs:
   - litmus:opencode-vault-auth-content
   - litmus:provider-limit-relay
   - litmus:provider-usage-limit
+  - litmus:static-service-reaches-inference-by-ip-env
   coverage_ratio: 80
   last_verified: '2026-07-24'
 - spec_id: dev-build
@@ -733,6 +739,7 @@ specs:
   - litmus:browser-audio-generic-names
   - litmus:browser-ephemeral
   - litmus:browser-open-container-shape
+  - litmus:forge-mcp-call-helper
   - litmus:host-audio-output-only
   - litmus:host-browser-mcp-lane-socket-shape
   - litmus:host-browser-mcp-shape
@@ -788,8 +795,8 @@ specs:
   - litmus:enclave-isolation
   - litmus:inference-engine-parity-shape
   - litmus:inference-engine-slot-boundary-shape
+  - litmus:inference-engine-slots-implementation
   - litmus:inference-llama-server-lane-shape
-  - litmus:inference-policy-router-implementation
   - litmus:inference-slot-no-silent-cpu-fallback
   - litmus:inference-tier-table-migration
   coverage_ratio: 100
@@ -815,13 +822,14 @@ specs:
   - litmus:forge-opencode-router-mode
   - litmus:forge-router-transient-retry
   - litmus:forge-start-router
-  - litmus:inference-policy-router-implementation
+  - litmus:inference-lemonade-ondemand-options
   - litmus:inference-policy-router-invariants-shape
   - litmus:lemonade-warmth-linux-shape
   - litmus:local-experts-lemonade-backend
   - litmus:local-models-experts-context
   - litmus:local-models-role-map
   - litmus:macos-local-chat-profile
+  - litmus:model-backend-table
   - litmus:opencode-local-lanes-parallel-experts
   - litmus:render-surfaces-from-cap
   - litmus:router-ab-verdict
@@ -926,6 +934,8 @@ specs:
   litmus_tests:
   - litmus:a-claim-names-a-workstation
   - litmus:agent-identity-canonical-source-shape
+  - litmus:agent-roles-check
+  - litmus:agent-roles-render
   - litmus:append-event-rejects-unknown-flags-shape
   - litmus:base-ledger-status-loss-shape
   - litmus:build-test-timing-telemetry-shape
@@ -949,6 +959,7 @@ specs:
   - litmus:integration-strategy-consistency
   - litmus:join-the-fleet-idempotent
   - litmus:large-packet-eligibility-doctrine-shape
+  - litmus:ledger-core-matches-its-model
   - litmus:ledger-fragment-convergence
   - litmus:loop-status-append-input-shape
   - litmus:loop-status-count-advisory-shape
@@ -964,6 +975,7 @@ specs:
   - litmus:pre-push-deletion-only
   - litmus:release-freeze-holds-code
   - litmus:release-gates-run-locally
+  - litmus:score-checks-refusals
   - litmus:skills-single-source-refusals-carry-affordance
   - litmus:timing-telemetry-implausible-guard-shape
   - litmus:tracked-files-unwritten-refusals-carry-affordance
@@ -1278,14 +1290,19 @@ specs:
   - litmus:device-catalogue-shape
   - litmus:flutter-shim-falls-back-or-refuses-typed
   - litmus:forge-listen-page
+  - litmus:lean-lake-links-every-project-before-lean-runs
+  - litmus:lean-mcp-answers-while-preparing
+  - litmus:lean-service-entry-admits-the-declared-command
   - litmus:local-web-preview
   - litmus:local-web-preview-requirements
   - litmus:preview-leaf-key-only-on-tmpfs
   - litmus:studio-decap-commits-a-hugo-entry-through-the-front
   - litmus:studio-grapesjs-saves-through-the-shared-endpoint
+  - litmus:studio-job-admits-against-host-ram
   - litmus:studio-puck-commits-page-data-through-the-front
   - litmus:studio-saves-pass-one-guard-and-are-committed
   - litmus:studio-tina-commits-a-document-through-the-front
+  - litmus:toolchain-prepare-blender
   - litmus:web-audio-serving
   coverage_ratio: 0
   last_verified: null

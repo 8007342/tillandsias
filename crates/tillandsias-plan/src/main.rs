@@ -99,6 +99,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "decompose",
     "disk-preflight",
     "discipline",
+    "roles",
     "policy",
     "expert-context-pack",
     "expert-serve",
@@ -535,6 +536,10 @@ const USAGE: &str = concat!(
     "                                     enforcement, integration branch per platform, ref grammar.\n",
     "                                     No seed = level 0 advised: nothing is refused. check-ref exits\n",
     "                                     1 only when an ENFORCED rule refuses the ref.\n",
+    "           roles check [--root D]\n",
+    "                                     Check .tillandsias/agent-roles.yaml and show which limits each\n",
+    "                                     harness enforces.\n",
+    "           roles render --harness H --facts FILE [--root D]\n",
     "           policy eval [--host-kind bare-metal|forge|ci] [--regime R] [--caller C] [--cwd D]\n",
     "                       [--root D] [--seed F] -- <argv...>  |  policy show [--root D] [--seed F]\n",
     "                                     ORDER 1443-isrk. The command policy: allow | deny | consent for\n",
@@ -543,7 +548,7 @@ const USAGE: &str = concat!(
     "                                     force-push) plus .tillandsias/command-policies.yaml, which can\n",
     "                                     only tighten it. Token on stdout, why:/remedy: on stderr;\n",
     "                                     exit 0 allow, 1 deny, 4 consent.\n",
-    "           msg whoami|send|recv|list|status|lint|gc [--lane <lane>]\n",
+    "           msg whoami|send|recv|list|agents|status|lint|gc [--lane <lane>]\n",
     "                                     ORDER 1506-nvqt. The fleet message bus's LOCAL store: send\n",
     "                                     (body on stdin or --body-file, never argv) checks the 600-byte/\n",
     "                                     8-line shape, refuses secret-shaped bodies and out-of-bounds\n",
@@ -625,7 +630,9 @@ const USAGE: &str = concat!(
     "                                     monotone band (a tombstone changes the denominator),\n",
     "                                     because a bare number cannot say which side it is on.\n",
     "                                     A malformed line REFUSES rather than scoring a partial\n",
-    "                                     denominator, which would raise the percentage.\n",
+    "                                     denominator, which would raise the percentage. So\n",
+    "                                     do a repeated id, a weight of 0, an overflow and an\n",
+    "                                     empty list (2996-8ddx): exit 2 and no score.\n",
     "           spec-refusal-calibrate --index-dir D --questions F [--k N]\n",
     "                                     ORDER 1820-m2kq. Embed a labelled question set\n",
     "                                     (JSONL {band,corpus,q} or a measure-bands TSV) against\n",
@@ -5600,6 +5607,59 @@ fn run_predicate_cli(args: &[String]) {
     }
 }
 
+/// Order 3001-ff4f: `roles check [--root D]`, and 3001-bef6: `roles render
+/// --harness H --facts FILE [--root D]`. Exit 0 for a valid or absent file, 1
+/// for a refused one, 2 for usage or unusable facts. `render` prints JSON, and
+/// the launch notes on stderr.
+fn run_roles(args: &[String]) -> ! {
+    use tillandsias_plan::{agent_roles, agent_roles_render};
+    let here = || {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        tillandsias_plan::branch_discipline::find_root(&cwd).unwrap_or(cwd)
+    };
+    let fail = |why: &str| -> ! {
+        eprintln!("{why}");
+        std::process::exit(2);
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (args, root) = match args[..] {
+        [ref rest @ .., "--root", root] => (rest.to_vec(), PathBuf::from(root)),
+        _ => (args, here()),
+    };
+    match args[..] {
+        ["check"] => {
+            let (out, code) = agent_roles::check(&root);
+            print!("{out}");
+            std::process::exit(code);
+        }
+        ["render", "--harness", harness, "--facts", file] => {
+            let facts = std::fs::read_to_string(file)
+                .map_err(|e| format!("facts: {file}: {e}"))
+                .and_then(|t| agent_roles_render::Facts::parse(&t, harness))
+                .unwrap_or_else(|why| fail(&why));
+            let roles = match agent_roles::load(&root) {
+                Ok(roles) => roles.unwrap_or_default(),
+                Err(refusal) => {
+                    eprintln!("{refusal}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(r) = agent_roles_render::render(&roles, harness, &facts) else {
+                fail(&format!("unknown harness: {harness}"));
+            };
+            for note in &r.notes {
+                eprintln!("{note}");
+            }
+            println!("{}", r.value);
+            std::process::exit(0);
+        }
+        _ => fail(
+            "usage: tillandsias-plan roles check [--root D]\n       \
+             tillandsias-plan roles render --harness H --facts FILE [--root D]",
+        ),
+    }
+}
+
 /// ORDER 1443-w79y — `discipline show [--json] | target --platform <p> |
 /// check-ref <ref>`, each accepting `--root <dir>` and `--seed <path>`.
 /// Every answer names its source, level and the rule's enforcement. Exit 0
@@ -6636,6 +6696,10 @@ fn main() {
     if args[0] == "discipline" {
         run_discipline(&args[1..], index_explicit.then_some(index.as_path()));
     }
+    // Order 3001-ff4f: early, like discipline: it reads one project file.
+    if args[0] == "roles" {
+        run_roles(&args[1..]);
+    }
     // ORDER 1443-isrk — the command policy evaluator. Early, like discipline: it
     // reads a seed and the host's evidence, never the ledger.
     if args[0] == "policy" {
@@ -7117,63 +7181,22 @@ fn main() {
         // the shell through the model so there is ONE ranking function.
         //
         // INPUT is one `<check-id> <weight> <pass|fail>` per line on
-        // stdin, which is what local-ci.sh already has in hand. Each
-        // check becomes an obligation: a PASS establishes
-        // PositivelyTested, a FAIL leaves it Absent.
-        //
-        // WHY PositivelyTested AND NOT THE TOP OF THE CHAIN, which is
-        // the honest part: a green check witnesses that a test passed.
-        // It says nothing about RuntimeObserved or EvidenceBundled, and
-        // scoring it as though it did would be the model agreeing with
-        // whatever the shell already believed. The numbers are
-        // UNCHANGED today because every weight is earned at exactly the
-        // bar a passing check reaches — so this wiring is verifiable
-        // against the previous behaviour rather than a silent
-        // re-definition of what percent_closed means.
-        use tillandsias_plan::obligation::{
-            ObligationState, Regime, SpecState, Weights, centicolon_function,
-        };
-        let mut state = SpecState::new();
-        let mut weights = Weights::new();
-        let mut malformed = 0usize;
-        let stdin = std::io::stdin();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match std::io::BufRead::read_line(&mut stdin.lock(), &mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            let t = line.trim();
-            if t.is_empty() {
-                continue;
-            }
-            let parts: Vec<&str> = t.split_whitespace().collect();
-            if parts.len() != 3 {
-                malformed += 1;
-                continue;
-            }
-            let Ok(w) = parts[1].parse::<u64>() else {
-                malformed += 1;
-                continue;
-            };
-            weights = weights.with(parts[0], w, ObligationState::PositivelyTested);
-            if parts[2] == "pass" {
-                state.set(parts[0], ObligationState::PositivelyTested);
-            }
-        }
-        // A MALFORMED LINE IS NOT A ZERO. Silently dropping it would
-        // shrink the denominator and RAISE the percentage, which is the
-        // direction nobody audits.
-        if malformed > 0 {
-            eprintln!(
-                "blocked:score-checks:malformed-input:{malformed} line(s) were not \
-                     `<id> <weight> <pass|fail>` — refusing rather than scoring a \
-                     partial denominator"
-            );
+        // stdin, which is what local-ci.sh already has in hand.
+        // obligation::score_checks turns each line into an obligation, and
+        // refuses input that has no score (order 2996-8ddx).
+        use tillandsias_plan::obligation::{Regime, score_checks};
+        let mut input = Vec::new();
+        if let Err(e) = std::io::Read::read_to_end(&mut std::io::stdin(), &mut input) {
+            eprintln!("blocked:score-checks:unreadable-input:{e}");
             std::process::exit(2);
         }
-        let score = centicolon_function(&state, &weights);
+        let score = match score_checks(&input) {
+            Ok(score) => score,
+            Err(why) => {
+                eprintln!("{why}");
+                std::process::exit(2);
+            }
+        };
         let regime = match &score.regime {
             Regime::Monotone => "monotone".to_string(),
             Regime::Broken(why) => format!("broken:{why}"),

@@ -4481,21 +4481,33 @@ require_antigravity() {
     fi
 
     local _agy_installer _agy_url="https://antigravity.google/cli/install.sh"
-    local _attempt _max_attempts=3 _delay=2
+    local _attempt _max_attempts=3 _delay="${TILLANDSIAS_AGY_RETRY_DELAY_S:-2}" _agy_err
+    # 3022-zp9b: the failing step's own stderr (last lines), for the caller's
+    # error; AGY_INSTALL_STEP says which step failed: download or installer.
+    AGY_INSTALL_ERROR="" AGY_INSTALL_STEP=""
 
     for _attempt in 1 2 3; do
         trace_lifecycle "tools" "agy install attempt $_attempt/$_max_attempts"
         _agy_installer="$(mktemp 2>/dev/null)"
-        if [ -n "$_agy_installer" ] && curl -fsSL --max-time 90 "$_agy_url" -o "$_agy_installer" 2>/dev/null; then
-            if bash "$_agy_installer" --dir "$_target_dir" 2>/dev/null; then
-                rm -f "$_agy_installer" 2>/dev/null || true
+        _agy_err="$(mktemp 2>/dev/null)" || _agy_err=/dev/null
+        if [ -n "$_agy_installer" ] && curl -fsSL --max-time 90 "$_agy_url" -o "$_agy_installer" 2>"$_agy_err"; then
+            if bash "$_agy_installer" --dir "$_target_dir" 2>"$_agy_err"; then
+                rm -f "$_agy_installer" "$_agy_err" 2>/dev/null || true
                 date +%s > "$_stamp" 2>/dev/null || true
                 command -v agy >/dev/null 2>&1 && return 0
                 [ -x "$_target_dir/agy" ] && return 0
+                AGY_INSTALL_STEP=installer
+                printf 'the installer exited 0 but left no agy in %s\n' "$_target_dir" > "$_agy_err" 2>/dev/null || true
+            else
+                AGY_INSTALL_STEP=installer
             fi
+        else
+            AGY_INSTALL_STEP=download
         fi
+        AGY_INSTALL_ERROR="$(tail -n 5 "$_agy_err" 2>/dev/null)"
+        [ "$_agy_err" = /dev/null ] || rm -f "$_agy_err" 2>/dev/null || true
         rm -f "$_agy_installer" 2>/dev/null || true
-        trace_lifecycle "tools" "agy install attempt $_attempt failed (retry in ${_delay}s)"
+        trace_lifecycle "tools" "agy install attempt $_attempt failed at the $AGY_INSTALL_STEP: ${AGY_INSTALL_ERROR//$'\n'/ | } (retry in ${_delay}s)"
         sleep "$_delay" 2>/dev/null || true
         _delay=$(( _delay * 2 ))
     done

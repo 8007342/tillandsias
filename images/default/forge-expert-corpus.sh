@@ -74,8 +74,9 @@ FEC_IMAGE_CHEATSHEETS="${TILLANDSIAS_CHEATSHEETS_IMAGE:-/opt/cheatsheets-image}"
 FEC_FORGE_FACTS="${TILLANDSIAS_FORGE_FACTS:-/opt/skills/forge-quick-intro/SKILL.md /home/forge/.config/opencode/instructions/forge-slim-facts.md /home/forge/.config/opencode/instructions/forge-quick-intro.md}"
 
 # Owner convention of scripts/spec-index-ensure.sh (_si_owner_stale/_si_claim,
-# 2828-f77a): stale = on THIS host with a dead pid, or on another host with a
-# heartbeat older than TILLANDSIAS_SPEC_INDEX_STALE_S (default 900 s).
+# 2828-f77a): stale = on THIS host with a dead pid, or with a heartbeat older
+# than TILLANDSIAS_SPEC_INDEX_STALE_S (default 900 s) whatever the host, because
+# every forge of a project has the same uname -n (2995-u4dq).
 FEC_HOST="$(uname -n 2>/dev/null || echo unknown)"
 FEC_LOCK=""
 FEC_WORK=""
@@ -86,8 +87,7 @@ fec_owner_stale() {
     pid="$(tr -d '[:space:]' < "$d/pid" 2>/dev/null)" || pid=""
     host="$(tr -d '[:space:]' < "$d/host" 2>/dev/null)" || host=""
     if [ -n "$pid" ] && [ "$host" = "$FEC_HOST" ]; then
-        kill -0 "$pid" 2>/dev/null && return 1
-        return 0
+        kill -0 "$pid" 2>/dev/null || return 0
     fi
     ref="$d/pid"; [ -e "$ref" ] || ref="$d"
     age=$(( $(date +%s) - $(fec_mtime "$ref") ))
@@ -143,10 +143,14 @@ fec_root() {
 # argv: endpoint model prefix maxchars batch chunks.jsonl vectors.jsonl
 #       [progress-file started-epoch heartbeat-file]
 # After each batch it rewrites the progress file ("<done> <todo> <chunks>
-# <started>") and touches the heartbeat (2839-asi9); an empty path skips it.
+# <started>") and touches the heartbeat (2839-asi9) and the staging dir's own
+# pid file beside vectors.jsonl (2995-u4dq); an empty path skips it.
 # node:http, not fetch: undici's fetch died on this endpoint with
 # "AssertionError: assert(!this.paused)" after ~1,600 chunks (measured
 # 2026-12-06, node 22.23.1), so each batch is one plain non-keep-alive POST.
+# 2757-yndk: a busy host (the relay lane cap, or its 503 busy) ran nothing, so
+# patient() waits it out with growing pauses: 3 s to 60 s, 600 s in all, below
+# the 900 s after which the lock counts as abandoned.
 FEC_EMBED_JS='
 const fs=require("fs"),http=require("http");const [ep,model,prefix,maxc,batch,cin,vout,prog,started,beat,prev]=process.argv.slice(1);
 const rd=f=>fs.readFileSync(f,"utf8").split("\n").filter(l=>l.trim());const lines=rd(cin);
@@ -158,13 +162,17 @@ const r=http.request({hostname:u.hostname,port:u.port||80,path:u.pathname,method
 headers:{"content-type":"application/json","content-length":Buffer.byteLength(body)}},res=>{let d="";res.setEncoding("utf8");
 res.on("data",c=>d+=c);res.on("end",()=>res.statusCode<400?ok(d):no(new Error("HTTP "+res.statusCode+" "+d.slice(0,200))))});
 r.on("timeout",()=>r.destroy(new Error("timeout")));r.on("error",no);r.end(body)})}
+const step=+process.env.TILLANDSIAS_EMBED_RETRY_STEP_MS||3000;let spent=0;
+async function patient(body){for(let pause=step;;pause*=2){try{const d=await post(body);spent=0;return d}catch(e){
+if(!/HTTP (429 .*lane-concurrency-cap|503 .*"error":"busy")/.test(e.message)||spent>=200*step)throw e;
+const p=Math.min(pause,20*step,200*step-spent);await new Promise(s=>setTimeout(s,p));spent+=p}}}
 (async()=>{const B=+batch;
 for(let i=0;i<N.length;i+=B){let tries=0;for(;;){try{const ix=N.slice(i,i+B);
-const j=JSON.parse(await post(JSON.stringify({model,input:ix.map(n=>texts[n])})));const d=(j.data||[]).sort((a,b)=>a.index-b.index);
+const j=JSON.parse(await patient(JSON.stringify({model,input:ix.map(n=>texts[n])})));const d=(j.data||[]).sort((a,b)=>a.index-b.index);
 if(d.length!==ix.length)throw new Error("got "+d.length+" vectors");
 d.forEach((v,k)=>{vec[ix[k]]=JSON.stringify(v.embedding)});
 const done=R+Math.min(i+B,N.length);if(prog){try{fs.writeFileSync(prog+".tmp",done+" "+texts.length+" "+texts.length+" "+started+"\n");fs.renameSync(prog+".tmp",prog)}catch(e){}}
-if(beat){try{const t=new Date();fs.utimesSync(beat,t,t)}catch(e){}}break;
+for(const f of[beat,vout.replace(/[^\/]*$/,"pid")])if(f){try{const t=new Date();fs.utimesSync(f,t,t)}catch(e){}}break;
 }catch(e){if(++tries>=3){console.error("embed failed at chunk "+i+": "+e.message);process.exit(3)}await new Promise(s=>setTimeout(s,3000*tries))}}}
 const out=fs.openSync(vout,"w");for(const v of vec)fs.writeSync(out,v+"\n");
 fs.closeSync(out);console.log("embedded="+N.length+" reused="+R)})();'
@@ -301,6 +309,8 @@ fec_project_embed() {
         rm -rf "$lock"; mkdir "$lock" 2>/dev/null || return 0
     fi
     fec_claim "$lock"
+    # This runs in a background subshell: $$ is the script, which has exited.
+    printf '%s\n' "${BASHPID:-$$}" > "$lock/pid"
     health="${TILLANDSIAS_PROJECT_EMBED_HEALTH:-${TILLANDSIAS_LEMONADE_URL:-$ep}}"
     local lower=""
     command -v nice >/dev/null 2>&1 && lower="nice -n 19"

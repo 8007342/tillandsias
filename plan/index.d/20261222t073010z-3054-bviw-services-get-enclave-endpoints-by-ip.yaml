@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: services-receive-enclave-endpoints-as-ip-urls
+    order: 3054-bviw
+    title: "A service gets the enclave endpoints as IP URLs in its environment, so a static binary never resolves a name"
+    status: ready
+    kind: improvement
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3050-h75w, 3040-3hhg, 3052-6fdg]
+    unscoreable: false
+    verifiable_closure: "A litmus runs a crt-static binary as a service in the lean image; it reaches the inference endpoint using only TILLANDSIAS_INFERENCE_URL (an IP URL the host resolved at ensure time). On today's code the variable is absent and the step fails."
+    context: >-
+      Coordinator and lean-forge, 2026-12-22. lemma-finder reaches Lemonade by
+      the name inference:13305. A crt-static glibc binary (3050-h75w) cannot
+      rely on NSS, so it cannot resolve that name. The host should resolve
+      the enclave endpoints when services.ensure runs and pass them as env
+      vars carrying the IP, for example
+      TILLANDSIAS_INFERENCE_URL=http://<ip>:13305.
+    exit_criteria:
+      - "services.ensure passes the enclave endpoints the forge can reach (at least inference) as IP URLs in the service's environment, resolved on the host at ensure time; a re-created container (3052-6fdg) gets them again."
+      - "The services docs and the Lean cheatsheet name the variables, and say a static service reads them instead of resolving names."
+      - "A litmus in which a crt-static binary in the lean image reads the variable and connects passes; on today's code it fails."
+    events:
+      - type: filed
+        ts: "2026-12-22T07:30:10Z"
+        host: yoga
+        summary: "Filed from the coordinator's follow-up to #2741 (lean-forge's lemma-finder)."
