@@ -625,6 +625,24 @@ if _h0="$(_lock_holder)"; then
     fi
 fi
 dirty="$(git status --porcelain 2>/dev/null)"
+# 3064-f7mj: `./build.sh --install` bumps VERSION's build counter in this
+# checkout (operator ruling: local builds keep the autoincrement), and the next
+# run refused dirty-tree (macuahuitl, run 431). When that bump is the ONLY dirt
+# (same y.m.d, a strictly higher build), it is restored from HEAD and the run
+# goes on. Any other dirt, or any other VERSION change, still refuses.
+_lq_vre='^([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)$'
+if [ "$dirty" = " M VERSION" ]; then
+    _vh="$(git show HEAD:VERSION 2>/dev/null | tr -d '[:space:]')"
+    _vw="$(tr -d '[:space:]' < VERSION 2>/dev/null)"
+    if [[ $_vh =~ $_lq_vre ]]; then
+        _vh_day="${BASH_REMATCH[1]}"; _vh_b="${BASH_REMATCH[2]}"
+        if [[ $_vw =~ $_lq_vre ]] && [ "${BASH_REMATCH[1]}" = "$_vh_day" ] \
+            && [ "${BASH_REMATCH[2]}" -gt "$_vh_b" ] && git checkout -q -- VERSION; then
+            say "note:land-queue:restored-local-version-bump:$_vw->$_vh"
+            dirty="$(git status --porcelain 2>/dev/null)"
+        fi
+    fi
+fi
 if [ -n "$dirty" ]; then
     say "fail:land-queue:dirty-tree — this script rewrites HEAD; commit or stash first"
     exit 2

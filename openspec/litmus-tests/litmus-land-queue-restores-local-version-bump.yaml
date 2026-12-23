@@ -1,0 +1,37 @@
+# @trace spec:ci-release
+# @trace order:3064-f7mj
+#
+# macuahuitl run 431 (2026-12-23): `./build.sh --install` bumped VERSION's build
+# counter in the queue checkout (operator ruling: local builds keep the
+# autoincrement), and the next run refused fail:land-queue:dirty-tree. When the
+# bump is the ONLY dirt (same y.m.d, a strictly higher build), the queue now
+# restores VERSION from HEAD, names it in one note line and goes on. Red before
+# 3064-f7mj: the three bump arms fail on the old queue (dirty-tree).
+name: litmus:land-queue-restores-local-version-bump
+spec: ci-release
+phase: pre-build
+description: A local build's VERSION bump, alone, does not refuse the queue; it is restored from HEAD and named. Any other dirt, another day, a lower build or an untracked file beside it still refuses dirty-tree
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary), git and jq; scratch repositories under target/plan-scratch; no network, no podman
+
+critical_path:
+  - step: "an empty queue over a same-day VERSION bump runs and restores it; four other dirt shapes refuse dirty-tree"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-land-queue-version-bump.lua 2>&1"
+    timeout_ms: 180000
+    success_pattern: "^ok:land-queue-version-bump:[0-9]+ arms$"
+    expected_behavior: "ok:land-queue-version-bump:<n> arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "note:land-queue:restored-local-version-bump:56.12.23.4->56.12.23.3"
+  log_fields:
+    spec: "ci-release"
+    test: "land-queue-restores-local-version-bump"
+
+rollback:
+  on_failure: "read the FAIL lines; the restore sits just before the dirty-tree refusal in scripts/land-queue.sh"
+  command: "grep -n restored-local-version-bump scripts/land-queue.sh"
