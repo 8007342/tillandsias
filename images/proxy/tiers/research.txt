@@ -110,3 +110,14 @@ www.lmfdb.org
 terrytao.wordpress.com
 aeb.win.tue.nl
 macron.dev
+# --- Public-domain digital libraries (operator approval 2026-12-23: reputable institutions only; archive.org exact host, web.archive.org stays closed) ---
+archive.org
+gallica.bnf.fr
+www.gutenberg.org
+mathshistory.st-andrews.ac.uk
+en.wikisource.org
+la.wikisource.org
+upload.wikimedia.org
+commons.wikimedia.org
+www.e-rara.ch
+www.digitale-sammlungen.de
