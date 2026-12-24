@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: macos-older-tray-over-newer-guest-never-connects
+    order: 3069-kmrk
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [macos, installer, tray, guest-binary]
+    related: [701-kgvk, 2764-kezp]
+    title: "Installing an older macOS tray over a newer guest leaves the tray unable to connect, with no plain message"
+    context: |
+      Hit by the operator on tlatoanis-macbook-air, 2026-12-22. The guest ran v56.12.18.1; the installer then installed
+      v56.12.17.1, which was the release marked Latest. The tray refused to stage its older guest binary ("REFUSING to
+      stage an OLDER guest binary (701-kgvk)", staged 2026-12-18T04:38:08Z, bundle 2026-12-17T02:32:26Z), as designed.
+      The host half of the control-wire key comes from the guest binary bundled with the tray, so tray and guest then
+      disagreed, and every vm-status poll in tray.log failed with "secure control wire handshake failed:
+      [peer-sent-no-usable-frame]" across several relaunches and a host reboot. --diagnose --json showed
+      guest_binary_staged_matches_bundle: false, but the operator was only told that it was not working.
+      Installing a newer build (1ab41f2f4) fixed it on first launch, with no reprovision and sign-ins kept.
+    next_action: "Before replacing the app, compare the new bundle's guest build date with the staged provenance. Either refuse in plain words naming both versions, or downgrade the guest binary deliberately. Give the tray the same plain message when the staged binary does not match its bundle."
+    exit_criteria:
+      - "installing an older release over a newer staged guest either refuses before the app is replaced, naming both versions, or ends with a tray that connects"
+      - "a tray whose bundled guest differs from the staged one says so in plain words instead of only retrying the handshake"
+    unscoreable: "unpinnable-until-the-guard-exists. The future litmus is macos-installer-older-than-guest."
+    events:
+      - {type: filed, ts: "2026-12-24T01:53:40Z", host: tlatoanis-macbook-air, summary: "filed from the operator's 2026-12-22 breakage"}
+events:
+  - packet_id: macos-local-experts-out-of-the-box
+    event:
+      type: note
+      ts: "2026-12-24T01:53:40Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        First end-to-end Local Models answer on the #2262 branch with trunk merged (f7f6cc11c, a local dev build), 2026-12-24T01:38Z, no overrides: profile macos, slim-32k, Bonsai-8B at ctx 49152 with the q8_0 cache, rc=0. Two open problems. (1) Residency: a 27B model (Ternary-Bonsai-2.5-27B, about 8.6 GB, loaded by someone else) stayed resident when Bonsai-8B loaded; the host had 9% memory free and 2.9 GB of swap in use afterwards, and the run took 538 s including forge startup. The 27B's share of that time is not measured. (2) Guest memory, separate from Lemonade: the 4 GiB guest fell to 291 MB available, with no OOM kill in this run; one occurred on 2026-12-20 under heavier load. PR #2262 stays on land:hold.
