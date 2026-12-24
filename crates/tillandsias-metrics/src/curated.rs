@@ -20,9 +20,10 @@
 //! The first kind is `ctx.first_turn`: the router's `x-context-*` values for a
 //! session's first local turn (images/default/opencode-router.mjs). Further
 //! kinds (experts_feedback, 2689-fwzu) extend [`schema_for`]; `router.decision`
-//! (2722-eyvg) is the router's per-turn span.
+//! (2722-eyvg) is the router's per-turn span; `arbiter.model.load` and
+//! `arbiter.model.unload` (3080-fcmw) are the tray's Lemonade load and unload.
 //!
-//! @trace order:2699-thhe, order:2689-fwzu, order:2722-eyvg
+//! @trace order:2699-thhe, order:2689-fwzu, order:2722-eyvg, order:3080-fcmw
 
 use serde_json::{Map, Value};
 
@@ -60,6 +61,8 @@ enum Ty {
     Bool,
     /// a short identifier string (see the module rules)
     Token,
+    /// a token that names a thing and cannot be a path: no `/` (3080-fcmw)
+    Name,
     /// a token that must be one of a closed set of values
     OneOf(&'static [&'static str]),
 }
@@ -255,11 +258,41 @@ const ROUTER_DECISION: &[Field] = &[
     opt("queue_depth", Ty::Count),
 ];
 
+/// Who asked for a Lemonade load or unload (3080-fcmw): the tray's role
+/// preload, its warmth policy, the GPU arbiter making room for a job, or the
+/// operator through the tray.
+pub const MODEL_SPAN_CALLERS: [&str; 4] = ["preload", "warmth", "arbiter", "operator"];
+/// How a load or unload ended. `unconfirmed`: the engine said yes but still
+/// listed the model when the tray looked again.
+pub const MODEL_SPAN_OUTCOMES: [&str; 3] = ["ok", "error", "unconfirmed"];
+
+/// `arbiter.model.load` and `arbiter.model.unload` (3080-fcmw, task 2.1 of the
+/// local-resource-arbiter change): one Lemonade load or unload the tray made,
+/// how long it took, how it ended, and the free RAM and GPU memory just before
+/// and just after it. Counts and names only; the model is a [`Ty::Name`].
+const ARBITER_MODEL_SPAN: &[Field] = &[
+    req("v", Ty::Count),
+    req("kind", Ty::Token),
+    req("who", Ty::OneOf(&MODEL_SPAN_CALLERS)),
+    req("model", Ty::Name),
+    opt("ctx_size", Ty::Count),
+    req("dur_ms", Ty::Count),
+    req("outcome", Ty::OneOf(&MODEL_SPAN_OUTCOMES)),
+    // a short error token (`http-409`, `unreachable`), never the engine's body
+    opt("reason", Ty::Token),
+    opt("ram_free_mib_before", Ty::Count),
+    opt("ram_free_mib_after", Ty::Count),
+    opt("gpu_free_mib_before", Ty::Count),
+    opt("gpu_free_mib_after", Ty::Count),
+    opt("ts_ms", Ty::Count),
+];
+
 fn schema_for(kind: &str) -> Option<&'static [Field]> {
     match kind {
         "ctx.first_turn" => Some(CTX_FIRST_TURN),
         "router.delegate_outcome" => Some(ROUTER_DELEGATE_OUTCOME),
         "router.decision" => Some(ROUTER_DECISION),
+        "arbiter.model.load" | "arbiter.model.unload" => Some(ARBITER_MODEL_SPAN),
         _ => None,
     }
 }
@@ -280,6 +313,7 @@ pub enum Refusal {
     TokenTooLong(String),
     TokenCharset(String),
     NotInSet(String),
+    PathShaped(String),
 }
 
 impl std::fmt::Display for Refusal {
@@ -297,6 +331,7 @@ impl std::fmt::Display for Refusal {
             Refusal::TokenTooLong(n) => format!("token-too-long:{n}"),
             Refusal::TokenCharset(n) => format!("token-charset:{n}"),
             Refusal::NotInSet(n) => format!("not-in-set:{n}"),
+            Refusal::PathShaped(n) => format!("path-shaped:{n}"),
         };
         write!(f, "refused:curated-event:{r}")
     }
@@ -363,6 +398,17 @@ pub fn admit(raw: &str) -> Result<CuratedEvent, Refusal> {
             (Ty::Token, Value::String(s)) => {
                 if s.chars().count() > MAX_TOKEN_LEN {
                     return Err(Refusal::TokenTooLong(f.name.to_string()));
+                }
+                if s.is_empty() || !s.chars().all(token_char) {
+                    return Err(Refusal::TokenCharset(f.name.to_string()));
+                }
+            }
+            (Ty::Name, Value::String(s)) => {
+                if s.chars().count() > MAX_TOKEN_LEN {
+                    return Err(Refusal::TokenTooLong(f.name.to_string()));
+                }
+                if s.contains('/') {
+                    return Err(Refusal::PathShaped(f.name.to_string()));
                 }
                 if s.is_empty() || !s.chars().all(token_char) {
                     return Err(Refusal::TokenCharset(f.name.to_string()));
@@ -656,5 +702,57 @@ mod tests {
         e["bad name with spaces and more text than forty characters"] = 1.into();
         let r = refusal(&e.to_string());
         assert!(!r.contains(' ') && r.len() < 100, "{r}");
+    }
+
+    // 3080-fcmw: the Lemonade load/unload spans.
+    fn span(kind: &str) -> serde_json::Value {
+        serde_json::json!({"v":1,"kind":kind,"who":"preload","model":"Qwen3-4B-Instruct-2507-GGUF",
+            "ctx_size":8192,"dur_ms":5321,"outcome":"ok","ram_free_mib_before":20480,"ram_free_mib_after":16384,
+            "gpu_free_mib_before":10240,"gpu_free_mib_after":6144,"ts_ms":1766577600000u64})
+    }
+
+    #[test]
+    fn model_load_and_unload_spans_are_admitted() {
+        for k in ["arbiter.model.load", "arbiter.model.unload"] {
+            let ev = admit(&span(k).to_string()).expect(k);
+            assert_eq!(ev.kind, k);
+        }
+        // memory, ctx and the reason are optional; an error carries a short token
+        let min = r#"{"v":1,"kind":"arbiter.model.unload","who":"warmth","model":"m","dur_ms":0,"outcome":"error","reason":"http-409"}"#;
+        assert!(admit(min).is_ok());
+    }
+
+    #[test]
+    fn model_spans_refuse_text_paths_unknown_fields_and_strange_callers() {
+        for k in ["arbiter.model.load", "arbiter.model.unload"] {
+            let mut p = span(k);
+            p["prompt"] = "hello".into();
+            assert_eq!(
+                admit(&p.to_string()),
+                Err(Refusal::TextField("prompt".into()))
+            );
+            let mut path = span(k);
+            path["model"] = "/home/me/models/x.gguf".into();
+            assert_eq!(
+                admit(&path.to_string()),
+                Err(Refusal::PathShaped("model".into()))
+            );
+            let mut extra = span(k);
+            extra["gpu_name"] = "rtx".into();
+            assert_eq!(
+                admit(&extra.to_string()),
+                Err(Refusal::UnknownField("gpu_name".into()))
+            );
+            let mut who = span(k);
+            who["who"] = "somebody".into();
+            assert_eq!(
+                admit(&who.to_string()),
+                Err(Refusal::NotInSet("who".into()))
+            );
+        }
+        assert_eq!(
+            Refusal::PathShaped("model".into()).to_string(),
+            "refused:curated-event:path-shaped:model"
+        );
     }
 }
