@@ -74,6 +74,9 @@ fs.write(REL .. "/call.req", json.encode({ role = "CODE", task = "hint-task", ex
 local base = 20000 + (time.now_ms() % 15000)
 local P_LEM, P_RT = tostring(base), tostring(base + 2)
 local SH = fixture.posix_shell()
+-- The socket is ./t.sock from the run's own directory: a Unix socket path holds
+-- about 107 characters (sun_path, 2793-69kq), and a deep checkout's absolute
+-- path is longer, which failed arm 7 with EADDRINUSE in a joint preflight.
 local driver = table.concat({
     'export PATH="/usr/bin:/bin:$PATH"',
     'd="$1"; lp="$2"; rp="$3"; router="$4"; curl="$5"',
@@ -89,7 +92,7 @@ local driver = table.concat({
     'start OPENCODE_ROUTER_HINTS=1',
     'post on',
     'kill "$r" 2>/dev/null; wait "$r" 2>/dev/null',
-    'case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) sock="//./pipe/rrh-$$";; *) sock="$d/t.sock";; esac',
+    'case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) sock="//./pipe/rrh-$$";; *) sock="./t.sock"; cd "$d";; esac',
     'node "$d/tray.mjs" "$sock" "$d/tray.log" 2>"$d/tray.err" & t=$!; sleep 0.5',
     'start OPENCODE_ROUTER_HINTS=1 OPENCODE_ROUTER_EXPERIMENT=hints-v1 OPENCODE_ROUTER_METRICS_SOCKET="$sock"',
     'post exp; sleep 0.5',
