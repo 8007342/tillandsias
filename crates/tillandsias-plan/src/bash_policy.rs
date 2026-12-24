@@ -938,13 +938,23 @@ fn expert_tool_first(argv: &[String]) -> Option<String> {
         if w.starts_with('-') {
             continue;
         }
+        // Only project-relative paths: an absolute or ~ path (a skill.s SKILL.md,
+        // a file outside the checkout) is nothing the expert tools index.
+        if w.starts_with('/') || w.starts_with('~') || w.starts_with('$') {
+            continue;
+        }
         let p = w.trim_start_matches("./");
-        if DEPS.iter().any(|d| p.starts_with(d) || p.contains(&format!("/{d}"))) {
+        if DEPS
+            .iter()
+            .any(|d| p.starts_with(d) || p.contains(&format!("/{d}")))
+        {
             return None;
         }
         let dir = format!("{}/", p.trim_end_matches('/'));
         if hit.is_none()
-            && (STEERED.iter().any(|s| dir.starts_with(s) || p.contains(&format!("/{s}")))
+            && (STEERED
+                .iter()
+                .any(|s| dir.starts_with(s) || p.contains(&format!("/{s}")))
                 || p.ends_with(".md"))
         {
             hit = Some(w.clone());
@@ -1376,10 +1386,12 @@ mod tests {
         }
     }
 
-
     // ── order 3073-2eep: plan/spec/docs reads go through the expert tools ──
     fn forge() -> Context {
-        Context { host_kind: cp::HostKind::Forge, ..ctx() }
+        Context {
+            host_kind: cp::HostKind::Forge,
+            ..ctx()
+        }
     }
 
     #[test]
@@ -1396,18 +1408,29 @@ mod tests {
             assert_eq!(c.rule, "expert-tool-first", "{cmd}");
             assert_eq!(c.verdict, Verdict::Deny, "{cmd}");
             let r = c.remedy.unwrap_or_default();
-            assert!(r.contains("plan_answer") && r.contains("spec_answer") && r.contains("experts_retrieve"), "{r}");
+            assert!(
+                r.contains("plan_answer")
+                    && r.contains("spec_answer")
+                    && r.contains("experts_retrieve"),
+                "{r}"
+            );
             assert!(r.contains("# no-tool:"), "{r}");
         }
     }
 
     #[test]
     fn the_no_tool_comment_lets_it_through_and_names_its_reason() {
-        let c = classify("grep -rn foo plan/  # no-tool: counting lines for a report", &forge());
+        let c = classify(
+            "grep -rn foo plan/  # no-tool: counting lines for a report",
+            &forge(),
+        );
         assert_eq!(c.verdict, Verdict::Allow);
         assert_eq!(c.rule, "no-tool:counting lines for a report");
         // An empty reason is not an escape.
-        assert_eq!(classify("grep -rn foo plan/ # no-tool:", &forge()).rule, "expert-tool-first");
+        assert_eq!(
+            classify("grep -rn foo plan/ # no-tool:", &forge()).rule,
+            "expert-tool-first"
+        );
     }
 
     #[test]
@@ -1419,10 +1442,15 @@ mod tests {
             "grep -rn foo src/",
             "sed -n 1,5p plan/index.yaml",
             "ls plan/",
+            "cat ~/.claude/skills/x/SKILL.md",
+            "cat /home/forge/.config-overlay/notes.md",
         ] {
             assert_eq!(classify(cmd, &forge()).verdict, Verdict::Allow, "{cmd}");
         }
-        assert_eq!(classify("grep -rn foo plan/", &ctx()).verdict, Verdict::Allow);
+        assert_eq!(
+            classify("grep -rn foo plan/", &ctx()).verdict,
+            Verdict::Allow
+        );
     }
     #[test]
     fn heredoc_quoting_decides() {
