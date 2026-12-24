@@ -213,6 +213,24 @@ pub(crate) fn queue_with(
                     r["attempts"] = json!(attempt);
                     r["retry_at"] = json!(now_secs() + wait);
                 });
+                // 3080-ia7n: the ticket waits; say so on the curated path.
+                let reason: String = e
+                    .split(':')
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                crate::studio_tool::emit_admission(crate::studio_tool::admission_span(
+                    &p,
+                    "waiting",
+                    &[
+                        ("ticket", json!(t)),
+                        ("attempt", json!(attempt)),
+                        ("retry_after_s", json!(wait)),
+                        ("reason", json!(reason)),
+                    ],
+                ));
                 std::thread::sleep(backoff_unit() * wait as u32);
                 let _ = update(&d, &t, |r| {
                     r["status"] = json!("running");
@@ -395,6 +413,10 @@ mod tests {
     #[test]
     fn a_busy_refusal_waits_and_then_runs() {
         let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let _s = crate::studio_tool::SEAM_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        *crate::studio_tool::SPAN_SEAM.lock().unwrap() = Some(Vec::new());
         let tmp = tempfile::tempdir().unwrap();
         set_root_for_test(Some(tmp.path().to_path_buf()));
         *BACKOFF_UNIT_SEAM.lock().unwrap() = Some(std::time::Duration::from_millis(1));
@@ -468,6 +490,21 @@ mod tests {
                 .starts_with("does_not_fit_host"),
             "{f}"
         );
+        let spans = crate::studio_tool::SPAN_SEAM
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_default();
+        let waiting: Vec<_> = spans
+            .iter()
+            .filter(|s| s["outcome"] == "waiting" && s["ticket"] == t2.as_str())
+            .collect();
+        assert!(
+            !waiting.is_empty(),
+            "3080-ia7n: a waiting span for the busy ticket: {spans:?}"
+        );
+        assert_eq!(waiting[0]["reason"], "runtime_busy");
+        assert_eq!(waiting[0]["retry_after_s"], 60);
         *BACKOFF_UNIT_SEAM.lock().unwrap() = None;
         set_root_for_test(None);
     }
