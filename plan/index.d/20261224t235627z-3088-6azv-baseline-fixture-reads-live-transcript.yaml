@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: baseline-fixture-reads-live-transcript
+    order: 3088-6azv
+    title: "test-check-test-baseline arm 11 judges a snapshot of the real transcripts, and two identical refusals agree"
+    status: ready
+    kind: fix
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    unscoreable: false
+    verifiable_closure: "With a transcript holding no test results under target/, arm 11 is green (parity of the refusal) and a disagreement between the sh and Lua sides is still red."
+    context: >-
+      Evicted #2779 in land run 445 on macuahuitl 2026-12-24
+      (target/land-queue-logs/20261224T232751Z-2320605/pr-2779-gate.log:634). Arm 11 read
+      target/test-transcript-feature-gated-gate.log live from the shared target/, found it with no
+      test results (both sides rc=2 fail:test-baseline:no-test-results), and failed because it
+      also required a ran= verdict, so its outcome depended on whichever gate ran last.
+    exit_criteria:
+      - "Arm 11 snapshots each real transcript into the fixture's scratch before either side reads it."
+      - "Two identical verdicts, rc=2 included, count as agreement; a disagreement stays red."
+    events:
+      - type: filed
+        ts: "2026-12-24T23:56:27Z"
+        host: yoga
+        summary: "Filed from macuahuitl-fedora's eviction report."
