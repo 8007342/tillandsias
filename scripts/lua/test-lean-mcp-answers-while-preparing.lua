@@ -15,6 +15,8 @@
 --               the request's id even when an argument is also named "id"
 --   4 HANDOVER  after the gate opens, the next call in the same session is the
 --               real server's answer
+--   13 INSTRUCTIONS initialize names no turned-off remote search tool (3073-mlsr:
+--               the pinned server's text advertised four), and names mathlib_search
 --   5 ORDER     the real server saw initialize, initialized, then the call, and
 --               the harness saw one answer to initialize
 --   6 FAILED    a client that gives up (69): the call is an error with its reason
@@ -91,6 +93,8 @@ gone() { n=0; while kill -0 "$1" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n
 open main lib
 t=$(now); echo "$INIT" >&8; answer 7 100 >/dev/null; t=$(( ($(now) - t) / 1000000 ))
 echo "ARM1:ms=$t:proto=$(grep "\"id\":7," "$S/out" | grep -c '"protocolVersion":"2024-11-05"')"
+i=$(grep '"id":7,' "$S/out" | head -1)
+echo "ARM13:dead=$(echo "$i" | grep -oE 'lean_(leansearch|loogle|leanfinder|hammer_premise)' | wc -l | tr -d ' '):search=$(echo "$i" | grep -c 'mathlib_search'):local=$(echo "$i" | grep -c 'lean_local_search')"
 echo '{"method":"notifications/initialized","jsonrpc":"2.0"}' >&8
 echo '{"method":"tools/list","jsonrpc":"2.0","id":8}' >&8; answer 8 30 >/dev/null
 l=$(grep '"id":8,' "$S/out")
@@ -159,4 +163,7 @@ local pin = (fs.read("images/lean/lean-lsp-mcp.requirements.txt") or ""):match("
 T:arm("11 PIN the snapshot is of the pinned version",
     pin ~= nil and fs.read(CLI .. "lean-mcp-snapshot.jsonl"):find('"serverInfo":{"name":"Lean LSP","version":"' .. pin .. '"}', 1, true) ~= nil, tostring(pin))
 T:arm("12 CONTROL without the snapshot initialize waits for the image", has(12, "answered=0:started=1"), arm[12])
+-- 3073-mlsr: the instructions name no tool tools/list lacks, and say where search is.
+T:arm("13 INSTRUCTIONS name none of the turned-off search tools and point at mathlib_search",
+    has(13, "dead=0:search=1:local=1"), arm[13])
 T:finish{}

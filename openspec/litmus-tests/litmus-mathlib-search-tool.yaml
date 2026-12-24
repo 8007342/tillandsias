@@ -1,0 +1,42 @@
+# @trace spec:local-web-preview, order:3073-mlsr
+name: litmus:mathlib-search-tool
+spec: local-web-preview
+phase: pre-build
+status: active
+description: >
+  Order 3073-mlsr (macuahuitl-fedora 2026-12-23, operator-approved). A Lean
+  forge ran the project's lean-search service (lemma-finder on 7701, its
+  lean-finder layer on 7702) but no agent could ask it, while the lean MCP's
+  instructions advertised four remote search tools that are turned off, so
+  agents grepped .lake/packages/mathlib. The forge-plan MCP now lists
+  mathlib_search over tillandsias-plan mathlib-search (ranked name, kind,
+  signature, module, score and layer; goal trials; typed refusals with a
+  remedy), and the lean MCP front serves instructions that name no turned-off
+  tool. Red before: no such tool, and the instructions named four.
+severity: high
+size: instant
+preconditions:
+  - workspace contains crates/tillandsias-plan/src/mathlib_tier.rs
+  - workspace contains scripts/lua/test-mathlib-search-tool.lua
+critical_path:
+  - step: "the search asks hybrid with mode, k and goal, keeps the lean-finder layer, the hit and the leads below the floor, and refuses bad arguments (crate pins)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok mathlib_tier::tests::a_search_asks_hybrid_and_keeps_the_lean_finder_layer_and_the_hit --require-ok mathlib_tier::tests::a_goal_and_mode_and_k_reach_the_service --require-ok mathlib_tier::tests::a_refusal_below_the_floor_keeps_its_nearest_leads --require-ok mathlib_tier::tests::a_search_without_mathlib_or_a_service_says_so_with_a_remedy --require-ok mathlib_tier::tests::bad_search_arguments_are_usage_errors"
+    timeout_ms: 600000
+    expected_behavior: "ok:"
+  - step: "the forge-plan MCP lists mathlib_search (DRAFT) and routes it to the binary: no-mathlib, not-running with the lean-search remedy, typed refusals, the capability"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-mathlib-search-tool.lua 2>&1"
+    timeout_ms: 300000
+    success_pattern: "ok:mathlib-search-tool:5 arms"
+observability:
+  traces:
+    - "@trace spec:local-web-preview"
+  expected_log: "ok:mathlib-search-tool:5 arms"
+  log_fields:
+    spec: "local-web-preview"
+    test: "mathlib-search-tool"
+rollback:
+  on_failure: >
+    Lean forge agents lose the Mathlib search and go back to grepping Mathlib.
+    The arm that fails names the surface: the tool listing, the routing to the
+    binary, a refusal, or the capability manifest.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-mathlib-search-tool.lua"

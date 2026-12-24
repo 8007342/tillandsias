@@ -1294,6 +1294,7 @@ specs:
   - litmus:forge-listen-page
   - litmus:lean-lake-links-every-project-before-lean-runs
   - litmus:lean-mcp-answers-while-preparing
+  - litmus:mathlib-search-tool
   - litmus:lean-service-entry-admits-the-declared-command
   - litmus:local-web-preview
   - litmus:local-web-preview-requirements
