@@ -15,11 +15,13 @@ use std::collections::BTreeMap;
 
 /// The provider whose models run on this host. Every other one is a cloud.
 const LOCAL_PROVIDER: &str = "lemonade-router/";
-const EXPERTS: [&str; 4] = [
+const EXPERTS: [&str; 5] = [
     "experts_retrieve",
     "expert_capability",
     "spec_answer",
     "methodology_ask",
+    // 3075-mlrl: the Mathlib search forge-plan serves (3073-mlsr).
+    "mathlib_search",
 ];
 const MESSAGES: [&str; 4] = ["msg_send", "msg_recv", "msg_list", "msg_status"];
 

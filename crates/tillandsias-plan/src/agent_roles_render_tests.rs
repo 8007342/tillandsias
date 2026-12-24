@@ -97,6 +97,7 @@ fn opencode_gets_the_recorded_entries() {
         "*": "deny",
         "forge-plan_expert_capability": "allow",
         "forge-plan_experts_retrieve": "allow",
+        "forge-plan_mathlib_search": "allow",
         "forge-plan_methodology_ask": "allow",
         "forge-plan_spec_answer": "allow",
         "glob": "allow",
