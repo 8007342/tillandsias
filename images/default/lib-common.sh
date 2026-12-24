@@ -2013,7 +2013,11 @@ start_forge_experts_async() {
         # CPU (measured: ~2min GPU, ~60min CPU cold; 0.05s warm) and nothing
         # else in this lane depends on it. Needs the tillandsias-plan binary
         # ensure_forge_experts just installed.
+        # ORDER 3073-254s: the HEAD before the build, so a commit made during a
+        # long cold build is caught on the follower's first tick.
+        _si_head="$(git -C "$(_forge_spec_index_project_dir)" rev-parse HEAD 2>/dev/null || true)"
         ensure_forge_spec_index >>/tmp/forge-lifecycle.log 2>&1 || true
+        follow_forge_spec_index_head "$_si_head" >>/tmp/forge-lifecycle.log 2>&1 || true
     ) &
     return 0
 }
@@ -2090,6 +2094,9 @@ _forge_spec_index_root_for_session() {
 # come from, keyed how), recorded on the packet as the open half.
 ensure_forge_spec_index() {
     local project_dir ensure generic ep model deadline models rc verdict
+    # Same resolution as _forge_spec_index_project_dir, written out because
+    # fixtures cut this function alone (test-forge-spec-index-follows-head
+    # arm 7 holds the two equal).
     project_dir=""
     if [ -n "${TILLANDSIAS_PROJECT:-}" ]; then
         project_dir="/home/forge/src/${TILLANDSIAS_PROJECT}"
@@ -2179,6 +2186,55 @@ ensure_forge_spec_index() {
         verdict="$(bash "$ensure" 2>>/tmp/forge-lifecycle.log)" || rc=$?
     fi
     echo "[spec-index] ${verdict:-no-verdict} (rc=${rc}, root=${FORGE_SPEC_INDEX_ROOT:-unset})"
+    return 0
+}
+
+# _forge_spec_index_project_dir — the checkout the spec index is built from:
+# the launched project, else the shell's cwd. One definition for the build
+# and the follower below. ensure_forge_spec_index spells the same rule out
+# inline; test-forge-spec-index-follows-head arm 7 holds them equal.
+_forge_spec_index_project_dir() {
+    if [ -n "${TILLANDSIAS_PROJECT:-}" ]; then
+        printf '%s\n' "/home/forge/src/${TILLANDSIAS_PROJECT}"
+    else
+        printf '%s\n' "$PWD"
+    fi
+}
+
+# follow_forge_spec_index_head <head-before-the-first-build> — ORDER 3073-254s.
+# The launch builds the index once, so every commit after it was invisible to
+# experts_retrieve: lean-forge's index sat 4 to 10 commits behind HEAD all
+# day (2026-12-23). The post-commit refresh hook cannot carry this: a project
+# with its own core.hooksPath shadows it, and it exits at once without
+# plan/index.yaml. So this lane watches HEAD itself and re-runs the build
+# whenever it moves, however the commit was made. A re-run is cheap: the
+# producers are content-addressed and reuse every vector already embedded.
+# FAIL-SOFT, forever by default. FORGE_SPEC_INDEX_FOLLOW=0 turns it off;
+# FORGE_SPEC_INDEX_FOLLOW_INTERVAL (s, default 30) is the tick;
+# FORGE_SPEC_INDEX_FOLLOW_MAX bounds the ticks for fixtures.
+follow_forge_spec_index_head() {
+    local project_dir last head n=0
+    if [ "${FORGE_SPEC_INDEX_FOLLOW:-1}" = 0 ]; then
+        echo "[spec-index] follow off (FORGE_SPEC_INDEX_FOLLOW=0)"
+        return 0
+    fi
+    project_dir="$(_forge_spec_index_project_dir)"
+    last="${1:-}"
+    [ -n "$last" ] || last="$(git -C "$project_dir" rev-parse HEAD 2>/dev/null)" || {
+        echo "[spec-index] follow skipped (no-git): ${project_dir} is not a git checkout"
+        return 0
+    }
+    echo "[spec-index] following HEAD of ${project_dir} every ${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-30}s"
+    while :; do
+        if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then break; fi
+        n=$((n + 1))
+        sleep "${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-30}"
+        head="$(git -C "$project_dir" rev-parse HEAD 2>/dev/null)" || continue
+        [ "$head" = "$last" ] && continue # 3073-254s:compare
+        echo "[spec-index] HEAD moved ${last:0:12} -> ${head:0:12}; refreshing"
+        ensure_forge_spec_index || true
+        last="$head"
+    done
     return 0
 }
 
