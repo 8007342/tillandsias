@@ -1,5 +1,5 @@
 #!/usr/bin/env -S tillandsias-plan script run
--- @trace order:1132-r4mt, order:1141-vf9w, order:2239-crf7
+-- @trace order:1132-r4mt, order:1141-vf9w, order:2239-crf7, order:3063-rsxf
 --
 -- test-archiver-concurrent-check.lua — two archiver --check runs in ONE
 -- checkout must not break each other. Ported from
@@ -15,7 +15,12 @@
 -- Not hermetic, deliberately: the race lives in the real scratch paths and the
 -- real answerability harness. Slow (each pair is two full archiver checks), so
 -- it is NOT in the --check gate; local-ci's daily tier runs one pair:
---     tillandsias-plan script run scripts/lua/test-archiver-concurrent-check.lua -- [pairs]   # default 3
+--     tillandsias-plan script run scripts/lua/test-archiver-concurrent-check.lua -- [pairs]   # default 1
+-- 3063-rsxf: the default was 3 pairs. Since the answerability lock (2861-4m38)
+-- serialises the two checks of a pair, one pair is about 200 s (198 s on yoga
+-- 2026-12-23), so a bare run, which is what the changed-fixture door runs
+-- under a 300 s deadline, timed out (rc=124, run b SIGTERMed). One pair fits;
+-- ask for more pairs by argument.
 -- PASS needs every run of every pair rc=0 and a clean worktree afterwards.
 -- The second run of pair t starts t*3-1 seconds after the first (2s, 5s,
 -- 8s ...: the offsets that hit on yoga).
@@ -24,7 +29,7 @@
 --        | violation:archiver-concurrent-check:<pass>/<total>:<failures> failure(s)
 
 local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
-local pairs_n = tonumber(arg and arg[1] or "") or 3
+local pairs_n = tonumber(arg and arg[1] or "") or 1
 local pass, failn = 0, 0
 local function pause(sec) proc.run{ argv = { "sleep", tostring(sec) }, timeout_ms = 120000 } end
 

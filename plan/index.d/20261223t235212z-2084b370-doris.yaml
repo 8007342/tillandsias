@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: fixture-red-outside-gate-router-seq-limit
+    field: status
+    value: in_progress
+    ts: "2026-12-23T23:52:12Z"
+    host: doris
+
+events:
+  - packet_id: fixture-red-outside-gate-router-seq-limit
+    event:
+      type: note
+      ts: "2026-12-23T23:52:12Z"
+      host: doris
+      summary: |-
+        green on Windows bare and under the full GATE_ENV (9 arms); waiting for the failing arm from macuahuitl

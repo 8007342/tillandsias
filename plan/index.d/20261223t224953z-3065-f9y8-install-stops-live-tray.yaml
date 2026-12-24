@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: install-validation-does-not-stop-a-live-enclave
+    order: 3065-f9y8
+    title: "./build.sh --install's headless validation SIGTERMs the running tray and stops proxy, vault and router with it"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [1946-shsc, 1988-trkp, 936-kdev, 1019-ba6e]
+    unscoreable: false
+    verifiable_closure: "With a dummy forge container running, ./build.sh --install leaves proxy and vault Up; today's code stops them."
+    context: >-
+      Coordinator, macuahuitl, 2026-12-23, twice in one day: --install stopped the
+      running tray, and with it tillandsias-proxy and tillandsias-vault, while a
+      forge had a live agent. The forge lost its network, and the agent TUI
+      crashed on the operator's terminal. Cause, found on yoga: build.sh's
+      "Headless mode works" check runs `timeout 5 <bin> --headless`. --headless
+      is not CLI mode, so it takes the launcher singleton, which SIGTERMs the
+      running tray. The tray gives up ownership, so the 5 s instance's own
+      shutdown then finds no owner elsewhere and stops the whole enclave.
+      Replacing the binary itself stops nothing.
+    exit_criteria:
+      - "With a dummy forge container running, ./build.sh --install leaves proxy and vault Up; today's code stops them."
+      - "When any tray or managed container is live, --install still replaces the binary and prints one note that the new version takes effect on the next tray restart."
+    events:
+      - type: filed
+        ts: "2026-12-23T22:49:53Z"
+        host: yoga
+        summary: "Filed from the coordinator's finding on macuahuitl; cause found by reproduction on yoga."

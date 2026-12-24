@@ -1,0 +1,21 @@
+packets:
+  - packet_id: fixture-red-outside-gate-exit-pause-host-hold
+    order: 3063-37g5
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.6
+    capability_tags: [litmus, fixtures, gate]
+    related: [3062-48wy]
+    title: "Fixture test-exit-pause-host-hold is red on trunk in the preflight-fixtures-default-target regime, and no gate step covers it"
+    context: |
+      Found by relay-preflight on the runner-shebang sweep (3062-48wy, cf0f44fa2) on 2026-12-23, and reproduced
+      by yolanda on trunk 80fa15fed (Windows, the same step run on this one fixture): rc=3, no script(1) in either the util-linux or the BSD form, so no pty to run the subject.
+      It is red without the sweep, so it is not the sweep's fault, but it blocks the sweep, which touches every fixture.
+    next_action: "Make scripts/lua/test-exit-pause-host-hold.lua green in that regime, or wire it to a gate step whose regime provides what it needs."
+    exit_criteria:
+      - "bash scripts/preflight-fixtures-default-target.sh scripts/lua/test-exit-pause-host-hold.lua prints ok on trunk"
+    verifiable_closure: "the preflight-fixtures-default-target run on scripts/lua/test-exit-pause-host-hold.lua"
+    unscoreable: "a Lua fixture with no litmus binding; closure is its preflight-fixtures-default-target run"
+    events:
+    - {type: filed, ts: "2026-12-23T23:25:57Z", host: yolanda, summary: "filed for the sweep's relay-preflight; left unassigned"}

@@ -169,7 +169,9 @@ console.log(JSON.stringify(out)); process.exit(0);
 
 local base = 20000 + (time.now_ms() % 15000)
 local run = proc.run({ argv = { "node", ABS .. "/drive.mjs", ROOT .. "/images/default/opencode-router.mjs", ROOT .. "/images/default/lib-local-models.sh",
-    ROOT .. "/images/default/local-models-roles.json", ABS, tostring(base) }, timeout_ms = 120000 })
+    ROOT .. "/images/default/local-models-roles.json", ABS, tostring(base) }, timeout_ms = 120000,
+    -- 3066-gdk6: a gate exports TILLANDSIAS_* and CARGO_TARGET_DIR for its own product; the router must not see them.
+    env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" } })
 local okj, r = pcall(json.parse, (run.stdout or ""):match("{.*}") or "")
 if not okj or type(r) ~= "table" then
     verdict.could_not_run(NAME, "the driver gave no result: rc=" .. tostring(run.code) .. " " .. (run.stderr or ""):sub(1, 300))

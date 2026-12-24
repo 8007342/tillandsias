@@ -90,3 +90,34 @@ mizar.uwb.edu.pl
 rocq-prover.org
 # Our own site
 lean.tlatoani.net
+# --- Mathematics sources (operator approval 2026-12-23; web.archive.org declined: it relays any site) ---
+palomar-registry.org
+us.metamath.org
+api.openalex.org
+api.crossref.org
+api.zbmath.org
+projecteuclid.org
+eudml.org
+www.numdam.org
+www.ams.org
+annals.math.princeton.edu
+hal.science
+dlmf.nist.gov
+encyclopediaofmath.org
+mathworld.wolfram.com
+ncatlab.org
+www.lmfdb.org
+terrytao.wordpress.com
+aeb.win.tue.nl
+macron.dev
+# --- Public-domain digital libraries (operator approval 2026-12-23: reputable institutions only; archive.org exact host, web.archive.org stays closed) ---
+archive.org
+gallica.bnf.fr
+www.gutenberg.org
+mathshistory.st-andrews.ac.uk
+en.wikisource.org
+la.wikisource.org
+upload.wikimedia.org
+commons.wikimedia.org
+www.e-rara.ch
+www.digitale-sammlungen.de
