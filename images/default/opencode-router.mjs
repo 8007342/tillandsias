@@ -1203,7 +1203,7 @@ class DisplacedRace extends Error { constructor(model) { super(`race:${model}`);
 // A streamed turn gets that error as HTTP 200 plus one SSE error event, so both
 // shapes are read (sendTurn). With no other model the turn is a real 503.
 const DEAD_BACKEND = /Failed to load .{1,120}? model\b|Failed to (?:create|submit)[^"]{0,40} hw queue/i;
-const DEAD_MODEL_S = () => Math.max(1, Number(process.env.OPENCODE_ROUTER_DEAD_MODEL_S ?? 300));
+const DEAD_MODEL_S = () => Math.max(1, Number(process.env.OPENCODE_ROUTER_DEAD_MODEL_S) || 300);
 const deadModels = new Map(); // model -> ms of the last failed answer
 function isDead(id) {
   const at = deadModels.get(id);
@@ -1214,13 +1214,9 @@ function isDead(id) {
   return false;
 }
 class DeadBackend extends Error { constructor(model) { super(`dead:${model}`); this.model = model; } }
-// True the first time (route the turn again), false when it was already marked:
-// then nothing else could take the turn, and the caller answers it.
-function newlyDead(id) {
-  const known = isDead(id);
+function markDead(id) {
+  if (!isDead(id)) console.error(`Lemonade router: note=router:backend-dead:${id}`);
   deadModels.set(id, Date.now());
-  if (!known) console.error(`Lemonade router: note=router:backend-dead:${id}`);
-  return !known;
 }
 async function residency(signal) {
   const begun = Date.now();
@@ -1639,7 +1635,7 @@ async function classify(models, text, signal, span = null) {
         ] })
     });
     if (!r.ok) {
-      if (r.status >= 500 && DEAD_BACKEND.test(await r.text())) newlyDead(judges[0].id);
+      if (r.status >= 500 && DEAD_BACKEND.test(await r.text())) markDead(judges[0].id);
       return "COMPLEX";
     }
     const result = await r.json();
@@ -2158,6 +2154,7 @@ async function routeTurn(res, payload, controller, span) {
   // 2961-ahdu: a displaced model is held for (Held) outside serial(), so other
   // turns select meanwhile; the 503 race re-routes the same turn once.
   let raced = false;
+  const dead = new Set();
   const hold = { started: null, polls: 0, keepalive: null };
   try {
     for (;;) {
@@ -2179,8 +2176,12 @@ async function routeTurn(res, payload, controller, span) {
           addNote(span, `router:displaced-by-gpu-job:${e.model}`);
           continue;
         }
-        // Each model is newly dead once per DEAD_MODEL_S, so this ends.
+        // Route again even if another turn marked the model first. One turn
+        // asks each dead model once, so this ends; selectTurn answers when
+        // every candidate is dead.
         if (e instanceof DeadBackend) {
+          if (dead.has(e.model)) return void deadReply(res, payload, e.model, span);
+          dead.add(e.model);
           addNote(span, `router:backend-dead:${e.model}`);
           continue;
         }
@@ -2441,11 +2442,11 @@ function retryDelay(attempt) {
   const top = Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** attempt) * scale;
   return Math.round(top / 2 + Math.random() * top / 2);
 }
-function deadReply(res, payload, model, span, metered = {}) {
+function deadReply(res, payload, model, span) {
   span.outcome = "upstream_err";
   return transient(res, payload, 503, `Router LemonadeLocal refused this turn (refused:backend-dead): Lemonade lists ${model} as loaded, but its ` +
     "engine cannot run it, and no other model on this host can take the turn. Remedy: free memory on the host (close other models or apps), then ask again.",
-    RETRY_AFTER_S, { "x-router-refusal": "backend-dead", ...metered.headers });
+    RETRY_AFTER_S, { "x-router-refusal": "backend-dead" });
 }
 async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars, knobs, stripImages, room = 0, seqLim = 0 }, queued, q) {
   const body = { ...payload, model: selected.id };
@@ -2502,8 +2503,8 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
         const fixed = await serial(async () => reapplyIfDrifted(lastHealth = await residency(controller.signal), catalog, controller.signal, span, true));
         if (fixed) reason = "exceed_context";
       } else if (response.status >= 500 && DEAD_BACKEND.test(errText)) {
-        if (newlyDead(selected.id)) throw new DeadBackend(selected.id);
-        return deadReply(res, payload, selected.id, span, metered);
+        markDead(selected.id);
+        throw new DeadBackend(selected.id);
       } else if (response.status >= 500 && response.status !== 503) {
         reason = "5xx";
         await serial(async () => reapplyIfDrifted(lastHealth = await residency(controller.signal), catalog, controller.signal, span, true));
@@ -2588,8 +2589,8 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     }
     if (ev && DEAD_BACKEND.test(ev)) {
       reader.cancel().catch(() => {});
-      if (newlyDead(selected.id)) throw new DeadBackend(selected.id);
-      return deadReply(res, payload, selected.id, span, metered);
+      markDead(selected.id);
+      throw new DeadBackend(selected.id);
     }
   }
   // 2952-5rcx (c): a JSON answer cut at the output limit inside a tool call

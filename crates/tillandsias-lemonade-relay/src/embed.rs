@@ -8,12 +8,14 @@ use crate::BoxFuture;
 /// PINNED: Lemonade's default n_ubatch 512 answers HTTP 500 on long chunks.
 pub const EMBED_LLAMACPP_ARGS: &str = "--parallel 1 -b 2048 -ub 2048";
 
-/// The context an embedding model is loaded with: the `-ub 2048` above already
-/// caps one input at 2048 tokens and `--parallel 1` gives it one slot, so a
-/// larger context is never used. Without it Lemonade takes the model's maximum:
-/// Qwen3-Embedding-0.6B at 32768 held 4950 MB on yolanda (15 GB) against 2067 MB
-/// here, and the NPU chat model beside it could not start (0xc01e0200).
-pub const EMBED_CTX_SIZE: u32 = 2048;
+/// The context an embedding model is loaded with. Every producer caps a text at
+/// 6000 characters, and the longest real one is 5455 tokens (8007342/lean,
+/// 2026-12-24; tillandsias 3432), so 8192 holds them all: a longer input is
+/// refused with HTTP 400, never cut. `-ub 2048` is not that limit (7902 tokens
+/// embed whole). Without this Lemonade takes the model's maximum, 32768:
+/// Qwen3-Embedding-0.6B then held 4950 MB on yolanda (15 GB) against 2099 MB at
+/// 8192, and the NPU chat model beside it could not start (0xc01e0200).
+pub const EMBED_CTX_SIZE: u32 = 8192;
 
 /// The `/api/v1/load` body for an embedding model.
 pub fn embed_load_body(id: &str) -> String {

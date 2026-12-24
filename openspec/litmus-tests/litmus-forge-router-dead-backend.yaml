@@ -18,16 +18,16 @@ critical_path:
   - step: "a dead backend is routed around, and is a real 503 when nothing else can serve"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-dead-backend.lua 2>&1"
     timeout_ms: 180000
-    expected_behavior: "ok:router-dead-backend:6 arms"
+    expected_behavior: "ok:router-dead-backend:8 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "six arms: STREAM, JSON, MARKED, AGAIN, ALONE, OTHER"
+  expected_log: "eight arms: STREAM, JSON, MARKED, AGAIN, ALONE, RACE, NAN, OTHER"
   log_fields:
     spec: "inference-policy-router"
     test: "router-dead-backend"
 
 rollback:
-  on_failure: "read the FAIL lines; the code is DEAD_BACKEND, newlyDead() and deadReply() in images/default/opencode-router.mjs"
-  command: "grep -nE 'DEAD_BACKEND|function newlyDead|function deadReply' images/default/opencode-router.mjs"
+  on_failure: "read the FAIL lines; the code is DEAD_BACKEND, markDead() and deadReply() in images/default/opencode-router.mjs"
+  command: "grep -nE 'DEAD_BACKEND|function markDead|function deadReply' images/default/opencode-router.mjs"

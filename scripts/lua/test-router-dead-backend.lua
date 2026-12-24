@@ -13,6 +13,9 @@
 --   3 MARKED   the next turn goes straight to the working model
 --   4 AGAIN    after OPENCODE_ROUTER_DEAD_MODEL_S the first model is asked again
 --   5 ALONE    with no other model: 503 + Retry-After naming the model, never 200
+--   7 RACE     two turns at once on the dead model: both are answered by the
+--              other model, whichever error arrives second
+--   8 NAN      a non-number OPENCODE_ROUTER_DEAD_MODEL_S keeps the default window
 --   6 OTHER    a plain 500 still retries the same model (control)
 -- Live arms need node on PATH; without it the fixture cannot run.
 --
@@ -48,13 +51,14 @@ fs.write(REL .. "/drive.mjs", table.concat({
     'const MSG = "Failed to load qwen3-it:4b model: Failed to create hw queue (0xc01e0200):\\nEven after the video memory manager split the DMA buffer";',
     'const row = id => ({ id, context_length: 8192, downloaded: true, labels: ["chat", "tool-calling"], recipe: "flm", size: 3 });',
     'let mode = "dead", ids = ["Npu-4B", "Gpu-4B"], asked = [];',
-    'const stub = http.createServer((req, res) => { let raw = ""; req.on("data", c => raw += c); req.on("end", () => {',
+    'const stub = http.createServer((req, res) => { let raw = ""; req.on("data", c => raw += c); req.on("end", async () => {',
     '  const json = (v, s = 200) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(v)); };',
     '  if (req.url.endsWith("/models")) return json({ data: ids.map(row) });',
     '  if (req.url.endsWith("/health")) return json({ status: "ok", max_models: { llm: -1 }, all_models_loaded: ids.map(id => ({ model_name: id, type: "llm", status: "ready", recipe_options: { ctx_size: 8192 } })) });',
     '  if (!req.url.endsWith("/chat/completions")) return json({}, 404);',
     '  const b = JSON.parse(raw); asked.push(b.model);',
     '  const sse = v => { res.writeHead(200, { "content-type": "text/event-stream" }); res.end(`data: ${JSON.stringify(v)}\\n\\n` + (v.error ? "" : "data: [DONE]\\n\\n")); };',
+    '  if (b.model === "Npu-4B" && mode === "dead") await new Promise(s => setTimeout(s, 300));',
     '  if (b.model === "Npu-4B" && mode === "dead") return b.stream ? sse({ error: { code: 500, message: MSG, type: "server_error" } }) : json({ error: { code: 500, details: { response: { error: { message: MSG } } }, message: MSG } }, 500);',
     '  if (b.model === "Npu-4B" && mode === "boom") return json({ error: { message: "boom" } }, 500);',
     '  if (b.stream) return sse({ model: b.model, choices: [{ delta: { content: "SERVED:" + b.model }, finish_reason: "stop" }] });',
@@ -68,12 +72,13 @@ fs.write(REL .. "/drive.mjs", table.concat({
     '  const p = spawn(process.execPath, [router], { env, stdio: "ignore" }); const at = `http://localhost:${rp}`;',
     '  for (let i = 0; i < 80; i++) { try { if ((await fetch(at + "/health")).ok) break; } catch {} await new Promise(s => setTimeout(s, 100)); }',
     '  return { p, at }; };',
-    'const turn = async (at, stream) => { asked = []; const x = await fetch(at + "/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(30000),',
+    'const turn = async (at, stream, keep) => { if (!keep) asked = []; const x = await fetch(at + "/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(30000),',
     '  headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "think", stream, messages: [{ role: "user", content: "hello" }] }) });',
     '  const body = await x.text(); return { status: x.status, retry: x.headers.get("retry-after"), asked: asked.join(","), body: body.slice(0, 500) }; };',
     'const out = {};',
     'const a = await start("two.json", 300); out.stream = await turn(a.at, true); out.marked = await turn(a.at, true); a.p.kill();',
     'const b = await start("two.json", 1); out.json = await turn(b.at, false); mode = "well"; await new Promise(s => setTimeout(s, 1300)); out.again = await turn(b.at, false); b.p.kill();',
+    'mode = "dead"; const e = await start("two.json", "soon"); asked = []; out.race = await Promise.all([turn(e.at, true, true), turn(e.at, false, true)]); out.nan = await turn(e.at, true); e.p.kill();',
     'mode = "boom"; const c = await start("two.json", 300); out.other = await turn(c.at, false); c.p.kill();',
     'mode = "dead"; ids = ["Npu-4B"]; const d = await start("one.json", 300); out.alone = await turn(d.at, true); out.alone2 = await turn(d.at, false); d.p.kill();',
     'console.log(JSON.stringify(out)); stub.close(); process.exit(0);',
@@ -93,6 +98,8 @@ arm("3 MARKED the next turn does not ask the dead model", served(r.marked, "Gpu-
 arm("4 AGAIN a recovered model is used after the mark expires", served(r.again, "Npu-4B"), show(r.again))
 local function alone(t) return t.status == 503 and tonumber(t.retry or "") ~= nil and t.body:find("backend-dead", 1, true) ~= nil and t.body:find("Npu-4B", 1, true) ~= nil end
 arm("5 ALONE with no other model it is a 503 naming the model, never a 200", alone(r.alone) and alone(r.alone2), show({ r.alone, r.alone2 }))
+arm("7 RACE two turns at once on a dead model are both served by the live one", served(r.race[1], "Gpu-4B") and served(r.race[2], "Gpu-4B"), show(r.race))
+arm("8 NAN a non-number window keeps the default", served(r.nan, "Gpu-4B") and r.nan.asked == "Gpu-4B", show(r.nan))
 arm("6 OTHER a plain 500 still retries the same model", r.other.status == 503 and r.other.asked:find("^Npu%-4B,Npu%-4B") ~= nil and not r.other.asked:find("Gpu", 1, true), show(r.other))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
