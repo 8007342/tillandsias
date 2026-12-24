@@ -119,6 +119,7 @@ If the service exits before its port accepts, `services.ensure` answers
 
 ## Common pitfalls
 
+- <!-- DRAFT 3084-rmab: wording awaits the operator --> **Exit 69 means Lean never ran.** `lean`, `lake` and `elan` exit 69 with a `refused:lean:<reason>` line when the host could not run them: busy (`runtime_busy`, `host-busy`), no room, or the toolchain image not ready. Retry later; it is not a rejection. A proof Lean rejects exits 1 with Lean's own errors.
 - **`sorry` compiles.** `lake build` succeeds with a warning. Always check with `#print axioms`.
 - **Do not build Mathlib from source.** It takes about an hour and ~20 GB. If `lake build` starts compiling Mathlib files, stop it and run `lake exe cache get`. The proxy lists the cache hosts of Mathlib tags from v4.15.0 on (read from their sources); older tags are not checked. If no cache exists for your revision, move to a tagged release.
 - **Disk.** Plan about 12 GB for the first Mathlib project and about 8.2 GB for each further one: the image 3.8 GB once, then per project ~0.48 GB of compressed Mathlib downloads per revision and 7.7 GB unpacked (measured).

@@ -13,6 +13,14 @@
 --     refused:lean:<reason> remedy=<what to do>
 -- with exit 69 (EX_UNAVAILABLE), the shape of the `flutter` front.
 --
+-- DRAFT (3084-rmab, wording awaits the operator): exit 69 means Lean NEVER
+-- RAN. Retry it; it is not a rejection. A proof Lean rejects exits 1. Every
+-- could-not-run path ends in 69: the lane refusals here; a host refusal
+-- (runtime_busy, an image that failed to build), which the lane client exits
+-- 69 on; and an image still being prepared, which the lane client exits 75 on
+-- and this front turns into refused:lean:host-busy. A Lean program that itself
+-- exited 69 would read the same; none of lean, lake or elan does.
+--
 -- Stock Lua 5.4; every argument is single-quoted by q().
 --
 -- @trace spec:formal-model-verification, order:2959-c7x8
@@ -107,6 +115,12 @@ if lane == "ready" then
     -- 3022-5sq8: `exec`, so the lane client's parent is this front and it
     -- dies with it (flutter-lane's die_with_parent) when timeout kills us.
     local rc = status(os.execute(envs .. " exec " .. q(LANE_CLIENT) .. " " .. table.concat(args, " ")))
+    -- 3084-rmab: 75 (EX_TEMPFAIL) is the lane client's "not ready yet, try
+    -- later". Lean never ran, so it is a could-not-run, never a pass-through.
+    if rc == 75 then
+        refuse("host-busy",
+            "the host is still preparing the Lean toolchain or has no room for it now (see the message above); retry later. Lean did not run")
+    end
     if rc ~= UNAVAILABLE then os.exit(rc) end
     refuse("host-toolchain-unavailable",
         "the host could not prepare the tillandsias-lean image (see the message above); retry, or run tillandsias-doctor")
