@@ -1292,6 +1292,7 @@ specs:
   - litmus:device-catalogue-shape
   - litmus:flutter-shim-falls-back-or-refuses-typed
   - litmus:forge-listen-page
+  - litmus:lane-session-dropped-is-could-not-run
   - litmus:lean-could-not-run-exit-status
   - litmus:lean-lake-links-every-project-before-lean-runs
   - litmus:lean-mcp-answers-while-preparing
