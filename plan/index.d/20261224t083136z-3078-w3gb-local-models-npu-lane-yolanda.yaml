@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-models-npu-lane-dead-backend-and-embedder-memory
+    order: 3078-w3gb
+    title: "Windows Local Models lane: the embedder's 32768 context stops the NPU chat model from starting, and the router keeps asking the dead model"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: any
+    pickup_role: windows
+    depends_on: []
+    unscoreable: false
+    verifiable_closure: "litmus:forge-router-dead-backend passes, and the relay, tray and headless tests pin ctx_size 2048 in the embedder's load body."
+    context: >-
+      Operator report from an installed v56.12.23.1 on yolanda (15 GB, XDNA2): the Local Models
+      lane failed and Local Experts results were partial. Measured: (1) the embedder was loaded
+      without ctx_size, so at 32768 it held 4950 MB (2067 MB at 2048, same speed); FastFlowLM beside
+      it answered every turn "Failed to create hw queue (0xc01e0200)" while Lemonade listed the
+      model as loaded. (2) A streamed turn gets that as HTTP 200 plus an SSE error event, which the
+      router passed on as an answer; the next role model was never asked. (3) project_embed waited
+      its full idle window (3 polls, 2 s apart) before every batch of 4 texts, so the index ran at
+      about 0.6 texts/s on a GPU that embeds about 5.6. RyzenAI NPU models are not in the role
+      table: Qwen3-VL-4B reads a 2.9k prompt in 41 s and Hunyuan-7B returns HTTP 500, so the FLM
+      model stays the NPU choice.
+    exit_criteria:
+      - "Embedder load bodies on Windows and Linux carry ctx_size 2048."
+      - "A dead backend's turn is served by the next role model, in the streamed and JSON shapes."
+      - "project_embed waits the full idle window only at the start and after a turn."
+      - "On yolanda, an installed build with these changes serves a Local Models forge on the NPU while the index builds."
+    events:
+      - type: filed
+        ts: "2026-12-24T08:31:36Z"
+        host: yolanda
+        summary: "Filed from the operator's report with live measurements; the fix is written and will be handed over on a salvage ref."

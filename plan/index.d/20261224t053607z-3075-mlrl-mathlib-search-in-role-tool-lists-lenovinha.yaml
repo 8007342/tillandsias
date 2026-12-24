@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: mathlib-search-is-in-the-role-tool-lists-so-local-agents-see-it
+    order: 3075-mlrl
+    unscoreable: "unpinnable-until-the-guard-exists: the role render pin for mathlib_search lands with the fix"
+    status: pending
+    kind: fix
+    priority: p2
+    desired_release: v0.5
+    pickup_role: implementer
+    capability_tags: [lean, mcp, roles, opencode]
+    related: [3073-mlsr]
+    depends_on: [lean-forge-agents-can-query-mathlib-search-as-an-mcp-tool]
+    owned_files: [crates/tillandsias-plan/src/agent_roles_render.rs, images/default/config-overlay/opencode/config.json]
+    title: "p2: mathlib_search is in the experts role tool list and the opencode config, so lemon-* agents see it"
+    context: |
+      Follow-up to 3073-mlsr (#2784), asked by macuahuitl-fedora 2026-12-23. The forge-plan MCP lists
+      mathlib_search, but agent_roles_render EXPERTS (experts_retrieve, expert_capability, spec_answer,
+      methodology_ask) and the rendered opencode config do not name it, so role-scoped local agents
+      (lemon-delegate, lemon-coder, lemon-router, Router LemonadeLocal) cannot call it.
+    next_action: |
+      Add mathlib_search to EXPERTS, regenerate the opencode config from the role render (not by hand),
+      and extend agent_roles_render_tests with the allow entry.
+    exit_criteria:
+      - "on linux-next before this row the rendered opencode config has no forge-plan_mathlib_search entry; after it every role with the experts group allows it"
+    notes: |
+      size: S.
+    events:
+      - type: filed
+        ts: "2026-12-24T05:36:07Z"
+        host: lenovinha
+        agent_id: linux-lenovinha-claude-20261224t053607z
+        summary: "filed as the 3073-mlsr follow-up at macuahuitl-fedora's request"
