@@ -9,7 +9,8 @@
 -- (mathlib_tier_tests.rs, 3073-mlsr); this pins the surface an agent meets.
 --
 --   1 LISTED   tools/list has mathlib_search, its modes, k 1..100 and goal,
---              and the description is marked DRAFT for the operator's wording
+--              and the description starts with what it does, carrying no draft
+--              marker or order id
 --   2 NO-MATH  in a project that pins no Mathlib: status no-mathlib, nothing asked
 --   3 DOWN     in a Mathlib project with no service: status not-running, and the
 --              remedy names the lean-search service
@@ -63,8 +64,9 @@ table.sort(modes)
 local schema_ok = table.concat(modes, ",") == "hybrid,name,text,vector" and type(p.query) == "table"
     and type(p.goal) == "table" and type(p.k) == "table" and p.k.minimum == 1 and p.k.maximum == 100
 local desc = tool and tool.description or ""
-T:arm("1 LISTED mathlib_search is listed with its modes, k and goal, and marked DRAFT",
-    schema_ok and desc:find("^DRAFT") ~= nil and desc:find("lean-finder", 1, true) ~= nil,
+T:arm("1 LISTED mathlib_search is listed with its modes, k and goal, its text clean of draft markers and order ids",
+    schema_ok and desc:find("^SEARCH MATHLIB") ~= nil and desc:find("lean-finder", 1, true) ~= nil
+        and not desc:find("DRAFT", 1, true) and not desc:find("%d%d%d%d%-%l%l%l%l"),
     "tool=" .. tostring(tool ~= nil) .. " schema=" .. tostring(schema_ok))
 
 -- 2

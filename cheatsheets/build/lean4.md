@@ -87,7 +87,7 @@ once: the first start waits for the image build.
 The remote search tools (`lean_leansearch`, `lean_loogle`, `lean_leanfinder`,
 `lean_hammer_premise`) are turned off. They would send your goals to outside
 services.
-Search Mathlib with the forge-plan MCP's `mathlib_search` instead (3073-mlsr): it
+Search Mathlib with the forge-plan MCP's `mathlib_search` instead: it
 asks the project's own lean-search service, with its lean-finder layer, so nothing
 leaves the forge. Start that service first if the answer says `not-running`.
 
