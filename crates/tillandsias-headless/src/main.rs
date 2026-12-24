@@ -11603,6 +11603,8 @@ fn pid_runs_tray(pid: i32) -> bool {
 }
 
 /// The decision of [`pid_runs_tray`] over a raw NUL-separated cmdline.
+// Only the Linux arm of pid_runs_tray reads a cmdline (3072-cz4q).
+#[cfg(any(target_os = "linux", test))]
 fn cmdline_runs_tray(raw: &[u8]) -> bool {
     raw.split(|b| *b == 0).any(|arg| arg == b"--tray")
 }
