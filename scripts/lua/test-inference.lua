@@ -14,7 +14,7 @@
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-inference.lua [-- <image>]
 -- Verdict: ok:inference-diagnostic:healthy | blocked:inference-diagnostic:<why>
---          | could-not-run:inference-diagnostic:no-podman
+--          | could-not-run:inference-diagnostic:no-podman | could-not-run:inference-diagnostic:no-local-image
 
 local NAME = "tillandsias-diagnostic-inference"
 local function podman(args, ms)
@@ -40,8 +40,29 @@ if podman({ "--version" }, 15000).code ~= 0 then
 end
 
 local version = text.trim(fs.read("VERSION") or "")
+local REPO = "localhost/tillandsias-inference"
+-- 3066-yz3g: resolve the image LOCALLY and never pull. Local builds autoincrement
+-- the tag past the tree's VERSION, so try v<VERSION>, then the installed launcher's
+-- version, then :latest; a host with none of them cannot run this diagnostic.
+local function exists(ref) return podman({ "image", "exists", ref }, 30000).code == 0 end
 local image = arg[1]
-if image == nil or image == "" then image = "localhost/tillandsias-inference:v" .. version end
+if image == nil or image == "" then
+    local tried, cands = {}, {}
+    if version ~= "" then cands[#cands + 1] = REPO .. ":v" .. version end
+    local lv = proc.run({ argv = { "tillandsias", "--version" }, timeout_ms = 15000, env = { PATH = env.get("PATH"), HOME = env.get("HOME") } })
+    local lver = lv.code == 0 and ((lv.stdout or ""):match("v?(%d+%.%d+%.%d+[%.%d]*)")) or nil
+    if lver and lver ~= version then cands[#cands + 1] = REPO .. ":v" .. lver end
+    cands[#cands + 1] = REPO .. ":latest"
+    for _, c in ipairs(cands) do
+        tried[#tried + 1] = c
+        if exists(c) then image = c; break end
+    end
+    if image == nil or image == "" then
+        out.line("[diagnostic] no local inference image; tried " .. table.concat(tried, ", ")
+            .. ". Build one (./build.sh builds the images) or pass one: -- <image>")
+        verdict.emit("could-not-run:inference-diagnostic:no-local-image", 3)
+    end
+end
 local cache = env.get("HOME") .. "/.cache/tillandsias/models"
 
 out.line("[diagnostic] Starting inference container isolation test...")
@@ -51,7 +72,7 @@ cleanup()
 proc.run({ argv = { "mkdir", "-p", cache }, timeout_ms = 10000 })
 
 out.line("[diagnostic] Launching container with model cache at: " .. cache)
-local r = podman({ "run", "--detach", "--name", NAME, "--hostname", "inference",
+local r = podman({ "run", "--pull=never", "--detach", "--name", NAME, "--hostname", "inference",
     "--cap-drop=ALL", "--security-opt=no-new-privileges", "--userns=keep-id",
     "--env", "OLLAMA_DEBUG=1",
     "-v", cache .. ":/home/ollama/.ollama/models:rw",
