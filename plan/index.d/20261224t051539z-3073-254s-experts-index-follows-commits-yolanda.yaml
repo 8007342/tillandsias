@@ -1,0 +1,20 @@
+packets:
+  - packet_id: local-experts-index-follows-project-commits
+    order: 3073-254s
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    capability_tags: [local-experts, forge, mcp]
+    title: "The Local Experts index follows the project's commits, so experts_retrieve finds new files"
+    context: |
+      Operator-approved 2026-12-24 (relayed by the coordinator) from lean-forge's tooling survey: in the lean forge
+      the experts index stayed 4 to 10 commits behind HEAD all day, so experts_retrieve never found newly
+      committed files.
+    next_action: "Find what triggers an index refresh in a forge (lib-common.sh experts state, forge-plan.sh) and make a new commit start one."
+    exit_criteria:
+      - "commit a new file in a forge; within one refresh experts_retrieve returns it (today it does not)"
+    verifiable_closure: "a forge run: commit a file, then experts_retrieve names it"
+    unscoreable: "needs a live forge; closure is that run"
+    events:
+    - {type: filed, ts: "2026-12-24T05:15:39Z", host: yolanda, summary: "operator-approved via the coordinator; for yolanda"}
