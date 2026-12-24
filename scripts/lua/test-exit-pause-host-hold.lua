@@ -38,7 +38,8 @@
 --   violation:exit-pause-host-hold:<pass>/<total>          exit 1  (the .sh said fail:,
 --                                                         which verdict.emit does not accept)
 --   could-not-run:exit-pause-host-hold:no-repo-root       exit 3
---   skip:exit-pause-host-hold:no-script                    exit 3
+--   could-not-run:exit-pause-host-hold:no-script          exit 3  (was skip:, which the
+--                                                         default-target step reads as a red: 3063-37g5)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-exit-pause-host-hold.lua
 
@@ -68,7 +69,7 @@ local FLAVOR
 if rc0({ "script", "-qec", "true", "/dev/null" }) then FLAVOR = "util-linux"
 elseif rc0({ "script", "-q", "/dev/null", "true" }) then FLAVOR = "bsd" end
 if not FLAVOR then
-    verdict.emit("skip:exit-pause-host-hold:no-script", 3,
+    verdict.emit("could-not-run:exit-pause-host-hold:no-script", 3,
         "no script(1) in either the util-linux (-qec CMD FILE) or the BSD (-q FILE CMD) form: no pty to run exit_pause on")
 end
 -- util-linux script(1) exits promptly with its command ONLY when timeout(1)
