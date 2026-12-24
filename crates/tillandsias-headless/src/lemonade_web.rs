@@ -50,7 +50,7 @@ const POLICY_JSON: &str = "{\"DeveloperToolsAvailability\": 2}\n";
 /// The notification's title.
 pub(crate) const NOTICE_TITLE: &str = "Tillandsias: Lemonade";
 /// The notification's action label when the window image is missing.
-pub(crate) const NOTICE_BUILD_ACTION: &str = "Build it";
+pub(crate) const NOTICE_BUILD_ACTION: &str = "Set it up";
 
 /// The image the window runs (`build_project_browser_spec_on`).
 const WINDOW_IMAGE_NAME: &str = "chromium-framework";
@@ -60,7 +60,7 @@ pub(crate) fn window_image(version: &str) -> String {
     crate::versioned_image_tag(WINDOW_IMAGE_NAME, version)
 }
 
-/// "Build it": build the window image for this version (chromium-core first,
+/// "Set it up": build the window image for this version (chromium-core first,
 /// as its dependency), the same ensure a forge launch runs for its images.
 pub(crate) fn build_window_image(debug: bool) -> Result<(), String> {
     let version = crate::VERSION.trim();
@@ -78,13 +78,20 @@ pub(crate) enum OpenError {
 }
 
 impl OpenError {
-    /// The notification body (WORDING DRAFT, 3070-g43f).
+    /// The notification body (3070-g43f; wording approved by the operator
+    /// 2026-12-24). It names no image; [`detail`](Self::detail) does, for logs.
     pub(crate) fn notice(&self) -> String {
         match self {
-            OpenError::ImageMissing(image) => {
-                format!("The Lemonade window can't open: its image {image} isn't built yet.")
-            }
+            OpenError::ImageMissing(_) => "The Lemonade window needs a one-time setup.".to_string(),
             OpenError::Other(why) => format!("The Lemonade window can't open: {why}"),
+        }
+    }
+
+    /// The log line: the notice, and for a missing image the image's name.
+    pub(crate) fn detail(&self) -> String {
+        match self {
+            OpenError::ImageMissing(image) => format!("{} (missing image {image})", self.notice()),
+            OpenError::Other(_) => self.notice(),
         }
     }
 }
@@ -422,7 +429,7 @@ mod tests {
         .build_run_args()
     }
 
-    /// 3070-g43f: the image the click checks for (and "Build it" builds) is
+    /// 3070-g43f: the image the click checks for (and "Set it up" builds) is
     /// the one the window runs. If they drifted apart, the check would pass
     /// for an image the run never uses, or the build would make the wrong one.
     #[test]
@@ -438,14 +445,18 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_image_names_itself_and_other_reasons_pass_through() {
+    fn a_missing_image_is_named_in_the_log_not_the_notice() {
         let missing = OpenError::ImageMissing(window_image("9.9.9"));
+        assert_eq!(
+            missing.notice(),
+            "The Lemonade window needs a one-time setup."
+        );
         assert!(
             missing
-                .notice()
+                .detail()
                 .contains("tillandsias-chromium-framework:v9.9.9"),
             "{}",
-            missing.notice()
+            missing.detail()
         );
         let other = OpenError::Other("podman start x: boom".into());
         assert!(

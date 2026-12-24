@@ -1093,7 +1093,7 @@ fn notify_memory_stall(message: String) {
 }
 
 /// 3070-g43f: why a Lemonade click could not open the window. With
-/// `offer_build`, the notification carries a "Build it" action and this waits
+/// `offer_build`, the notification carries a "Set it up" action and this waits
 /// for the operator's answer; true means they chose it. Best-effort, like the
 /// others: without notify-send (or a server without actions) it is false, and
 /// the reason is still on stderr.
@@ -3891,7 +3891,7 @@ impl DbusMenuIface {
                         // 3070-g43f: say why, where the operator looks, and
                         // offer the build when the window image is missing.
                         if let Err(e) = crate::lemonade_web::open_window(debug) {
-                            eprintln!("[tillandsias] lemonade: {}", e.notice());
+                            eprintln!("[tillandsias] lemonade: {}", e.detail());
                             let missing =
                                 matches!(e, crate::lemonade_web::OpenError::ImageMissing(_));
                             if notify_lemonade(&e.notice(), missing) && missing {
@@ -3900,7 +3900,7 @@ impl DbusMenuIface {
                                     .map_err(crate::lemonade_web::OpenError::Other)
                                     .and_then(|()| crate::lemonade_web::open_window(debug));
                                 if let Err(e) = opened {
-                                    eprintln!("[tillandsias] lemonade: {}", e.notice());
+                                    eprintln!("[tillandsias] lemonade: {}", e.detail());
                                     notify_lemonade(&e.notice(), false);
                                 }
                             }
