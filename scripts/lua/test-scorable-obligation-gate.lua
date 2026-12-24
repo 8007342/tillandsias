@@ -91,9 +91,13 @@ case("a silent correction repairs nothing", "violation:scorable-obligation-missi
 case("a correction with a prose closure does not satisfy it", "violation:scorable-obligation-missing:2",
     pair("packets:\n  - packet_id: repaired-row\n    order: 999-adhj\n    verifiable_closure: |\n      Someone will look at it and decide whether it seems right.\n"))
 
-local g = {}
+-- Line 1 is skipped only when it is exactly the runner shebang (3062-48wy): that
+-- names the runner, which the arm below allows. Any other line 1 is still read.
+local g, first = {}, true
 for l in (fs.read(GUARD) .. "\n"):gmatch("([^\n]*)\n") do
-    if not l:match("^%s*%-%-") then g[#g + 1] = l end
+    local shebang = first and l == "#!/usr/bin/env -S tillandsias-plan script run"
+    first = false
+    if not shebang and not l:match("^%s*%-%-") then g[#g + 1] = l end
 end
 g = table.concat(g, "\n")
 -- 1071-adhj's intent: the guard folds the ledger ITSELF and never asks the plan binary for
