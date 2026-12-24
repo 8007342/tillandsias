@@ -4466,7 +4466,9 @@ require_codex() {
 # own refresh starts, points `current` at `next`. A slot is never written once
 # `next` names it, and the two before `current` are kept for a codex still
 # running from one of them.
-codex_slot_root() { printf '%s\n' "${PROJECT_CACHE:-$HOME/.cache/tillandsias-project}/npm/codex"; }
+codex_slot_root() {
+    printf '%s\n' "${PROJECT_CACHE:-$HOME/.cache/tillandsias-project}/npm/codex"
+}
 
 codex_promote_staged() {
     local root nxt cur keep d
