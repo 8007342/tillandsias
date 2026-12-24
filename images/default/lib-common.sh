@@ -4839,6 +4839,29 @@ seed_claude_pretooluse_hook() {
     trace_lifecycle "config" "claude PreToolUse Bash bridge seeded (forge)"
 }
 
+# seed_claude_sessionstart_hook — order 3074-nr74. Merge the image's
+# SessionStart entry (tillandsias-plan policy session-start --hook, which adds
+# the project's plan/resume.md first section, or nothing) into
+# ~/.claude/settings.json, the same additive, idempotent way as the PreToolUse
+# bridge above. Forge-only.
+seed_claude_sessionstart_hook() {
+    [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] || return 0
+    local overlay_root="${TILLANDSIAS_CONFIG_OVERLAY_ROOT:-/home/forge/.config-overlay}"
+    local overlay_cfg="$overlay_root/claude/settings.json"
+    local settings_cfg="${CLAUDE_SETTINGS_FILE:-$HOME/.claude/settings.json}"
+    local rc=0
+    [ -f "$overlay_cfg" ] || return 0
+    AGENT_SEED_OVERLAY="$overlay_cfg" _agent_seed_write "$settings_cfg" sessionstart || rc=$?
+    case "$rc" in
+        0) ;;
+        4) return 0 ;;
+        2) trace_lifecycle "config" "claude settings.json is not a JSON object; SessionStart hook NOT seeded"; return 1 ;;
+        3) trace_lifecycle "config" "claude SessionStart overlay invalid; hook NOT seeded"; return 1 ;;
+        *) return 1 ;;
+    esac
+    trace_lifecycle "config" "claude SessionStart resume hook seeded (forge)"
+}
+
 # @trace order:2017-wtbr
 # Sub-agent worktrees start from the session's HEAD, not the remote default.
 # Claude Code's default worktree.baseRef ("fresh") branches from origin/HEAD,
