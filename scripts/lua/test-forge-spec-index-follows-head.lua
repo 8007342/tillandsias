@@ -32,7 +32,8 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("forge-spec-index-follows-head")
-local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
+local shell = require "common.shell"
+local ROOT = fixture.repo_root()
 local LIB = "images/default/lib-common.sh"
 local src = "\n" .. fs.read(LIB):gsub("\r\n", "\n")
 local function cut(from, name)
@@ -58,6 +59,13 @@ fakewatch() {
     done
 }
 ]]
+-- The caller's own settings must not reach a case. strict = false: the bodies
+-- are shipped functions written without -e in mind.
+local CLEAN = "unset ${!TILLANDSIAS_@} ${!FORGE_@}\n"
+local function run_shell(name, body)
+    return shell.run(name, CLEAN .. body, { cwd = ROOT, strict = false, timeout_ms = 60000,
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME") } })
+end
 local GIT_ID = "git -c user.name=t -c user.email=t@t.invalid"
 
 -- One case: a fresh repo; `during` commits after the recorded pre-build HEAD;
@@ -79,8 +87,7 @@ local function case(name, opts)
         .. (opts.events and ": > \"$TRIG\"; " or "") .. ") &\nbg=$!\n"
         .. "follow_forge_spec_index_head \"$start\"\nwait \"$bg\"\n"
         .. "printf 'refreshes=%s\\n' \"$(wc -l < \"$COUNT\" | tr -d ' ')\"\n"
-    local r = T:run{ SH, "-s", cwd = ROOT, env_unset = { "TILLANDSIAS_*", "FORGE_*" },
-        env = { PATH = env.get("PATH"), HOME = env.get("HOME") }, stdin = s, timeout_ms = 60000 }
+    local r = run_shell(name, s)
     local out = (r.stdout or "") .. (r.stderr or "")
     return tonumber(out:match("refreshes=(%d+)")), out
 end
@@ -116,7 +123,7 @@ if inline then
     local function both(proj)
         local s = DIR .. "set -u\n" .. (proj and ("export TILLANDSIAS_PROJECT=" .. proj .. "\n") or "unset TILLANDSIAS_PROJECT\n")
             .. "a=$(_forge_spec_index_project_dir)\n" .. inline .. "[ \"$a\" = \"$project_dir\" ] && echo same\n"
-        local r = T:run{ SH, "-s", cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, env = { PATH = env.get("PATH") }, stdin = s }
+        local r = run_shell("same", s)
         return text.contains(r.stdout or "", "same")
     end
     same = both("lean") and both(nil)
