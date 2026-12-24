@@ -26,7 +26,8 @@ fn build_id_and_source_revision_agree_in_a_project_with_no_plan_directory() {
         )
     };
     let id = run(&["build-id"]);
-    let rev = run(&["source-revision", env!("CARGO_MANIFEST_DIR")]);
+    let crate_dir = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    let rev = run(&["source-revision", &crate_dir]);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(id.0, "build-id failed: {}", id.2);
     assert!(id.1.contains('+'), "{}", id.1);
