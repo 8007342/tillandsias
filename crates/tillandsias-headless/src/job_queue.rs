@@ -1353,7 +1353,9 @@ pub(crate) mod live {
 
     /// How long watch.wait sleeps between re-checks when no event comes.
     /// Only a caller that is already waiting re-checks: no background timer.
-    const RECHECK: Duration = Duration::from_secs(60);
+    /// NEW in 3083-duyt (trunk slept until an event or the deadline), so it is
+    /// minutes-scale under the operator's ruling on polling cadences.
+    const RECHECK: Duration = Duration::from_secs(300);
 
     /// `queue.status`, after a re-check (3083-duyt).
     fn status_in(
