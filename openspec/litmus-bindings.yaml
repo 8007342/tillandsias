@@ -1294,10 +1294,10 @@ specs:
   - litmus:forge-listen-page
   - litmus:lean-lake-links-every-project-before-lean-runs
   - litmus:lean-mcp-answers-while-preparing
-  - litmus:mathlib-search-tool
   - litmus:lean-service-entry-admits-the-declared-command
   - litmus:local-web-preview
   - litmus:local-web-preview-requirements
+  - litmus:mathlib-search-tool
   - litmus:preview-leaf-key-only-on-tmpfs
   - litmus:studio-decap-commits-a-hugo-entry-through-the-front
   - litmus:studio-grapesjs-saves-through-the-shared-endpoint
