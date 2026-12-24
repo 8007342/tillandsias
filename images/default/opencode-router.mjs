@@ -1194,6 +1194,34 @@ function readGpuJob(b, begun) {
 }
 class Held extends Error { constructor(model) { super(`held:${model}`); this.model = model; } }
 class DisplacedRace extends Error { constructor(model) { super(`race:${model}`); this.model = model; } }
+// A DEAD BACKEND (yolanda 2026-12-23). Lemonade can list a model as loaded and
+// ready while its engine cannot run it: FastFlowLM on a 15 GB host answered
+// every turn "Failed to load qwen3-it:4b model: Failed to create hw queue
+// (0xc01e0200)", about 20 times in 4 minutes, with a working GPU model next in
+// the role list. Asking it again cannot help, so the model is marked, the SAME
+// turn is routed again without it, and it is tried again after DEAD_MODEL_S.
+// A streamed turn gets that error as HTTP 200 plus one SSE error event, so both
+// shapes are read (sendTurn). With no other model the turn is a real 503.
+const DEAD_BACKEND = /Failed to load .{1,120}? model\b|Failed to (?:create|submit)[^"]{0,40} hw queue/i;
+const DEAD_MODEL_S = () => Math.max(1, Number(process.env.OPENCODE_ROUTER_DEAD_MODEL_S ?? 300));
+const deadModels = new Map(); // model -> ms of the last failed answer
+function isDead(id) {
+  const at = deadModels.get(id);
+  if (at === undefined) return false;
+  if (Date.now() - at < DEAD_MODEL_S() * 1000) return true;
+  deadModels.delete(id);
+  console.error(`Lemonade router: note=router:backend-dead-cleared:${id}`);
+  return false;
+}
+class DeadBackend extends Error { constructor(model) { super(`dead:${model}`); this.model = model; } }
+// True the first time (route the turn again), false when it was already marked:
+// then nothing else could take the turn, and the caller answers it.
+function newlyDead(id) {
+  const known = isDead(id);
+  deadModels.set(id, Date.now());
+  if (!known) console.error(`Lemonade router: note=router:backend-dead:${id}`);
+  return !known;
+}
 async function residency(signal) {
   const begun = Date.now();
   try {
@@ -1203,7 +1231,7 @@ async function residency(signal) {
     if (!Array.isArray(b.all_models_loaded)) return null;
     readGpuJob(b, begun);
     const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status, ctx: Number(m.recipe_options?.ctx_size) || 0 }))
-      .filter(m => m.id && !isDisplaced(m.id));
+      .filter(m => m.id && !isDisplaced(m.id) && !isDead(m.id));
     const unsettled = loaded.some(l => !serving(l)) ||
       (!loaded.length && Date.now() - lastNonEmptyAt < SETTLE_MS);
     if (loaded.length) lastNonEmptyAt = Date.now();
@@ -1396,7 +1424,7 @@ function driftOf(h, catalog) {
   for (const l of h.loaded) if (serving(l)) seenResident.add(l.id);
   const preload = PROFILE.preload || [];
   const stray = h.loaded.filter(l => !preload.includes(l.id) && isLarge(catalog.find(m => m.id === l.id) ?? { id: l.id })).map(l => l.id);
-  const missing = preload.filter(id => !isResident(h, id) && !isDisplaced(id) && (seenResident.has(id) || stray.length));
+  const missing = preload.filter(id => !isResident(h, id) && !isDisplaced(id) && !isDead(id) && (seenResident.has(id) || stray.length));
   const wrongCtx = preload.filter(id => {
     const l = h.loaded.find(x => x.id === id);
     const want = profileCtx(id);
@@ -1448,6 +1476,8 @@ async function inventory(signal) {
     chat.push(...servable);
     chat.excluded = servable.excluded;
   }
+  if (chat.some(m => isDead(m.id)) && chat.some(m => !isDead(m.id)))
+    chat.splice(0, chat.length, ...chat.filter(m => !isDead(m.id)));
   for (const m of chat) {
     const now = h?.loaded.find(l => l.id === m.id)?.ctx;
     if (now > 0) m.context_length = now;
@@ -1608,7 +1638,10 @@ async function classify(models, text, signal, span = null) {
           { role: "user", content: text.slice(0, 3000) }
         ] })
     });
-    if (!r.ok) return "COMPLEX";
+    if (!r.ok) {
+      if (r.status >= 500 && DEAD_BACKEND.test(await r.text())) newlyDead(judges[0].id);
+      return "COMPLEX";
+    }
     const result = await r.json();
     const word = (result.choices?.[0]?.message?.content ?? "").trim().toUpperCase().match(/\b(FAST|CODE|COMPLEX)\b/);
     return word?.[1] ?? "COMPLEX";
@@ -2146,6 +2179,11 @@ async function routeTurn(res, payload, controller, span) {
           addNote(span, `router:displaced-by-gpu-job:${e.model}`);
           continue;
         }
+        // Each model is newly dead once per DEAD_MODEL_S, so this ends.
+        if (e instanceof DeadBackend) {
+          addNote(span, `router:backend-dead:${e.model}`);
+          continue;
+        }
         if (!(e instanceof Held)) throw e;
         addNote(span, `router:displaced-by-gpu-job:${e.model}`);
         await holdFor(e.model, res, payload, controller.signal, span, hold);
@@ -2214,6 +2252,13 @@ async function selectTurn(res, payload, controller, span) {
       if (e instanceof Unreachable) return void transient(res, payload, 503, unreachable(e.message));
       throw e;
     }
+  }
+  // Every candidate is dead: say so, and forget the marks, so the client's own
+  // retry (Retry-After) asks again and a freed host recovers at once.
+  if (models.length && models.every(m => isDead(m.id))) {
+    const ids = models.map(m => m.id);
+    for (const id of ids) deadModels.delete(id);
+    return void deadReply(res, payload, ids.join(", "), span);
   }
   if (!models.length) return void explain(res, payload, models.excluded?.length
     ? `Router LemonadeLocal cannot route: none of this host's ${PROFILE.name} profile role models (${[...new Set(Object.values(PROFILE.roles).flat())].join(", ")}) is downloaded in Lemonade, and the downloaded ones (${models.excluded.join(", ")}) are not role models the host relay will load. Download a role model on the host, or ask the operator to set OPENCODE_ROUTER_HOST_PROFILE to a profile that lists a downloaded model.`
@@ -2396,6 +2441,12 @@ function retryDelay(attempt) {
   const top = Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** attempt) * scale;
   return Math.round(top / 2 + Math.random() * top / 2);
 }
+function deadReply(res, payload, model, span, metered = {}) {
+  span.outcome = "upstream_err";
+  return transient(res, payload, 503, `Router LemonadeLocal refused this turn (refused:backend-dead): Lemonade lists ${model} as loaded, but its ` +
+    "engine cannot run it, and no other model on this host can take the turn. Remedy: free memory on the host (close other models or apps), then ask again.",
+    RETRY_AFTER_S, { "x-router-refusal": "backend-dead", ...metered.headers });
+}
 async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars, knobs, stripImages, room = 0, seqLim = 0 }, queued, q) {
   const body = { ...payload, model: selected.id };
   // 2935-w5e4: no vision model is resident and none may be cold-loaded: the
@@ -2450,6 +2501,9 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
         // Only an overflow the re-apply just put right is worth another try.
         const fixed = await serial(async () => reapplyIfDrifted(lastHealth = await residency(controller.signal), catalog, controller.signal, span, true));
         if (fixed) reason = "exceed_context";
+      } else if (response.status >= 500 && DEAD_BACKEND.test(errText)) {
+        if (newlyDead(selected.id)) throw new DeadBackend(selected.id);
+        return deadReply(res, payload, selected.id, span, metered);
       } else if (response.status >= 500 && response.status !== 503) {
         reason = "5xx";
         await serial(async () => reapplyIfDrifted(lastHealth = await residency(controller.signal), catalog, controller.signal, span, true));
@@ -2531,6 +2585,11 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
       return refuseOverflow(res, span, { tokens: over.promptTokens || Number(countHeaders["x-context-count-tokens"]) || 0,
         source: over.promptTokens ? "counted by the server" : countHeaders["x-context-count-source"],
         ctx: over.ctx || seqLim || Number(selected.context_length) || 0, model: selected.id, extra: { ...countHeaders, ...metered.headers } });
+    }
+    if (ev && DEAD_BACKEND.test(ev)) {
+      reader.cancel().catch(() => {});
+      if (newlyDead(selected.id)) throw new DeadBackend(selected.id);
+      return deadReply(res, payload, selected.id, span, metered);
     }
   }
   // 2952-5rcx (c): a JSON answer cut at the output limit inside a tool call

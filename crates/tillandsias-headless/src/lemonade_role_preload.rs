@@ -410,7 +410,11 @@ fn pool_usage(
 /// `save_options`: pins are runtime state warmth owns, never saved options.
 pub(crate) fn load_body_with(id: &str, set: &PreloadSet, pinned: Option<bool>) -> String {
     let mut v = if EMBED_MODELS.contains(&id) {
-        serde_json::json!({ "model_name": id, "llamacpp_args": EMBED_LLAMACPP_ARGS })
+        serde_json::json!({
+            "model_name": id,
+            "ctx_size": tillandsias_lemonade_relay::embed::EMBED_CTX_SIZE,
+            "llamacpp_args": EMBED_LLAMACPP_ARGS,
+        })
     } else if set.chat.iter().any(|c| c == id) {
         let mut v = serde_json::json!({ "model_name": id, "ctx_size": set.ctx_for(id) });
         if let Some(args) = set.llamacpp_args.get(id) {

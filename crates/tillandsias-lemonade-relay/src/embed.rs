@@ -8,9 +8,21 @@ use crate::BoxFuture;
 /// PINNED: Lemonade's default n_ubatch 512 answers HTTP 500 on long chunks.
 pub const EMBED_LLAMACPP_ARGS: &str = "--parallel 1 -b 2048 -ub 2048";
 
+/// The context an embedding model is loaded with: the `-ub 2048` above already
+/// caps one input at 2048 tokens and `--parallel 1` gives it one slot, so a
+/// larger context is never used. Without it Lemonade takes the model's maximum:
+/// Qwen3-Embedding-0.6B at 32768 held 4950 MB on yolanda (15 GB) against 2067 MB
+/// here, and the NPU chat model beside it could not start (0xc01e0200).
+pub const EMBED_CTX_SIZE: u32 = 2048;
+
 /// The `/api/v1/load` body for an embedding model.
 pub fn embed_load_body(id: &str) -> String {
-    serde_json::json!({ "model_name": id, "llamacpp_args": EMBED_LLAMACPP_ARGS }).to_string()
+    serde_json::json!({
+        "model_name": id,
+        "ctx_size": EMBED_CTX_SIZE,
+        "llamacpp_args": EMBED_LLAMACPP_ARGS,
+    })
+    .to_string()
 }
 
 /// What the preload needs from Lemonade: the raw model list and a load. No pull.

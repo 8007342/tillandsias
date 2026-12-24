@@ -1,0 +1,33 @@
+# @trace spec:inference-policy-router
+# @trace order:3078-w3gb
+#
+# yolanda 2026-12-23: Lemonade listed the NPU chat model as loaded while its
+# engine answered every turn "Failed to create hw queue (0xc01e0200)". The
+# router passed that on as an answer and never asked the next role model.
+name: litmus:forge-router-dead-backend
+spec: inference-policy-router
+phase: pre-build
+description: When a model Lemonade lists as loaded answers that its backend cannot load it (HTTP 500, or HTTP 200 with one SSE error event), the forge router serves the same turn from the next role model, skips the dead model until OPENCODE_ROUTER_DEAD_MODEL_S passes, and answers 503 with Retry-After when no other model exists; a plain 500 still retries the same model.
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH and the plan binary (resolve_plan_binary); a stub Lemonade on loopback, no network
+
+critical_path:
+  - step: "a dead backend is routed around, and is a real 503 when nothing else can serve"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-dead-backend.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:router-dead-backend:6 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "six arms: STREAM, JSON, MARKED, AGAIN, ALONE, OTHER"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-dead-backend"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is DEAD_BACKEND, newlyDead() and deadReply() in images/default/opencode-router.mjs"
+  command: "grep -nE 'DEAD_BACKEND|function newlyDead|function deadReply' images/default/opencode-router.mjs"

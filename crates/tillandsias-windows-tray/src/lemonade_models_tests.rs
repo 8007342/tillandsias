@@ -719,6 +719,9 @@ fn the_embed_load_args_are_pinned() {
     let b: serde_json::Value = serde_json::from_str(&embed_load_body("M")).unwrap();
     assert_eq!(b["model_name"], "M");
     assert_eq!(b["llamacpp_args"], "--parallel 1 -b 2048 -ub 2048");
+    // One slot and `-ub 2048`: a larger context only takes memory, and on a
+    // 15 GB host it kept the NPU chat model from starting.
+    assert_eq!(b["ctx_size"], 2048);
 }
 
 #[test]

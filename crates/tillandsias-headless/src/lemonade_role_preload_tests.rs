@@ -391,6 +391,7 @@ fn default_embed_preload_sends_the_batch_args_and_records_experts_lane() {
     assert_eq!(f.loaded_ids(), vec![EMB.to_string()]);
     let body: serde_json::Value = serde_json::from_str(&f.loads.borrow()[0]).unwrap();
     assert_eq!(body["llamacpp_args"], "--parallel 1 -b 2048 -ub 2048");
+    assert_eq!(body["ctx_size"], 2048);
     let bk = b.lock().unwrap();
     let st = bk.status();
     assert_eq!(st["experts"][0]["model"], EMB);
