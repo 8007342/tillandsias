@@ -3213,7 +3213,7 @@ fn image_specs(root: &Path, image_name: &str) -> Result<(PathBuf, PathBuf), Stri
     Ok((containerfile, context_dir))
 }
 
-fn versioned_image_tag(image_name: &str, version: &str) -> String {
+pub(crate) fn versioned_image_tag(image_name: &str, version: &str) -> String {
     format!("localhost/tillandsias-{image_name}:v{version}")
 }
 
