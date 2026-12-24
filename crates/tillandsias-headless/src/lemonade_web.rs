@@ -42,6 +42,53 @@ const POLICY_IN_CONTAINER: &str = "/etc/chromium/policies/managed/tillandsias-le
 /// DevTools off for every page (2 = disallowed), not only hidden.
 const POLICY_JSON: &str = "{\"DeveloperToolsAvailability\": 2}\n";
 
+// 3070-g43f: a click that cannot open the window says why on the desktop.
+// It used to go to `warn!`, which the tray does not print, so on yoga
+// (2026-12-23, a v56.12.23.2 build with only v56.12.23.1 window images) the
+// click did nothing visible at all.
+// WORDING DRAFT (3070-g43f): awaiting the operator's OK.
+/// The notification's title.
+pub(crate) const NOTICE_TITLE: &str = "Tillandsias: Lemonade";
+/// The notification's action label when the window image is missing.
+pub(crate) const NOTICE_BUILD_ACTION: &str = "Build it";
+
+/// The image the window runs (`build_project_browser_spec_on`).
+const WINDOW_IMAGE_NAME: &str = "chromium-framework";
+
+/// The window's image for the tray `version`, as the image builder names it.
+pub(crate) fn window_image(version: &str) -> String {
+    crate::versioned_image_tag(WINDOW_IMAGE_NAME, version)
+}
+
+/// "Build it": build the window image for this version (chromium-core first,
+/// as its dependency), the same ensure a forge launch runs for its images.
+pub(crate) fn build_window_image(debug: bool) -> Result<(), String> {
+    let version = crate::VERSION.trim();
+    let root = crate::resolve_runtime_asset_root(version, debug)?;
+    crate::ensure_image_exists(&root, WINDOW_IMAGE_NAME, &window_image(version), debug)
+}
+
+/// Why a click could not open the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OpenError {
+    /// The window image for this version is not built; carries the image name.
+    ImageMissing(String),
+    /// Anything else, already in words.
+    Other(String),
+}
+
+impl OpenError {
+    /// The notification body (WORDING DRAFT, 3070-g43f).
+    pub(crate) fn notice(&self) -> String {
+        match self {
+            OpenError::ImageMissing(image) => {
+                format!("The Lemonade window can't open: its image {image} isn't built yet.")
+            }
+            OpenError::Other(why) => format!("The Lemonade window can't open: {why}"),
+        }
+    }
+}
+
 /// Whether the tray shows the item: the inference container's lemond serves.
 pub(crate) fn menu_visible(container_serving: bool) -> bool {
     container_serving
@@ -189,37 +236,57 @@ fn lemonade_dirs() -> Result<(PathBuf, PathBuf), String> {
 }
 
 /// The click: open the inference container's web client, reusing a kept window.
-pub(crate) fn open_window(debug: bool) -> Result<(), String> {
+pub(crate) fn open_window(debug: bool) -> Result<(), OpenError> {
+    use OpenError::Other;
     if !container_serving_now() {
-        return Err("the inference container's Lemonade is not serving".into());
+        return Err(Other(
+            "the inference container's Lemonade is not serving".into(),
+        ));
     }
     let url = ENCLAVE_WEB_CLIENT_URL;
     match relaunch_action(container_state().as_deref()) {
         Relaunch::AlreadyOpen => Ok(()),
         Relaunch::Start => {
-            let out = podman(&["start", WINDOW_CONTAINER])?;
+            let out = podman(&["start", WINDOW_CONTAINER]).map_err(Other)?;
             if out.status.success() {
                 Ok(())
             } else {
-                Err(format!(
+                Err(Other(format!(
                     "podman start {WINDOW_CONTAINER}: {}",
                     String::from_utf8_lossy(&out.stderr).trim()
-                ))
+                )))
             }
         }
         Relaunch::Run => {
-            let (profile, policy) = lemonade_dirs()?;
-            let display = crate::BrowserDisplayContext::from_env()?;
+            let version = crate::VERSION.trim();
+            let image = window_image(version);
+            if !image_exists(&image) {
+                return Err(OpenError::ImageMissing(image));
+            }
+            let (profile, policy) = lemonade_dirs().map_err(Other)?;
+            let display = crate::BrowserDisplayContext::from_env().map_err(Other)?;
             let spec = window_spec(
                 url,
-                crate::VERSION.trim(),
+                version,
                 &profile,
                 &PathBuf::from(crate::ca_dir()),
                 &display,
                 &policy,
-            )?;
+            )
+            .map_err(Other)?;
             crate::rt_block_on_podman_run(spec.build_run_args(), WINDOW_CONTAINER, "browser", debug)
+                .map_err(Other)
         }
+    }
+}
+
+/// Whether podman has `image` locally (`podman image exists`: 0 yes, 1 no).
+/// A podman that cannot answer counts as present, so the run below reports
+/// its own error rather than a misleading "not built".
+fn image_exists(image: &str) -> bool {
+    match podman(&["image", "exists", image]) {
+        Ok(out) => out.status.code() != Some(1),
+        Err(_) => true,
     }
 }
 
@@ -353,6 +420,39 @@ mod tests {
         )
         .unwrap()
         .build_run_args()
+    }
+
+    /// 3070-g43f: the image the click checks for (and "Build it" builds) is
+    /// the one the window runs. If they drifted apart, the check would pass
+    /// for an image the run never uses, or the build would make the wrong one.
+    #[test]
+    fn the_checked_image_is_the_image_the_window_runs() {
+        let argv = argv_for(ENCLAVE_WEB_CLIENT_URL);
+        let checked = window_image("0.0.0");
+        let bare = checked.strip_prefix("localhost/").unwrap_or(&checked);
+        assert!(
+            argv.iter().any(|a| a == bare || a == &checked),
+            "window runs none of {checked:?} / {bare:?}: {}",
+            argv.join(" ")
+        );
+    }
+
+    #[test]
+    fn a_missing_image_names_itself_and_other_reasons_pass_through() {
+        let missing = OpenError::ImageMissing(window_image("9.9.9"));
+        assert!(
+            missing
+                .notice()
+                .contains("tillandsias-chromium-framework:v9.9.9"),
+            "{}",
+            missing.notice()
+        );
+        let other = OpenError::Other("podman start x: boom".into());
+        assert!(
+            other.notice().ends_with("podman start x: boom"),
+            "{}",
+            other.notice()
+        );
     }
 
     #[test]

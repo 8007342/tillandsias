@@ -1092,6 +1092,30 @@ fn notify_memory_stall(message: String) {
         .and_then(|mut c| c.wait());
 }
 
+/// 3070-g43f: why a Lemonade click could not open the window. With
+/// `offer_build`, the notification carries a "Build it" action and this waits
+/// for the operator's answer; true means they chose it. Best-effort, like the
+/// others: without notify-send (or a server without actions) it is false, and
+/// the reason is still on stderr.
+fn notify_lemonade(message: &str, offer_build: bool) -> bool {
+    let mut cmd = std::process::Command::new("notify-send");
+    cmd.args(["--app-name=Tillandsias", "--urgency=normal"]);
+    if offer_build {
+        cmd.arg("--wait").arg(format!(
+            "--action=build={}",
+            crate::lemonade_web::NOTICE_BUILD_ACTION
+        ));
+    }
+    cmd.arg(crate::lemonade_web::NOTICE_TITLE)
+        .arg(message)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match cmd.output() {
+        Ok(out) => offer_build && String::from_utf8_lossy(&out.stdout).trim() == "build",
+        Err(_) => false,
+    }
+}
+
 /// Order 1762-bano: the desktop notification for certificates a running tray
 /// cannot renew on its own. Plain words only; the message is the whole action.
 fn notify_cert_expiring(message: String) {
@@ -3864,8 +3888,22 @@ impl DbusMenuIface {
                     .0
                     .task_executor
                     .spawn_task(move || {
+                        // 3070-g43f: say why, where the operator looks, and
+                        // offer the build when the window image is missing.
                         if let Err(e) = crate::lemonade_web::open_window(debug) {
-                            warn!("lemonade web client: {e}");
+                            eprintln!("[tillandsias] lemonade: {}", e.notice());
+                            let missing =
+                                matches!(e, crate::lemonade_web::OpenError::ImageMissing(_));
+                            if notify_lemonade(&e.notice(), missing) && missing {
+                                eprintln!("[tillandsias] lemonade: building the window image");
+                                let opened = crate::lemonade_web::build_window_image(debug)
+                                    .map_err(crate::lemonade_web::OpenError::Other)
+                                    .and_then(|()| crate::lemonade_web::open_window(debug));
+                                if let Err(e) = opened {
+                                    eprintln!("[tillandsias] lemonade: {}", e.notice());
+                                    notify_lemonade(&e.notice(), false);
+                                }
+                            }
                         }
                     })
                     .is_err()
