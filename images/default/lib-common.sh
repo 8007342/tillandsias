@@ -3435,6 +3435,12 @@ ensure_forge_harnesses() {
         if [ "$bin" = codex ] && ! _lane_wants codex; then
             continue
         fi
+        # 3071-q44e: codex is staged into a new slot, never reinstalled in
+        # the live tree a running codex reads (see codex_stage_refresh).
+        if [ "$bin" = codex ]; then
+            codex_stage_refresh "$npm_bin" || true
+            continue
+        fi
         # A project that pins its openspec CLI (openspec/cli-version) owns the
         # version: ensure_openspec_pinned installs exactly that pin in the
         # foreground and records it here. Refreshing it to @latest behind the
@@ -4440,8 +4446,79 @@ openspec_init_if_absent() {
 }
 
 require_codex() {
+    # 3071-q44e: the promoted slot first; the shared prefix is the first-run
+    # and fallback path.
+    local slot_bin
+    slot_bin="$(codex_slot_root)/current/bin/codex"
+    if [ -x "$slot_bin" ] && codex_code_mode_host_present "$slot_bin"; then
+        CX_BIN="$slot_bin"
+        trace_lifecycle "install" "codex: available ($("$CX_BIN" --version 2>/dev/null || echo 'unknown'), slot $(basename "$(readlink -f -- "$(codex_slot_root)/current")"))"
+        return 0
+    fi
     CX_BIN="$(_require_harness codex "@openai/codex" codex)"
     return 0
+}
+
+# 3071-q44e: codex is refreshed into slots, never in place. npm replaces a
+# package tree even at the same version, and a codex started during that
+# rewrite cannot spawn its code-mode host. The refresh installs @latest into a
+# NEW slot and points `next` at it once it runs; the next launch, before its
+# own refresh starts, points `current` at `next`. A slot is never written once
+# `next` names it, and the two before `current` are kept for a codex still
+# running from one of them.
+codex_slot_root() { printf '%s\n' "${PROJECT_CACHE:-$HOME/.cache/tillandsias-project}/npm/codex"; }
+
+codex_promote_staged() {
+    local root nxt cur keep d
+    root="$(codex_slot_root)"
+    nxt="$(readlink -- "$root/next" 2>/dev/null)" || return 0
+    [ -n "$nxt" ] && [ -x "$root/$nxt/bin/codex" ] || { rm -f -- "$root/next"; return 0; }
+    cur="$(readlink -- "$root/current" 2>/dev/null)" || cur=""
+    if [ "$nxt" != "$cur" ]; then
+        ln -sfn -- "$nxt" "$root/current.tmp" && mv -fT -- "$root/current.tmp" "$root/current" || return 0
+        trace_lifecycle "harness" "codex: switched to staged $nxt (was ${cur:-the shared prefix})"
+    fi
+    rm -f -- "$root/next"
+    # Keep current and the two newest before it.
+    keep=0
+    for d in $(ls -1dt -- "$root"/slot-* 2>/dev/null); do
+        [ "$(basename "$d")" = "$nxt" ] && continue
+        keep=$((keep + 1))
+        [ "$keep" -le 2 ] || rm -rf -- "$d"
+    done
+    return 0
+}
+
+# codex_stage_refresh <npm-bin> — install @openai/codex@latest into a new slot
+# and name it `next` when it runs and carries its code-mode host. Called under
+# ensure_forge_harnesses' npm-update lock.
+codex_stage_refresh() {
+    local npm_bin="$1" root slot cur have want
+    root="$(codex_slot_root)"
+    mkdir -p -- "$root" || return 1
+    cur="$(readlink -f -- "$root/current" 2>/dev/null)" || cur=""
+    slot="slot-$(date -u +%Y%m%dt%H%M%Sz)-$$"
+    if ! "$npm_bin" install -g --prefix "$root/$slot" --no-audit --no-fund "@openai/codex@latest" >/dev/null 2>&1; then
+        rm -rf -- "${root:?}/$slot"
+        trace_lifecycle "harness" "npm update failed for @openai/codex (non-fatal, using current)"
+        return 1
+    fi
+    IFS= read -r have < <("$root/$slot/bin/codex" --version 2>/dev/null) || have=""
+    if [ -z "$have" ] || ! codex_code_mode_host_present "$root/$slot/bin/codex"; then
+        rm -rf -- "${root:?}/$slot"
+        trace_lifecycle "harness" "@openai/codex@latest staged slot failed its probe (${have:-no --version}); keeping current"
+        return 1
+    fi
+    if [ -n "$cur" ] && [ -x "$cur/bin/codex" ]; then
+        IFS= read -r want < <("$cur/bin/codex" --version 2>/dev/null) || want=""
+        if [ "$have" = "$want" ]; then
+            rm -rf -- "${root:?}/$slot"
+            trace_lifecycle "harness" "codex: current is already $have"
+            return 0
+        fi
+    fi
+    ln -sfn -- "$slot" "$root/next.tmp" && mv -fT -- "$root/next.tmp" "$root/next"
+    trace_lifecycle "harness" "codex: staged $have as $slot; the next launch switches to it"
 }
 
 # codex_code_mode_host_present <codex-bin> — 0 when the @openai/codex install

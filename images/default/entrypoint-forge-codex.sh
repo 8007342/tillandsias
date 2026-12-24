@@ -118,14 +118,13 @@ forge_step_done hot-paths
 forge_step_mark
 start_flaky_installs
 forge_step_done flaky-installs
+# 3071-q44e: codex runs from a staged slot, never from a tree being rewritten.
+# The refresh below installs @latest into a NEW slot; this launch switches
+# to the slot the previous launch staged, before that refresh starts (yoga
+# 2026-12-24: npm rewrote the live package 02:57:13-16Z and codex failed to
+# spawn codex-code-mode-host at 02:57:15.89Z, then could run no command).
+codex_promote_staged
 ensure_forge_harnesses codex >>/tmp/forge-lifecycle.log 2>&1 &
-# 3071-q44e: require_codex below waits for THIS refresh. It reinstalls
-# @openai/codex@latest into the persistent prefix, and npm replaces the
-# package tree even at the same version, so a codex started meanwhile runs
-# from a directory being rewritten (yoga 2026-12-24: the package was rewritten
-# 02:57:13-16Z, and codex failed "host executable was not found" for
-# codex-code-mode-host at 02:57:15.89Z, then could run no shell command).
-HARNESS_REFRESH_PID=$!
 
 # @trace spec:forge-welcome
 trace_lifecycle "entrypoint" "codex starting"
@@ -166,14 +165,6 @@ forge_step_done startup-context
 # ── Agent binary (EVERY_LAUNCH install/update) ─────────────
 # @trace plan/issues/forge-harness-every-launch-latest-2026-07-04.md (order 181)
 forge_step_mark
-# 3071-q44e: never start codex while its own refresh rewrites it (see above).
-# Bounded: a refresh still running at 180 s is left to finish on its own.
-_hr_waited=0
-while kill -0 "$HARNESS_REFRESH_PID" 2>/dev/null && [ "$_hr_waited" -lt 180 ]; do
-    sleep 1
-    _hr_waited=$((_hr_waited + 1))
-done
-trace_lifecycle "harness" "codex refresh wait: ${_hr_waited}s$(kill -0 "$HARNESS_REFRESH_PID" 2>/dev/null && printf ' (still running at the bound)')"
 require_codex
 forge_step_done require-harness
 [ -x "$CX_BIN" ] || harness_missing_fatal codex
