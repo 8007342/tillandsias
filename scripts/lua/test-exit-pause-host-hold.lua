@@ -1,4 +1,5 @@
 -- @trace order:1457-r8yi, order:1600-h359, spec:simplified-tray-ux
+-- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_EXIT_PAUSE_PTY
 --
 -- test-exit-pause-host-hold.lua — the Lua port of test-exit-pause-host-hold.sh.
 --
@@ -68,6 +69,26 @@ end
 local FLAVOR
 if rc0({ "script", "-qec", "true", "/dev/null" }) then FLAVOR = "util-linux"
 elseif rc0({ "script", "-q", "/dev/null", "true" }) then FLAVOR = "bsd" end
+-- 3067-96n4: no host script(1), but podman: run the pty arms in a container
+-- built once from a pinned fedora-toolbox with util-linux-script, cached
+-- under a tag naming that pin. TILLANDSIAS_EXIT_PAUSE_PTY=container forces
+-- this path on a host that has script(1), so it can be measured anywhere.
+local PTY_BASE = "registry.fedoraproject.org/fedora-toolbox@sha256:c7eddb9ed44630f1c1df656eee1c6eed4c9b201fcf2bdfd4559752603509be21"
+local PTY_IMAGE = "localhost/tillandsias-litmus-pty:fedora-toolbox-c7eddb9ed446"
+local PODMAN_ENV = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = env.get("HOME"), XDG_RUNTIME_DIR = env.get("XDG_RUNTIME_DIR") }
+if env.get("TILLANDSIAS_EXIT_PAUSE_PTY") == "container" then FLAVOR = nil end
+if not FLAVOR and proc.run({ argv = { "podman", "--version" }, env = PODMAN_ENV, timeout_ms = 20000 }).code == 0 then
+    local have = proc.run({ argv = { "podman", "image", "exists", PTY_IMAGE }, env = PODMAN_ENV, timeout_ms = 20000 })
+    if have.code ~= 0 then
+        fs.write(REL .. "/Containerfile", "FROM " .. PTY_BASE .. "\nRUN dnf -y install util-linux-script && dnf clean all\n")
+        local b = proc.run({ argv = { "podman", "build", "-q", "-t", PTY_IMAGE, "-f", W .. "/Containerfile", W }, env = PODMAN_ENV, timeout_ms = 600000 })
+        if b.code ~= 0 then
+            verdict.emit("could-not-run:exit-pause-host-hold:no-script", 3,
+                "no host script(1), and the pty image did not build: " .. text.trim(b.stderr or ""):sub(-300))
+        end
+    end
+    FLAVOR = "container"
+end
 if not FLAVOR then
     verdict.emit("could-not-run:exit-pause-host-hold:no-script", 3,
         "no script(1) in either the util-linux (-qec CMD FILE) or the BSD (-q FILE CMD) form: no pty to run exit_pause on")
@@ -117,6 +138,14 @@ local function on_pty(name, held, deadline_ms)
         -- (see the probe above). Its bound is longer than this arm's
         -- deadline, so proc.run's timeout_ms still decides a timed-out arm.
         cmd = "timeout " .. (math.floor(deadline_ms / 1000) + 5) .. " script -qec 'bash " .. harness .. "' /dev/null"
+    elseif FLAVOR == "container" then
+        -- 3067-96n4: the util-linux form inside the pty image. -i hands the
+        -- runner's stdin (the sleep writer) to the container; the scratch dir
+        -- is mounted at its own path so the harness path is the same; the
+        -- hold variable crosses by name.
+        cmd = "podman run --rm -i --network none -e TILLANDSIAS_HOST_HOLDS_WINDOW -v " .. W .. ":" .. W .. ":z "
+            .. PTY_IMAGE .. " timeout " .. (math.floor(deadline_ms / 1000) + 5)
+            .. " script -qec 'bash " .. harness .. "' /dev/null"
     else
         cmd = "script -q /dev/null bash " .. harness
     end
@@ -129,6 +158,9 @@ local function on_pty(name, held, deadline_ms)
     -- child, and nothing waits for it.
     fs.write(runner, cmd .. " < <(exec 2>/dev/null; sleep 8) > " .. outf .. " 2>&1\n")
     local env_t = held and { TILLANDSIAS_HOST_HOLDS_WINDOW = "1" } or {}
+    if FLAVOR == "container" then
+        for k, v in pairs(PODMAN_ENV) do env_t[k] = v end
+    end
     local r = proc.run({ argv = { "bash", ROOT .. "/" .. runner }, env = env_t, timeout_ms = deadline_ms })
     local okf, o = pcall(fs.read, REL .. "/" .. name .. (held and ".held" or ".unheld"))
     return r.status == "timed_out", (okf and o or ""), r
