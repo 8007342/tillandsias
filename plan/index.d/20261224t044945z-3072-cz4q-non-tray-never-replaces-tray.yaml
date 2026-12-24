@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: non-tray-launch-never-replaces-a-tray
+    order: 3072-cz4q
+    title: "a launch that is not a tray must not SIGTERM the running tray through the launcher singleton"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3065-f9y8, 1953-stsk]
+    unscoreable: false
+    verifiable_closure: "With a tray running, `tillandsias --headless <dir>` exits non-zero and the tray, its lock, proxy and vault stay up."
+    context: >-
+      macuahuitl, 2026-12-23 19:42:54 local: the operator's tray stopped after 5h28m,
+      mid relay-preflight, taking proxy, vault and lean-forge's network with it. Same
+      shape as yoga's build.sh headless check (3065-f9y8): every launch outside
+      is_cli_mode takes the "launcher" singleton, and SingletonGuard::acquire SIGTERMs
+      whatever pid holds it. Measured on yoga 2026-12-24: with the v56.12.23.1 tray up,
+      the release binary's `--headless /tmp/x` took the lock and the tray died.
+    exit_criteria:
+      - "With a tray running, a non-tray launch refuses and the tray stays up (measured, release control dies)."
+      - "With a tray running, a full relay-preflight leaves the tray, proxy and vault Up."
+    events:
+      - type: filed
+        ts: "2026-12-24T04:49:45Z"
+        host: yoga
+        summary: "Filed from the coordinator's p1 ask about macuahuitl's tray dying mid relay-preflight."
