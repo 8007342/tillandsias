@@ -2206,14 +2206,25 @@ _forge_spec_index_project_dir() {
 # experts_retrieve: lean-forge's index sat 4 to 10 commits behind HEAD all
 # day (2026-12-23). The post-commit refresh hook cannot carry this: a project
 # with its own core.hooksPath shadows it, and it exits at once without
-# plan/index.yaml. So this lane watches HEAD itself and re-runs the build
-# whenever it moves, however the commit was made. A re-run is cheap: the
-# producers are content-addressed and reuse every vector already embedded.
-# FAIL-SOFT, forever by default. FORGE_SPEC_INDEX_FOLLOW=0 turns it off;
-# FORGE_SPEC_INDEX_FOLLOW_INTERVAL (s, default 30) is the tick;
-# FORGE_SPEC_INDEX_FOLLOW_MAX bounds the ticks for fixtures.
+# plan/index.yaml. So this lane re-runs the build whenever HEAD moves, however
+# the commit was made. A re-run is cheap: the producers are content-addressed
+# and reuse every vector already embedded.
+#
+# EVENTS, NOT A FAST POLL (operator ruling 2026-10-28: events over faster
+# polls; non-real-time means minutes). inotifywait (inotify-tools, in the forge
+# base) watches, none of them recursively: the git dir (HEAD), its logs/ (git
+# appends logs/HEAD on every HEAD move, a branch switch included), the common
+# dir (packed-refs) and the directory holding the current branch's ref (a
+# work/x branch lives in refs/heads/work/). After an event it waits until FORGE_SPEC_INDEX_FOLLOW_DEBOUNCE
+# seconds (default 10) pass with no other, then compares HEAD, so a burst of
+# ref writes is one check and git's lock-file churn with no commit is none.
+# With no inotifywait it checks HEAD every FORGE_SPEC_INDEX_FOLLOW_INTERVAL
+# seconds (default 300). FAIL-SOFT, for the forge's life.
+# FORGE_SPEC_INDEX_FOLLOW=0 turns it off; FORGE_SPEC_INDEX_FOLLOW_WATCHER names
+# the watcher (a fixture seam); FORGE_SPEC_INDEX_FOLLOW_MAX bounds the waits.
 follow_forge_spec_index_head() {
-    local project_dir last head n=0
+    local project_dir last head n=0 gd cd ref watcher name inw_pid beat
+    local -a dirs=()
     if [ "${FORGE_SPEC_INDEX_FOLLOW:-1}" = 0 ]; then
         echo "[spec-index] follow off (FORGE_SPEC_INDEX_FOLLOW=0)"
         return 0
@@ -2224,16 +2235,51 @@ follow_forge_spec_index_head() {
         echo "[spec-index] follow skipped (no-git): ${project_dir} is not a git checkout"
         return 0
     }
-    echo "[spec-index] following HEAD of ${project_dir} every ${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-30}s"
-    while :; do
-        if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then break; fi
-        n=$((n + 1))
-        sleep "${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-30}"
-        head="$(git -C "$project_dir" rev-parse HEAD 2>/dev/null)" || continue
-        [ "$head" = "$last" ] && continue # 3073-254s:compare
+    _fsi_check() { # refresh when HEAD moved since the last build
+        head="$(git -C "$project_dir" rev-parse HEAD 2>/dev/null)" || return 0
+        [ "$head" = "$last" ] && return 0 # 3073-254s:compare
         echo "[spec-index] HEAD moved ${last:0:12} -> ${head:0:12}; refreshing"
         ensure_forge_spec_index || true
         last="$head"
+    }
+    # A commit made during the first build is caught before any wait.
+    _fsi_check
+    watcher="${FORGE_SPEC_INDEX_FOLLOW_WATCHER:-inotifywait}"
+    gd="$(git -C "$project_dir" rev-parse --absolute-git-dir 2>/dev/null)" || gd=""
+    cd="$(cd "$project_dir" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd)" || cd=""
+    ref="$(git -C "$project_dir" symbolic-ref -q HEAD 2>/dev/null)" || ref=""
+    [ -d "$gd" ] && dirs+=("$gd")
+    [ -d "$gd/logs" ] && dirs+=("$gd/logs")
+    [ -n "$cd" ] && [ "$cd" != "$gd" ] && dirs+=("$cd")
+    [ -n "$ref" ] && [ -d "$cd/$(dirname "$ref")" ] && dirs+=("$cd/$(dirname "$ref")")
+    if command -v "$watcher" >/dev/null 2>&1 && [ "${#dirs[@]}" -gt 0 ]; then
+        echo "[spec-index] following HEAD of ${project_dir} on events (debounce ${FORGE_SPEC_INDEX_FOLLOW_DEBOUNCE:-10}s)"
+        exec 4< <("$watcher" -m -q -e close_write,moved_to,create,delete --format '%w%f' "${dirs[@]}" 2>/dev/null)
+        inw_pid=$!
+        beat="${FORGE_SPEC_INDEX_FOLLOW_BEAT:-300}"
+        while :; do
+            if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then break; fi
+            n=$((n + 1))
+            if read -r -t "$beat" name <&4; then
+                # Debounce: drain until the tree is quiet, then check once.
+                while read -r -t "${FORGE_SPEC_INDEX_FOLLOW_DEBOUNCE:-10}" name <&4; do :; done
+                _fsi_check
+            elif (( $? <= 128 )); then
+                echo "[spec-index] the watcher ended; checking every ${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-300}s instead"
+                break
+            fi
+        done
+        kill "$inw_pid" 2>/dev/null || true
+        exec 4<&-
+        if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then return 0; fi
+    else
+        echo "[spec-index] following HEAD of ${project_dir} every ${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-300}s (no ${watcher})"
+    fi
+    while :; do
+        if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then break; fi
+        n=$((n + 1))
+        sleep "${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-300}"
+        _fsi_check
     done
     return 0
 }
