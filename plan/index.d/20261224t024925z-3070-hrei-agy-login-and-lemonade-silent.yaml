@@ -1,0 +1,55 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: agy-login-finishes-without-writing-its-token
+    order: 3070-hrei
+    title: "--agy-login reports a finished Google sign-in but never writes the antigravity oauth token file, so Tillandsias calls it timed out"
+    status: ready
+    kind: bug
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    unscoreable: false
+    verifiable_closure: "On yoga, `tillandsias --agy-login` with a Google AI Pro account ends with the token file present and no 'did not finish' error."
+    context: >-
+      Operator on yoga, 2026-12-23. The login printed "Signed in as <account> (Google
+      AI Pro)", then "ERROR: antigravity login completed without creating
+      /home/forge/.gemini/antigravity-cli/antigravity-oauth-token" (also looked for
+      $HOME/.gemini/antigravity-cli/antigravity-oauth-token), then "Antigravity
+      sign-in did not finish (it may have timed out)". The sign-in itself succeeded,
+      so the CLI likely now saves its credential somewhere else.
+    exit_criteria:
+      - "A successful antigravity sign-in is detected wherever the current CLI saves its credential, and Tillandsias keeps it."
+      - "A sign-in that really fails still says so."
+    events:
+      - type: filed
+        ts: "2026-12-24T02:49:25Z"
+        host: yoga
+        summary: "Filed from the operator's report; coordinator asked for the row."
+  - packet_id: lemonade-tray-click-says-why-it-cannot-open
+    order: 3070-g43f
+    title: "The tray's Lemonade item fails silently when the chromium-framework image for the tray's version is absent"
+    status: ready
+    kind: bug
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [2867-9nkg]
+    unscoreable: false
+    verifiable_closure: "With no tillandsias-chromium-framework:v<tray version> image, a Lemonade click shows a visible warning and offers to build the image; today it does nothing visible."
+    context: >-
+      Yoga, 2026-12-23, on a local v56.12.23.2 build: the inference container's
+      Lemonade answered the tray's probe (200 text/html), but the window never
+      opened. The window is built from tillandsias-chromium-framework:v<tray
+      version>; only v56.12.23.1 existed. lemonade_web::open_window's error goes to
+      warn!, which the tray does not print, so nothing reached the operator or the
+      journal.
+    exit_criteria:
+      - "A click that cannot open the window says why, where the operator sees it."
+      - "When the reason is a missing chromium image, the message offers to build it."
+    events:
+      - type: filed
+        ts: "2026-12-24T02:49:25Z"
+        host: yoga
+        summary: "Filed from yoga's diagnosis; coordinator asked for the row."
