@@ -1,5 +1,5 @@
 -- @trace spec:local-web-preview, order:1874-pn3s, order:2394-4iwp
--- @env PATH
+-- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-flutter-shim-fallback.lua — when the host cannot run Flutter, the forge's
 -- `flutter` runs a cached SDK from the durable project cache, or refuses with a
@@ -22,7 +22,13 @@
 -- Usage: tillandsias-plan script run scripts/lua/test-flutter-shim-fallback.lua
 
 local SHIM = "images/default/cli/flutter"
-local SH = require("common.fixture").posix_shell()
+local FX = require("common.fixture")
+local SH = FX.posix_shell()
+-- 3066-38zu: lib-lane.sh judges the lane through the plan binary (2703-fjbp).
+-- Name it, or a host without tillandsias-plan on PATH reads every lane as
+-- unknown and arms 1, 4, 5 and 6 go red for a reason that is not the shim.
+local PLAN = FX.named_plan_binary() or FX.running_plan_binary()
+if PLAN == nil then verdict.emit("could-not-run:flutter-shim-fallback:no-plan-binary", 2) end
 if not fs.exists(SHIM) then
     verdict.emit("violation:flutter-shim-fallback:no-subject", 1, SHIM .. " does not exist")
 end
@@ -75,6 +81,7 @@ local function run(sock, cache, client)
     local envt = {
         PATH = env.get("PATH") or "/usr/bin:/bin",
         TILLANDSIAS_FLUTTER_LIB_DIR = ROOT .. "/images/default",
+        TILLANDSIAS_PLAN_BIN = PLAN,
         TILLANDSIAS_FLUTTER_LANE_CLIENT = client or (DIR .. "/client-3"),
         TILLANDSIAS_PROJECT_CACHE = cache,
         TILLANDSIAS_FLUTTER_SRC_DIR = DIR .. "/src",
