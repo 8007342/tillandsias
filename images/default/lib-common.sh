@@ -4444,6 +4444,24 @@ require_codex() {
     return 0
 }
 
+# codex_code_mode_host_present <codex-bin> — 0 when the @openai/codex install
+# that <codex-bin> runs carries its platform package's musl code-mode host,
+# which codex runs every shell command through (3071-q44e). npm nests the
+# platform package under the package or hoists it beside it; both are looked
+# at. A binary outside an npm @openai/codex package cannot be judged and
+# answers 0: the run reports its own error.
+codex_code_mode_host_present() {
+    local real pkg
+    real="$(readlink -f -- "$1" 2>/dev/null)" || return 0
+    case "$real" in
+        */node_modules/@openai/codex/*) pkg="${real%%/node_modules/@openai/codex/*}/node_modules/@openai/codex" ;;
+        *) return 0 ;;
+    esac
+    compgen -G "$pkg/node_modules/@openai/codex-linux-*/vendor/*-unknown-linux-musl/bin/codex-code-mode-host" >/dev/null && return 0
+    compgen -G "${pkg%/codex}/codex-linux-*/vendor/*-unknown-linux-musl/bin/codex-code-mode-host" >/dev/null && return 0
+    return 1
+}
+
 # require_antigravity: install the Antigravity CLI (agy) if absent. Unlike the
 # npm harnesses, agy ships via the official installer script — download WITH A
 # TIMEOUT then run it (never `curl | bash`), retrying 3x with backoff
