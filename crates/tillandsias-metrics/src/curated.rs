@@ -255,11 +255,41 @@ const ROUTER_DECISION: &[Field] = &[
     opt("queue_depth", Ty::Count),
 ];
 
+/// Closed outcome set of a `studio.admission` span.
+pub const STUDIO_ADMISSION_OUTCOMES: [&str; 3] = ["granted", "waiting", "refused"];
+
+/// `studio.admission` (3080-ia7n, telemetry section of the local-resource
+/// arbiter proposal): one span per studio job's host-RAM admission. Granted,
+/// waiting (a busy refusal its ticket retries) or refused. It carries the
+/// wait, the attempt and, for a refusal, the figures behind it: the need,
+/// MemAvailable, the reservations held and the reservation cap, all in MiB.
+/// Counts and tokens only: no workflow, prompt or path.
+const STUDIO_ADMISSION: &[Field] = &[
+    req("v", Ty::Count),
+    req("kind", Ty::Token),
+    req("project", Ty::Token),
+    req("outcome", Ty::OneOf(&STUDIO_ADMISSION_OUTCOMES)),
+    opt("job", Ty::Token),
+    opt("ticket", Ty::Token),
+    opt("reason", Ty::Token),
+    opt("wait_ms", Ty::Count),
+    opt("attempt", Ty::Count),
+    opt("retry_after_s", Ty::Count),
+    opt("need_mb", Ty::Count),
+    opt("available_mb", Ty::Count),
+    opt("reserved_mb", Ty::Count),
+    opt("cap_mb", Ty::Count),
+    opt("total_mb", Ty::Count),
+    opt("vram_free_mb", Ty::Count),
+    opt("ts_ms", Ty::Count),
+];
+
 fn schema_for(kind: &str) -> Option<&'static [Field]> {
     match kind {
         "ctx.first_turn" => Some(CTX_FIRST_TURN),
         "router.delegate_outcome" => Some(ROUTER_DELEGATE_OUTCOME),
         "router.decision" => Some(ROUTER_DECISION),
+        "studio.admission" => Some(STUDIO_ADMISSION),
         _ => None,
     }
 }
@@ -500,6 +530,26 @@ mod tests {
             refusal(&short.to_string()),
             "refused:curated-event:missing:param_set"
         );
+    }
+
+    /// 3080-ia7n: a studio admission refusal is admitted with its reservation
+    /// figures; an outcome outside the closed set and a workflow text field
+    /// are refused.
+    #[test]
+    fn a_studio_admission_carries_its_figures_and_no_text() {
+        let ev = serde_json::json!({
+            "v": 1, "kind": "studio.admission", "project": "lean-default",
+            "outcome": "refused", "job": "st-1", "reason": "runtime_busy", "wait_ms": 12,
+            "need_mb": 22016, "available_mb": 47411, "reserved_mb": 30720,
+            "cap_mb": 47616, "total_mb": 63488, "retry_after_s": 60
+        });
+        assert_eq!(admit(&ev.to_string()).unwrap().kind, "studio.admission");
+        let mut bad = ev.clone();
+        bad["outcome"] = "maybe".into();
+        assert!(admit(&bad.to_string()).is_err());
+        let mut text = ev;
+        text["prompt"] = "a castle".into();
+        assert!(admit(&text.to_string()).is_err());
     }
 
     /// The minimal span (a fit failure: no ttft, no params) is admitted.
