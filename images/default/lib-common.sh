@@ -1623,7 +1623,9 @@ fi
 # reason vocabulary (CLOSED set — never an ad-hoc string, never an ambiguous
 # "may still be building"):
 #   no-checkout    the expected project checkout is not a directory
-#   no-plan-crate  this project has no crates/tillandsias-plan (most projects)
+#   no-plan-crate  this project has no crates/tillandsias-plan AND the image's
+#                  own binary cannot serve. Most projects have no crate: with a
+#                  working image binary they are plainly `ready` (3073-dxh5)
 #   no-cargo       cargo is not on PATH in this image
 #   build-failed   cargo build returned non-zero
 #   build-timeout  cargo build exceeded FORGE_EXPERTS_BUILD_TIMEOUT
@@ -2428,9 +2430,17 @@ ensure_forge_experts() {
     crate_dir="$project_dir/crates/tillandsias-plan"
     if [ ! -f "$crate_dir/Cargo.toml" ]; then
         # NOT an error. Forges run on arbitrary projects and most have no plan
-        # crate. Named explicitly so an agent reading the state is never left
-        # guessing whether a build failed or was never applicable.
-        trace_lifecycle "experts" "degraded (no-plan-crate): ${crate_dir}/Cargo.toml absent — this project has no plan expert"
+        # crate: there is nothing to build, and the image's binary is the expert,
+        # so the state is a plain ready (3073-dxh5, operator 2026-12-24). Only
+        # when that binary is missing or cannot answer is the state degraded,
+        # named so a reader never has to guess whether a build failed.
+        local img="${FORGE_IMAGE_PLAN_BIN:-/usr/local/bin/tillandsias-plan}"
+        if _forge_experts_probe_answer_surface "$img"; then
+            trace_lifecycle "experts" "ready (image): this project has no crates/tillandsias-plan — ${img} serves it, nothing to build"
+            _forge_experts_set_state ready
+            return 0
+        fi
+        trace_lifecycle "experts" "degraded (no-plan-crate): ${crate_dir}/Cargo.toml absent and ${img} cannot serve — this project has no plan expert"
         _forge_experts_set_state degraded no-plan-crate
         return 0
     fi

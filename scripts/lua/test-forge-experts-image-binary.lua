@@ -21,6 +21,8 @@
 --  11 NEGATIVE CONTROL spec-index-ensure without the rule (pre-2683) picks the checkout build
 --  12 the stager (record_source_commit, plus .stamp and tillandsias-plan) leaves git status --porcelain images/ empty
 --  13 NEGATIVE CONTROL the same with the source-commit ignore line removed shows the file untracked
+--  14 a project without the crate is ready on the image binary, no cargo (3073-dxh5)
+--  15 the same with an image binary that cannot answer is degraded(no-plan-crate)
 --  The rule itself is ONE module, images/default/lua/plan-image-bin.lua, run for real here.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-experts-image-binary.lua
@@ -215,5 +217,19 @@ local without, hits = GITIGNORE:gsub("\nimages/default/policy%-bin/source%-commi
 if hits ~= 1 then T:refuse("mutation-anchor-missing", "images/default/policy-bin/source-commit in .gitignore") end
 arm("13 MUTATION without the source-commit ignore line the file is left untracked",
     "porcelain=[?? images/default/policy-bin/source-commit]", stage_porcelain(without))
+
+-- 3073-dxh5: most projects have no plan crate. The image's binary is their expert, so that is
+-- a healthy state; it is degraded only when that binary cannot answer.
+local NO_CRATE = "git rm -rq crates; git commit -qm nocrate; rm -rf crates\n"
+local function state(mutate)
+    n = n + 1
+    return sh(setup(W.abs .. "/s" .. n, NO_CRATE .. (mutate or "")) .. FNS .. [[
+ensure_forge_experts >/dev/null 2>&1
+echo "state=$(cat "$W/state/state") cargo=$(grep -c '^cargo' "$EVENTS")"
+]])
+end
+arm("14 no plan crate, image binary answers: ready, no cargo", "state=ready cargo=0", state())
+arm("15 no plan crate, image binary cannot answer: degraded(no-plan-crate)", "state=degraded:no-plan-crate cargo=0",
+    state([[printf '#!/bin/sh\nexit 2\n' > "$W/img/tillandsias-plan"]]))
 
 T:finish()
