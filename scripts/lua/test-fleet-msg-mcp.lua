@@ -24,6 +24,7 @@
 --  11 trace       msg_send carries a traceparent beside the body to msg_recv, and drops a bad one
 --  12 validators  a valid plan_query still answers (its check is in the same file), and msg_send
 --                 refuses a traceparent that is not a string
+--  13 teach       msg_send's body description shows the line-1 shape, and its example passes
 --
 -- Verdict: ok:fleet-msg-mcp:<n>/<n> | violation:fleet-msg-mcp:<n>-failed
 
@@ -66,6 +67,21 @@ local v, raw = rpc('{"jsonrpc":"2.0","id":1,"method":"tools/list"}')
 local names = {}
 for _, t in ipairs((v.result or {}).tools or {}) do names[t.name] = true end
 T:arm("1 surface: the four msg tools, and no msg_ack", names.msg_send and names.msg_recv and names.msg_list and names.msg_status and not names.msg_ack, raw:sub(1, 300))
+
+-- 13 (3071-mt64): msg_send's body description teaches the line-1 shape with
+-- an example the shape check itself accepts, and ships no draft marker or
+-- order id of its own. An agent given only the description sends a body that
+-- passes; with the old one ("KIND on line 1 ...") it sent prose and was refused.
+local bdesc = ""
+for _, t in ipairs((v.result or {}).tools or {}) do
+    if t.name == "msg_send" then bdesc = ((t.inputSchema or {}).properties or {}).body.description or "" end
+end
+local example = bdesc:match("e%.g%. `([^`]+)`") or ""
+local ex_out = example ~= "" and send(example) or ""
+T:arm("13 teach: the body description names <KIND>:<subject>:<clause> and its example passes the shape check",
+    has(bdesc, "<KIND>:<subject>:<clause>") and has(bdesc, "HEADS-UP, ACK, LANDED, BLOCKED, ASK, FYI")
+        and not has(bdesc, "DRAFT") and not has(bdesc, "3071-mt64") and ex_out:find("^ok:msg:queued:m%-") ~= nil,
+    "example=[" .. example .. "] -> " .. ex_out:sub(1, 200) .. " | desc=" .. bdesc:sub(1, 200))
 
 -- 2
 local got = send("FYI:1506-ssb5:mcp round trip\n- 1506-ssb5")
