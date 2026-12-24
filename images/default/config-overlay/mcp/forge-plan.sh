@@ -1158,6 +1158,42 @@ experts_retrieve_envelope() {
     return 0
 }
 
+# mathlib_search_envelope <query> <mode> <k> <goal> — ORDER 3073-mlsr. The
+# project's lean-search service (lemma-finder, 127.0.0.1:7701, with its
+# lean-finder layer fused into hybrid) through tillandsias-plan mathlib-search,
+# which prints one judged JSON object on every path. No embed pair: the service
+# embeds the query itself.
+mathlib_search_envelope() {
+    local query="$1" mode="${2:-}" k="${3:-}" goal="${4:-}"
+    local -a shape=()
+    case "$mode" in
+        ""|hybrid|name|vector|text) ;;
+        *) unsupported_envelope "mode must be hybrid, name, vector or text (got ${mode})"; return 0 ;;
+    esac
+    if [ -n "$k" ] && ! [[ "$k" =~ ^[0-9]+$ && "$k" -ge 1 && "$k" -le 100 ]]; then
+        unsupported_envelope "k must be 1..100 (got ${k})"
+        return 0
+    fi
+    if [ -z "$query" ] && [ -z "$goal" ]; then
+        unsupported_envelope "no query or goal was supplied"
+        return 0
+    fi
+    if [ -z "$PLAN_BIN" ]; then
+        unsupported_envelope "no tillandsias-plan binary resolved — why: mathlib_search runs tillandsias-plan mathlib-search; remedy: cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}, then call again"
+        return 0
+    fi
+    if [ -n "$(capability_gap "mathlib-search")" ]; then
+        unsupported_envelope "this tillandsias-plan (${PLAN_BIN}) predates mathlib-search (3073-mlsr) — remedy: install a current one (cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}) and call again; meanwhile lean_local_search finds a lemma by name"
+        return 0
+    fi
+    [ -n "$mode" ] && shape+=(--mode "$mode")
+    [ -n "$k" ] && shape+=(--k "$k")
+    [ -n "$goal" ] && shape+=(--goal "$goal")
+    "$PLAN_BIN" mathlib-search --root "${TILLANDSIAS_REPO_ROOT:-.}" ${shape[@]+"${shape[@]}"} -- "$query" 2>/dev/null \
+        || unsupported_envelope "tillandsias-plan mathlib-search exited non-zero — remedy: run tillandsias-plan mathlib-search -- <query> by hand and fix what it prints"
+    return 0
+}
+
 # ORDER 2693-masq: the shell fallback embeds the query with the same prefix
 # as spec_index::query_prefix_for — Qwen3-Embedding takes its instruction,
 # a nomic index built with a document prefix takes `search_query: `, anything
@@ -1680,6 +1716,7 @@ while IFS= read -r line; do
                 {"name":"methodology_path","description":"METHODOLOGY EXPERT (L0). Look up a YAML path in methodology.yaml and methodology/**/*.yaml and return the matched block plus a resolvable file:line, in the same CITED envelope as plan_answer. Query by full dotted path (methodology.runtime_language_policy.tlatoani_hard_no_python.rule), by path suffix (forge_cycle_budget.rule), or with * wildcards. An unknown path returns confidence=unsupported with zero citations — never the nearest key, never a guess.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}},
                 {"name":"methodology_ask","description":"METHODOLOGY EXPERT (L0). Route a canonical discipline question to its YAML path and answer it in the CITED envelope. Deterministic routing only: a question matching no route, or two routes, is refused as confidence=unsupported and the refusal lists the routed forms so you can re-ask methodology_path directly. Send a STANDALONE question naming the file, function, spec or concept, not \"what about that?\".","inputSchema":{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}},
                 {"name":"spec_answer","description":"FAT SPEC EXPERT (L1 RAG, orders 547/548). Answer a cross-cutting question about the whole spec corpus (openspec/specs + cheatsheets + methodology, ~950k tokens — too big for any context) as the same CITED envelope {answer, citations[], freshness, confidence=retrieved}. Retrieves the top spec sections (cosine over a local embedding index), synthesizes prose grounded ONLY in them, and keeps ONLY citations the answer actually used — verify with `tillandsias-plan verify-answer`. Use for JOIN-across-specs questions the deterministic plan/methodology experts refuse; those single-node lookups still go to plan_answer/methodology_ask. Fail-soft: returns confidence=unsupported (never a guess) when the index or an inference endpoint is unavailable, or when nothing retrieved scores above the coverage floor (out-of-corpus refusal, orders 821-73es/920-pxg6; TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR / TILLANDSIAS_RETRIEVE_MIN_SCORE tune it). Send a STANDALONE question naming the file, function, spec or concept, not \"what about that?\".","inputSchema":{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}},
+                {"name":"mathlib_search","description":"DRAFT (3073-mlsr, wording awaits the operator's OK). SEARCH MATHLIB for a lemma or definition, in a Lean project whose lake-manifest.json pins Mathlib. Asks the project's own lean-search service (lemma-finder, local, nothing leaves the forge); its hybrid mode also asks lean-finder, a second embedder, and fuses both by rank. Use it instead of grepping .lake/packages/mathlib. Give query in words (\"sum of two squares iff\") or a likely name (\"card_le_card\"). Returns {status, mathlib_commit, hits[{name, kind, signature, module, line, score, source}]}: hits are ranked, the ORDER counts, not the score; source says which layer found it (name, vector, lean-finder, vector+lean-finder). Optional goal (binders : statement, e.g. \"(a b : ℕ) (h : a ∣ b) (hb : 0 < b) : a ≤ b\") also has Lean try the nearest theorems on it: closes lists lemmas that prove it alone, applies those that fit with something left. status no-confident-hit means nothing in Mathlib cleared the floor (nearest holds leads below it, not answers); not-running, not-ready, mathlib-commit-mismatch, no-mathlib and unavailable carry a remedy. Verify a name with lean_local_search or lean_hover_info before using it.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"what the lemma says, in words, or a likely name"},"mode":{"type":"string","enum":["hybrid","name","vector","text"],"description":"hybrid (default): names first when the query looks like one, then meaning, both layers. name: names only. vector: meaning only. text: word match, no floor, cannot say Mathlib lacks it."},"k":{"type":"integer","minimum":1,"maximum":100,"description":"at most this many hits (default 8)"},"goal":{"type":"string","description":"optional: binders : statement, what follows `example`, for Lean to try the nearest theorems on"}}}},
                 {"name":"experts_retrieve","description":"RETRIEVE-ONLY LOCAL EXPERT (hybrid lane). For a cloud agent: the top scored excerpts for a question, from the local embedding index over specs, code, cheatsheets and methodology, with NO local-model synthesis. Returns {confidence, results[{path, line_start, line_end, key, kind, score, above_floor, excerpt}], freshness, rag_source_commit}; excerpts total at most 6000 chars. relevance.verdict=no_relevant_hit means nothing cleared the index embedder's refusal floor (coverage names the floor and its source): the excerpts are listed anyway as the nearest chunks, not answers; do not cite them, follow relevance.remedy and fall back to search_code/grep_code. A hit is trustworthy only when above_floor is true. When any hit clears the floor, results list the above-floor hits first by score across tiers, then the below-floor ones (above_floor=false, kept as nearest chunks); each hit names its tier (project or cheatsheet) and ordering says which order applied. In a Lean project whose lake-manifest.json pins Mathlib, the answer also has a mathlib object from the Mathlib search of the project (order 3024-zimc): status ok with hits[{name, kind, signature, module, line, score, source}], each already above the floor of that search; or a status of no-confident-hit, not-ready, not-running, mathlib-commit-mismatch or unavailable with a remedy, which means do not assume Mathlib has it. Use this first to gain context instead of grepping; read the cited span before acting on it. Use this first to gain context instead of grepping; read the cited span before acting on it. Send a STANDALONE question naming the file, function, spec or concept, not \"what about that?\". TARGETED QUERY: when you know WHICH thing you want, pass mode=exact. You get ONE result (the best above-floor hit, its whole section in result.text, uncut), or confidence=ambiguous with at most 3 candidate names (path#key) to pick from and ask again, or a typed unsupported: when nothing clears the floor. Never a long list. Use the default mode=survey to explore; max_results caps it.","inputSchema":{"type":"object","properties":{"question":{"type":"string"},"mode":{"type":"string","enum":["survey","exact"],"description":"survey (default): up to max_results scored excerpts. exact: exactly this one, full detail."},"max_results":{"type":"integer","minimum":1,"maximum":8,"description":"survey only: at most this many results (default 8)."},"expand":{"type":"string","enum":["section","chunk"],"description":"exact only: section (default) returns the hit's whole section; chunk returns the hit alone."}},"required":["question"]}},
                 {"name":"plan_decompose","description":"ADVERSARIAL DECOMPOSITION. Decompose a natural-language query into adversarial prompt variants for concurrent hallucination-reducing dispatch. Returns a JSON array of {prompt, kind} pairs. Consumer is unaware this happens — transparent black box.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"The natural-language query to decompose, e.g. \"how does the plan expert work\""}},"required":["query"]}},
                 {"name":"plan_collect","description":"COLLECTION DEDUP. Collect and deduplicate validated adversarial inference responses (first-wins seen-set dedup). Reads a JSON array of response objects from stdin, returns the collected envelope. All validated responses survive — no confidence threshold, no merging.","inputSchema":{"type":"object","properties":{"responses":{"type":"array","description":"Array of validated response objects with answer, citations, confidence, query_kind, source_prompt, why, affordances, why_not fields"}},"required":["responses"]}},
@@ -1958,6 +1995,18 @@ TOOLS_JSON
                         r_expand=$("$PLAN_BIN" json get -r '.expand // ""' <<< "$args") || r_expand=""
                     fi
                     result=$(experts_retrieve_envelope "$question" "$r_mode" "$r_max" "$r_expand")
+                    ;;
+                "mathlib_search")
+                    # Order 3073-mlsr. One judged JSON object from the binary on
+                    # every path (see mathlib_search_envelope).
+                    m_query="" m_mode="" m_k="" m_goal=""
+                    if [ -n "$PLAN_BIN" ]; then
+                        m_query=$("$PLAN_BIN" json get -r '.query // ""' <<< "$args") || m_query=""
+                        m_mode=$("$PLAN_BIN" json get -r '.mode // ""' <<< "$args") || m_mode=""
+                        m_k=$("$PLAN_BIN" json get -r '.k // ""' <<< "$args") || m_k=""
+                        m_goal=$("$PLAN_BIN" json get -r '.goal // ""' <<< "$args") || m_goal=""
+                    fi
+                    result=$(mathlib_search_envelope "$m_query" "$m_mode" "$m_k" "$m_goal")
                     ;;
                 "expert_capability")
                     # Order 569. Takes no arguments on purpose: the answer is a

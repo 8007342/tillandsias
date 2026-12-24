@@ -122,6 +122,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "loop-status-fragments",
     "loop-status-verify",
     "lua",
+    "mathlib-search",
     "methodology",
     "methodology-ask",
     "metrics-log-path",
@@ -453,6 +454,13 @@ const USAGE: &str = concat!(
     "                                     ORDER 2685-jvp6. Expand an experts-retrieve id\n",
     "                                     (x1:<commit>:<a>-<b>:<path>) to its chunk text; a\n",
     "                                     typed stale: refusal when the index has moved on.\n",
+    "           mathlib-search [--root D] [--mode hybrid|name|vector|text] [--k N]\n",
+    "                          [--goal <binders : statement>] <query...>\n",
+    "                                     ORDER 3073-mlsr. The project's lean-search service\n",
+    "                                     (lean-finder fused in hybrid): ranked Mathlib hits\n",
+    "                                     {name, kind, signature, module, score, source} or a\n",
+    "                                     typed status with a remedy. The forge-plan MCP's\n",
+    "                                     mathlib_search tool.\n",
     "           experts-retrieve [--root D] [--index-dir D] [--mode exact|survey]\n",
     "                            [--max-results N] [--expand section|chunk] <question...>\n",
     "                                     ORDER 2677-iicq. Retrieve-only Local Experts for a\n",
@@ -6983,6 +6991,47 @@ fn main() {
     // `experts-retrieve-exact` is the capability token for targeted queries
     // (2886-v3eh) and dispatches as `experts-retrieve --mode exact`, so the
     // declared token is a real subcommand (capabilities.txt contract, 569).
+    // ORDER 3073-mlsr: the project's lean-search service (and its lean-finder
+    // layer) as one judged JSON object, for the forge-plan MCP's
+    // mathlib_search tool. Exit 0 with an answer (hits or a typed status), 2 on usage.
+    if args[0] == "mathlib-search" {
+        const USAGE: &str = "usage: tillandsias-plan mathlib-search [--root <dir>] [--mode hybrid|name|vector|text] [--k N] [--goal <binders : statement>] <query...>";
+        let mut root = root_for(&index);
+        let (mut mode, mut k, mut goal, mut words) = (None, None, None, Vec::<String>::new());
+        let mut i = 1;
+        while i < args.len() {
+            let flag = args[i].as_str();
+            let value = args.get(i + 1).cloned();
+            match flag {
+                "--root" | "--mode" | "--k" | "--goal" => {
+                    i += 1;
+                    match flag {
+                        "--root" => root = value.map(PathBuf::from).unwrap_or(root),
+                        "--mode" => mode = value,
+                        "--k" => k = value,
+                        _ => goal = value,
+                    }
+                }
+                "--" => {}
+                w => words.push(w.to_string()),
+            }
+            i += 1;
+        }
+        let req = match tillandsias_plan::mathlib_tier::Search::new(
+            &words.join(" "),
+            mode.as_deref(),
+            k.as_deref(),
+            goal.as_deref(),
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("{e}\n{USAGE}");
+                std::process::exit(2);
+            }
+        };
+        println!("{}", tillandsias_plan::mathlib_tier::search(&root, &req));
+        return;
+    }
     if args[0] == "experts-retrieve" || args[0] == "experts-retrieve-exact" {
         let mut root = root_for(&index);
         let mut index_dir: Option<String> = None;

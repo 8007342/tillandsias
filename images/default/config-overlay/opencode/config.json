@@ -33,6 +33,7 @@
         "forge-plan_experts_retrieve": true,
         "forge-plan_expert_capability": true,
         "forge-plan_spec_answer": true,
+        "forge-plan_mathlib_search": true,
         "forge-plan_methodology_ask": true
       }
     },
@@ -69,6 +70,7 @@
         "forge-plan_experts_retrieve": true,
         "forge-plan_expert_capability": true,
         "forge-plan_spec_answer": true,
+        "forge-plan_mathlib_search": true,
         "forge-plan_methodology_ask": true
       },
       "permission": {
@@ -87,6 +89,7 @@
         "forge-plan_experts_retrieve": true,
         "forge-plan_expert_capability": true,
         "forge-plan_spec_answer": true,
+        "forge-plan_mathlib_search": true,
         "forge-plan_methodology_ask": true
       },
       "permission": {
@@ -120,6 +123,7 @@
         "forge-plan_experts_retrieve": true,
         "forge-plan_expert_capability": true,
         "forge-plan_spec_answer": true,
+        "forge-plan_mathlib_search": true,
         "forge-plan_methodology_ask": true
       },
       "permission": {
