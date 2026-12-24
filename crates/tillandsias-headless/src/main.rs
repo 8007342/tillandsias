@@ -1446,10 +1446,17 @@ fn main() {
     // @trace spec:singleton-guard
     // Enforce singleton behavior. Newer instances signal and terminate older instances.
     // We gate all run modes and init to prevent port/state collisions.
+    // 3072-cz4q: only a tray replaces a tray. Any other run mode that reaches
+    // this guard (`--headless`, a flag missing from the list above) refuses
+    // when the holder is a running tray. Its takeover SIGTERMed the operator's
+    // tray, and the tray's exit took proxy, vault and a live forge's network
+    // with it (yoga 2026-12-23 via build.sh's headless check, 3065-f9y8;
+    // macuahuitl 2026-12-23 19:42:54 mid relay-preflight).
     let _singleton = if !is_cli_mode {
-        match tillandsias_core::singleton::SingletonGuard::acquire(
+        match tillandsias_core::singleton::SingletonGuard::acquire_sparing(
             "launcher",
             Duration::from_secs(5),
+            |pid| !tray && pid_runs_tray(pid),
         ) {
             Ok(g) => Some(g),
             Err(e) => {
@@ -11578,6 +11585,28 @@ const SHARED_STACK_SCOPES: &[(&str, SharedStackScope)] = &[
 /// owner's to stop. On lenovinha 2026-11-01 an exiting companion stopped the
 /// proxy, inference, nix-cache, router and git mirror a 16 h tray relied on.
 /// Leaving a container running is recoverable; stopping a live owner's is not.
+/// 3072-cz4q: whether `pid` is a running tray (`--tray` among its arguments),
+/// read from `/proc/<pid>/cmdline`. Elsewhere, or when unreadable, false: the
+/// launcher guard then behaves as it did before.
+fn pid_runs_tray(pid: i32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read(format!("/proc/{pid}/cmdline"))
+            .map(|raw| cmdline_runs_tray(&raw))
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// The decision of [`pid_runs_tray`] over a raw NUL-separated cmdline.
+fn cmdline_runs_tray(raw: &[u8]) -> bool {
+    raw.split(|b| *b == 0).any(|arg| arg == b"--tray")
+}
+
 fn shutdown_targets_for(
     containers: Vec<tillandsias_podman::ContainerListEntry>,
     owner_elsewhere: Option<Option<u32>>,
@@ -30910,6 +30939,28 @@ mod tests {
     /// 1019-ba6e: the SIGKILL escalation must consult ownership exactly as
     /// the graceful stop does. Before the fix it filtered on state alone and
     /// killed the developer toolbox the build was running in.
+    /// 3072-cz4q: a tray is a holder whose arguments include `--tray`,
+    /// exactly; a headless service or a lane is not.
+    #[test]
+    fn only_a_tray_cmdline_is_a_tray() {
+        assert!(cmdline_runs_tray(
+            b"/home/u/.local/bin/tillandsias\0--tray\0"
+        ));
+        assert!(cmdline_runs_tray(b"tillandsias\0--debug\0--tray\0"));
+        assert!(!cmdline_runs_tray(b"tillandsias\0--headless\0/tmp/x\0"));
+        assert!(!cmdline_runs_tray(b"tillandsias\0--tray-ish\0"));
+        assert!(!cmdline_runs_tray(b""));
+    }
+
+    /// 3072-cz4q: this process is not a tray, and an unreadable pid is not
+    /// one either (the guard then keeps its old takeover).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_non_tray_or_unreadable_pid_is_not_a_tray() {
+        assert!(!pid_runs_tray(std::process::id() as i32));
+        assert!(!pid_runs_tray(i32::MAX));
+    }
+
     #[test]
     fn shutdown_escalation_targets_only_owned_running_containers() {
         let entry = |name: &str, state: &str| tillandsias_podman::ContainerListEntry {
