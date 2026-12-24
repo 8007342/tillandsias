@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: fixture-red-outside-gate-exit-pause-host-hold
+    field: status
+    value: completed
+    ts: "2026-12-24T01:26:50Z"
+    host: yolanda
+    agent_id: windows-yolanda-claude-20261224t012646z
+
+events:
+  - packet_id: fixture-red-outside-gate-exit-pause-host-hold
+    event:
+      type: completed
+      ts: "2026-12-24T01:26:50Z"
+      host: yolanda
+      agent_id: windows-yolanda-claude-20261224t012646z
+      summary: |-
+        status 'completed' with evidence_refs: landed as #2773 (723026551): could-not-run verdict for a missing script(1); lenovinha ran it 6/6 with util-linux script 2.42.4 and both mutants red
