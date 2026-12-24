@@ -397,6 +397,9 @@ pub(crate) struct Job {
     /// The last lines of a failed run's stderr (3053-y59n). Memory only: it
     /// is never written to disk and goes with the queue.
     pub stderr_tail: Option<String>,
+    /// 3082-ysgb: `[need, available, reserved, floor]` in bytes while held for
+    /// memory, so queue.status can say why.
+    pub memory_figures: Option<[u64; 4]>,
 }
 
 /// The closed set of refusal reasons.
@@ -629,6 +632,7 @@ impl JobQueue {
                 last_event: None,
                 launches: 0,
                 stderr_tail: None,
+                memory_figures: None,
             },
         );
         if !self.lanes.iter().any(|l| l == lane) {
@@ -671,6 +675,17 @@ impl JobQueue {
         if running_in_class >= self.limits[job.class].running_limit {
             return Some(Hold::ClassLimit);
         }
+        let [need, available, _, floor] = self.memory_figures(job, now, snap);
+        if available < need + floor {
+            return Some(Hold::Memory);
+        }
+        None
+    }
+
+    /// `[need, available, reserved, floor]` in bytes for `job` now (3082-ysgb):
+    /// its reserve, MemAvailable less the reserves of recently admitted jobs,
+    /// those reserves, and the host's floor.
+    fn memory_figures(&self, job: &Job, now: u64, snap: Snapshot) -> [u64; 4] {
         let recent: u64 = self
             .jobs
             .values()
@@ -682,11 +697,21 @@ impl JobQueue {
             })
             .map(|j| self.reserve(j))
             .sum();
-        let available = snap.mem_available.saturating_sub(recent);
-        if available < self.reserve(job) + floor(&self.policy, self.host) {
-            return Some(Hold::Memory);
-        }
-        None
+        [
+            self.reserve(job),
+            snap.mem_available.saturating_sub(recent),
+            recent,
+            floor(&self.policy, self.host),
+        ]
+    }
+
+    /// Record `hold` on `id`, with the memory figures when it is a memory hold.
+    fn set_hold(&mut self, id: &str, hold: Hold, now: u64, snap: Snapshot) {
+        let figures =
+            (hold == Hold::Memory).then(|| self.memory_figures(&self.jobs[id], now, snap));
+        let j = self.jobs.get_mut(id).unwrap();
+        j.hold = Some(hold);
+        j.memory_figures = figures;
     }
 
     fn admit(&mut self, id: &str, now: u64) {
@@ -698,6 +723,7 @@ impl JobQueue {
         job.state = State::Running;
         job.admitted_at = Some(now);
         job.hold = None;
+        job.memory_figures = None;
         job.skips = 0;
         job.launches += 1;
         let event = json!({"event": "admitted", "ticket": id});
@@ -751,7 +777,7 @@ impl JobQueue {
                         admitted_this_round = true;
                     }
                     Some(hold) => {
-                        self.jobs.get_mut(&head).unwrap().hold = Some(hold);
+                        self.set_hold(&head, hold, now, snap);
                         if matches!(hold, Hold::Memory | Hold::ClassLimit) {
                             skipped.push(head);
                         }
@@ -790,7 +816,7 @@ impl JobQueue {
                     admitted.push(head);
                 }
                 Some(hold) => {
-                    self.jobs.get_mut(&head).unwrap().hold = Some(hold);
+                    self.set_hold(&head, hold, now, snap);
                     break;
                 }
             }
@@ -998,6 +1024,14 @@ impl JobQueue {
                         v["retry_after_seconds"] = json!(self.policy.calm_after_seconds)
                     }
                     Hold::Backoff => v["retry_after_seconds"] = json!(job.not_before),
+                    Hold::Memory => {
+                        if let Some([need, avail, reserved, fl]) = job.memory_figures {
+                            v["memory"] = json!({
+                                "need_gib": gib(need), "available_gib": gib(avail),
+                                "reserved_gib": gib(reserved), "floor_gib": gib(fl),
+                            });
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -1854,5 +1888,38 @@ mod tests {
         assert_eq!(parse_meminfo(t, "MemTotal"), Some(65_536_000 * 1024));
         assert_eq!(parse_meminfo(t, "MemAvailable"), Some(1024 * 1024));
         assert_eq!(parse_meminfo(t, "Mem"), None);
+    }
+
+    /// 3082-ysgb: a ticket held for memory says why in queue.status: its need,
+    /// what is available once recent admissions' reserves are taken off, those
+    /// reserves, and the floor. Before, it said only holding=memory.
+    #[test]
+    fn a_memory_hold_shows_its_figures_in_status() {
+        let mut q = queue();
+        q.submit("a", &job("a", "build", true)).unwrap();
+        q.on_event(0, snap(ROOM_FOR_ONE_BUILD + 4.0));
+        q.submit("b", &job("b", "build", true)).unwrap();
+        q.on_event(10, snap(ROOM_FOR_ONE_BUILD + 4.0));
+        let c = q.submit("c", &job("c", "build", true)).unwrap();
+        q.on_event(20, snap(ROOM_FOR_ONE_BUILD + 4.0));
+        let v = q.status("c", &c).unwrap();
+        assert_eq!(v["holding"], "memory", "{v}");
+        let m = &v["memory"];
+        let f = |k: &str| m[k].as_f64().unwrap_or_else(|| panic!("{k} missing: {v}"));
+        let (need, avail, reserved, floor) = (
+            f("need_gib"),
+            f("available_gib"),
+            f("reserved_gib"),
+            f("floor_gib"),
+        );
+        assert!(need > 0.0 && floor > 0.0, "{v}");
+        assert!(
+            (avail + reserved - (ROOM_FOR_ONE_BUILD + 4.0)).abs() < 0.01,
+            "available is free less reserved: {v}"
+        );
+        assert!(avail < need + floor, "the figures show why it holds: {v}");
+        // a ticket held for its turn carries no memory figures
+        let d = q.submit("d", &job("d", "build", true)).unwrap();
+        assert!(q.status("d", &d).unwrap().get("memory").is_none());
     }
 }
