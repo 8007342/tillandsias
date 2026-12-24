@@ -87,6 +87,8 @@ mod linux_relay;
 // 2609-kncz (task 4.2): host-mode preload of the `linux` role set.
 #[cfg(all(target_os = "linux", feature = "host-services"))]
 mod lemonade_role_preload;
+#[cfg(all(target_os = "linux", feature = "host-services"))]
+mod model_load_spans;
 // 2689-b2tf (row A3): warmth keeps the role models warm on the Linux host.
 #[cfg(all(target_os = "linux", feature = "host-services"))]
 mod warmth;
