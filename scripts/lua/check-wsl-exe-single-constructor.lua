@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1525-c6jm, order:795-jjw3
 --
 -- check-wsl-exe-single-constructor.lua — PORTED from

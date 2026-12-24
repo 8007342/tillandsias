@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1933-ysbq
 -- @env TILLANDSIAS_NIX_CACHE_WORKFLOW_DIR
 --

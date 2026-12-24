@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2681-apqb, spec:expert-serve-grounded-pipeline
 --
 -- test-forge-mcp-embed-endpoint-lazy.lua — hybrid lane Y1, MCP half. The

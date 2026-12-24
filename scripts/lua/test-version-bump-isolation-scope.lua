@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:methodology-accountability, order:723-b9cn, order:2165-vcgh, order:2361-y7pf
 --
 -- test-version-bump-isolation-scope.lua — the DEFAULT SCOPE of check-version-bump-isolation.lua. A branch

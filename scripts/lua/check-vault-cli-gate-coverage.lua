@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1406-9ctt, order:1577-g96z, spec:tillandsias-vault
 --
 -- check-vault-cli-gate-coverage.lua — every verb a vault-cli.sh DISPATCHES must

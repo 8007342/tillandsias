@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- centicolon-extract.lua — the CentiColon obligation extractor (order 1395-n7qd).
 -- @trace order:1395-n7qd
 --

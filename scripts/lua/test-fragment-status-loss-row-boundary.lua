@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN STATUS_LOSS_PIN_SHA STATUS_LOSS_LAST_SHA
 -- @trace order:1331-884p, order:1570-mxcg
 --

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- inputs: Cargo.toml methodology/cheatsheets.yaml methodology/convergence.yaml plan/inbox/codex.md plan/index.yaml plan/mo-full-attestations.d/README.md README.md scripts/archive-plan-packets.sh scripts/lua/attest-native-lint.lua scripts/lua/check-added-test-is-referenced.lua scripts/lua/check-append-vs-origin-fold.lua scripts/lua/check-issue-citation-convention.lua scripts/lua/check-mo-full-attestations.lua scripts/check-plan-binary-current.sh scripts/lua/check-resumable-claim-dirt.lua scripts/lua/check-scorable-obligation-added.lua scripts/cycle-preflight.sh scripts/gate-stamp.sh scripts/hooks/pre-push-local-gate.sh scripts/hooks/pre-push-version-guard.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-added-fragments-parse.lua scripts/lua/check-carried-obligations.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-portability-idioms.lua scripts/lua/check-windows-tray-clippy.lua scripts/lua/probe-remote-reachable.lua scripts/lua/test-gate-stamp-scope.lua scripts/lua/mo-full-attest.lua scripts/plan-binary-probe.sh scripts/promote-stable.sh scripts/release-freeze.sh scripts/release-preflight.sh scripts/remote-probe-judge.sh scripts/salvage-dirty-worktree.sh scripts/stage-image-cheatsheets.sh scripts/lua/sweep-salvage-refs.lua scripts/lua/test-plan-only-lane-structural.lua scripts/test-pre-push-empty-ref-list.sh scripts/unreferenced-grandfathered.txt scripts/with-wsl2-builder.sh lib/lua/common/ crates/tillandsias-plan/
 -- @trace order:977-448j, order:1069-5sp4, order:1071-adhj, order:1101-b5rc, order:1093-hzhi, order:2386-zxgc
@@ -90,9 +91,13 @@ case("a silent correction repairs nothing", "violation:scorable-obligation-missi
 case("a correction with a prose closure does not satisfy it", "violation:scorable-obligation-missing:2",
     pair("packets:\n  - packet_id: repaired-row\n    order: 999-adhj\n    verifiable_closure: |\n      Someone will look at it and decide whether it seems right.\n"))
 
-local g = {}
+-- Line 1 is skipped only when it is exactly the runner shebang (3062-48wy): that
+-- names the runner, which the arm below allows. Any other line 1 is still read.
+local g, first = {}, true
 for l in (fs.read(GUARD) .. "\n"):gmatch("([^\n]*)\n") do
-    if not l:match("^%s*%-%-") then g[#g + 1] = l end
+    local shebang = first and l == "#!/usr/bin/env -S tillandsias-plan script run"
+    first = false
+    if not shebang and not l:match("^%s*%-%-") then g[#g + 1] = l end
 end
 g = table.concat(g, "\n")
 -- 1071-adhj's intent: the guard folds the ledger ITSELF and never asks the plan binary for

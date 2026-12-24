@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:project-bootstrap-readme, order:2031-z4rm
 --
 -- check-readme-discipline.lua [project-dir] — validate a project README's

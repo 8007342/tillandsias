@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1255-s4im, order:2200-hkup, order:1442-wyf9, order:2360-ud6i
 --
 -- test-ensure-hooks.lua — scripts/ensure-hooks.sh arms a checkout's push guards with no

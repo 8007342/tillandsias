@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:build-script-architecture, order:1352-vmbc, order:2282-asxn
 --
 -- test-preflight-setsid-probe.lua — order 1352-vmbc, ported from the .sh of the

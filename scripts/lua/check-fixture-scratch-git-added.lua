@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2245-scgt, order:2244-crgd, spec:methodology-accountability
 -- @env TILLANDSIAS_SCRATCH_GIT_BASE TILLANDSIAS_GATE_DIFF_BASE
 --
