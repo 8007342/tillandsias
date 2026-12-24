@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: queue-status-names-the-memory-figures-behind-a-memory-hold
+    field: status
+    value: completed
+    ts: "2026-12-24T19:18:21Z"
+    host: doris
+
+events:
+  - packet_id: queue-status-names-the-memory-figures-behind-a-memory-hold
+    event:
+      type: completed
+      ts: "2026-12-24T19:18:21Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 8ab8d8a419061ff7ac459b422461ecc62369c2ab
+  - packet_id: queue-status-names-the-memory-figures-behind-a-memory-hold
+    event:
+      type: note
+      ts: "2026-12-24T19:18:21Z"
+      host: doris
+      summary: |-
+        #2797 landed (run 444): queue.status shows need/available/reserved/floor for a memory hold

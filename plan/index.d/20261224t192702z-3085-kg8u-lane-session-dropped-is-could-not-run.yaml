@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: lane-session-dropped-is-could-not-run
+    order: 3085-kg8u
+    title: "flutter-lane exits the could-not-run status, not 1, when the host closes a session before its exit frame"
+    status: ready
+    kind: fix
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3084-rmab]
+    unscoreable: false
+    verifiable_closure: "A fixture host that closes the lane session before sending an exit frame makes flutter-lane (and so lean) exit 69, and a session that sends exit 1 still exits 1."
+    context: >-
+      Found while fixing 3084-rmab (#2798): images/default/cli/flutter-lane's run() starts with
+      code = 1 and returns it when the socket closes before an "exit" frame arrives, so a
+      dropped session (tray restart, host crash) reads exactly like a proof Lean rejected or a
+      flutter command that failed. Same class as 3084-rmab: never-ran must not read as a
+      refusal. The client is shared by the flutter and lean fronts.
+    exit_criteria:
+      - "A host that drops the session before its exit frame makes flutter-lane exit 69 with a named message; lean then refuses with refused:lean:<reason>."
+      - "A fixture serves a fake lane socket that drops the session and one that sends exit 1, and both statuses are asserted."
+    events:
+      - type: filed
+        ts: "2026-12-24T19:27:02Z"
+        host: yoga
+        summary: "Filed at macuahuitl-fedora's request, from the residual noted on #2798."
