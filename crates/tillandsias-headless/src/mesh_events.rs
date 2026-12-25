@@ -267,6 +267,10 @@ fn stream_lines(args: &[&str], mut each: impl FnMut(&str)) -> StreamEnd {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
+        // 3090-ve42: a tray that dies without unwinding (SIGKILL, a crash)
+        // must not leave this watcher behind. Both callers spawn from a
+        // source thread that lives as long as msg-serve.
+        .die_with_spawning_thread()
         .spawn_caller_owned_lifetime()
     {
         Ok(c) => c,

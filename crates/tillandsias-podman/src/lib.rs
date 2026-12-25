@@ -803,7 +803,39 @@ pub struct SyncPodmanCommand {
     inner: std::process::Command,
 }
 
+/// Make `cmd`'s child die (SIGTERM) when the thread that spawns it exits:
+/// PR_SET_PDEATHSIG, on Linux only. Elsewhere it does nothing.
+///
+/// The signal follows the spawning THREAD, not the process, so spawn from a
+/// thread that lives as long as the child should (host_audio.rs's spawner).
+/// Measured on macuahuitl 2026-12-25: 70 `podman events` watchers outlived
+/// their trays, aged up to 14 days. They held 123 of 128 inotify instances,
+/// and three event tests in a land gate went red (3090-ve42).
+pub fn die_with_spawning_thread(cmd: &mut std::process::Command) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: prctl is async-signal-safe and touches no Rust state.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = cmd;
+}
+
 impl SyncPodmanCommand {
+    /// See [`die_with_spawning_thread`].
+    pub fn die_with_spawning_thread(&mut self) -> &mut Self {
+        die_with_spawning_thread(&mut self.inner);
+        self
+    }
+
     pub fn arg<S: AsRef<std::ffi::OsStr>>(&mut self, arg: S) -> &mut Self {
         self.inner.arg(arg);
         self
@@ -2130,5 +2162,68 @@ exit 0
         let (buf, dropped) = read_capped(Some(std::io::Cursor::new(one_over)));
         assert_eq!(buf.len(), MAX_CAPTURED_OUTPUT_BYTES);
         assert_eq!(dropped, 1, "one byte over the cap drops exactly one byte");
+    }
+
+    /// Spawn `sleep 30` from a thread that then exits; return the child.
+    #[cfg(target_os = "linux")]
+    fn sleep_from_a_finished_thread(owned: bool) -> std::process::Child {
+        std::thread::spawn(move || {
+            let mut cmd = std::process::Command::new("sleep");
+            cmd.arg("30");
+            if owned {
+                super::die_with_spawning_thread(&mut cmd);
+            }
+            cmd.spawn().expect("spawn sleep")
+        })
+        .join()
+        .expect("the spawning thread")
+    }
+
+    /// Wait up to `secs` for `child` to end; its exit status, or None if it
+    /// was still alive (it is then killed and reaped). The wait blocks on a
+    /// reaper thread, never a sleep-poll.
+    #[cfg(target_os = "linux")]
+    fn exited_within(
+        mut child: std::process::Child,
+        secs: u64,
+    ) -> Option<std::process::ExitStatus> {
+        let pid = child.id() as libc::pid_t;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reaper = std::thread::spawn(move || {
+            let _ = tx.send(child.wait().expect("wait"));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(secs)).ok();
+        if got.is_none() {
+            // SAFETY: pid is our own unreaped child, so it cannot be reused.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        let _ = reaper.join();
+        got
+    }
+
+    /// 3090-ve42: a watcher spawned with die_with_spawning_thread ends when
+    /// its spawner goes, which is how a dead tray's `podman events` ends.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_child_dies_with_the_thread_that_spawned_it() {
+        use std::os::unix::process::ExitStatusExt;
+        let status = exited_within(sleep_from_a_finished_thread(true), 5);
+        assert_eq!(
+            status.and_then(|s| s.signal()),
+            Some(libc::SIGTERM),
+            "the child should get SIGTERM when its spawning thread exits"
+        );
+    }
+
+    /// The control: without it the same child outlives its thread, so the
+    /// test above is measuring the helper, not sleep exiting early.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn without_it_the_child_outlives_its_thread() {
+        let status = exited_within(sleep_from_a_finished_thread(false), 1);
+        assert!(
+            status.is_none(),
+            "an unowned child should still be running: {status:?}"
+        );
     }
 }
