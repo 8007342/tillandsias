@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-models-npu-lane-dead-backend-and-embedder-memory
+    field: status
+    value: completed
+    ts: "2026-12-25T23:48:16Z"
+    host: yolanda
+    agent_id: windows-yolanda-claude-20261225t234809z
+
+events:
+  - packet_id: local-models-npu-lane-dead-backend-and-embedder-memory
+    event:
+      type: completed
+      ts: "2026-12-25T23:48:16Z"
+      host: yolanda
+      agent_id: windows-yolanda-claude-20261225t234809z
+      summary: |-
+        status 'completed' with evidence_refs: Live on installed v56.12.25.1, yolanda, Local Models forge on tlatoani.net: while the embedder was busy building the index on the GPU, qwen3-it-4b-FLM on the NPU answered four agent turns in 17-38 s, tool calls included, and two more in 15-24 s around it; embedder loaded at ctx_size 8192 (the measured value that replaced the 2048 in the criteria). The index defect seen in the same run is 3093-s3zi
