@@ -1,0 +1,13 @@
+# Gate step 3087-9nry — data, not code (order 1072-b7eq).
+#
+# A project's openspec pin is installed exactly and left alone by the
+# background refresh, which still refreshes the other harnesses (codex by
+# staging a slot). It was ungated: #2778 broke arm 8 and only a
+# relay-preflight saw it (3086-wg63).
+# STEP_LUA is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking the openspec pin and the harness refresh beside it (3087-9nry)"
+STEP_LUA="scripts/lua/test-openspec-pin.lua"
+STEP_ERROR="the openspec pin or the harness refresh regressed — see the FAIL lines above"
+STEP_OK="openspec-pin fixture passed"
+STEP_READS="scripts/lua/test-openspec-pin.lua scripts/lua/openspec-pin.lua images/default/lib-common.sh"
+STEP_SECOND_REGIME="doris 2026-12-24 msys ok:openspec-pin:46 arms at fa82f1307 (MINGW64_NT-10.0-26300, rc 0)"
