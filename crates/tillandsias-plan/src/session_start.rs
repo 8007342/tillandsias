@@ -2,7 +2,7 @@
 //! SessionStart hook. When the project has `plan/resume.md`, the session starts
 //! with its first `## ` section (at most [`MAX_LINES`] lines) and a one-line
 //! pointer to the rest; with no such file it adds nothing. The injected text is
-//! agent-facing: a DRAFT awaiting the operator's wording.
+//! agent-facing: wording approved by the operator 2026-12-24.
 
 use std::path::Path;
 
@@ -10,7 +10,7 @@ use std::path::Path;
 pub const MAX_LINES: usize = 60;
 /// Claude Code caps a hook's additionalContext at 10 000 characters; stay under.
 pub const MAX_CHARS: usize = 9_000;
-/// DRAFT (3074-nr74): the pointer line after the excerpt.
+/// 3074-nr74: the pointer line after the excerpt (wording approved by the operator 2026-12-24).
 pub const POINTER: &str = "more: plan/resume.md; ask plan_answer / experts_retrieve";
 
 /// The first `## ` section of a resume document, from its heading to the next
