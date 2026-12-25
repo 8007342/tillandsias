@@ -56,9 +56,10 @@ case "${1:-}" in
             esac
         done
         v="${spec##*@}"; [ "$v" = latest ] && v="$STUB_LATEST"
-        if [ "$global" = 1 ]; then bin="$NPM_CONFIG_PREFIX/bin"; else bin="$prefix/node_modules/.bin"; fi
+        if [ "$global" = 1 ]; then bin="${prefix:-$NPM_CONFIG_PREFIX}/bin"; else bin="$prefix/node_modules/.bin"; fi
         case "$spec" in
             @fission-ai/openspec@*) name=openspec ;;
+            @openai/codex@*) name=codex ;;
             *) name="stub-$(printf '%s' "${spec%@*}" | tr -c 'a-z0-9' '-')" ;;
         esac
         mkdir -p "$bin" && sed -e "s/__VERSION__/$v/" -e "s#__STUBENV__#$E#" "$STUB_TEMPLATE" >"$bin/$name" && chmod +x "$bin/$name" ;;
@@ -190,7 +191,9 @@ local function cut(name)
     if not b then T:refuse("function-missing", name) end
     return lib:sub(a + 1, b)
 end
+-- 3071-q44e: codex refreshes by staging a slot, so its helpers are cut too.
 local FUNCS = cut("openspec_pin_marker") .. cut("ensure_openspec_pinned") .. cut("ensure_forge_harnesses")
+    .. cut("codex_slot_root") .. cut("codex_stage_refresh") .. cut("codex_code_mode_host_present")
 local FORGE = [[
 trace_lifecycle() { :; }; harness_record_last_good() { :; }; harness_probe() { :; }; harness_last_good_file() { echo "$W/last-good-$1"; }
 export HOME="$W/$FORGE_HOME"; mkdir -p "$HOME/.cache/tillandsias-project"
@@ -207,13 +210,14 @@ repo("forge-pinned", "1.0.0"); repo("forge-unpinned"); repo("forge-bad", "latest
 local PINNED = 'npm install -g --no-audit @fission-ai/openspec@latest\nversion before\nensure_openspec_pinned "$W/forge-pinned"\nversion after\n'
     .. 'echo "marker=$(cat "$(openspec_pin_marker)")"\n[ -e "$HOME/.cache/tillandsias-project/npm-update.lock" ] && echo lock-left\n'
 local REFRESH = 'fresh; ( ensure_forge_harnesses ) >/dev/null 2>&1; installs openspec @fission-ai/openspec@latest; installs codex @openai/codex@latest; version refreshed\n'
+    .. '[ -x "$(codex_slot_root)/next/bin/codex" ] && echo codex-staged\n'
 local has, got = forge("h7", PINNED .. 'fresh; ensure_openspec_pinned "$W/forge-pinned"; installs warm .\n')
 T:arm("7 a pinned project gets exactly its pin, not the @latest already installed", has("before=2.0.0") and has("after=1.0.0"), got)
 T:arm("7 its marker is written, its lock released", has("marker=1.0.0") and not has("lock-left"), got)
 T:arm("7 a warm launch installs nothing", has("warm=0"), got)
 has, got = forge("h8", PINNED .. REFRESH)
 T:arm("8 the background refresh leaves a pinned openspec alone", has("openspec=0") and has("refreshed=1.0.0"), got)
-T:arm("8 CONTROL and still refreshes the others", has("codex=1"), got)
+T:arm("8 CONTROL and still refreshes the others: codex is staged into next, not reinstalled in place", has("codex=1") and has("codex-staged"), got)
 has, got = forge("h8u", PINNED .. 'rm -f "$(openspec_pin_marker)"\n' .. REFRESH)
 T:arm("8 CONTROL an unpinned project still gets @latest", has("openspec=1") and has("refreshed=2.0.0"), got)
 has, got = forge("h9", 'fresh; ensure_openspec_pinned "$W/forge-unpinned"; ensure_openspec_pinned "$W/forge-bad"; installs any .\n[ -e "$(openspec_pin_marker)" ] && echo marked\n')

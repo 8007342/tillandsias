@@ -719,6 +719,9 @@ fn the_embed_load_args_are_pinned() {
     let b: serde_json::Value = serde_json::from_str(&embed_load_body("M")).unwrap();
     assert_eq!(b["model_name"], "M");
     assert_eq!(b["llamacpp_args"], "--parallel 1 -b 2048 -ub 2048");
+    // Holds the longest text a producer sends (5455 tokens) without the
+    // model's maximum, which kept the NPU chat model from starting on 15 GB.
+    assert_eq!(b["ctx_size"], 8192);
 }
 
 #[test]

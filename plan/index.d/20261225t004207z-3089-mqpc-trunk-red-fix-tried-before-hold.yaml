@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: trunk-red-fix-tried-before-hold
+    order: 3089-mqpc
+    title: "a land run held on hold:trunk-red:<test> gates, solo, the open candidates that touch or name <test> before it holds"
+    status: ready
+    kind: fix
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [2118-tpmy, 3088-6azv]
+    unscoreable: false
+    verifiable_closure: "With trunk red on test X and a PR fixing X numbered above a 4-PR train, one run lands the fix; a touching PR that does not fix X leaves the run held with nobody evicted."
+    context: >-
+      Measured by macuahuitl-fedora 2026-12-24: land runs 445 and 446 both held on
+      hold:trunk-red:scripts/lua/test-check-test-baseline.lua while its fix #2806 sat outside the
+      train (members are taken in number order); seven PRs had to be held by hand for run 447 to
+      land it.
+    exit_criteria:
+      - "With trunk red on test X and a PR fixing X numbered above a 4-PR train, one run lands the fix; today the run holds and lands nothing."
+      - "A candidate whose diff touches X, or whose title or body names it, is gated solo before the hold; one that does not fix X holds again unevicted."
+    events:
+      - type: filed
+        ts: "2026-12-25T00:42:07Z"
+        host: yoga
+        summary: "Filed at macuahuitl-fedora's request after run 447."

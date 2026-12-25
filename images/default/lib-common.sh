@@ -1623,7 +1623,9 @@ fi
 # reason vocabulary (CLOSED set — never an ad-hoc string, never an ambiguous
 # "may still be building"):
 #   no-checkout    the expected project checkout is not a directory
-#   no-plan-crate  this project has no crates/tillandsias-plan (most projects)
+#   no-plan-crate  this project has no crates/tillandsias-plan AND the image's
+#                  own binary cannot serve. Most projects have no crate: with a
+#                  working image binary they are plainly `ready` (3073-dxh5)
 #   no-cargo       cargo is not on PATH in this image
 #   build-failed   cargo build returned non-zero
 #   build-timeout  cargo build exceeded FORGE_EXPERTS_BUILD_TIMEOUT
@@ -2013,7 +2015,11 @@ start_forge_experts_async() {
         # CPU (measured: ~2min GPU, ~60min CPU cold; 0.05s warm) and nothing
         # else in this lane depends on it. Needs the tillandsias-plan binary
         # ensure_forge_experts just installed.
+        # ORDER 3073-254s: the HEAD before the build, so a commit made during a
+        # long cold build is caught on the follower's first tick.
+        _si_head="$(git -C "$(_forge_spec_index_project_dir)" rev-parse HEAD 2>/dev/null || true)"
         ensure_forge_spec_index >>/tmp/forge-lifecycle.log 2>&1 || true
+        follow_forge_spec_index_head "$_si_head" >>/tmp/forge-lifecycle.log 2>&1 || true
     ) &
     return 0
 }
@@ -2090,6 +2096,9 @@ _forge_spec_index_root_for_session() {
 # come from, keyed how), recorded on the packet as the open half.
 ensure_forge_spec_index() {
     local project_dir ensure generic ep model deadline models rc verdict
+    # Same resolution as _forge_spec_index_project_dir, written out because
+    # fixtures cut this function alone (test-forge-spec-index-follows-head
+    # arm 7 holds the two equal).
     project_dir=""
     if [ -n "${TILLANDSIAS_PROJECT:-}" ]; then
         project_dir="/home/forge/src/${TILLANDSIAS_PROJECT}"
@@ -2179,6 +2188,101 @@ ensure_forge_spec_index() {
         verdict="$(bash "$ensure" 2>>/tmp/forge-lifecycle.log)" || rc=$?
     fi
     echo "[spec-index] ${verdict:-no-verdict} (rc=${rc}, root=${FORGE_SPEC_INDEX_ROOT:-unset})"
+    return 0
+}
+
+# _forge_spec_index_project_dir — the checkout the spec index is built from:
+# the launched project, else the shell's cwd. One definition for the build
+# and the follower below. ensure_forge_spec_index spells the same rule out
+# inline; test-forge-spec-index-follows-head arm 7 holds them equal.
+_forge_spec_index_project_dir() {
+    if [ -n "${TILLANDSIAS_PROJECT:-}" ]; then
+        printf '%s\n' "/home/forge/src/${TILLANDSIAS_PROJECT}"
+    else
+        printf '%s\n' "$PWD"
+    fi
+}
+
+# follow_forge_spec_index_head <head-before-the-first-build> — ORDER 3073-254s.
+# The launch builds the index once, so every commit after it was invisible to
+# experts_retrieve: lean-forge's index sat 4 to 10 commits behind HEAD all
+# day (2026-12-23). The post-commit refresh hook cannot carry this: a project
+# with its own core.hooksPath shadows it, and it exits at once without
+# plan/index.yaml. So this lane re-runs the build whenever HEAD moves, however
+# the commit was made. A re-run is cheap: the producers are content-addressed
+# and reuse every vector already embedded.
+#
+# EVENTS, NOT A FAST POLL (operator ruling 2026-10-28: events over faster
+# polls; non-real-time means minutes). inotifywait (inotify-tools, in the forge
+# base) watches, none of them recursively: the git dir (HEAD), its logs/ (git
+# appends logs/HEAD on every HEAD move, a branch switch included), the common
+# dir (packed-refs) and the directory holding the current branch's ref (a
+# work/x branch lives in refs/heads/work/). After an event it waits until FORGE_SPEC_INDEX_FOLLOW_DEBOUNCE
+# seconds (default 10) pass with no other, then compares HEAD, so a burst of
+# ref writes is one check and git's lock-file churn with no commit is none.
+# With no inotifywait it checks HEAD every FORGE_SPEC_INDEX_FOLLOW_INTERVAL
+# seconds (default 300). FAIL-SOFT, for the forge's life.
+# FORGE_SPEC_INDEX_FOLLOW=0 turns it off; FORGE_SPEC_INDEX_FOLLOW_WATCHER names
+# the watcher (a fixture seam); FORGE_SPEC_INDEX_FOLLOW_MAX bounds the waits.
+follow_forge_spec_index_head() {
+    local project_dir last head n=0 gd cd ref watcher name inw_pid beat
+    local -a dirs=()
+    if [ "${FORGE_SPEC_INDEX_FOLLOW:-1}" = 0 ]; then
+        echo "[spec-index] follow off (FORGE_SPEC_INDEX_FOLLOW=0)"
+        return 0
+    fi
+    project_dir="$(_forge_spec_index_project_dir)"
+    last="${1:-}"
+    [ -n "$last" ] || last="$(git -C "$project_dir" rev-parse HEAD 2>/dev/null)" || {
+        echo "[spec-index] follow skipped (no-git): ${project_dir} is not a git checkout"
+        return 0
+    }
+    _fsi_check() { # refresh when HEAD moved since the last build
+        head="$(git -C "$project_dir" rev-parse HEAD 2>/dev/null)" || return 0
+        [ "$head" = "$last" ] && return 0 # 3073-254s:compare
+        echo "[spec-index] HEAD moved ${last:0:12} -> ${head:0:12}; refreshing"
+        ensure_forge_spec_index || true
+        last="$head"
+    }
+    # A commit made during the first build is caught before any wait.
+    _fsi_check
+    watcher="${FORGE_SPEC_INDEX_FOLLOW_WATCHER:-inotifywait}"
+    gd="$(git -C "$project_dir" rev-parse --absolute-git-dir 2>/dev/null)" || gd=""
+    cd="$(cd "$project_dir" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd)" || cd=""
+    ref="$(git -C "$project_dir" symbolic-ref -q HEAD 2>/dev/null)" || ref=""
+    [ -d "$gd" ] && dirs+=("$gd")
+    [ -d "$gd/logs" ] && dirs+=("$gd/logs")
+    [ -n "$cd" ] && [ "$cd" != "$gd" ] && dirs+=("$cd")
+    [ -n "$ref" ] && [ -d "$cd/$(dirname "$ref")" ] && dirs+=("$cd/$(dirname "$ref")")
+    if command -v "$watcher" >/dev/null 2>&1 && [ "${#dirs[@]}" -gt 0 ]; then
+        echo "[spec-index] following HEAD of ${project_dir} on events (debounce ${FORGE_SPEC_INDEX_FOLLOW_DEBOUNCE:-10}s)"
+        exec 4< <("$watcher" -m -q -e close_write,moved_to,create,delete --format '%w%f' "${dirs[@]}" 2>/dev/null)
+        inw_pid=$!
+        beat="${FORGE_SPEC_INDEX_FOLLOW_BEAT:-300}"
+        while :; do
+            if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then break; fi
+            n=$((n + 1))
+            if read -r -t "$beat" name <&4; then
+                # Debounce: drain until the tree is quiet, then check once.
+                while read -r -t "${FORGE_SPEC_INDEX_FOLLOW_DEBOUNCE:-10}" name <&4; do :; done
+                _fsi_check
+            elif (( $? <= 128 )); then
+                echo "[spec-index] the watcher ended; checking every ${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-300}s instead"
+                break
+            fi
+        done
+        kill "$inw_pid" 2>/dev/null || true
+        exec 4<&-
+        if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then return 0; fi
+    else
+        echo "[spec-index] following HEAD of ${project_dir} every ${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-300}s (no ${watcher})"
+    fi
+    while :; do
+        if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then break; fi
+        n=$((n + 1))
+        sleep "${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-300}"
+        _fsi_check
+    done
     return 0
 }
 
@@ -2428,9 +2532,17 @@ ensure_forge_experts() {
     crate_dir="$project_dir/crates/tillandsias-plan"
     if [ ! -f "$crate_dir/Cargo.toml" ]; then
         # NOT an error. Forges run on arbitrary projects and most have no plan
-        # crate. Named explicitly so an agent reading the state is never left
-        # guessing whether a build failed or was never applicable.
-        trace_lifecycle "experts" "degraded (no-plan-crate): ${crate_dir}/Cargo.toml absent — this project has no plan expert"
+        # crate: there is nothing to build, and the image's binary is the expert,
+        # so the state is a plain ready (3073-dxh5, operator 2026-12-24). Only
+        # when that binary is missing or cannot answer is the state degraded,
+        # named so a reader never has to guess whether a build failed.
+        local img="${FORGE_IMAGE_PLAN_BIN:-/usr/local/bin/tillandsias-plan}"
+        if _forge_experts_probe_answer_surface "$img"; then
+            trace_lifecycle "experts" "ready (image): this project has no crates/tillandsias-plan — ${img} serves it, nothing to build"
+            _forge_experts_set_state ready
+            return 0
+        fi
+        trace_lifecycle "experts" "degraded (no-plan-crate): ${crate_dir}/Cargo.toml absent and ${img} cannot serve — this project has no plan expert"
         _forge_experts_set_state degraded no-plan-crate
         return 0
     fi
