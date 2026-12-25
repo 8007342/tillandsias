@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1756-z3kz, order:1269-6fcn, order:1750-a4re
 --
 -- check-embedded-elf-arch.lua — every ELF image EMBEDDED in a release binary

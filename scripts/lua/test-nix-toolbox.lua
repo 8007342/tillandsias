@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:736-mcy3, order:2858-qdfp, spec:ci-release
 -- @env PATH HOME XDG_RUNTIME_DIR
 --

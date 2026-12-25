@@ -1,0 +1,20 @@
+packets:
+  - packet_id: fixture-red-outside-gate-flutter-shim-fallback
+    order: 3066-38zu
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.6
+    capability_tags: [litmus, fixtures, gate]
+    related: [3062-48wy]
+    title: "Fixture test-flutter-shim-fallback is red on trunk in a clean Linux worktree"
+    context: |
+      Found by relay-preflight on the runner-shebang sweep (3062-48wy, cf0f44fa2) on 2026-12-23. Reproduced on trunk by the coordinator (fresh worktree, env -i PATH=/usr/bin:/bin): 4 arms fail. Arm 4 got rc=69 refused:flutter:lane-unknown because lib-lane.sh is missing from the worktree's image path; arms 5 and 6 got cached-sdk instead of the lane. Green on yolanda (Windows), so it depends on the regime.
+      It blocks the sweep, which touches every fixture.
+    next_action: "Find why lib-lane.sh does not resolve from a fresh worktree, and make the fixture green there or wire it to a gate step."
+    exit_criteria:
+      - "bash scripts/preflight-fixtures-default-target.sh scripts/lua/test-flutter-shim-fallback.lua prints ok on trunk"
+    verifiable_closure: "the preflight-fixtures-default-target run on scripts/lua/test-flutter-shim-fallback.lua"
+    unscoreable: "a Lua fixture with no litmus binding; closure is its preflight-fixtures-default-target run"
+    events:
+    - {type: filed, ts: "2026-12-23T23:34:46Z", host: yolanda, summary: "filed for the sweep's relay-preflight; left unassigned"}

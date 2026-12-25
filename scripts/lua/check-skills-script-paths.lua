@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:methodology-accountability, order:2531-skmg
 -- @env SKILLS_CHECK_ROOT
 --

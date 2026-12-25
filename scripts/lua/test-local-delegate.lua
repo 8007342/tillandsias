@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1833-ytbe, spec:local-coding-delegation, order:2386-lrg1
 -- inputs: plan/index.yaml scripts/lua/claude-delegate.lua scripts/local-delegate.sh scripts/lua/local-delegate.lua scripts/plan-binary-probe.sh lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME

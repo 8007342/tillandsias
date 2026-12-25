@@ -247,7 +247,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-landed=0; evicted=0; requeued=0; skipped=0; _held=0  # the 2118-tpmy trunk-red FLAG (0|1); the freeze check's path list is _frz_paths (2152-lqrf: one name for both erased a hold)
+landed=0; evicted=0; requeued=0; skipped=0; _held=0; _held_test=""; _fixers=""  # _held_test: the test a hold named (3089-mqpc); the 2118-tpmy trunk-red FLAG (0|1); the freeze check's path list is _frz_paths (2152-lqrf: one name for both erased a hold)
 
 say() { printf '%s\n' "$*"; }
 # ORDER 2238-gpxz: WHERE A LAND'S WALL CLOCK GOES. One line per stage of each
@@ -625,6 +625,24 @@ if _h0="$(_lock_holder)"; then
     fi
 fi
 dirty="$(git status --porcelain 2>/dev/null)"
+# 3064-f7mj: `./build.sh --install` bumps VERSION's build counter in this
+# checkout (operator ruling: local builds keep the autoincrement), and the next
+# run refused dirty-tree (macuahuitl, run 431). When that bump is the ONLY dirt
+# (same y.m.d, a strictly higher build), it is restored from HEAD and the run
+# goes on. Any other dirt, or any other VERSION change, still refuses.
+_lq_vre='^([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)$'
+if [ "$dirty" = " M VERSION" ]; then
+    _vh="$(git show HEAD:VERSION 2>/dev/null | tr -d '[:space:]')"
+    _vw="$(tr -d '[:space:]' < VERSION 2>/dev/null)"
+    if [[ $_vh =~ $_lq_vre ]]; then
+        _vh_day="${BASH_REMATCH[1]}"; _vh_b="${BASH_REMATCH[2]}"
+        if [[ $_vw =~ $_lq_vre ]] && [ "${BASH_REMATCH[1]}" = "$_vh_day" ] \
+            && [ "${BASH_REMATCH[2]}" -gt "$_vh_b" ] && git checkout -q -- VERSION; then
+            say "note:land-queue:restored-local-version-bump:$_vw->$_vh"
+            dirty="$(git status --porcelain 2>/dev/null)"
+        fi
+    fi
+fi
 if [ -n "$dirty" ]; then
     say "fail:land-queue:dirty-tree — this script rewrites HEAD; commit or stash first"
     exit 2
@@ -1721,7 +1739,7 @@ try_batch() {
         case "$_td" in
             trunk-red=*)
                 say "hold:trunk-red:${_td#trunk-red=} — trunk ${base:0:9} fails it too; no member of $ids is evicted; the queue holds until trunk is fixed (log: $_RUNDIR/train-gate.log)"
-                _held=1 ;;
+                _held=1; _held_test="${_td#trunk-red=}" ;;
             flaky)
                 say "train:red:flaky — every named step is green on the identical union; members $ids ride one more train"
                 _train_again=1 ;;
@@ -1871,13 +1889,45 @@ trains_due() { # rc 0 when a new round is worth a gate
     done <<< "$_cands"
     return 1
 }
+# ── ORDER 3089-mqpc: A TRUNK RED'S FIX IS TRIED BEFORE THE QUEUE HOLDS ───────
+# Measured on macuahuitl 2026-12-24: runs 445 and 446 both held on
+# hold:trunk-red:scripts/lua/test-check-test-baseline.lua while its fix (#2806)
+# sat above the train, and seven PRs had to be held by hand to land it. Before a
+# held run ends, pass 3 gates SOLO each open candidate this run has not picked
+# whose diff touches the red test, or whose title or body names it (its path or
+# its file name). One that lands ends the hold; one that is red twice on a trunk
+# still red holds again, unevicted, as any candidate does.
+# trunk_red_fixers <test>: "<num>\t<head>" lines, in queue order.
+trunk_red_fixers() {
+    local t="$1" base n h hs mb txt
+    base="$(git rev-parse "$REMOTE/$TRUNK" 2>/dev/null)" || return 0
+    while IFS=$'\t' read -r n h; do
+        [ -n "$n" ] || continue
+        case "$_seen" in *" $n "*) continue ;; esac
+        txt="$(printf '%s\n' "$_titles" | awk -v n="$n" 'p { print; exit } $0 == n { p = 1 }')"
+        txt="$txt $("$GH" pr view "$n" --json body 2>/dev/null | "$PLAN" json get -r '.body // ""' 2>/dev/null)"
+        case "$txt" in *"$t"*|*"${t##*/}"*) printf '%s\t%s\n' "$n" "$h"; continue ;; esac
+        git fetch -q "$REMOTE" "$h" 2>/dev/null || continue
+        hs="$(git rev-parse FETCH_HEAD)"; mb="$(git merge-base "$base" "$hs" 2>/dev/null)" || continue
+        txt="$(git diff --name-only "$mb" "$hs" 2>/dev/null)"
+        grep -qxF -- "$t" <<<"$txt" && printf '%s\t%s\n' "$n" "$h"
+    done <<< "$_cands"
+}
+
 _lq_strays_snap
 run_trains
 
-for _pass in 1 2; do
-[ "$_held" -eq 0 ] || break  # a train found the trunk red
+for _pass in 1 2 3; do
+if [ "$_pass" -eq 3 ]; then
+    [ "$_held" -eq 1 ] && [ -n "$_held_test" ] && [ "$DRY_RUN" -eq 0 ] || break
+    _fixers="$(trunk_red_fixers "$_held_test")"
+    [ -n "$_fixers" ] || break
+    say "fixer:land-queue:trunk-red:$_held_test — gating solo, before the hold, the open candidates that touch it or name it: $(printf '%s\n' "$_fixers" | cut -f1 | sed 's/^/#/' | paste -sd' ' -)"
+    _p2="$_fixers"$'\n'; _held=0; _fix_landed_from=$landed  # next_candidate cuts through each newline: the last line needs one
+fi
+[ "$_held" -eq 0 ] || continue  # a train or a candidate found the trunk red: pass 3 may try its fix
 if [ "$_pass" -eq 2 ]; then
-    [ -n "$_deferred" ] || break
+    [ -n "$_deferred" ] || continue
     _p2="$_deferred"; _deferred=""
 fi
 # 2684-gycw: before each pick, a new train round when one is due (trains_due).
@@ -2421,8 +2471,8 @@ Full preflight log kept on the landing host at \`$_plog\`.$(evict_marker "$num" 
                         shadow_note "$num" "$_sh_base" "$head_sha" trunk-red single
                         say "hold:trunk-red:$_trunk_red — trunk ${base_sha:0:9} fails it too; #$num is not evicted; the queue holds until trunk is fixed (full log: $_glog)"
                         rm -f "$_glog.rerun"
-                        _held=1
-                        break 2
+                        _held=1; _held_test="$_trunk_red"
+                        break  # 3089-mqpc: to the pass loop, whose pass 3 may try the fix
                     fi
                     say "evicted:$_flaky_test — #$num red twice on the identical tree ${merge_sha:0:9}"
                 fi
@@ -2614,6 +2664,15 @@ The queue will re-gate on its next pass."
     requeued=$((requeued + 1))
 done
 done
+# 3089-mqpc: pass 3 lifted the hold to gate the fixers. One that landed ends it;
+# otherwise the trunk is still red and the run holds as before.
+if [ -n "${_fix_landed_from:-}" ]; then
+    if [ "$landed" -gt "$_fix_landed_from" ]; then
+        say "fixer:land-queue:trunk-red:$_held_test:landed — a candidate touching the red test landed; the hold ends"
+    else
+        _held=1
+    fi
+fi
 _lq_strays_sweep "${_lq_prev:-train}"
 
 shadow_launch

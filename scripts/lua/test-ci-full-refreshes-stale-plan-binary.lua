@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1925-77h4
 --
 -- test-ci-full-refreshes-stale-plan-binary.lua — ./build.sh --ci-full asks

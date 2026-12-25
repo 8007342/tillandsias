@@ -1,0 +1,14 @@
+# Gate step 3089-mqpc — a land run held on hold:trunk-red:<test> gates, solo,
+# the open candidates that touch or name <test> before it holds.
+# About 30-90 s, gh stubbed, real bare remotes in scratch, no network.
+#
+# STEP_LUA is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking a trunk-red hold tries its fix first (3089-mqpc)"
+STEP_LUA="scripts/lua/test-land-queue-trunk-red-fixer.lua"
+STEP_ERROR="a land run held on a trunk red no longer tries the candidates that touch the red test — see the FAIL lines above"
+STEP_OK="a trunk-red hold tries its fix first"
+# ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
+STEP_SERIAL="watches the shared timing or metrics log, or runs a nested gate"
+STEP_LANES="timing"
+STEP_READS="scripts/land-queue.sh lib/lua/common/land_queue_fixture.lua scripts/lua/test-land-queue-trunk-red-fixer.lua scripts/hooks/pre-push-no-stale-base-revert.sh"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-25 darwin ok:land-queue-trunk-red-fixer:5 arms at 0a3c42228 (macOS 27.3 arm64, rc 0, fixture run directly; plan binary from the #2262 branch)"

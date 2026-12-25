@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:knowledge-source-of-truth
 -- @trace order:1816-iyyc
 --

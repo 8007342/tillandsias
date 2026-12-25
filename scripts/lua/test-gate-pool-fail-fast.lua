@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR TOOLBOX_PATH container
 -- @trace order:2430-ffst, order:2785-22yi
 --

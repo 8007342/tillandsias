@@ -585,7 +585,7 @@ jobs:
   # release; this job adds the macOS assets via --clobber.
   macos-release:
     name: Build, sign, and publish macOS tray (Apple Silicon)
-    runs-on: macos-latest
+    runs-on: macos-15  # 2026-12-23 operator: macos-latest found no runner two cuts in a row
     needs: release
     permissions:
       contents: write

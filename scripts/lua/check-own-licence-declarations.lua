@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1958-yfib
 --
 -- check-own-licence-declarations.lua — Tillandsias is GPL-3.0-or-later

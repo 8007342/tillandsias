@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2186-niam, order:831-ezea, order:911-m7js, order:923-ws3r, order:965-sxec, order:1074-96z9, order:2644-5mi4
 -- @env TILLANDSIAS_HOST_KIND TILLANDSIAS_HOST_ID HOSTNAME CARGO_TARGET_DIR TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 --
@@ -29,6 +30,7 @@
 --   ok:archiver-ready-set:checked                        exit 0
 --   skip:archiver-ready-set:no-usable-ruby-in-forge      exit 0
 --   could-not-run:archiver-ready-set:instrument-exit-3   exit 1
+--   could-not-run:archiver-ready-set:instrument-<status> exit 1 (never exited; 3063-j9p2)
 --   violation:archiver-ready-set:exit-<rc>               exit 1
 
 -- 2815-heta: the shared resolver, guarded. A fixture may run this decider
@@ -115,6 +117,15 @@ emit_timing("archiver-check-miss", t0, rc)
 
 if rc == 0 then
     verdict.emit("ok:archiver-ready-set:checked", 0)
+end
+
+-- 3063-j9p2: a check that never exited (it ran out the 900 s above, or was
+-- killed) judged nothing. rc_of made it exit 1, so a held answerability lock
+-- read as violation:archiver-ready-set:exit-1, a trunk red that held the land
+-- queue on macuahuitl (runs 421 and 429).
+if res.status ~= "exited" then
+    log.raw("the plan archiver's check DID NOT FINISH (" .. tostring(res.status) .. ") — this says nothing about the ready set; read its log above")
+    verdict.emit("could-not-run:archiver-ready-set:instrument-" .. tostring(res.status), 1)
 end
 
 if rc == 3 then

@@ -71,7 +71,7 @@ elseif why == "lane-absent" or why == "lane-unset" then
 elseif why == "host-toolchain-unavailable" then
     remedy = "the host could not prepare the tillandsias-flutter image (see the message above); retry, or place an SDK at " .. CACHE .. "/flutter-sdk"
 else
-    remedy = "lib-lane.sh is missing from " .. LIB_DIR .. ", so the lane cannot be judged; run tillandsias-doctor"
+    remedy = "the lane cannot be judged: " .. LIB_DIR .. "/lib-lane.sh is missing, or it found no tillandsias-plan (on PATH or TILLANDSIAS_PLAN_BIN) to probe with; run tillandsias-doctor"
 end
 io.stderr:write("refused:flutter:" .. why .. " remedy=" .. remedy .. "\n")
 os.exit(UNAVAILABLE)

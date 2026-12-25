@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1512-3afc, order:1629-xtfw, order:2333-rqjn
 --
 -- test-gate-step-prefix-across-refs.lua — check-gate-step-prefix-across-refs.lua

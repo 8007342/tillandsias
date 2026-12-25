@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2417-jzhh, order:2416-pscn
 --
 -- test-listed-read-blocks-batch4.lua: nine checkers (2417-jzhh batch 4) block,

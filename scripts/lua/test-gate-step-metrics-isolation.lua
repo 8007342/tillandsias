@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- preflight: serial — runs the litmus runner, which wipes its runtime dirs
 -- @trace order:1204-3s2s, order:1096-p3tn, order:2244-ge9s, order:2344-zk8r, order:2365-mskt, order:2399-lrg3, spec:observability-metrics
 --

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:2572-lmpa, spec:simplified-tray-ux, spec:default-image
 --

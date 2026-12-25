@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1038-d7vw, order:2634-a4sn
 --
 -- freshness-regime-budget.lua — print the wall-clock budget, in milliseconds,

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:748-tkjx, order:885-92iu, order:921-vtf4, order:923-mp4w, order:1437-yfuh, order:2326-b52d, order:2908-tjnj
 -- @env TILLANDSIAS_LITMUS_TESTS_DIR TILLANDSIAS_LITMUS_BINDINGS TILLANDSIAS_GATE_DIFF_BASE
 -- @read-env TILLANDSIAS_LITMUS_TESTS_DIR TILLANDSIAS_LITMUS_BINDINGS

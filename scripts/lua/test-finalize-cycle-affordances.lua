@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1504-4tty, order:1247-amcu, order:2197-h5kv
 --
 -- test-finalize-cycle-affordances.lua — PORTED from

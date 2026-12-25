@@ -397,6 +397,9 @@ pub(crate) struct Job {
     /// The last lines of a failed run's stderr (3053-y59n). Memory only: it
     /// is never written to disk and goes with the queue.
     pub stderr_tail: Option<String>,
+    /// 3082-ysgb: `[need, available, reserved, floor]` in bytes while held for
+    /// memory, so queue.status can say why.
+    pub memory_figures: Option<[u64; 4]>,
 }
 
 /// The closed set of refusal reasons.
@@ -629,6 +632,7 @@ impl JobQueue {
                 last_event: None,
                 launches: 0,
                 stderr_tail: None,
+                memory_figures: None,
             },
         );
         if !self.lanes.iter().any(|l| l == lane) {
@@ -671,6 +675,17 @@ impl JobQueue {
         if running_in_class >= self.limits[job.class].running_limit {
             return Some(Hold::ClassLimit);
         }
+        let [need, available, _, floor] = self.memory_figures(job, now, snap);
+        if available < need + floor {
+            return Some(Hold::Memory);
+        }
+        None
+    }
+
+    /// `[need, available, reserved, floor]` in bytes for `job` now (3082-ysgb):
+    /// its reserve, MemAvailable less the reserves of recently admitted jobs,
+    /// those reserves, and the host's floor.
+    fn memory_figures(&self, job: &Job, now: u64, snap: Snapshot) -> [u64; 4] {
         let recent: u64 = self
             .jobs
             .values()
@@ -682,11 +697,21 @@ impl JobQueue {
             })
             .map(|j| self.reserve(j))
             .sum();
-        let available = snap.mem_available.saturating_sub(recent);
-        if available < self.reserve(job) + floor(&self.policy, self.host) {
-            return Some(Hold::Memory);
-        }
-        None
+        [
+            self.reserve(job),
+            snap.mem_available.saturating_sub(recent),
+            recent,
+            floor(&self.policy, self.host),
+        ]
+    }
+
+    /// Record `hold` on `id`, with the memory figures when it is a memory hold.
+    fn set_hold(&mut self, id: &str, hold: Hold, now: u64, snap: Snapshot) {
+        let figures =
+            (hold == Hold::Memory).then(|| self.memory_figures(&self.jobs[id], now, snap));
+        let j = self.jobs.get_mut(id).unwrap();
+        j.hold = Some(hold);
+        j.memory_figures = figures;
     }
 
     fn admit(&mut self, id: &str, now: u64) {
@@ -698,6 +723,7 @@ impl JobQueue {
         job.state = State::Running;
         job.admitted_at = Some(now);
         job.hold = None;
+        job.memory_figures = None;
         job.skips = 0;
         job.launches += 1;
         let event = json!({"event": "admitted", "ticket": id});
@@ -751,7 +777,7 @@ impl JobQueue {
                         admitted_this_round = true;
                     }
                     Some(hold) => {
-                        self.jobs.get_mut(&head).unwrap().hold = Some(hold);
+                        self.set_hold(&head, hold, now, snap);
                         if matches!(hold, Hold::Memory | Hold::ClassLimit) {
                             skipped.push(head);
                         }
@@ -790,7 +816,7 @@ impl JobQueue {
                     admitted.push(head);
                 }
                 Some(hold) => {
-                    self.jobs.get_mut(&head).unwrap().hold = Some(hold);
+                    self.set_hold(&head, hold, now, snap);
                     break;
                 }
             }
@@ -998,6 +1024,14 @@ impl JobQueue {
                         v["retry_after_seconds"] = json!(self.policy.calm_after_seconds)
                     }
                     Hold::Backoff => v["retry_after_seconds"] = json!(job.not_before),
+                    Hold::Memory => {
+                        if let Some([need, avail, reserved, fl]) = job.memory_figures {
+                            v["memory"] = json!({
+                                "need_gib": gib(need), "available_gib": gib(avail),
+                                "reserved_gib": gib(reserved), "floor_gib": gib(fl),
+                            });
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -1286,10 +1320,7 @@ pub(crate) mod live {
                 l.changed.notify_all();
                 Ok(reply)
             }
-            STATUS => {
-                let q = l.queue.lock().unwrap_or_else(|p| p.into_inner());
-                q.status(&lane, ticket).map_err(|r| r.to_json())
-            }
+            STATUS => status_in(l, &snapshot, &lane, ticket),
             LIST => Ok(l
                 .queue
                 .lock()
@@ -1303,15 +1334,52 @@ pub(crate) mod live {
                 l.changed.notify_all();
                 Ok(out)
             }
-            WAIT => wait(&lane, ticket, args),
+            WAIT => wait_in(l, &snapshot, RECHECK, &lane, ticket, args),
             _ => Err(
                 json!({"refused": true, "reason": "unknown-ticket", "message": "unknown queue tool"}),
             ),
         }
     }
 
-    fn wait(lane: &str, ticket: &str, args: &Value) -> Result<Value, Value> {
-        let l = live();
+    /// 3083-duyt: evaluate the queue again with a fresh snapshot, so memory
+    /// that frees between events still admits a held ticket. Returns whether
+    /// anything was admitted (the caller then wakes the waiters).
+    fn recheck(q: &mut JobQueue, snap: &dyn Fn() -> Snapshot) -> bool {
+        let admitted = q.on_event(now(), snap());
+        let any = !admitted.is_empty();
+        start(q, admitted);
+        any
+    }
+
+    /// How long watch.wait sleeps between re-checks when no event comes.
+    /// Only a caller that is already waiting re-checks: no background timer.
+    /// NEW in 3083-duyt (trunk slept until an event or the deadline), so it is
+    /// minutes-scale under the operator's ruling on polling cadences.
+    const RECHECK: Duration = Duration::from_secs(300);
+
+    /// `queue.status`, after a re-check (3083-duyt).
+    fn status_in(
+        l: &Live,
+        snap: &dyn Fn() -> Snapshot,
+        lane: &str,
+        ticket: &str,
+    ) -> Result<Value, Value> {
+        let mut q = l.queue.lock().unwrap_or_else(|p| p.into_inner());
+        q.own(lane, ticket).map_err(|r| r.to_json())?;
+        if recheck(&mut q, snap) {
+            l.changed.notify_all();
+        }
+        q.status(lane, ticket).map_err(|r| r.to_json())
+    }
+
+    fn wait_in(
+        l: &Live,
+        snap: &dyn Fn() -> Snapshot,
+        slice: Duration,
+        lane: &str,
+        ticket: &str,
+        args: &Value,
+    ) -> Result<Value, Value> {
         let q = l.queue.lock().unwrap_or_else(|p| p.into_inner());
         let max = q.policy.wait_max_minutes;
         let minutes = args["timeout_minutes"].as_u64().unwrap_or(max);
@@ -1344,9 +1412,13 @@ pub(crate) mod live {
             }
             q = l
                 .changed
-                .wait_timeout(q, left)
+                .wait_timeout(q, left.min(slice))
                 .map(|(g, _)| g)
                 .unwrap_or_else(|p| p.into_inner().0);
+            // 3083-duyt: no event may ever come for a ticket held on memory.
+            if recheck(&mut q, snap) {
+                l.changed.notify_all();
+            }
         }
     }
 
@@ -1415,6 +1487,96 @@ pub(crate) mod live {
             start(&mut q, admitted);
             l.changed.notify_all();
         });
+    }
+
+    /// 3083-duyt: a ticket held on memory starts once memory frees, with no
+    /// new event: queue.status and watch.wait evaluate the queue again.
+    /// Before, it stayed held until some other job was submitted or ended.
+    #[cfg(test)]
+    mod rechecks {
+        use super::*;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        fn private_live() -> Live {
+            Live {
+                queue: Mutex::new(JobQueue::new(Policy::shipped(), host())),
+                changed: Condvar::new(),
+                epoch: Instant::now(),
+            }
+        }
+
+        fn held(l: &Live, free: &AtomicU64) -> String {
+            let mut q = l.queue.lock().unwrap();
+            let id = q
+                .submit("p/default", &json!({"name": "proof", "command": ["lake", "build"], "class": "heavy", "idempotent": true}))
+                .unwrap();
+            q.on_event(
+                0,
+                Snapshot {
+                    mem_available: free.load(Ordering::SeqCst),
+                    swap_free: 0,
+                    pressure: Pressure::Calm,
+                },
+            );
+            assert_eq!(q.status("p/default", &id).unwrap()["holding"], "memory");
+            id
+        }
+
+        #[test]
+        fn status_admits_a_held_ticket_once_memory_frees() {
+            let l = private_live();
+            let free = AtomicU64::new(GIB);
+            let id = held(&l, &free);
+            let snap = || Snapshot {
+                mem_available: free.load(Ordering::SeqCst),
+                swap_free: 0,
+                pressure: Pressure::Calm,
+            };
+            assert_eq!(
+                status_in(&l, &snap, "p/default", &id).unwrap()["state"],
+                "queued"
+            );
+            free.store(64 * GIB, Ordering::SeqCst);
+            assert_eq!(
+                status_in(&l, &snap, "p/default", &id).unwrap()["state"],
+                "running"
+            );
+        }
+
+        #[test]
+        fn a_waiter_sees_its_held_ticket_start_without_any_event() {
+            let l = Arc::new(private_live());
+            let free = Arc::new(AtomicU64::new(GIB));
+            let id = held(&l, &free);
+            let f2 = free.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                f2.store(64 * GIB, Ordering::SeqCst);
+            });
+            let snap = || Snapshot {
+                mem_available: free.load(Ordering::SeqCst),
+                swap_free: 0,
+                pressure: Pressure::Calm,
+            };
+            let t = Instant::now();
+            let r = wait_in(
+                &l,
+                &snap,
+                Duration::from_millis(50),
+                "p/default",
+                &id,
+                &json!({"timeout_minutes": 1}),
+            )
+            .unwrap();
+            assert_eq!(r["state"], "running", "{r}");
+            assert_eq!(r["bound_reached"], false, "{r}");
+            assert!(
+                t.elapsed() < Duration::from_secs(10),
+                "within a few re-checks: {:?}",
+                t.elapsed()
+            );
+        }
     }
 }
 
@@ -1854,5 +2016,38 @@ mod tests {
         assert_eq!(parse_meminfo(t, "MemTotal"), Some(65_536_000 * 1024));
         assert_eq!(parse_meminfo(t, "MemAvailable"), Some(1024 * 1024));
         assert_eq!(parse_meminfo(t, "Mem"), None);
+    }
+
+    /// 3082-ysgb: a ticket held for memory says why in queue.status: its need,
+    /// what is available once recent admissions' reserves are taken off, those
+    /// reserves, and the floor. Before, it said only holding=memory.
+    #[test]
+    fn a_memory_hold_shows_its_figures_in_status() {
+        let mut q = queue();
+        q.submit("a", &job("a", "build", true)).unwrap();
+        q.on_event(0, snap(ROOM_FOR_ONE_BUILD + 4.0));
+        q.submit("b", &job("b", "build", true)).unwrap();
+        q.on_event(10, snap(ROOM_FOR_ONE_BUILD + 4.0));
+        let c = q.submit("c", &job("c", "build", true)).unwrap();
+        q.on_event(20, snap(ROOM_FOR_ONE_BUILD + 4.0));
+        let v = q.status("c", &c).unwrap();
+        assert_eq!(v["holding"], "memory", "{v}");
+        let m = &v["memory"];
+        let f = |k: &str| m[k].as_f64().unwrap_or_else(|| panic!("{k} missing: {v}"));
+        let (need, avail, reserved, floor) = (
+            f("need_gib"),
+            f("available_gib"),
+            f("reserved_gib"),
+            f("floor_gib"),
+        );
+        assert!(need > 0.0 && floor > 0.0, "{v}");
+        assert!(
+            (avail + reserved - (ROOM_FOR_ONE_BUILD + 4.0)).abs() < 0.01,
+            "available is free less reserved: {v}"
+        );
+        assert!(avail < need + floor, "the figures show why it holds: {v}");
+        // a ticket held for its turn carries no memory figures
+        let d = q.submit("d", &job("d", "build", true)).unwrap();
+        assert!(q.status("d", &d).unwrap().get("memory").is_none());
     }
 }

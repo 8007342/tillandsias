@@ -1,0 +1,22 @@
+packets:
+  - packet_id: relay-preflight-fixture-path-drops-linuxbrew
+    order: 3068-2vf7
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.6
+    capability_tags: [relay, fixtures, gate]
+    related: [3063-37g5, 2415-ea3h]
+    title: "relay-preflight's touched-fixture PATH drops /home/linuxbrew/.linuxbrew/bin, so tools installed there are missing"
+    context: |
+      2026-12-23, reported by the coordinator from lenovinha: test-exit-pause-host-hold ran directly at 723026551 with
+      util-linux script 2.42.4 from /home/linuxbrew/.linuxbrew/bin and said ok 6/6, with both mutants red. Under
+      relay-preflight the same fixture found no script(1) and was refused, because the fixture PATH does not reach
+      that directory. A host that has the tool then cannot vouch for a touched fixture the way 2415-ea3h asks.
+    next_action: "Find where relay-preflight builds its fixture PATH and keep the caller's tool directories (linuxbrew included), or name the drop with a note line."
+    exit_criteria:
+      - "on a host whose script(1) is under linuxbrew, relay-preflight runs test-exit-pause-host-hold green"
+    verifiable_closure: "relay-preflight on a change touching scripts/lua/test-exit-pause-host-hold.lua, on lenovinha"
+    unscoreable: "needs a host with linuxbrew tools; closure is that relay-preflight run"
+    events:
+    - {type: filed, ts: "2026-12-23T23:57:55Z", host: yolanda, summary: "filed at the coordinator's request; left unassigned"}

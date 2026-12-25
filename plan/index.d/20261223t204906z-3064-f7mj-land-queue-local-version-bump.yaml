@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: land-queue-restores-a-local-version-bump
+    order: 3064-f7mj
+    title: "land-queue refuses dirty-tree over the VERSION bump a local ./build.sh --install leaves in its checkout"
+    status: ready
+    kind: bug
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [1316-bnzt]
+    unscoreable: false
+    verifiable_closure: "Bump VERSION in the queue checkout, then run an empty queue: today it prints dirty-tree, after the fix it proceeds. Any dirty file other than VERSION still refuses."
+    context: >-
+      Coordinator, macuahuitl, 2026-12-23. `./build.sh --install` bumps VERSION in
+      the checkout (operator ruling: local builds keep the autoincrement). The
+      next land-queue run then fails at once with fail:land-queue:dirty-tree,
+      which cost run 431. The fix goes in the queue: if the only dirt is a
+      VERSION that is a pure local bump (same y.m.d, a higher build), the queue
+      restores it from HEAD, says so in one note line, and goes on.
+    exit_criteria:
+      - "Bump VERSION locally, then run the queue on an empty queue: today it prints dirty-tree, after the fix it proceeds."
+      - "A dirty file other than VERSION still refuses."
+    events:
+      - type: filed
+        ts: "2026-12-23T20:49:06Z"
+        host: yoga
+        summary: "Filed from the coordinator's finding on macuahuitl."

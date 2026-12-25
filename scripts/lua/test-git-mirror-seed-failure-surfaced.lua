@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:778-hb3x, order:1607-8bq5, order:1922-unwt, spec:git-mirror-service
 --
 -- test-git-mirror-seed-failure-surfaced.lua — PORTED from

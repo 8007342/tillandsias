@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1087-h2z9, order:2341-324y, spec:ci-release
 --
 -- test-gate-divergence-is-declared.lua — every difference between the landing gate

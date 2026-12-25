@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1525-c6jm, methodology.yaml base64_script_injection_ban
 -- @trace plan/issues/violation-python-base64-injection-2026-07-01.md
 --

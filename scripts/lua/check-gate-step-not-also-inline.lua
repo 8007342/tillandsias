@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2267-6ss8, order:2266-4w3c, order:1072-b7eq
 -- @env TILLANDSIAS_GATE_STEP_INLINE_ROOT
 --

@@ -12,7 +12,7 @@
 // outside it. On a save the editor sends, one path at a time:
 //   <root>/index.html                          the page, outside <body> unchanged
 //   <root>/studio.css                          only when the editor's CSS changed
-//   .tillandsias/studio/grapesjs/project.json  GrapesJS project data
+// and no studio-state file (5eb25731b): the site files are the whole save.
 // No network access is needed or attempted.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";

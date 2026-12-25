@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: mesh-events-watcher-dies-with-the-tray
+    event:
+      type: note
+      ts: "2026-12-25T05:58:58Z"
+      agent_id: linux-yoga-claude-20261225t055858z
+      host: yoga
+      summary: |-
+        #2808 (73f2b4037) merged but does not stop the leak: the sync constructor already set PR_SET_PDEATHSIG=SIGKILL and rootless podman drops it (yoga 2026-12-25: setpriv --pdeathsig KILL podman events outlived its parent; sleep control died). Replaced by 3091-u2in #2809 (--until / timeout bound).

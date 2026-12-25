@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:2935-w5e4, order:2891-v9mr, order:2917-tgbj, order:2930-frvk, spec:inference-policy-router
 --

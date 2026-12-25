@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1165-g6wx, order:2470-jqnv, spec:ci-release
 -- inputs: scripts/lua/probe-silverblue-update-skew.lua

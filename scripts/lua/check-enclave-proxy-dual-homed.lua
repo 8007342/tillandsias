@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:enclave-network, order:1193-e6kv
 -- @env TILLANDSIAS_ENCLAVE_SCRIPT
 --

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace spec:forge-opencode-onboarding, order:429, order:767-nkkq, order:2369-8vq3, order:2918-9caj, order:2957-d7vr
 --

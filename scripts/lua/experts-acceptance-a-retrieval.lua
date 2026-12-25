@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2772-mp9f, order:2778-2fby, order:2808-zm4k, spec:expert-serve-grounded-pipeline
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN EXPERTS_EMBED_ENDPOINT EXPERTS_EMBED_MODEL
 --

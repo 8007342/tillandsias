@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:runtime-diagnostics-stream, spec:logging-accountability
 -- @trace order:525, order:2247-fb89
 --

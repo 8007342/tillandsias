@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2790-cj6j, order:1443-xkwb
 -- @env TILLANDSIAS_BOOTSTRAP_SOURCER TILLANDSIAS_BOOTSTRAP_ALLOWLIST
 --

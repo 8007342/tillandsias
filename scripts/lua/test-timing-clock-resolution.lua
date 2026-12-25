@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:methodology-accountability, order:1279-a7b6, order:2592-trbu
 --
 -- test-timing-clock-resolution.lua — order 1279-a7b6. Port of

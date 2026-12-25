@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:macos-tray-build-and-release, order:935-6fzk, order:2111-inst
 --
 -- test-macos-signing-seam.lua — the macOS signing seam behaves in BOTH modes.

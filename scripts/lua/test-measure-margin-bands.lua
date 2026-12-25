@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2699-7r59, order:1820-m2kq
 -- @env PATH HOME
 -- inputs: scripts/lua/measure-margin-bands.lua scripts/refusal-calibration/results-margin-561-nomic-20261023-macuahuitl.tsv lib/lua/common/

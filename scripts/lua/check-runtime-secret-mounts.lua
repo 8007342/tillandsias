@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_RUNTIME_SECRET_SRC
 -- @read-env TILLANDSIAS_RUNTIME_SECRET_SRC
 -- @trace order:1118-fqfk, spec:podman-secrets-integration, spec:podman-idiomatic-patterns

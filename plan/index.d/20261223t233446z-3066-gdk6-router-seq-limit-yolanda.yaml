@@ -1,0 +1,20 @@
+packets:
+  - packet_id: fixture-red-outside-gate-router-seq-limit
+    order: 3066-gdk6
+    status: ready
+    kind: question
+    priority: p3
+    desired_release: v0.6
+    capability_tags: [litmus, fixtures, gate]
+    related: [3062-48wy]
+    title: "Question: is test-router-seq-limit red under the gate's variables on trunk too?"
+    context: |
+      Found by relay-preflight on the runner-shebang sweep (3062-48wy, cf0f44fa2) on 2026-12-23. relay-preflight gave refused:fixture-default-target:gate-env: green bare, red with the gate's TILLANDSIAS_* variables and CARGO_TARGET_DIR (HOST_KIND=forge, a fake TILLANDSIAS_BIN, EMBED_ENDPOINT=http://gate-env.invalid/v1). The coordinator's bare trunk run (green) skips that arm. The subject is images/default/opencode-router.mjs run by node, which the sweep does not touch; the sweep changes only the fixture's own first line, read as a comment. Likely cause: the router reads those variables, on trunk too. On yolanda (Windows) the whole step, gate-env arm included, was green on trunk and on the sweep.
+      It blocks the sweep, which touches every fixture.
+    next_action: "Run the step on trunk on a Linux host. If gate-env red there, add env_unset = { 'TILLANDSIAS_*', 'CARGO_TARGET_DIR' } to the node call (the step's own remedy). If green on trunk, compare with the sweep."
+    exit_criteria:
+      - "bash scripts/preflight-fixtures-default-target.sh scripts/lua/test-router-seq-limit.lua prints ok on trunk"
+    verifiable_closure: "the preflight-fixtures-default-target run on scripts/lua/test-router-seq-limit.lua"
+    unscoreable: "a Lua fixture with no litmus binding; closure is its preflight-fixtures-default-target run"
+    events:
+    - {type: filed, ts: "2026-12-23T23:34:46Z", host: yolanda, summary: "filed for the sweep's relay-preflight; left unassigned"}

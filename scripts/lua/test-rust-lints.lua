@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1631-6w8z
 -- @env PATH TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 -- preflight: own-deadline — compiles a scratch crate with cargo clippy (cold, 5-30 s), past the 5 s guard deadline

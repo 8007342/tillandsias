@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-claude-steers-plan-and-spec-greps-to-the-expert-tools
+    order: 3073-2eep
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: worker
+    capability_tags: [forge, hooks, experts]
+    claimed_by: doris
+    title: "Forge Claude sessions steer greps of plan/spec/docs to plan_answer, spec_answer and experts_retrieve"
+    context: |
+      Filed for macuahuitl-fedora, who relays that the operator approved it. A PreToolUse hook in forge Claude
+      sessions (seeded by seed_claude_pretooluse_hook) denies Bash grep, rg or cat over plan/, openspec/,
+      cheatsheets/, research/ or *.md with a short pointer to plan_answer, spec_answer or experts_retrieve.
+      A trailing "# no-tool: <reason>" comment lets the command through and is logged. Paths under .lake/ and
+      other dependency trees are never blocked, because no tool covers them. Codex and opencode get the
+      equivalent where their harness allows. The deny text is agent-facing: DRAFT until the operator OKs it.
+    next_action: "Read seed_claude_pretooluse_hook, write the fixture red-first, then the hook."
+    exit_criteria:
+      - "grep over plan/ in a forge Claude session is denied with the pointer; on today's code it runs"
+      - "the same command with a trailing '# no-tool: <reason>' runs and the reason is logged"
+      - "grep under .lake/ is never denied"
+    unscoreable: "the fixture is part of this row's work; it will bind a litmus when written"
+    notes: |
+      size: M
+    events:
+    - {type: filed, ts: "2026-12-24T05:15:44Z", host: doris, summary: "filed at macuahuitl-fedora's request (operator approval relayed)"}

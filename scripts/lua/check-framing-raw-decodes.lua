@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1527-v7cy, order:795-5itp, spec:vsock-transport
 --
 -- check-framing-raw-decodes.lua — PORTED from check-framing-raw-decodes.sh,

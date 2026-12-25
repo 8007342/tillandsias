@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- inputs: images/inference/lemonade-lane.sh lib/lua/common/
 -- @trace order:2557-9tjn, spec:inference-container

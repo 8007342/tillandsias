@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:project-bootstrap-readme, order:1906-md6q
 -- @env PATH
 --

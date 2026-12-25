@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- centicolon-grade-static.lua — the Cacheable half of the CentiColon grader (order 1395-88tp).
 -- @trace order:1395-88tp, order:1469-vhuk
 --

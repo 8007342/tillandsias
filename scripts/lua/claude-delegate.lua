@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME CLAUDE_DELEGATE_MODEL CLAUDE_DELEGATE_EFFORT CLAUDE_DELEGATE_BIN ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR
 -- @trace spec:methodology-accountability
 --

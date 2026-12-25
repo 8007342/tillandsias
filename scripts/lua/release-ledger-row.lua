@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1004-ynn8, order:380
 --
 -- release-ledger-row.lua: print the README release-ledger row for one tag, for the smoke runbook.

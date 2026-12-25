@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:815-yace, order:2083-6k44, spec:ci-release
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- test-spec-script-paths.lua: scripts/lua/check-spec-script-paths.lua refuses

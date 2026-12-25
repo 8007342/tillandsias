@@ -4459,12 +4459,32 @@ if [[ "$FLAG_INSTALL" == true ]]; then
     fi
 
     # Test 2: Verify headless mode starts
-    HEADLESS_OUTPUT="$(timeout 5 "$RELEASE_BIN" --headless /tmp/test-install-validation 2>&1 || true)"
-    if grep -q '"event":"app.started"' <<<"$HEADLESS_OUTPUT" && grep -q '"event":"app.stopped"' <<<"$HEADLESS_OUTPUT"; then
-        _info "✓ Headless mode works"
+    # 3065-f9y8: NOT WHILE AN ENCLAVE IS LIVE. A --headless instance takes the
+    # launcher singleton, which SIGTERMs the running tray; the tray then gives
+    # up ownership, so when this 5 s instance exits it owns the enclave and
+    # stops proxy, vault, router and any forge (yoga 2026-12-23, reproduced
+    # with no forge; macuahuitl twice the same day, with a live agent whose
+    # forge lost its network). The binary is still replaced below; the
+    # running tray keeps the old one until it restarts.
+    _iv_live=""
+    _iv_pid="$(tr -dc '0-9' 2>/dev/null < "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/tillandsias/launcher.lock" || true)"
+    if [ -n "$_iv_pid" ] && kill -0 "$_iv_pid" 2>/dev/null; then
+        _iv_live="launcher-pid-$_iv_pid"
+    elif command -v podman >/dev/null 2>&1; then
+        # is_stack_managed_name (crates/tillandsias-headless/src/main.rs).
+        _iv_names="$(podman ps --format '{{.Names}}' 2>/dev/null || true)"
+        _iv_live="$(grep -m 1 -E '^tillandsias-(vault|proxy|router|nix-cache|inference)$|^tillandsias-.*-forge|^tillandsias-(git|browser|ssh-sidecar|observatorium|status-check)-' <<<"$_iv_names" || true)"
+    fi
+    if [ -n "$_iv_live" ]; then
+        _warn "skip:install:headless-validation:enclave-live:$_iv_live — not run, it would stop the running tray and its enclave; the new version takes effect on the next tray restart"
     else
-        _error "✗ Headless mode failed to start"
-        exit 1
+        HEADLESS_OUTPUT="$(timeout 5 "$RELEASE_BIN" --headless /tmp/test-install-validation 2>&1 || true)"
+        if grep -q '"event":"app.started"' <<<"$HEADLESS_OUTPUT" && grep -q '"event":"app.stopped"' <<<"$HEADLESS_OUTPUT"; then
+            _info "✓ Headless mode works"
+        else
+            _error "✗ Headless mode failed to start"
+            exit 1
+        fi
     fi
 
     # Copy binary to install location

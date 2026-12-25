@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1525-c6jm, order:1397-eppt
 -- @env TILLANDSIAS_SPEC_ROOT TILLANDSIAS_SPEC_UNDECIDED
 -- @read-env TILLANDSIAS_SPEC_ROOT

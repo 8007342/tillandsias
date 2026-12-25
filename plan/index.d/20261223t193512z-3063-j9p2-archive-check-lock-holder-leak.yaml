@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: archive-answerability-lock-holder-dies-with-its-check
+    order: 3063-j9p2
+    title: "check-archive-answerability's lock holder outlives a killed check for up to 2 h, and the ready-set step reads the resulting timeout as trunk red"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [2861-4m38, 2186-niam, 923-ws3r]
+    unscoreable: false
+    verifiable_closure: "SIGKILL the check mid-run, and a fresh check gets the lock within 60 s; on today's code it does not get it within 90 s."
+    context: >-
+      Coordinator, macuahuitl, 2026-12-23. When a gate is killed or times out
+      mid-check, the `flock -w 1800 ... sh -c` lock holder is reparented to
+      systemd --user and keeps target/archive-answerability/.lock for up to 2 h.
+      Every later check-archiver-ready-set then reports
+      violation:archiver-ready-set:exit-1, a trunk red. It held the land queue
+      twice (runs 421 and 429); the holders had to be killed by PID.
+    exit_criteria:
+      - "The lock holder exits when the check's runner exits, on any path, SIGKILL included."
+      - "In check-archiver-ready-set, an instrument that does not finish, or reports lock-timeout, is could-not-run, never a violation."
+      - "SIGKILL the check mid-run, and a fresh check gets the lock within 60 s; today's code fails that."
+    events:
+      - type: filed
+        ts: "2026-12-23T19:35:12Z"
+        host: yoga
+        summary: "Filed from the coordinator's finding on macuahuitl."

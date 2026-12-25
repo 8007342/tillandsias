@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:2793-69kq
 -- inputs: scripts/lua/check-litmus-bindings-sorted.lua openspec/litmus-bindings.yaml lib/lua/common/ crates/tillandsias-plan/
