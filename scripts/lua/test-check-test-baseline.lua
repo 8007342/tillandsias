@@ -74,13 +74,24 @@ arm("8 a transcript with no test results refuses", 2, "fail" .. V .. "no-test-re
 arm("9 the per-binary summary is not counted as a test", 0, "ok" .. V .. "ran=4 ", full("ok", "FAILED"), SEEDED)
 arm("10 a missing list refuses rather than reading as empty", 2, "fail" .. V .. "missing-known-red=", full("ok", "FAILED"), false)
 -- 11: the real transcripts a gate leaves under target/, judged by both against the real list.
+-- 3088-6azv: target/ is shared, so a transcript is whatever the LAST gate left (a gate
+-- killed mid-test leaves one with no results). Each is snapshotted into this fixture's
+-- scratch before either side reads it, so both judge the same bytes. The arm asks
+-- parity only: two identical refusals agree. A snapshot with no results is named, since
+-- it compares refusals, not test lists.
 local seen = 0
-for _, t in ipairs{ "target/test-transcript-workspace-gate.log", "target/test-transcript-feature-gated-gate.log", "target/test-transcript-workspace.log" } do
-    if fs.exists(t) then
+for i, t in ipairs{ "target/test-transcript-workspace-gate.log", "target/test-transcript-feature-gated-gate.log", "target/test-transcript-workspace.log" } do
+    local body = fs.exists(t) and fs.read(t)
+    if body then
         seen = seen + 1
-        local a, b = both(ROOT .. "/" .. t, ROOT .. "/scripts/test-known-red.txt")
-        T:arm("11 real " .. t .. ": same verdict both sides", a.code == b.code and (a.stdout or "") == (b.stdout or "") and (b.stdout or ""):match("^%a+:test%-baseline:ran=%d+") ~= nil,
+        local snap = "/real-" .. i .. ".log"
+        fs.write(d.rel .. snap, body)
+        local a, b = both(d.abs .. snap, ROOT .. "/scripts/test-known-red.txt")
+        T:arm("11 real " .. t .. " (snapshot): same verdict both sides", a.code == b.code and (a.stdout or "") == (b.stdout or ""),
             "sh rc=" .. tostring(a.code) .. " [" .. (a.stdout or "") .. "] | lua rc=" .. tostring(b.code) .. " [" .. (b.stdout or "") .. "]")
+        if (b.stdout or ""):find(":test-baseline:no-test-results=", 1, true) then
+            out.line("note: 11 " .. t .. " has no test results (left by an interrupted gate?): parity of the refusal only")
+        end
     end
 end
 if seen == 0 then out.line("skip: 11 no real transcript under target/ (run a gate to produce one)") end

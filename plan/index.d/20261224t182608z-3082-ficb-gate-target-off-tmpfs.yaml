@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: gate-target-off-tmpfs
+    order: 3082-ficb
+    title: "preflight-fixtures-default-target puts its gate-regime CARGO_TARGET_DIR under the checkout's target/, never in /tmp"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    unscoreable: false
+    verifiable_closure: "After a full land run no gate-target* directory exists under /tmp."
+    context: >-
+      Measured by the coordinator on macuahuitl 2026-12-24: /tmp is a 32 GB RAM-backed tmpfs, and
+      /tmp/tmp.vMU0cEdoEo/gate-target (13 GB) plus gate-target-musl, created 08:39Z during land
+      run 440, outlived the gate with no process holding them. They starved a 20 GiB Lean
+      container (runtime_busy, then a podman timeout) and pushed swap to 37 GB. The source is
+      scripts/preflight-fixtures-default-target.sh: its third (gate) regime sets
+      CARGO_TARGET_DIR=$(mktemp -d)/gate-target, cleaned only by an EXIT trap.
+    exit_criteria:
+      - "The gate regime's CARGO_TARGET_DIR is under <checkout>/target/plan-scratch; the cwd scratch outside the checkout holds nothing large."
+      - "Both are removed on every exit, INT/TERM/HUP included."
+      - "After a full land run no gate-target* directory exists under /tmp."
+    events:
+      - type: filed
+        ts: "2026-12-24T18:26:08Z"
+        host: yoga
+        summary: "Filed from the coordinator's macuahuitl measurement."

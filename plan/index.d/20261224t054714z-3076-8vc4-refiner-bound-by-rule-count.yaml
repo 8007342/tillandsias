@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: refiner-bound-by-rule-count
+    order: 3076-8vc4
+    title: "Refiner::refine stops at a constant 64 iterations, so a converging chain of 65 dependent rules is reported Unstable"
+    status: ready
+    kind: bug
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    unscoreable: false
+    verifiable_closure: "A unit test: a chain of 65 rules, each enabled by the previous one, refines to Fixed { steps: 65 }."
+    context: >-
+      Found by the CentiColon Lean formalization (coordinator macuahuitl-fedora,
+      2026-12-24), from the code alone: the witness chain_not_finished, while
+      refine_reaches_fixed holds for a bound of at least the obligation count. Confirmed on
+      yoga: the test fails on trunk with Unstable { bound: 64 }.
+    exit_criteria:
+      - "The 65-rule chain test passes, and fails against the constant bound."
+    events:
+      - type: filed
+        ts: "2026-12-24T05:47:14Z"
+        host: yoga
+        summary: "Filed from the coordinator's Lean finding; trunk failure measured."

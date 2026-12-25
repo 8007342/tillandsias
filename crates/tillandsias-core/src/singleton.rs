@@ -96,6 +96,19 @@ impl SingletonGuard {
     /// 3. If it doesn't exit, forcefully terminate it.
     /// 4. Acquire the lock and write our own PID.
     pub fn acquire(name: &str, timeout: Duration) -> Result<Self, String> {
+        Self::acquire_sparing(name, timeout, |_| false)
+    }
+
+    /// [`acquire`](Self::acquire), except that a holder for which `spare(pid)`
+    /// is true is neither signalled nor terminated: the call fails instead
+    /// (3072-cz4q). The takeover exists so a newer instance replaces an older
+    /// one of its own kind; a caller of another kind names the holders it must
+    /// leave alone.
+    pub fn acquire_sparing(
+        name: &str,
+        timeout: Duration,
+        spare: impl Fn(i32) -> bool,
+    ) -> Result<Self, String> {
         if std::env::var("TILLANDSIAS_NO_SINGLETON").is_ok() {
             return Ok(Self {
                 _file: OpenOptions::new()
@@ -140,6 +153,15 @@ impl SingletonGuard {
             let owner_pid = pid_str.trim().parse::<i32>().ok();
 
             if let Some(pid) = owner_pid.filter(|&pid| pid != process::id() as i32) {
+                // 3072-cz4q: a holder the caller must not replace is refused,
+                // never signalled.
+                if spare(pid) {
+                    return Err(format!(
+                        "another instance (pid {:?}) still holds {}",
+                        owner_pid,
+                        lock_path.display()
+                    ));
+                }
                 Self::terminate_process(pid, timeout);
             }
 
@@ -254,6 +276,54 @@ mod tests {
             "acquire must return within the bounded deadline, not block forever"
         );
         drop(first);
+    }
+
+    /// 3072-cz4q: a holder the caller spares is refused and left running;
+    /// the same holder not spared is what `acquire` signals.
+    #[cfg(unix)]
+    #[test]
+    fn acquire_sparing_refuses_and_leaves_a_spared_holder_running() {
+        if std::env::var("TILLANDSIAS_NO_SINGLETON").is_ok() {
+            return;
+        }
+        let name = format!("tillandsias-singleton-sparing-test-{}", process::id());
+        let first = SingletonGuard::try_acquire(&name)
+            .expect("first try_acquire should not error")
+            .expect("first try_acquire should acquire");
+        // A stand-in holder: its pid goes into the held lockfile.
+        let mut holder = process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let holder_pid = holder.id() as i32;
+        let lock_path = dirs::runtime_dir()
+            .or_else(dirs::cache_dir)
+            .expect("runtime or cache dir")
+            .join("tillandsias")
+            .join(format!("{name}.lock"));
+        std::fs::write(&lock_path, holder_pid.to_string()).expect("write holder pid");
+
+        let asked = std::cell::Cell::new(None);
+        let refused =
+            SingletonGuard::acquire_sparing(&name, std::time::Duration::from_millis(300), |pid| {
+                asked.set(Some(pid));
+                true
+            });
+        assert!(refused.is_err(), "a spared holder must be refused");
+        assert_eq!(
+            asked.get(),
+            Some(holder_pid),
+            "the predicate sees the holder's pid"
+        );
+        assert!(
+            holder.try_wait().expect("try_wait").is_none(),
+            "a spared holder must not be signalled"
+        );
+
+        let _ = holder.kill();
+        let _ = holder.wait();
+        drop(first);
+        let _ = std::fs::remove_file(&lock_path);
     }
 
     #[test]
