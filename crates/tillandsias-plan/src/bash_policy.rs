@@ -1061,7 +1061,7 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
             if ctx.host_kind == cp::HostKind::Forge
                 && let Some(path) = expert_tool_first(&argv)
             {
-                // DRAFT (3073-2eep): agent-facing wording awaits the operator's OK.
+                // 3073-2eep: agent-facing wording approved by the operator 2026-12-24.
                 match no_tool_reason(cmd) {
                     Some(reason) => no_tool = Some(reason),
                     None => {
