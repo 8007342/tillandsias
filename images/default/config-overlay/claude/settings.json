@@ -10,6 +10,17 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/lib/tillandsias/policy-bin/tillandsias-plan policy session-start --hook"
+          }
+        ]
+      }
     ]
   }
 }

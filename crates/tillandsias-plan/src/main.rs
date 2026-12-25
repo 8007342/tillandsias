@@ -6007,13 +6007,33 @@ fn run_policy(args: &[String]) -> ! {
     use tillandsias_plan::command_policy as cp;
     let usage = || -> ! {
         eprintln!(
-            "usage: tillandsias-plan policy eval [--host-kind bare-metal|forge|ci] [--regime interactive|gate|fixture|hook|relay] [--caller c] [--cwd dir] [--root dir] [--seed path] -- <argv...>\n       tillandsias-plan policy show [--root dir] [--seed path]\n       tillandsias-plan policy audit [--since 24h|7d|30m] [--caller c] [--root dir]\n       tillandsias-plan policy consent grant <soft-reset|hard-reset|workspace-destroy|force-push> [--ttl 30m] [--root dir] -- <argv...>   (the OPERATOR, on the host)\n       tillandsias-plan policy classify-bash --hook | --status | --command <cmd>\n       tillandsias-plan policy host-kind   (read-only: the detected host kind and its evidence)"
+            "usage: tillandsias-plan policy eval [--host-kind bare-metal|forge|ci] [--regime interactive|gate|fixture|hook|relay] [--caller c] [--cwd dir] [--root dir] [--seed path] -- <argv...>\n       tillandsias-plan policy show [--root dir] [--seed path]\n       tillandsias-plan policy audit [--since 24h|7d|30m] [--caller c] [--root dir]\n       tillandsias-plan policy consent grant <soft-reset|hard-reset|workspace-destroy|force-push> [--ttl 30m] [--root dir] -- <argv...>   (the OPERATOR, on the host)\n       tillandsias-plan policy classify-bash --hook | --status | --command <cmd>\n       tillandsias-plan policy session-start --hook   (forge SessionStart: plan/resume.md's first section, or nothing)\n       tillandsias-plan policy host-kind   (read-only: the detected host kind and its evidence)"
         );
         std::process::exit(2);
     };
     let Some(verb) = args.first() else { usage() };
     if verb == "classify-bash" {
         run_classify_bash(&args[1..]);
+    }
+    // ORDER 3074-nr74 — `policy session-start --hook`: the forge SessionStart
+    // hook. Reads the hook JSON for cwd, finds the project root, and prints the
+    // additionalContext answer, or nothing (exit 0 either way: a start hook
+    // never blocks a session).
+    if verb == "session-start" {
+        let mut input = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+        let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+        let cwd = v
+            .get("cwd")
+            .and_then(|x| x.as_str())
+            .map(PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let root = tillandsias_plan::branch_discipline::find_root(&cwd).unwrap_or(cwd);
+        if let Some(answer) = tillandsias_plan::session_start::hook_json(&root) {
+            println!("{answer}");
+        }
+        std::process::exit(0);
     }
     // ORDER 2444-vn38 — `policy host-kind`: what the policy engine reads as
     // this host's kind, and the evidence behind it (marker, launch record,
