@@ -43,6 +43,44 @@ use std::sync::{Arc, Mutex};
 
 /// The Mesh node's container (`mesh_login` starts it).
 pub(crate) const MESH_CONTAINER: &str = "tillandsias-warp";
+
+/// 3091-u2in: how long one source stream runs before it ends and is
+/// subscribed again. A tray that dies cannot stop its podman child: rootless
+/// podman drops the parent-death signal it was spawned with. Measured on yoga
+/// 2026-12-25 with `setpriv --pdeathsig KILL podman events`: the process
+/// outlived its parent, reparented to `systemd --user`, while `sleep` under the
+/// same probe died. And a filtered stream for a container that rarely changes
+/// never writes, so it never meets the closed pipe either: macuahuitl had 70
+/// of them, up to 14 days old. So each stream bounds its own life:
+/// `podman events --until` (measured: it ends after max(window, ~10 s)) and
+/// `timeout` inside the container for `ip monitor`.
+pub(crate) const STREAM_WINDOW: &str = "10m";
+
+/// The container's start/stop events, bounded by [`STREAM_WINDOW`].
+fn events_argv(filter: &str) -> [&str; 7] {
+    [
+        "events",
+        "--filter",
+        filter,
+        "--format",
+        "{{.Status}}",
+        "--until",
+        STREAM_WINDOW,
+    ]
+}
+
+/// The node's address changes, bounded by [`STREAM_WINDOW`] inside the
+/// container (Debian's coreutils `timeout`; images/warp/Containerfile).
+const ADDR_MONITOR_ARGV: [&str; 8] = [
+    "exec",
+    MESH_CONTAINER,
+    "timeout",
+    STREAM_WINDOW,
+    "ip",
+    "-o",
+    "monitor",
+    "address",
+];
 /// The Mesh address range, 100.96.0.0/12.
 pub(crate) const MESH_V4: (u32, u32) = (0x6460_0000, 0xfff0_0000);
 /// The line format's version.
@@ -267,10 +305,6 @@ fn stream_lines(args: &[&str], mut each: impl FnMut(&str)) -> StreamEnd {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        // 3090-ve42: a tray that dies without unwinding (SIGKILL, a crash)
-        // must not leave this watcher behind. Both callers spawn from a
-        // source thread that lives as long as msg-serve.
-        .die_with_spawning_thread()
         .spawn_caller_owned_lifetime()
     {
         Ok(c) => c,
@@ -330,17 +364,14 @@ pub(crate) fn spawn_sources(hub: &EventHub) {
             let filter = format!("container={MESH_CONTAINER}");
             let mut pause = std::time::Duration::ZERO;
             loop {
-                let end = stream_lines(
-                    &["events", "--filter", &filter, "--format", "{{.Status}}"],
-                    |status| {
-                        if matches!(status.trim(), "start" | "died" | "remove" | "stop") {
-                            h.publish(read_state());
-                            if status.trim() == "start" {
-                                let _ = restart_tx.send(());
-                            }
+                let end = stream_lines(&events_argv(&filter), |status| {
+                    if matches!(status.trim(), "start" | "died" | "remove" | "stop") {
+                        h.publish(read_state());
+                        if status.trim() == "start" {
+                            let _ = restart_tx.send(());
                         }
-                    },
-                );
+                    }
+                });
                 // The event stream ended (podman restarted, or was killed):
                 // subscribe again after a pause that doubles while podman
                 // keeps failing at once (doris's review), and stop for good
@@ -370,12 +401,9 @@ pub(crate) fn spawn_sources(hub: &EventHub) {
                 if no_node(&h.state()) && restart_rx.recv().is_err() {
                     return;
                 }
-                let end = stream_lines(
-                    &["exec", MESH_CONTAINER, "ip", "-o", "monitor", "address"],
-                    |_| {
-                        h.publish(read_state());
-                    },
-                );
+                let end = stream_lines(&ADDR_MONITOR_ARGV, |_| {
+                    h.publish(read_state());
+                });
                 if end == StreamEnd::NoPodman {
                     return;
                 }
@@ -400,6 +428,20 @@ mod tests {
     use super::*;
 
     const TS: &str = "2026-12-21T17:00:00.000Z";
+
+    /// 3091-u2in: each source stream ends on its own, because a dead tray
+    /// cannot end it (rootless podman drops the parent-death signal).
+    #[test]
+    fn each_source_stream_bounds_its_own_life() {
+        let ev = events_argv("container=tillandsias-warp");
+        let at = ev.iter().position(|a| *a == "--until");
+        assert_eq!(at.map(|i| ev[i + 1]), Some(STREAM_WINDOW), "{ev:?}");
+        assert_eq!(
+            &ADDR_MONITOR_ARGV[..4],
+            &["exec", MESH_CONTAINER, "timeout", STREAM_WINDOW],
+            "the monitor runs under timeout inside the container"
+        );
+    }
 
     fn parse(line: &str) -> Value {
         assert!(line.ends_with('\n'), "one line: {line:?}");
