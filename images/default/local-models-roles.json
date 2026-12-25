@@ -243,7 +243,7 @@
       "max_resident": 2,
       "_first_turn_why": "Order 2685-jycj, measured on tlatoanis-macbook-air (M5, 16 GB) 2026-12-20: the full first turn was 48,792 tokens and took 606 s to read, on Lemonade's 600 s request timeout (one forge run passed, the next failed with 'CURL error: Timeout was reached'). A 23,142-token prompt took 116 s at ctx 49152, so this profile uses the slim prompt. 49152 leaves room for the conversation after it.",
       "first_turn_prompt": "slim-32k",
-      "first_turn_tokens": 23670,
+      "first_turn_tokens": 23825,
       "chat_ctx_size": 49152,
       "roles": {
         "ROUTER": [],
