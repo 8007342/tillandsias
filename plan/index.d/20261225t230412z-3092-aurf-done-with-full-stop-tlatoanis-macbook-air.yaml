@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: harness-done-token-with-full-stop
+    order: 3092-aurf
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, harness, local-models]
+    related: [2957-d7vr, 2980-spf4, 2764-kezp]
+    title: "A model that ends with \"DONE.\" is re-prompted to the cap and the run is reported as failed"
+    context: |
+      Measured on tlatoanis-macbook-air, 2026-12-25T22:54Z to 23:03Z: a macOS Local Models forge (branch work/2764-zeqr at
+      817017727, Bonsai-8B-gguf, Lemonade 2026.52.0) answered a three-sentence orientation question and ended its text
+      with "DONE.". completion_token in images/default/harness-supervisor.sh accepted only the exact line DONE, so the
+      supervisor continued the session five times, printed fail:harness-idle-continue-exhausted:harness=opencode:attempts=5
+      and exited 4 after 534 s. The replies shown at the end repeat the same answer.
+    next_action: "Accept DONE with one closing full stop or exclamation mark as the whole last line."
+    exit_criteria:
+      - "a last line of DONE. or DONE! stops the run with exit 0 and no continuation"
+      - "a last line that only contains DONE (All DONE., NOT DONE., DONE. Next ...) still continues"
+    verifiable_closure: "litmus:harness-crash-supervision-shape"
+    events:
+      - {type: filed, ts: "2026-12-25T23:04:12Z", host: tlatoanis-macbook-air, summary: "filed with its fix from the operator's Local Models setup"}
