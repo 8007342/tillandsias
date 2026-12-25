@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:git-mirror-service, order:579, order:2373-f26m
 --
 -- test-git-mirror-existing-volume-hardening.lua — the mirror entrypoint upgrades a

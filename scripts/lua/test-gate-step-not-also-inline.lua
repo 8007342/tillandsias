@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2267-6ss8
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- inputs: scripts/lua/check-gate-step-not-also-inline.lua scripts/lua/test-gate-step-not-also-inline.lua build.sh scripts/gate-steps.d/

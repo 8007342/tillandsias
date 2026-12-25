@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:371, order:606-vaua, order:640-iujb, order:720-bmm9, order:730-j26z, order:768-9eut, order:1038-d7vw, order:2899-pgj3, order:2900-88fw
 -- @env FRESHNESS_SEED FRESHNESS_THRESHOLD_DAYS FRESHNESS_FIXTURE_DIR
 --

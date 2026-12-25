@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, plan 1325-ygq5 (family), 1329-m8dk (discovery)
 --
 -- census-litmus-reachability.lua — PORTED from census-litmus-reachability.sh

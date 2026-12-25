@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env XDG_CACHE_HOME HOME TILLANDSIAS_DAILY_MAINTENANCE_MARKER TILLANDSIAS_DAILY_MAINTENANCE_TODAY TILLANDSIAS_HOST_KIND
 -- @trace order:801-qasc, order:719-546b-3, order:895-j8ag, order:2674-49rr
 -- @trace spec:methodology-accountability

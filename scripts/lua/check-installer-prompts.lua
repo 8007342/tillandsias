@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1560-g5d9, spec:host-state-lifecycle
 -- @env TILLANDSIAS_INSTALLER_PROMPT_ROOT
 -- @read-env TILLANDSIAS_INSTALLER_PROMPT_ROOT

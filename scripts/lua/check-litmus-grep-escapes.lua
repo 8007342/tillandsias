@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:901-jtvi, order:1637-5765
 --
 -- check-litmus-grep-escapes.lua — refuse regex escapes GNU grep does not

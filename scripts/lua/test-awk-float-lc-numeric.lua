@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1254-fdsu, order:2278-x4tw, order:1587-qqzs, order:2899-pgj3
 -- @env PATH TILLANDSIAS_AWKLC_PIDFILE
 --

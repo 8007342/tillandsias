@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:963-pdrp, spec:forge-environment-discoverability, order:2328-r8qf
 --

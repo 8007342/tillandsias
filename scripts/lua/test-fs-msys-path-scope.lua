@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2453-ap8y
 --
 -- test-fs-msys-path-scope.lua — the fs verbs accept a path under the repo in

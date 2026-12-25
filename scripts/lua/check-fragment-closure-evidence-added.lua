@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PWD TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_CLOSURE_EVIDENCE_BASE TILLANDSIAS_GATE_DIFF_BASE
 -- @trace spec:ci-release, order:686-7qcm, order:702-68zj, order:1024-c3h3
 --

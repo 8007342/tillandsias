@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1261-bn7v, order:1310-7apk, order:1458-8y85, order:2285-cbtf, spec:ci-release
 -- @env TILLANDSIAS_FRAG_DIR TILLANDSIAS_ORIGIN_REF TILLANDSIAS_APPEND_FOLD_DEADLINE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

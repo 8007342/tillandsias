@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:methodology-accountability, order:690-2kwd, order:943-3xyf, order:1834-ujsf, order:2897-2rvb
 -- @env PATH HOME XDG_STATE_HOME TILLANDSIAS_DELEGATE_STATE TILLANDSIAS_DELEGATE_LEDGER_GLOB TILLANDSIAS_AGENT_ID TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:default-image, order:2067-faum
 -- @env PATH
 -- @env TILLANDSIAS_FORGE_LANG_PATH

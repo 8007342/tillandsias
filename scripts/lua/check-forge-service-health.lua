@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_HOST_KIND FORGE_SERVICE_HEALTH_CHECK_DIR HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy VAULT_ADDR VAULT_CACERT VAULT_TOKEN_FILE CURL_CA_BUNDLE SSL_CERT_FILE
 -- @trace spec:default-image, order:1561-47a8
 --

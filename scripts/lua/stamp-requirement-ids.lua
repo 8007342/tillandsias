@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:spec-traceability, spec:methodology-accountability, order:976-suab, order:2625-cec7
 -- @env TILLANDSIAS_SPEC_ROOT TILLANDSIAS_SPEC_GLOB PATH
 --

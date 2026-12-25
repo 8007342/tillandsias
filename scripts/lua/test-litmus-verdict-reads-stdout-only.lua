@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1268-fx87, order:1252-fg9e, spec:ci-release
 --
 -- test-litmus-verdict-reads-stdout-only.lua — a litmus step's verdict is read

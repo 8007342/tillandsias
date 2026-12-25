@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, order:1323-5taw, order:1565-qtuk, order:2367-d5gx
 --
 -- test-installer-probes-by-attempt-not-by-help.lua — install-windows.ps1 decides whether the tray

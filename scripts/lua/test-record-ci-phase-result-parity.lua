@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace spec:ci-release, order:2741-u47a, order:1185-9qx6
 --

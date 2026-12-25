@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:3089-mqpc, order:2118-tpmy, spec:ci-release
 -- inputs: scripts/land-queue.sh scripts/hooks/pre-push-no-stale-base-revert.sh lib/lua/common/land_queue_fixture.lua lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME TMPDIR

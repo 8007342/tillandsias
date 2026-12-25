@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- inputs: openspec/litmus-tests/litmus-lww-channel-fields-alias.yaml plan/index.yaml scripts/lua/check-fragment-status-loss.lua scripts/lua/check-litmus-mutation-arms-mutate.lua scripts/lua/test-litmus-item-opener-refused.lua scripts/plan-binary-probe.sh scripts/run-litmus-test.sh scripts/test-gate-stamp-memoization.sh lib/lua/common/ crates/tillandsias-plan/
 -- @trace order:1059-pb2j, order:2310-eji3

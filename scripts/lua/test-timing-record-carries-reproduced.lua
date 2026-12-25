@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1242-4x53, spec:methodology-accountability
 -- A timing record says whether a failure REPRODUCED, when its caller knows. On 2026-09-17 both
 -- failures in a red release tier passed on re-run, and the log had no field to say so.

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_DNS_FIXTURE_NET
 -- @trace spec:git-mirror-service, order:659-8faj, order:2368-efqj
 --

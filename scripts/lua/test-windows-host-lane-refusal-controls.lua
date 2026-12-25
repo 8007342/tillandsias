@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:init-command, order:1276-2hc6, order:2306-3hr6
 -- test-windows-host-lane-refusal-controls.lua (ported from the .sh): the two
 -- sabotages that show scripts/lua/test-windows-host-lane-refusal.lua goes red

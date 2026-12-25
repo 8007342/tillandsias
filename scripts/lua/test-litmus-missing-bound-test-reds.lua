@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1049-s35z, order:1083-gzqj, order:2327-ahqf
 --
 -- test-litmus-missing-bound-test-reds.lua — a name bound in litmus-bindings.yaml whose FILE is

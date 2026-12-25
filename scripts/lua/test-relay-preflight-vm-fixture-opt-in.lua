@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2399-vsok
 --
 -- test-relay-preflight-vm-fixture-opt-in.lua — the relay preflight never runs a

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2083-6k44
 -- @env PATH
 -- test-cheatsheet-hook-phases-scoped.lua — the pre-commit hook's two cheatsheet

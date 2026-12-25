@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:905-wjfj, order:2375-ch7i
 --
 -- test-expire-claims-list-live-rows.lua — `expire-claims --list-live` NAMES every

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1473-scdq, order:1472-3d29, order:2242-rspn, spec:methodology-accountability
 -- @env TILLANDSIAS_RUST_PIN_BASE TILLANDSIAS_GATE_DIFF_BASE
 --

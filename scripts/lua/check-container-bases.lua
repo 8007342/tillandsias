@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:default-image, spec:inference-container, spec:browser-isolation-core, spec:browser-isolation-framework, spec:proxy-container, spec:git-mirror-service, spec:web-image, spec:subdomain-routing-via-reverse-proxy, order:2067-dwqd
 --
 -- check-container-bases.lua — enforce container base-image policy. Ported

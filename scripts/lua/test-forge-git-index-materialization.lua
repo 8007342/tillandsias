@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace spec:git-mirror-service, spec:forge-hot-cold-split, spec:litmus-framework, order:425, order:2288-s2na
 --

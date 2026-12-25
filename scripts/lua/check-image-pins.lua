@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1716-t2gi, order:1637-5765
 -- @env TILLANDSIAS_IMAGE_PINS_SCAN_ROOT
 -- @read-env TILLANDSIAS_IMAGE_PINS_SCAN_ROOT

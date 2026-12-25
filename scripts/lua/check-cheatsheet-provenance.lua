@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:2080-kkki, order:588-8mh8, spec:cheatsheet-source-layer
 --

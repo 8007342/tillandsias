@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2685-3262 spec:inference-policy-router
 -- @env RENDER_CAP RENDER_OVERLAY RENDER_OUT RENDER_NOW
 --

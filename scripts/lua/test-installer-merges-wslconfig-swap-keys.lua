@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1339-r9xv, order:1560-uam3, spec:wsl-runtime
 -- @env PATH SystemRoot TEMP TMP USERPROFILE LOCALAPPDATA TILLANDSIAS_INSTALLER_SRC
 --

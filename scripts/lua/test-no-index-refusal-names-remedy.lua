@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2889-t2mk, spec:forge-environment-discoverability
 --
 -- test-no-index-refusal-names-remedy.lua — macuahuitl's 2026-12-16 Local

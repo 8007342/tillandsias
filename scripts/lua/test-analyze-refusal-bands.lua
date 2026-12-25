@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2699-7r59, order:821-73es
 -- @env PATH HOME
 -- inputs: scripts/lua/analyze-refusal-bands.lua scripts/refusal-calibration/results-wide-579-nomic.tsv lib/lua/common/
