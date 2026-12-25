@@ -918,6 +918,60 @@ fn stage_env_preauthorises(
 }
 
 /// Classify one raw Bash-tool command.
+/// ORDER 3073-2eep: in a FORGE, reading the plan, specs or docs with grep, rg
+/// or cat is steered to the expert tools, which answer with citations. Returns
+/// the path that matched. Never fires under a dependency tree (.lake/,
+/// node_modules/, target/, vendor/, .git/), where no tool covers the files.
+/// Words after a `#` are a comment, not arguments.
+fn expert_tool_first(argv: &[String]) -> Option<String> {
+    let prog = cp::program_name(argv.first()?);
+    if !matches!(prog.as_str(), "grep" | "egrep" | "fgrep" | "rg" | "cat") {
+        return None;
+    }
+    const DEPS: [&str; 5] = [".lake/", "node_modules/", "target/", "vendor/", ".git/"];
+    const STEERED: [&str; 4] = ["plan/", "openspec/", "cheatsheets/", "research/"];
+    let mut hit = None;
+    for w in argv.iter().skip(1) {
+        if w.starts_with('#') {
+            break;
+        }
+        if w.starts_with('-') {
+            continue;
+        }
+        // Only project-relative paths: an absolute or ~ path (a skill.s SKILL.md,
+        // a file outside the checkout) is nothing the expert tools index.
+        if w.starts_with('/') || w.starts_with('~') || w.starts_with('$') {
+            continue;
+        }
+        let p = w.trim_start_matches("./");
+        if DEPS
+            .iter()
+            .any(|d| p.starts_with(d) || p.contains(&format!("/{d}")))
+        {
+            return None;
+        }
+        let dir = format!("{}/", p.trim_end_matches('/'));
+        if hit.is_none()
+            && (STEERED
+                .iter()
+                .any(|s| dir.starts_with(s) || p.contains(&format!("/{s}")))
+                || p.ends_with(".md"))
+        {
+            hit = Some(w.clone());
+        }
+    }
+    hit
+}
+
+/// The `# no-tool: <reason>` escape for [`expert_tool_first`]: the reason, when
+/// the command's last line ends with one that is not empty.
+fn no_tool_reason(cmd: &str) -> Option<String> {
+    let last = cmd.trim_end().lines().last()?;
+    let at = last.rfind("# no-tool:")?;
+    let reason = last[at + "# no-tool:".len()..].trim();
+    (!reason.is_empty()).then(|| reason.to_string())
+}
+
 pub fn classify(cmd: &str, ctx: &Context) -> Classification {
     if let Some(t) = token_literal(cmd) {
         return Classification::deny(
@@ -970,6 +1024,7 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
 
     // Per stage: shell strings, then the policy floor's classes.
     let mut ask: Option<Classification> = None;
+    let mut no_tool: Option<String> = None;
     for p in &lexed.pipelines {
         for stage in p {
             if let Some(how) = string_crosses_boundary(stage) {
@@ -1002,6 +1057,24 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
                     ),
                     "never merge: give the user the PR URL and let them press Merge in the GitHub web UI",
                 );
+            }
+            if ctx.host_kind == cp::HostKind::Forge
+                && let Some(path) = expert_tool_first(&argv)
+            {
+                // DRAFT (3073-2eep): agent-facing wording awaits the operator's OK.
+                match no_tool_reason(cmd) {
+                    Some(reason) => no_tool = Some(reason),
+                    None => {
+                        return Classification::deny(
+                            "expert-tool-first",
+                            &format!(
+                                "`{}` reads {path} by hand; the forge's expert tools answer that with citations and a freshness check",
+                                cp::program_name(&argv[0])
+                            ),
+                            "ask instead: plan_answer or plan_query for the plan, spec_answer for openspec specs, experts_retrieve for code, docs and cheatsheets. If no tool covers this, end the command with `# no-tool: <reason>` and it runs (the reason is logged)",
+                        );
+                    }
+                }
             }
             // A plain shell string is the bridge's business only in shape 6.
             if cp::is_shell_string_call(&argv) {
@@ -1099,7 +1172,17 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
             }
         }
     }
-    ask.unwrap_or_else(Classification::allow)
+    if let Some(a) = ask {
+        return a;
+    }
+    match no_tool {
+        // Logged under its reason, so the escape stays visible (3073-2eep).
+        Some(reason) => Classification {
+            rule: format!("no-tool:{reason}"),
+            ..Classification::allow()
+        },
+        None => Classification::allow(),
+    }
 }
 
 /// The context the hook runs in: cwd from the hook input, host kind from the
@@ -1303,6 +1386,72 @@ mod tests {
         }
     }
 
+    // ── order 3073-2eep: plan/spec/docs reads go through the expert tools ──
+    fn forge() -> Context {
+        Context {
+            host_kind: cp::HostKind::Forge,
+            ..ctx()
+        }
+    }
+
+    #[test]
+    fn a_forge_grep_over_the_plan_is_steered_to_the_expert_tools() {
+        for cmd in [
+            "grep -rn foo plan/",
+            "rg 'Direction' plan/index.yaml",
+            "cat openspec/specs/x/spec.md",
+            "grep -n bar cheatsheets/a.md research/b.txt",
+            "cat README.md",
+            "git log -1 && grep -c x docs/notes.md",
+        ] {
+            let c = classify(cmd, &forge());
+            assert_eq!(c.rule, "expert-tool-first", "{cmd}");
+            assert_eq!(c.verdict, Verdict::Deny, "{cmd}");
+            let r = c.remedy.unwrap_or_default();
+            assert!(
+                r.contains("plan_answer")
+                    && r.contains("spec_answer")
+                    && r.contains("experts_retrieve"),
+                "{r}"
+            );
+            assert!(r.contains("# no-tool:"), "{r}");
+        }
+    }
+
+    #[test]
+    fn the_no_tool_comment_lets_it_through_and_names_its_reason() {
+        let c = classify(
+            "grep -rn foo plan/  # no-tool: counting lines for a report",
+            &forge(),
+        );
+        assert_eq!(c.verdict, Verdict::Allow);
+        assert_eq!(c.rule, "no-tool:counting lines for a report");
+        // An empty reason is not an escape.
+        assert_eq!(
+            classify("grep -rn foo plan/ # no-tool:", &forge()).rule,
+            "expert-tool-first"
+        );
+    }
+
+    #[test]
+    fn dependency_trees_other_tools_and_bare_metal_are_never_steered() {
+        for cmd in [
+            "grep -rn Gronwall .lake/packages/mathlib/",
+            "rg foo node_modules/x/README.md",
+            "grep -rn foo target/doc/x.md",
+            "grep -rn foo src/",
+            "sed -n 1,5p plan/index.yaml",
+            "ls plan/",
+            "cat ~/.claude/skills/x/SKILL.md",
+            "cat /home/forge/.config-overlay/notes.md",
+        ] {
+            assert_eq!(classify(cmd, &forge()).verdict, Verdict::Allow, "{cmd}");
+        }
+        assert_eq!(
+            classify("grep -rn foo plan/", &ctx()).verdict,
+            Verdict::Allow
+        );
+    }
     #[test]
     fn heredoc_quoting_decides() {
         let bad = "cat > f <<EOF\nrun `openspec init` now\nEOF\n";
