@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1244-9dx3, order:1426-cb6g, order:2105-mlua, spec:macos-tray-build-and-release
 --
 -- test-install-macos-tray-stop.lua — install-macos.sh stops a running tray by

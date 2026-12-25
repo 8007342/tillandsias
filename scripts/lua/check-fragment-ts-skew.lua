@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_FRAGMENT_TS_SKEW_LIMIT TILLANDSIAS_FRAGMENT_PARSE_BASE TILLANDSIAS_GATE_DIFF_BASE
 -- @trace spec:ci-release, order:1313-w78k, order:2124-mwzr
 --

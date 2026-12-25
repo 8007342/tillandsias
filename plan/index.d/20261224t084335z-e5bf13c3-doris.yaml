@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: router-socket-fixtures-use-a-named-pipe-on-windows
+    order: 3079-2ykj
+    status: in_progress
+    kind: fix
+    priority: p3
+    desired_release: v0.5
+    pickup_role: worker
+    capability_tags: [router, windows, fixtures]
+    claimed_by: doris
+    title: "The router's socket fixtures use a named pipe on Windows"
+    context: |
+      test-router-curated-emit and test-router-decision-span fail on Windows trunk: their stub tray listens on
+      ./<name>.sock, but node's local sockets on Windows are named pipes and need a path in the named-pipe namespace, so the listen
+      fails silently and the router logs "not sent (ENOENT)". Found in doris's review of 3078-w3gb; the coordinator
+      asked for a pipe path on MINGW/MSYS rather than a skip.
+    next_action: "On MINGW/MSYS give the stub tray and OPENCODE_ROUTER_METRICS_SOCKET the same named-pipe path (the pipe namespace) in both fixtures."
+    exit_criteria:
+      - "both fixtures pass natively on Windows; on today's code they fail every socket arm"
+      - "on Linux they still use the relative ./<name>.sock path"
+    verifiable_closure: "litmus:router-decision-span"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-24T08:43:35Z", host: doris, summary: "filed at macuahuitl-fedora's request after the 3078-w3gb review"}

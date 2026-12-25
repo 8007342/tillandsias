@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1443-fpck, order:2355-ncuh, spec:command-policies
 --
 -- test-fixture-git-dir-scope.lua — under regime=fixture a fixture cannot write into the

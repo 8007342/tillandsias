@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1118-zvai, order:972-a8vh, spec:enclave-network
 --

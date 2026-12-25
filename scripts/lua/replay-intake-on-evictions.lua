@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2249-tif9, order:2248-zcqh
 --
 -- replay-intake-on-evictions.lua — ask, for every head the full gate EVICTED,

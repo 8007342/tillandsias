@@ -705,29 +705,75 @@ pub fn judge_merge(t: &MergeTarget, lookup: Result<String, String>) -> Option<Cl
     }
 }
 
-/// The hook's resolution: run `gh` (bounded by `timeout 10`) for each merge
+/// How long the hook waits for `gh` to resolve a pull request's head.
+pub const MERGE_LOOKUP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Run `cmd` with stdin closed and return its stdout, or an error when it cannot
+/// start, exits non-zero, or is still running at `deadline` (then it is killed).
+/// The deadline is kept here, not by an external `timeout`: on Windows that name
+/// resolves to System32's TIMEOUT.EXE, a pause command that rejects the
+/// arguments, so every lookup failed and every merge was refused (3061-kvuj).
+pub fn run_bounded(
+    mut cmd: std::process::Command,
+    deadline: std::time::Duration,
+) -> Result<String, String> {
+    use std::io::Read;
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut out = child.stdout.take().expect("piped stdout");
+    let mut err = child.stderr.take().expect("piped stderr");
+    let out_t = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = out.read_to_end(&mut b);
+        b
+    });
+    let err_t = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = err.read_to_end(&mut b);
+        b
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(st) => break st,
+            None if start.elapsed() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "no answer within {} s; stopped",
+                    deadline.as_secs()
+                ));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    };
+    let stdout = out_t.join().unwrap_or_default();
+    let stderr = err_t.join().unwrap_or_default();
+    if !status.success() {
+        return Err(format!(
+            "exited {} {}",
+            status.code().map_or("by signal".into(), |c| c.to_string()),
+            String::from_utf8_lossy(&stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
+/// The hook's resolution: run `gh` (bounded by MERGE_LOOKUP_DEADLINE) for each merge
 /// target and judge it. `gh_program` is `gh` in production.
 pub fn resolve_merges(cmd: &str, gh_program: &str) -> Option<Classification> {
     for t in merge_targets(cmd) {
         let lookup = match merge_lookup_argv(&t) {
             None => Err("the command does not name the pull request literally".to_string()),
-            Some(argv) => match std::process::Command::new("timeout")
-                .arg("10")
-                .arg(gh_program)
-                .args(&argv)
-                .stdin(std::process::Stdio::null())
-                .output()
-            {
-                Err(e) => Err(format!("gh: {e}")),
-                Ok(o) if !o.status.success() => Err(format!(
-                    "gh exited {} {}",
-                    o.status
-                        .code()
-                        .map_or("by signal".into(), |c| c.to_string()),
-                    String::from_utf8_lossy(&o.stderr).trim()
-                )),
-                Ok(o) => Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
-            },
+            Some(argv) => {
+                let mut c = std::process::Command::new(gh_program);
+                c.args(&argv);
+                run_bounded(c, MERGE_LOOKUP_DEADLINE).map_err(|e| format!("gh: {e}"))
+            }
         };
         if let Some(c) = judge_merge(&t, lookup) {
             return Some(c);
@@ -1196,6 +1242,56 @@ pub fn status_counts(workspace: &Path) -> (usize, usize, usize, usize) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    fn shell(script: &str) -> std::process::Command {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", script]);
+        c
+    }
+    #[cfg(not(windows))]
+    fn shell(script: &str) -> std::process::Command {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", script]);
+        c
+    }
+
+    #[test]
+    fn run_bounded_returns_stdout_without_an_external_timeout() {
+        let out = super::run_bounded(shell("echo headref"), std::time::Duration::from_secs(10))
+            .expect("a fast command answers");
+        assert_eq!(out.trim(), "headref");
+    }
+
+    #[test]
+    fn run_bounded_reports_a_non_zero_exit() {
+        let e =
+            super::run_bounded(shell("exit 3"), std::time::Duration::from_secs(10)).unwrap_err();
+        assert!(e.starts_with("exited 3"), "{e}");
+    }
+
+    #[test]
+    fn run_bounded_stops_a_command_past_its_deadline() {
+        #[cfg(windows)]
+        let slow = shell("ping -n 30 127.0.0.1 >NUL");
+        #[cfg(not(windows))]
+        let slow = shell("sleep 30");
+        let t = std::time::Instant::now();
+        let e = super::run_bounded(slow, std::time::Duration::from_secs(1)).unwrap_err();
+        assert!(e.contains("no answer within 1 s"), "{e}");
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_missing_gh_still_fails_closed() {
+        let c = super::resolve_merges("gh pr merge 4", "gh-that-does-not-exist-3061")
+            .expect("an unresolvable lookup must classify");
+        assert_eq!(c.token, "refused:bash-policy:no-agent-merge");
+    }
+
     use super::*;
 
     fn ctx() -> Context {

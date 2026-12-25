@@ -1623,8 +1623,12 @@ fi
 # reason vocabulary (CLOSED set — never an ad-hoc string, never an ambiguous
 # "may still be building"):
 #   no-checkout    the expected project checkout is not a directory
-#   no-plan-crate  this project has no crates/tillandsias-plan (most projects)
+#   no-plan-crate  this project has no crates/tillandsias-plan AND the image's
+#                  own binary cannot serve. Most projects have no crate: with a
+#                  working image binary they are plainly `ready` (3073-dxh5)
 #   no-cargo       cargo is not on PATH in this image
+#   low-memory     MemTotal is under FORGE_EXPERTS_BUILD_MIN_MEM_MB, so no build is
+#                  started; the image's own binary keeps serving (2764-kezp)
 #   build-failed   cargo build returned non-zero
 #   build-timeout  cargo build exceeded FORGE_EXPERTS_BUILD_TIMEOUT
 #   binary-missing cargo succeeded but produced no artifact
@@ -2013,7 +2017,11 @@ start_forge_experts_async() {
         # CPU (measured: ~2min GPU, ~60min CPU cold; 0.05s warm) and nothing
         # else in this lane depends on it. Needs the tillandsias-plan binary
         # ensure_forge_experts just installed.
+        # ORDER 3073-254s: the HEAD before the build, so a commit made during a
+        # long cold build is caught on the follower's first tick.
+        _si_head="$(git -C "$(_forge_spec_index_project_dir)" rev-parse HEAD 2>/dev/null || true)"
         ensure_forge_spec_index >>/tmp/forge-lifecycle.log 2>&1 || true
+        follow_forge_spec_index_head "$_si_head" >>/tmp/forge-lifecycle.log 2>&1 || true
     ) &
     return 0
 }
@@ -2090,6 +2098,9 @@ _forge_spec_index_root_for_session() {
 # come from, keyed how), recorded on the packet as the open half.
 ensure_forge_spec_index() {
     local project_dir ensure generic ep model deadline models rc verdict
+    # Same resolution as _forge_spec_index_project_dir, written out because
+    # fixtures cut this function alone (test-forge-spec-index-follows-head
+    # arm 7 holds the two equal).
     project_dir=""
     if [ -n "${TILLANDSIAS_PROJECT:-}" ]; then
         project_dir="/home/forge/src/${TILLANDSIAS_PROJECT}"
@@ -2179,6 +2190,101 @@ ensure_forge_spec_index() {
         verdict="$(bash "$ensure" 2>>/tmp/forge-lifecycle.log)" || rc=$?
     fi
     echo "[spec-index] ${verdict:-no-verdict} (rc=${rc}, root=${FORGE_SPEC_INDEX_ROOT:-unset})"
+    return 0
+}
+
+# _forge_spec_index_project_dir — the checkout the spec index is built from:
+# the launched project, else the shell's cwd. One definition for the build
+# and the follower below. ensure_forge_spec_index spells the same rule out
+# inline; test-forge-spec-index-follows-head arm 7 holds them equal.
+_forge_spec_index_project_dir() {
+    if [ -n "${TILLANDSIAS_PROJECT:-}" ]; then
+        printf '%s\n' "/home/forge/src/${TILLANDSIAS_PROJECT}"
+    else
+        printf '%s\n' "$PWD"
+    fi
+}
+
+# follow_forge_spec_index_head <head-before-the-first-build> — ORDER 3073-254s.
+# The launch builds the index once, so every commit after it was invisible to
+# experts_retrieve: lean-forge's index sat 4 to 10 commits behind HEAD all
+# day (2026-12-23). The post-commit refresh hook cannot carry this: a project
+# with its own core.hooksPath shadows it, and it exits at once without
+# plan/index.yaml. So this lane re-runs the build whenever HEAD moves, however
+# the commit was made. A re-run is cheap: the producers are content-addressed
+# and reuse every vector already embedded.
+#
+# EVENTS, NOT A FAST POLL (operator ruling 2026-10-28: events over faster
+# polls; non-real-time means minutes). inotifywait (inotify-tools, in the forge
+# base) watches, none of them recursively: the git dir (HEAD), its logs/ (git
+# appends logs/HEAD on every HEAD move, a branch switch included), the common
+# dir (packed-refs) and the directory holding the current branch's ref (a
+# work/x branch lives in refs/heads/work/). After an event it waits until FORGE_SPEC_INDEX_FOLLOW_DEBOUNCE
+# seconds (default 10) pass with no other, then compares HEAD, so a burst of
+# ref writes is one check and git's lock-file churn with no commit is none.
+# With no inotifywait it checks HEAD every FORGE_SPEC_INDEX_FOLLOW_INTERVAL
+# seconds (default 300). FAIL-SOFT, for the forge's life.
+# FORGE_SPEC_INDEX_FOLLOW=0 turns it off; FORGE_SPEC_INDEX_FOLLOW_WATCHER names
+# the watcher (a fixture seam); FORGE_SPEC_INDEX_FOLLOW_MAX bounds the waits.
+follow_forge_spec_index_head() {
+    local project_dir last head n=0 gd cd ref watcher name inw_pid beat
+    local -a dirs=()
+    if [ "${FORGE_SPEC_INDEX_FOLLOW:-1}" = 0 ]; then
+        echo "[spec-index] follow off (FORGE_SPEC_INDEX_FOLLOW=0)"
+        return 0
+    fi
+    project_dir="$(_forge_spec_index_project_dir)"
+    last="${1:-}"
+    [ -n "$last" ] || last="$(git -C "$project_dir" rev-parse HEAD 2>/dev/null)" || {
+        echo "[spec-index] follow skipped (no-git): ${project_dir} is not a git checkout"
+        return 0
+    }
+    _fsi_check() { # refresh when HEAD moved since the last build
+        head="$(git -C "$project_dir" rev-parse HEAD 2>/dev/null)" || return 0
+        [ "$head" = "$last" ] && return 0 # 3073-254s:compare
+        echo "[spec-index] HEAD moved ${last:0:12} -> ${head:0:12}; refreshing"
+        ensure_forge_spec_index || true
+        last="$head"
+    }
+    # A commit made during the first build is caught before any wait.
+    _fsi_check
+    watcher="${FORGE_SPEC_INDEX_FOLLOW_WATCHER:-inotifywait}"
+    gd="$(git -C "$project_dir" rev-parse --absolute-git-dir 2>/dev/null)" || gd=""
+    cd="$(cd "$project_dir" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd)" || cd=""
+    ref="$(git -C "$project_dir" symbolic-ref -q HEAD 2>/dev/null)" || ref=""
+    [ -d "$gd" ] && dirs+=("$gd")
+    [ -d "$gd/logs" ] && dirs+=("$gd/logs")
+    [ -n "$cd" ] && [ "$cd" != "$gd" ] && dirs+=("$cd")
+    [ -n "$ref" ] && [ -d "$cd/$(dirname "$ref")" ] && dirs+=("$cd/$(dirname "$ref")")
+    if command -v "$watcher" >/dev/null 2>&1 && [ "${#dirs[@]}" -gt 0 ]; then
+        echo "[spec-index] following HEAD of ${project_dir} on events (debounce ${FORGE_SPEC_INDEX_FOLLOW_DEBOUNCE:-10}s)"
+        exec 4< <("$watcher" -m -q -e close_write,moved_to,create,delete --format '%w%f' "${dirs[@]}" 2>/dev/null)
+        inw_pid=$!
+        beat="${FORGE_SPEC_INDEX_FOLLOW_BEAT:-300}"
+        while :; do
+            if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then break; fi
+            n=$((n + 1))
+            if read -r -t "$beat" name <&4; then
+                # Debounce: drain until the tree is quiet, then check once.
+                while read -r -t "${FORGE_SPEC_INDEX_FOLLOW_DEBOUNCE:-10}" name <&4; do :; done
+                _fsi_check
+            elif (( $? <= 128 )); then
+                echo "[spec-index] the watcher ended; checking every ${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-300}s instead"
+                break
+            fi
+        done
+        kill "$inw_pid" 2>/dev/null || true
+        exec 4<&-
+        if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then return 0; fi
+    else
+        echo "[spec-index] following HEAD of ${project_dir} every ${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-300}s (no ${watcher})"
+    fi
+    while :; do
+        if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then break; fi
+        n=$((n + 1))
+        sleep "${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-300}"
+        _fsi_check
+    done
     return 0
 }
 
@@ -2428,9 +2534,17 @@ ensure_forge_experts() {
     crate_dir="$project_dir/crates/tillandsias-plan"
     if [ ! -f "$crate_dir/Cargo.toml" ]; then
         # NOT an error. Forges run on arbitrary projects and most have no plan
-        # crate. Named explicitly so an agent reading the state is never left
-        # guessing whether a build failed or was never applicable.
-        trace_lifecycle "experts" "degraded (no-plan-crate): ${crate_dir}/Cargo.toml absent — this project has no plan expert"
+        # crate: there is nothing to build, and the image's binary is the expert,
+        # so the state is a plain ready (3073-dxh5, operator 2026-12-24). Only
+        # when that binary is missing or cannot answer is the state degraded,
+        # named so a reader never has to guess whether a build failed.
+        local img="${FORGE_IMAGE_PLAN_BIN:-/usr/local/bin/tillandsias-plan}"
+        if _forge_experts_probe_answer_surface "$img"; then
+            trace_lifecycle "experts" "ready (image): this project has no crates/tillandsias-plan — ${img} serves it, nothing to build"
+            _forge_experts_set_state ready
+            return 0
+        fi
+        trace_lifecycle "experts" "degraded (no-plan-crate): ${crate_dir}/Cargo.toml absent and ${img} cannot serve — this project has no plan expert"
         _forge_experts_set_state degraded no-plan-crate
         return 0
     fi
@@ -3449,6 +3563,12 @@ ensure_forge_harnesses() {
         if [ "$bin" = codex ] && ! _lane_wants codex; then
             continue
         fi
+        # 3071-q44e: codex is staged into a new slot, never reinstalled in
+        # the live tree a running codex reads (see codex_stage_refresh).
+        if [ "$bin" = codex ]; then
+            codex_stage_refresh "$npm_bin" || true
+            continue
+        fi
         # A project that pins its openspec CLI (openspec/cli-version) owns the
         # version: ensure_openspec_pinned installs exactly that pin in the
         # foreground and records it here. Refreshing it to @latest behind the
@@ -4454,8 +4574,99 @@ openspec_init_if_absent() {
 }
 
 require_codex() {
+    # 3071-q44e: the promoted slot first; the shared prefix is the first-run
+    # and fallback path.
+    local slot_bin
+    slot_bin="$(codex_slot_root)/current/bin/codex"
+    if [ -x "$slot_bin" ] && codex_code_mode_host_present "$slot_bin"; then
+        CX_BIN="$slot_bin"
+        trace_lifecycle "install" "codex: available ($("$CX_BIN" --version 2>/dev/null || echo 'unknown'), slot $(basename "$(readlink -f -- "$(codex_slot_root)/current")"))"
+        return 0
+    fi
     CX_BIN="$(_require_harness codex "@openai/codex" codex)"
     return 0
+}
+
+# 3071-q44e: codex is refreshed into slots, never in place. npm replaces a
+# package tree even at the same version, and a codex started during that
+# rewrite cannot spawn its code-mode host. The refresh installs @latest into a
+# NEW slot and points `next` at it once it runs; the next launch, before its
+# own refresh starts, points `current` at `next`. A slot is never written once
+# `next` names it, and the two before `current` are kept for a codex still
+# running from one of them.
+codex_slot_root() {
+    printf '%s\n' "${PROJECT_CACHE:-$HOME/.cache/tillandsias-project}/npm/codex"
+}
+
+codex_promote_staged() {
+    local root nxt cur keep d
+    root="$(codex_slot_root)"
+    nxt="$(readlink -- "$root/next" 2>/dev/null)" || return 0
+    [ -n "$nxt" ] && [ -x "$root/$nxt/bin/codex" ] || { rm -f -- "$root/next"; return 0; }
+    cur="$(readlink -- "$root/current" 2>/dev/null)" || cur=""
+    if [ "$nxt" != "$cur" ]; then
+        ln -sfn -- "$nxt" "$root/current.tmp" && mv -fT -- "$root/current.tmp" "$root/current" || return 0
+        trace_lifecycle "harness" "codex: switched to staged $nxt (was ${cur:-the shared prefix})"
+    fi
+    rm -f -- "$root/next"
+    # Keep current and the two newest before it.
+    keep=0
+    for d in $(ls -1dt -- "$root"/slot-* 2>/dev/null); do
+        [ "$(basename "$d")" = "$nxt" ] && continue
+        keep=$((keep + 1))
+        [ "$keep" -le 2 ] || rm -rf -- "$d"
+    done
+    return 0
+}
+
+# codex_stage_refresh <npm-bin> — install @openai/codex@latest into a new slot
+# and name it `next` when it runs and carries its code-mode host. Called under
+# ensure_forge_harnesses' npm-update lock.
+codex_stage_refresh() {
+    local npm_bin="$1" root slot cur have want
+    root="$(codex_slot_root)"
+    mkdir -p -- "$root" || return 1
+    cur="$(readlink -f -- "$root/current" 2>/dev/null)" || cur=""
+    slot="slot-$(date -u +%Y%m%dt%H%M%Sz)-$$"
+    if ! "$npm_bin" install -g --prefix "$root/$slot" --no-audit --no-fund "@openai/codex@latest" >/dev/null 2>&1; then
+        rm -rf -- "${root:?}/$slot"
+        trace_lifecycle "harness" "npm update failed for @openai/codex (non-fatal, using current)"
+        return 1
+    fi
+    IFS= read -r have < <("$root/$slot/bin/codex" --version 2>/dev/null) || have=""
+    if [ -z "$have" ] || ! codex_code_mode_host_present "$root/$slot/bin/codex"; then
+        rm -rf -- "${root:?}/$slot"
+        trace_lifecycle "harness" "@openai/codex@latest staged slot failed its probe (${have:-no --version}); keeping current"
+        return 1
+    fi
+    if [ -n "$cur" ] && [ -x "$cur/bin/codex" ]; then
+        IFS= read -r want < <("$cur/bin/codex" --version 2>/dev/null) || want=""
+        if [ "$have" = "$want" ]; then
+            rm -rf -- "${root:?}/$slot"
+            trace_lifecycle "harness" "codex: current is already $have"
+            return 0
+        fi
+    fi
+    ln -sfn -- "$slot" "$root/next.tmp" && mv -fT -- "$root/next.tmp" "$root/next"
+    trace_lifecycle "harness" "codex: staged $have as $slot; the next launch switches to it"
+}
+
+# codex_code_mode_host_present <codex-bin> — 0 when the @openai/codex install
+# that <codex-bin> runs carries its platform package's musl code-mode host,
+# which codex runs every shell command through (3071-q44e). npm nests the
+# platform package under the package or hoists it beside it; both are looked
+# at. A binary outside an npm @openai/codex package cannot be judged and
+# answers 0: the run reports its own error.
+codex_code_mode_host_present() {
+    local real pkg
+    real="$(readlink -f -- "$1" 2>/dev/null)" || return 0
+    case "$real" in
+        */node_modules/@openai/codex/*) pkg="${real%%/node_modules/@openai/codex/*}/node_modules/@openai/codex" ;;
+        *) return 0 ;;
+    esac
+    compgen -G "$pkg/node_modules/@openai/codex-linux-*/vendor/*-unknown-linux-musl/bin/codex-code-mode-host" >/dev/null && return 0
+    compgen -G "${pkg%/codex}/codex-linux-*/vendor/*-unknown-linux-musl/bin/codex-code-mode-host" >/dev/null && return 0
+    return 1
 }
 
 # require_antigravity: install the Antigravity CLI (agy) if absent. Unlike the

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2777-8kch
 --
 -- test-common-git.lua — common.git keeps git's answer (false) apart from no

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH TMPDIR TEMP TMP SystemRoot
 -- @trace order:1287-h6qn, order:1925-ided, order:2367-d5gx
 --

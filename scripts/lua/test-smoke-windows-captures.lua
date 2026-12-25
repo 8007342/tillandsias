@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2781-9dke
 --
 -- test-smoke-windows-captures.lua — the smoke runbook's PowerShell reads what it downloads and runs.

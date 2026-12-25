@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2456-lrly, order:2587-rbsy
 -- @env LEMONADE_RELAY_FIXTURE_FILE
 -- check-lemonade-relay-policy.lua: the forge -> host Lemonade relay keeps its

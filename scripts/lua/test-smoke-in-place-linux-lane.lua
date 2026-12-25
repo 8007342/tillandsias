@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2788-ruqk, order:2629-ckw5
 -- inputs: skills/smoke-curl-install-and-test-e2e/SKILL.md lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH

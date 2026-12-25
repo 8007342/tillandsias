@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1310-rec6, order:2234-gmmc
 --
 -- test-mirror-relay-state.lua — images/git/publish-relay-state.sh decides

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2282-peuy, order:917-6iwv, order:2888-8r8n
 --
 -- test-expert-accuracy-record-shape.lua — the negative controls of

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:606-vaua, order:768-9eut, order:1038-d7vw, order:2899-pgj3
 --
 -- test-freshness-inventory.lua — scripts/lua/freshness-inventory.lua classifies every

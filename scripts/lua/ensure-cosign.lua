@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, order:1324-ujvb, order:2890-myhr
 -- @env HOME TILLANDSIAS_COSIGN_CACHE TILLANDSIAS_BUILDER_TOOLBOX
 -- @env-profile net-egress toolbox

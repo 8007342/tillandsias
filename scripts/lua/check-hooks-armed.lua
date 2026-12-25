@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1255-s4im
 -- @env PWD TILLANDSIAS_HOOKS_CHECK_ROOT
 --

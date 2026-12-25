@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2789-ecby, order:2792-7j8a
 -- inputs: scripts/lua/select-work-batch.lua scripts/fixtures/select-work-batch-recorded.txt scripts/plan-binary-probe.sh scripts/agent-identity.sh lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN

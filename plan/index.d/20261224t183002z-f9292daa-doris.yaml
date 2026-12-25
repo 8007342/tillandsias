@@ -1,0 +1,49 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: queue-status-names-the-memory-figures-behind-a-memory-hold
+    order: 3082-ysgb
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.5
+    pickup_role: worker
+    capability_tags: [job-queue, local-models]
+    claimed_by: doris
+    title: "queue.status names the need, available, reserved and floor figures behind a memory hold"
+    context: |
+      Relayed by macuahuitl-fedora 2026-12-24: lean-forge's heavy ticket held with holding=memory and nothing said
+      why, so the forge could not tell a too-big job from a busy host. job_queue.rs's blocked_by computes the
+      figures (the job's reserve, MemAvailable less recent admissions' reserves, the floor) and drops them.
+    next_action: "Keep the figures on the job when it is held for memory and add them to status_json."
+    exit_criteria:
+      - "a ticket held for memory shows need, available, reserved and floor in GiB in queue.status; today it shows only holding=memory"
+    unscoreable: "unpinnable-until-the-guard-exists (litmus-job-queue-memory-hold-figures.yaml, written with the fix)"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-24T18:30:02Z", host: doris, summary: "filed at macuahuitl-fedora's request after lean-forge's heavy ticket held without a reason"}
+  - packet_id: lean-could-not-run-is-told-apart-from-a-lean-rejection
+    order: 3084-rmab
+    status: ready
+    kind: fix
+    priority: p2
+    desired_release: v0.5
+    pickup_role: worker
+    capability_tags: [lean, toolchain, forge]
+    title: "A Lean call that never ran is told apart from a proof Lean rejected, by exit status and in the docs"
+    context: |
+      Measured by lean-forge on macuahuitl 2026-12-24, relayed by macuahuitl-fedora: under memory pressure the
+      lean path answered runtime_busy and refused:lean:host-toolchain-unavailable, and a caller reading only the
+      exit status counted two kernel-checked proofs as rejected. images/default/cli/lean refuses with exit 69
+      (EX_UNAVAILABLE) and a refused:lean:<reason> line; a Lean failure exits 1. But 69 is also passed through
+      from the host lane (line 110), the runtime_busy path's status needs checking, and no doc says "69 means it
+      never ran, not a rejection". lean-forge fixed its own side.
+    next_action: "Check every could-not-run path of lean (shim refusals, host lane runtime_busy, toolchain_exec) exits one could-not-run status that a Lean failure cannot produce, and state it in the lean cheatsheet and tool text (DRAFT for the operator)."
+    exit_criteria:
+      - "runtime_busy and every refused:lean:<reason> exit with the could-not-run status, and a rejected proof never does"
+      - "the lean docs name that status as 'never ran: retry, not a rejection'"
+    unscoreable: "unpinnable-until-the-guard-exists (litmus-lean-could-not-run-exit-status.yaml, written with the fix)"
+    notes: |
+      size: S. Agent-facing wording needs the operator's OK.
+    events:
+    - {type: filed, ts: "2026-12-24T19:07:16Z", host: doris, summary: "filed at macuahuitl-fedora's request"}

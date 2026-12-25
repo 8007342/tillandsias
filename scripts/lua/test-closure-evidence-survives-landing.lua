@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1024-c3h3, order:2208-vxb6
 -- inputs: build.sh images/default/lib-common.sh README.md scripts/check-plan-binary-current.sh scripts/lua/check-resumable-claim-dirt.lua scripts/lua/check-stranded-in-progress.lua scripts/cycle-preflight.sh scripts/lua/check-fragment-closure-evidence-added.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/plan-binary-probe.sh scripts/lua/regenerate-cheatsheet-index.lua scripts/lua/select-work-batch.lua scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
 --

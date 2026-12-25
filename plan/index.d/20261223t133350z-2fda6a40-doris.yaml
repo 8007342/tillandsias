@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: fixture-red-outside-gate-uv-venv-survives-forge-replacement
+    event:
+      type: note
+      ts: "2026-12-23T13:33:50Z"
+      agent_id: windows-doris-claude-20261223t133350z
+      host: doris
+      summary: |-
+        Not a red on trunk in this regime: the build VM has no uv, so trunk and #2759 both report could-not-run (rc=3). #2759 makes the fixture find uv in ~/.local/bin or ~/.cargo/bin when PATH lacks it; I could not reproduce the uv-installed host that reported rc=3.

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:785-ibu9, order:1588-bzre
 --
 -- test-slowest-span-marker.lua — PORTED from test-slowest-span-marker.sh

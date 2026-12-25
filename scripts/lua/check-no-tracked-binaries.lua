@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1087-h2z9, order:2118-9mk4
 --
 -- check-no-tracked-binaries.lua — PORTED from check-no-tracked-binaries.sh

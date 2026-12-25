@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1158-y3ad, order:1156-eif4, order:980-ja2m, order:2369-8vq3
 --
 -- test-lww-channel-consumers.lua — every reader of the LWW channel reads BOTH spellings, `status:` and

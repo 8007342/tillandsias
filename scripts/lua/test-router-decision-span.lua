@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:2722-eyvg, order:2724-v2qd, order:2930-frvk, spec:inference-policy-router
 --
@@ -117,6 +118,15 @@ fs.write(REL .. "/tray.mjs", table.concat({
 }, "\n") .. "\n")
 
 local base = 20000 + (time.now_ms() % 15000)
+-- 3079-2ykj: on Windows node's local sockets are named pipes, which need a path
+-- in the pipe namespace; a ./name.sock listen fails there. Elsewhere the short
+-- relative path stays (sun_path, 2793-69kq). Unique per run through `base`.
+local WIN = ((proc.run({ argv = { "uname", "-s" }, timeout_ms = 10000 }).stdout or ""):upper():find("MINGW")
+    or (proc.run({ argv = { "uname", "-s" }, timeout_ms = 10000 }).stdout or ""):upper():find("MSYS")) ~= nil
+local function S(name)
+    if WIN then return "\\\\.\\pipe\\tillandsias-router-fixture-" .. tostring(base) .. "-" .. name end
+    return "./" .. name .. ".sock"
+end
 -- The sockets are named RELATIVE to the scratch dir, where the stub tray and the router
 -- both run: sun_path holds 107 bytes and node cuts a longer path silently, so from a
 -- worktree under target/work every socket of a run became ONE path and all arms after
@@ -125,10 +135,10 @@ local base = 20000 + (time.now_ms() % 15000)
 -- moment for the fire-and-forget span to land.
 local DRIVER = table.concat({
     'export PATH="/usr/bin:/bin:$PATH"',
-    'd="$1"; router="$2"; curl="$3"; name="$4"; rp="$5"; lp="$6"; path="$7"; shift 7',
+    'd="$1"; router="$2"; curl="$3"; name="$4"; rp="$5"; lp="$6"; path="$7"; sock="$8"; shift 8',
     'cd "$d" || exit 1',
     'node "$d/lemonade.mjs" "$lp" 2>/dev/null & l=$!',
-    'node "$d/tray.mjs" "./$name.sock" "$d/tray-$name.log" 2>/dev/null & t=$!',
+    'node "$d/tray.mjs" "$sock" "$d/tray-$name.log" 2>/dev/null & t=$!',
     'sleep 0.5',
     'env "$@" OPENCODE_ROUTER_PORT="$rp" TILLANDSIAS_LEMONADE_URL="http://localhost:$lp/api/v1" TILLANDSIAS_EXPERT_SERVE_PORT=1 OPENCODE_ROUTER_CLOUD_FILE="$d/none.txt" OPENCODE_ROUTER_FORECAST_URL= OPENCODE_ROUTER_EXPERIMENT= node "$router" 2>"$d/$name.err" & r=$!',
     'for i in $(seq 1 60); do "$curl" -fsS -m 1 "http://localhost:$rp/health" >/dev/null 2>&1 && break; sleep 0.1; done',
@@ -139,7 +149,7 @@ local DRIVER = table.concat({
 local function run(name, n, req, envs, path)
     fs.write(REL .. "/" .. name .. ".req", req)
     local argv = { SH, "-s", ABS, ROOT .. "/images/default/opencode-router.mjs", curl, name,
-        tostring(base + 2 * n), tostring(base + 2 * n + 1), path or "/v1/chat/completions" }
+        tostring(base + 2 * n), tostring(base + 2 * n + 1), path or "/v1/chat/completions", S(name) }
     for _, e in ipairs(envs) do argv[#argv + 1] = e end
     proc.run({ argv = argv, stdin = DRIVER, timeout_ms = 120000 })
 end
@@ -162,7 +172,7 @@ local SECRET = "SYNTHETIC-PROMPT-TEXT fix the parser"
 local TURN = json.encode({ model = "lemonade-router/fast", stream = false,
     messages = { { role = "user", content = SECRET } } })
 
-run("s", 1, TURN, env("./s.sock"))
+run("s", 1, TURN, env(S("s")))
 local slog = rd("tray-s.log")
 local sd = decisions(slog)
 local ev = sd[1] or {}
@@ -208,7 +218,7 @@ end
 arm("4 NOTEXT no prompt text on the socket; every string is a token",
     slog ~= "" and not slog:find("SYNTHETIC", 1, true) and not slog:find("parser", 1, true) and tokens_ok, slog)
 
-run("p", 2, TURN, env("./p.sock", nil, ABS .. "/roles-np1.json"))
+run("p", 2, TURN, env(S("p"), nil, ABS .. "/roles-np1.json"))
 local pd = decisions(rd("tray-p.log"))
 arm("5 PARAM --parallel 1 in the role map gives a new id (the np=1 vector), not the stale key",
     #pd == 1 and pd[1].param_set == NP1_ID and pd[1].param_set ~= KEY and tonumber(pd[1].np) == 1,
@@ -227,7 +237,7 @@ arm("7 UNSET neither set: nothing written, turn still served",
 
 local BIG = json.encode({ model = "lemonade-router/fast", stream = false,
     messages = { { role = "user", content = string.rep("x ", 120000) } } })
-run("x", 5, BIG, env("./x.sock"))
+run("x", 5, BIG, env(S("x")))
 local xd = decisions(rd("tray-x.log"))
 arm("8 FITFAIL a turn no model holds: outcome fit_fail, model -",
     #xd == 1 and xd[1].outcome == "fit_fail" and xd[1].model == "-" and xd[1].param_set == "-",
@@ -249,7 +259,7 @@ local function tunings(name, host, verdict)
     return ROOT .. "/" .. d
 end
 local function tuned(name, n, dir)
-    run(name, n, TURN, env("./" .. name .. ".sock", nil, nil, dir))
+    run(name, n, TURN, env(S(name), nil, nil, dir))
     return decisions(rd("tray-" .. name .. ".log"))[1] or {}
 end
 
@@ -300,7 +310,7 @@ arm("13 NOWRITE the tunings dir holds exactly what it was given after every run"
 -- excerpt ids, so no expert-serve is needed.
 local DSECRET = "SYNTHETIC-DELEGATE-TASK refactor the lexer"
 local function delegated(name, n, role)
-    local e = env("./" .. name .. ".sock")
+    local e = env(S(name))
     e[#e + 1] = "OPENCODE_ROUTER_MODEL_CODE=" .. MODEL
     run(name, n, json.encode({ role = role, task = DSECRET, max_output_tokens = 64 }), e, "/v1/delegate")
     local log = rd("tray-" .. name .. ".log")

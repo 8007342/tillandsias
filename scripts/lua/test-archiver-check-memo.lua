@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:911-m7js, order:1320-44rs, order:2080-zcur, order:2118-tnut, order:2644-5mi4
 --
 -- test-archiver-check-memo.lua — the archiver-check memo hits only on an

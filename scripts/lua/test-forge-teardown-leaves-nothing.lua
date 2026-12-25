@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_TEARDOWN_BIN TILLANDSIAS_TEARDOWN_STOP_ALL TILLANDSIAS_TEARDOWN_LIVE
 -- @trace spec:podman-orchestration, order:2753-6bg3
 --

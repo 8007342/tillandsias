@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @env HOME
 -- @env XDG_RUNTIME_DIR

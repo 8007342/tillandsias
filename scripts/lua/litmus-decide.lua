@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1800-nvsc, order:1799-5kvy, order:1624-bv73, order:2704-4iuv, order:2705-ge2i
 -- @env LITMUS_DECIDE_CARGO LITMUS_DECIDE_NO_CACHE LITMUS_DECIDE_CACHE_TTL_S
 --

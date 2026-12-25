@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-claude-session-starts-with-the-resume-and-plan-state
+    order: 3074-nr74
+    status: pending
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: worker
+    capability_tags: [forge, hooks, experts]
+    related: [3073-2eep]
+    title: "Forge Claude sessions start with plan/resume.md, the plan's State, and the expert tools loaded"
+    context: |
+      Filed for macuahuitl-fedora, who relays that the operator approved it. A SessionStart hook for forge
+      sessions injects the project's plan/resume.md (if present) and the open plan's State section, and
+      expert_capability and experts_retrieve load up front instead of deferred, using a documented Claude Code
+      setting (find it; do not guess). The injected text is agent-facing: DRAFT until the operator OKs it.
+    next_action: "Find the documented Claude Code setting for loading an MCP tool up front, then write the fixture red-first."
+    exit_criteria:
+      - "a forge Claude session's first context holds plan/resume.md when it exists, and the plan's State section"
+      - "expert_capability and experts_retrieve are callable without a tool search"
+    unscoreable: "the fixture is part of this row's work; it will bind a litmus when written"
+    notes: |
+      size: M
+    events:
+    - {type: filed, ts: "2026-12-24T05:15:44Z", host: doris, summary: "filed at macuahuitl-fedora's request (operator approval relayed)"}

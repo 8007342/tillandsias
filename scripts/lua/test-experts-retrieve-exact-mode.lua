@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2886-v3eh, spec:forge-environment-discoverability
 --
 -- test-experts-retrieve-exact-mode.lua — operator direction 2026-12-16:

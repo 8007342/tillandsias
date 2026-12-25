@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_ENTRYPOINT_GLOB
 -- @trace spec:runtime-diagnostics-stream, spec:logging-accountability
 -- @trace order:702-6jza, order:1526-gv3t

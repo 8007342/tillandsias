@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:git-mirror-service, spec:user-runtime-lifecycle, spec:litmus-framework, order:422, order:2272-cuxh, order:2607-9ffc
 -- @env PATH HOME XDG_RUNTIME_DIR
 -- preflight: gate-only — it builds two images and runs a container (32 s on lenovinha 2026-11-24)

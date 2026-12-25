@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1231-cbie, order:1401-p3k7, order:2109-umac
 --
 -- test-uninstall-tray-stop-is-macos-only.lua — 1231-cbie, the platform-guard

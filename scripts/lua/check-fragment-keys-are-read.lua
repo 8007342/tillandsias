@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_FRAGMENT_DIR
 -- @read-env TILLANDSIAS_FRAGMENT_DIR
 -- @trace spec:methodology-accountability

@@ -26,8 +26,11 @@
 //! envelope is byte-identical to the pre-2937 one.
 //!
 //! YIELD: between batches the embedder waits for Lemonade's `/health` to show
-//! no chat model in use (no turn in flight) for a few consecutive polls, and
-//! the embedder RESIDENT. It never loads or unloads a model: if the embedder
+//! no chat model in use (no turn in flight) and the embedder RESIDENT: for a
+//! few consecutive polls at the start and after any turn, then one poll per
+//! batch while the host stays quiet. (Until 2026-12-24 it was the full window
+//! before every batch: 6 s of waiting per 4 texts on an idle host, so yolanda
+//! indexed 0.6 texts/s on a GPU that embeds 5.6.) It never loads or unloads a model: if the embedder
 //! is not resident, or /health is unreadable, it waits.
 
 use crate::pipeline::PostError;
@@ -214,7 +217,8 @@ pub struct Opts {
     pub batch: usize,
     /// Embedded chunks per published segment.
     pub segment: usize,
-    /// Consecutive idle polls before a batch starts.
+    /// Consecutive idle polls before the first batch, and before the next one
+    /// after a turn was seen. While the host stays idle one poll is enough.
     pub idle_polls: u32,
     /// Interval between polls.
     pub poll: Duration,
@@ -405,6 +409,8 @@ pub fn run(
     let todo: Vec<usize> = (0..queue.len()).filter(|i| !done.contains(i)).collect();
     let mut pending: Vec<(usize, String)> = Vec::new();
     let mut seen_here: HashMap<String, String> = HashMap::new();
+    let full = opts.idle_polls.max(1);
+    let mut want = full;
     for batch in todo.chunks(opts.batch.max(1)) {
         // Identical texts within this run embed once.
         let need: Vec<usize> = batch
@@ -414,17 +420,21 @@ pub fn run(
             .collect();
         if !need.is_empty() {
             let mut idle = 0u32;
-            while idle < opts.idle_polls.max(1) {
+            while idle < want {
                 match busy.poll() {
                     Busy::Idle => idle += 1,
                     _ => {
                         idle = 0;
+                        want = full;
                         rep.paused_polls += 1;
                     }
                 }
                 heartbeat(entry);
-                sleep(opts.poll);
+                if idle < want {
+                    sleep(opts.poll);
+                }
             }
+            want = 1;
             let texts: Vec<String> = need
                 .iter()
                 .map(|i| embed_text(opts, &queue[*i].text))
@@ -1089,6 +1099,37 @@ mod tests {
         assert_eq!(p.coverage_line().unwrap(), "lib partial 1/3, test pending");
     }
 
+    /// An idle host is indexed without a wait between batches; a turn seen
+    /// before a batch brings the whole idle window back, once.
+    #[test]
+    fn project_embed_waits_the_full_window_only_at_the_start_and_after_a_turn() {
+        let run_with = |name: &str, states: Vec<Busy>| {
+            let d = entry(name, &queue());
+            let mut stub = Stub::default();
+            let mut busy = Script {
+                states,
+                log: Default::default(),
+            };
+            let mut sleeps = 0;
+            let o = Opts {
+                idle_polls: 3,
+                ..opts(1, 1)
+            };
+            let r = run(&d, None, &mut stub, &mut busy, &mut |_| sleeps += 1, &o).unwrap();
+            assert!(r.embedded >= 3, "needs several batches: {}", r.embedded);
+            let polls = busy.log.borrow().len();
+            (r.embedded, polls, sleeps)
+        };
+        // 3 polls (2 waits) first, then one poll and no wait per batch.
+        let (n, polls, sleeps) = run_with("quiet", vec![]);
+        assert_eq!((polls, sleeps), (3 + (n - 1), 2));
+        // A turn seen before batch 2: that poll, then the full window again.
+        let turn = Busy::Turn("chat".into());
+        let states = vec![Busy::Idle, Busy::Idle, Busy::Idle, turn];
+        let (n, polls, sleeps) = run_with("turn", states);
+        assert_eq!((polls, sleeps), (3 + 1 + 3 + (n - 2), 2 + 1 + 2));
+    }
+
     /// Arm 4: embedding pauses while a turn is in flight (or the embedder is
     /// not resident) and resumes after consecutive idle polls.
     #[test]
@@ -1153,7 +1194,9 @@ mod tests {
             &opts(4, 4),
         )
         .unwrap();
-        assert_eq!(waits, 3);
+        // The turn and the first idle poll wait; the poll that completes the
+        // idle window starts the batch at once.
+        assert_eq!(waits, 2);
         assert_eq!(std::fs::read_to_string(&pid).unwrap(), "1\n");
     }
 

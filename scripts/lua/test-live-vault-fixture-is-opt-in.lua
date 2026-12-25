@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2207-v7x2, order:2232-k8jc, order:2304-hubj
 --
 -- test-live-vault-fixture-is-opt-in.lua — the live vault-shutdown fixture never

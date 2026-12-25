@@ -364,17 +364,25 @@ impl Refiner {
     }
 
     /// Iterate [`Refiner::step`] to a fixed point, bounded.
+    ///
+    /// 3076-8vc4: the bound is the rule count plus one, not a constant. A rule
+    /// changes the state at most once: it raises its obligation to its target,
+    /// a component is never lowered, so afterwards the obligation stays at or
+    /// above that target and the rule cannot change it again. At most
+    /// `rules.len()` steps therefore change anything, and the step after them
+    /// finds the fixed point. The constant 64 reported a converging chain of
+    /// 65 dependent rules Unstable (CentiColon Lean page, `chain_not_finished`).
     pub fn refine(&self, state: &SpecState) -> (SpecState, RefineOutcome) {
-        const BOUND: usize = 64;
+        let bound = self.rules.len() + 1;
         let mut current = state.clone();
-        for step in 0..BOUND {
+        for step in 0..bound {
             let next = self.step(&current);
             if next == current {
                 return (current, RefineOutcome::Fixed { steps: step });
             }
             current = next;
         }
-        (current, RefineOutcome::Unstable { bound: BOUND })
+        (current, RefineOutcome::Unstable { bound })
     }
 }
 
@@ -589,6 +597,33 @@ mod tests {
     /// (rules only raise, the chain is finite), so this asserts the refusal
     /// exists and is reachable in principle by constructing the outcome value —
     /// a caller must be able to tell "stabilised" from "gave up".
+    /// 3076-8vc4: rule `c{I}` fires only once `c{I-1}` is declared, so a chain
+    /// of N such rules raises one obligation per step and converges in N
+    /// steps. A constant iteration bound below N reported it Unstable (the
+    /// CentiColon Lean page's `chain_not_finished`).
+    fn chained<const I: usize>(s: &SpecState) -> bool {
+        I == 0 || s.get(&format!("c{}", I - 1)) >= ObligationState::Declared
+    }
+
+    macro_rules! chain {
+        ($($i:literal)*) => {
+            vec![$(Rule::new(&format!("c{}", $i), ObligationState::Declared, chained::<$i>)),*]
+        };
+    }
+
+    #[test]
+    fn a_65_rule_chain_converges() {
+        let rules = chain!(
+            0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+            32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60
+            61 62 63 64
+        );
+        assert_eq!(rules.len(), 65);
+        let (out, outcome) = Refiner::new(rules).refine(&SpecState::new());
+        assert_eq!(outcome, RefineOutcome::Fixed { steps: 65 });
+        assert_eq!(out.get("c64"), ObligationState::Declared);
+    }
+
     #[test]
     fn unstable_outcome_is_distinguishable_from_fixed() {
         assert_ne!(

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PODMAN_SYNC_SEARCH_ROOT PODMAN_SYNC_ESCAPE_HATCHES
 -- @read-env PODMAN_SYNC_SEARCH_ROOT
 -- @trace spec:podman-orchestration, order:1533-ew3n

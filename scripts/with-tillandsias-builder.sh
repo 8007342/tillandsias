@@ -250,7 +250,7 @@ _toolbox_exists() {
 # init so `./build.sh --check` does not fail with "Missing host build tools".
 _toolbox_initialized() {
     toolbox run --container "$TOOLBOX_NAME" \
-        bash -c 'command -v gcc && command -v musl-gcc && command -v pkg-config && command -v ruby && command -v rustup && command -v jq && command -v yq && command -v rg && command -v openssl && command -v x86_64-w64-mingw32-gcc && command -v podman && command -v nix && command -v node && command -v systemd-run && command -v getfattr && command -v dbus-daemon && rustup target list --installed 2>/dev/null | grep -qxF x86_64-unknown-linux-musl && rustup target list --installed 2>/dev/null | grep -qxF x86_64-pc-windows-gnu' \
+        bash -c 'command -v gcc && command -v musl-gcc && command -v pkg-config && command -v ruby && command -v rustup && command -v jq && command -v yq && command -v rg && command -v openssl && command -v x86_64-w64-mingw32-gcc && command -v podman && command -v nix && command -v node && command -v systemd-run && command -v getfattr && command -v dbus-daemon && command -v script && rustup target list --installed 2>/dev/null | grep -qxF x86_64-unknown-linux-musl && rustup target list --installed 2>/dev/null | grep -qxF x86_64-pc-windows-gnu' \
         &>/dev/null 2>&1
 }
 
@@ -445,6 +445,11 @@ if ! _toolbox_initialized; then
     # image today, but naming it here makes that a guarantee rather than an
     # accident. Fedora's `yq` is mikefarah v4, whose `yq . <file>` is the syntax
     # the finalization YAML-validation step names.
+    # util-linux-script (3068-2vf7): script(1), the pty the exit-pause fixtures
+    # need. A Silverblue host has it only in linuxbrew, which the toolbox does
+    # not mount, so relay-preflight's fixture loop (run in here) answered
+    # could-not-run:exit-pause-host-hold:no-script for a fixture that was 6/6
+    # on the host (lenovinha and yoga, 2026-12-23).
     toolbox run --container "$TOOLBOX_NAME" \
         sudo dnf install -y \
             gcc musl-gcc pkg-config file cmake make \
@@ -452,7 +457,7 @@ if ! _toolbox_initialized; then
             ruby perl-FindBin \
             procps-ng findutils diffutils \
             jq yq ripgrep openssl \
-            attr dbus-daemon \
+            attr dbus-daemon util-linux-script \
             nodejs systemd \
             mingw64-gcc \
         2>&1 | while IFS= read -r line; do printf '  [dnf] %s\n' "$line"; done

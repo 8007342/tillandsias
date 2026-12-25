@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TOOLBOX_PATH container
 -- @trace order:799-tb7q, order:956-llei, order:2387-b6v2, order:2654-vh6k
 --

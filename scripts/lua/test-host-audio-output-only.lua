@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1722-2haw
 -- @env PATH XDG_RUNTIME_DIR
 --

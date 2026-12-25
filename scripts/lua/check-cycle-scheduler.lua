@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:856-s56y, order:1624-bv73, order:858-3v74
 -- @env TILLANDSIAS_CYCLE_STATE_DIR XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS HOME USER PATH OS SystemRoot USERPROFILE TILLANDSIAS_CYCLE_TASK_NAME
 --
