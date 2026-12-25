@@ -13,6 +13,8 @@
 --   3 a binary that CANNOT say its sources: unknown-currency, never none
 --   4 the advice for both is non-empty and does not reassure
 --   5 source-revision differs for different sources
+--   6 a current binary in a project with no plan crate and no plan/ ledger: none
+--     (3073-dxh5: build-id failed there and read as unknown-currency)
 --
 -- Verdict: ok:expert-capability-behaviour-skew:<n> arms | violation:expert-capability-behaviour-skew:<n>-failed
 
@@ -48,11 +50,12 @@ end
 
 fs.write(W.rel .. "/skew.sh", '. "$1"\nif [ "$2" = advice ]; then tillandsias_expert_capability_advice "$3"; exit 0; fi\n'
     .. 'tillandsias_expert_capability "$3" "$4" >/dev/null 2>&1\nprintf %s "${TILLANDSIAS_EXPERT_CAP_SKEW:-<unset>}"\n')
-local function lib(...)
-    local a = { SH, W.abs .. "/skew.sh", ROOT .. "/images/default/lib-expert-capability.sh", env_unset = { "TILLANDSIAS_EXPERT_*" }, timeout_ms = 60000 }
+local function lib_in(cwd, ...)
+    local a = { SH, W.abs .. "/skew.sh", ROOT .. "/images/default/lib-expert-capability.sh", env_unset = { "TILLANDSIAS_EXPERT_*" }, timeout_ms = 60000, cwd = cwd }
     for _, x in ipairs({ ... }) do a[#a + 1] = x end
     return (text.trim(T:run(a).stdout or ""))
 end
+local function lib(...) return lib_in(nil, ...) end
 local function skew(bin, checkout) return lib("skew", bin, checkout) end
 local function revision(dir) local r = T:run{ BIN, "source-revision", dir, timeout_ms = 60000 }; return r.code, (text.trim(r.stdout or "")) end
 
@@ -82,4 +85,7 @@ for _, v in ipairs({ "rebuild-required", "unknown-currency" }) do
 end
 local c5, other = revision(W.abs .. "/checkout/crates/tillandsias-plan")
 T:arm("5 source-revision differs for different sources", c5 == 0 and other ~= "" and other ~= rev, rev .. " vs " .. other)
+fs.mkdir(W.rel .. "/plain")
+got = lib_in(W.abs .. "/plain", "skew", BIN, W.abs .. "/plain")
+T:arm("6 a current binary run in a project with no crate and no plan/: none", got == "none", got)
 T:finish()

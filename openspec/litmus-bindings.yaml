@@ -822,6 +822,7 @@ specs:
   - litmus:forge-embed-model-backend
   - litmus:forge-opencode-router-cloud-mode
   - litmus:forge-opencode-router-mode
+  - litmus:forge-router-dead-backend
   - litmus:forge-router-transient-retry
   - litmus:forge-start-router
   - litmus:inference-lemonade-ondemand-options
