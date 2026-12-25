@@ -233,4 +233,13 @@ append_claude_remote_control_args
 if [ -n "${TILLANDSIAS_CLAUDE_PROMPT:-}" ]; then
     claude_forge_args+=("$TILLANDSIAS_CLAUDE_PROMPT")
 fi
+# 3075-4qsd: no claude.ai account connectors in a forge. Signed in with a
+# claude.ai subscription, Claude Code fetches the account's connectors
+# (mail, calendar, drive, docs, ...) as MCP servers. A forge must not reach the
+# operator's personal accounts (yoga 2026-12-24: 80 mcp__claude_ai_* tools in
+# a fresh lean forge). The documented switch, per process
+# (code.claude.com/docs/en/env-vars): "Set to `false` to stop Claude Code from
+# fetching claude.ai MCP servers." It is an environment variable, not a
+# settings key, so a settings.json restored from the vault cannot undo it.
+export ENABLE_CLAUDEAI_MCP_SERVERS=false
 exec /usr/local/bin/codex-oauth-session -- "$CC_BIN" "${claude_forge_args[@]}" "$@"

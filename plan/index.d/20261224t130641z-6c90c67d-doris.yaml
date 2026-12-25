@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: in-container-lemonade-unload-leaves-a-span
+    order: 3081-v9ic
+    status: ready
+    kind: feature
+    priority: p3
+    desired_release: v0.5
+    pickup_role: worker
+    capability_tags: [local-models, telemetry, lemonade]
+    title: "The in-container Lemonade engine's unload leaves an arbiter.model.unload span too"
+    context: |
+      Follow-up to 3080-fcmw (#2795): its spans cover the tray's HostAdmin load and unload and the host-mode
+      HostLemonade unload, but the unload of the in-container engine in gpu_queue.rs (the curl exec into the
+      inference container, used when host mode is off) leaves none. gpu_queue compiles beyond Linux there, while
+      model_load_spans is Linux and host-services only, so the call needs a cfg-gated hook.
+    next_action: "Wrap the container engine's unload in model_load_spans::timed behind cfg(target_os = linux), with a test through a fake exec."
+    exit_criteria:
+      - "an unload through the in-container engine leaves one admitted arbiter.model.unload span; today it leaves none"
+    verifiable_closure: "litmus:curated-event-privacy"
+    depends_on: [lemonade-load-and-unload-spans-with-memory]
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-24T13:06:41Z", host: doris, summary: "filed at macuahuitl-fedora's request as the 3080-fcmw follow-up"}
