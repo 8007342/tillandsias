@@ -160,7 +160,7 @@ const vec=texts.map(t=>old.get(t));const N=[];vec.forEach((v,i)=>{if(v===undefin
 function post(body){return new Promise((ok,no)=>{const u=new URL(ep+"/embeddings");
 const r=http.request({hostname:u.hostname,port:u.port||80,path:u.pathname,method:"POST",agent:false,timeout:300000,
 headers:{"content-type":"application/json","content-length":Buffer.byteLength(body)}},res=>{let d="";res.setEncoding("utf8");
-res.on("data",c=>d+=c);res.on("end",()=>res.statusCode<400?ok(d):no(new Error("HTTP "+res.statusCode+" "+d.slice(0,200))))});
+res.on("error",no);res.on("aborted",()=>no(new Error("the reply was cut short")));res.on("data",c=>d+=c);res.on("end",()=>res.statusCode<400?ok(d):no(new Error("HTTP "+res.statusCode+" "+d.slice(0,200))))});
 r.on("timeout",()=>r.destroy(new Error("timeout")));r.on("error",no);r.end(body)})}
 const step=+process.env.TILLANDSIAS_EMBED_RETRY_STEP_MS||3000;let spent=0;
 async function patient(body){for(let pause=step;;pause*=2){try{const d=await post(body);spent=0;return d}catch(e){
@@ -261,6 +261,13 @@ process.exit((j.data||[]).some(x=>x&&x.id===process.argv[1])?0:1)})' "$model" 2>
         "${TILLANDSIAS_SPEC_INDEX_BATCH:-16}" "$work/chunks.jsonl" "$work/vectors.jsonl" \
         "$prog" "$started" "$beat" "$reuse" >"$work/embed.out" 2>"$work/embed.err"; then
         echo "blocked:expert-corpus:embed-failed:$(tail -c 300 "$work/embed.err" | tr '\n' ' ')"; return 0
+    fi
+    # A reply cut short once ended the embedder with exit 0 and no vectors, and
+    # an index no reader can use was published as built. Count before publishing.
+    local nv
+    nv="$(grep -c . "$work/vectors.jsonl" 2>/dev/null)" || nv="${nv:-0}"
+    if [ "$nv" -ne "$n" ]; then
+        echo "blocked:expert-corpus:vectors-incomplete:$nv/$n"; return 0
     fi
     printf '%s\n' "$model" > "$work/.model"
     printf '%s\n' "$prefix" > "$work/.prefix"
