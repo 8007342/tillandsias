@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: smoke-record.lua, from refs/attest/smoke/msys/b6a83312a3529d9f13bae4b493b495ad9538e408 f33dea1b8ce8b22da8db6364f929709a454b9130
+packets:
+  - packet_id: smoke-v56-12-25-1
+    order: "2252-f500"
+    status: pending
+    kind: research
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [release, smoke]
+    estimated_hours: 1
+    title: "Smoke records of v56.12.25.1, one per platform (the promote gate reads this row)"
+    context: "The hosts that smoke v56.12.25.1 append smoke-record events here. Not work to claim."
+    exit_criteria:
+      - "linux, darwin and windows each have a smoke-record for v56.12.25.1."
+    unscoreable: "a record row: check-promote-gate.lua is what reads it"
+events:
+  - packet_id: smoke-v56-12-25-1
+    event:
+      type: smoke-record
+      ts: "2026-12-25T23:18:22Z"
+      host: yolanda
+      summary: "smoke windows v56.12.25.1 pass regime=windows:msys-x64"
+  - packet_id: smoke-v56-12-25-1
+    event:
+      type: note
+      ts: "2026-12-25T23:18:22Z"
+      host: yolanda
+      summary: "evidence for windows v56.12.25.1 is refs/attest/smoke/msys/b6a83312a3529d9f13bae4b493b495ad9538e408 at f33dea1b8ce8b22da8db6364f929709a454b9130"
