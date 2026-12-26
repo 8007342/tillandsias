@@ -18,17 +18,17 @@ shipped and verified on the v56.12.6.1 release.
 ### Requirement: `scripts/build-macos-tray.sh` produces a signed `Tillandsias.app` bundle
 <!-- req-id: d7b653f4 -->
 
-`scripts/build-macos-tray.sh` SHALL refuse a host that is not Apple Silicon or lacks the `aarch64-apple-darwin` Rust target, read the version from the `VERSION` file (through `scripts/lib-build-version.sh`), build `tillandsias-macos-tray` in release mode, assemble `dist/Tillandsias.app` with the binary, icon and substituted `Info.plist`, ad-hoc codesign it with the entitlements, verify the signature, and write `dist/tillandsias-tray-<version>-macos-arm64.tar.gz` with its line in `dist/SHA256SUMS`.
+`scripts/build-macos-tray.sh` SHALL refuse a host that is not an Apple Silicon or Intel Mac or lacks the `aarch64-apple-darwin` Rust target, read the version from the `VERSION` file (through `scripts/lib-build-version.sh`), build `tillandsias-macos-tray` in release mode for `aarch64-apple-darwin` whatever the build host, refuse a tray binary that is not arm64, embed the aarch64 router sidecar, assemble `dist/Tillandsias.app` with the binary, icon and substituted `Info.plist`, ad-hoc codesign it with the entitlements, verify the signature, and write `dist/tillandsias-tray-<version>-macos-arm64.tar.gz` with its line in `dist/SHA256SUMS`.
 
 @trace spec:macos-tray-build-and-release
 
 #### Scenario: A build yields a verifiable signed bundle
-- **WHEN** the script runs on an Apple Silicon host with the Rust target installed
+- **WHEN** the script runs on an Apple Silicon or Intel macOS host with the Rust target installed
 - **THEN** `codesign --verify --deep --strict` on the produced `Tillandsias.app` SHALL exit zero
 - **AND** `dist/SHA256SUMS` SHALL hold the tarball's digest
 
 #### Scenario: A host that cannot build is refused by name
-- **WHEN** `uname -m` is not `arm64`, or the `aarch64-apple-darwin` target is not installed
+- **WHEN** `uname -m` is neither `arm64` nor `x86_64`, or the `aarch64-apple-darwin` target is not installed
 - **THEN** the script SHALL exit non-zero naming which precondition failed
 
 ### Requirement: `Tillandsias.app` Info.plist and entitlements contract
@@ -60,7 +60,7 @@ The bundle's `Info.plist` SHALL carry `CFBundleIdentifier = com.tlatoani.tilland
 ### Requirement: The `macos-release` job signs and publishes the macOS artifacts
 <!-- req-id: f66fc261 -->
 
-`.github/workflows/release.yml` SHALL have a `macos-release` job on `macos-latest`, after the Linux `release` job, that runs `scripts/build-macos-tray.sh`, signs the tarball with Cosign keyless OIDC, and uploads `tillandsias-tray-<version>-macos-arm64.tar.gz`, its `.cosign.bundle`, `install-macos.sh`, and `SHA256SUMS-macos` (which lists both the tarball and `install-macos.sh`) to the release.
+`.github/workflows/release.yml` SHALL have a `macos-release` job on a GitHub-hosted Intel Mac (`macos-15-intel`), after the Linux `release` job, that runs `scripts/build-macos-tray.sh`, signs the tarball with Cosign keyless OIDC, and uploads `tillandsias-tray-<version>-macos-arm64.tar.gz`, its `.cosign.bundle`, `install-macos.sh`, and `SHA256SUMS-macos` (which lists both the tarball and `install-macos.sh`) to the release.
 
 @trace spec:macos-tray-build-and-release, spec:ci-release, spec:binary-signing
 
