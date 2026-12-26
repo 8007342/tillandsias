@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: msg-senders-see-recipient-presence
+    order: 3094-nj4v
+    title: "a message sender sees at queue time whether the recipient lane is online, rate limited or offline"
+    status: ready
+    kind: feature
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [2538-fagt, 1506-nvqt]
+    unscoreable: false
+    verifiable_closure: "msg send and msg status print the recipient's infrastructure-written state: online, rate-limited (with until when known), offline or unknown."
+    context: >-
+      Operator direction relayed by macuahuitl-fedora 2026-12-26: message passing needs affordances
+      on recipients so senders learn on receipt that the recipient may be rate limited or not online.
+      Measured on macuahuitl: five lean forges chatting over msg lanes, zero dead messages, but the
+      OpenCode lane held 24 unread in inbox/new while its harness retried a 429, and its senders
+      could not tell that from busy. Extends the fleet-messaging-poc change: the mover already
+      writes a roster of running agents into every lane (presence.rs, 2538-fagt); this adds a state
+      per entry. State is written by infrastructure only, never by an agent tool call. A send to an
+      offline or rate-limited lane is still queued. New agent-facing strings need the operator's
+      wording OK; the PR stays land:hold until it is relayed.
+    exit_criteria:
+      - "A send to a lane whose harness reports a 429 prints recipient:rate-limited, and fails on today's code."
+      - "A send to a lane with no running container prints recipient:offline, and fails on today's code."
+      - "msg status on a pending message to a rate-limited lane shows that state, and fails on today's code."
+      - "No presence state is written by an agent tool call."
+    events:
+      - type: filed
+        ts: "2026-12-26T21:40:31Z"
+        host: yoga
+        summary: "Filed at macuahuitl-fedora's relay of an operator p1 direction; yoga takes it."
