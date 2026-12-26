@@ -165,3 +165,11 @@ Implementation notes for 1506-q7ab (what 1506-7tq4 and 1506-ssb5 inherit):
 
 - [ ] 9.1 Same-host and LAN fixtures green; the live arm recorded;
       research outcome recorded; delta synced to `openspec/specs/`.
+
+## 3094-nj4v — the sender sees the recipient's presence
+
+- [x] The roster entry carries `rate_limited_until`; the mover writes `agents.renewed` into every lane on each sweep.
+- [x] `msg send` and `msg status` print `recipient:<address>:<state>` lines from the roster; nothing when unknown.
+- [ ] The mover's rate-limit source: read each running agent's provider-limit record (today only OpenCode writes one, `images/default/lib-provider-limit.sh`) without polling faster than the sweep.
+- [ ] Rate-limit detection for Codex, Claude Code, Copilot CLI and Antigravity, which record nothing today.
+- [ ] The MCP `msg_send` / `msg_status` descriptions name the new lines (operator wording).

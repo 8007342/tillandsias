@@ -1,4 +1,4 @@
-// @trace order:2538-fagt, openspec/changes/fleet-messaging-poc/specs/fleet-messaging/spec.md
+// @trace order:2538-fagt, order:3094-nj4v, openspec/changes/fleet-messaging-poc/specs/fleet-messaging/spec.md
 //
 // presence — which agents run on this host, for `msg agents`.
 //
@@ -40,6 +40,67 @@ pub struct Agent {
     pub project: String,
     pub since: String,
     pub expires: String,
+    /// 3094-nj4v: set by the mover, never by an agent, while the harness's
+    /// provider refuses it; the time the limit lifts, or "unknown".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limited_until: Option<String>,
+}
+
+/// 3094-nj4v: the mover's renewal mark in every lane, so an empty roster
+/// (no forge runs) is told apart from a roster nobody renews (no mover).
+pub const RENEWED: &str = "agents.renewed";
+
+/// What a sender learns about a recipient at queue time (3094-nj4v).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recipient {
+    Online,
+    RateLimited(String),
+    Offline,
+    /// Another host, the bare-metal `host` lane, or no mover renews the roster.
+    Unknown,
+}
+
+impl Recipient {
+    /// The state token, or None when nothing is known.
+    pub fn token(&self) -> Option<String> {
+        match self {
+            Recipient::Online => Some("online".into()),
+            Recipient::RateLimited(u) => Some(format!("rate-limited:until={u}")),
+            Recipient::Offline => Some("offline".into()),
+            Recipient::Unknown => None,
+        }
+    }
+}
+
+/// The state of `address` as this lane's roster tells it. Only a forge lane on
+/// `host` is judged: other hosts and the bare-metal `host` lane are Unknown.
+pub fn recipient(lane_dir: &Path, host: &str, address: &str, now: DateTime<Utc>) -> Recipient {
+    let Some((h, lane)) = address.split_once('/') else {
+        return Recipient::Unknown;
+    };
+    if h != host || lane == "host" {
+        return Recipient::Unknown;
+    }
+    let renewed = Lane::open(lane_dir)
+        .and_then(|l| l.read("", RENEWED))
+        .ok()
+        .flatten()
+        .and_then(|b| parse_ts(String::from_utf8_lossy(&b).trim()));
+    if renewed.is_none_or(|t| now >= t) {
+        return Recipient::Unknown;
+    }
+    match live(lane_dir, now)
+        .into_iter()
+        .find(|a| a.address == address)
+    {
+        None => Recipient::Offline,
+        Some(a) => match a.rate_limited_until {
+            Some(u) if u == "unknown" || parse_ts(&u).is_none_or(|t| now < t) => {
+                Recipient::RateLimited(u)
+            }
+            _ => Recipient::Online,
+        },
+    }
 }
 
 pub fn record_launch(root: &Path, l: &Launch) -> io::Result<()> {
@@ -62,6 +123,7 @@ pub fn refresh(
     lanes: &[String],
     now: DateTime<Utc>,
     running: impl FnOnce() -> Option<BTreeSet<String>>,
+    rate_limited_until: impl Fn(&Launch) -> Option<String>,
 ) {
     let mut agents = Vec::new();
     let files = box_files(&root.join("agents"));
@@ -73,7 +135,9 @@ pub fn refresh(
                 continue;
             };
             if up.contains(&l.container) {
+                let limited = rate_limited_until(&l);
                 agents.push(Agent {
+                    rate_limited_until: limited,
                     address: l.address,
                     harness: l.harness,
                     project: l.project,
@@ -88,11 +152,19 @@ pub fn refresh(
     }
     agents.sort();
     let body = serde_yaml::to_string(&agents).unwrap_or_default();
+    let renewed = fmt_ts(now + Duration::seconds(AGENT_TTL_S));
     for lane in lanes {
         // A lane that is not plain is reported by the pass that drains it.
         let Ok(l) = Lane::open(&root.join("lanes").join(lane)) else {
             continue;
         };
+        let _ = l.write_durable(
+            "inbox/tmp",
+            "",
+            RENEWED,
+            renewed.as_bytes(),
+            lanefs::no_sync,
+        );
         let _ = if agents.is_empty() {
             l.remove("", ROSTER).map(|_| ())
         } else {
@@ -150,18 +222,18 @@ mod tests {
         let r = t.path();
         record_launch(r, &launch("c1", "claude")).unwrap();
         record_launch(r, &launch("c2", "codex")).unwrap();
-        refresh(r, &lanes, at(5), || up(&["c1", "c2"]));
+        refresh(r, &lanes, at(5), || up(&["c1", "c2"]), |_| None);
         for l in &lanes {
             let got = live(&r.join("lanes").join(l), at(6));
             let h: Vec<_> = got.iter().map(|a| a.harness.as_str()).collect();
             assert_eq!(h, ["claude", "codex"], "{l}");
         }
-        refresh(r, &lanes, at(START_GRACE_S), || up(&["c2"]));
+        refresh(r, &lanes, at(START_GRACE_S), || up(&["c2"]), |_| None);
         let got = live(&r.join("lanes/host"), at(START_GRACE_S));
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].harness, "codex");
         assert!(!r.join("agents/c1").exists());
-        refresh(r, &lanes, at(2 * START_GRACE_S), || up(&[]));
+        refresh(r, &lanes, at(2 * START_GRACE_S), || up(&[]), |_| None);
         assert!(!r.join("lanes/host").join(ROSTER).exists());
     }
 
@@ -170,12 +242,12 @@ mod tests {
         let (t, lanes) = root();
         let (r, host) = (t.path(), t.path().join("lanes/host"));
         record_launch(r, &launch("c1", "claude")).unwrap();
-        refresh(r, &lanes, at(0), || up(&["c1"]));
+        refresh(r, &lanes, at(0), || up(&["c1"]), |_| None);
         // Podman could not answer: nothing is renewed and no record is dropped.
-        refresh(r, &lanes, at(START_GRACE_S), || None);
+        refresh(r, &lanes, at(START_GRACE_S), || None, |_| None);
         assert_eq!(live(&host, at(AGENT_TTL_S - 1)).len(), 1);
         assert!(live(&host, at(AGENT_TTL_S)).is_empty());
-        refresh(r, &lanes, at(START_GRACE_S), || up(&["c1"]));
+        refresh(r, &lanes, at(START_GRACE_S), || up(&["c1"]), |_| None);
         assert_eq!(live(&host, at(START_GRACE_S)).len(), 1);
     }
 
@@ -184,16 +256,62 @@ mod tests {
         let (t, lanes) = root();
         let r = t.path();
         record_launch(r, &launch("c1", "claude")).unwrap();
-        refresh(r, &lanes, at(30), || up(&[]));
+        refresh(r, &lanes, at(30), || up(&[]), |_| None);
         assert!(live(&r.join("lanes/host"), at(30)).is_empty());
-        refresh(r, &lanes, at(60), || up(&["c1"]));
+        refresh(r, &lanes, at(60), || up(&["c1"]), |_| None);
         assert_eq!(live(&r.join("lanes/host"), at(60)).len(), 1);
     }
 
     #[test]
     fn without_a_launch_record_nobody_asks_what_runs() {
         let (t, lanes) = root();
-        refresh(t.path(), &lanes, at(0), || panic!("asked"));
+        refresh(t.path(), &lanes, at(0), || panic!("asked"), |_| None);
         assert!(record_launch(t.path(), &launch("../x", "claude")).is_err());
+    }
+
+    // 3094-nj4v: what a sender is told about a recipient.
+    #[test]
+    fn a_sender_learns_online_rate_limited_offline_or_unknown() {
+        let (t, lanes) = root();
+        let r = t.path();
+        let me = r.join("lanes/host");
+        // No mover has renewed the roster: nothing is claimed.
+        assert_eq!(
+            recipient(&me, "h", "h/a-default", at(0)),
+            Recipient::Unknown
+        );
+        record_launch(r, &launch("c1", "opencode")).unwrap();
+        refresh(r, &lanes, at(0), || up(&["c1"]), |_| None);
+        assert_eq!(recipient(&me, "h", "h/a-default", at(1)), Recipient::Online);
+        assert_eq!(
+            recipient(&me, "h", "h/b-default", at(1)),
+            Recipient::Offline
+        );
+        assert_eq!(
+            recipient(&me, "h", "other/a-default", at(1)),
+            Recipient::Unknown
+        );
+        assert_eq!(recipient(&me, "h", "h/host", at(1)), Recipient::Unknown);
+        let until = fmt_ts(at(3600));
+        refresh(r, &lanes, at(60), || up(&["c1"]), |_| Some(until.clone()));
+        assert_eq!(
+            recipient(&me, "h", "h/a-default", at(61)),
+            Recipient::RateLimited(until.clone())
+        );
+        assert_eq!(
+            Recipient::RateLimited(until.clone()).token().unwrap(),
+            format!("rate-limited:until={until}")
+        );
+        // The forge stopped: the next sweep reports it offline.
+        refresh(r, &lanes, at(120), || up(&[]), |_| None);
+        assert_eq!(
+            recipient(&me, "h", "h/a-default", at(121)),
+            Recipient::Offline
+        );
+        // The mover stopped: after the renewal lapses nothing is claimed.
+        assert_eq!(
+            recipient(&me, "h", "h/a-default", at(120 + AGENT_TTL_S)),
+            Recipient::Unknown
+        );
     }
 }

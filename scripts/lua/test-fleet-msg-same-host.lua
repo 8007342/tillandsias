@@ -100,7 +100,7 @@ local function once(extra)
         env = mover_env(extra), timeout_ms = 60000 }
     return ((r.stdout or "") .. (r.stderr or "")):gsub("\r", "")
 end
-local function qid(x) return (x.out:gsub("^ok:msg:queued:", "")) end
+local function qid(x) return (x.out:match("^ok:msg:queued:([^\n]*)") or x.out) end
 local function snap(dir)
     return T:run{ SH, "-s", "--", dir, stdin = '[ -d "$1" ] || exit 0\ncd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do printf "%s " "$f"; cksum <"$f"; done\n' }.stdout or ""
 end
