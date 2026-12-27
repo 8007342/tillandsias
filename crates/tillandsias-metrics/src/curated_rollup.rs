@@ -121,6 +121,10 @@ pub fn rollup_with_verdicts(dir: &Path, verdict_dir: Option<&Path>, monday: Naiv
     let mut over = 0u64;
     let mut days_present = 0u64;
     let mut by: BTreeMap<&str, BTreeMap<String, u64>> = BTreeMap::new();
+    // 3080-fcmw: (n, sum) of tok_s_x100 per model@ctx, and per model and op
+    // (load, unload): (n, sum of dur_ms, failed).
+    let mut tok: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    let mut loads: BTreeMap<String, BTreeMap<&'static str, (u64, u64, u64)>> = BTreeMap::new();
     for name in [
         "kind",
         "profile",
@@ -159,6 +163,32 @@ pub fn rollup_with_verdicts(dir: &Path, verdict_dir: Option<&Path>, monday: Naiv
             if ev.fields.get("over") == Some(&Value::Bool(true)) {
                 over += 1;
             }
+            let model = ev.fields.get("model").and_then(Value::as_str);
+            if ev.kind == "router.decision"
+                && let (Some(m), Some(c), Some(t)) = (
+                    model,
+                    ev.fields.get("ctx").and_then(Value::as_u64),
+                    ev.fields.get("tok_s_x100").and_then(Value::as_u64),
+                )
+            {
+                let e = tok.entry(format!("{m}@{c}")).or_default();
+                *e = (e.0 + 1, e.1 + t);
+            }
+            let op = match ev.kind.as_str() {
+                "arbiter.model.load" => Some("load"),
+                "arbiter.model.unload" => Some("unload"),
+                _ => None,
+            };
+            if let (Some(op), Some(m)) = (op, model) {
+                let ms = ev.fields.get("dur_ms").and_then(Value::as_u64).unwrap_or(0);
+                let bad = u64::from(ev.fields.get("outcome").and_then(Value::as_str) != Some("ok"));
+                let e = loads
+                    .entry(m.to_string())
+                    .or_default()
+                    .entry(op)
+                    .or_default();
+                *e = (e.0 + 1, e.1 + ms, e.2 + bad);
+            }
         }
     }
     let iso = monday.iso_week();
@@ -176,6 +206,27 @@ pub fn rollup_with_verdicts(dir: &Path, verdict_dir: Option<&Path>, monday: Naiv
         "by_token_source": by["token_source"],
         "tokens_histogram": by["tokens"],
     });
+    out["tok_s_by_model_ctx"] = tok
+        .into_iter()
+        .map(|(k, (n, s))| (k, json!({ "n": n, "mean_x100": s / n.max(1) })))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    out["model_loads"] = loads
+        .into_iter()
+        .map(|(m, ops)| {
+            let o = ops
+                .into_iter()
+                .map(|(op, (n, s, bad))| {
+                    (
+                        op.to_string(),
+                        json!({ "n": n, "mean_ms": s / n.max(1), "failed": bad }),
+                    )
+                })
+                .collect::<serde_json::Map<_, _>>();
+            (m, Value::Object(o))
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into();
     if let Some(vd) = verdict_dir {
         let (by_verdict, recs) = verdicts(vd, monday);
         out["by_verdict"] = json!(by_verdict);
@@ -364,5 +415,53 @@ mod tests {
         );
         let v: Value = serde_json::from_str(&std::fs::read_to_string(out).unwrap()).unwrap();
         assert_eq!(v["events"], 0);
+    }
+
+    /// 3080-fcmw (task 2.4): throughput is kept per model AND context, so one
+    /// model at 8192 and at 32768 stays two rows; loads and unloads count by
+    /// model with their mean duration.
+    #[test]
+    fn throughput_rolls_up_by_model_and_ctx_and_loads_by_model() {
+        let t = tempfile::tempdir().unwrap();
+        let monday = NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        let dec = |ctx: u64, tok: u64| {
+            json!({"v":1,"kind":"router.decision","session":"s-1","trace":"t-1","harness":"opencode",
+                "profile":"linux","lane":"chat","role":"CODE","model":"Qwen3-4B","candidates":1,
+                "param_set":"p","params_source":"declared","total":900,"outcome":"ok","ctx":ctx,"tok_s_x100":tok})
+            .to_string()
+        };
+        let load = |ms: u64| {
+            json!({"v":1,"kind":"arbiter.model.load","who":"preload","model":"Qwen3-4B","ctx_size":8192,
+                "dur_ms":ms,"outcome":"ok"})
+            .to_string()
+        };
+        let unload = json!({"v":1,"kind":"arbiter.model.unload","who":"warmth","model":"Qwen3-4B",
+            "dur_ms":40,"outcome":"error","reason":"http-409"})
+        .to_string();
+        std::fs::write(
+            t.path().join("curated-2026-12-22.jsonl"),
+            [
+                dec(8192, 4000),
+                dec(8192, 2000),
+                dec(32768, 1000),
+                load(3000),
+                load(5000),
+                unload,
+            ]
+            .join("\n")
+                + "\n",
+        )
+        .unwrap();
+        let r = rollup(t.path(), monday);
+        let tk = &r["tok_s_by_model_ctx"];
+        assert_eq!(tk["Qwen3-4B@8192"]["n"], 2, "{r}");
+        assert_eq!(tk["Qwen3-4B@8192"]["mean_x100"], 3000);
+        assert_eq!(tk["Qwen3-4B@32768"]["n"], 1);
+        assert_eq!(tk["Qwen3-4B@32768"]["mean_x100"], 1000);
+        let ld = &r["model_loads"]["Qwen3-4B"];
+        assert_eq!(ld["load"]["n"], 2);
+        assert_eq!(ld["load"]["mean_ms"], 4000);
+        assert_eq!(ld["unload"]["n"], 1);
+        assert_eq!(ld["unload"]["failed"], 1);
     }
 }

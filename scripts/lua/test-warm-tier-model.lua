@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:965-hz3f, spec:inference-container, order:2332-ae6r
 --

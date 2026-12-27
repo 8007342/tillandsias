@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:cheatsheet-source-layer, spec:cheatsheets-license-tiered, order:2679-uemx
 -- @env HOME CARGO_HOME CARGO_TARGET_DIR XDG_CACHE_HOME
 -- @env-profile net-egress

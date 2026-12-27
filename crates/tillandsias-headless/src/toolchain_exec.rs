@@ -955,6 +955,12 @@ pub(crate) fn one_shot_fits(need: u64, available: u64, reserved: u64, total: u64
     need <= available && reserved.saturating_add(need) <= total / 4 * 3
 }
 
+/// 3080-ia7n: the one-shot reservations held now, in bytes (the figure
+/// `one_shot_fits` sums against three quarters of the host).
+pub(crate) fn one_shot_reserved_now() -> u64 {
+    *ONE_SHOT_RESERVED.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// Reserve `need` for a one-shot, or `None` when it does not fit now. Unknown
 /// host memory admits (the guard never invents a refusal it cannot measure).
 pub(crate) fn admit_one_shot(need: u64) -> Option<OneShotReservation> {

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace plan/issues/forge-build-check-tooling-gap-2026-07-08.md
 --
 -- Pin the build.sh forge check-only branch without running a full cargo build.

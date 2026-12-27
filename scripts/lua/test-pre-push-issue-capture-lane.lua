@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:889-twhe, order:881-29me, order:863-iicc, order:1507-e693, order:2212-2m8s
 -- inputs: scripts/hooks/pre-push-local-gate.sh scripts/plan-binary-probe.sh scripts/gate-stamp.sh scripts/common.sh scripts/lua/check-issue-citation-convention.lua lib/lua/common/ crates/tillandsias-plan/ build.sh plan/inbox/codex.md plan/index.yaml plan/issues/README.md plan/issues/linux-next-work-queue-2026-05-25.md scripts/plan-lane-paths.txt
 -- @env CARGO_TARGET_DIR TILLANDSIAS_SCRIPT_RUNNER_BIN

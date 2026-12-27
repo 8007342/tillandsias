@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2810-m76n
 --
 -- test-spec-index-store-persists-across-forges.lua — the per-chunk embedding

@@ -69,6 +69,26 @@ pub(crate) fn bind(path: &Path) -> Result<UnixListener, String> {
     Ok(l)
 }
 
+/// 3080-ia7n: send one event to the curated socket at `path` and return the
+/// verdict line. Best effort and bounded (1 s each way): telemetry never
+/// holds up the work it describes, and no socket means no event.
+pub(crate) fn send_to(path: &Path, line: &str) -> Option<String> {
+    let mut s = UnixStream::connect(path).ok()?;
+    let _ = s.set_write_timeout(Some(Duration::from_secs(1)));
+    let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
+    s.write_all(line.trim_end().as_bytes()).ok()?;
+    s.write_all(b"\n").ok()?;
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    let mut verdict = String::new();
+    BufReader::new(s).read_line(&mut verdict).ok()?;
+    Some(verdict.trim_end().to_string())
+}
+
+/// [`send_to`] the tray's own socket.
+pub(crate) fn send(line: &str) -> Option<String> {
+    send_to(&socket_path()?, line)
+}
+
 /// Answer every line on one connection.
 pub(crate) fn serve_conn(stream: UnixStream, digest: &Digest) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -214,6 +234,36 @@ mod tests {
             Some(tillandsias_core::experts_rungs::Lane::Experts)
         );
         assert_eq!(lane_of("zczq-fixture-refused"), None);
+    }
+
+    /// 3080-ia7n: send_to delivers one studio.admission span, the digest
+    /// admits it, and it lands in the day's curated file. With no socket,
+    /// send_to answers None and does not wait.
+    #[test]
+    fn send_to_delivers_a_studio_admission_span_to_the_day_file() {
+        let t = tempfile::tempdir().unwrap();
+        let sock = t
+            .path()
+            .join("run")
+            .join(crate::CURATED_METRICS_SOCKET_FILE);
+        let digest = Digest::open(&t.path().join("state")).unwrap();
+        let day_file = digest.path_for(chrono::Utc::now().date_naive());
+        let listener = bind(&sock).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let s2 = Arc::clone(&stop);
+        let h =
+            std::thread::spawn(move || serve(listener, digest, move || s2.load(Ordering::SeqCst)));
+        let span = r#"{"v":1,"kind":"studio.admission","project":"lean-default","outcome":"refused","reason":"runtime_busy","need_mb":22016,"available_mb":47411,"reserved_mb":30720,"cap_mb":47616}"#;
+        let got = send_to(&sock, span);
+        stop.store(true, Ordering::SeqCst);
+        let _ = std::os::unix::net::UnixStream::connect(&sock);
+        h.join().unwrap();
+        assert_eq!(got.as_deref(), Some("ok:curated-event:studio.admission"));
+        let written = std::fs::read_to_string(&day_file).unwrap();
+        assert!(written.contains(r#""reserved_mb":30720"#), "{written}");
+        let t0 = std::time::Instant::now();
+        assert_eq!(send_to(&t.path().join("absent.sock"), span), None);
+        assert!(t0.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

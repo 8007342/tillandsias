@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN
 -- @trace spec:ci-release, order:831-ezea, order:1500-gu5r, order:2650-jz8m
 --

@@ -572,7 +572,7 @@ impl Mover {
     pub fn sweep(&mut self, now: DateTime<Utc>) -> usize {
         let mut n = 0;
         let lanes = self.lanes();
-        presence::refresh(&self.cfg.root, &lanes, now, self.running);
+        presence::refresh(&self.cfg.root, &lanes, now, self.running, |_| None);
         for lane in lanes {
             match store::sweep_lane(&lane_dir(&self.cfg.root, &lane), now) {
                 Ok(s) => {

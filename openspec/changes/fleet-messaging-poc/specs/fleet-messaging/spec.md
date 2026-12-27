@@ -289,3 +289,33 @@ unchanged.
 
 - **WHEN** a message sent with `--row 1375-amye` is acked by the mailbox
 - **THEN** the row gains no event
+
+### Requirement: a sender is told what the infrastructure knows of the recipient, and the message is queued regardless
+
+On its TTL sweep the mover SHALL write, beside the roster of running agents, a
+renewal mark into every lane, and SHALL mark a roster entry rate limited, with
+the time the limit lifts or `unknown`, while the infrastructure has recorded a
+provider limit for that agent's harness. No `msg` verb and no agent tool call
+SHALL write either. `msg send` SHALL print, after the receipt line, one
+`recipient:<address>:<state>` line per recipient whose state the roster tells:
+`online`, `rate-limited:until=<ts>` (with `:outlives-ttl` when the limit lifts
+after the message's TTL), or `offline` (a forge lane on this host with no
+running container). For another host, the bare-metal `host` lane, or a roster
+no mover has renewed, it SHALL print nothing rather than guess. `msg status`
+SHALL print the same lines beside each recipient still pending. A send SHALL be
+queued whatever the recipient's state; the state is never a refusal.
+
+#### Scenario: a send to a rate-limited lane says so and is queued
+
+- **WHEN** the roster marks `h/a-default` rate limited until T and a lane on `h` sends to it
+- **THEN** send prints `ok:msg:queued:<id>` then `recipient:h/a-default:rate-limited:until=T`, and status prints `pending` then the same line
+
+#### Scenario: a send to a lane with no running container says offline
+
+- **WHEN** the mover renewed the roster and no running agent has address `h/b-default`
+- **THEN** send prints `recipient:h/b-default:offline` and the message is queued
+
+#### Scenario: nothing is claimed without a renewed roster
+
+- **WHEN** no mover renewed the roster within 180 s, or the recipient is on another host
+- **THEN** send prints only the receipt line

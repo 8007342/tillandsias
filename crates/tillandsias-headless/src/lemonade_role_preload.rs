@@ -410,7 +410,11 @@ fn pool_usage(
 /// `save_options`: pins are runtime state warmth owns, never saved options.
 pub(crate) fn load_body_with(id: &str, set: &PreloadSet, pinned: Option<bool>) -> String {
     let mut v = if EMBED_MODELS.contains(&id) {
-        serde_json::json!({ "model_name": id, "llamacpp_args": EMBED_LLAMACPP_ARGS })
+        serde_json::json!({
+            "model_name": id,
+            "ctx_size": tillandsias_lemonade_relay::embed::EMBED_CTX_SIZE,
+            "llamacpp_args": EMBED_LLAMACPP_ARGS,
+        })
     } else if set.chat.iter().any(|c| c == id) {
         let mut v = serde_json::json!({ "model_name": id, "ctx_size": set.ctx_for(id) });
         if let Some(args) = set.llamacpp_args.get(id) {
@@ -620,6 +624,8 @@ pub(crate) fn preload_roles(
 pub(crate) struct HostAdmin {
     host: String,
     port: u16,
+    /// Who the spans of its loads and unloads name (3080-fcmw).
+    who: &'static str,
 }
 
 impl HostAdmin {
@@ -627,7 +633,22 @@ impl HostAdmin {
         Self {
             host: crate::lemonade_host::PROBE_HOST.to_string(),
             port: crate::lemonade_host::PROBE_PORT,
+            who: "preload",
         }
+    }
+    /// An admin for a lemond at `host:port` (tests).
+    #[cfg(test)]
+    pub(crate) fn at(host: &str, port: u16) -> Self {
+        Self {
+            host: host.to_string(),
+            port,
+            who: "preload",
+        }
+    }
+    /// The same admin, its spans naming `who` (3080-fcmw).
+    pub(crate) fn with_who(mut self, who: &'static str) -> Self {
+        self.who = who;
+        self
     }
     fn get(&self, path: &str) -> Result<String, String> {
         match crate::lemonade_host::http_call(
@@ -652,23 +673,35 @@ impl PreloadAdmin for HostAdmin {
         self.get("/api/v1/health")
     }
     fn load(&self, body: &str) -> Result<(), String> {
-        match crate::lemonade_host::http_call(
-            &self.host,
-            self.port,
-            "POST",
-            "/api/v1/load",
-            Some(body),
-            Duration::from_secs(180),
-        )? {
-            (200, _) => Ok(()),
-            // The body names the error type (409 slots_pinned_error).
-            (c, b) => Err(format!(
-                "host Lemonade answered HTTP {c} on /api/v1/load: {b}"
-            )),
+        let call = || {
+            match crate::lemonade_host::http_call(
+                &self.host,
+                self.port,
+                "POST",
+                "/api/v1/load",
+                Some(body),
+                Duration::from_secs(180),
+            )? {
+                (200, _) => Ok(()),
+                // The body names the error type (409 slots_pinned_error).
+                (c, b) => Err(format!(
+                    "host Lemonade answered HTTP {c} on /api/v1/load: {b}"
+                )),
+            }
+        };
+        match crate::model_load_spans::load_target(body) {
+            Some((m, ctx)) => crate::model_load_spans::timed(
+                crate::model_load_spans::Op::Load,
+                self.who,
+                &m,
+                ctx,
+                call,
+            ),
+            None => call(),
         }
     }
     fn unload(&self, body: &str) -> Result<(), String> {
-        match crate::lemonade_host::http_call(
+        let call = || match crate::lemonade_host::http_call(
             &self.host,
             self.port,
             "POST",
@@ -678,6 +711,16 @@ impl PreloadAdmin for HostAdmin {
         )? {
             (200, _) => Ok(()),
             (c, _) => Err(format!("host Lemonade answered HTTP {c} on /api/v1/unload")),
+        };
+        match crate::model_load_spans::unload_target(body) {
+            Some(m) => crate::model_load_spans::timed(
+                crate::model_load_spans::Op::Unload,
+                self.who,
+                &m,
+                None,
+                call,
+            ),
+            None => call(),
         }
     }
 }

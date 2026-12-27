@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_PURGE_GUARD_SOFT_SRC
 -- @trace order:803-49re, order:900-z3kv, order:2007-vy3p, spec:host-state-lifecycle, order:1559-2uw3
 --
