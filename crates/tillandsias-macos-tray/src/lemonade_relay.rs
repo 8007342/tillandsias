@@ -380,6 +380,8 @@ mod tests {
         }
         let code = include_str!("lemonade_relay.rs");
         let code = &code[..code.find("#[cfg(test)]").expect("test module")];
+        // source-pin-ok: the call site is the contract; `vz::relay` needs a live
+        // VzRuntime, so no unit test can run it. The policy it gets is asserted above.
         assert!(code.contains("super::chat_policy_for(&profile)"));
     }
 
