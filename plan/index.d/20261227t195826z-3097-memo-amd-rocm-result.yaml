@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: imagegen-studio-says-why-it-runs-on-cpu-and-routes-amd-to-vulkan
+    event:
+      type: progress
+      ts: "2026-12-27T19:58:26Z"
+      host: memo
+      summary: |-
+        Relayed by macuahuitl-fedora. ComfyUI from the v56.12.25.1 studio image runs on a Radeon 780M
+        under WSL2 in a separate test container; the live studio is unchanged and still on CPU.
+        Setup: --device /dev/dxg, /usr/lib/wsl/lib read-only, librocdxg 1.2.2 (rocdxg-roct_1.2.2_amd64.deb
+        sha256 28ded1254811192ebace1f76c0227580184af7b27ab2475fb9728295a702d541), libgomp1,
+        LD_LIBRARY_PATH=/usr/lib/wsl/lib:/opt/rocm/lib, no HSA_* vars, no --privileged.
+        Wheels (rocm.nightlies.amd.com/whl-multi-arch): torch[device-gfx1103]==2.10.0+rocm7.15.0a20260727,
+        torchvision==0.25.0+rocm7.15.0a20260727 (the CUDA torchvision must be replaced too, or import fails
+        with torchvision::nms does not exist); torchaudio resolved to 2.11.0.3+rocm10.1.0a20260822, needs pinning.
+        venv 5.0 GB. system_stats: cuda:0 AMD Radeon 780M Graphics native, 47.7 GB; --use-pytorch-cross-attention.
+        matmul/conv2d/attention match CPU (max err 2.4e-4); RealESRGAN x4 512->2048 correct, 94 s and 92 s.
+        Not tested: diffusion models in ComfyUI on this GPU, a CPU timing, long-run stability. Nightly builds;
+        gfx1103 appears only in librocdxg 1.2.0 release notes, not its product table.
+  - packet_id: no-offload-to-cpu-on-unified-memory-gpus
+    event:
+      type: progress
+      ts: "2026-12-27T19:58:26Z"
+      host: memo
+      summary: |-
+        Relayed by macuahuitl-fedora. Qwen-Image-Edit-2511 Q6_K, 512x512, two input pictures, 4 steps:
+        217 s without the Lightning LoRA and the picture was blurry; with the LoRA in its default apply mode,
+        no result after 550 s. Testing --lora-apply-mode immediately next.
