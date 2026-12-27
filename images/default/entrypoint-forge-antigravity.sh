@@ -172,6 +172,32 @@ else
     trace_lifecycle "credentials" "antigravity: API-key session (no OAuth restore)"
 fi
 
+# ── Provider limit ──────────────────────────────────────────
+# 3095-dnsi: agy writes its quota refusal to its own CLI log, not to the lane
+# (`HTTP 429 RESOURCE_EXHAUSTED: Individual quota reached … Resets in 3h8m1s`).
+# Follow the log this run creates and record the limit, so the message mover
+# tells senders this lane is rate limited until it resets. It outlives the
+# exec below as agy's child and ends with the container.
+# shellcheck source=/dev/null
+if [ -r /usr/local/lib/tillandsias/lib-provider-limit.sh ]; then
+    (
+        . /usr/local/lib/tillandsias/lib-provider-limit.sh
+        logdir="$HOME/.gemini/antigravity-cli/log"
+        mark="$(mktemp)"
+        log=""
+        for _ in $(seq 1 120); do
+            log="$(find "$logdir" -maxdepth 1 -name 'cli-*.log' -newer "$mark" 2>/dev/null | head -n 1)"
+            [ -n "$log" ] && break
+            sleep 1
+        done
+        rm -f "$mark"
+        [ -n "$log" ] || exit 0
+        tail -n 0 -F "$log" 2>/dev/null | while IFS= read -r line; do
+            provider_limit_watch_line antigravity "$line" >/dev/null
+        done
+    ) </dev/null >/dev/null 2>&1 &
+fi
+
 # ── Launch Antigravity ──────────────────────────────────────
 trace_lifecycle "entrypoint" "antigravity launching"
 forge_step_line total "$((($(_forge_now_us) - ${FORGE_ENTRY_T0_US:-$(_forge_now_us)}) / 1000))"
