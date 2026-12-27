@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:3073-mlsr, spec:local-web-preview
 --
 -- test-mathlib-search-tool.lua — macuahuitl-fedora 2026-12-23, operator-approved:
