@@ -100,9 +100,11 @@ local function once(extra)
         env = mover_env(extra), timeout_ms = 60000 }
     return ((r.stdout or "") .. (r.stderr or "")):gsub("\r", "")
 end
-local function qid(x) return (x.out:gsub("^ok:msg:queued:", "")) end
+local function qid(x) return (x.out:match("^ok:msg:queued:([^\n]*)") or x.out) end
+-- 3094-nj4v: the mover rewrites the presence files (agents.renewed, agents.yaml) into every lane on
+-- each sweep; "untouched" means no message landed, so a snapshot leaves them out.
 local function snap(dir)
-    return T:run{ SH, "-s", "--", dir, stdin = '[ -d "$1" ] || exit 0\ncd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do printf "%s " "$f"; cksum <"$f"; done\n' }.stdout or ""
+    return T:run{ SH, "-s", "--", dir, stdin = '[ -d "$1" ] || exit 0\ncd "$1" && find . -type f ! -name agents.renewed ! -name agents.yaml | LC_ALL=C sort | while IFS= read -r f; do printf "%s " "$f"; cksum <"$f"; done\n' }.stdout or ""
 end
 local function wait_for(tenths, f)
     for _ = 1, tenths do
@@ -259,7 +261,7 @@ local F_ID = qid(m("a-default", { "send", "--to", H .. "/b-default" }, BODY, S3)
 local fslog = once{ TILLANDSIAS_MSG_ROOT = S3, TILLANDSIAS_MSG_SKIP_FSYNC = "1" }
 x = m("a-default", { "status", F_ID }, nil, S3)
 T:arm("NEG-FSYNC: with fsync skipped the receipt stays pending and the mover says why (arm 1 fails)",
-    x.out == "pending" and text.contains(fslog, "refused:msg:ack-without-fsync:" .. F_ID), "status=[" .. x.out .. "]")
+    lines(x.out)[1] == "pending" and text.contains(fslog, "refused:msg:ack-without-fsync:" .. F_ID), "status=[" .. x.out .. "]")
 
 local S4 = W .. "/state/tillandsias/msg"
 T:must{ "mkdir", "-p", S4 .. "/lanes/a-default", S4 .. "/lanes/b-default" }

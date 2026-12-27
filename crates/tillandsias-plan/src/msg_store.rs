@@ -681,7 +681,42 @@ fn send(env: &MsgEnv, f: &Flags, stdin: &mut dyn Read, now: DateTime<Utc>) -> Ou
     ) {
         return io_refusal("outbox", e);
     }
-    Outcome::ok(format!("ok:msg:queued:{id}\n"))
+    let mut out = format!("ok:msg:queued:{id}\n");
+    out.push_str(&recipient_lines(
+        env,
+        &lane_dir,
+        &recipients,
+        now,
+        Some(ttl),
+    ));
+    Outcome::ok(out)
+}
+
+/// 3094-nj4v: one `recipient:<addr>:<state>` line per recipient whose state the
+/// mover's roster tells; nothing for one it cannot tell. Written by the
+/// infrastructure, read here; no verb writes it. `ttl` adds `:outlives-ttl`
+/// when a limit lifts only after the message would expire.
+fn recipient_lines(
+    env: &MsgEnv,
+    lane_dir: &Path,
+    recipients: &[String],
+    now: DateTime<Utc>,
+    ttl: Option<u64>,
+) -> String {
+    use tillandsias_msg::presence::{Recipient, recipient};
+    let mut s = String::new();
+    for to in recipients {
+        let r = recipient(lane_dir, &env.host, to, now);
+        let Some(tok) = r.token() else { continue };
+        s.push_str(&format!("recipient:{to}:{tok}"));
+        if let (Recipient::RateLimited(u), Some(ttl)) = (&r, ttl)
+            && parse_ts(u).is_some_and(|t| t >= now + chrono::Duration::seconds(ttl as i64))
+        {
+            s.push_str(":outlives-ttl");
+        }
+        s.push('\n');
+    }
+    s
 }
 
 /// recv's local, never-reported gap bookkeeping.
@@ -906,6 +941,14 @@ fn status(env: &MsgEnv, f: &Flags, now: DateTime<Utc>) -> Outcome {
             }
             let mut s = r.status_lines().join("\n");
             s.push('\n');
+            // 3094-nj4v: beside pending, what the roster says of that recipient.
+            let pending: Vec<String> = r
+                .recipients
+                .iter()
+                .filter(|x| x.state == "pending")
+                .map(|x| x.to.clone())
+                .collect();
+            s.push_str(&recipient_lines(env, &lane_dir, &pending, now, None));
             Outcome::ok(s)
         }
         None => {
@@ -966,7 +1009,9 @@ mod tests {
 
     fn queued_id(o: &Outcome) -> String {
         o.out
-            .trim()
+            .lines()
+            .next()
+            .unwrap_or("")
             .strip_prefix("ok:msg:queued:")
             .unwrap_or_else(|| panic!("not queued: {o:?}"))
             .to_string()
@@ -1010,6 +1055,62 @@ mod tests {
         let j = run_s(&e, &["agents", "--json"], "", now()).out;
         let v: serde_json::Value = serde_json::from_str(&j).unwrap();
         assert_eq!(v.as_array().unwrap().len(), 1);
+    }
+
+    // 3094-nj4v: the sender is told the recipient's state at queue time and
+    // beside pending; the message is queued whatever the state.
+    #[test]
+    fn send_and_status_print_the_recipient_state_the_roster_tells() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(t.path(), Some("host"));
+        let lanes = vec!["host".to_string(), "a-default".to_string()];
+        for l in &lanes {
+            ensure_lane(&t.path().join("lanes").join(l)).unwrap();
+        }
+        let launch = |c: &str, lane: &str| tillandsias_msg::presence::Launch {
+            container: c.into(),
+            address: format!("hosta/{lane}"),
+            harness: "opencode".into(),
+            project: "a".into(),
+            since: fmt_ts(now()),
+        };
+        tillandsias_msg::presence::record_launch(t.path(), &launch("c1", "a-default")).unwrap();
+        let until = fmt_ts(now() + chrono::Duration::seconds(3600));
+        tillandsias_msg::presence::refresh(
+            t.path(),
+            &lanes,
+            now(),
+            || Some(["c1".to_string()].into_iter().collect()),
+            |_| Some(until.clone()),
+        );
+        let o = run_s(&e, &["send", "--to", "hosta/a-default"], BODY, now());
+        let id = queued_id(&o);
+        assert_eq!(
+            o.out,
+            format!("ok:msg:queued:{id}\nrecipient:hosta/a-default:rate-limited:until={until}\n")
+        );
+        assert_eq!(
+            run_s(&e, &["status", &id], "", now()).out,
+            format!("pending\nrecipient:hosta/a-default:rate-limited:until={until}\n")
+        );
+        // A limit that outlasts the TTL says so.
+        let o = run_s(
+            &e,
+            &["send", "--to", "hosta/a-default", "--ttl", "600"],
+            BODY,
+            now(),
+        );
+        assert!(o.out.ends_with(":outlives-ttl\n"), "{o:?}");
+        // No container for the lane: offline, and still queued.
+        let o = run_s(&e, &["send", "--to", "hosta/b-default"], BODY, now());
+        assert_eq!(o.code, 0);
+        assert!(
+            o.out.ends_with("\nrecipient:hosta/b-default:offline\n"),
+            "{o:?}"
+        );
+        // Another host: nothing is claimed.
+        let o = run_s(&e, &["send", "--to", "hostb/host"], BODY, now());
+        assert_eq!(o.out.lines().count(), 1, "{o:?}");
     }
 
     #[test]
