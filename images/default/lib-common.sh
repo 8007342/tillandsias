@@ -1627,6 +1627,8 @@ fi
 #                  own binary cannot serve. Most projects have no crate: with a
 #                  working image binary they are plainly `ready` (3073-dxh5)
 #   no-cargo       cargo is not on PATH in this image
+#   low-memory     MemTotal is under FORGE_EXPERTS_BUILD_MIN_MEM_MB, so no build is
+#                  started; the image's own binary keeps serving (2764-kezp)
 #   build-failed   cargo build returned non-zero
 #   build-timeout  cargo build exceeded FORGE_EXPERTS_BUILD_TIMEOUT
 #   binary-missing cargo succeeded but produced no artifact
@@ -2594,6 +2596,20 @@ ensure_forge_experts() {
             return 0
         fi
         trace_lifecycle "experts" "cache-volume restore could not install ${cache_bin} -> ${bin_dst}; falling through to build"
+    fi
+
+    # Order 2764-kezp: no startup compile on a small guest. On a 4 GiB macOS
+    # guest one rustc of this crate reached 1.6 GB resident plus 0.5 GB swapped
+    # and the kernel killed the whole forge container (2026-12-25), so a job
+    # limit does not help. expert-serve is already on the image's binary; an
+    # unreadable MemTotal builds as before.
+    local mem_mb min_mb
+    min_mb="${FORGE_EXPERTS_BUILD_MIN_MEM_MB:-6000}"
+    mem_mb="$(awk '/^MemTotal:/{print int($2/1024)}' "${FORGE_EXPERTS_MEMINFO:-/proc/meminfo}" 2>/dev/null)" || mem_mb=""
+    if [ -n "$mem_mb" ] && [ "$mem_mb" -lt "$min_mb" ]; then
+        trace_lifecycle "experts" "degraded (low-memory): ${mem_mb} MB is under the ${min_mb} MB a tillandsias-plan build needs; staying on the image's binary (FORGE_EXPERTS_BUILD_MIN_MEM_MB=0 builds anyway)"
+        _forge_experts_set_state degraded low-memory
+        return 0
     fi
 
     if ! command -v cargo >/dev/null 2>&1; then

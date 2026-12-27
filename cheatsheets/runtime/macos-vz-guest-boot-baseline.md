@@ -81,6 +81,12 @@ different cause entirely.
 
 ## The sizing decision: HOST-HEADROOM-AWARE (919-jii2, 2026-08-28)
 
+> **Current memory cap: 4 GiB on every Mac (operator ruling 2026-12-20).** Local
+> inference moved from the guest to the host's Lemonade, so the 8 GiB reasoning
+> below is history. Measured on the 10c / 16 GiB M5 with a real Local Models
+> forge: a 4 GiB guest kept 1.7 GiB available with no swap; a 2 GiB guest fell to
+> 283 MiB available with 960 MiB swapped. The vCPU rule is unchanged.
+
 `crates/tillandsias-vm-layer/src/vz.rs` derives the size from the host with the
 pure function `guest_sizing(host_cores, host_memory)`, fed by
 `available_parallelism()` and `sysctl -n hw.memsize`:
