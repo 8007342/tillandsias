@@ -1,4 +1,4 @@
-// @trace order:2538-fagt, order:3094-nj4v, openspec/changes/fleet-messaging-poc/specs/fleet-messaging/spec.md
+// @trace order:2538-fagt, order:3094-nj4v, order:3095-dnsi, openspec/changes/fleet-messaging-poc/specs/fleet-messaging/spec.md
 //
 // presence — which agents run on this host, for `msg agents`.
 //
@@ -101,6 +101,25 @@ pub fn recipient(lane_dir: &Path, host: &str, address: &str, now: DateTime<Utc>)
             _ => Recipient::Online,
         },
     }
+}
+
+/// 3095-dnsi: the provider-limit record a forge's harness wrapper leaves at
+/// the top of its own lane (images/default/lib-provider-limit.sh), named here
+/// so the wrapper and the mover agree on it.
+pub const LIMIT_RECORD: &str = "provider-limit";
+
+/// The time the recorded limit of `l`'s lane lifts, while it has not. The
+/// record is `<until-epoch> <until-utc> ...`; a malformed or lifted one is None.
+pub fn lane_rate_limit(root: &Path, l: &Launch, now: DateTime<Utc>) -> Option<String> {
+    let lane = l.address.split_once('/')?.1;
+    let bytes = Lane::open(&root.join("lanes").join(lane))
+        .and_then(|d| d.read("", LIMIT_RECORD))
+        .ok()??;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut it = text.split_whitespace();
+    let until: i64 = it.next()?.parse().ok()?;
+    let utc = it.next()?;
+    (now.timestamp() < until && parse_ts(utc).is_some()).then(|| utc.to_string())
 }
 
 pub fn record_launch(root: &Path, l: &Launch) -> io::Result<()> {
@@ -313,5 +332,49 @@ mod tests {
             recipient(&me, "h", "h/a-default", at(120 + AGENT_TTL_S)),
             Recipient::Unknown
         );
+    }
+
+    // 3095-dnsi: the mover reads the limit record the wrapper left in the lane.
+    #[test]
+    fn a_limit_record_in_the_lane_marks_its_agent_until_it_lifts() {
+        let (t, lanes) = root();
+        let r = t.path();
+        let l = launch("c1", "opencode");
+        record_launch(r, &l).unwrap();
+        assert_eq!(lane_rate_limit(r, &l, at(0)), None);
+        let until = at(3600);
+        let rec = format!(
+            "{} {} {}\n",
+            until.timestamp(),
+            fmt_ts(until),
+            fmt_ts(at(0))
+        );
+        std::fs::write(r.join("lanes/a-default").join(LIMIT_RECORD), rec).unwrap();
+        refresh(
+            r,
+            &lanes,
+            at(0),
+            || up(&["c1"]),
+            |x| lane_rate_limit(r, x, at(0)),
+        );
+        let me = r.join("lanes/host");
+        assert_eq!(
+            recipient(&me, "h", "h/a-default", at(1)),
+            Recipient::RateLimited(fmt_ts(until))
+        );
+        // Lifted: the next sweep reports it online again.
+        refresh(
+            r,
+            &lanes,
+            at(3600),
+            || up(&["c1"]),
+            |x| lane_rate_limit(r, x, at(3600)),
+        );
+        assert_eq!(
+            recipient(&me, "h", "h/a-default", at(3601)),
+            Recipient::Online
+        );
+        std::fs::write(r.join("lanes/a-default").join(LIMIT_RECORD), "junk\n").unwrap();
+        assert_eq!(lane_rate_limit(r, &l, at(0)), None);
     }
 }
