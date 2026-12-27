@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:3084-rmab, spec:local-web-preview
 -- @env PATH HOME
 --
