@@ -110,6 +110,7 @@ COPY model-provenance.sh /usr/local/bin/tillandsias-model-provenance
 # 1941-rlim: a provider usage limit is reported as itself and holds later
 # launches; sourced by the follower, harness-supervisor and the entrypoint.
 COPY lib-provider-limit.sh /usr/local/lib/tillandsias/lib-provider-limit.sh
+COPY lib-crash-salvage.sh /usr/local/lib/tillandsias/lib-crash-salvage.sh
 COPY vault-cli.sh /usr/local/bin/vault-cli.sh
 COPY codex-device-auth.sh /usr/local/bin/codex-device-auth
 COPY codex-oauth-vault.sh /usr/local/bin/codex-oauth-vault

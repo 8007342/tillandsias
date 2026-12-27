@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
--- @trace order:2691-th2s, order:2657-2i7f, order:919-vvyv
+-- @trace order:3093-s3zi, order:2691-th2s, order:2657-2i7f, order:919-vvyv
 --
 -- test-forge-expert-index-retry-and-role-embed.lua — the forge's Local Experts
 -- index (1) is never skipped for the forge's life when the embed endpoint
@@ -19,12 +19,15 @@
 --   5 BUSY      the relay refuses four embeddings with its lane cap (429): the
 --               build waits and publishes every vector (2757-yndk)
 --   6 NEGATIVE  an embedder that only fails (500) still ends the build, typed
+--   7 CUT       a reply that stops half way is asked again, and the index has
+--               every vector (3093-s3zi: it was published with none, as built)
+--   8 COUNT     an embedder that exits 0 and writes no vectors publishes nothing
 -- Hermetic: real ensure_forge_spec_index (awk-cut from lib-common.sh), the real
 -- lib-embed-endpoint.sh and forge-expert-corpus.sh; curl, the chunker and the
 -- Lemonade /models + /embeddings endpoint are stubs.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-expert-index-retry-and-role-embed.lua
--- Verdict: ok:forge-expert-index-retry-and-role-embed:6 arms | violation:...:<n>-failed
+-- Verdict: ok:forge-expert-index-retry-and-role-embed:8 arms | violation:...:<n>-failed
 
 local NAME = "forge-expert-index-retry-and-role-embed"
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
@@ -109,22 +112,27 @@ http.createServer((q,s)=>{let b="";q.on("data",d=>b+=d).on("end",()=>{s.setHeade
 if(q.url.endsWith("/models"))return s.end(JSON.stringify({data:list.map(id=>({id}))}));
 if(process.env.DEAD){s.statusCode=500;return s.end("{}")}
 if(busy-->0){s.statusCode=429;s.setHeader("content-type","text/plain");return s.end("refused:lemonade-relay:lane-concurrency-cap")}
-const j=JSON.parse(b||"{}");s.end(JSON.stringify({data:(j.input||[]).map((t,i)=>({index:i,embedding:[t.length,j.model.length]}))}))})})
+const j=JSON.parse(b||"{}");
+if(process.env.CUT&&!global.cut){global.cut=1;s.setHeader("content-length",400);s.write("{\"data\":[");return setTimeout(()=>s.destroy(),50)}
+s.end(JSON.stringify({data:(j.input||[]).map((t,i)=>({index:i,embedding:[t.length,j.model.length]}))}))})})
 .listen(+process.env.PORT,"127.0.0.1");]=])
 local port = 30000 + (time.now_ms() % 9000)
 fs.write(REL .. "/build.sh", table.concat({
     "#!/usr/bin/env bash",
     'cd "$1"; W="$PWD"; chmod 0755 planbin/tillandsias-plan',
-    'LIST="$4" PORT="$3" BUSY="${6:-0}" DEAD="${7:-}" node lemonade.js & srv=$!',
+    'LIST="$4" PORT="$3" BUSY="${6:-0}" DEAD="${7:-}" CUT="${8:-}" node lemonade.js & srv=$!',
     'for i in $(seq 1 50); do curl -fsS -m 1 "http://127.0.0.1:$3/api/v1/models" >/dev/null 2>&1 && break; sleep 0.1; done',
     'export FORGE_EXPERTS_BIN_DIR="$W/planbin" TILLANDSIAS_CHEATSHEETS_IMAGE="$W/none" FORGE_SPEC_INDEX_ROOT="$W/index"',
     'export TILLANDSIAS_EXPERT_CORPUS_ROOT="$W/corpus" TILLANDSIAS_EMBED_ENDPOINT="http://127.0.0.1:$3/api/v1" TILLANDSIAS_EMBED_DOC_PREFIX=',
     'export TILLANDSIAS_EMBED_RETRY_STEP_MS=20',
+    -- 8 COUNT: a node that answers every probe but embeds nothing, exit 0.
+    'if [ -n "${9:-}" ]; then real="$(command -v node)"; export PATH="$W/nobin:$PATH"; mkdir -p nobin',
+    '  printf \'#!/usr/bin/env bash\\ncase "$*" in *vectors.jsonl*) exit 0 ;; esac\\nexec "%s" "$@"\\n\' "$real" > nobin/node; chmod +x nobin/node; fi',
     'for m in $5; do TILLANDSIAS_EMBED_MODEL="$m" bash "$2/images/default/forge-expert-corpus.sh" build "$W/project"; done',
     'kill $srv 2>/dev/null; wait 2>/dev/null; exit 0',
 }, "\n") .. "\n")
-local function build(list, models, n, busy, dead)
-    local r = proc.run({ argv = { SH, W .. "/build.sh", W, ROOT, tostring(port + n), list, models, tostring(busy or 0), dead or "" }, timeout_ms = 120000 })
+local function build(list, models, n, busy, dead, cut, empty)
+    local r = proc.run({ argv = { SH, W .. "/build.sh", W, ROOT, tostring(port + n), list, models, tostring(busy or 0), dead or "", cut or "", empty or "" }, timeout_ms = 120000 })
     return (r.stdout or "") .. (r.stderr or "")
 end
 local o3 = build("Other-Embed", "Probe-Embed", 1)
@@ -150,6 +158,17 @@ proc.run({ argv = { "rm", "-rf", W .. "/index" } })
 local o6 = build("Probe-Embed", "Probe-Embed", 4, 0, "1")
 arm("6 NEGATIVE an embedder that only fails still ends the build, typed",
     o6:find("blocked:expert-corpus:embed-failed:", 1, true) ~= nil and o6:find("ok:expert-corpus:built", 1, true) == nil, o6)
+
+proc.run({ argv = { "rm", "-rf", W .. "/index" } })
+local o7 = build("Probe-Embed", "Probe-Embed", 5, 0, "", "1")
+local vec7 = proc.run({ argv = { "find", W .. "/index", "-name", "vectors.jsonl", "-size", "+0" }, timeout_ms = 10000 }).stdout or ""
+arm("7 CUT a reply cut short is asked again and the index keeps its vectors",
+    o7:find("ok:expert-corpus:built:1:", 1, true) ~= nil and text.trim(vec7) ~= "", o7 .. " vectors=" .. vec7)
+
+proc.run({ argv = { "rm", "-rf", W .. "/index" } })
+local o8 = build("Probe-Embed", "Probe-Embed", 6, 0, "", "", "1")
+arm("8 COUNT an embedder that writes no vectors publishes nothing, typed",
+    o8:find("blocked:expert-corpus:vectors-incomplete:0/1", 1, true) ~= nil and o8:find("ok:expert-corpus:built", 1, true) == nil, o8)
 
 proc.run({ argv = { "rm", "-rf", W } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

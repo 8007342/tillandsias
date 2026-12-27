@@ -24,6 +24,8 @@
 --  13 NEGATIVE CONTROL the same with the source-commit ignore line removed shows the file untracked
 --  14 a project without the crate is ready on the image binary, no cargo (3073-dxh5)
 --  15 the same with an image binary that cannot answer is degraded(no-plan-crate)
+--  16 a newer crate on a 4 GiB guest: no build, the image binary serves (2764-kezp)
+--  17 CONTROL the same guest with FORGE_EXPERTS_BUILD_MIN_MEM_MB=0 builds
 --  The rule itself is ONE module, images/default/lua/plan-image-bin.lua, run for real here.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-experts-image-binary.lua
@@ -96,6 +98,7 @@ export EVENTS="$W/events" PATH="$W/bin:$PATH" HOME="$W/home"
 export FORGE_EXPERTS_BIN_DIR="$W/home/.local/bin" FORGE_EXPERTS_STATE_DIR="$W/state"
 export FORGE_IMAGE_PLAN_BIN="$W/img/tillandsias-plan" FORGE_IMAGE_PLAN_COMMIT_FILE="$W/img/source-commit"
 export FORGE_EXPERTS_CACHE_DIR="$W/cache" TILLANDSIAS_EXPERT_SERVE_PORT=1 FORGE_EXPERT_CORPUS_SH="$W/none"
+printf 'MemTotal: 16000000 kB\n' > "$W/meminfo"; export FORGE_EXPERTS_MEMINFO="$W/meminfo"
 : > "$EVENTS"
 trace_lifecycle() { printf '[%s] %s\n' "$1" "$2" >> "$W/trace"; }
 tail() { :; }
@@ -161,6 +164,11 @@ _forge_experts_source_hash "$P/crates/tillandsias-plan" "$P" > "$W/cache/source-
 ]] }))
 arm("9 spec-index-ensure on an unchanged checkout: the image binary, no cargo", "bin=image cargo=0", sie())
 arm("10 spec-index-ensure on a newer crate: the checkout's build", "bin=target cargo=0", sie(CRATE_COMMIT))
+-- 16/17 LOW MEMORY (2764-kezp): a 4 GiB guest never starts the build; the floor is adjustable.
+local SMALL = CRATE_COMMIT .. "\nprintf 'MemTotal: 3979264 kB\\n' > \"$W/meminfo\""
+arm("16 a newer crate on a 4 GiB guest: no cargo, served by the image binary", "rc=1 cargo=0 serve=image order=serve", scenario(SMALL))
+arm("17 CONTROL the same guest with the memory floor at 0 does build", "rc=1 cargo=1",
+    scenario(SMALL .. "\nexport FORGE_EXPERTS_BUILD_MIN_MEM_MB=0"):match("^rc=%d cargo=%d"))
 
 -- NEGATIVE CONTROLS: the same fixture must go red when the rule is removed.
 arm("7 MUTATION the pre-2683 lane (synchronous build) invokes cargo before serve",

@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: imagegen-work-dir-is-writable-by-the-forge-user
+    field: status
+    value: implemented
+    ts: "2026-12-27T21:14:03Z"
+    host: lenovinha
+    agent_id: linux-lenovinha-claude-20261227t211401z
+
+events:
+  - packet_id: imagegen-work-dir-is-writable-by-the-forge-user
+    event:
+      type: note
+      ts: "2026-12-27T21:14:03Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261227t211401z
+      summary: |-
+        landed in the train at c5f8ff7ff (#2820); this host has not repeated the check through a real lane launch

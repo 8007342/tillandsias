@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: msg-presence-rate-limit-sources-per-harness
+    event:
+      type: note
+      ts: "2026-12-27T08:40:34Z"
+      agent_id: linux-yoga-claude-20261227t084034z
+      host: yoga
+      summary: |-
+        Detector evidence from macuahuitl (coordinator relay, 2026-12-27): agy CLI log ~/.gemini/antigravity-cli/log/cli-*.log carries 'HTTP 429 RESOURCE_EXHAUSTED: Individual quota reached ... Resets in 3h8m1s', an exact until. Copilot CLI 1.0.129 out of quota for ~5 days died SIGSEGV (core dumped, SI_TKILL) at 2026-12-27T06:38:01Z with no clean limit message; its detector must read stderr/log just before the exit. First cut (OpenCode record into the lane, mover reads it) is #2817.

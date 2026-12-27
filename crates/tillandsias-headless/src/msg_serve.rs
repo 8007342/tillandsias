@@ -572,7 +572,10 @@ impl Mover {
     pub fn sweep(&mut self, now: DateTime<Utc>) -> usize {
         let mut n = 0;
         let lanes = self.lanes();
-        presence::refresh(&self.cfg.root, &lanes, now, self.running);
+        let root = self.cfg.root.clone();
+        presence::refresh(&self.cfg.root, &lanes, now, self.running, |l| {
+            presence::lane_rate_limit(&root, l, now)
+        });
         for lane in lanes {
             match store::sweep_lane(&lane_dir(&self.cfg.root, &lane), now) {
                 Ok(s) => {

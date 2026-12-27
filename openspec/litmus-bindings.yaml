@@ -262,6 +262,7 @@ specs:
   - litmus:local-ci-self-clean-evidence
   - litmus:local-ci-strict-specs
   - litmus:macos-portability-residuals
+  - litmus:macos-tray-build-host
   - litmus:metrics-log-fallback-is-loud
   - litmus:mirror-upstream-auth-overwrite
   - litmus:mode-only-regression-gate
@@ -374,6 +375,7 @@ specs:
   - litmus:brew-ondemand-tools-shape
   - litmus:claude-launch-stability-shape
   - litmus:codex-safe-state-shape
+  - litmus:crash-salvage
   - litmus:default-image-containerfile-shape
   - litmus:flaky-installs-background
   - litmus:forge-agent-result-format
@@ -1293,11 +1295,15 @@ specs:
   - litmus:device-catalogue-shape
   - litmus:flutter-shim-falls-back-or-refuses-typed
   - litmus:forge-listen-page
+  - litmus:lane-scratch-volume-is-writable-by-the-forge
+  - litmus:lane-session-dropped-is-could-not-run
+  - litmus:lean-could-not-run-exit-status
   - litmus:lean-lake-links-every-project-before-lean-runs
   - litmus:lean-mcp-answers-while-preparing
   - litmus:lean-service-entry-admits-the-declared-command
   - litmus:local-web-preview
   - litmus:local-web-preview-requirements
+  - litmus:mathlib-search-tool
   - litmus:preview-leaf-key-only-on-tmpfs
   - litmus:studio-decap-commits-a-hugo-entry-through-the-front
   - litmus:studio-grapesjs-saves-through-the-shared-endpoint

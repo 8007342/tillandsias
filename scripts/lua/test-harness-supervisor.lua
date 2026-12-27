@@ -21,6 +21,8 @@
 --     any other exit stops; an unreadable store never continues; the exit-1
 --     recovery still runs beside it on its own counter; (2980-spf4) the cap and
 --     the stall exit 4, BLOCKED exits 5, DONE exits 0
+--     9h/9i (3092-aurf) "DONE." and "DONE!" are the token; a sentence that
+--     merely ends in DONE, or DONE with more after it, is not
 --  10 the real reader (opencode-session-tail) reads a 1.19.6-shaped store, or
 --     without sqlite3 refuses (exit 3) so nothing continues blind; (2980-spf4)
 --     10b a newer child-session message is ignored, 10c several text parts print
@@ -29,7 +31,7 @@
 --   7 the entrypoints and the image are wired, and the matcher reds on a copy
 --     with the supervisor stripped (634-39ik)
 --
--- Verdict: ok:harness-supervisor:25 arms | violation:harness-supervisor:<n>-failed
+-- Verdict: ok:harness-supervisor:27 arms | violation:harness-supervisor:<n>-failed
 
 local fixture = require "common.fixture"
 local T = fixture.new("harness-supervisor")
@@ -187,6 +189,15 @@ T:arm("9f the exit-1 recovery still runs beside it, each on its own counter",
     and line(r9.stdout, "note:harness-idle-continue:1/5:harness=testh") and line(r9.stdout, "note:harness-done:harness=testh"), why9)
 r9, runs9, why9 = idle("i7", { "0|1|a", "0|1|DONE" }, { HARNESS_IDLE_CONTINUE_MAX = "0" })
 T:arm("9g off (max 0): an exit 0 is one launch and silent", r9.code == 0 and #runs9 == 1 and said(r9) == "", why9)
+local r9b, runs9b, why9b
+r9, runs9, why9 = idle("i8", { "0|1|It is a forge project.\\n\\nDONE." })
+r9b, runs9b, why9b = idle("i8b", { "0|1|answer\\n**DONE!**" })
+T:arm("9h DONE with one closing full stop or exclamation mark stops at once, exit 0 (3092-aurf)",
+    r9.code == 0 and #runs9 == 1 and line(r9.stdout, "note:harness-done:harness=testh")
+    and r9b.code == 0 and #runs9b == 1 and line(r9b.stdout, "note:harness-done:harness=testh"), why9 .. " | " .. why9b)
+r9, runs9, why9 = idle("i9", { "0|1|All DONE.", "0|1|NOT DONE.", "0|1|DONE. Next I will push", "0|1|DONE..." , "0|1|DONE" })
+T:arm("9i CONTROL a last line that is more than the token still continues",
+    r9.code == 0 and #runs9 == 5 and count_runs_with(runs9, "--continue " .. IDLE_PROMPT) == 4, why9)
 
 -- 10 the real reader.
 local READER = ROOT .. "/images/default/opencode-session-tail.sh"

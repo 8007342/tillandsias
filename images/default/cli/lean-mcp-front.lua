@@ -89,6 +89,59 @@ local function json_string(s)
     end) .. '"'
 end
 
+-- ── the instructions the agent is given ────────────────────────────────────
+-- ORDER 3073-mlsr. The pinned server's instructions advertise its remote search
+-- tools, which the forge turns off (LEAN_MCP_DISABLED_TOOLS, toolchain_exec.rs
+-- LEAN_DISABLED_TOOLS): tools/list never has them, so agents grepped Mathlib
+-- instead. Every instruction line that names a disabled tool is dropped, and
+-- the search section points at the project's own search (forge-plan MCP
+-- mathlib_search). The snapshot stays the server's own reply; this runs on it.
+local DISABLED_DEFAULT = "lean_leansearch,lean_loogle,lean_leanfinder,lean_hammer_premise"
+-- DRAFT (3073-mlsr): agent-facing wording, awaiting the operator's OK.
+local SEARCH_LINES = {
+    "## Mathlib search",
+    "- **mathlib_search** (forge-plan MCP): a lemma or definition in words, by a likely name, or for a goal. Local: the project's lean-search service with its lean-finder layer. Use it instead of grepping .lake/packages/mathlib.",
+    "- The remote search tools of this server (leansearch, loogle, leanfinder, hammer_premise) are turned off in this forge.",
+}
+-- DRAFT (3073-mlsr): follows the decision tree's first (local) step.
+local SEARCH_STEP = '2. "I need a lemma that says X" / "What closes this goal?" -> mathlib_search (query, or goal)'
+
+local function disabled_tools()
+    local list = os.getenv("LEAN_MCP_DISABLED_TOOLS")
+    if list == nil or list == "" then list = DISABLED_DEFAULT end
+    local t = {}
+    for n in list:gmatch("[^,%s]+") do t[#t + 1] = n end
+    return t
+end
+
+
+-- `init` is the raw initialize result; the instructions value is rewritten in
+-- place, as JSON text (lines are the two characters `\n` there).
+local function served_instructions(init)
+    local m = members(init).instructions
+    if not m then return init end
+    local body = m.raw:match('^"(.*)"$')
+    if not body then return init end
+    local off = disabled_tools()
+    local kept, tree = {}, false
+    for seg in (body .. "\\n"):gmatch("(.-)\\n") do
+        local named = false
+        for _, n in ipairs(off) do
+            if seg:find(n, 1, true) then named = true; break end
+        end
+        if seg == "## Search Tools (rate limited)" then
+            for _, l in ipairs(SEARCH_LINES) do kept[#kept + 1] = json_string(l):match('^"(.*)"$') end
+        elseif not named then
+            kept[#kept + 1] = seg
+            if seg == "## Search Decision Tree" then tree = true
+            elseif tree and seg:match("^1%. ") then
+                kept[#kept + 1] = json_string(SEARCH_STEP):match('^"(.*)"$'); tree = false
+            end
+        end
+    end
+    return init:sub(1, m.from - 1) .. '"' .. table.concat(kept, "\\n") .. '"' .. init:sub(m.to + 1)
+end
+
 -- ── out: the lane client's stdout ─────────────────────────────────────────
 
 local function filter_out(dir, front)
@@ -132,6 +185,7 @@ local function serve(opts)
         if method then snapshot[method] = result end
     end
     if not (snapshot.initialize and snapshot["tools/list"]) then return false end
+    snapshot.initialize = served_instructions(snapshot.initialize)
     local h = io.popen("mktemp -d 2>/dev/null")
     local dir = h and h:read("l") or nil
     if h then h:close() end
@@ -229,5 +283,5 @@ if arg and arg[1] == "out" and arg[3] then
 elseif arg and arg[1] == "err" and arg[2] then
     filter_err(arg[2])
 else
-    return { serve = serve, members = members }
+    return { serve = serve, members = members, served_instructions = served_instructions }
 end

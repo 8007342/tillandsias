@@ -22,6 +22,8 @@ pub const DEFAULT_ADDR: &str = "127.0.0.1:7701";
 const CONNECT: Duration = Duration::from_millis(500);
 const READ: Duration = Duration::from_secs(5);
 const K: u64 = 8;
+const SEARCH_READ: Duration = Duration::from_secs(15);
+const SEARCH_GOAL_READ: Duration = Duration::from_secs(40);
 
 /// The Mathlib revision the project pins, from `lake-manifest.json` at the
 /// project root or under `lean/`. None when the project does not use Mathlib.
@@ -59,7 +61,7 @@ enum Ask {
     Broken(String),
 }
 
-fn ask(addr: &str, request: &serde_json::Value) -> Ask {
+fn ask(addr: &str, request: &serde_json::Value, read: Duration) -> Ask {
     let target: Option<SocketAddr> = addr.to_socket_addrs().ok().and_then(|mut a| a.next());
     let Some(target) = target else {
         return Ask::Broken(format!("{addr} is not an address"));
@@ -68,8 +70,8 @@ fn ask(addr: &str, request: &serde_json::Value) -> Ask {
         Ok(s) => s,
         Err(e) => return Ask::NotRunning(e.to_string()),
     };
-    let _ = s.set_read_timeout(Some(READ));
-    let _ = s.set_write_timeout(Some(READ));
+    let _ = s.set_read_timeout(Some(read));
+    let _ = s.set_write_timeout(Some(read));
     let mut line = request.to_string();
     line.push('\n');
     if let Err(e) = s.write_all(line.as_bytes()) {
@@ -84,7 +86,7 @@ fn ask(addr: &str, request: &serde_json::Value) -> Ask {
         },
         Err(e) => Ask::Broken(format!(
             "no reply from {addr} within {}s: {e}",
-            READ.as_secs()
+            read.as_secs()
         )),
     }
 }
@@ -102,7 +104,115 @@ pub fn tier_at(root: &Path, query: &str, addr: &str) -> Option<serde_json::Value
     // hybrid, explicitly: the only mode that refuses (no-confident-hit) when Mathlib
     // lacks the thing asked about; `text` never refuses (PROTOCOL.md, lean-forge).
     let request = serde_json::json!({"v": PROTOCOL_V, "kind": "search", "query": query, "k": K, "mode": "hybrid"});
-    Some(judge(&pinned, addr, ask(addr, &request)))
+    Some(judge(&pinned, addr, ask(addr, &request, READ)))
+}
+
+/// ORDER 3073-mlsr: one agent-facing search, the forge-plan MCP's
+/// `mathlib_search` tool (`tillandsias-plan mathlib-search`). The tier's
+/// judging and refusals, plus what a caller choosing a lemma needs and the tier
+/// leaves out: the mode, k and goal it asks with, and the reply's `nearest`,
+/// `second` (the lean-finder layer, port 7702, which lean-search fuses into a
+/// hybrid search: it is an embedder with no index of its own), `closes`,
+/// `applies`, `own` and `own_leads`.
+#[derive(Debug, Clone)]
+pub struct Search {
+    pub query: String,
+    pub mode: String,
+    pub k: u64,
+    pub goal: Option<String>,
+}
+
+pub const MODES: &[&str] = &["hybrid", "name", "vector", "text"];
+
+impl Search {
+    /// The request, or a usage error naming what is wrong.
+    pub fn new(
+        query: &str,
+        mode: Option<&str>,
+        k: Option<&str>,
+        goal: Option<&str>,
+    ) -> Result<Self, String> {
+        let mode = mode.unwrap_or("hybrid").to_string();
+        if !MODES.contains(&mode.as_str()) {
+            return Err(format!(
+                "mode must be one of {}, not {mode}",
+                MODES.join(", ")
+            ));
+        }
+        let k = match k {
+            None => K,
+            Some(t) => match t.parse::<u64>() {
+                Ok(n) if (1..=100).contains(&n) => n,
+                _ => return Err(format!("k must be 1 to 100, not {t}")),
+            },
+        };
+        let goal = goal
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+            .map(str::to_string);
+        if query.trim().is_empty() && goal.is_none() {
+            return Err("give a query, a goal, or both".into());
+        }
+        Ok(Search {
+            query: query.trim().to_string(),
+            mode,
+            k,
+            goal,
+        })
+    }
+}
+
+/// [`search_at`] against the configured address.
+pub fn search(root: &Path, req: &Search) -> serde_json::Value {
+    search_at(root, req, &addr())
+}
+
+/// The judged reply for `req`. A project that pins no Mathlib is told so and
+/// nothing is asked.
+pub fn search_at(root: &Path, req: &Search, addr: &str) -> serde_json::Value {
+    let Some(pinned) = manifest_commit(root) else {
+        return serde_json::json!({"status": "no-mathlib",
+            "detail": format!("{} has no lake-manifest.json that pins Mathlib", root.display()),
+            "remedy": "run this in a Lean project that depends on Mathlib"});
+    };
+    let mut request =
+        serde_json::json!({"v": PROTOCOL_V, "kind": "search", "k": req.k, "mode": req.mode});
+    if !req.query.is_empty() {
+        request["query"] = req.query.clone().into();
+    }
+    if let Some(g) = &req.goal {
+        request["goal"] = g.clone().into();
+    }
+    // A goal is tried by a warm Lean (PROTOCOL.md: timeout_s, default 20).
+    let wait = if req.goal.is_some() {
+        SEARCH_GOAL_READ
+    } else {
+        SEARCH_READ
+    };
+    let asked = ask(addr, &request, wait);
+    let reply = match &asked {
+        Ask::Reply(v) => Some(v.clone()),
+        _ => None,
+    };
+    let mut v = judge(&pinned, addr, asked);
+    if let (Some(reply), Some(obj)) = (reply, v.as_object_mut()) {
+        for f in [
+            "nearest",
+            "second",
+            "closes",
+            "applies",
+            "goal_error",
+            "goal_skipped",
+            "own",
+            "own_leads",
+        ] {
+            if let Some(x) = reply.get(f).filter(|x| !x.is_null()) {
+                obj.insert(f.into(), x.clone());
+            }
+        }
+        obj.insert("mode".into(), req.mode.clone().into());
+    }
+    v
 }
 
 fn judge(pinned: &str, addr: &str, asked: Ask) -> serde_json::Value {

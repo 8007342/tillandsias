@@ -465,7 +465,42 @@ fn podman_ok(args: &[&str]) -> Result<String, String> {
 pub fn ensure_lane_volume(project: &str, instance: &str) -> Result<String, String> {
     let name = lane_volume(project, instance);
     podman_ok(&["volume", "create", "--ignore", &name])?;
+    open_lane_volume(&name, &|args| podman_ok(args));
     Ok(name)
+}
+
+/// 3100-imgw: the file that marks a scratch volume as shared by the lane.
+pub(crate) const LANE_VOLUME_MARK: &str = ".tillandsias-lane";
+
+/// 3100-imgw: make a new scratch volume writable by every container of the
+/// lane. The forge runs as uid 1000 and the studios as uid 1001. Podman gives
+/// an EMPTY volume's root to the user of each container that mounts it, so a
+/// studio that started before the first file was written took the root (1001,
+/// 0755) from the running forge, and the forge got EACCES on `in/`. Podman
+/// leaves a volume that is not empty alone: the mark keeps it from being
+/// empty, and mode 0777 lets both users create files, and lets the forge delete a
+/// picture that the studio wrote (a sticky bit would refuse that).
+/// Best effort: a failure is said, and the lane still starts.
+pub(crate) fn open_lane_volume(name: &str, podman: &dyn Fn(&[&str]) -> Result<String, String>) {
+    let opened = podman(&["volume", "inspect", "--format", "{{.Mountpoint}}", name])
+        .and_then(|m| share_lane_root(Path::new(&m)).map_err(|e| format!("{m}: {e}")));
+    if let Err(e) = opened {
+        eprintln!("[tillandsias] scratch volume {name} may not be writable by the forge: {e}");
+    }
+}
+
+fn share_lane_root(root: &Path) -> std::io::Result<()> {
+    let mark = root.join(LANE_VOLUME_MARK);
+    if mark.exists() {
+        return Ok(());
+    }
+    // The mode first: the mark says that both steps are done.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o777))?;
+    }
+    std::fs::write(&mark, "Scratch files of one Tillandsias lane.\n")
 }
 
 /// Forge launch: a fresh, empty volume (a leftover one from a crashed forge
@@ -1291,6 +1326,40 @@ mod tests {
     }
 
     use super::*;
+
+    /// 3100-imgw: a new scratch root is open to the forge (uid 1000) and the
+    /// studio (uid 1001) and is not empty, so podman never re-owns it.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_lane_volume_is_open_to_the_forge_and_the_studio() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("_data");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mount = root.display().to_string();
+        let asked = std::cell::RefCell::new(Vec::new());
+        open_lane_volume("tillandsias-imagegen-p-default", &|args| {
+            asked.borrow_mut().push(args.join(" "));
+            Ok(mount.clone())
+        });
+        assert_eq!(
+            *asked.borrow(),
+            ["volume inspect --format {{.Mountpoint}} tillandsias-imagegen-p-default"]
+        );
+        let mode = || std::fs::metadata(&root).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode(), 0o777);
+        assert!(
+            root.join(LANE_VOLUME_MARK).is_file(),
+            "the root is not empty"
+        );
+        // A second call leaves a volume that is already shared as it is.
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        open_lane_volume("tillandsias-imagegen-p-default", &|_| Ok(mount.clone()));
+        assert_eq!(mode(), 0o700);
+        // A failed inspect does not stop the lane.
+        open_lane_volume("gone", &|_| Err("no such volume".into()));
+    }
 
     #[test]
     fn sizes_round_to_the_grid_and_say_so() {
