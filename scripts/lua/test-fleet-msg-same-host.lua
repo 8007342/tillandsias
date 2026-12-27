@@ -101,8 +101,10 @@ local function once(extra)
     return ((r.stdout or "") .. (r.stderr or "")):gsub("\r", "")
 end
 local function qid(x) return (x.out:match("^ok:msg:queued:([^\n]*)") or x.out) end
+-- 3094-nj4v: the mover rewrites the presence files (agents.renewed, agents.yaml) into every lane on
+-- each sweep; "untouched" means no message landed, so a snapshot leaves them out.
 local function snap(dir)
-    return T:run{ SH, "-s", "--", dir, stdin = '[ -d "$1" ] || exit 0\ncd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do printf "%s " "$f"; cksum <"$f"; done\n' }.stdout or ""
+    return T:run{ SH, "-s", "--", dir, stdin = '[ -d "$1" ] || exit 0\ncd "$1" && find . -type f ! -name agents.renewed ! -name agents.yaml | LC_ALL=C sort | while IFS= read -r f; do printf "%s " "$f"; cksum <"$f"; done\n' }.stdout or ""
 end
 local function wait_for(tenths, f)
     for _ = 1, tenths do
