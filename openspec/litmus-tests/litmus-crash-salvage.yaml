@@ -1,0 +1,36 @@
+# @trace spec:default-image (change: forge-harness-crash-survival)
+# @trace order:3104-qrz4
+#
+# macuahuitl 2026-12-27: Copilot CLI 1.0.129 died with SIGSEGV under
+# codex-oauth-session in the lean forge; the container ran with --rm and about
+# 16 minutes of unpushed commits went with it. The fixture kills a stub agent
+# with SEGV beside a repo holding one unpushed commit and a dirty tree: the
+# commit comes back from the bundle, the patch recreates the tree, nothing is
+# pushed, and clean and TERM exits keep nothing. Red before 3104-qrz4 (2 failed).
+name: litmus:crash-salvage
+spec: default-image
+phase: pre-build
+description: A harness that dies of a signal leaves its unpushed work in the project cache's crash-salvage
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary), bash, git; offline, scratch-only repos
+
+critical_path:
+  - step: "a SEGV agent's unpushed commit and dirty tree are salvaged; clean and TERM exits keep nothing"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-crash-salvage.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:crash-salvage:7 arms"
+
+observability:
+  traces:
+    - "@trace spec:default-image"
+  expected_log: "seven arms: crash, patch, index, nopush, status, then the clean and shutdown controls"
+  log_fields:
+    spec: "default-image"
+    test: "crash-salvage"
+
+rollback:
+  on_failure: "read the FAIL lines; salvage lives in lib-crash-salvage.sh and is called at the end of codex-oauth-session.sh"
+  command: "grep -n 'crash_salvage' images/default/*.sh"
