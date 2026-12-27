@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:3085-kg8u, spec:local-web-preview
 -- @env PATH HOME
 --
