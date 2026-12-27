@@ -102,6 +102,14 @@ provider_limit_record() {
             ;;
     esac
     printf '%s %s %s\n' "$until" "$until_utc" "$now_utc" >"$dir/$provider" 2>/dev/null || true
+    # 3095-dnsi: the same record at the top of this forge's message lane, where
+    # the host's mover reads it on its sweep and tells senders the lane is rate
+    # limited (presence::LIMIT_RECORD). Written whole, then renamed.
+    local lane="${TILLANDSIAS_MSG_FORGE_MOUNT:-/run/host/tillandsias-msg}"
+    if [ -d "$lane" ] && [ -w "$lane" ]; then
+        printf '%s %s %s %s\n' "$until" "$until_utc" "$now_utc" "$provider" >"$lane/.provider-limit.tmp" 2>/dev/null \
+            && mv -f "$lane/.provider-limit.tmp" "$lane/provider-limit" 2>/dev/null || true
+    fi
     printf '[forge] provider usage limit reached, retry after %s (%s)\n' "$until_utc" "$provider"
     printf 'blocked:provider-usage-limit:provider=%s:retry_after=%s\n' "$provider" "$until_utc"
 }

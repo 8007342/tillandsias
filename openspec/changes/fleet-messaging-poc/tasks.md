@@ -170,6 +170,6 @@ Implementation notes for 1506-q7ab (what 1506-7tq4 and 1506-ssb5 inherit):
 
 - [x] The roster entry carries `rate_limited_until`; the mover writes `agents.renewed` into every lane on each sweep.
 - [x] `msg send` and `msg status` print `recipient:<address>:<state>` lines from the roster; nothing when unknown.
-- [ ] The mover's rate-limit source: read each running agent's provider-limit record (today only OpenCode writes one, `images/default/lib-provider-limit.sh`) without polling faster than the sweep.
+- [x] The mover's rate-limit source (3095-dnsi): `lib-provider-limit.sh` also leaves its record at the top of the forge's lane as `provider-limit`; the mover reads it for each running agent within its existing sweep.
 - [ ] Rate-limit detection for Codex, Claude Code, Copilot CLI and Antigravity, which record nothing today.
 - [ ] The MCP `msg_send` / `msg_status` descriptions name the new lines (operator wording).

@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: mathlib-search-is-in-the-role-tool-lists-so-local-agents-see-it
+    field: status
+    value: implemented
+    ts: "2026-12-27T09:48:28Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261227t094826z
+
+events:
+  - packet_id: mathlib-search-is-in-the-role-tool-lists-so-local-agents-see-it
+    event:
+      type: progress
+      ts: "2026-12-27T09:48:28Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261227t094826z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: 960f5731e
+  - packet_id: mathlib-search-is-in-the-role-tool-lists-so-local-agents-see-it
+    event:
+      type: note
+      ts: "2026-12-27T09:48:28Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261227t094826z
+      summary: |-
+        PR 2791 merged into linux-next

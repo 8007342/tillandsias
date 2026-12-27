@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lane-session-dropped-is-could-not-run
+    field: status
+    value: implemented
+    ts: "2026-12-27T08:41:35Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261227t084135z
+
+events:
+  - packet_id: lane-session-dropped-is-could-not-run
+    event:
+      type: progress
+      ts: "2026-12-27T08:41:35Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261227t084135z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: 87513dfd9
+  - packet_id: lane-session-dropped-is-could-not-run
+    event:
+      type: note
+      ts: "2026-12-27T08:41:35Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261227t084135z
+      summary: |-
+        landed via #2800

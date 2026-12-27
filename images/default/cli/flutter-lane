@@ -13,7 +13,9 @@ run` (which reads r/R/q). Every other command gets an empty stdin, so a script
 piped into a shell is never swallowed by a `flutter` line inside it (1637-5765).
 
 Exit codes: flutter's own, or 69 when the host cannot run it (no lane socket,
-the image failed to build, the project is not attached).
+the image failed to build, the project is not attached). DRAFT (3085-kg8u,
+awaits the operator): also 69 when the host closes the session before the
+program's exit status arrives; the program did not finish, so retry.
 
 Order 2959-c7x8: the same client serves the opt-in Lean toolchain. The forge's
 `lean` front sets TILLANDSIAS_LANE_TOOLCHAIN=lean (default flutter) and passes
@@ -279,7 +281,13 @@ def run(argv):
             if s in ready:
                 chunk = s.recv(65536)
                 if not chunk:
-                    return code
+                    # 3085-kg8u: closed before an exit frame. The program's
+                    # status never arrived, so this is a could-not-run (69),
+                    # never a failure (1). DRAFT wording, awaits the operator.
+                    die(
+                        "host_lane=dropped: the host closed the session before the program's exit status arrived "
+                        "(the tray restarted or the host stopped the container). It did not finish; retry."
+                    )
                 heard = time.monotonic()
                 buf += chunk
             if stdin_open and sys.stdin in ready:
