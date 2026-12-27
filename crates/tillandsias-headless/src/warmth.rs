@@ -1053,7 +1053,7 @@ pub(crate) fn run_host() {
     };
     spawn_psi_watch(tx.clone());
     spawn_power_watch(tx);
-    let admin = rp::HostAdmin::host_default();
+    let admin = rp::HostAdmin::host_default().with_who("warmth");
     let mut w = Warmth::new(set, policy);
     let by_usage = std::env::var(USAGE_FLAG).is_ok_and(|v| v == "1");
     let defaults = role_map_param_sets(rp::ROLE_MAP_JSON, &profile);

@@ -388,4 +388,9 @@ upload.wikimedia.org
 commons.wikimedia.org
 www.e-rara.ch
 www.digitale-sammlungen.de
+# --- archive.org data nodes and Joyce's Euclid (operator approval 2026-12-23; web.archive.org stays closed) ---
+.us.archive.org
+.ca.archive.org
+aleph0.clarku.edu
+mathcs.clarku.edu
 

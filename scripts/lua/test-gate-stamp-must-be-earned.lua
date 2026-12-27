@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:940-f77j, order:2234-gmmc
 --
 -- ORDER 940-f77j — a gate stamp must be EARNED, not merely written.

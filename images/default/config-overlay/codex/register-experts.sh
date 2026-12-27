@@ -83,6 +83,11 @@ codex_mcp_add() {
 # CLI already lists with the exact command. Fails loud (non-zero) on any
 # missing executable or CLI failure; the entrypoint wraps the whole call
 # fail-soft so a registration defect can never block a forge launch.
+#
+# 3071-e4yc: forge-plan's msg_* tools read the lane and the spool from
+# TILLANDSIAS_MSG_* (the launcher exports them into the container). Unforwarded,
+# every msg tool in a codex lane refused no-lane while a claude lane's worked
+# (yoga messaging smoke, 2026-12-24). They are labels and paths, not secrets.
 register_codex_experts() {
     local name forward command var env_json
     while read -r name forward; do
@@ -106,7 +111,7 @@ register_codex_experts() {
             printf '%s\n' "[codex-mcp] registered $name -> $command${kvs[*]:+ (forwarding ${kvs[*]%%=*})}"
         fi
     done <<'SERVERS'
-forge-plan FORGE_SPEC_INDEX_ROOT TILLANDSIAS_PROJECT_CACHE FORGE_SPEC_INDEX_DIR
+forge-plan FORGE_SPEC_INDEX_ROOT TILLANDSIAS_PROJECT_CACHE FORGE_SPEC_INDEX_DIR TILLANDSIAS_MSG_LANE TILLANDSIAS_MSG_HOST TILLANDSIAS_MSG_ROOT TILLANDSIAS_MSG_LANE_DIR TILLANDSIAS_MSG_FORGE_MOUNT TILLANDSIAS_MSG_WAKE_SOCK TILLANDSIAS_MSG_FLEET_DIR
 project-info
 host-browser TILLANDSIAS_CONTROL_SOCKET
 SERVERS

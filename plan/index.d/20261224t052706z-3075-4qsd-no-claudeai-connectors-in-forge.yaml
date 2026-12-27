@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: no-claudeai-connectors-in-forge
+    order: 3075-4qsd
+    title: "a forge's Claude sessions load the operator's claude.ai account connectors (mail, calendar, drive, docs) as MCP tools"
+    status: ready
+    kind: security
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    unscoreable: false
+    verifiable_closure: "In a fresh claude forge the tool list has no mcp__claude_ai_* tools, counted again after the connectors' background load."
+    context: >-
+      Operator ruling relayed by macuahuitl-fedora, 2026-12-24: remove the claude.ai
+      account connectors from forge Claude sessions. Measured on yoga, trunk, a fresh
+      8007342/lean claude forge: 2 mcp__claude_ai_* tools at the first prompt, 80 at a
+      recount 90 s later (the connectors load in the background). The documented switch
+      is ENABLE_CLAUDEAI_MCP_SERVERS=false (code.claude.com/docs/en/env-vars) or the
+      disableClaudeAiConnectors setting (code.claude.com/docs/en/mcp).
+    exit_criteria:
+      - "In a fresh claude forge, 0 mcp__claude_ai_* tools at the first prompt and at a recount 90 s later."
+    events:
+      - type: filed
+        ts: "2026-12-24T05:27:06Z"
+        host: yoga
+        summary: "Filed from the operator's ruling relayed by the coordinator; trunk control measured."

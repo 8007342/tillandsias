@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: msg-presence-rate-limit-sources-per-harness
+    order: 3095-dnsi
+    title: "the mover marks a lane rate-limited from each harness's own limit signal, not only OpenCode's"
+    status: ready
+    kind: feature
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: [msg-senders-see-recipient-presence]
+    related: [3094-nj4v]
+    unscoreable: false
+    verifiable_closure: "A send to a lane whose harness (OpenCode, Codex, Claude Code, Copilot CLI or Antigravity) is refused by its provider prints recipient:<addr>:rate-limited."
+    context: >-
+      Follow-up of 3094-nj4v (#2814), assigned by macuahuitl-fedora 2026-12-26. #2814 gave the
+      roster a rate_limited_until field and the sender its recipient lines, but the mover passes no
+      source (|_| None). Survey on yoga: only OpenCode records a provider limit
+      (images/default/lib-provider-limit.sh, matching "Free usage limit reached", 24 h default
+      hold, Retry-After only with fetch tracing); Codex runs under harness-supervisor.sh, which
+      would honour a provider-limits/codex record nobody writes; Claude Code, Copilot CLI and
+      Antigravity record nothing. Two halves: each harness's limit signal written as a provider-limit
+      record by infrastructure (wrapper or log follower, never an agent tool call), and the mover
+      reading the records of running agents within its existing sweep, no faster polling.
+    exit_criteria:
+      - "Each of the five harnesses' limit signal is named with its source, or recorded as having none."
+      - "A send to a lane with a live provider-limit record prints recipient:<addr>:rate-limited, and fails on #2814's code."
+      - "The mover reads limit records within its existing sweep; nothing polls faster."
+    events:
+      - type: filed
+        ts: "2026-12-27T04:14:20Z"
+        host: yoga
+        summary: "Filed as #2814's follow-up at macuahuitl-fedora's assignment."

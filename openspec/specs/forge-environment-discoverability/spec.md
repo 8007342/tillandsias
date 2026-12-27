@@ -182,7 +182,8 @@ design record.
 - **WHEN** a forge launches with `TILLANDSIAS_PROJECT_PATH` naming a project with no `crates/tillandsias-plan`
 - **THEN** the generic discovery pass indexes the checkout without any manual step
 - **AND** `project_answer` returns cited project type, structured status, discovered commands, and next actions
-- **AND** the plan-expert state remains the honest `degraded(no-plan-crate)` without making the generic surface unavailable
+- **AND** the plan-expert state is `ready` when the image's `tillandsias-plan` answers, because such a project has nothing to build
+- **AND** it is `degraded(no-plan-crate)` only when that binary is missing or cannot answer, without making the generic surface unavailable
 
 #### Scenario: Non-git directory is a supported shape
 - **WHEN** the project path is a readable directory that is not a git repository

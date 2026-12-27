@@ -111,8 +111,9 @@ run_child "$@"
 # a reader (HARNESS_IDLE_READER, `text|tools <since-ms>`), an exit 0 whose
 # final assistant text does not END with a completion token is continued the
 # same way, with HARNESS_IDLE_CONTINUE_PROMPT, on its own counter. Token: the
-# last non-empty line, markdown emphasis stripped, is exactly DONE or starts
-# with BLOCKED: (case-sensitive). It stops on the token, the cap, any other
+# last non-empty line, markdown emphasis stripped, is exactly DONE (one closing
+# "." or "!" allowed: Bonsai-8B writes "DONE.", 3092-aurf) or starts with
+# BLOCKED: (case-sensitive). It stops on the token, the cap, any other
 # exit, a store it cannot read, or two continuations in a row with no tool
 # call and no new text (the stall guard).
 continues=0
@@ -128,7 +129,7 @@ say() { echo "$1"; echo "$1" >&2; }
 # The completion token on the last non-empty line, or nothing.
 completion_token() { # <text>
     printf '%s\n' "$1" | sed -e 's/[*`]//g' -e 's/^[[:space:]>#_]*//' -e 's/[[:space:]_]*$//' \
-        | awk 'NF { l = $0 } END { if (l == "DONE") print "DONE"; else if (l ~ /^BLOCKED:/) print l }'
+        | awk 'NF { l = $0 } END { if (l ~ /^DONE[.!]?$/) print "DONE"; else if (l ~ /^BLOCKED:/) print l }'
 }
 continue_with() { # <prompt>
     argv=("${orig_argv[@]}")

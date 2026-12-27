@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-ticket-held-for-memory-is-re-checked-when-memory-frees
+    field: status
+    value: completed
+    ts: "2026-12-25T01:19:37Z"
+    host: doris
+
+events:
+  - packet_id: a-ticket-held-for-memory-is-re-checked-when-memory-frees
+    event:
+      type: completed
+      ts: "2026-12-25T01:19:37Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: ee2f66c3e3643a3f0840c37b48c0e63589f4d8f3
+  - packet_id: a-ticket-held-for-memory-is-re-checked-when-memory-frees
+    event:
+      type: note
+      ts: "2026-12-25T01:19:37Z"
+      host: doris
+      summary: |-
+        #2799 landed: queue.status and watch.wait re-check a held ticket (5-minute wake, no background timer)

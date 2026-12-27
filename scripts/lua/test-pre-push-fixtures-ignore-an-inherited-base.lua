@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2242-u39b
 --
 -- test-pre-push-fixtures-ignore-an-inherited-base.lua — the pre-push-hook

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1313-prin, order:2893-rhv7, spec:git-mirror-service, spec:tillandsias-vault
 -- @env HOME XDG_CONFIG_HOME TILLANDSIAS_HOST_PUSH_HOST TILLANDSIAS_VAULT_ADDR TILLANDSIAS_VAULT_CACERT
 -- @env TILLANDSIAS_HOST_CA_KNOWN_HOSTS TILLANDSIAS_PROJECT

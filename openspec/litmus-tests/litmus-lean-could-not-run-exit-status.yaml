@@ -1,0 +1,33 @@
+# @trace spec:local-web-preview
+name: litmus:lean-could-not-run-exit-status
+spec: local-web-preview
+phase: pre-build
+status: active
+description: >
+  Order 3084-rmab. A Lean call that never ran (the host busy, the toolchain
+  image not ready, no or a stale lane) exits 69 with a refused:lean:<reason>
+  line on every path, and a proof Lean rejected exits 1. Measured on
+  macuahuitl 2026-12-24: a caller reading only the status counted two
+  kernel-checked proofs as rejected.
+severity: high
+size: instant
+preconditions:
+  - workspace contains images/default/cli/lean
+  - Lua 5.4 on Linux, or a versioned forge base image (else could-not-run)
+critical_path:
+  - step: "Req: busy, not-ready, stale and absent all exit 69 with refused:lean:<reason>; a rejected proof exits 1, a proved one 0 (pre-fix: not-ready passed 75 through)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lean-could-not-run-exit-status.lua 2>&1"
+    timeout_ms: 180000
+    success_pattern: "ok:lean-could-not-run-exit-status:6 arms"
+observability:
+  traces:
+    - "@trace spec:local-web-preview"
+  expected_log: "ok:lean-could-not-run-exit-status:6 arms"
+  log_fields:
+    spec: "local-web-preview"
+    test: "lean-could-not-run-exit-status"
+rollback:
+  on_failure: >
+    A Lean call that never ran reads as a rejected proof again. Restore the
+    could-not-run mapping in images/default/cli/lean.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lean-could-not-run-exit-status.lua"

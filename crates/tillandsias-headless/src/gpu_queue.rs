@@ -855,14 +855,22 @@ impl LemonadeEngine for HostLemonade {
         }
     }
     fn unload(&self, model: &str) -> Result<(), String> {
-        let body = serde_json::json!({ "model_name": model }).to_string();
-        match self.call("POST", "/api/v1/unload", Some(&body), 30) {
-            Ok((200, _)) => Ok(()),
-            Ok((code, _)) => Err(format!(
-                "unload_failed: host Lemonade answered HTTP {code} unloading {model}"
-            )),
-            Err(e) => Err(format!("inference_unreachable: host Lemonade: {e}")),
-        }
+        crate::model_load_spans::timed(
+            crate::model_load_spans::Op::Unload,
+            "arbiter",
+            model,
+            None,
+            || {
+                let body = serde_json::json!({ "model_name": model }).to_string();
+                match self.call("POST", "/api/v1/unload", Some(&body), 30) {
+                    Ok((200, _)) => Ok(()),
+                    Ok((code, _)) => Err(format!(
+                        "unload_failed: host Lemonade answered HTTP {code} unloading {model}"
+                    )),
+                    Err(e) => Err(format!("inference_unreachable: host Lemonade: {e}")),
+                }
+            },
+        )
     }
 }
 

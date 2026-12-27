@@ -1280,6 +1280,63 @@ fn studio_ram_need(need: u64, vram_free: Option<u64>) -> u64 {
     need.saturating_sub(vram_free.unwrap_or(0)) + STUDIO_RAM_OVERHEAD
 }
 
+/// 3080-ia7n: a curated `studio.admission` span. `project` is sanitised to
+/// the curated token charset. Counts are in MiB and ms. No workflow, prompt
+/// or path ever enters it.
+pub(crate) fn admission_span(project: &str, outcome: &str, extra: &[(&str, Value)]) -> Value {
+    let token: String = project
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._:/+-".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(128)
+        .collect();
+    let mut v = json!({
+        "v": 1, "kind": "studio.admission", "project": token, "outcome": outcome,
+        "ts_ms": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+    });
+    for (k, val) in extra {
+        v[*k] = val.clone();
+    }
+    v
+}
+
+/// Bytes to whole MiB, for a span.
+pub(crate) fn mib(b: u64) -> u64 {
+    b >> 20
+}
+
+/// Test seam: spans are recorded here instead of being sent.
+#[cfg(test)]
+pub(crate) static SPAN_SEAM: Mutex<Option<Vec<Value>>> = Mutex::new(None);
+
+/// Send a `studio.admission` span to the tray's curated socket. Best effort:
+/// no socket (CLI lane, no tray) means no span, never an error.
+pub(crate) fn emit_admission(span: Value) {
+    #[cfg(test)]
+    {
+        if let Some(v) = SPAN_SEAM.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+            v.push(span);
+            return;
+        }
+    }
+    #[cfg(all(unix, any(feature = "tray", feature = "listen-vsock")))]
+    {
+        let _ = crate::curated_socket::send(&span.to_string());
+    }
+    #[cfg(not(all(unix, any(feature = "tray", feature = "listen-vsock"))))]
+    {
+        let _ = span;
+    }
+}
+
 fn gib(b: u64) -> f64 {
     b as f64 / f64::from(1u32 << 30)
 }
@@ -1553,7 +1610,36 @@ pub fn call(
     // studio OOM-killed mid-job.
     let (available, total, vram_free) = host_memory_now();
     let ram_need = studio_ram_need(need, vram_free);
+    // 3080-ia7n: the figures the admission decides on, read before it.
+    let reserved = crate::toolchain_exec::one_shot_reserved_now();
+    let figures = |outcome: &str, reason: Option<&str>| {
+        let mut extra = vec![
+            ("job", json!(job)),
+            ("wait_ms", json!(t0.elapsed().as_millis() as u64)),
+            ("need_mb", json!(mib(ram_need))),
+            ("reserved_mb", json!(mib(reserved))),
+        ];
+        if let Some(a) = available {
+            extra.push(("available_mb", json!(mib(a))));
+        }
+        if let Some(t) = total {
+            extra.push(("total_mb", json!(mib(t))));
+            extra.push(("cap_mb", json!(mib(t / 4 * 3))));
+        }
+        if let Some(v) = vram_free {
+            extra.push(("vram_free_mb", json!(mib(v))));
+        }
+        if let Some(r) = reason {
+            extra.push(("reason", json!(r)));
+            extra.push((
+                "retry_after_s",
+                json!(crate::toolchain_exec::ONE_SHOT_RETRY_AFTER_S),
+            ));
+        }
+        admission_span(project, outcome, &extra)
+    };
     let Some(_ram) = crate::toolchain_exec::admit_one_shot_at(ram_need, available, total) else {
+        emit_admission(figures("refused", Some("runtime_busy")));
         drop(turn);
         return Err(format!(
             "runtime_busy: this job needs about {:.1} GiB of host RAM beside the GPU (its weights that do not fit in \
@@ -1564,6 +1650,7 @@ pub fn call(
             crate::toolchain_exec::ONE_SHOT_RETRY_AFTER_S
         ));
     };
+    emit_admission(figures("granted", None));
     let mut produced: Vec<(u32, String, String)> = Vec::new();
     let mut placement = String::from("unknown");
     let mut failure = None;
@@ -3122,6 +3209,49 @@ mod tests {
             studio_ram_need(5 * G, None) == 7 * G,
             "unmeasured VRAM counts every weight"
         );
+    }
+
+    /// 3080-ia7n: a refused admission and a granted one each leave a
+    /// studio.admission span with the figures behind them, and the curated
+    /// digest admits both. Pre-fix: no span at all.
+    #[test]
+    fn each_studio_admission_leaves_a_curated_span_with_its_figures() {
+        let _g = SEAM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        *SPAN_SEAM.lock().unwrap() = Some(Vec::new());
+        let fx = fixture("tel-proj", "a");
+        let engine = Arc::new(Stub::default());
+        install(&fx, engine.clone());
+        let pose = format!("{FORGE_SCRATCH}/in/gk/left_hand.png");
+        let args = json!({"workflow": "tool/art/workflows/ok.api.json", "inputs": {"pose": pose}});
+        const G: u64 = 1 << 30;
+        let set = |m| *TEST_HOST_MEMORY.lock().unwrap() = m;
+        set(Some((Some(2 * G), Some(13 * G), Some(0))));
+        let _ = call("tel-proj", "a", &args, &mut |_| {});
+        set(Some((Some(12 * G), Some(16 * G), Some(0))));
+        let _ = call("tel-proj", "a", &args, &mut |_| {});
+        set(None);
+        install_seam(None);
+        let spans = SPAN_SEAM.lock().unwrap().take().unwrap();
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        let (refused, granted) = (&spans[0], &spans[1]);
+        assert_eq!(refused["outcome"], "refused");
+        assert_eq!(refused["reason"], "runtime_busy");
+        assert_eq!(refused["available_mb"], 2048);
+        assert_eq!(refused["total_mb"], 13 * 1024);
+        assert_eq!(refused["cap_mb"], (13 * G / 4 * 3) >> 20);
+        assert!(refused["need_mb"].as_u64().unwrap() > 2048, "{refused}");
+        assert!(refused.get("reserved_mb").is_some() && refused.get("wait_ms").is_some());
+        assert_eq!(granted["outcome"], "granted");
+        assert_eq!(granted["available_mb"], 12 * 1024);
+        let dir = tempfile::tempdir().unwrap();
+        let digest = tillandsias_metrics::curated_digest::Digest::open(dir.path()).unwrap();
+        for s in &spans {
+            assert_eq!(
+                digest.handle_line(&s.to_string()),
+                "ok:curated-event:studio.admission",
+                "{s}"
+            );
+        }
     }
 
     /// 3034-i563: lenovinha 2026-12-21 ran count=3 on a workflow whose sampler was
