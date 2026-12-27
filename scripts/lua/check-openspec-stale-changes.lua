@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_OPEN_SPEC_IGNORE TILLANDSIAS_STRICT_IGNORE_SPECS
 -- @trace spec:spec-traceability
 -- @trace order:2639-ztq3, order:2643-7t5a

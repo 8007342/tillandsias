@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, plan 1354-uv4e, order:2118-knjy
 -- @env PATH HOME TILLANDSIAS_SIGPIPE_ROOT TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

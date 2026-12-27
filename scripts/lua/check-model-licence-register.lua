@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1921-h4gv, order:1874-h9ns
 -- @env TILLANDSIAS_MODEL_LICENCE_REGISTER
 --

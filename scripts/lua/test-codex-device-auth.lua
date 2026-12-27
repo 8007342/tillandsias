@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace spec:tillandsias-vault, order:2301-4bgh
 --

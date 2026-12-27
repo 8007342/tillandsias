@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1275-ngrc, order:2883-iwap
 -- @env-profile podman
 --

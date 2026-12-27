@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2930-frvk, spec:inference-policy-router
 -- @env PATH HOME
 -- inputs: scripts/lua/slim-tool-tradeoff-report.lua scripts/lua/testdata/slim-tool-tradeoff/ lib/lua/common/

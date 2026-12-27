@@ -6823,6 +6823,52 @@ fn main() {
         return;
     }
 
+    // 3073-dxh5: both run BEFORE the ledger loads. In a project with no
+    // plan/index.yaml (most forge projects) `build-id` exited 1 on the missing
+    // ledger, and the capability line reported a current binary as one that
+    // "cannot report which sources it was built from".
+    if args[0] == "build-id" {
+        // ORDER 984-i4k2. WHICH CODE IS THIS BINARY, as opposed to which
+        // subcommands does it have.
+        //
+        // The expert-capability skew line compares subcommand SETS, so a
+        // subcommand present in both the running binary and the checkout is
+        // invisible to it however much its behaviour changed. Measured
+        // 2026-09-03: four hosts' binaries predated 823e3ac0d and kept
+        // writing `append-event` output into plan/index.yaml rather than a
+        // fragment, while the skew line truthfully reported `skew=none`.
+        // Baked by build.rs from the sources actually compiled.
+        println!(
+            "{}+{}",
+            env!("CARGO_PKG_VERSION"),
+            env!("TILLANDSIAS_PLAN_REVISION")
+        );
+        return;
+    }
+    if args[0] == "source-revision" {
+        // The other half of the comparison: what a REBUILD from this
+        // checkout would bake. Same code as build.rs uses (one
+        // implementation, `include!`d there), so the two sides cannot
+        // drift into reporting skew forever or never.
+        let dir = args
+            .get(1)
+            .cloned()
+            .unwrap_or_else(|| "crates/tillandsias-plan".to_string());
+        let path = std::path::Path::new(&dir);
+        if !path.is_dir() {
+            eprintln!(
+                "error: source-revision needs the tillandsias-plan crate directory; '{dir}' is not a directory"
+            );
+            std::process::exit(2);
+        }
+        println!(
+            "{}+{}",
+            env!("CARGO_PKG_VERSION"),
+            source_revision::source_revision(path)
+        );
+        return;
+    }
+
     // ORDER 394b. `verify-answer` deliberately runs BEFORE the ledger is
     // loaded: it audits an envelope's citations against the CHECKOUT, and a
     // verifier that needed the corpus it is auditing could not be pointed at
@@ -8625,47 +8671,6 @@ fn main() {
                 index.display(),
                 removed
             );
-        }
-        "build-id" => {
-            // ORDER 984-i4k2. WHICH CODE IS THIS BINARY, as opposed to which
-            // subcommands does it have.
-            //
-            // The expert-capability skew line compares subcommand SETS, so a
-            // subcommand present in both the running binary and the checkout is
-            // invisible to it however much its behaviour changed. Measured
-            // 2026-09-03: four hosts' binaries predated 823e3ac0d and kept
-            // writing `append-event` output into plan/index.yaml rather than a
-            // fragment, while the skew line truthfully reported `skew=none`.
-            // Baked by build.rs from the sources actually compiled.
-            println!(
-                "{}+{}",
-                env!("CARGO_PKG_VERSION"),
-                env!("TILLANDSIAS_PLAN_REVISION")
-            );
-            return;
-        }
-        "source-revision" => {
-            // The other half of the comparison: what a REBUILD from this
-            // checkout would bake. Same code as build.rs uses (one
-            // implementation, `include!`d there), so the two sides cannot
-            // drift into reporting skew forever or never.
-            let dir = args
-                .get(1)
-                .cloned()
-                .unwrap_or_else(|| "crates/tillandsias-plan".to_string());
-            let path = std::path::Path::new(&dir);
-            if !path.is_dir() {
-                eprintln!(
-                    "error: source-revision needs the tillandsias-plan crate directory; '{dir}' is not a directory"
-                );
-                std::process::exit(2);
-            }
-            println!(
-                "{}+{}",
-                env!("CARGO_PKG_VERSION"),
-                source_revision::source_revision(path)
-            );
-            return;
         }
         "next-order" => {
             // ORDER 1287-h6qn output (2): refuse to mint from a binary the lane

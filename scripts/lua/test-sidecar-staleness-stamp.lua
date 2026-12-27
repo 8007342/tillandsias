@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:opencode-web-session-otp, spec:methodology-accountability, order:765-5efu, order:2380-psba
 -- @env PATH HOME
 --

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- inputs: scripts/lua/test-metrics-log-path-agreement.lua scripts/metrics-log-path.sh scripts/plan-binary-probe.sh scripts/lua/check-mcp-expert-health.lua scripts/lua/check-mcp-surface.lua scripts/cycle-metrics.sh scripts/lua/trace-coverage.lua lib/lua/common/trace_coverage.lua scripts/gate-steps.d/279-1455-d7hc.step plan/index.yaml openspec/litmus-tests/groundtruth/ crates/tillandsias-plan/
 -- preflight: serial — writes the fixed /tmp/tillandsias-timing.jsonl and counts lines of the fixed /tmp/forge-expert-usage.jsonl before and after a run
 -- @env PATH HOME TMPDIR

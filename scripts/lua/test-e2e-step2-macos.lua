@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1181-bkem, order:2108-hmfx
 --
 -- test-e2e-step2-macos.lua — hermetic fixture for scripts/e2e-step2-macos.sh.

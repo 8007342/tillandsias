@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2688-ysqu, order:1204-3s2s, order:1916-tsel, spec:ci-release
 -- @env TILLANDSIAS_GATE_SIBLING_PATTERN
 --
