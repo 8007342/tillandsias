@@ -84,6 +84,7 @@ pub mod lua_std;
 pub mod mathlib_tier;
 pub mod methodology;
 pub mod safe_roots;
+pub mod session_start;
 pub mod sibling_claims;
 #[doc(hidden)]
 pub mod test_scratch;

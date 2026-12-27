@@ -171,5 +171,6 @@ Implementation notes for 1506-q7ab (what 1506-7tq4 and 1506-ssb5 inherit):
 - [x] The roster entry carries `rate_limited_until`; the mover writes `agents.renewed` into every lane on each sweep.
 - [x] `msg send` and `msg status` print `recipient:<address>:<state>` lines from the roster; nothing when unknown.
 - [x] The mover's rate-limit source (3095-dnsi): `lib-provider-limit.sh` also leaves its record at the top of the forge's lane as `provider-limit`; the mover reads it for each running agent within its existing sweep.
-- [ ] Rate-limit detection for Codex, Claude Code, Copilot CLI and Antigravity, which record nothing today.
+- [x] Antigravity (3095-dnsi): its CLI log's `HTTP 429 RESOURCE_EXHAUSTED … Resets in <h>h<m>m<s>s` line is followed from the entrypoint and recorded with that reset.
+- [ ] Rate-limit detection for Codex, Claude Code and Copilot CLI, which record nothing today (Copilot 1.0.129 died SIGSEGV out of quota, so its detector reads its last output before the exit).
 - [ ] The MCP `msg_send` / `msg_status` descriptions name the new lines (operator wording).
