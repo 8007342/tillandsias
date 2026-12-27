@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:731-d89b, order:758-jw6v, order:887-bz88, order:2754-yygq, spec:ci-release
 --
 -- check-script-exec-bits.lua — refuse a script that callers RUN by path but git

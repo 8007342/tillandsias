@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: long-lived-children-die-with-their-owner
+    order: 3091-u2in
+    title: "every long-lived child the tray or headless spawns dies with its owner instead of being reparented"
+    status: ready
+    kind: fix
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: [mesh-events-watcher-dies-with-the-tray]
+    related: [3090-ve42]
+    unscoreable: false
+    verifiable_closure: "No tray- or headless-spawned child is reparented to systemd after its owner exits."
+    context: >-
+      Follow-up audit named in 3090-ve42, requested by macuahuitl-fedora 2026-12-25: list every
+      long-lived child the tray or headless spawns (podman events or logs -f, watch loops, socat,
+      inotifywait, sidecars), check each for die-with-parent, and apply die_with_spawning_thread
+      (or the process-level equivalent) where it is missing. Children meant to outlive the tray
+      (a user-launched terminal or app) are out of scope and must not be tied to it.
+    exit_criteria:
+      - "No tray- or headless-spawned child is reparented to systemd after its owner exits."
+      - "Each long-lived spawn site is listed with its tie to the parent, or the reason it may outlive it."
+    events:
+      - type: filed
+        ts: "2026-12-25T04:00:00Z"
+        host: yoga
+        summary: "Filed at macuahuitl-fedora's request; macuahuitl offered a ps capture after its next tray restart."

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2235-zkmx
 --
 -- test-mirror-upstream-auth-overwrite.lua — a successful relay push must

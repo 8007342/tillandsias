@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, plan 1325-ygq5, order:2632-fmvu
 -- @env TILLANDSIAS_ADDED_TEST_BASE TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_ADDED_TEST_REFERENCE_ENFORCE
 --

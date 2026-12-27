@@ -110,6 +110,8 @@ enum BodyKind {
 
 /// Longest wait for the host's memory counters inside one `/health` answer.
 const STATS_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long a served connection waits for its caller to close first.
+const CALLER_CLOSE_WAIT: Duration = Duration::from_secs(5);
 
 /// One allowlisted route.
 #[derive(Debug)]
@@ -1358,12 +1360,12 @@ impl Relay {
         self.serve_timed(guest, first).await;
     }
 
-    async fn serve_timed<S>(&self, guest: S, initial: Vec<u8>)
+    async fn serve_timed<S>(&self, mut guest: S, initial: Vec<u8>)
     where
         S: AsyncRead + AsyncWrite + Unpin + Send,
     {
         let total = self.config.total_timeout;
-        if tokio::time::timeout(total, self.serve_inner(guest, initial))
+        if tokio::time::timeout(total, self.serve_inner(&mut guest, initial))
             .await
             .is_err()
         {
@@ -1371,7 +1373,17 @@ impl Relay {
                 route = "-",
                 "lemonade relay: total timeout (30 min cap) hit"
             );
+            return;
         }
+        // The caller closes first. Dropping an hvsocket throws away what the
+        // guest has not read yet: 6 of 25 embedding replies of 348 KB lost
+        // their last 16-100 KB (3093-s3zi, yolanda). `serve_inner` has
+        // returned, so no lane or model permit is held while this waits.
+        let mut rest = [0u8; 1024];
+        let _ = tokio::time::timeout(CALLER_CLOSE_WAIT, async {
+            while matches!(guest.read(&mut rest).await, Ok(n) if n > 0) {}
+        })
+        .await;
     }
 
     /// Re-read the guest's lanes, at most once per interval, and never holding

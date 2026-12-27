@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, order:1614-5x7m
 -- @env TILLANDSIAS_RELEASE_BASE
 --

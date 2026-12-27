@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: mesh-events-watcher-dies-with-the-tray
+    order: 3090-ve42
+    title: "the tray's podman events watcher for tillandsias-warp dies with the tray instead of accumulating"
+    status: ready
+    kind: fix
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3009-tau8]
+    unscoreable: false
+    verifiable_closure: "After N tray restarts, at most one `podman events --filter container=tillandsias-warp` process exists; today they accumulate."
+    context: >-
+      Measured by macuahuitl-fedora 2026-12-25: 70 `podman events --filter container=tillandsias-warp`
+      processes, reparented to systemd/flatpak-session-helper, aged 2 h to 14 days, each holding an
+      inotify instance (123 of max_user_instances=128 in use). New inotify_init calls failed, so
+      three event tests in #2779's land gate went red and evicted it. The watcher is spawned by
+      crates/tillandsias-headless/src/mesh_events.rs stream_lines with nothing tying it to the
+      tray, so a tray that dies without unwinding leaves it behind. Other caller-owned spawns
+      (imagegen_models.rs, imagegen_warm.rs, toolchain_exec.rs, job_queue.rs, main.rs) were not
+      audited in this row.
+    exit_criteria:
+      - "After N tray restarts, at most one such process exists; today they accumulate."
+      - "A watcher whose spawning thread ends receives SIGTERM (Linux PR_SET_PDEATHSIG)."
+    events:
+      - type: filed
+        ts: "2026-12-25T03:05:00Z"
+        host: yoga
+        summary: "Filed at macuahuitl-fedora's request after run 448 (70 leaked watchers on macuahuitl)."

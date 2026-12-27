@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2749-mune, spec:expert-serve-grounded-pipeline
 -- @env TILLANDSIAS_LIFECYCLE_LOG
 --

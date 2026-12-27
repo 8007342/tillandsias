@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace spec:init-command, spec:cli-diagnostics, order:1277-g5k9, order:2109-r8wd
 --

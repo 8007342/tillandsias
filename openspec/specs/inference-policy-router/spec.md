@@ -149,7 +149,7 @@ enough that the router and experts are not slowed by them.
 #### Scenario: Windows tray pre-loads the embed model (order 2557-qemb, ruling (b))
 Ruled by the coordinator on 2026-12-02 (the operator may override).
 - **WHEN** a forge launches on Windows with the Lemonade relay
-- **THEN** the tray MUST load the embed model host-side through `POST /api/v1/load` with llamacpp_args `--parallel 1 -b 2048 -ub 2048`, falling back to the first downloaded of Qwen3-Embedding-4B-GGUF, nomic-embed-text-v1-GGUF, then any embeddings model, and MUST never pull
+- **THEN** the tray MUST load the embed model host-side through `POST /api/v1/load` with ctx_size 8192 and llamacpp_args `--parallel 1 -b 2048 -ub 2048`, falling back to the first downloaded of Qwen3-Embedding-4B-GGUF, nomic-embed-text-v1-GGUF, then any embeddings model, and MUST never pull
 - **AND** the relay MUST keep denying `/load`, `/pull`, `/unload` and `/delete`, and the forge MUST NOT POST `/load` through it
 - **AND** if the host-side load fails, the relay MUST withhold the embedding models from its approved set, so the forge sees no embed model and experts degrade as they do without an embed endpoint, never with an HTTP 500
 

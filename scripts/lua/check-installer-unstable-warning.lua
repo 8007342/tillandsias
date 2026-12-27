@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_INSTALLER_UNSTABLE_ROOT
 -- @read-env TILLANDSIAS_INSTALLER_UNSTABLE_ROOT
 -- @trace order:1561-47a8, order:621-2re2, spec:ci-release

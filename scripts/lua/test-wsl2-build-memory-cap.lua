@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_WSL2_BUILD_MEMORY_HIGH
 -- @trace order:667-kfyn
 --

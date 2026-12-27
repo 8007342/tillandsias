@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:forge-as-only-runtime, order:444, order:1598-kgra
 --
 -- check-launch-artifacts-untracked.lua — no agent-harness launch write may

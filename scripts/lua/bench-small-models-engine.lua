@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2686-j5zh
 --
 -- bench-small-models-engine.lua — measure ONE local GGUF model on ONE llama.cpp engine

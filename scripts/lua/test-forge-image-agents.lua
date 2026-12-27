@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR
 -- @trace spec:forge-as-only-runtime, order:2349-9vaq, order:459, order:2027-e2cf
 --

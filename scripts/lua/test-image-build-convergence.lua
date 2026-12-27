@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN LITMUS_PODMAN_MODE TILLANDSIAS_TIMING_LOG LITMUS_FAKE_PODMAN_FAIL_ON
 -- @trace spec:init-incremental-builds, spec:forge-staleness, spec:litmus-framework
 -- @trace order:677-33be, order:921-vtf4, order:776-cm74, order:2733-qi9z, order:611-kqpf, order:2765-38p7
