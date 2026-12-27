@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2690-3msj, order:1750-a4re, spec:default-image
 -- @env PATH
 -- @env FORGE_PLAN_CONTRACT_BASE

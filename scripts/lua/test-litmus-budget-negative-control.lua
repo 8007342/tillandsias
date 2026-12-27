@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1233-jqp4, order:2183-mfbn
 -- @env PATH HOME TMPDIR TILLANDSIAS_TIMING_LOG TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

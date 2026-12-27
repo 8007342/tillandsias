@@ -172,7 +172,7 @@ forge_step_done require-harness
 # vendor binary of the platform package. Without it the TUI starts and can
 # run nothing, so refuse before it starts.
 if ! codex_code_mode_host_present "$CX_BIN"; then
-    trace_lifecycle "harness" "refused:forge-codex:code-mode-host-missing — no codex-code-mode-host under the @openai/codex install that $CX_BIN runs"
+    trace_lifecycle "harness" "refused:forge-codex:code-mode-host-missing — no codex-code-mode-host under the @openai/codex install that $CX_BIN runs; remedy: relaunch — the install retries at every launch"
     harness_missing_fatal codex
 fi
 

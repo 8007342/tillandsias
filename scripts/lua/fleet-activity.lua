@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_FLEET_ACTIVITY_ROOT
 -- @trace spec:ci-release, order:1223-wzc4, order:2814-nxrf
 --

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1369-sjbc, spec:ci-release, order:2111-inst
 --
 -- test-unstable-installer-defaults-to-unstable.lua — fixture for 1369-sjbc: an

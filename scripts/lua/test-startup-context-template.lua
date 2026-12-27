@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2710-q7tg, order:2863-wyby
 -- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
@@ -137,6 +138,11 @@ local TEMPLATE_EDITS = {
 > This is a container, not the host: \`HOSTNAME\`, \`uname\` and \`/etc/os-release\` describe the forge. The host facts above come from the launcher (\`host_source=${TILLANDSIAS_HOST_SOURCE:-unset}\`); \`unknown\` means it could not tell, so do not guess. One call re-reads them: \`tillandsias-plan script run scripts/lua/probe-forge-host.lua\` (order 2863-wyby).
 
 ]] },
+    -- 3073-dxh5: a project without the plan crate is ready on the image's binary.
+    { [[is \`ready\` only once \`tillandsias-plan\` is built and installed on PATH.]],
+      [[is \`ready\` only once \`tillandsias-plan\` is installed and answers; on a project without \`crates/tillandsias-plan\` that is the binary the forge image ships.]] },
+    { [[\`no-plan-crate\` (this project has no plan expert — expected off-tillandsias)]],
+      [[\`no-plan-crate\` (this project has no plan crate and the image's own binary cannot serve)]] },
 }
 local edits_applied = {}
 local function apply_template_edits(doc)

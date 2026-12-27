@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1251-54p3, order:1384-ddua, order:2599-kjdi
 --
 -- test-seam-writers-canonical.lua — fixture for

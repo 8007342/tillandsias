@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1309-qc95, order:2237-f9b6, spec:git-mirror-service
 -- @env TILLANDSIAS_TEST_SSH_LANE_HOLD
 -- @env TILLANDSIAS_SCRIPT_RUNNER_BIN

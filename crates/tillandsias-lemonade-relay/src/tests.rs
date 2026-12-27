@@ -1556,6 +1556,41 @@ async fn http_embed_admin_speaks_to_the_upstream() {
     );
 }
 
+/// 2685-jycj: a model load is waited for longer than an ordinary call. A 16 GB
+/// Mac took more than the 10 s call timeout to load its chat model, so the relay
+/// answered `preload-failed` while Lemonade was still loading it.
+#[tokio::test]
+async fn a_slow_load_outlives_the_ordinary_call_timeout() {
+    use embed::EmbedAdmin;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut b = [0u8; 4096];
+                let _ = s.read(&mut b).await;
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                let _ = s
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    )
+                    .await;
+            });
+        }
+    });
+    let mut admin = embed::HttpEmbedAdmin::at(up).unwrap();
+    assert!(
+        admin.load_timeout >= std::time::Duration::from_secs(110),
+        "the chat guard's 110 s load_wait is the bound, not this call"
+    );
+    admin.timeout = std::time::Duration::from_millis(100);
+    admin.load("{}".into()).await.expect("a slow load succeeds");
+    let err = admin.health_raw().await.unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut, "control: {err}");
+}
+
 /// 2609-kncz 3.1/3.2: the busy shape opencode-router.mjs retries on.
 #[test]
 fn busy_response_is_a_503_whose_retry_after_header_equals_the_field() {
@@ -1921,6 +1956,22 @@ async fn a_delegated_call_with_no_chat_guard_is_refused_unguarded() {
     assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
 }
 
+/// 2764-kezp (a) red arm 5: the admin routes stay denied (ruling (b)):
+/// load, unload, pull and delete never match the allowlist, on any method;
+/// the embeddings route does (control).
+#[test]
+fn load_unload_pull_and_delete_stay_denied() {
+    for p in ["load", "unload", "pull", "delete"] {
+        for m in ["GET", "POST", "PUT", "DELETE"] {
+            assert!(
+                find_route(m, &format!("/api/v1/{p}")).is_none(),
+                "{m} /api/v1/{p}"
+            );
+        }
+    }
+    assert!(find_route("POST", "/api/v1/embeddings").is_some());
+}
+
 /// The forge reads the host's role-map profile from /health, so guest and host
 /// use one profile; no profile leaves the body untouched.
 #[test]
@@ -2226,4 +2277,32 @@ async fn bytes_sent_while_waiting_do_not_end_the_turn() {
     client.read_to_end(&mut out).await.unwrap();
     assert!(text(&out).ends_with("done"), "{}", text(&out));
     task.await.unwrap();
+}
+
+/// The relay outlives its reply until the caller closes: an hvsocket dropped
+/// right after the last write loses what the guest has not read yet. A caller
+/// that never closes is let go after the bounded wait.
+#[tokio::test]
+async fn a_served_connection_waits_for_the_caller_to_close_first() {
+    for caller_closes in [true, false] {
+        let fx = fixture().await;
+        let relay = fx.relay.clone();
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        let task = tokio::spawn(async move { relay.serve_connection(server).await });
+        let body = format!("{{\"model\":\"{APPROVED}\",\"input\":\"x\"}}");
+        let raw = with_preamble(&fx.cred, &post_json("/api/v1/embeddings", &body, ""));
+        client.write_all(&raw).await.unwrap();
+        let mut out = Vec::new();
+        client.read_to_end(&mut out).await.unwrap();
+        assert!(text(&out).starts_with("HTTP/1.1 200"), "{}", text(&out));
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!task.is_finished(), "the relay closed before its caller");
+        let within = if caller_closes {
+            drop(client);
+            std::time::Duration::from_secs(1)
+        } else {
+            CALLER_CLOSE_WAIT + std::time::Duration::from_secs(2)
+        };
+        assert!(tokio::time::timeout(within, task).await.is_ok());
+    }
 }

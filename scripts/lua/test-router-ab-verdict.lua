@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2727-w6xp, spec:inference-policy-router
 --
 -- test-router-ab-verdict.lua — lane C of openspec change

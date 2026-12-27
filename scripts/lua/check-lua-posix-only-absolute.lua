@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2402-isab
 --
 -- check-lua-posix-only-absolute.lua — no Lua file decides "is this path absolute?" by its first

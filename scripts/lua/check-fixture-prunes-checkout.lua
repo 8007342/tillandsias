@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1581-d9ig
 --
 -- check-fixture-prunes-checkout.lua — no script or litmus step runs

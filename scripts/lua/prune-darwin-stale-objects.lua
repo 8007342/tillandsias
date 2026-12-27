@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1924-dobj, order:2106-scrt
 --
 -- prune-darwin-stale-objects.lua — prune loose object files that no linked

@@ -585,7 +585,10 @@ jobs:
   # release; this job adds the macOS assets via --clobber.
   macos-release:
     name: Build, sign, and publish macOS tray (Apple Silicon)
-    runs-on: macos-15  # 2026-12-23 operator: macos-latest found no runner two cuts in a row
+    # ORDER 3095-ce5n: an Intel host, because GitHub's arm64 Macs (macos-latest,
+    # then macos-15) had no capacity. The product is still arm64: the build script
+    # passes --target aarch64-apple-darwin. Nothing here may EXECUTE the app.
+    runs-on: macos-15-intel
     needs: release
     permissions:
       contents: write
@@ -626,7 +629,7 @@ jobs:
         run: |
           brew install zig
           cargo install cargo-zigbuild --locked
-          rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+          rustup target add aarch64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl
 
       - name: Resolve version (same as Linux job)
         id: version
@@ -651,6 +654,9 @@ jobs:
           codesign --verify --deep --strict --verbose=2 dist/Tillandsias.app
           codesign -d --entitlements - dist/Tillandsias.app 2>&1 \
               | grep -q 'com.apple.security.virtualization'
+          # Static only: this host is Intel and cannot run the arm64 app.
+          test "$(lipo -archs dist/Tillandsias.app/Contents/MacOS/tillandsias-tray)" = arm64
+          test -x dist/Tillandsias.app/Contents/Resources/guest/tillandsias-headless-aarch64-unknown-linux-musl
           ls -la dist/
 
       # Styled drag-to-Applications disk image for manual installs (the

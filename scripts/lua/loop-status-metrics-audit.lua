@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_LOOP_STATUS_DIR
 -- @trace order:1001-q3zf, order:1243-yiyq
 --

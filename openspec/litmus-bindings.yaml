@@ -262,6 +262,7 @@ specs:
   - litmus:local-ci-self-clean-evidence
   - litmus:local-ci-strict-specs
   - litmus:macos-portability-residuals
+  - litmus:macos-tray-build-host
   - litmus:metrics-log-fallback-is-loud
   - litmus:mirror-upstream-auth-overwrite
   - litmus:mode-only-regression-gate
@@ -822,6 +823,7 @@ specs:
   - litmus:forge-embed-model-backend
   - litmus:forge-opencode-router-cloud-mode
   - litmus:forge-opencode-router-mode
+  - litmus:forge-router-dead-backend
   - litmus:forge-router-transient-retry
   - litmus:forge-start-router
   - litmus:inference-lemonade-ondemand-options
@@ -1292,6 +1294,7 @@ specs:
   - litmus:device-catalogue-shape
   - litmus:flutter-shim-falls-back-or-refuses-typed
   - litmus:forge-listen-page
+  - litmus:lean-could-not-run-exit-status
   - litmus:lean-lake-links-every-project-before-lean-runs
   - litmus:lean-mcp-answers-while-preparing
   - litmus:lean-service-entry-admits-the-declared-command

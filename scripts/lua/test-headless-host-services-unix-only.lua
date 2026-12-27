@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME RUSTUP_HOME CARGO_HOME RUSTUP_TOOLCHAIN
 -- @trace order:2289-umyb
 --

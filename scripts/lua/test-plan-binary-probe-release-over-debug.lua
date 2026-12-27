@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1508-7s4w, order:1680-yf9z, order:2404-7yv4
 --
 -- On MSYS (Git Bash) an extensionless candidate whose .exe sibling exists IS

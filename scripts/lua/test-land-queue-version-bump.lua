@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:3064-f7mj, spec:ci-release
 -- inputs: scripts/land-queue.sh scripts/plan-binary-probe.sh scripts/lib-freeze-paths.sh scripts/release-freeze.sh scripts/change-class.sh scripts/agent-identity.sh scripts/allocate-gate-step-prefix.sh scripts/lua/land-queue-host-door.lua scripts/lua/shadow-intake.lua lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME TMPDIR

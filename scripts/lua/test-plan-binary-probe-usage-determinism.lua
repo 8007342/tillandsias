@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_DETERMINISM_RUNS
 -- @trace order:1130-qk7d, order:2412-ewmt
 --

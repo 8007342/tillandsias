@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1500-gu5r, order:2205-cepb, spec:ci-release
 -- @env TILLANDSIAS_TEST_CHECK
 -- @env FORGE_SPEC_INDEX_DIR

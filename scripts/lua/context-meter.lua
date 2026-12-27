@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2685-8mn5
 -- @env METER_URL METER_INPUT METER_BUDGET METER_CALIBRATION_OUT METER_MODEL_ID METER_VALIDATE
 --

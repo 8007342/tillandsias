@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1233-jqp4, order:2239-crf7
 --
 -- test-litmus-step-timing.lua — the litmus runner's PER-STEP duration records
