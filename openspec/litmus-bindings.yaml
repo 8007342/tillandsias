@@ -375,6 +375,7 @@ specs:
   - litmus:brew-ondemand-tools-shape
   - litmus:claude-launch-stability-shape
   - litmus:codex-safe-state-shape
+  - litmus:crash-salvage
   - litmus:default-image-containerfile-shape
   - litmus:flaky-installs-background
   - litmus:forge-agent-result-format
