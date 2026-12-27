@@ -262,6 +262,7 @@ specs:
   - litmus:local-ci-self-clean-evidence
   - litmus:local-ci-strict-specs
   - litmus:macos-portability-residuals
+  - litmus:macos-tray-build-host
   - litmus:metrics-log-fallback-is-loud
   - litmus:mirror-upstream-auth-overwrite
   - litmus:mode-only-regression-gate
