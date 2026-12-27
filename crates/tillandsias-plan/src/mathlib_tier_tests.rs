@@ -143,3 +143,88 @@ fn the_retrieve_answer_of_a_project_without_mathlib_is_byte_for_byte_unchanged()
     let after = crate::pipeline::with_mathlib_tier(before.clone(), &d, "q");
     assert_eq!(after.to_string(), before.to_string());
 }
+
+// ── ORDER 3073-mlsr: the agent-facing search ────────────────────────────────
+
+const SQUARES: &str = r#"{"hits":[{"kind":"theorem","line":41,"module":"Mathlib.NumberTheory.SumTwoSquares","name":"Nat.eq_sq_add_sq_iff","score":0.81,"signature":"{n : ℕ} : (∃ x y, n = x ^ 2 + y ^ 2) ↔ ∀ q ∈ n.primeFactors, q % 4 = 3 → Even (padicValNat q n)","source":"vector+lean-finder"}],"second":{"best":0.79,"floor":0.755},"mathlib_commit":"58f6e1abecd1dd1ec62c854c5c1d0aa266502bcf","v":1}"#;
+const BELOW: &str = r#"{"best_score":0.6,"floor":0.755,"mathlib_commit":"58f6e1abecd1dd1ec62c854c5c1d0aa266502bcf","refused":"no-confident-hit","nearest":[{"name":"Nat.Prime.sq_add_sq","score":0.6,"source":"below-floor"}],"v":1}"#;
+
+fn req(q: &str) -> Search {
+    Search::new(q, None, None, None).unwrap()
+}
+
+/// Red before 3073-mlsr: no caller could pass a mode, k or goal, and the
+/// lean-finder layer's verdict (`second`) was dropped from every answer.
+#[test]
+fn a_search_asks_hybrid_and_keeps_the_lean_finder_layer_and_the_hit() {
+    let d = project("search", Some(COMMIT));
+    let (addr, h) = stand_in(SQUARES);
+    let v = search_at(&d, &req("sum of two squares iff"), &addr);
+    let asked: serde_json::Value = serde_json::from_str(h.join().unwrap().trim()).unwrap();
+    assert_eq!(asked["mode"], "hybrid");
+    assert_eq!(asked["k"], 8);
+    assert_eq!(asked["query"], "sum of two squares iff");
+    assert!(asked.get("goal").is_none());
+    assert_eq!(v["status"], "ok", "{v}");
+    assert_eq!(v["hits"][0]["name"], "Nat.eq_sq_add_sq_iff");
+    assert_eq!(v["hits"][0]["module"], "Mathlib.NumberTheory.SumTwoSquares");
+    assert_eq!(v["hits"][0]["source"], "vector+lean-finder");
+    assert_eq!(v["second"]["floor"], 0.755);
+}
+
+#[test]
+fn a_goal_and_mode_and_k_reach_the_service() {
+    let d = project("goal", Some(COMMIT));
+    let (addr, h) = stand_in(SQUARES);
+    let r = Search::new(
+        "",
+        Some("vector"),
+        Some("20"),
+        Some("(a b : ℕ) : a ≤ a + b"),
+    )
+    .unwrap();
+    let _ = search_at(&d, &r, &addr);
+    let asked: serde_json::Value = serde_json::from_str(h.join().unwrap().trim()).unwrap();
+    assert_eq!(asked["mode"], "vector");
+    assert_eq!(asked["k"], 20);
+    assert_eq!(asked["goal"], "(a b : ℕ) : a ≤ a + b");
+    assert!(asked.get("query").is_none(), "an empty query is not sent");
+}
+
+#[test]
+fn a_refusal_below_the_floor_keeps_its_nearest_leads() {
+    let d = project("below", Some(COMMIT));
+    let (addr, _h) = stand_in(BELOW);
+    let v = search_at(&d, &req("something Mathlib lacks"), &addr);
+    assert_eq!(v["status"], "no-confident-hit");
+    assert_eq!(v["nearest"][0]["source"], "below-floor");
+}
+
+#[test]
+fn a_search_without_mathlib_or_a_service_says_so_with_a_remedy() {
+    let v = search_at(&project("nomath", None), &req("x"), "127.0.0.1:1");
+    assert_eq!(v["status"], "no-mathlib");
+    let v = search_at(&project("down", Some(COMMIT)), &req("x"), "127.0.0.1:1");
+    assert_eq!(v["status"], "not-running");
+    assert!(v["remedy"].as_str().unwrap().contains("lean-search"));
+}
+
+#[test]
+fn bad_search_arguments_are_usage_errors() {
+    assert!(
+        Search::new("x", Some("fuzzy"), None, None)
+            .unwrap_err()
+            .contains("mode")
+    );
+    assert!(
+        Search::new("x", None, Some("0"), None)
+            .unwrap_err()
+            .contains("k must")
+    );
+    assert!(Search::new("x", None, Some("101"), None).is_err());
+    assert!(
+        Search::new(" ", None, None, Some(" "))
+            .unwrap_err()
+            .contains("query")
+    );
+}
