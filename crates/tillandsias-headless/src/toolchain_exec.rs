@@ -735,6 +735,26 @@ pub(crate) fn build_exec_args(
     args
 }
 
+/// memo 2026-12-27 (Radeon 780M): what a blender session needs to render
+/// Workbench and EEVEE on a WSL2 host's GPU, through Mesa's D3D12 OpenGL. Both
+/// paths or nothing; neither exists on bare-metal Linux or in the macOS VM.
+/// The whole `/usr/lib/wsl` tree, because the vendor's driver is in its
+/// `drivers/` and without it Mesa falls back to software. No `/dev/dri` node:
+/// Blender's headless EGL context did not need one.
+pub(crate) fn blender_gpu_args(dxg_present: bool, wsl_tree_present: bool) -> Vec<String> {
+    if !(dxg_present && wsl_tree_present) {
+        return Vec::new();
+    }
+    [
+        "--device=/dev/dxg",
+        "--volume=/usr/lib/wsl:/usr/lib/wsl:ro",
+        "--env=LD_LIBRARY_PATH=/usr/lib/wsl/lib",
+        "--env=GALLIUM_DRIVER=d3d12",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
 /// 3115-jwkn: the NVIDIA card for a blender session, and what to tell the caller
 /// when it stays away. `attach` starts a container with the device once: some
 /// hosts refuse it under keep-id (2284-p6is), and a script that only builds or
@@ -760,6 +780,21 @@ pub(crate) fn blender_nvidia(
                 cause.trim()
             )),
         ),
+    }
+}
+
+/// What one blender session is given, and what its caller is told. A WSL2 host
+/// takes the D3D12 path alone, also with an NVIDIA card: the two must not mix,
+/// because `GALLIUM_DRIVER` and the CDI libraries select different drivers.
+pub(crate) fn blender_gpu(
+    wsl: Vec<String>,
+    has_cdi: bool,
+    attach: impl FnOnce() -> Result<(), String>,
+) -> (Vec<String>, Option<String>) {
+    if wsl.is_empty() {
+        blender_nvidia(has_cdi, attach)
+    } else {
+        (wsl, None)
     }
 }
 
@@ -1434,9 +1469,12 @@ pub(crate) fn serve_exec(
         );
         if req.toolchain == "blender" {
             let image = image_tag(req.toolchain);
-            let (gpu, notice) = blender_nvidia(crate::imagegen_studio::host_has_cdi_gpu(), || {
-                try_nvidia(&image)
-            });
+            let wsl = blender_gpu_args(
+                std::path::Path::new("/dev/dxg").exists(),
+                std::path::Path::new("/usr/lib/wsl").is_dir(),
+            );
+            let has_cdi = crate::imagegen_studio::host_has_cdi_gpu();
+            let (gpu, notice) = blender_gpu(wsl, has_cdi, || try_nvidia(&image));
             insert_before_image(&mut a, &image, gpu);
             gpu_notice = notice;
         }
@@ -2085,6 +2123,17 @@ mod tests {
             !args.iter().any(|a| a.starts_with("--memory=")),
             "no lean ceiling: {args:?}"
         );
+        // The GPU delivery is all or nothing, and lands before the image.
+        for (dxg, tree) in [(false, false), (true, false), (false, true)] {
+            assert!(blender_gpu_args(dxg, tree).is_empty(), "{dxg} {tree}");
+        }
+        let mut with_gpu = args.clone();
+        let gpu = blender_gpu_args(true, true);
+        assert!(gpu.contains(&"--device=/dev/dxg".to_string()));
+        insert_before_image(&mut with_gpu, &image_tag("blender"), gpu.clone());
+        assert_eq!(with_gpu[..at], args[..at]);
+        assert_eq!(with_gpu[at..at + gpu.len()], gpu[..]);
+        assert_eq!(with_gpu[at + gpu.len()..], args[at..]);
         let slots = PrepareSlots::new();
         assert!(!std::ptr::eq(slots.get("blender"), slots.get("flutter")));
         assert!(!std::ptr::eq(slots.get("blender"), slots.get("lean")));
@@ -2119,6 +2168,14 @@ mod tests {
         assert!(none.is_empty());
         let said = said.expect("the caller hears of it");
         assert!(said.contains("(mount_setattr refused)"), "{said}");
+
+        // WSL2 takes its own path, without the NVIDIA trial; elsewhere NVIDIA's.
+        let wsl = blender_gpu_args(true, true);
+        let (given, quiet) = blender_gpu(wsl.clone(), true, || panic!("no trial under WSL2"));
+        assert_eq!(given, wsl);
+        assert!(quiet.is_none());
+        let (given, _) = blender_gpu(Vec::new(), true, || Ok(()));
+        assert_eq!(given, ["--device", "nvidia.com/gpu=all"]);
 
         // The trial must meet the refusal the session would meet.
         let trial = nvidia_trial_args(&image);
