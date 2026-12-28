@@ -416,7 +416,7 @@ pub fn no_gpu_refusal() -> String {
 }
 
 /// Whether this host's containers can reach an NVIDIA card through CDI.
-fn host_has_cdi_gpu() -> bool {
+pub(crate) fn host_has_cdi_gpu() -> bool {
     ["/etc/cdi/nvidia.yaml", "/var/run/cdi/nvidia.yaml"]
         .iter()
         .any(|p| Path::new(p).is_file())

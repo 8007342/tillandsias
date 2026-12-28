@@ -735,6 +735,77 @@ pub(crate) fn build_exec_args(
     args
 }
 
+/// 3115-jwkn: the NVIDIA card for a blender session, and what to tell the caller
+/// when it stays away. `attach` starts a container with the device once: some
+/// hosts refuse it under keep-id (2284-p6is), and a script that only builds or
+/// exports a scene must keep running there. Whether software drawing is good
+/// enough is the script's to decide, never decided here.
+pub(crate) fn blender_nvidia(
+    has_cdi: bool,
+    attach: impl FnOnce() -> Result<(), String>,
+) -> (Vec<String>, Option<String>) {
+    if !has_cdi {
+        return (Vec::new(), None);
+    }
+    match attach() {
+        Ok(()) => (
+            vec!["--device".into(), crate::gpu_fallback::CDI_GPU.into()],
+            None,
+        ),
+        Err(cause) => (
+            Vec::new(),
+            Some(format!(
+                "[tillandsias] podman could not give Blender this host's NVIDIA GPU ({}); \
+                 this session runs without it, so Blender draws in software.",
+                cause.trim()
+            )),
+        ),
+    }
+}
+
+/// The podman argv of that one trial: this session's image and id mapping.
+fn nvidia_trial_args(image: &str) -> Vec<String> {
+    [
+        "run",
+        "--rm",
+        "--network=none",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--security-opt=label=disable",
+        "--userns=keep-id",
+        "--device",
+        crate::gpu_fallback::CDI_GPU,
+        image,
+        "true",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+fn try_nvidia(image: &str) -> Result<(), String> {
+    let out = crate::podman_command()
+        .args(nvidia_trial_args(image))
+        .output_bounded(Duration::from_secs(20))
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    Err(err
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or("podman gave no reason")
+        .to_string())
+}
+
+/// Podman options go before the image, never after it.
+pub(crate) fn insert_before_image(args: &mut Vec<String>, image: &str, extra: Vec<String>) {
+    if let Some(at) = args.iter().position(|a| a == image) {
+        args.splice(at..at, extra);
+    }
+}
+
 /// 2959-c7x8: the lean session's caches, all on the project's own durable
 /// cache (already mounted by build_exec_args): toolchains (ELAN_HOME),
 /// Mathlib's downloads (MATHLIB_CACHE_DIR) and .lake (lean-setup.lua links it
@@ -1320,6 +1391,7 @@ pub(crate) fn serve_exec(
     let mut on_disconnect: Option<Box<dyn Fn() + Send + Sync>> = None;
     // 3030-wjgj: a one-shot's memory reservation, held until the session ends.
     let mut reservation: Option<OneShotReservation> = None;
+    let mut gpu_notice: Option<String> = None;
     // 3030-wjgj: held until the session ends; a full pool sends the call to
     // a one-shot container.
     let pool = lean_pool_name(project, &live.forge_id);
@@ -1360,6 +1432,14 @@ pub(crate) fn serve_exec(
             &live.forge_id,
             &proxy,
         );
+        if req.toolchain == "blender" {
+            let image = image_tag(req.toolchain);
+            let (gpu, notice) = blender_nvidia(crate::imagegen_studio::host_has_cdi_gpu(), || {
+                try_nvidia(&image)
+            });
+            insert_before_image(&mut a, &image, gpu);
+            gpu_notice = notice;
+        }
         if req.toolchain == "lean" {
             // 3030-wjgj: a one-shot (heavy, sized, or a pool overflow) starts
             // only when its ceiling fits the host now; never to be killed.
@@ -1399,7 +1479,7 @@ pub(crate) fn serve_exec(
             )),
             Err(reason) => return fail(reason),
         },
-        None => None,
+        None => gpu_notice,
     };
     let session = Session {
         tty: req.tty,
@@ -2008,6 +2088,52 @@ mod tests {
         let slots = PrepareSlots::new();
         assert!(!std::ptr::eq(slots.get("blender"), slots.get("flutter")));
         assert!(!std::ptr::eq(slots.get("blender"), slots.get("lean")));
+    }
+
+    /// 3115-jwkn: the NVIDIA card reaches a blender session, before the image;
+    /// a host without one is not even asked, and a refused device costs the
+    /// session its GPU, not its start.
+    #[test]
+    fn a_blender_session_gets_the_nvidia_gpu_or_says_why_not() {
+        let req = parse_exec(
+            &json!({"toolchain": "blender", "argv": ["blender-python", "x.py"], "cwd": "."}),
+        )
+        .unwrap();
+        let image = image_tag("blender");
+        let plain = build_exec_args(&req, "lean", "s1", "vol", "cache", "forge1", &[]);
+        let at = plain.iter().position(|a| *a == image).unwrap();
+
+        let (none, quiet) = blender_nvidia(false, || panic!("no CDI spec, so no trial"));
+        assert!(none.is_empty() && quiet.is_none());
+
+        let (gpu, quiet) = blender_nvidia(true, || Ok(()));
+        assert_eq!(gpu, ["--device", "nvidia.com/gpu=all"]);
+        assert!(quiet.is_none());
+        let mut with_gpu = plain.clone();
+        insert_before_image(&mut with_gpu, &image, gpu);
+        assert_eq!(with_gpu[..at], plain[..at]);
+        assert_eq!(with_gpu[at..at + 2], ["--device", "nvidia.com/gpu=all"]);
+        assert_eq!(with_gpu[at + 2..], plain[at..]);
+
+        let (none, said) = blender_nvidia(true, || Err("mount_setattr refused\n".into()));
+        assert!(none.is_empty());
+        let said = said.expect("the caller hears of it");
+        assert!(said.contains("(mount_setattr refused)"), "{said}");
+
+        // The trial must meet the refusal the session would meet.
+        let trial = nvidia_trial_args(&image);
+        for flag in ["--userns=keep-id", "--cap-drop=ALL", "nvidia.com/gpu=all"] {
+            assert!(trial.iter().any(|a| a == flag), "{flag}: {trial:?}");
+        }
+        assert_eq!(trial[trial.len() - 2..], [image, "true".to_string()]);
+    }
+
+    /// The real podman on a host with an NVIDIA card and a prepared image.
+    #[test]
+    #[ignore = "needs an NVIDIA host with the blender image"]
+    fn live_the_nvidia_trial_starts_and_a_missing_image_is_reported() {
+        try_nvidia(&image_tag("blender")).unwrap();
+        assert!(try_nvidia("localhost/no-such-image:none").is_err());
     }
 
     /// 2959-c7x8: a lean session keeps elan's and Mathlib's homes and .lake on
