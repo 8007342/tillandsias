@@ -878,8 +878,6 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                         project_label,
                         crate::imagegen_studio::START_HOLD,
                         move || {
-                            // 3097-amdi: refuse before the running studio is stopped.
-                            crate::imagegen_studio::require_gpu()?;
                             crate::imagegen_studio::stop(&project);
                             studio_launch(&handle, &project, debug)
                                 // 1990-stry: answer once ComfyUI listens again.

@@ -78,6 +78,23 @@ fn is_save_class(class: &str) -> bool {
     SAVE_CLASSES.contains(&class)
 }
 
+/// 3097-amdi: the first output node that makes a picture or a video. A picture
+/// of a sound (TillandsiasAudioScope) needs no GPU and does not count.
+fn picture_output(workflow: &Value) -> Option<&str> {
+    let nodes = workflow.as_object()?;
+    nodes.values().find_map(|n| {
+        let class = n["class_type"].as_str()?;
+        let picture =
+            class == "PreviewImage" || (is_save_class(class) && !class.starts_with("SaveAudio"));
+        let scope = n["inputs"]["images"][0].as_str().is_some_and(|id| {
+            nodes
+                .get(id)
+                .is_some_and(|s| s["class_type"] == "TillandsiasAudioScope")
+        });
+        (picture && !scope).then_some(class)
+    })
+}
+
 pub const MODEL_INPUTS: &[&str] = &[
     "ckpt_name",
     "unet_name",
@@ -1166,6 +1183,12 @@ pub trait StudioEngine: Send + Sync {
         None
     }
 
+    /// 3097-amdi: what the engine computes on (`cpu`, `cuda`), asked before a
+    /// job. `None`: it cannot say (a fixture, or no answer).
+    fn device(&self) -> Option<String> {
+        None
+    }
+
     /// 1986-snpx: where this engine's pinned files live (`None` for a
     /// fixture, which skips the on-disk check).
     fn models_dir(&self) -> Option<PathBuf> {
@@ -1580,6 +1603,16 @@ pub fn call(
         family_admits(project, instance, fam)?;
         let spec = read_checkout_file(project, instance, fam)?;
         plan.family = Some((fam.clone(), provenance::sha256_hex(spec.as_bytes())));
+    }
+    // 3097-amdi: before any download or GPU turn. The studio's own guard
+    // refuses the same for a call that does not come through here.
+    if let Some(class) = picture_output(&plan.workflow)
+        && engine.device().as_deref() == Some("cpu")
+    {
+        return Err(format!(
+            "{} (this workflow has {class})",
+            crate::imagegen_studio::no_gpu_refusal()
+        ));
     }
     stages.mark("read_validate");
     // Admitted files the cache lacks are fetched now, before the GPU turn.
@@ -2045,6 +2078,10 @@ impl StudioEngine for HttpStudio {
 
     fn models_dir(&self) -> Option<PathBuf> {
         Some(self.models_dir.clone())
+    }
+
+    fn device(&self) -> Option<String> {
+        Some(self.placement())
     }
 
     /// `/object_info/<class>`: the option list of `input` (required or
@@ -2721,6 +2758,33 @@ mod tests {
         assert!(
             kinds.contains(&"image") && kinds.contains(&"video"),
             "{kinds:?}"
+        );
+    }
+
+    /// 3097-amdi: pictures and video need a GPU; sound does not, and neither
+    /// does the picture of a sound.
+    #[test]
+    fn only_picture_outputs_need_a_gpu() {
+        let one = |class: &str| json!({"1": {"class_type": class, "inputs": {"images": ["2", 0]}}});
+        for c in ["SaveImage", "PreviewImage", "SaveVideo", "SaveWEBM"] {
+            assert_eq!(picture_output(&one(c)), Some(c));
+        }
+        for c in [
+            "SaveAudio",
+            "SaveAudioMP3",
+            "PreviewAudio",
+            "TillandsiasSaveLoopWAV",
+        ] {
+            assert_eq!(picture_output(&one(c)), None);
+        }
+        let mut scope = one("SaveImage");
+        scope["2"] = json!({"class_type": "TillandsiasAudioScope", "inputs": {}});
+        assert_eq!(picture_output(&scope), None);
+        scope["3"] = json!({"class_type": "SaveImage", "inputs": {"images": ["4", 0]}});
+        assert_eq!(
+            picture_output(&scope),
+            Some("SaveImage"),
+            "one real picture is enough"
         );
     }
 

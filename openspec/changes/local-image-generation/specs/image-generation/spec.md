@@ -10,15 +10,22 @@ container with the backend the accel probe proves usable (CUDA, Vulkan).
 Images MUST NOT be rendered on the CPU: a host with no usable GPU MUST be
 refused with `gpu_required` before any consent question, download, image
 build or container start (operator ruling 2026-12-27, 3097-amdi). The
-ComfyUI studio MUST refuse the same way without an NVIDIA CDI device.
+ComfyUI studio MUST use an NVIDIA CDI device, or an AMD GPU under WSL2 when
+`/dev/dxg` and the ROCm studio image are present. Without either it MUST
+start for sound only and MUST refuse, inside ComfyUI, every workflow with a
+picture or video output (operator ruling 2026-12-28).
 
 #### Scenario: First use builds the image
 - **WHEN** `image.generate` is called on a host that has never built `imagegen`
 - **THEN** the image is built through the on-demand build path and the result reports `first_use: true`
 
 #### Scenario: A host without a GPU is refused at once
-- **WHEN** `image.generate` or `studio.start` is called on a host with no usable GPU
+- **WHEN** `image.generate` is called on a host with no usable GPU
 - **THEN** the call fails with `gpu_required`, and nothing is built, downloaded or started
+
+#### Scenario: A studio without a GPU makes sound only
+- **WHEN** a workflow is queued in a studio on a host with no usable GPU, by a tool, the window or a direct call
+- **THEN** a workflow whose outputs are all sound runs, and any other is refused with `gpu_required` before a node runs
 
 #### Scenario: A GPU that did not take the model is not replaced by the CPU
 - **WHEN** the resident engine reports that the whole model was placed on the CPU

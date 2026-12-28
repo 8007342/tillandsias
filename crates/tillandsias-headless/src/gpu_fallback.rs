@@ -4,12 +4,13 @@
 //! MEASURED on lenovinha (driver 620.70.06, 2026-11-24): `--device
 //! nvidia.com/gpu=all` with any keep-id mapping exits 126 (`crun: mount_setattr
 //! ... Operation not permitted`); without the mapping it starts. 2283-u8m6 fixed
-//! inference. Three lanes share the flags: the studio and CorridorKey need the
-//! NVIDIA card, and the sd.cpp engine can use another GPU. None renders on the
-//! CPU (3097-amdi).
+//! inference. Three lanes share the flags: CorridorKey needs the
+//! NVIDIA card, the studio takes that or an AMD GPU through ROCm, and the sd.cpp
+//! engine any GPU with Vulkan. None renders on the CPU (3097-amdi).
 
 pub const CDI_GPU: &str = "nvidia.com/gpu=all";
 
+#[cfg(any(test, feature = "host-services"))]
 pub fn carries_cdi(argv: &[String]) -> bool {
     argv.iter().any(|a| a == CDI_GPU)
 }
@@ -85,31 +86,35 @@ pub fn both(second: String, first: &str) -> String {
     format!("{second}\n(first attempt, with the GPU: {})", first.trim())
 }
 
+#[cfg(any(test, feature = "host-services"))]
 /// ORDER 3097-amdi (operator ruling 2026-12-27): images are rendered only on a
 /// GPU. A host without a usable one refuses at once, before anything is built,
 /// downloaded or started. `why` says what is missing, `instead` what to do.
 pub fn gpu_required(what: &str, why: &str, instead: &str) -> String {
     format!(
-        "gpu_required: {what} runs only on a GPU, and {why}. Nothing was started. \
+        "gpu_required: {what} runs only on a GPU, and {why}. Nothing was rendered. \
          Rendering on the CPU takes too long to be useful, so it is refused. {instead}"
     )
 }
 
-/// The studio's one start, with the card. podman failing to attach it is
+/// The studio's one start, on the device chosen for it. podman failing to attach that is
 /// reported with its cause and never retried on the CPU (3097-amdi).
-pub async fn start_studio<R, F>(with: Vec<String>, tag: &str, run: R) -> Result<(), String>
+pub async fn start_studio<R, F>(
+    with: Vec<String>,
+    tag: &str,
+    engine_args: Vec<String>,
+    run: R,
+) -> Result<(), String>
 where
     R: FnOnce(Vec<String>) -> F,
     F: std::future::Future<Output = Result<String, String>>,
 {
-    if !carries_cdi(&with) {
-        return Err(crate::imagegen_studio::no_gpu_refusal());
-    }
     let mut argv = with;
     argv.push(tag.to_string());
+    argv.extend(engine_args);
     run(argv).await.map(|_| ()).map_err(|err| {
         format!(
-            "the studio could not start with the GPU, and it is not retried on the CPU: {}",
+            "the studio could not start, and it is not retried on the CPU: {}",
             err.trim()
         )
     })
@@ -160,7 +165,7 @@ mod tests {
         answer: Result<String, String>,
     ) -> (Result<(), String>, Vec<Vec<String>>) {
         let seen = RefCell::new(Vec::new());
-        let r = start_studio(v(args), "img", |a| {
+        let r = start_studio(v(args), "img", vec![], |a| {
             seen.borrow_mut().push(a);
             async move { answer }
         })
@@ -184,11 +189,6 @@ mod tests {
             "{e}"
         );
         assert_eq!(seen.len(), 1, "one start, no retry");
-
-        let (r, seen) = drive(&["-d"], Ok("id".into())).await;
-        let e = r.unwrap_err();
-        assert!(e.starts_with("gpu_required:"), "{e}");
-        assert!(seen.is_empty(), "podman is never asked: {seen:?}");
     }
 
     #[test]
