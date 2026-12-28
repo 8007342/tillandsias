@@ -735,6 +735,33 @@ pub(crate) fn build_exec_args(
     args
 }
 
+/// memo 2026-12-27 (Radeon 780M): what a blender session needs to render
+/// Workbench and EEVEE on a WSL2 host's GPU, through Mesa's D3D12 OpenGL. Both
+/// paths or nothing; neither exists on bare-metal Linux or in the macOS VM.
+/// The whole `/usr/lib/wsl` tree, because the vendor's driver is in its
+/// `drivers/` and without it Mesa falls back to software. No `/dev/dri` node:
+/// Blender's headless EGL context did not need one.
+pub(crate) fn blender_gpu_args(dxg_present: bool, wsl_tree_present: bool) -> Vec<String> {
+    if !(dxg_present && wsl_tree_present) {
+        return Vec::new();
+    }
+    [
+        "--device=/dev/dxg",
+        "--volume=/usr/lib/wsl:/usr/lib/wsl:ro",
+        "--env=LD_LIBRARY_PATH=/usr/lib/wsl/lib",
+        "--env=GALLIUM_DRIVER=d3d12",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// Podman options go before the image, never after it.
+pub(crate) fn insert_before_image(args: &mut Vec<String>, image: &str, extra: Vec<String>) {
+    if let Some(at) = args.iter().position(|a| a == image) {
+        args.splice(at..at, extra);
+    }
+}
+
 /// 2959-c7x8: the lean session's caches, all on the project's own durable
 /// cache (already mounted by build_exec_args): toolchains (ELAN_HOME),
 /// Mathlib's downloads (MATHLIB_CACHE_DIR) and .lake (lean-setup.lua links it
@@ -1360,6 +1387,13 @@ pub(crate) fn serve_exec(
             &live.forge_id,
             &proxy,
         );
+        if req.toolchain == "blender" {
+            let gpu = blender_gpu_args(
+                std::path::Path::new("/dev/dxg").exists(),
+                std::path::Path::new("/usr/lib/wsl").is_dir(),
+            );
+            insert_before_image(&mut a, &image_tag(req.toolchain), gpu);
+        }
         if req.toolchain == "lean" {
             // 3030-wjgj: a one-shot (heavy, sized, or a pool overflow) starts
             // only when its ceiling fits the host now; never to be killed.
@@ -2005,6 +2039,17 @@ mod tests {
             !args.iter().any(|a| a.starts_with("--memory=")),
             "no lean ceiling: {args:?}"
         );
+        // The GPU delivery is all or nothing, and lands before the image.
+        for (dxg, tree) in [(false, false), (true, false), (false, true)] {
+            assert!(blender_gpu_args(dxg, tree).is_empty(), "{dxg} {tree}");
+        }
+        let mut with_gpu = args.clone();
+        let gpu = blender_gpu_args(true, true);
+        assert!(gpu.contains(&"--device=/dev/dxg".to_string()));
+        insert_before_image(&mut with_gpu, &image_tag("blender"), gpu.clone());
+        assert_eq!(with_gpu[..at], args[..at]);
+        assert_eq!(with_gpu[at..at + gpu.len()], gpu[..]);
+        assert_eq!(with_gpu[at + gpu.len()..], args[at..]);
         let slots = PrepareSlots::new();
         assert!(!std::ptr::eq(slots.get("blender"), slots.get("flutter")));
         assert!(!std::ptr::eq(slots.get("blender"), slots.get("lean")));
