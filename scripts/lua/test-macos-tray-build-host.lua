@@ -16,10 +16,12 @@
 --     and refused unless lipo says arm64
 --   7 SOURCE: the release job runs on Intel, adds the target, checks the arch, and
 --     never executes the app
+--   8 SOURCE: the release job takes zig from a version- and sha256-pinned
+--     download, checked before it is unpacked, and never through brew (3114-fhqp)
 -- NOT COVERED: a real build on Intel hardware; the next cut's macOS job is that.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-macos-tray-build-host.lua
--- Verdict: ok:macos-tray-build-host:7 arms | violation:macos-tray-build-host:<n>-failed
+-- Verdict: ok:macos-tray-build-host:8 arms | violation:macos-tray-build-host:<n>-failed
 
 local fixture = require "common.fixture"
 local T = fixture.new("macos-tray-build-host")
@@ -100,5 +102,18 @@ T:arm("7 the release job is Intel-hosted, adds the target, checks the arch and n
     has(job, "runs-on: macos-15-intel") and has(job, "rustup target add aarch64-apple-darwin ")
     and has(job, 'test "$(lipo -archs dist/Tillandsias.app/Contents/MacOS/tillandsias-tray)" = arm64') and not executes,
     "executes=" .. tostring(executes))
+
+-- Homebrew has no Intel bottle for zig: brew compiled it and cmake for 75 min.
+local function zig_pinned(j)
+    local check, unpack = j:find("shasum -a 256 -c -", 1, true), j:find("tar -xJf", 1, true)
+    return j:find('ZIG_VERSION: "%d+%.%d+%.%d+"') ~= nil
+        and #(j:match("ZIG_SHA256: (%x+)%s") or "") == 64
+        and has(j, "https://ziglang.org/download/${ZIG_VERSION}/")
+        and check ~= nil and unpack ~= nil and check < unpack
+        and not j:find("\n%s*brew install[^\n]*zig")
+end
+T:arm("8 the release job installs a sha256-pinned zig and never compiles it through brew",
+    zig_pinned(job) and not zig_pinned(job .. "\n          brew install zig")
+    and not zig_pinned((job:gsub("shasum %-a 256 %-c %-", "true"))), "see the macos-release job")
 
 T:finish()
