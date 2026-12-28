@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-image-build-convergence-fixture-never-writes-into-the-checkout-it-gates
+    field: status
+    value: completed
+    ts: "2026-12-09T22:46:17Z"
+    host: linux
+
+events:
+  - packet_id: the-image-build-convergence-fixture-never-writes-into-the-checkout-it-gates
+    event:
+      type: completed
+      ts: "2026-12-09T22:46:17Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 7c7e62626 (land of PR #2188) + ok: image build convergence sequence, live checkout byte-identical; ok:fixture-default-target
+  - packet_id: the-image-build-convergence-fixture-never-writes-into-the-checkout-it-gates
+    event:
+      type: note
+      ts: "2026-12-09T22:46:17Z"
+      host: linux
+      summary: |-
+        closed after merge: convergence fixture runs in a throwaway worktree

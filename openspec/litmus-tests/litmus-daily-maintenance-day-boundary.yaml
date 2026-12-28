@@ -1,5 +1,5 @@
 # @trace spec:ci-release
-# @trace order:895-j8ag
+# @trace order:895-j8ag, order:2674-49rr
 #
 # Pins that the daily-maintenance gate's day boundary is UTC, and that it is the
 # SAME boundary the marker stamps with.
@@ -18,37 +18,40 @@ name: litmus:daily-maintenance-day-boundary
 spec: ci-release
 phase: pre-build
 description: >
-  Pin scripts/check-daily-maintenance.sh to a UTC day boundary: the verdict
+  Pin scripts/lua/check-daily-maintenance.lua to a UTC day boundary: the verdict
   flips exactly once across a day window, TZ does not move it at either sign of
   offset, the verdict grammar is unchanged, the marker still records both date=
-  and utc= and they agree, and a mutation control proves the pre-fix local-date
-  guard disagrees across zones on the same input.
+  and utc= and they agree, a stamp without --steps is refused and writes nothing,
+  forges are exempt, and a mutation control proves an always-current guard is caught.
 severity: high
 size: instant
 
 preconditions:
-  - workspace contains scripts/check-daily-maintenance.sh
-  - workspace contains scripts/test-daily-maintenance-day-boundary.sh
-  - bash, date and sed are available in PATH
+  - workspace contains scripts/lua/check-daily-maintenance.lua
+  - workspace contains scripts/lua/test-daily-maintenance-day-boundary.lua
+  - a runnable tillandsias-plan (resolved by scripts/plan-binary-probe.sh)
 
 critical_path:
-  - step: "guard and fixture parse, and the fixture is executable"
-    command: "bash -n scripts/check-daily-maintenance.sh && bash -n scripts/test-daily-maintenance-day-boundary.sh && test -x scripts/test-daily-maintenance-day-boundary.sh && echo 'ok: parses'"
+  - step: "guard and fixture exist"
+    command: "test -f scripts/lua/check-daily-maintenance.lua && test -f scripts/lua/test-daily-maintenance-day-boundary.lua && echo 'ok: parses'"
     timeout_ms: 5000
     expected_behavior: "ok: parses"
 
-  - step: "all boundary arms pass (flip-once, both offset signs, grammar, marker fields, mutation control)"
-    command: "bash scripts/test-daily-maintenance-day-boundary.sh 2>&1 | tail -1"
+  - step: "all arms pass (flip-once, both offset signs, grammar, marker fields, steps refusal, forge exemption, mutation control)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-daily-maintenance-day-boundary.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ok:daily-maintenance-day-boundary:all"
+    expected_behavior: "ok:daily-maintenance-day-boundary:14 arms"
 
   - step: "the boundary is UTC in the source, not local — the one line the whole packet turns on"
-    command: "if grep -qE '^TODAY=\"\\$\\{TILLANDSIAS_DAILY_MAINTENANCE_TODAY:-\\$\\(date -u \\+%Y-%m-%d' scripts/check-daily-maintenance.sh; then echo 'ok: utc-boundary'; else echo 'FAIL: TODAY no longer derives from date -u'; fi"
+    # Since 2674-49rr the guard is Lua and "today" is the UTC date from
+    # time.iso_utc(), which no TZ moves; arm 2 of the fixture is the behavioural
+    # proof, this is the cheap source pin beside it.
+    command: "if grep -qE '^local TODAY = getenv\\(\"TILLANDSIAS_DAILY_MAINTENANCE_TODAY\"\\) or today_utc' scripts/lua/check-daily-maintenance.lua && grep -q 'local c = time.iso_utc()' scripts/lua/check-daily-maintenance.lua; then echo 'ok: utc-boundary'; else echo 'FAIL: TODAY no longer derives from the UTC clock'; fi"
     timeout_ms: 5000
     expected_behavior: "ok: utc-boundary"
 
 evidence:
-  artifact: "scripts/check-daily-maintenance.sh + scripts/test-daily-maintenance-day-boundary.sh"
+  artifact: "scripts/lua/check-daily-maintenance.lua + scripts/lua/test-daily-maintenance-day-boundary.lua"
   measured_on: >
     lenovinha (Fedora Silverblue, UTC-7) 2026-08-26 — live before/after on the
     same host at the same instant: with the local boundary the gate read

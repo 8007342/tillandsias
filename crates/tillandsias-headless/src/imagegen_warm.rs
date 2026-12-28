@@ -367,11 +367,35 @@ fn start(
         // Verbose: the placement verdict reads the per-block buffer lines.
         "--verbose".into(),
     ]);
-    let out = crate::podman_command()
-        .args(&a)
-        .stdin(std::process::Stdio::null())
-        .output_bounded(Duration::from_secs(120))
-        .map_err(|e| format!("engine_failed: resident engine did not start: {e}"))?;
+    let run = |argv: &[String]| {
+        crate::podman_command()
+            .args(argv)
+            .stdin(std::process::Stdio::null())
+            .output_bounded(Duration::from_secs(120))
+            .map_err(|e| format!("engine_failed: resident engine did not start: {e}"))
+    };
+    let mut out = run(&a)?;
+    // 2284-p6is: detached, so a failing `run` never started the engine.
+    if crate::gpu_fallback::never_started(out.status.code()) && crate::gpu_fallback::carries_cdi(&a)
+    {
+        use crate::gpu_fallback as gf;
+        let cause = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        stop(&name);
+        let Some(second) = gf::engine_second_device() else {
+            return Err(gf::engine_no_second_gpu(&cause));
+        };
+        gf::notice("the image engine", &cause, "retrying on the other GPU");
+        out = run(&gf::without_cdi(&a, Some(second)))?;
+        if !out.status.success() {
+            return Err(gf::both(
+                format!(
+                    "engine_failed: resident engine did not start: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ),
+                &cause,
+            ));
+        }
+    }
     if !out.status.success() {
         return Err(format!(
             "engine_failed: resident engine did not start: {}",
@@ -387,6 +411,16 @@ fn start(
             let backend = crate::imagegen_placement::placement_from_log(&text)
                 .backend_label()
                 .to_string();
+            // 3097-amdi: a GPU that did not take the model is known here,
+            // before the first image.
+            if backend == "cpu" {
+                stop(&name);
+                return Err(crate::gpu_fallback::gpu_required(
+                    "the image engine",
+                    "the GPU of this host did not take the model",
+                    "Check the GPU driver, or use another computer with a GPU.",
+                ));
+            }
             return Ok(Started {
                 name,
                 log,

@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: cross-branch-claim-check-takes-two-and-a-half-minutes-on-windows
+    order: 2982-uq5h
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, plan, performance]
+    related: [1034-whsp, 1423-ydy3, 2974-q53a]
+    title: "check-claims-across-branches.lua takes 147-175 s on Windows, so select-work-batch.lua takes 160 s and fixtures that run it time out"
+    context: |
+      Measured on doris, 2026-12-19, nothing else running, 4 runs in 2 worktrees. Every other plan call the selector makes
+      adds up to about 13 s. The check unpacks each sibling's ledger (6183 to 9748 fragment files) to a temp folder, folds
+      it, deletes it. One sibling by step: git archive 0.4 s, unpack 5.3 s, FIRST fold 41.6 s, a second fold of the same
+      files 0.5 s, delete 1.9 s. So the time is the first open of each new file, about 6.6 ms each; a virus scanner is the
+      likely cause, not proved.
+    next_action: "let the plan binary fold a ledger from a git ref or from one stream (git archive or cat-file --batch) with no files written; then the extract, its trap and the stale sweep can go"
+    exit_criteria:
+      - "the batch check over three siblings takes under 15 s on doris, with the same verdicts"
+      - "no extract is written to a temp folder"
+    verifiable_closure: "time check-claims-across-branches.lua -- --batch on native Windows before and after; its fixtures pass"
+    unscoreable: "measured on a Windows host"
+    notes: |
+      size: M

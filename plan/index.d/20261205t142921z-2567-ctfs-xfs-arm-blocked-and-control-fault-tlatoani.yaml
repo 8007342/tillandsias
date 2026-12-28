@@ -1,0 +1,8 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air: the 2567-ctfs arm on v56.12.5.1 (2026-12-05), at macuahuitl's ruling.
+# Evidence: target/kpan4/results.tsv, target/kpan4/ctfs-btrfs-control-56125/1/, target/kpan4/ctfs-xfs-56125/{1,2}/.
+events:
+  - packet_id: macos-vz-guest-kernel-faults-across-kernels-and-subsystems
+    event: {type: note, ts: "2026-12-05T14:29:21Z", host: tlatoanis-macbook-air, summary: 'v56.12.5.1, 7.3 kernel, /var/lib/containers on btrfs (2567-ctfs btrfs-control, late-attached disk unused), stop-at-forge-launch, n=1: provisioned through the 2449-kxrb reboot, then BUG: Bad rss-counter state mm type:MM_ANONPAGES val:3 Comm:systemd-userwor at t=239.99 s (host mem 79%). One more 7.3 btrfs-path data point.'}
+  - packet_id: measurement-only-guest-container-storage-filesystem
+    event: {type: note, ts: "2026-12-05T14:29:21Z", host: tlatoanis-macbook-air, summary: 'v56.12.5.1 (carries #1859): the late attach works (64 GiB vm-containers-measurement.img created at the 2449-kxrb restart, guest sees vdd). xfs n=2, both failed: tillandsias-provision-resume failed about 3 s into the resumed boot (phase start, then wait_phase_ready timed out at 300 s), nothing from the script on the console. Arm stopped at 2/15 to keep the evidence. Suspects: dnf install xfsprogs before the network is up, or mount by LABEL before udev has the link. Fix PR (first-boot install, udevadm settle, mount by device path, steps to /dev/kmsg); re-run on the next cut.'}

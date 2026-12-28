@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt (coordinator macuahuitl-fedora; claim acked by lenovinha).
+packets:
+  - packet_id: remove-session-tokens-sh-shim
+    order: 2627-v848
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, observability]
+    size: S
+    title: |
+      Pay the session-tokens.sh shell debt by removal: it only resolved the plan binary, so cycle-metrics.sh and test-session-tokens.lua call tillandsias-plan session-tokens directly
+    exit_criteria:
+      - 'scripts/session-tokens.sh is deleted and off the pipe-site floor; no tracked file outside plan/ invokes it.'
+      - 'test-session-tokens.lua (gate step 271-1437-3pj7) passes its 5 arms against the binary; breaking the cycle-metrics.sh call reds arm 3.'
+    unscoreable: |
+      No litmus runs test-session-tokens.lua by name; gate step 271-1437-3pj7 runs it, so a landed sha whose gate passed has run its 5 arms.
+    next_action: Land the PR from work/2627-v848.

@@ -1,0 +1,17 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: carried-obligations-skips-a-candidate-blocked-by-an-open-row
+    field: status
+    value: implemented
+    ts: "2026-11-29T10:52:23Z"
+    host: yoga
+  - packet_id: pre-commit-openspec-counts-lua-trace-annotations
+    field: status
+    value: implemented
+    ts: "2026-11-29T10:52:23Z"
+    host: yoga
+events:
+  - packet_id: carried-obligations-skips-a-candidate-blocked-by-an-open-row
+    event: {type: implemented, ts: "2026-11-29T10:52:23Z", host: yoga, summary: "landed as #1756 at dd446d237 on linux-next: the guard skips an item an open row blocks (scripts/portability/shell-to-lua-blocked.txt), offers it again when the row closes, hides nothing on blocked-unknown; test-carried-obligations 39/39; paid by porting test-silverblue-update-skew-probe.sh."}
+  - packet_id: pre-commit-openspec-counts-lua-trace-annotations
+    event: {type: implemented, ts: "2026-11-29T10:52:23Z", host: yoga, summary: "landed as #1758 at 1c80cf901 on linux-next: the zero-trace sweep reads *.lua and lua-shebang scripts; test-precommit-zero-trace-scan-scope 8/8 with the real hook on a scratch repo."}

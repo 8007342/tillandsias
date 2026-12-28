@@ -1,0 +1,20 @@
+packets:
+  - packet_id: retire-selective-tillandsias-reset-sh
+    order: 2701-24mz
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, scripts]
+    estimated_hours: 1
+    observed_by: lenovinha
+    verifiable_closure: "litmus:shell-ratchet"
+    owned_files: [scripts/selective-tillandsias-reset.sh, scripts/portability/pipe-site-floor.txt, skills/build-install-and-smoke-test-e2e/SKILL.md]
+    title: |
+      Retire scripts/selective-tillandsias-reset.sh: since 2679-v7nr it is a 20-line shim that execs scripts/lua/tillandsias-substrate-reset.lua, and nothing runs it (its only reference is a skill section already marked superseded history)
+    context: |
+      shell-to-lua debt drain, caller-less rule (retire, do not port). The live enforcer is scripts/lua/tillandsias-substrate-reset.lua, which the destructive smoke's default section 2 wipe already calls.
+    exit_criteria:
+      - the .sh is deleted and its pipe-site floor row removed; the shell ratchet answers ok
+      - the smoke skill's superseded selective-reset block names the Lua and no longer shows the deleted script as a command

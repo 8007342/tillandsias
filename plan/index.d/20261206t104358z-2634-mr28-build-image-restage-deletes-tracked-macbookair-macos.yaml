@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air at the coordinator's request (incident during the #1981 negative control).
+packets:
+  - packet_id: build-image-restage-deletes-tracked-context
+    order: 2634-mr28
+    status: ready
+    kind: fix
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [scripts, image-build]
+    size: S
+    title: |
+      build-image.sh's forge restage rm -rf's 272 tracked files under images/default/cheatsheets before re-copying, so a failed restage leaves the checkout with tracked files deleted
+    context: |
+      scripts/build-image.sh:575, reached whenever _forge_context_current finds any of the four dirs differing from its source (2172-stgc):
+        rm -rf "$IMAGE_DIR/cheatsheets" "$IMAGE_DIR/cheatsheet-sources" "$IMAGE_DIR/skills" "$IMAGE_DIR/research"
+      followed by "$SCRIPT_DIR/stage-image-cheatsheets.sh" --stage and three cp -rp. images/default/cheatsheets is TRACKED (272 files in git ls-files)
+      and images/default/cheatsheet-sources holds 1 tracked file. The delete happens before the copies and is not atomic, so any failure between
+      them (the stager refusing, a missing source, a kill mid-copy) leaves tracked files deleted in whatever checkout ran it.
+      MEASURED 2026-12-06 on darwin: a scratch-tree copy of scripts/ with images/ SYMLINKED to the real checkout ran this branch, the stager
+      failed ("canonical cheatsheet tree not found"), and git status showed every tracked file under images/default/cheatsheets deleted (restored
+      with git checkout). The symlink was the fixture author's error; the non-atomic delete of tracked paths is the script's.
+      On a healthy checkout the copies equal their sources (diff -rq clean on all four today), so the branch is skipped and nothing is touched.
+    exit_criteria:
+      - 'The restage builds each directory in a sibling temp path and renames it into place only after the copy succeeds, OR the build context stops being a tracked path; a failure mid-restage leaves the tracked files as they were.'
+      - 'A fixture runs the restage with a failing stager against a scratch copy (copied, not linked) and asserts the staged tree is unchanged afterwards; its mutant (the current rm-then-copy) goes red.'
+    unscoreable: |
+      unpinnable-until-the-guard-exists: the deliverable includes the fixture (future scripts/lua/test-build-image-restage-is-atomic.lua), written in the same commit as the fix (1136-n8sh).
+    next_action: Decide whether images/default/cheatsheets should stay tracked at all (it duplicates cheatsheets/); then make the restage atomic.

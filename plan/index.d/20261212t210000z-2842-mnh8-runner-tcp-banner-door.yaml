@@ -1,0 +1,42 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: runner-tcp-banner-door
+    order: 2842-mnh8
+    title: "Lua runner gains proc.tcp_banner: a bounded TCP banner read (host, port, hard timeout, max-bytes cap), loopback or code-allowlisted hosts only"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    verifiable_closure: "cargo test -p tillandsias-plan tcp_banner"
+    context: |
+      macuahuitl's ruling 2026-12-12: the check-credential-channel port reached the host-push lane, whose
+      _ccc_lane_banner reads the first 7 bytes of an sshd on 127.0.0.1:<port> through bash /dev/tcp. The Lua runner
+      has no TCP door and refuses to spawn a shell, so the lane cannot be ported (slice 4, 2841-wg58). This is that
+      door. It crosses a security boundary (a script may now open a socket), so it is Observing-only like proc.run,
+      takes an IP literal or "localhost" only (no DNS, so no rebinding), allows loopback plus a list fixed in the
+      source (a change to it is a reviewed diff, never an env seam), caps the timeout and the byte count, and only
+      READS: it never writes to the peer.
+    exit_criteria:
+      - "proc.tcp_banner{host, port, timeout_ms, max_bytes} reads at most max_bytes from a loopback listener and returns them with status=read"
+      - "REFUSAL ARM: a host that is neither loopback nor on the source allowlist (a routable IP, a hostname needing DNS) is refused with status=refused and a why, and no connection is attempted"
+      - "a listener that sends nothing ends at the timeout (status=timed_out), a closed port answers status=connect_failed, a reply longer than the cap is truncated to max_bytes, and timeout_ms and max_bytes above their ceilings are clamped"
+      - "a Cacheable predicate cannot see it; the door is unit-tested in Rust and a mutant that drops the allowlist check fails the refusal arm"
+  - packet_id: credential-channel-lua-slice-5-host-push-lane
+    order: 2842-hs72
+    title: "check-credential-channel to Lua, slice 5: the host-push lane (_ccc_host_push_lane, _ccc_lane_banner, _ccc_relay_state, _ccc_verdict_with_lane) on proc.tcp_banner, byte parity with the .sh"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    depends_on:
+      - runner-tcp-banner-door
+      - credential-channel-lua-slice-4-pass-stamp
+    verifiable_closure: "litmus:credential-host-push-lane-parity"
+    context: |
+      Slice 5 of the check-credential-channel.sh port (macuahuitl's ruling 2026-12-12, option b): the host-push lane,
+      ported on the runner door 2842-mnh8. No caller moves; lib-common.sh is repointed once at the end.
+    exit_criteria:
+      - "the lane gives the .sh's stdout, exit code and stderr on every recorded world: a forge host, the no-lane override, missing key files, no @cert-authority line, no banner, a wrong banner, upstream refused, a broken relay (credential and other layers), and a wired lane"
+      - "a parity fixture runs the .sh's OWN function text (extracted, not copied) beside the module against a real loopback listener, is bound as a litmus, and a mutant reddens it"

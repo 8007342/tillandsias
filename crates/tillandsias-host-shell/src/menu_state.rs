@@ -152,6 +152,9 @@ pub mod ids {
     pub const AGENT_CODEX: &str = "agent.codex";
     pub const AGENT_OPENCODE: &str = "agent.opencode";
     pub const AGENT_ANTIGRAVITY: &str = "agent.antigravity";
+    pub const AGENT_COPILOT: &str = "agent.copilot";
+    /// OpenCode on local Lemonade models, router default (@trace order:2573-lmlb).
+    pub const AGENT_LOCAL_MODELS: &str = "agent.local-models";
     pub const OBSERVATORIUM: &str = "observatorium";
     pub const OPENCODE_WEB: &str = "opencode-web";
 
@@ -161,6 +164,10 @@ pub mod ids {
     pub const VERB_CODEX: &str = "codex";
     pub const VERB_OPENCODE: &str = "opencode";
     pub const VERB_ANTIGRAVITY: &str = "antigravity";
+    /// GitHub Copilot CLI lane (2063-nfag).
+    pub const VERB_COPILOT: &str = "copilot";
+    /// Local Models lane (@trace order:2573-lmlb).
+    pub const VERB_LOCAL_MODELS: &str = "local-models";
     pub const VERB_OPENCODE_WEB: &str = "opencode-web";
     pub const VERB_OBSERVATORIUM: &str = "observatorium";
     pub const VERB_MAINTENANCE: &str = "maintenance";
@@ -293,6 +300,10 @@ pub enum SelectedAgent {
     Codex,
     OpenCode,
     Antigravity,
+    /// GitHub Copilot CLI (2063-nfag).
+    Copilot,
+    /// OpenCode on local Lemonade models with the router as default (2573-lmlb).
+    LocalModels,
 }
 
 impl SelectedAgent {
@@ -302,6 +313,8 @@ impl SelectedAgent {
             SelectedAgent::Codex => "Codex",
             SelectedAgent::OpenCode => "OpenCode",
             SelectedAgent::Antigravity => "Antigravity",
+            SelectedAgent::Copilot => "Copilot",
+            SelectedAgent::LocalModels => "Local Models",
         }
     }
 
@@ -311,6 +324,8 @@ impl SelectedAgent {
             SelectedAgent::Codex => ids::AGENT_CODEX,
             SelectedAgent::OpenCode => ids::AGENT_OPENCODE,
             SelectedAgent::Antigravity => ids::AGENT_ANTIGRAVITY,
+            SelectedAgent::Copilot => ids::AGENT_COPILOT,
+            SelectedAgent::LocalModels => ids::AGENT_LOCAL_MODELS,
         }
     }
 }
@@ -881,6 +896,8 @@ fn build_agent_rows(state: &MenuState) -> Vec<MenuItem> {
         (ids::VERB_CODEX, "\u{1F3D7}\u{FE0F} Codex"),
         (ids::VERB_OPENCODE, "\u{1F4BB} OpenCode"),
         (ids::VERB_ANTIGRAVITY, "\u{1FA90} Antigravity"),
+        (ids::VERB_COPILOT, "\u{1F6E9}\u{FE0F} Copilot"),
+        (ids::VERB_LOCAL_MODELS, "\u{1F34B} Local Models"),
         (ids::VERB_OPENCODE_WEB, "\u{1F4D0} OpenCode Web"),
         (ids::VERB_OBSERVATORIUM, "\u{1F52D} Observatorium"),
         (ids::VERB_MAINTENANCE, "\u{1F527} Maintenance"),
@@ -992,6 +1009,8 @@ fn build_agents(state: &MenuState) -> MenuItem {
         SelectedAgent::Codex,
         SelectedAgent::OpenCode,
         SelectedAgent::Antigravity,
+        SelectedAgent::Copilot,
+        SelectedAgent::LocalModels,
     ] {
         children.push(MenuItem::checkmark(
             agent.id(),
@@ -1057,6 +1076,8 @@ fn build_project_submenu(
         (ids::VERB_CODEX, "\u{1F3D7}\u{FE0F} Codex"),
         (ids::VERB_OPENCODE, "\u{1F4BB} OpenCode"),
         (ids::VERB_ANTIGRAVITY, "\u{1FA90} Antigravity"),
+        (ids::VERB_COPILOT, "\u{1F6E9}\u{FE0F} Copilot"),
+        (ids::VERB_LOCAL_MODELS, "\u{1F34B} Local Models"),
         (ids::VERB_OPENCODE_WEB, "\u{1F4D0} OpenCode Web"),
         (ids::VERB_OBSERVATORIUM, "\u{1F52D} Observatorium"),
         (ids::VERB_MAINTENANCE, "\u{1F527} Maintenance"),
@@ -1558,7 +1579,7 @@ mod tests {
         // the projects sit under each. The flat-by-default property is
         // unchanged and is asserted where it now lives: every project at one
         // level UNDER ITS AGENT, no page link.
-        assert_eq!(cloud_node.children.len(), 7, "seven agent rows");
+        assert_eq!(cloud_node.children.len(), 9, "nine agent rows");
         for agent in &cloud_node.children {
             assert_eq!(
                 agent.children.len(),
@@ -1580,12 +1601,12 @@ mod tests {
         // at one level — and it is deliberately phrased so it holds under BOTH
         // shapes, flat and paged, since it is the invariant neither may break.
         // reachable() counts LEAVES, and after the inversion each project has
-        // one leaf per agent — so the raw count is 7 x 22. The invariant worth
+        // one leaf per agent — so the raw count is 8 x 22. The invariant worth
         // asserting is the operator's: every PROJECT is reachable, so the
         // DISTINCT project names are counted rather than the leaves.
         assert_eq!(
             reachable(cloud_node),
-            7 * 22,
+            9 * 22,
             "one leaf per (project, agent)"
         );
         let mut names: Vec<&str> = Vec::new();
@@ -1998,7 +2019,7 @@ mod tests {
             .iter()
             .find(|i| i.id == ids::CLOUD_PROJECTS)
             .expect("cloud-projects submenu present");
-        assert_eq!(cloud.children.len(), 7, "seven agent rows");
+        assert_eq!(cloud.children.len(), 9, "nine agent rows");
         assert!(
             cloud.children.iter().all(|a| a.enabled),
             "the AGENT rows stay enabled so their projects remain reachable"
@@ -2008,7 +2029,7 @@ mod tests {
             .iter()
             .flat_map(|a| a.children.iter())
             .collect();
-        assert_eq!(leaves.len(), 7, "one leaf per (project, verb)");
+        assert_eq!(leaves.len(), 9, "one leaf per (project, verb)");
         assert!(leaves.iter().all(|l| !l.enabled));
         assert!(
             leaves
@@ -2046,7 +2067,7 @@ mod tests {
             .iter()
             .find(|i| i.id == ids::CLOUD_PROJECTS)
             .expect("cloud-projects submenu present");
-        assert_eq!(cloud.children.len(), 7, "seven agent rows");
+        assert_eq!(cloud.children.len(), 9, "nine agent rows");
         for agent in &cloud.children {
             assert_eq!(agent.children.len(), 1, "one project under each agent");
             assert!(agent.children.iter().all(|l| l.enabled));
@@ -2056,7 +2077,12 @@ mod tests {
         // where a leaf SITS, never what it is called.
         assert!(cloud.children[0].children[0].id.ends_with(".claude"));
         assert!(cloud.children[3].children[0].id.ends_with(".antigravity"));
-        assert!(cloud.children[6].children[0].id.ends_with(".maintenance"));
+        // 2063-nfag: Copilot sits after Antigravity, before the browser rows.
+        assert!(cloud.children[4].children[0].id.ends_with(".copilot"));
+        // 2573-lmlb: Local Models follows Copilot.
+        assert!(cloud.children[5].children[0].id.ends_with(".local-models"));
+        assert_eq!(cloud.children[5].label, "\u{1F34B} Local Models");
+        assert!(cloud.children[8].children[0].id.ends_with(".maintenance"));
         assert!(
             cloud.children[0].children[0]
                 .id
@@ -2170,7 +2196,7 @@ mod tests {
         // sit under each. The property is the same one this test was written
         // for — no page link when nothing overflows — asserted at the level
         // where overflow can now occur.
-        assert_eq!(cloud.children.len(), 7, "seven agent rows");
+        assert_eq!(cloud.children.len(), 9, "nine agent rows");
         for agent in &cloud.children {
             assert_eq!(agent.children.len(), 3, "three projects under each agent");
             assert!(

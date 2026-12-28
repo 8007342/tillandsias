@@ -147,6 +147,20 @@ pub struct BrowserMcpServer {
 /// [`LaunchError::Preparing`] `retry_after_s`).
 pub const PREPARING_RETRY_AFTER_S: u64 = 10;
 
+/// 2755-8jmx: the wait a "preparing" reply asks for after `asked` earlier ones:
+/// 10, 20, 40, then 60 seconds.
+pub fn preparing_retry_after_s(asked: u32) -> u64 {
+    (PREPARING_RETRY_AFTER_S << asked.min(6)).min(60)
+}
+
+/// 2755-8jmx: how to wait, for every reply that says something is still
+/// starting. An agent with no advice retries every few seconds.
+pub fn wait_advice(wait_s: u64, tool: &str) -> String {
+    format!(
+        "wait at least {wait_s} s before calling {tool} again, double the wait each time it is still preparing, and do other work meanwhile"
+    )
+}
+
 impl BrowserMcpServer {
     /// Create a new MCP server with the given config.
     /// @trace spec:host-browser-mcp
@@ -443,7 +457,7 @@ impl BrowserMcpServer {
         let tools = json!([
             {
                 "name": "browser.open",
-                "description": "Open a browser window for a project-local URL. The reply's headless field says whether a human can see it: headless: true means NO human can see the window, and only agents drive it (over CDP in dev mode). The window stays open after this session ends, until browser.close or the user closes it. On the first window of an engine the host builds its image (several minutes): the reply is then {state: \"preparing\", step, total, notice, retry_after_s} with no window_id; call browser.open again after retry_after_s until it opens, and that reply's notice says the engine was prepared.",
+                "description": "Open a browser window for a project-local URL. The reply's headless field says whether a human can see it: headless: true means NO human can see the window, and only agents drive it (over CDP in dev mode). The window stays open after this session ends, until browser.close or the user closes it. On the first window of an engine the host builds its image (several minutes): the reply is then {state: \"preparing\", step, total, notice, retry_after_s} with no window_id; wait at least retry_after_s before calling browser.open again (it grows each time; a call made while it builds is held up to 25 s), do other work meanwhile, and that reply's notice says the engine was prepared.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -657,6 +671,15 @@ impl BrowserMcpServer {
             None => return Self::json_rpc_error(id, -32602, "tools/call requires name"),
         };
         let args = Self::requested_arguments(request);
+        // Order 1911-3gqy (spec:browser-window-timeout, "no recorded
+        // activity"): a call on a window this lane owns is activity, so the
+        // idle sweeper never closes a window an agent is still driving.
+        // Nothing recorded it before, so idle meant "since creation".
+        if let Some(window_id) = args.get("window_id").and_then(|v| v.as_str())
+            && self.windows.owned_by(window_id, &self.owner())
+        {
+            self.windows.touch_window_activity(window_id);
+        }
 
         let response = match tool_name {
             "browser.open" => self.handle_browser_open(id, args),
@@ -861,6 +884,7 @@ impl BrowserMcpServer {
                 retry_after_s,
             }) => {
                 let mut result = json!({
+                    // cold-start-advice: the notice, from the launcher
                     "state": "preparing",
                     "engine": engine.label(),
                     "notice": notice,
@@ -902,6 +926,16 @@ impl BrowserMcpServer {
         self.windows.insert(entry);
         self.debounce
             .record(&self.project_label, &allowed.host, window_id.clone());
+        // Order 1911-3gqy: over the per-lane cap, the OLDEST windows close, so
+        // a loop that opens windows cannot exhaust the podman network pool.
+        let evicted: Vec<String> = self
+            .windows
+            .beyond_cap(crate::window_registry::MAX_WINDOWS_PER_LANE, &window_id)
+            .into_iter()
+            .filter(|old| {
+                crate::window_registry::close_window(&self.windows, &self.debounce, old).is_some()
+            })
+            .collect();
 
         RpcResponse::Success {
             id,
@@ -914,6 +948,8 @@ impl BrowserMcpServer {
                 "headless": headless,
                 "service_workers": service_workers,
                 "notice": notice,
+                // Order 1911-3gqy: windows closed to stay under the cap.
+                "evicted": evicted,
             }),
         }
     }
@@ -2953,6 +2989,64 @@ mod tests {
                 })
                 .collect()
         }
+    }
+
+    /// Order 1911-3gqy: opening one window past the per-lane cap closes the
+    /// OLDEST and says so in the result; the new window stays. The registry is
+    /// pre-filled, because the fake server allows only active routes.
+    #[tokio::test]
+    async fn opening_past_the_cap_evicts_the_oldest_window() {
+        use crate::window_registry::tests::entry;
+        let windows: Arc<crate::window_registry::WindowRegistry> = Default::default();
+        let debounce: Arc<crate::window_registry::DebounceTable> = Default::default();
+        let cap = crate::window_registry::MAX_WINDOWS_PER_LANE;
+        // `cap` existing windows, w0 the oldest
+        for i in 0..cap {
+            windows.insert(entry(
+                &format!("w{i}"),
+                Duration::from_secs(1000 - i as u64),
+                Duration::ZERO,
+            ));
+        }
+        let server = test_server_fake_launch(None).with_windows(windows.clone(), debounce);
+        let opened = call_tool(
+            &server,
+            "browser.open",
+            json!({ "url": "http://web.acme.localhost:8080/" }),
+        )
+        .await;
+        assert_eq!(opened["evicted"], json!(["w0"]), "{opened}");
+        assert!(!windows.contains("w0"));
+        assert!(windows.contains("w1"));
+        assert!(windows.contains(opened["window_id"].as_str().unwrap()));
+    }
+
+    /// Order 1911-3gqy (spec:browser-window-timeout, "recorded activity"): a
+    /// tool call on a window its lane owns resets the idle timer, so the
+    /// sweep keeps it; another lane's call on the same window records nothing.
+    #[tokio::test]
+    async fn a_tool_call_on_an_owned_window_is_recorded_activity() {
+        use crate::window_registry::tests::entry;
+        let windows: Arc<crate::window_registry::WindowRegistry> = Default::default();
+        let debounce: Arc<crate::window_registry::DebounceTable> = Default::default();
+        let idle = Duration::from_secs(crate::window_registry::IDLE_TIMEOUT_SECS + 60);
+        windows.insert(entry("mine", idle * 2, idle)); // owning_lane "acme/0"
+        windows.insert(entry("theirs", idle * 2, idle));
+        let mine = test_server_fake_launch(None)
+            .with_lane("0")
+            .with_windows(windows.clone(), debounce.clone());
+        let other = test_server_fake_launch(None)
+            .with_lane("1")
+            .with_windows(windows.clone(), debounce.clone());
+        call_tool(&mine, "browser.read_url", json!({ "window_id": "mine" })).await;
+        call_tool(&other, "browser.read_url", json!({ "window_id": "theirs" })).await;
+        let closed = crate::window_registry::sweep_timed_out(&windows, &debounce);
+        assert_eq!(
+            closed,
+            vec!["theirs".to_string()],
+            "only the untouched window is idle"
+        );
+        assert!(windows.contains("mine"));
     }
 
     async fn call_tool(

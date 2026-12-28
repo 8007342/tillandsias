@@ -1,0 +1,26 @@
+packets:
+  - packet_id: forge-helper-shell-counter-sees-commands-after-reserved-words
+    order: 2748-zf5g
+    status: ready
+    kind: fix
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge-helper-shell, instrument]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "unpinnable-until-the-guard-exists: the closure is a new fixture arm in scripts/lua/test-check-carried-obligations*.lua (or a new test-helper-shell-counter-reserved-words.lua) bound to a litmus step in the same commit as the counter fix"
+    owned_files: [scripts/lua/check-carried-obligations.lua]
+    title: |
+      The forge-helper-shell counter (check-carried-obligations.lua helper_shell_outs) does not count a command that follows a shell reserved word (`if ! grep`, `if grep`, `while read`, `then cat`, `do sed`, ...), so it undercounts and a port that moves a fork behind `if !` books a drain that never happened
+    context: |
+      Found in 2747-uhab (#2213): the provider check became `if ! grep -qiF -- "$p" <<<"$out"`; the grep still forks but the counter fell
+      by 9 for 8 real forks. helper_shell_outs strips leading `!`, `(`, `{`, assignments, `command` and `exec`, but not reserved words,
+      so the segment's first word is `if` and nothing is counted. A line-start census at trunk (yoga, 2026-12-10, /usr/bin/grep -cE
+      '^\s*(if|elif|while|until|then|do|else)\s+!?\s*<counted cmd>\b' images/default/lib-*.sh) finds at least 24 hidden sites
+      (lib-common.sh 22, lib-embed-endpoint.sh 2); mid-line forms (`; then grep`) are not in that census, so it is a lower bound.
+      Coordinator (macuahuitl-fedora) asked for the row and for the fix to ride yoga's next debt bundle.
+    exit_criteria:
+      - helper_shell_outs strips leading if/elif/while/until/then/do/else (and `!` after them) before reading the command word
+      - a fixture arm pins that `if ! grep -q x <<<"$y"` counts as one grep fork, plus one arm per reserved word, and a mutant arm (stripping disabled) goes red
+      - the counter's baseline rises by the newly visible sites, measured at trunk before and after and stated in the PR; that rise is the instrument becoming truthful, not a regression

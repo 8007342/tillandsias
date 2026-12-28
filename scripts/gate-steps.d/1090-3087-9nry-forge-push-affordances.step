@@ -1,0 +1,12 @@
+# Gate step 3087-9nry — data, not code (order 1072-b7eq).
+#
+# Every forge refusal outside the baseline names its alternative, and the
+# push affordances stay wired. It was ungated: #2778 landed a remedy-less
+# codex refusal and only a relay-preflight saw it (3086-wg63).
+# STEP_LUA is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking forge refusals name their alternative and the push affordances hold (3087-9nry)"
+STEP_LUA="scripts/lua/test-forge-push-affordances.lua"
+STEP_ERROR="a forge refusal lost its remedy or a push affordance regressed — see the FAIL lines above"
+STEP_OK="forge-push-affordances fixture passed"
+STEP_READS="scripts/lua/test-forge-push-affordances.lua images/default"
+STEP_SECOND_REGIME="doris 2026-12-24 msys ok:forge-push-affordances:6 arms at fa82f1307 (MINGW64_NT-10.0-26300, rc 0)"

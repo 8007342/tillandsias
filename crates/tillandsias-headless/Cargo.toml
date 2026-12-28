@@ -32,6 +32,7 @@ tillandsias-msg = { path = "../tillandsias-msg" }
 tillandsias-metrics = { path = "../tillandsias-metrics" }
 tillandsias-otp = { path = "../tillandsias-otp" }
 tillandsias-podman = { path = "../tillandsias-podman" }
+tillandsias-lemonade-relay = { path = "../tillandsias-lemonade-relay" }
 # Order 628-p5tj: the shared portable menu builder lives in host-shell.
 # Linux's tray reuses it instead of maintaining an independent implementation.
 tillandsias-host-shell = { path = "../tillandsias-host-shell" }
@@ -43,12 +44,19 @@ bytes = { workspace = true }
 # defaulted, and a second construction site is where it would drift.
 tokio-util = { workspace = true }
 hyper = { version = "1", features = ["full"] }
+# Order 3006-bqxi: the fleet link reads one request head (already linked via hyper).
+httparse = "1.10"
 futures = "0.3"
 signal-hook = "0.3"
+# 2834-hr7z: the msg-serve mover waits on lane file events instead of polling.
+notify = { workspace = true }
 libc = "0.2"
 chrono = { version = "0.4", features = ["serde"] }
 serde = { workspace = true }
 serde_json = "1"
+# Order 1506-32k5: plan/fleet/peers/<host>.yaml is read and MERGE-rewritten
+# (unknown keys kept for 1548-cii8). Already linked via tillandsias-msg.
+serde_yaml = { workspace = true }
 toml = { workspace = true }
 base64 = { workspace = true }
 sha2 = "0.10"
@@ -87,6 +95,12 @@ zvariant = { version = "4.2.0", optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 tokio-vsock = { workspace = true, optional = true }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+# Order 968-mp4e: the Windows host arm reads a GPU's memory segments from DXGI
+# (IDXGIAdapter3::QueryVideoMemoryInfo, DXGI_ADAPTER_DESC1). Same windows 0.58
+# already in the lock file via the tray, exec, host-shell and vm-layer crates.
+windows = { version = "0.58", features = ["Win32_Graphics_Dxgi"] }
+
 [dev-dependencies]
 # @trace spec:tillandsias-vault — integration tests use wiremock to exercise
 # the AppRole + KV write paths without a real Vault binary. The
@@ -123,6 +137,7 @@ listen-vsock = ["host-services", "tokio-vsock", "tillandsias-control-wire/vsock"
 # @trace spec:mcp-tool-socket — order 1713-1dnx: the services a forge reaches
 # through its per-lane MCP socket (the listener, publish_local and browser.*),
 # in whichever process launches the forge: the Linux tray, or the VM guest.
+# Unix-only (2289-umyb): build.rs refuses it for any other target.
 # No crates of its own; it exists so the guest gets them without the desktop
 # tray (zbus, image) that `tray` brings.
 # 1874-kkrc: `image` (pure Rust PNG) for image.generate's thumbnails, which

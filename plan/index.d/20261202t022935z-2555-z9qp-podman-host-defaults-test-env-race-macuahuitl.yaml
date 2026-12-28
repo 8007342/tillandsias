@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by macuahuitl during the v56.12.2.1 cut: the --ci-full gate went red on a test-only env race.
+packets:
+- packet_id: podman-host-defaults-test-resolves-the-real-podman-outside-the-env-lock
+  order: 2555-z9qp
+  status: ready
+  kind: defect
+  priority: p1
+  desired_release: v0.5
+  owner_host: linux
+  pickup_role: linux
+  capability_tags: [rust, tests]
+  related: [880-tdwn]
+  title: "local_transport_uses_host_defaults_without_isolation_env resolves podman before the env lock and without a stub"
+  context: |
+    The v56.12.2.1 --ci-full gate (macuahuitl, 2026-12-02) failed with exactly one test:
+    tillandsias-podman tests::local_transport_uses_host_defaults_without_isolation_env panicked on the 880-tdwn
+    tripwire (TILLANDSIAS_PODMAN_REFUSE_REAL=1, TILLANDSIAS_PODMAN_BIN unset at resolution time). The test called
+    find_podman_path() before taking env_lock() and never installed the stub seam, so a parallel test's seam drop
+    raced it. Its sibling local_transport_isolation_env_enables_storage_overrides already used stub_podman.
+  next_action: >-
+    Fix in work/2555-z9qp: the test takes stub_podman (which holds the env lock) before resolving podman, like its
+    sibling. Land through the queue under the cut's freeze handover, then re-run --ci-full for v56.12.2.1.
+  exit_criteria:
+    - "The test resolves podman through stub_podman under the env lock; cargo test -p tillandsias-podman with TILLANDSIAS_PODMAN_REFUSE_REAL=1 is green."
+  verifiable_closure: "cargo test -p tillandsias-podman under TILLANDSIAS_PODMAN_REFUSE_REAL=1 (204 passed) and the cut's --ci-full green."
+  unscoreable: "fixture-scored: cargo unit tests"
+  notes: |
+    size: S
+    implementer_tier: sonnet
+  events:
+  - {type: filed, ts: "2026-12-02T02:29:35Z", host: macuahuitl, summary: 'filed and fixed during the v56.12.2.1 cut'}

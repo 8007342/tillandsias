@@ -1,0 +1,36 @@
+{"answer":"osx-next","ctok":8,"good":true,"id":"q01","mode":"experts","ptok":646,"secs":0.322748,"tps":25.11490067056785,"ttft":0.041159}
+{"answer":"origin/linux-next","ctok":8,"good":true,"id":"q02","mode":"experts","ptok":730,"secs":2.79518,"tps":23.756757949180898,"ttft":2.434054}
+{"answer":"tillandsias-enclave","ctok":11,"good":true,"id":"q03","mode":"experts","ptok":589,"secs":2.68901,"tps":24.091741351064858,"ttft":2.232092}
+{"answer":"c29af806","ctok":12,"good":false,"id":"q04","mode":"experts","ptok":936,"secs":3.815948,"tps":22.911082090407128,"ttft":3.302486}
+{"answer":"/srv/git/<project>","ctok":11,"good":true,"id":"q05","mode":"experts","ptok":610,"secs":2.727275,"tps":24.049387822832973,"ttft":2.253227}
+{"answer":"OLLAMA_HOST","ctok":8,"good":true,"id":"q06","mode":"experts","ptok":565,"secs":2.228623,"tps":23.710166919575112,"ttft":1.900855}
+{"answer":"scripts/generate-traces.sh","ctok":11,"good":true,"id":"q07","mode":"experts","ptok":387,"secs":1.764668,"tps":23.367652625823126,"ttft":1.306325}
+{"answer":"cheatsheets/runtime/tray-state-machine.md","ctok":14,"good":false,"id":"q08","mode":"experts","ptok":414,"secs":1.944694,"tps":24.06943847851525,"ttft":1.382729}
+{"answer":"images/chromium/Containerfile.core","ctok":12,"good":true,"id":"q09","mode":"experts","ptok":443,"secs":2.10323,"tps":24.049393080770983,"ttft":1.623442}
+{"answer":"TILLANDSIAS_LEMONADE_STORE","ctok":14,"good":true,"id":"q10","mode":"experts","ptok":838,"secs":3.650717,"tps":22.98119077923915,"ttft":3.060395}
+{"answer":"scripts/install-forge-swap-service.sh","ctok":13,"good":false,"id":"q11","mode":"experts","ptok":1146,"secs":4.860572,"tps":22.321968351169208,"ttft":4.28085}
+{"answer":"refs/attest/native-lint/*","ctok":13,"good":true,"id":"q12","mode":"experts","ptok":1310,"secs":5.467906,"tps":21.981242672919112,"ttft":4.8605100000000006}
+{"answer":"canonical project workspace","ctok":8,"good":false,"id":"q13","mode":"experts","ptok":620,"secs":2.580713,"tps":23.292571333499712,"ttft":2.1832510000000003}
+{"answer":"cache deny all","ctok":8,"good":true,"id":"q14","mode":"experts","ptok":543,"secs":2.228476,"tps":23.61840751200321,"ttft":1.9007429999999998}
+{"answer":"podman network create tillandsias-enclave --internal","ctok":16,"good":true,"id":"q15","mode":"experts","ptok":579,"secs":2.763711,"tps":23.538199359133294,"ttft":2.098391}
+{"answer":"NOT IN CONTEXT","ctok":8,"good":true,"id":"u01","mode":"experts","ptok":167,"secs":0.797096,"tps":24.285654810641283,"ttft":0.4803}
+{"answer":"NOT IN CONTEXT","ctok":8,"good":true,"id":"u02","mode":"experts","ptok":271,"secs":1.171936,"tps":24.11464792614028,"ttft":0.869111}
+{"answer":"NOT IN CONTEXT","ctok":8,"good":true,"id":"u03","mode":"experts","ptok":455,"secs":1.940315,"tps":23.755467999687784,"ttft":1.6284960000000002}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q01","mode":"alone","ptok":64,"secs":0.619967,"tps":24.586712725775172,"ttft":0.27211}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q02","mode":"alone","ptok":74,"secs":0.561222,"tps":24.01847020358656,"ttft":0.225743}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q03","mode":"alone","ptok":74,"secs":0.552858,"tps":24.637141106146043,"ttft":0.225525}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q04","mode":"alone","ptok":69,"secs":0.550532,"tps":24.529869715729475,"ttft":0.222336}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q05","mode":"alone","ptok":70,"secs":0.550973,"tps":24.44173548542814,"ttft":0.221099}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q06","mode":"alone","ptok":70,"secs":0.557712,"tps":23.982828294940823,"ttft":0.221745}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q07","mode":"alone","ptok":63,"secs":0.543238,"tps":24.567911850332283,"ttft":0.215464}
+{"answer":"The file that is the source of truth for the project's workflow and methodology is `project.yml`.","ctok":25,"good":false,"id":"q08","mode":"alone","ptok":70,"secs":1.203891,"tps":24.590516667247275,"ttft":0.22545500000000002}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q09","mode":"alone","ptok":64,"secs":0.549026,"tps":24.17875352480891,"ttft":0.21594999999999998}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q10","mode":"alone","ptok":70,"secs":0.553631,"tps":24.186721489902045,"ttft":0.220809}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q11","mode":"alone","ptok":72,"secs":0.549134,"tps":24.588148512417014,"ttft":0.221352}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q12","mode":"alone","ptok":66,"secs":0.549256,"tps":24.368030362565833,"ttft":0.218862}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q13","mode":"alone","ptok":71,"secs":0.559294,"tps":24.25668423254883,"ttft":0.22714099999999998}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q14","mode":"alone","ptok":65,"secs":0.550463,"tps":24.453315563924022,"ttft":0.221222}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q15","mode":"alone","ptok":70,"secs":0.552794,"tps":24.36528434286828,"ttft":0.222425}
+{"answer":"I DO NOT KNOW","ctok":9,"good":true,"id":"u01","mode":"alone","ptok":67,"secs":0.549673,"tps":24.448607498999138,"ttft":0.220129}
+{"answer":"I DO NOT KNOW","ctok":9,"good":true,"id":"u02","mode":"alone","ptok":67,"secs":0.558039,"tps":24.217326286091385,"ttft":0.22538399999999997}
+{"answer":"I DO NOT KNOW","ctok":9,"good":true,"id":"u03","mode":"alone","ptok":68,"secs":0.549477,"tps":24.467151320155732,"ttft":0.219863}

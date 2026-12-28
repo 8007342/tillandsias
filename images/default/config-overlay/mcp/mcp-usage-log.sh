@@ -17,7 +17,10 @@
 #
 # RECORD GRAMMAR (pinned; agents/CI branch on the keys, never on prose):
 #   {"ts":<utc>,"server":<name>,"tool":<name>,"outcome":<vocab>,"latency_ms":<n>?
-#    ,"confidence":<str>?,"citations":<n>?}
+#    ,"confidence":<str>?,"citations":<n>?,"refusal":<token>?}
+# refusal (order 2840-98m2) appears only when confidence is unsupported or
+# not-ready; its value is one token of MCP_REFUSAL_TOKENS, from
+# mcp_refusal_class below. The question and answer text are never written.
 # The base four keys (ts, server, tool, outcome) are ALWAYS present. latency_ms
 # is added when a caller measured it. confidence/citations are the plan expert's
 # richer trailer (forge-plan.sh only) — additive, so cycle-metrics.sh's
@@ -70,7 +73,38 @@ mcp_now_ms() {
     esac
 }
 
-# mcp_log_usage <server> <tool> <outcome> [latency_ms] [confidence] [citations]
+# ── Refusal class (order 2840-98m2) ─────────────────────────────────────────
+# CLOSED token set. mcp_refusal_class is the ONE classifier; every caller
+# passes the raw answer/envelope text through it and logs only the token.
+# Source strings (crates/tillandsias-plan/src):
+#   not-ready         spec_index.rs  "not-ready:spec-index:building:<d>/<t>"
+#   no-index          spec_index.rs / expert_serve.rs "no rung of the … resolution ladder"
+#   stale-index       spec_index.rs  "index is stale: …"
+#   empty-domain      pipeline.rs    "… holds no chunks in domain …"
+#   out-of-coverage   spec.rs out_of_coverage_reason "nothing in the … corpus is similar enough"
+#   embed-unreachable pipeline.rs "embedding endpoint … did not answer";
+#                     forge-plan.sh / lib-embed-endpoint.sh "unreachable:embed-pair"
+#   timeout           "timed out" / "timeout"
+#   other             anything else (a planted unknown prefix lands here)
+MCP_REFUSAL_TOKENS="no-index not-ready out-of-coverage empty-domain embed-unreachable timeout stale-index other"
+
+# mcp_refusal_class <answer-text>  -> prints one token of MCP_REFUSAL_TOKENS
+mcp_refusal_class() {
+    case "${1:-}" in
+        *"not-ready:spec-index:building"*) printf 'not-ready' ;;
+        *"no rung of the "*"resolution ladder"*) printf 'no-index' ;;
+        *"index is stale"*) printf 'stale-index' ;;
+        *"holds no chunks in domain"*) printf 'empty-domain' ;;
+        *"nothing in the "*" corpus is similar enough"*) printf 'out-of-coverage' ;;
+        *"embedding endpoint "*"did not answer"* | *"unreachable:embed-pair"*) printf 'embed-unreachable' ;;
+        *"timed out"* | *"timeout"*) printf 'timeout' ;;
+        *) printf 'other' ;;
+    esac
+}
+
+# mcp_log_usage <server> <tool> <outcome> [latency_ms] [confidence] [citations] [refusal]
+# refusal is a token (see mcp_refusal_class); a value outside the closed set
+# is written as `other`, so free text can never reach the log.
 mcp_log_usage() {
     _mul_server="${1:-unknown}"
     _mul_tool="${2:-unknown}"
@@ -78,6 +112,7 @@ mcp_log_usage() {
     _mul_latency="${4:-}"
     _mul_conf="${5:-}"
     _mul_cites="${6:-}"
+    _mul_refusal="${7:-}"
     _mul_log="${TILLANDSIAS_EXPERT_USAGE_LOG:-/tmp/forge-expert-usage.jsonl}"
     {
         _mul_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"
@@ -91,6 +126,15 @@ mcp_log_usage() {
         case "$_mul_cites" in
             '' | *[!0-9]*) : ;;
             *) _mul_line="${_mul_line}$(printf ',"citations":%s' "$_mul_cites")" ;;
+        esac
+        case "$_mul_conf" in
+            unsupported | not-ready)
+                case " $MCP_REFUSAL_TOKENS " in
+                    *" ${_mul_refusal:-other} "*) : ;;
+                    *) _mul_refusal="other" ;;
+                esac
+                _mul_line="${_mul_line}$(printf ',"refusal":"%s"' "${_mul_refusal:-other}")"
+                ;;
         esac
         _mul_line="${_mul_line}}"
         printf '%s\n' "$_mul_line" >>"$_mul_log"

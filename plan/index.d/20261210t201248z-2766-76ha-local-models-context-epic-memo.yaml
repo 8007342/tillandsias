@@ -1,0 +1,130 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-models-context-epic
+    order: 2766-76ha
+    status: ready
+    kind: epic
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-models, router, opencode, context-budget]
+    related: [2765-6kud, 2764-kjun, 2766-r3tp, 2766-pjgp, 2766-wiwk, 2766-wcgz]
+    title: "local models get much more context, OpenCode auto-compacts at a measured threshold, the router watches context, and context practice is specified from authorities"
+    context: |
+      Operator direction (2026-12-10, via the coordinator): give local models much more
+      context, auto-compact OpenCode near a threshold we determine, put context best practices
+      from known authorities into specs and cheatsheets, and have the Local Router watch
+      context sizes besides model sizes and system resources.
+      Slices, in order:
+        1. 2765-6kud  the router never refuses on a bare estimate (real count, server judges near the limit)
+        -  2764-kjun  what fills the ~31k first turn (biggest lever; right after slice 1)
+        2. 2766-r3tp  context by capability
+        3. 2766-pjgp  auto-compaction threshold
+        4. 2766-wiwk  router context watch (observe-only)
+        5. 2766-wcgz  spec + cheatsheet with provenance
+    next_action: "work the slices in the listed order; this epic closes when all five slices and 2764-kjun close"
+    exit_criteria:
+      - "2765-6kud, 2764-kjun, 2766-r3tp, 2766-pjgp, 2766-wiwk and 2766-wcgz are completed"
+    verifiable_closure: "every slice row is completed with evidence"
+    unscoreable: "epic: scored by its slices"
+    notes: |
+      size: L
+    events:
+    - {type: filed, ts: "2026-12-10T20:12:48Z", host: memo, summary: "filed at the coordinator's request from the operator's direction"}
+  - packet_id: local-models-context-by-capability
+    order: 2766-r3tp
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-models, router, role-map, vram]
+    related: [2766-76ha]
+    title: "per-profile ctx for the CODE/THINK model, chosen from free VRAM with the KV cost measured"
+    context: |
+      linux-cuda candidate: Qwen4 at 131072 with Qwen3-4B cut to 32768 to pay for it. The
+      coordinator will measure VRAM and speed on the A5000 when the operator's session is
+      idle. param_sets pins apply.
+    next_action: "wait for the coordinator's A5000 measurement; then set per-profile ctx in the role map from free VRAM and the measured KV cost"
+    exit_criteria:
+      - "the role map carries per-profile ctx for CODE/THINK, justified by a recorded VRAM/KV measurement"
+    verifiable_closure: "a role-map fixture shows the linux-cuda profile's ctx and the measurement it cites"
+    unscoreable: "measurement-backed: A5000 VRAM and speed"
+    notes: |
+      size: M
+    events:
+    - {type: filed, ts: "2026-12-10T20:12:48Z", host: memo, summary: "slice 2 of 2766-76ha"}
+  - packet_id: opencode-auto-compaction-threshold
+    order: 2766-pjgp
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-models, opencode, compaction]
+    related: [2766-76ha, 2765-6kud]
+    title: "OpenCode auto-compacts at a threshold that leaves room for output and for the compaction turn itself"
+    context: |
+      2765-6kud sets OpenCode limit.context/output from the loaded ctx. This slice picks the
+      threshold: room for the output and for the compaction turn. Live on 2026-12-10, /compact
+      went through the router and brought a ~43k session to ~33k; the floor is the ~31k first
+      turn (see 2764-kjun).
+    next_action: "after 2765-6kud lands, measure compaction on a full session and set the threshold"
+    exit_criteria:
+      - "OpenCode auto-compacts before overflow on a full local session, and the compaction turn itself fits"
+    verifiable_closure: "a fixture session crossing the threshold triggers compaction that routes and fits"
+    unscoreable: "live-scored on a local forge"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-10T20:12:48Z", host: memo, summary: "slice 3 of 2766-76ha"}
+  - packet_id: router-context-watch
+    order: 2766-wiwk
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [router, observability, context-budget]
+    related: [2766-76ha]
+    title: "the Local Router watches context: measured tokens, fit, free VRAM/RAM, prompt speed, model-switch cost (observe-only first)"
+    context: |
+      A mid-session model switch loses the prefix cache, so its cost belongs beside fit and
+      free memory. Start observe-only: emit the numbers, decide nothing on them yet.
+    next_action: "emit per-turn measured tokens, fit, free VRAM/RAM, prompt tok/s and estimated switch cost to the router's meter"
+    exit_criteria:
+      - "the router's meter records those fields per turn, with no routing change"
+    verifiable_closure: "a router fixture turn emits every field"
+    unscoreable: "observe-only"
+    notes: |
+      size: M
+    events:
+    - {type: filed, ts: "2026-12-10T20:12:48Z", host: memo, summary: "slice 4 of 2766-76ha"}
+  - packet_id: context-practice-spec-and-cheatsheet
+    order: 2766-wcgz
+    status: blocked
+    kind: docs
+    priority: p2
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [spec, cheatsheet, research]
+    related: [2766-76ha]
+    title: "spec and cheatsheet for context practice, with provenance from known authorities"
+    context: |
+      Blocked on the coordinator's research agent report. Don't put numbers in the spec
+      before it arrives.
+    next_action: "when the research report arrives, write the spec and the cheatsheet with provenance"
+    exit_criteria:
+      - "a bound spec and a cheatsheet with cited sources"
+    verifiable_closure: "the cheatsheet's provenance check passes and the spec is bound"
+    unscoreable: "research-backed"
+    notes: |
+      size: M
+      blocked_on: coordinator research report
+    events:
+    - {type: filed, ts: "2026-12-10T20:12:48Z", host: memo, summary: "slice 5 of 2766-76ha; blocked on research"}

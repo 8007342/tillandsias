@@ -1,0 +1,31 @@
+# @trace spec:ci-release
+# @trace order:2706-pxc6
+#
+# The litmus pin-claim guard (Lua port of scripts/check-litmus-pin-claims.sh).
+name: litmus:check-litmus-pin-claims
+spec: ci-release
+phase: pre-build
+description: check-litmus-pin-claims.lua refuses a claim on an undeclared litmus name and on a declared but unbound test, skips a line-wrapped name, answers ok with 0 checked when there is nothing to scan, and passes the real tree; the mutant without the declared-name test is caught.
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary)
+
+critical_path:
+  - step: "the fixture: bound claim, undeclared and unbound refusals, wrapped name, empty scan, real tree, mutant caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-check-litmus-pin-claims.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:check-litmus-pin-claims:7 arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "litmus pin claims resolve and execute"
+  log_fields:
+    spec: "ci-release"
+    test: "check-litmus-pin-claims"
+
+rollback:
+  on_failure: "read the FAIL arm of scripts/lua/test-check-litmus-pin-claims.lua; the guard is scripts/lua/check-litmus-pin-claims.lua"
+  command: "tillandsias-plan script run scripts/lua/check-litmus-pin-claims.lua"

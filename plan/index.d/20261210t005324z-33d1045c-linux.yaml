@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: promoted-tuning-reaches-load-body
+    field: status
+    value: completed
+    ts: "2026-12-10T00:53:24Z"
+    host: linux
+
+events:
+  - packet_id: promoted-tuning-reaches-load-body
+    event:
+      type: completed
+      ts: "2026-12-10T00:53:24Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2204 merged 779dfffa9: a pinned treatment's declared args reach warmth's /load body; unknown/tampered/wrong-model ids refused, default loads

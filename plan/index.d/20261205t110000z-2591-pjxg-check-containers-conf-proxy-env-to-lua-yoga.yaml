@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt pass (coordinator macuahuitl-fedora queue item 5; claim announced to lenovinha).
+packets:
+  - packet_id: port-check-containers-conf-proxy-env-sh-to-lua
+    order: 2591-pjxg
+    status: in_progress
+    kind: chore
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, gate, proxy]
+    size: S
+    related: [923-rmtw, 801-kqme]
+    title: |
+      Port scripts/check-containers-conf-proxy-env.sh to scripts/lua/check-containers-conf-proxy-env.lua, splitting its embedded fixture mode into scripts/lua/test-containers-conf-proxy-env.lua
+    exit_criteria:
+      - 'scripts/check-containers-conf-proxy-env.sh is deleted and dropped from the shell-decider, pipe-site and bare-mktemp floors; the Lua checker gives the same verdict on the real host conf.'
+      - 'build.sh runs scripts/lua/test-containers-conf-proxy-env.lua (the same nine arms) and it passes; mutants on comment counting, section tracking, the compiled-writer check and the absent-conf case are each killed.'
+    verifiable_closure: 'scripts/lua/test-containers-conf-proxy-env.lua ok:9 arms in ./build.sh --check on the landed sha (the 923-rmtw step).'
+    unscoreable: 'unpinnable-until-the-guard-exists - the deliverable is the Lua fixture itself, run by build.sh, no litmus binds it'
+    next_action: Land the PR from work/2591-pjxg after the v56.12.5.1 freeze lifts.

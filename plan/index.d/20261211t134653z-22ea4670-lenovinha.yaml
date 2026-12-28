@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: cycle-metrics-sh-to-lua-stage-1-the-lua-beside-the-sh-with-byte-parity-over-recorded-metrics
+    event:
+      type: progress
+      ts: "2026-12-11T13:46:53Z"
+      agent_id: linux-lenovinha-claude-20261211t134653z
+      host: lenovinha
+      summary: |
+        Stage-1 plan after reading the whole script (768 code lines, 31 jq, 5 awk sites):
+        1. Port the REPORT half first (lines ~860-1720: experts, mcp, mcp_outage, expert_accuracy, flow, timing, centicolon, tokens, repeat/recur/skippable, plan, repo, verdict) to scripts/lua/cycle-metrics.lua, carrying #1213's bounded, named window for the expert-usage log (351c36183). Parity: byte-identical stdout against the .sh over recorded log directories passed by the TILLANDSIAS_*_LOG seams.
+        2. The --emit-* modes (timing, timing-batch, context, tokens, flow) stay in the .sh for now: the Lua runtime's fs.write is repo-confined and /tmp is a valid log home (metrics-log-path.sh), and build.sh calls --emit-timing on a hot path. They become their own row (a plan-binary subcommand is the likely home), filed with the stage-1 PR.
+        3. Named differences the fixture records: awk for-in hash order decides tie order in the tokens top3 (the Lua breaks ties by label), and jq round on .5 vs Lua formatting where it bites.
+        Next: write the Lua report half and the recorded-log fixture; then preflight, PR.

@@ -1,0 +1,11 @@
+status:
+  - packet_id: reset-flags-fixture-port-blocked-by-door-soft-reset-consent
+    field: status
+    value: implemented
+    ts: "2026-11-30T03:49:24Z"
+    host: yoga
+events:
+  - packet_id: reset-flags-fixture-port-blocked-by-door-soft-reset-consent
+    event: {type: note, ts: "2026-11-30T03:49:24Z", host: yoga, summary: "implemented: #1765 (work/2469-qigv a0e864bff) landed as bbaaf4b63 on linux-next; scoped standing consent + .lua port, 13 arms"}
+  - packet_id: a-cold-opencode-lane-agent-dies-on-eproto-tls-handshake-inside-the-spliced-proxy-tunnel
+    event: {type: note, ts: "2026-11-30T03:49:24Z", host: yoga, summary: "RECURS on v56.11.29.1 cold Linux smoke (yoga): bare EPROTO exit on the first model request, opencode_exit=1, so the closure criterion FAILS. Upstream answered TLS minutes later from host and through squid (3/3 http=200). Evidence: plan/issues/smoke-e2e-findings-v56.11.29.1-2026-11-30-linux-yoga.md"}

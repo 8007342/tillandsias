@@ -52,7 +52,7 @@ $ExeName    = 'tillandsias-tray.exe'
 # ORDER 1171-ccf2. The headless probe binary ships beside the tray and installs
 # beside it. It is NOT added to PATH: that is a permanent change to state the
 # platform does not own, made on every install, and the capability probe reaches
-# it through the install directory instead (host-capability-probe.sh's
+# it through the install directory instead (host-capability-probe.lua's
 # _windows_install_candidate). Best-effort on install -- a release that predates
 # 1171-ccf2 carries no such file and must still install its tray.
 $HeadlessName  = 'tillandsias.exe'
@@ -131,7 +131,7 @@ function SayWn { param([string]$msg) Write-Host "  $msg" -ForegroundColor Yellow
 # ...") already tells the user the install finished. With no items this returns
 # an empty list.
 # Format-PendingBanner is pure (items in, lines out) so the fixture
-# scripts/test-installers-print-pending-banner.sh runs it through PowerShell;
+# scripts/lua/test-installers-print-pending-banner.lua runs it through PowerShell;
 # the marker lines around it are what that fixture cuts on.
 $PendingActions = New-Object System.Collections.Generic.List[string]
 # BEGIN-PENDING-BANNER
@@ -197,9 +197,9 @@ if ($Uninstall -or $Purge) {
     if ($Purge) {
         $wsl = Get-Command wsl -ErrorAction SilentlyContinue
         if ($wsl) {
-            $listed = (& wsl --list --quiet 2>$null) | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ }
+            $listed = (& cmd.exe /c "wsl --list --quiet 2>nul") | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ }
             if ($listed -contains 'tillandsias') {
-                & wsl --unregister tillandsias 2>$null
+                & cmd.exe /c "wsl --unregister tillandsias 2>nul" | Out-Null
                 Log "  unregistered WSL distro 'tillandsias'"
             }
         }
@@ -289,7 +289,7 @@ switch ($WslState) {
         SayWn "WSL is not installed. Running the one-time platform install now"
         SayWn "(idempotent; you may see a Windows approval prompt)..."
         try {
-            & wsl --install --no-distribution 2>&1 | ForEach-Object { Log ($_ -replace "`0", '') }
+            & cmd.exe /c "wsl --install --no-distribution 2>&1" | ForEach-Object { Log ($_ -replace "`0", '') }
         } catch {
             Log "wsl --install did not complete ($_)."
         }
@@ -642,10 +642,10 @@ try {
         # that stops nothing but our own distro.
         $prevUtf8 = $env:WSL_UTF8
         $env:WSL_UTF8 = '1'
-        $running = @(& wsl.exe --list --running --quiet 2>$null | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ })
+        $running = @(& cmd.exe /c "wsl.exe --list --running --quiet 2>nul" | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ })
         $env:WSL_UTF8 = $prevUtf8
         switch (Get-WslRestartDecision -Running $running) {
-            'restart'  { & wsl.exe --shutdown 2>$null; Log "  wsl-swap: only the tillandsias distro was running; restarted WSL so the keys apply now." }
+            'restart'  { & cmd.exe /c "wsl.exe --shutdown 2>nul"; Log "  wsl-swap: only the tillandsias distro was running; restarted WSL so the keys apply now." }
             'deferred' { Log "  wsl-swap: other WSL distros are running ($($running -join ', ')); the keys apply at the next WSL restart." }
             default    { Log "  wsl-swap: no WSL distro running; the keys apply when WSL next starts." }
         }
@@ -1043,8 +1043,8 @@ try {
     # sign-ins and the downloads), no reset kind, no prompt, no flag names, and
     # the tray's own reset log stays in a file, shown by path only on failure.
     # stdin is NUL so the GUI-subsystem tray can never wait on a prompt nobody
-    # can see. scripts/test-installer-reset-kind.sh pins all of it, and
-    # scripts/test-installer-provisions-once.sh pins ONE provisioning per
+    # can see. scripts/lua/test-installer-reset-kind.lua pins all of it, and
+    # scripts/lua/test-installer-provisions-once.lua pins ONE provisioning per
     # install, through the SOFT reset. No line of its own: "Getting Tillandsias
     # ready..." was said once, before the download, and covers this step too.
     $ResetLog = Join-Path $env:TEMP "tillandsias-setup.log"

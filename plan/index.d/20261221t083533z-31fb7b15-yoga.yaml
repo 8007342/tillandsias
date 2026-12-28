@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: native-linux-amd-igpu-without-rocminfo-gets-tier-cpu
+    field: status
+    value: implemented
+    ts: "2026-12-21T08:35:33Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261221t083533z
+
+events:
+  - packet_id: native-linux-amd-igpu-without-rocminfo-gets-tier-cpu
+    event:
+      type: progress
+      ts: "2026-12-21T08:35:33Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261221t083533z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: 4c065947d
+  - packet_id: native-linux-amd-igpu-without-rocminfo-gets-tier-cpu
+    event:
+      type: note
+      ts: "2026-12-21T08:35:33Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261221t083533z
+      summary: |-
+        PR 2714 landed in land run 400

@@ -37,7 +37,7 @@ exactly what a forge at that version writes, and launch has nothing to change.
 - **The refresher stops moving it.** `ensure_forge_harnesses` skips its
   `@latest` openspec refresh while that marker exists. Unpinned projects keep
   today's behaviour.
-- **The coordinator moves it deliberately.** `scripts/openspec-pin.sh`
+- **The coordinator moves it deliberately.** `scripts/lua/openspec-pin.lua`
   provides `pin`, `check`, `drift`, `install` and `bump`. meta-orchestration
   coordinator duty 6 runs `check`, and on `due:` runs `bump`, which regenerates
   every configured tool with an isolated openspec config. The result is
@@ -57,7 +57,7 @@ exactly what a forge at that version writes, and launch has nothing to change.
 
 ## Impact
 
-- `openspec/cli-version`, `scripts/openspec-pin.sh`, `scripts/test-openspec-pin.sh`
+- `openspec/cli-version`, `scripts/lua/openspec-pin.lua`, `scripts/lua/test-openspec-pin.lua`
 - `images/default/lib-common.sh`, the four forge entrypoints
 - `skills/meta-orchestration/SKILL.md` (coordinator duty 6)
 - `openspec/litmus-tests/litmus-openspec-cli-pin-shape.yaml`, bound to

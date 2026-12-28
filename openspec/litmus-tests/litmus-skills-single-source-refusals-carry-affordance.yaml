@@ -5,7 +5,7 @@ phase: pre-build
 size: instant
 severity: medium
 description: >
-  Every refusal of scripts/check-skills-single-source.sh says WHY it refused
+  Every refusal of scripts/lua/check-skills-single-source.lua says WHY it refused
   and WHAT would make it not a refusal (1247-amcu): labelled "  why:" /
   "  remedy:" stderr lines beside its unchanged one-line stdout verdict. The
   fixture runs three refusals in scratch git repos (second-source, absolute
@@ -13,7 +13,7 @@ description: >
   later without an affordance fails.
 
 preconditions:
-  - workspace contains scripts/check-skills-single-source.sh
+  - workspace contains scripts/lua/check-skills-single-source.lua
   - workspace contains scripts/lua/test-skills-single-source-affordances.lua
 
 critical_path:
@@ -31,4 +31,4 @@ observability:
     test: "skills-single-source-refusals-carry-affordance"
 
 failure_modes:
-  - "a new refusal in check-skills-single-source.sh ships without why/remedy"
+  - "a new refusal in check-skills-single-source.lua ships without why/remedy"

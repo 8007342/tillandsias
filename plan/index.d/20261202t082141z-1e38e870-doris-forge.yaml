@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-inference-endpoints-use-readable-names-and-stay-on-the-enclave
+    field: status
+    value: completed
+    ts: "2026-12-02T08:21:41Z"
+    host: doris-forge
+
+events:
+  - packet_id: local-inference-endpoints-use-readable-names-and-stay-on-the-enclave
+    event:
+      type: completed
+      ts: "2026-12-02T08:21:41Z"
+      host: doris-forge
+      summary: |-
+        status 'completed' with evidence_refs: 4cebe8e02 (#1827 merged to linux-next): test-forge-opencode-router-mode arms 9 READABLE and 10 DUALSTACK pass; FORGE-ROUTER-5 recorded in spec
+  - packet_id: local-inference-endpoints-use-readable-names-and-stay-on-the-enclave
+    event:
+      type: note
+      ts: "2026-12-02T08:21:41Z"
+      host: doris-forge
+      summary: |-
+        closed: both exit criteria landed in #1827; Linux enclave Lemonade stays under memo-silverblue's own packet

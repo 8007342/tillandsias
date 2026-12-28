@@ -27,7 +27,8 @@ inputs:
   - scripts/with-nix-builder.sh
   - scripts/with-tillandsias-builder.sh
   - scripts/with-wsl2-builder.sh
-  - scripts/check-nix-builder-e2e.sh
+  - scripts/lua/check-nix-builder-e2e.lua
+  - scripts/lua/test-check-nix-builder-e2e.lua
   - scripts/nix-build-container.sh
   - build.sh
   - images/builder/Containerfile
@@ -60,9 +61,14 @@ critical_path:
     expected_behavior: "ok: nesting-guard-names-itself"
 
   - step: "one builder lineage: images/builder referenced by wrapper and e2e, nix/builder absent"
-    command: "if grep -q 'images/builder/Containerfile' scripts/with-nix-builder.sh && grep -q 'images/builder/Containerfile' scripts/check-nix-builder-e2e.sh && [ -f images/builder/Containerfile ] && [ ! -e nix/builder/Containerfile ]; then echo 'ok: one-lineage'; else echo 'FAIL: two builder lineages (or the surviving one unreferenced) — images/builder is the one lineage, nix/builder is deleted'; fi"
+    command: "if grep -q 'images/builder/Containerfile' scripts/with-nix-builder.sh && grep -q 'images/builder/Containerfile' scripts/lua/check-nix-builder-e2e.lua && [ -f images/builder/Containerfile ] && [ ! -e nix/builder/Containerfile ]; then echo 'ok: one-lineage'; else echo 'FAIL: two builder lineages (or the surviving one unreferenced) — images/builder is the one lineage, nix/builder is deleted'; fi"
     timeout_ms: 5000
     expected_behavior: "ok: one-lineage"
+
+  - step: "the e2e check's skip ladder (2805-6etw): cache stopped, failing or absent skips cache-unreachable; a running cache with --dry-run reports prereqs-met and builds nothing"
+    command: "PB=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-check-nix-builder-e2e.lua 2>&1"
+    timeout_ms: 600000
+    success_pattern: "^(ok:check-nix-builder-e2e:|skip:check-nix-builder-e2e:no-nix)"
 
   - step: "per-host substituter wiring present: substituter-args consult, ssl-cert-file rewrite, populate grammar, prefetch fallback flag"
     command: "if grep -q 'substituter-args' scripts/with-nix-builder.sh && grep -q 'ssl-cert-file' scripts/with-nix-builder.sh && grep -q 'ok:nix-populate:copied=' scripts/with-nix-builder.sh && grep -q 'TILLANDSIAS_NIX_PREFETCH' scripts/with-nix-builder.sh; then echo 'ok: per-host-cache-wired'; else echo 'FAIL: per-host substituter wiring incomplete in with-nix-builder.sh (substituter-args, ssl-cert-file rewrite, populate grammar, or prefetch fallback missing)'; fi"

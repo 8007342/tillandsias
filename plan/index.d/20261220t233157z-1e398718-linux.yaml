@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan list-replace (order 1601-398e).
+#
+# The WHOLE new list for one field. The fold takes the latest replace
+# by (ts, host) as the field's value; the declaration is never edited.
+events:
+  - packet_id: experts-rungs-respect-card-size-and-profile-args
+    event:
+      type: list-replace
+      ts: "2026-12-20T23:31:57Z"
+      agent_id: linux-lenovinha-claude-20261220t233155z
+      host: linux
+      field: exit_criteria
+      items:
+        - "A: on today's code opencode models in a local-models forge lists lemonade/Qwen3-14B-GGUF (fails); after A no lemonade/<id> is listed and every agent on it is on lemonade-router/auto"
+        - "A: CAP local_chat:false leaves the config byte-identical (control)"
+        - "B: every downloaded chat model has saved options: -ngl 99 only when experts_rungs size_mib plus KV fits beside the resident set, no -ngl 99 when fit is unknown, ctx at least 32768 and never lowered"
+        - "B: on a 24 GB card the saved options are the same or larger than today's (control: big hosts only go bigger)"
+      summary: |-
+        scope C

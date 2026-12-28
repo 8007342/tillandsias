@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: litmus-diff-scope-has-no-arm-for-a-litmus-whose-own-yaml-changed
+    field: status
+    value: completed
+    ts: "2026-12-05T18:47:21Z"
+    host: lenovinha
+
+events:
+  - packet_id: litmus-diff-scope-has-no-arm-for-a-litmus-whose-own-yaml-changed
+    event:
+      type: completed
+      ts: "2026-12-05T18:47:21Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: e63e3f553 land-train (#1914) on linux-next; test-litmus-diff-scope 22 arms; self-check mutant killed by G1
+  - packet_id: litmus-diff-scope-has-no-arm-for-a-litmus-whose-own-yaml-changed
+    event:
+      type: note
+      ts: "2026-12-05T18:47:21Z"
+      host: lenovinha
+      summary: |-
+        landed: litmus_diff_scope_skips extracted, G1/G2 arms pin the own-yaml-changed branch

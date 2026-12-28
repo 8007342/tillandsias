@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: proxy-release-asset-storeid-decision
+    field: status
+    value: obsoleted
+    ts: "2026-12-05T19:51:21Z"
+    host: yoga
+
+events:
+  - packet_id: proxy-release-asset-storeid-decision
+    event:
+      type: completed
+      ts: "2026-12-05T19:51:21Z"
+      host: yoga
+      summary: |-
+        status 'obsoleted' with evidence_refs: operator ruling relayed by macuahuitl-fedora 2026-12-05
+  - packet_id: proxy-release-asset-storeid-decision
+    event:
+      type: note
+      ts: "2026-12-05T19:51:21Z"
+      host: yoga
+      summary: |-
+        no StoreID: standard HTTP caching only

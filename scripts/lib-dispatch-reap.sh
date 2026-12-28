@@ -29,7 +29,7 @@
 # with a real gate mid-run: after SIGTERM reaped the host side, the
 # container-side `bash ./build.sh --check` was still alive with a live child
 # writing a test transcript. pirria measured one still running TWELVE MINUTES
-# after its launcher was stopped, with test-archiver-ruby-could-not-run.sh as
+# after its launcher was stopped, with test-archiver-ruby-could-not-run.lua as
 # its live child, concurrent with a second gate.
 #
 # A MARKER, NEVER A COMMAND-LINE MATCH. A stray and a healthy concurrent gate
@@ -136,14 +136,19 @@ tillandsias_marked_pids() {
         return 2
     fi
     [ -n "$token" ] || return 0
-    needle="TILLANDSIAS_WRAPPER_TOKEN=$token"
+    # ORDER 2031-z4rm: the marker is TILLANDSIAS_WRAPPER_MARK. The old name,
+    # TILLANDSIAS_WRAPPER_TOKEN, is still MATCHED (never written) for one
+    # transition window: a wrapper started from an older checkout on the same
+    # host carries it, and missing its subtree would leave an orphan gate.
+    needle="TILLANDSIAS_WRAPPER_MARK=$token"
+    local retired="TILLANDSIAS_WRAPPER_TOKEN=$token"
     for d in /proc/[0-9]*; do
         pid="${d#/proc/}"
         [ "$pid" = "$$" ] && continue
         [ -r "$d/environ" ] || continue
         {
             while IFS= read -r -d '' e; do
-                if [ "$e" = "$needle" ]; then
+                if [ "$e" = "$needle" ] || [ "$e" = "$retired" ]; then
                     printf '%s\n' "$pid"
                     break
                 fi

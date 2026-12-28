@@ -1,0 +1,35 @@
+# @trace spec:methodology-accountability
+# @trace order:829-dkuc, order:2664-fm7u
+name: litmus:deslop-due-clock-shape
+spec: methodology-accountability
+phase: pre-build
+description: The de-slop sweep trigger clock keeps its rule (200 orders, 48h floor, no ceiling), its verdict grammar and its inverted exit polarity, and record refuses a sweep without its counts
+severity: medium
+size: instant
+
+preconditions:
+  - file exists scripts/lua/check-deslop-due.lua
+  - file exists scripts/lua/test-check-deslop-due.lua
+
+critical_path:
+  - step: "the clock's 14 arms (16 checks) against scratch ledgers through its seams (order 2664-fm7u; the .sh self-fixture ran nowhere before the port)"
+    # Behavioural: the fixture runs the real clock over planted ledgers with a
+    # pinned order and clock, and asserts verdict lines AND exit codes, so an
+    # inverted polarity or a moved threshold reds here. Mutants killed at port
+    # time: threshold 200->201, floor < -> <=, due exit 1->0, highest-order
+    # anchor flipped, README admitted as a record.
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-check-deslop-due.lua 2>&1"
+    success_pattern: "ok:deslop-due-fixture:[0-9]+ arms"
+    timeout_ms: 120000
+
+observability:
+  traces:
+    - "@trace spec:methodology-accountability"
+  expected_log: "ok:deslop-due-fixture:16 arms"
+  log_fields:
+    spec: "methodology-accountability"
+    test: "deslop-due-clock-shape"
+
+rollback:
+  on_failure: "read the FAIL: arm line; the clock's header in scripts/lua/check-deslop-due.lua states the rule each arm pins"
+  command: "echo 'see scripts/lua/check-deslop-due.lua'"

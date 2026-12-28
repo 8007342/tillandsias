@@ -1,0 +1,64 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air, 2026-12-01, from the v56.11.30.1 macOS smoke
+# (plan/issues/smoke-e2e-findings-v56.11.30.1-2026-12-01-macos-macbookair.md).
+packets:
+- packet_id: macos-vz-guest-kernel-faults-across-kernels-and-subsystems
+  order: 2521-kpan
+  status: ready
+  kind: defect
+  priority: p0
+  desired_release: v0.5
+  owner_host: macos
+  pickup_role: macos
+  capability_tags: [macos, vm, kernel, investigation]
+  related: [1810-sl5h, 2449-kxrb, 2450-gkop, 2522-pnam]
+  title: "the macOS VZ guest kernel faults in unrelated subsystems on two kernels (vsock, btrfs shrinker, epoll in PID 1)"
+  context: |
+    3 of 4 cold first-lanes since 2026-11-28 died on a guest kernel fault or an unprovisioned first boot:
+    v56.11.28.1 (6.19.10): Undefined instruction at virtio_transport_get_local_cid+0x0, then btrfs_extent_map_shrinker_worker.
+    v56.11.30.1 run 2 (7.3.6-200, second boot, 5.1 s): Oops in rb_insert_color from ep_insert/epoll_ctl in PID 1,
+    "Attempted to kill init". v56.11.30.1 run 1: the first boot sat at a login prompt, never provisioned, no journal.
+    v56.11.28.2 (7.3.6) ran about 51 h with no fault. Faults in unrelated code on two kernels point to memory
+    corruption under VZ rather than one kernel bug. This blocks the stable promotion on macOS.
+  next_action: >-
+    Measure, one variable at a time, on repeated cold boots: virtio_balloon off; guest memory 4 GiB instead of 8;
+    no swap image; vCPU count. Record the crash rate per configuration (n>=5 each) before any fix is chosen.
+  exit_criteria:
+    - "A measured crash rate per VZ configuration (balloon, memory size, swap, vCPU), n>=5 cold boots each, recorded in the issue."
+    - "The configuration change that brings cold-lane crashes to 0 of n>=10 is shipped, and a macOS smoke of the RC carrying it passes."
+  verifiable_closure: "the measurement table plus a passing macOS smoke attestation on the RC that carries the fix."
+  unscoreable: "investigation: measured on hardware, not a fixture"
+  notes: |
+    size: L
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T04:29:42Z", host: tlatoanis-macbook-air, summary: 'filed from the v56.11.30.1 macOS smoke FAIL (2 cold runs)'}
+- packet_id: macos-ready-timeout-names-a-guest-panic-from-the-console
+  order: 2522-pnam
+  status: ready
+  kind: defect
+  priority: p1
+  desired_release: v0.5
+  owner_host: macos
+  pickup_role: macos
+  capability_tags: [rust, macos, vm, diagnostics]
+  related: [2450-gkop, 2521-kpan]
+  title: "wait_phase_ready waits out its 300 s after the guest console already shows a kernel panic, and names only a timeout"
+  context: |
+    v56.11.30.1 run 2: the guest panicked 5 s into its second boot and console.log carried the Oops and
+    "Kernel panic - not syncing". The lane still waited 300 s and printed "phase never reached Ready". 2450-gkop's
+    dead_guest_verdict covers only the vsock "connection stale" error, not the ready wait.
+  next_action: >-
+    Apply GUEST_KERNEL_FAULT_MARKERS to the console from this boot's offset in wait_phase_ready / wait_ready: on a
+    fault marker, fail at once with guest-panic: / guest-kernel-oops: quoting from the marker, and use the same
+    verdict on the timeout path.
+  exit_criteria:
+    - "A test that FAILS on today's code: a ready wait whose console (from the boot offset) gains a 'Kernel panic' line still ends with the bare timeout text. With the fix it ends early with a guest-panic: verdict quoting the line."
+    - "A console with no fault marker still ends with the timeout error (negative control)."
+  verifiable_closure: "cargo test -p tillandsias-vm-layer on the ready-wait verdict function."
+  unscoreable: "fixture-scored: cargo unit test"
+  notes: |
+    size: S
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T04:29:42Z", host: tlatoanis-macbook-air, summary: 'filed from the v56.11.30.1 macOS smoke FAIL'}

@@ -1,0 +1,9 @@
+lean (tillandsias): removed leanprover--lean4---v4.30.0: its toolchain left with an older image; a project pinned to it downloads it again
+setup-rc=0
+leanprover--lean4---v4.37.1
+default_toolchain = "leanprover/lean4:v4.37.1"
+leanprover/lean4:v4.37.1 (default)
+Lean (version 4.37.1, x86_64-unknown-linux-gnu, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)
+lean (tillandsias): /tmp/src/p/.lake is a directory on the ~/src tmpfs (RAM, lost with the forge); move it with: mv /tmp/src/p/.lake /tmp/c/p && ln -s /tmp/c/p /tmp/src/p/.lake
+refused:lean:lake-on-tmpfs:/tmp/src/p/.lake remedy=Mathlib unpacks ~7.7 GB into .lake, which here is a directory on the ~/src RAM disk; move it as printed above, then retry
+tmpfs-rc=69

@@ -43,7 +43,7 @@ closure is the fixture named in its packet's `verifiable_closure`.
 - [ ] 4.3 Vault policy files: only the host resident process reads the
       refresh path; forge policies read neither.
 - [ ] 4.4 `scripts/test-cloudflare-token-rotation.sh` (five arms mirroring
-      `test-github-token-auto-rotation.sh` plus the three-entry-point
+      `scripts/lua/test-github-token-auto-rotation.lua` plus the three-entry-point
       mutation arms of 1489-8qd6).
 
 ## 5. The login command [1505-kc5f, opus]
@@ -88,6 +88,14 @@ closure is the fixture named in its packet's `verifiable_closure`.
 - [x] 7.3 ~~Spoke research [1505-m63i]~~ OBSOLETED by 1506-euvq: proxy
       mode is excluded by the Mesh documentation; the measurement is WARP
       mode in the rootless sidecar, five outcomes.
+
+- [ ] 7.4 `--mesh-login`: dashboard link, no-echo token prompt, token in
+      Vault only, `tillandsias-warp` from digest-pinned `cloudflare/mesh`
+      in its own namespace, firewall before connect, `mesh_ip` in the peer
+      file; `--mesh-logout`, `--mesh-status`; fixtures on fake podman and
+      fake Vault [3009-tau8]
+- [ ] 7.5 Live join on yoga with the operator's token; record the 1506-euvq
+      outcome and the post-enrolment firewall check [3009-tau8]
 
 ## 8. Fleet experts
 

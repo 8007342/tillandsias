@@ -1,0 +1,37 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: the operator's approval of Flux-2-Klein-9B on doris, recorded as non-commercial (2026-11-30).
+packets:
+  - packet_id: flux-2-klein-9b-non-commercial-licence-record
+    order: 2494-k9nc
+    status: ready
+    kind: licence
+    priority: p2
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [licence, lemonade, image]
+    estimated_hours: 1
+    owned_files:
+      - images/models/licence-register-restricted.tsv
+    related: [2477-lgrt, 2490-dalc]
+    title: |
+      Flux-2-Klein-9B on doris is recorded as FLUX Non-Commercial v2.1: evaluation and non-commercial use only, never a production default
+    context: |
+      The operator said "Yes I approve the licenses" in doris-windows' session on 2026-11-30, and Lemonade pulled
+      Flux-2-Klein-9B-GGUF on the host on that approval. The pulled files and their licence:
+      - main: unsloth/FLUX.2-klein-9B-GGUF @ 6db9b2d0479c98795589c94c9beef5cc818c6966, flux-2-klein-9b-Q8_0.gguf,
+        sha256 68957129335ce59ddadcb771f9c375f0ceb587b9c03a104e427fe303d3aab4c6. Not gated. Its LICENSE.md is
+        byte-identical (git blob f6eb4224…) to the rights holder's black-forest-labs/FLUX.2-klein-9B
+        @ 1498bcb8aaebb230bae82c34b02ecc4087beebac (gated=auto).
+      - licence text: "FLUX Non-Commercial License v2.1", sha256 468d9f4332c0c895e9132c035982a40a12750092603a2e910913cb49aa887d3b.
+      - obligations: non-commercial, plus §4.a, which restricts data produced by the model from commercial or production
+        purposes. Its §2.d (outputs for any purpose) conflicts with §4.a; the operator rules on that.
+      - text encoder: unsloth/Qwen3-8B-GGUF Qwen3-8B-Q8_0.gguf, Apache-2.0.
+      - VAE: Comfy-Org flux2-vae, the same open origin question as the 4B VAE.
+      demon_attack's own record (round 3) recommends declining 9B for shipped art in a GPL-3.0 game; the operator
+      confirms or overrides that in demon_attack's session.
+    verifiable_closure: |
+      Restricted-register rows for the 9B files land with obligations `non-commercial` and licence_sha256 468d9f43…,
+      after the cut freeze lifts. No catalog row or default selects Flux-2-Klein-9B for production. Every
+      licence-not-permissive pull of it goes through the accept-licence flow (2458-whel), not a tray click.
+    unscoreable: "a licence record plus register data; the guard is the existing licence-register and lemonade_models tests"
+    next_action: After the v56.11.30.1 freeze lifts, add the restricted-register rows. Until then, 9B is for evaluation only on doris.

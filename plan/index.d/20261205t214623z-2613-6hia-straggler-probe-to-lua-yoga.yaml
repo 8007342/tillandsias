@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt, podman census pool (coordinator macuahuitl-fedora; claim acked by lenovinha).
+packets:
+  - packet_id: port-container-teardown-straggler-probe-sh-to-lua
+    order: 2613-6hia
+    status: in_progress
+    kind: chore
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [shell-to-lua, scripts, smoke]
+    size: S
+    related: [386]
+    title: |
+      Port scripts/container-teardown-straggler-probe.sh to scripts/lua/container-teardown-straggler-probe.lua; e2e-step2-linux.sh and the build-install smoke skill call the port
+    exit_criteria:
+      - 'The .sh is deleted and off the floors; e2e-step2-linux.sh and skills/build-install-and-smoke-test-e2e/SKILL.md run the Lua port, and PIPESTATUS[0] still carries its exit code.'
+      - 'Side by side with the .sh on one host: a clean host, a real tray-parented zombie (--tray-pid on a parent that never reaps) and a nonexistent tray pid give the same summary line and exit code.'
+    verifiable_closure: 'unscoreable: a straggler probe over the live process table has no hermetic litmus; the side-by-side measurement in the PR is the evidence, and the e2e lane (scripts/e2e-step2-linux.sh) runs it.'
+    unscoreable: 'live-process-table probe: no hermetic fixture can plant a tray-parented zombie or a PID-1 orphan from inside the Lua door'
+    next_action: Land the PR from work/2613-6hia.

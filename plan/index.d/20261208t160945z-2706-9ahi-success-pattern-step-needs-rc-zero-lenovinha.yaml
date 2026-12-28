@@ -1,0 +1,21 @@
+packets:
+  - packet_id: a-success-pattern-litmus-step-passes-only-when-its-command-also-exits-zero
+    order: 2706-9ahi
+    status: ready
+    kind: defect
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, gate]
+    estimated_hours: 4
+    observed_by: memo
+    verifiable_closure: "litmus:success-pattern-step-needs-exit-zero"
+    owned_files: [scripts/run-litmus-test.sh]
+    title: |
+      scripts/run-litmus-test.sh passes a success_pattern step whose output matches even when the command exited non-zero (2309-fa7q only logged it as census:nonzero-text-match), so every success_pattern litmus can be false-green; a success_pattern step now passes only when rc is 0 AND the pattern matches, and a step that expects a non-zero exit declares assert_exit
+    context: |
+      Coordinator request 2026-12-08 (macuahuitl-fedora), found by memo. Measure first: the census of success_pattern steps that match with a non-zero rc, and how many go red under the fix; real reds are fixed in the same PR. expected_behavior steps already fail this way (2309-fa7q).
+    exit_criteria:
+      - a failing command whose output matches success_pattern is a FAIL naming rc and the remedy; a succeeding one is OK
+      - a step that declares assert_exit N is judged by that exit
+      - the measured count of success_pattern steps that go red under the fix is recorded on the row, and each real red is fixed in the same PR

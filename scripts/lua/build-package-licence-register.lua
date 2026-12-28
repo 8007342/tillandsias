@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1958-yfib, order:1958-jyfk
 --
 -- build-package-licence-register.lua — ask each LOCALLY BUILT Tillandsias image
@@ -21,8 +22,8 @@
 --   could-not-run:package-licence-register:<why>      exit 3  (no podman, or no image present)
 
 local OUT = "docs/credits/package-licences.tsv"
-local IMAGES = { "builder", "chromium-core", "chromium-framework", "default", "default-base", "flutter", "git", "imagegen",
-    "imagegen-cuda", "imagegen-studio", "inference", "proxy", "router", "vault", "warp", "web", "web-studio-grapesjs",
+local IMAGES = { "audio-studio", "builder", "chromium-core", "chromium-framework", "default", "default-base", "flutter", "git", "imagegen", "lean",
+    "enclave-fetch", "imagegen-corridorkey", "imagegen-cuda", "imagegen-studio", "inference", "proxy", "router", "vault", "warp", "web", "web-studio-grapesjs",
     "web-wrangler", "webkit" }
 
 local function run(argv, ms)

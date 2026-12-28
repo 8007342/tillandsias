@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1247-nx5c, order:1247-amcu, order:801-kqme, spec:nix-cache-service
 --
 -- test-nix-cache-service-affordance.lua — every blocked:nix-cache:* verdict of
@@ -34,6 +35,7 @@ for i = 1, #arg do if arg[i] == "--subject" then SUBJECT = arg[i + 1] end end
 
 local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" } }).stdout or "")
 if ROOT == "" then verdict.could_not_run("nix-cache-affordance", "not inside a git checkout") end
+if require("common.fixture").posix_shell() ~= "bash" then verdict.skip("nix-cache-affordance:windows-has-no-nix") end
 local REL = "target/plan-scratch/nix-cache-affordance-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 local SB = ROOT .. "/" .. REL
 

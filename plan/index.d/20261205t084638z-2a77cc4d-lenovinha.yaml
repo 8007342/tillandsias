@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: twenty-shell-fixtures-that-nothing-runs-or-names-are-deleted
+    field: status
+    value: obsoleted
+    ts: "2026-12-05T08:46:38Z"
+    host: lenovinha
+
+events:
+  - packet_id: twenty-shell-fixtures-that-nothing-runs-or-names-are-deleted
+    event:
+      type: note
+      ts: "2026-12-05T08:46:38Z"
+      host: lenovinha
+      summary: |-
+        superseded on trunk (stack hand-off from macuahuitl-fedora 2026-12-05; MinMax ruling: drop, don't rebase). Of the 20 fixtures: 7 already gone from trunk (test-check-packet-tier-declared, test-gate-stamp-movers-batching-is-equivalent, test-headless-env-lock-is-single, test-litmus-diff-scope, test-litmus-terminal-verdict, test-release-tier-timer-render, test-repeat-model-flag). The other 13 are now RUN by trunk, so they are no longer unreferenced: litmus unreferenced-guard-fixtures-run (9638d966b, 2097-kdur), unreferenced-lane-fixtures-run (0e6a94253, 2098-i5fr), unreferenced-slow-and-regime-fixtures-run (d0bb7c037, 2099-f982), and gate step 998-2371-knda-work-ref (a12481a0b). PR #1152 closed with this note.

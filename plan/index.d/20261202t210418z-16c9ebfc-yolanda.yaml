@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: script-run-helper-tests-compare-lf-and-fail-on-windows-crlf
+    field: status
+    value: completed
+    ts: "2026-12-02T21:04:18Z"
+    host: yolanda
+
+events:
+  - packet_id: script-run-helper-tests-compare-lf-and-fail-on-windows-crlf
+    event:
+      type: completed
+      ts: "2026-12-02T21:04:18Z"
+      host: yolanda
+      summary: |-
+        status 'completed' with evidence_refs: 09cf98e70
+  - packet_id: script-run-helper-tests-compare-lf-and-fail-on-windows-crlf
+    event:
+      type: note
+      ts: "2026-12-02T21:04:18Z"
+      host: yolanda
+      summary: |-
+        landed as 09cf98e70 (#1744): Lua stdout LF on Windows, verdict name is file stem; script_run_helper 5/5

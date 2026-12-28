@@ -112,7 +112,7 @@ drift_control:
           record is a STEP_SECOND_REGIME variable in the .step file itself
           ("<host> <YYYY-MM-DD> <darwin|msys> <verdict>"), kept beside the step
           rather than in a sidecar so it cannot drift from its subject, and
-          enforced by scripts/check-gate-step-regimes.sh. A step that genuinely
+          enforced by scripts/lua/check-gate-step-regimes.lua. A step that genuinely
           cannot run off Linux records a NAMED SKIP as its verdict and that
           COUNTS (965-sxec): what is required is an observation from the other
           regime, not a green one. Recording a Linux host in that field does not
@@ -218,7 +218,8 @@ evidence_bundle:
     - dependency_lock_hash
     - environment_profile
     - litmus_run_ids_and_results
-    # Produced by `scripts/trace-coverage.sh --json` since 2026-08-09.
+    # Produced by `scripts/lua/trace-coverage.lua --json` (scripts/trace-coverage.sh until
+    # 2624-tclu) since 2026-08-09.
     # Grammar: {specs, traced, ghost, annotations, files, ghost_specs[]}.
     #
     # It was a declared-but-unproduced field for its whole life before that.
@@ -588,12 +589,12 @@ carried_obligations:
     A carried obligation is a named, counted migration backlog that ordinary
     work burns down one small item at a time. It is the middle rung between a
     ratchet that only stops growth (check-shell-ratchet.lua,
-    check-jq-callsite-ratchet.sh: standing debt is never reddened, 1130-i6xj)
+    scripts/lua/check-jq-callsite-ratchet.lua: standing debt is never reddened, 1130-i6xj)
     and a gate that refuses the debt outright. Neither end retires a backlog of
     hundreds of items: the first leaves it flat (the shell-decider floor stood
     at 664 from 2026-10-02 across 23 integrations, 11 of which edited gate
     scripts), the second reds the trunk on day one and gets switched off
-    (check-scorable-obligation-added.sh header, 977-448j). The pattern takes its
+    (check-scorable-obligation-added.lua header, carried from the retired .sh; 977-448j). The pattern takes its
     parts from mechanisms the fleet already runs: the floor that only descends
     (1384-bxhk), the stated reason that a gate accepts in place of silence
     (`unscoreable:`, 977-448j), the commit trailer read over BASE..HEAD
@@ -627,11 +628,15 @@ carried_obligations:
     One commit trailer on any commit in the change,
     `Carried-Waiver: <backlog> <reason>`, one line, reason free text at the
     gentle stage. Conventional reasons, so the tally can group them:
-    `too-big:<item>:<lines>` (budget rule below), `blocked-by:<order>`,
-    `no-item-in-reach`, `conflict:<work-ref>` (another open ref already ports
+    `too-big:<item>:<lines>` (budget rule below), `blocked-by:<order>` ONLY if
+    that row really blocks this work (2720-4w7t: a preferred form pulled an
+    agent into naming a live row that blocked nothing; a false reason is a
+    false record), `no-item-in-reach`, `conflict:<work-ref>` (another open ref already ports
     it), `uncounted-item:<path>` (the change DID port or retire a shell decider,
     but one outside the counter's population, e.g. an `audit-` script, so the
-    counter cannot see the payment; 1577-57u3 is the counter fix). Waivers are
+    counter cannot see the payment; 1577-57u3 is the counter fix), or
+    otherwise a FREE-TEXT reason that states the real situation, which counts
+    exactly as the conventional ones do at the gentle stage. Waivers are
     COUNTED, NOT JUDGED: no reviewer weighs a reason, the
     landing records it, and the stall trigger reads the counts. A PR-body line
     is not the record: the land queue reads only number, headRefName and
@@ -706,7 +711,7 @@ carried_obligations:
       The counter reaches the backlog's floor of things that stay (for
       shell-to-lua, scripts/portability/bootstrap-shell-allowlist.txt). The
       obligation is removed from the table; the ratchet stays as the growth
-      refusal, and check-decider-retirement.sh says when its deciders retire.
+      refusal, and scripts/lua/check-decider-retirement.lua says when its deciders retire.
   governance: >
     A trigger obliges the coordinator to PROPOSE the move, as one plain ask in
     the operator queue carrying the window's numbers (paid, waived, silent,
@@ -718,6 +723,23 @@ carried_obligations:
     - name: shell-to-lua
       stage: gentle
       since: "2026-10-10"
+      module_table: plan/issues/shell-to-lua-module-bound-2026-12-01.md
+      module_bound: >
+        RULED 2026-12-01 by The Tlatoāni (order 2524-mbnd). The obligation is
+        diff-local and module-bound: if your change touches module X, migrate
+        AT LEAST ONE script from X's list
+        (plan/issues/shell-to-lua-module-bound-2026-12-01.md). Migrating the
+        whole bundle is welcome, and the cleanup may matter more than the
+        originally intended work. Scripts in untouched modules are never
+        owed, and the waiver trailer counts on any commit in the push range.
+        check-carried-obligations.lua reads `module_table` and enforces this
+        (2524-mbnd): a change inside `area` that touches no listed module,
+        or one with nothing left under the item ceiling, owes nothing. Editing
+        a listed script itself owes its own port or a waiver, outside `area` and
+        over the ceiling too, unless it is KEEP-SHELL. MIGRATE-NOW
+        scripts are scheduled rows, and KEEP-SHELL scripts are never owed.
+        Why: 71 waivers in two weeks on one host, and unrelated ports forced
+        onto fixes (velocity retro 2026-12-01).
       area:
         - scripts/check-*.sh
         - scripts/test-*.sh
@@ -758,7 +780,12 @@ carried_obligations:
         One file from the counter's population ported to scripts/lua/ on
         `tillandsias-plan script run` with the same verdict grammar, or
         retired; the .sh deleted and both floor files lowered through
-        `check-shell-ratchet.lua --dump-floors` in the same commit.
+        `check-shell-ratchet.lua --dump-floors` in the same commit. Also an
+        item (2219-crmv): deleting a top-level scripts/*.sh OUTSIDE the
+        population and the bootstrap allowlist (a wrapper or a tombstone),
+        when the change deletes more such scripts than it adds, so a rename
+        never pays (`paid:retired-uncounted:<path>`). The counter does not
+        move for it; the payment is the retirement itself.
       item_ceiling_lines: 150
       item_ceiling_measured: >
         2026-10-10, existing floor files by wc -l: 38 at or under 60 lines,
@@ -768,6 +795,81 @@ carried_obligations:
       guard: 1577-g96z
       tally: 1577-568c
       honest_counter: 1577-57u3
+      batching:
+        ruling: >
+          Operator 2026-11-25, approving the coordinator's recommendation:
+          "I approve your recommendations on next items, delegate to agents
+          and other hosts accordingly", then "keep ./skills and specs and
+          methodology updated with these updates, so they become durable for
+          the fleet between restarts".
+        measured_before: >
+          The .sh count on linux-next fell 995 -> 711 from 2026-11-18 to
+          2026-11-25. The daily drop climbed to about 58-61 and then held flat.
+          A land run of 1-2 PRs took about 10 min, and the queue sat idle
+          between runs. Porting was the bottleneck: 3-4 ports per PR, each
+          with an exhaustive mutant set.
+        fixture_batch: >
+          A PR that ports scripts/test-*.sh fixtures carries 8-10 ports. Run
+          mutants against each fixture's main assertions only (2-3 per
+          fixture), not the exhaustive set, and name every surviving mutant in
+          the PR body.
+        careful_batch: >
+          Library, hook, tool and gate-decider scripts (scripts/lib*,
+          scripts/hooks, scripts/check-* that a gate step runs, sourced
+          helpers) keep 3-4 ports per PR with full mutants, because other
+          scripts depend on them.
+        host_row: >
+          The coordinator queues each porting host for 30 fixture ports, as
+          three PRs of 10, from its letter range. Before promising 30, the
+          host counts what is free. A fixture held by an open draft with no
+          commits for 3+ days, whose edit a port makes moot, is ported anyway.
+          The superseded draft is listed in the port PR and closed with a
+          tombstone only after the port lands.
+        images_track: >
+          images/** shell (about 107 files on 2026-11-25) runs inside
+          containers. It is its own track on podman hosts, verified in a
+          container (toolbox or podman, no sudo, no rpm-ostree layering).
+          It is not mixed into fixture batches.
+        retire_first: >
+          A test that never runs (no phase in the four a run selects, or
+          calling a probe, example or helper that does not exist) is retired
+          with its reason written in the file, not ported. One sweep PR may
+          retire many.
+        darwin_verdicts: >
+          A ported step needs a darwin line. The coordinator relays the step
+          numbers to a macOS host, which runs them on the PR head and sends
+          the verdict, and the author carries it in its next PR.
+        success_measure: >
+          The daily drop in `git ls-files '*.sh'` on linux-next, reported each
+          coordinator pass. The ruling pays off if the drop rises above about
+          60 a day.
+    - name: forge-helper-shell
+      stage: advisory
+      since: "2026-11-08"
+      proposed_by: "2049-74tx (openspec change forge-lua-helpers D4, operator-approved 2026-11-08); advisory is where every backlog starts"
+      area:
+        - images/default/lib-*.sh
+        - images/default/config-overlay/mcp/mcp-usage-log.sh
+        - images/default/lua/**
+      population:
+        - images/default/lib-*.sh
+        - images/default/config-overlay/mcp/mcp-usage-log.sh
+      counter: >
+        `counter=forge-helper-shell:<n>` on the ok: line of
+        scripts/lua/check-carried-obligations.lua: the external commands
+        (sed, awk, grep, cut, tr, sort, uniq, head, tail, wc, curl, jq, date,
+        sha256sum, shasum, cksum, git, python3, node, cat) at a command
+        position on a code line of images/default/lib-*.sh, one item per
+        occurrence, named <file>:<cmd>:<k>. The forge's sourced helpers pay
+        these forks on every startup and MCP session; this replaces the
+        separate check-helper-shell-population.lua the design first proposed,
+        so the image helpers and scripts/ share one waiver grammar.
+      item: >
+        A helper body in images/default/lib-*.sh ported to
+        images/default/lua/<name>.lua on `tillandsias-plan script run
+        --helper`, keeping the .sh's function names and machine lines, so its
+        shell-out sites leave the counter.
+      spec: openspec/changes/forge-lua-helpers
     - name: manifest-dir-runtime
       stage: advisory
       since: "2026-10-11"

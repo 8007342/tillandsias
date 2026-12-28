@@ -55,11 +55,26 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tillandsias_msg::lanefs::{self, Lane, SyncFn};
+use tillandsias_msg::presence;
 use tillandsias_msg::shape;
 use tillandsias_msg::store::{self, Accept, Envelope};
 
 /// The bare-metal mailbox every host has (coordinator default, reversible).
 pub const HOST_LANE: &str = "host";
+
+/// In tests, a per-process store that is removed when the test process exits (2407-aana;
+/// one per process under nextest). Outside tests, nothing.
+#[cfg(test)]
+fn test_store_root() -> Option<PathBuf> {
+    Some(tillandsias_core::test_scratch::path(format!(
+        "tillandsias-test-msg-{}",
+        std::process::id()
+    )))
+}
+#[cfg(not(test))]
+fn test_store_root() -> Option<PathBuf> {
+    None
+}
 
 /// The store root: TILLANDSIAS_MSG_ROOT, else
 /// `$XDG_STATE_HOME/tillandsias/msg`, else `~/.local/state/tillandsias/msg`.
@@ -71,8 +86,8 @@ pub fn store_root() -> PathBuf {
     if let Some(r) = var("TILLANDSIAS_MSG_ROOT") {
         return PathBuf::from(r);
     }
-    if cfg!(test) {
-        return std::env::temp_dir().join(format!("tillandsias-test-msg-{}", std::process::id()));
+    if let Some(r) = test_store_root() {
+        return r;
     }
     store::default_store_root(
         var("XDG_STATE_HOME").map(PathBuf::from),
@@ -109,6 +124,24 @@ pub struct ForgeLaneMount {
 }
 
 impl ForgeLaneMount {
+    /// 2538-fagt: record the agent this launch starts, for `msg agents`. A
+    /// failed write costs the listing, never the launch.
+    pub fn announce(&self, container: &str, harness: &str, project: &str) {
+        let Some(root) = self.source.parent().and_then(Path::parent) else {
+            return;
+        };
+        let l = presence::Launch {
+            container: container.into(),
+            address: format!("{}/{}", self.host, self.lane),
+            harness: harness.into(),
+            project: project.into(),
+            since: store::fmt_ts(Utc::now()),
+        };
+        if let Err(e) = presence::record_launch(root, &l) {
+            eprintln!("[msg-serve] agent in lane {} not recorded: {e}", self.lane);
+        }
+    }
+
     /// The podman argv, rendered exactly as ContainerSpec renders a
     /// read-write bind (`relabel=shared` so SELinux lets the forge write).
     pub fn podman_args(&self) -> Vec<String> {
@@ -169,6 +202,12 @@ pub struct MoverConfig {
     pub lax: bool,
     pub skip_fsync: bool,
     pub wake_sock: Option<PathBuf>,
+    /// 3009-tau8: the Mesh events socket, `msg-events.sock` beside the wake
+    /// socket (TILLANDSIAS_MSG_EVENTS_SOCK, honoured only with an explicit
+    /// root). Its own hub type; the wake socket never carries a line.
+    pub events_sock: Option<PathBuf>,
+    /// Start the podman sources of the Mesh events (false in fixtures).
+    pub mesh_sources: bool,
     pub poll: Duration,
     pub sweep_every: Duration,
 }
@@ -191,12 +230,21 @@ impl MoverConfig {
             host: store::local_host_label(),
             lax: seam("TILLANDSIAS_MSG_MOVER_LAX"),
             skip_fsync: seam("TILLANDSIAS_MSG_SKIP_FSYNC"),
+            events_sock: if explicit_root && var("TILLANDSIAS_MSG_EVENTS_SOCK").is_some() {
+                var("TILLANDSIAS_MSG_EVENTS_SOCK").map(PathBuf::from)
+            } else {
+                var("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("tillandsias/msg-events.sock"))
+            },
+            mesh_sources: true,
             wake_sock: store::wake_socket_path(
                 var("TILLANDSIAS_MSG_WAKE_SOCK").map(PathBuf::from),
                 var("XDG_RUNTIME_DIR").map(PathBuf::from),
             ),
             poll: ms("TILLANDSIAS_MSG_POLL_MS", 250, 20, 10_000),
-            sweep_every: ms("TILLANDSIAS_MSG_SWEEP_MS", 30_000, 100, 3_600_000),
+            // 2834-hr7z: 60 s, not 30 s: the sweep is now the mover's only
+            // timer, and no sub-minute poll runs without operator approval
+            // (coordinator ruling relayed 2026-12-12).
+            sweep_every: ms("TILLANDSIAS_MSG_SWEEP_MS", 60_000, 100, 3_600_000),
         }
     }
 }
@@ -327,11 +375,26 @@ pub struct Mover {
     cfg: MoverConfig,
     sync: SyncFn,
     wake: Option<WakeHub>,
+    /// 3009-tau8: the Mesh events hub and its socket file (Unix only).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    events: Option<(
+        crate::mesh_events::EventHub,
+        crate::mesh_events::SocketGuard,
+    )>,
     log: LogFn,
     logged_once: BTreeSet<String>,
     last_sweep: Option<Instant>,
+    /// 2538-fagt: the running containers, or `None` when podman cannot say.
+    running: fn() -> Option<BTreeSet<String>>,
     /// The flock on `<root>/.mover.lock`, held for the mover's life.
     _lock: Option<std::fs::File>,
+    /// 2834-hr7z: what wakes [`Mover::serve`]. Lane file events, a signal
+    /// (the CLI), or a test send `()` on [`Mover::waker`].
+    wake_tx: std::sync::mpsc::Sender<()>,
+    wake_rx: std::sync::mpsc::Receiver<()>,
+    /// 2834-hr7z: passes `serve` has run, so a test can see an idle mover
+    /// does not keep passing.
+    passes: u64,
 }
 
 /// `refused:msg-serve:already-running` and friends, printed by the CLI.
@@ -342,15 +405,71 @@ impl Mover {
     /// on a fixture root use [`Mover::start`] instead when they need them).
     pub fn new(cfg: MoverConfig, log: LogFn) -> Self {
         let _ = store::ensure_lane(&lane_dir(&cfg.root, HOST_LANE));
+        let (wake_tx, wake_rx) = std::sync::mpsc::channel();
         Self {
             cfg,
             sync: lanefs::fsync,
             wake: None,
+            events: None,
             log,
             logged_once: BTreeSet::new(),
             last_sweep: None,
+            running: running_containers,
             _lock: None,
+            wake_tx,
+            wake_rx,
+            passes: 0,
         }
+    }
+
+    /// 2834-hr7z: a handle that wakes [`Mover::serve`] for one pass. Send on
+    /// it after setting the stop flag so `serve` sees the stop at once.
+    pub fn waker(&self) -> std::sync::mpsc::Sender<()> {
+        self.wake_tx.clone()
+    }
+
+    /// 2834-hr7z: watch `<root>/lanes` for what a pass acts on: a file in a
+    /// lane's `outbox/`, or a lane appearing. The mover's own writes into
+    /// inboxes and receipts do not wake it. `None` when no watch could be
+    /// set (an inotify limit, say); `serve` then says so and polls.
+    fn watch_lanes(&self) -> Option<notify::RecommendedWatcher> {
+        use notify::{RecursiveMode, Watcher};
+        let lanes = self.cfg.root.join("lanes");
+        let _ = std::fs::create_dir_all(&lanes);
+        let tx = self.wake_tx.clone();
+        let top = lanes.clone();
+        let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if let Ok(ev) = res {
+                // A CHANGE only. A pass OPENS every outbox, and inotify
+                // reports opens and closes as Access events, so waking on
+                // them made each pass wake the next: 14390 passes in 1 s on
+                // the first run of the idle arm below.
+                use notify::EventKind;
+                let change = matches!(
+                    ev.kind,
+                    EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)
+                );
+                let relevant = change
+                    && ev.paths.iter().any(|p| {
+                        p.parent() == Some(top.as_path())
+                            || p.components().any(|c| c.as_os_str() == "outbox")
+                    });
+                if relevant {
+                    let _ = tx.send(());
+                }
+            }
+        })
+        .map_err(|e| (self.log)(&format!("[msg-serve] no lane watcher ({e})")))
+        .ok()?;
+        w.watch(&lanes, RecursiveMode::Recursive)
+            .map_err(|e| {
+                (self.log)(&format!(
+                    "[msg-serve] cannot watch {} ({e})",
+                    lanes.display()
+                ))
+            })
+            .ok()?;
+        Some(w)
     }
 
     /// The resident: take `<root>/.mover.lock` (one mover per store), make the
@@ -358,7 +477,32 @@ impl Mover {
     pub fn start(cfg: MoverConfig, log: LogFn) -> Result<Self, StartRefusal> {
         let lock = take_singleton(&cfg.root)?;
         let wake_path = cfg.wake_sock.clone();
+        let events_path = cfg.events_sock.clone();
+        let mesh_sources = cfg.mesh_sources;
         let mut m = Self::new(cfg, log);
+        // 3009-tau8: the Mesh events socket. A bind failure costs only the
+        // events; the mover runs as before.
+        #[cfg(unix)]
+        if let Some(p) = events_path {
+            use crate::mesh_events::{EventHub, MeshState};
+            let hub = EventHub::detached(MeshState::Down {
+                why: "no-container",
+            });
+            match hub.serve(&p) {
+                Ok(guard) => {
+                    if mesh_sources {
+                        crate::mesh_events::spawn_sources(&hub);
+                    }
+                    m.events = Some((hub, guard));
+                }
+                Err(e) => (m.log)(&format!(
+                    "[msg-serve] no Mesh events socket at {} ({e})",
+                    p.display()
+                )),
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (events_path, mesh_sources);
         m._lock = Some(lock);
         if let Some(p) = wake_path {
             match WakeHub::bind(&p) {
@@ -424,10 +568,15 @@ impl Mover {
         t
     }
 
-    /// The TTL sweep of every lane.
+    /// The TTL sweep of every lane, and the renewal of the agents' roster.
     pub fn sweep(&mut self, now: DateTime<Utc>) -> usize {
         let mut n = 0;
-        for lane in self.lanes() {
+        let lanes = self.lanes();
+        let root = self.cfg.root.clone();
+        presence::refresh(&self.cfg.root, &lanes, now, self.running, |l| {
+            presence::lane_rate_limit(&root, l, now)
+        });
+        for lane in lanes {
             match store::sweep_lane(&lane_dir(&self.cfg.root, &lane), now) {
                 Ok(s) => {
                     let k = s.inbox + s.outbox_expired + s.dead + s.receipts;
@@ -445,30 +594,68 @@ impl Mover {
         n
     }
 
-    /// Run until `stop()`: a pass every `poll`, a sweep every `sweep_every`.
+    /// Run until `stop()`.
+    ///
+    /// 2834-hr7z: EVENT-DRIVEN. It used to pass every `poll` (250 ms) in
+    /// 50 ms naps, the idle tray's largest CPU cost (213 of 327 ticks in
+    /// 300 s, 0.71 % of one core, measured on yoga 2026-12-12). Now it passes
+    /// when a lane's outbox changes or a lane appears ([`Mover::watch_lanes`]),
+    /// and on each `sweep_every` (60 s by default) as the TTL sweep and a
+    /// backstop for a missed event. With no watcher it falls back to passing
+    /// every `poll`, and says so once.
+    ///
+    /// `stop()` is read on each wake. A caller that must stop promptly sends
+    /// on [`Mover::waker`] after setting it (the CLI does, from its signal
+    /// handler); the tray's resident is detached and ends with the process.
     pub fn serve(&mut self, stop: impl Fn() -> bool) {
+        let watcher = self.watch_lanes();
         (self.log)(&format!(
-            "[msg-serve] serving {} as host {} (poll {} ms, sweep {} ms)",
+            "[msg-serve] serving {} as host {} ({}, sweep {} ms)",
             self.cfg.root.join("lanes").display(),
             self.cfg.host,
-            self.cfg.poll.as_millis(),
+            if watcher.is_some() {
+                "on lane events".to_string()
+            } else {
+                format!(
+                    "NO lane watcher, polling every {} ms",
+                    self.cfg.poll.as_millis()
+                )
+            },
             self.cfg.sweep_every.as_millis()
         ));
+        let mut pass = true;
         while !stop() {
-            let now = Utc::now();
-            self.tick(now);
+            if pass {
+                self.tick(Utc::now());
+                self.passes += 1;
+            }
             if self
                 .last_sweep
                 .is_none_or(|t| t.elapsed() >= self.cfg.sweep_every)
             {
-                self.sweep(now);
+                self.sweep(Utc::now());
                 self.last_sweep = Some(Instant::now());
             }
-            let until = Instant::now() + self.cfg.poll;
-            while !stop() && Instant::now() < until {
-                std::thread::sleep(self.cfg.poll.min(Duration::from_millis(50)));
-            }
+            let to_sweep = self
+                .cfg
+                .sweep_every
+                .saturating_sub(self.last_sweep.map_or(Duration::ZERO, |t| t.elapsed()));
+            let wait = if watcher.is_some() {
+                to_sweep
+            } else {
+                to_sweep.min(self.cfg.poll)
+            };
+            // The mover holds wake_tx itself, so this never disconnects.
+            pass = match self.wake_rx.recv_timeout(wait) {
+                Ok(()) => {
+                    while self.wake_rx.try_recv().is_ok() {}
+                    true
+                }
+                // A sweep is due, or (no watcher) the poll elapsed: pass too.
+                Err(_) => true,
+            };
         }
+        drop(watcher);
     }
 
     fn drain_lane(&mut self, lane: &str, lanes: &[String], now: DateTime<Utc>, t: &mut Tick) {
@@ -672,6 +859,23 @@ impl Mover {
             "refused:msg:{}:{name} lane={lane}\n  why: {}\n  remedy: {}",
             r.token, r.why, r.remedy
         ));
+        // 2834-hr7z: the RECEIPT first, then the move to dead/. A reader that
+        // sees the envelope in dead/ must also find it marked undelivered; in
+        // the old order a `msg status` between the two read
+        // unknown:no-such-receipt. The polling mover rarely ran in step with a
+        // reader; one woken by the write itself does (litmus fleet-msg-same-host
+        // arms 3 and 4 went red on exactly that).
+        if let Some(env) = env {
+            let dir = lane_dir(&self.cfg.root, lane);
+            let me = format!("{}/{lane}", self.cfg.host);
+            if store::ensure_receipt(&dir, env, &me).is_ok()
+                && let Some(rc) = store::read_receipt(&dir, &env.id)
+            {
+                for x in rc.recipients.iter().filter(|x| x.state == "pending") {
+                    let _ = store::record_undelivered(&dir, &env.id, &x.to, &r.reason, now);
+                }
+            }
+        }
         if let Err(e) = l.rename("outbox/new", name, "dead", name) {
             (self.log)(&format!(
                 "[msg-serve] could not move {name} to lane {lane}'s dead/ ({e}); removing it so it is not refused every pass"
@@ -679,17 +883,6 @@ impl Mover {
             let _ = l.remove("outbox/new", name);
         }
         t.refused += 1;
-        let Some(env) = env else { return };
-        let dir = lane_dir(&self.cfg.root, lane);
-        let me = format!("{}/{lane}", self.cfg.host);
-        if store::ensure_receipt(&dir, env, &me).is_err() {
-            return;
-        }
-        if let Some(rc) = store::read_receipt(&dir, &env.id) {
-            for x in rc.recipients.iter().filter(|x| x.state == "pending") {
-                let _ = store::record_undelivered(&dir, &env.id, &x.to, &r.reason, now);
-            }
-        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -880,6 +1073,17 @@ fn take_singleton(root: &Path) -> Result<std::fs::File, StartRefusal> {
         .map_err(|e| StartRefusal(format!("refused:msg-serve:store-unwritable:{e}")))
 }
 
+fn running_containers() -> Option<BTreeSet<String>> {
+    let mut cmd = tillandsias_podman::podman_cmd_sync();
+    cmd.args(["ps", "--format", "{{.Names}}"]);
+    let out = cmd
+        .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
+        .ok()
+        .filter(|o| o.status.success())?;
+    let names = String::from_utf8_lossy(&out.stdout);
+    Some(names.lines().map(|n| n.trim().to_string()).collect())
+}
+
 fn stderr_log() -> LogFn {
     Arc::new(|s: &str| eprintln!("{s}"))
 }
@@ -888,38 +1092,80 @@ fn stderr_log() -> LogFn {
 /// tray's shutdown latch. A second mover (a foreground `--msg-serve`) keeps
 /// the store; the tray then logs why and runs none.
 pub fn spawn_resident(stop: impl Fn() -> bool + Send + 'static) {
-    std::thread::spawn(
-        move || match Mover::start(MoverConfig::from_env(), stderr_log()) {
-            Ok(mut m) => m.serve(stop),
-            Err(StartRefusal(msg)) => eprintln!("{msg}"),
-        },
-    );
+    // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
+    let _ = std::thread::Builder::new()
+        .name("msg-serve".to_string())
+        .spawn(
+            move || match Mover::start(MoverConfig::from_env(), stderr_log()) {
+                Ok(mut m) => m.serve(stop),
+                Err(StartRefusal(msg)) => eprintln!("{msg}"),
+            },
+        );
 }
 
 pub const USAGE: &str = "usage: tillandsias --msg-serve [--once]
+       tillandsias --msg-serve --mint [--rotate] [--peers DIR]
+       tillandsias --msg-serve --accept-once ADDR | --dial-once ADDR [--peers DIR]
   the same-host mover of the fleet message bus: delivers every lane's outbox
   into the destination lanes' inboxes on this host, acks after fsync, sweeps
-  at TTL. --once runs one pass and one sweep and exits.";
+  at TTL. --once runs one pass and one sweep and exits.
+  --mint (order 1506-32k5) generates this host's X25519 message identity into
+  its own Vault and writes plan/fleet/peers/<host>.yaml; an existing key is
+  kept unless --rotate. --accept-once / --dial-once run ONE Noise XX session
+  pinned to the peer directory (default ./plan/fleet/peers).";
 
-/// `tillandsias --msg-serve [--once]`. Returns the exit code.
+/// `tillandsias --msg-serve [--once]`, or one identity verb
+/// (crate::msg_identity). Returns the exit code.
 pub fn run_cli(args: &[String]) -> i32 {
+    use crate::msg_identity::{self, IdentityVerb};
+    let usage = |other: &str| {
+        eprintln!("refused:msg-serve:usage:{other}");
+        eprintln!(
+            "  why: --msg-serve takes --once, or one of --mint [--rotate] / --accept-once ADDR / --dial-once ADDR with an optional --peers DIR (and --debug); the store and the seams come from the environment"
+        );
+        eprintln!("  remedy: run `tillandsias --msg-serve` or `tillandsias --msg-serve --once`");
+        eprintln!("{USAGE}");
+        2
+    };
     let mut once = false;
-    for a in args {
+    let mut debug = false;
+    let mut rotate = false;
+    let mut peers: Option<String> = None;
+    let mut verbs: Vec<IdentityVerb> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
         match a.as_str() {
-            "--msg-serve" | "--debug" => {}
+            "--msg-serve" => {}
+            "--debug" => debug = true,
             "--once" => once = true,
-            other => {
-                eprintln!("refused:msg-serve:usage:{other}");
-                eprintln!(
-                    "  why: --msg-serve takes only --once (and --debug); the store and the seams come from the environment"
-                );
-                eprintln!(
-                    "  remedy: run `tillandsias --msg-serve` or `tillandsias --msg-serve --once`"
-                );
-                eprintln!("{USAGE}");
-                return 2;
+            "--mint" => verbs.push(IdentityVerb::Mint { rotate: false }),
+            "--rotate" => rotate = true,
+            flag @ ("--accept-once" | "--dial-once" | "--peers") => {
+                let Some(v) = it.next().filter(|v| !v.starts_with("--")) else {
+                    return usage(&format!("{flag}:missing-value"));
+                };
+                match flag {
+                    "--accept-once" => verbs.push(IdentityVerb::AcceptOnce(v.clone())),
+                    "--dial-once" => verbs.push(IdentityVerb::DialOnce(v.clone())),
+                    _ => peers = Some(v.clone()),
+                }
             }
+            other => return usage(other),
         }
+    }
+    if verbs.len() > 1 || (!verbs.is_empty() && once) {
+        return usage("one-verb-at-a-time");
+    }
+    if let Some(mut verb) = verbs.pop() {
+        if let IdentityVerb::Mint { rotate: r } = &mut verb {
+            *r = rotate;
+        } else if rotate {
+            return usage("--rotate-without-mint");
+        }
+        return msg_identity::run(verb, peers.as_deref(), debug);
+    }
+    if rotate || peers.is_some() {
+        return usage("--rotate/--peers-without-an-identity-verb");
     }
     let cfg = MoverConfig::from_env();
     let mut m = match Mover::start(cfg, stderr_log()) {
@@ -950,6 +1196,24 @@ pub fn run_cli(args: &[String]) -> i32 {
             return 1;
         }
     };
+    // 2834-hr7z: serve waits on lane events, so a signal must also WAKE it
+    // or SIGTERM would wait up to a sweep. signal_hook's iterator runs on its
+    // own thread and blocks; it does not poll. Unix-only: signal_hook's
+    // iterator is configured out on Windows, where the stop flag alone ends it.
+    #[cfg(unix)]
+    {
+        let waker = m.waker();
+        if let Ok(mut signals) = signal_hook::iterator::Signals::new([
+            signal_hook::consts::SIGTERM,
+            signal_hook::consts::SIGINT,
+        ]) {
+            std::thread::spawn(move || {
+                if signals.forever().next().is_some() {
+                    let _ = waker.send(());
+                }
+            });
+        }
+    }
     m.serve(move || stop.load(std::sync::atomic::Ordering::SeqCst));
     0
 }
@@ -993,6 +1257,8 @@ mod tests {
                 lax: false,
                 skip_fsync: false,
                 wake_sock: None,
+                events_sock: None,
+                mesh_sources: false,
                 poll: Duration::from_millis(20),
                 sweep_every: Duration::from_millis(100),
             }
@@ -1080,8 +1346,83 @@ mod tests {
             kind: "FYI".into(),
             row: None,
             in_reply_to: None,
+            traceparent: None,
             body: BODY.into(),
         }
+    }
+
+    /// 2834-hr7z, THE ARM. An idle mover does not keep passing. The old
+    /// serve passed every `poll` forever (4/s by default, 50/s at this
+    /// fixture's 20 ms), the idle tray's largest CPU cost. Red by mutation:
+    /// with the old cadence (waiting `min(poll, sweep)` whatever the watcher)
+    /// this counts ~50 passes, not <= 2.
+    #[test]
+    fn an_idle_mover_waits_for_an_event_instead_of_passing_every_poll() {
+        let fx = Fx::new();
+        let mut cfg = fx.cfg();
+        cfg.poll = Duration::from_millis(20);
+        cfg.sweep_every = Duration::from_secs(60);
+        let mut m = fx.mover_with(cfg);
+        let waker = m.waker();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let s2 = Arc::clone(&stop);
+        let h = std::thread::spawn(move || {
+            m.serve(move || s2.load(std::sync::atomic::Ordering::SeqCst));
+            m.passes
+        });
+        std::thread::sleep(Duration::from_secs(1));
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        waker.send(()).unwrap();
+        let passes = h.join().unwrap();
+        assert!(
+            fx.log().contains("on lane events"),
+            "premise: the lane watcher must be running for this arm to mean anything: {}",
+            fx.log()
+        );
+        assert!(
+            passes <= 2,
+            "an idle mover passed {passes} times in 1 s; it should wait for a lane event (2834-hr7z)"
+        );
+    }
+
+    /// 2834-hr7z: the event path DELIVERS. With no poll left, a message
+    /// written into a lane's outbox must wake the mover by itself.
+    #[test]
+    fn a_message_written_to_an_outbox_wakes_the_mover_and_is_delivered() {
+        let fx = Fx::new();
+        let mut cfg = fx.cfg();
+        cfg.sweep_every = Duration::from_secs(60);
+        let mut m = fx.mover_with(cfg);
+        let waker = m.waker();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let s2 = Arc::clone(&stop);
+        let h = std::thread::spawn(move || {
+            m.serve(move || s2.load(std::sync::atomic::Ordering::SeqCst));
+        });
+        // Let serve make its first pass and arm the watcher.
+        std::thread::sleep(Duration::from_millis(300));
+        let mut e = env("m-ev", "h/a-default", &["h/b-default"]);
+        e.ts = store::fmt_ts(Utc::now());
+        fx.send(&e);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let acked = loop {
+            let st = fx.status("a-default", "m-ev");
+            if st.iter().any(|l| l.starts_with("acked:h/b-default@")) {
+                break true;
+            }
+            if Instant::now() >= deadline {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        waker.send(()).unwrap();
+        h.join().unwrap();
+        assert!(
+            acked,
+            "a message in the outbox was not delivered within 5 s by an event: {}",
+            fx.log()
+        );
     }
 
     #[test]
@@ -1311,6 +1652,25 @@ mod tests {
     }
 
     #[test]
+    fn a_launched_agent_is_listed_in_every_lane_while_its_forge_runs() {
+        let fx = Fx::new();
+        let lane = prepare_forge_lane_in(&fx.root, "a", None).unwrap();
+        lane.announce("tillandsias-a-forge-codex", "codex", "a");
+        let mut m = fx.mover();
+        m.running = || Some(["tillandsias-a-forge-codex".to_string()].into());
+        m.sweep(Utc::now());
+        for l in [HOST_LANE, "a-default", "b-default"] {
+            let got = presence::live(&fx.dir(l), Utc::now());
+            assert_eq!(got.len(), 1, "{l}");
+            assert_eq!(got[0].harness, "codex");
+            assert_eq!(got[0].address, format!("{}/a-default", lane.host));
+        }
+        m.running = || Some(BTreeSet::new());
+        m.sweep(Utc::now());
+        assert!(presence::live(&fx.dir("b-default"), Utc::now()).is_empty());
+    }
+
+    #[test]
     fn an_unacked_message_expires_undelivered() {
         let fx = Fx::new();
         fx.send(&Envelope {
@@ -1385,6 +1745,59 @@ mod tests {
             }
             Ok(_) => panic!("two movers on one store"),
         }
+    }
+
+    /// 3009-tau8, doris's review (3): the byte channel and the line channel
+    /// stay separate. With a Mesh event published at the same moment as a
+    /// delivery, msg.sock carries exactly one 0x01 and nothing else, and the
+    /// events socket carries the state line then the event line.
+    #[test]
+    #[cfg(unix)]
+    fn the_wake_socket_stays_bytes_while_a_mesh_event_goes_out() {
+        use crate::mesh_events::MeshState;
+        use std::io::{BufRead, Read};
+        let fx = Fx::new();
+        let mut cfg = fx.cfg();
+        let sock = fx.root.join("run/msg.sock");
+        let events = fx.root.join("run/msg-events.sock");
+        cfg.wake_sock = Some(sock.clone());
+        cfg.events_sock = Some(events.clone());
+        let mut m = Mover::start(cfg, stderr_log()).unwrap_or_else(|StartRefusal(s)| panic!("{s}"));
+        let mut wake = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+        wake.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let ev = std::os::unix::net::UnixStream::connect(&events).unwrap();
+        ev.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut ev = std::io::BufReader::new(ev);
+        let mut state = String::new();
+        ev.read_line(&mut state).unwrap();
+        assert!(state.contains("\"mesh\":\"state\""), "{state}");
+        m.tick(now()); // accepts the waiter
+        fx.send(&env("m-13", "h/a-default", &["h/b-default"]));
+        let (hub, _) = m.events.as_ref().expect("events hub bound");
+        hub.publish(MeshState::Up {
+            ip: "100.96.0.7".into(),
+        });
+        m.tick(now());
+        let mut got = Vec::new();
+        let mut buf = [0u8; 64];
+        while let Ok(n) = wake.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&buf[..n]);
+        }
+        assert_eq!(
+            got,
+            vec![1u8],
+            "msg.sock must carry one 0x01 and nothing else"
+        );
+        let mut line = String::new();
+        ev.read_line(&mut line).unwrap();
+        assert!(
+            line.contains("\"mesh\":\"up\"") && line.contains("\"v\":1"),
+            "{line}"
+        );
     }
 
     #[test]

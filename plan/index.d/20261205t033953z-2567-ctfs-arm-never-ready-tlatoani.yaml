@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: measurement-only-guest-container-storage-filesystem
+    event: {type: note, ts: "2026-12-05T03:39:53Z", host: tlatoanis-macbook-air, summary: 'The first live arm failed and was stopped at run 11/15 (v56.12.3.1, xfs, stop mode). Every run timed out at wait_phase_ready (300 s). The console shows only the 6.19 getty banner: none of the first-boot dmesg follow that the same release prints without the override, so the provisioning user-data appears never to start once the 64 GiB tillandsias-ctrs disk is attached. Unit tests (bash -n, ordering) did not catch it. The arm has measured nothing about btrfs yet. Next: one diagnostic run that keeps the failed VM and reads cloud-init state through a supported path. Suspects: attachment order or the NoCloud seed device with an extra blank disk. Evidence: target/kpan4/ctfs-xfs-8on/{1..11}/ on tlatoanis-macbook-air.'}

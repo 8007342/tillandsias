@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: port-resolve-smoke-release-sh-to-lua
+    field: next_action
+    value: |-
+      Land the PR from work/2628-5u4f.
+
+      [2026-12-06T05:50:11Z yoga] SCOPE CHANGED (coordinator ruling): the .sh is DELETED, not ported, because nothing has called it since 66d615e3f. The Lua port and fixture were dropped, so the exit criteria naming them are void. Closure: the .sh is gone and litmus:smoke-release-channel-shape passes without the resolver step.
+    ts: "2026-12-06T05:50:11Z"
+    host: yoga
+
+events:
+  - packet_id: port-resolve-smoke-release-sh-to-lua
+    event:
+      type: progress
+      ts: "2026-12-06T05:50:11Z"
+      host: yoga
+      summary: |-
+        status 'Land the PR from work/2628-5u4f.
+        
+        [2026-12-06T05:50:11Z yoga] SCOPE CHANGED (coordinator ruling): the .sh is DELETED, not ported, because nothing has called it since 66d615e3f. The Lua port and fixture were dropped, so the exit criteria naming them are void. Closure: the .sh is gone and litmus:smoke-release-channel-shape passes without the resolver step.' (not terminal) with evidence_refs: PR #1963 head after the delete commits
+  - packet_id: port-resolve-smoke-release-sh-to-lua
+    event:
+      type: note
+      ts: "2026-12-06T05:50:11Z"
+      host: yoga
+      summary: |-
+        scope-change

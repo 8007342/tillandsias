@@ -143,85 +143,139 @@ pub const PROC_RUN_FIELDS: &[&str] = &[
     "argv",
     "cwd",
     "env",
+    "env_unset",
     "stdin",
     "timeout_ms",
     "group",
+    "detach",
     "capture_bytes",
+    "allow_truncated",
 ];
 
 /// The default deadline, 300 s, per the design. `timeout_ms = 0` means NO
 /// deadline and has to be written out.
 pub const PROC_RUN_DEFAULT_TIMEOUT_MS: u64 = 300_000;
 
-/// The environment a child starts from: NOTHING is inherited except this set,
-/// plus the call's own `env` additions (design section 5.3). One constant, so
-/// "which variables leak into a check" has one answer.
-pub const PROC_RUN_BASE_ENV_PASSTHROUGH: &[&str] = &[
-    "PATH",
-    "HOME",
-    "TMPDIR",
-    // A Windows child without these cannot start many programs at all.
-    "SystemRoot",
-    "SYSTEMROOT",
-    "SystemDrive",
-    "WINDIR",
-    "COMSPEC",
-    "PATHEXT",
-    "TEMP",
-    "TMP",
-    "USERPROFILE",
-    "APPDATA",
-    "LOCALAPPDATA",
-    // ORDER 1593-1ny6. Where this build's artifacts live, so a nested runner a
-    // Lua fixture starts (run-litmus-test.sh, plan-binary-probe.sh, cargo)
-    // finds the same plan binary the caller runs. Dropped, a linked worktree
-    // on a shared target has no ./target of its own and the nested runner
-    // reports blocked:litmus-no-plan-binary: test-litmus-verdict-reads-stdout-
-    // only.lua refused 5-of-5 there (the Mac, then yolanda-windows, 2026-10-11).
-    // A path, not a secret; deciders that pass --target-dir explicitly
-    // (check-cross-target-build.lua, 958-w4kq) now agree with the inherited one.
-    "CARGO_TARGET_DIR",
-    // ORDER 1838-nwyn. The caller's user-session handles, passed only when the
-    // caller has them (an unset key is never invented). `toolbox run` and
-    // rootless podman locate the user runtime dir and session bus through
-    // these; scrubbed, `toolbox run --container tillandsias-builder true` fails
-    // "failed to initialize container" under the run door and the land queue
-    // evicted three candidates (2026-10-23). Paths/sockets, not secrets.
-    "XDG_RUNTIME_DIR",
-    "DBUS_SESSION_BUS_ADDRESS",
-];
-
-/// Fixed values every child gets, so a verdict cannot depend on the caller's
-/// locale, timezone or a git credential prompt.
-pub const PROC_RUN_BASE_ENV_FIXED: &[(&str, &str)] = &[
-    ("LC_ALL", "C"),
-    ("LANG", "C"),
-    ("TZ", "UTC"),
-    ("GIT_TERMINAL_PROMPT", "0"),
-];
-
-/// A child command that starts from the base environment and nothing else
-/// (design section 5.3). EVERY Lua door builds its command here — proc.run,
-/// proc.spawn, proc.chain and the legacy sh.run / expert.shell — so "which
-/// variables leak into a check" has one answer (order 1551-nyzb: sh.run used
-/// to inherit the caller's whole environment, measured as a secret set in the
-/// runner's environment arriving in the child's `printenv`).
-pub(crate) fn base_env_command(argv: Vec<String>) -> tillandsias_exec::Command {
-    let mut cmd = tillandsias_exec::Command::new(argv).env_clear();
-    for key in PROC_RUN_BASE_ENV_PASSTHROUGH {
-        if let Some(v) = std::env::var_os(key) {
-            cmd = cmd.env(key, v);
+/// A child command for `argv` whose environment comes from THE builder,
+/// ORDER 2969-m5zx. A PATH a native Windows child can use, from one a script joined with `:` as
+/// every other system does. `W/bin:` before the inherited `;` list glues its
+/// first two entries together, so neither a stub nor bash is found. Entries end
+/// at `;` and at any `:` that is not a drive's; `/c/x` becomes `C:/x`, and
+/// `/usr/bin` and `/bin` are Git's own when `git_root` names it.
+fn windows_path_list(list: &str, git_root: Option<&str>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for mut rest in list.split(';') {
+        while !rest.is_empty() {
+            let b = rest.as_bytes();
+            let drive = b.len() > 2
+                && b[0].is_ascii_alphabetic()
+                && b[1] == b':'
+                && matches!(b[2], b'/' | b'\\');
+            let from = if drive { 2 } else { 0 };
+            let end = rest[from..].find(':').map_or(rest.len(), |i| from + i);
+            let entry = &rest[..end];
+            rest = rest.get(end + 1..).unwrap_or("");
+            match git_root {
+                _ if entry.is_empty() => {}
+                Some(g) if entry == "/bin" || entry.starts_with("/usr/") => {
+                    out.push(format!("{g}{entry}"))
+                }
+                _ => out.push(host_path_str(entry).into_owned()),
+            }
         }
     }
-    for (k, v) in std::env::vars_os() {
-        if k.to_string_lossy().starts_with("TILLANDSIAS_") {
-            cmd = cmd.env(k, v);
+    out.join(";")
+}
+
+/// ORDER 2973-rqxz. The program Windows can start, from the path a script names:
+/// `/c/x/y.sh` is `C:/x/y.sh`, and `/bin/x` and `/usr/bin/x` are Git's own.
+/// Git's `bin` holds the launchers for bash and sh, `usr/bin` all the rest.
+fn windows_program(program: &str, git_root: Option<&str>) -> String {
+    let name = program
+        .strip_prefix("/usr/bin/")
+        .or_else(|| program.strip_prefix("/bin/"));
+    match (name, git_root) {
+        (Some(n), Some(g)) if Path::new(&format!("{g}/bin/{n}.exe")).is_file() => {
+            format!("{g}/bin/{n}")
         }
+        (Some(n), Some(g)) => format!("{g}/usr/bin/{n}"),
+        _ => host_path_str(program).into_owned(),
     }
-    for (k, v) in PROC_RUN_BASE_ENV_FIXED {
-        cmd = cmd.env(k, v);
+}
+
+/// ORDER 2979-zyid. Git's `env` searches the PATH it is given as an argument, and
+/// only in the POSIX form: `C:/x` ends at its colon there, so `env PATH=... bash`
+/// finds nothing. Rewrites each `PATH=` among env's own assignments, which end at
+/// the first argument that is neither an option nor a NAME=value.
+fn posix_path_for_env(argv: &mut [String], git_root: Option<&str>) {
+    let Some((program, args)) = argv.split_first_mut() else {
+        return;
+    };
+    let name = program.rsplit(['/', '\\']).next().unwrap_or("");
+    if name.trim_end_matches(".exe") != "env" {
+        return;
     }
-    cmd
+    for a in args
+        .iter_mut()
+        .take_while(|a| a.starts_with('-') || a.contains('='))
+    {
+        let Some(list) = a.strip_prefix("PATH=") else {
+            continue;
+        };
+        let posix = windows_path_list(list, git_root)
+            .split(';')
+            .map(|e| {
+                let e = e.replace('\\', "/");
+                match e.split_once(":/") {
+                    Some((d, rest)) if d.len() == 1 => format!("/{}/{rest}", d.to_lowercase()),
+                    _ => e,
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(":");
+        *a = format!("PATH={posix}");
+    }
+}
+
+/// Git for Windows' root, asked of git once.
+fn git_root() -> Option<&'static str> {
+    static ROOT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let o = std::process::Command::new("git")
+            .arg("--exec-path")
+            .output()
+            .ok()?;
+        // <root>/<mingw64|ucrt64>/libexec/git-core
+        let root = Path::new(String::from_utf8_lossy(&o.stdout).trim())
+            .ancestors()
+            .nth(3)?
+            .to_path_buf();
+        root.join("usr/bin")
+            .is_dir()
+            .then(|| root.to_string_lossy().into_owned())
+    })
+    .as_deref()
+}
+
+/// `child_env::ChildEnv` (order 2031-dwwy, design 2029-39bt §4): EVERY Lua door
+/// builds its command here — proc.run, proc.spawn, proc.chain and the legacy
+/// sh.run / expert.shell — so "which variables reach a check" has one answer
+/// (order 1551-nyzb: sh.run used to inherit the caller's whole environment).
+/// `call` is the door's per-call `env` literals; a class-A name among them
+/// refuses the call (the error names the variable and its class, never a value).
+pub(crate) fn base_env_command(
+    argv: Vec<String>,
+    call: &[(String, String)],
+    unset: &[String],
+) -> Result<tillandsias_exec::Command, crate::child_env::EnvRefusal> {
+    let mut argv = argv;
+    if cfg!(windows)
+        && let Some(program) = argv.first_mut()
+    {
+        *program = windows_program(program, git_root());
+        posix_path_for_env(&mut argv, git_root());
+    }
+    Ok(crate::child_env::ChildEnv::for_call(call, unset)?.command(argv))
 }
 
 /// The cwd a door runs in when the call names none: the repository root, else
@@ -263,7 +317,9 @@ pub(crate) fn prepare_shell(
             d.remedy.unwrap_or_default()
         )));
     }
-    let mut cmd = base_env_command(argv).current_dir(&cwd);
+    let mut cmd = base_env_command(argv, &[], &[])
+        .map_err(|r| mlua::Error::RuntimeError(format!("sh.run: {}", r.lines())))?
+        .current_dir(&cwd);
     let timeout_ms = timeout_ms.unwrap_or(PROC_RUN_DEFAULT_TIMEOUT_MS);
     if timeout_ms > 0 {
         cmd = cmd.timeout(std::time::Duration::from_millis(timeout_ms));
@@ -299,6 +355,7 @@ pub fn policy_gate(
         regime,
         caller: caller.to_string(),
         env: env.to_vec(),
+        script: script_rel(&root),
     };
     let d = cp::decide_execution(
         &req,
@@ -311,7 +368,7 @@ pub fn policy_gate(
     (d.strictness != cp::Strictness::Allow).then_some(d)
 }
 
-/// `proc.run{argv=..., cwd, env, stdin, timeout_ms, group}` (order 1384-aixy,
+/// `proc.run{argv=..., cwd, env, env_unset, stdin, timeout_ms, group}` (order 1384-aixy,
 /// design section 4.1): one process, run to completion, returned as a VALUE.
 /// A non-zero exit, a signal and a timeout are all DATA; only programmer
 /// errors raise. proc.run remains synchronous; the scoped script runner adds
@@ -413,7 +470,7 @@ pub(crate) fn validate_proc(
     let cwd_path: Option<PathBuf> = match spec.get::<LuaValue>("cwd")? {
         LuaValue::Nil => None,
         LuaValue::String(s) => {
-            let p = PathBuf::from(s.to_str()?.to_string());
+            let p = PathBuf::from(host_path_str(&s.to_str()?).into_owned());
             if s.as_bytes().contains(&0) {
                 return Err(err("cwd must not contain NUL".into()));
             }
@@ -432,13 +489,11 @@ pub(crate) fn validate_proc(
             )));
         }
     };
-    let mut cmd = base_env_command(argv.clone());
 
     let cwd = match cwd_path {
         Some(p) => p,
         None => default_cwd().map_err(|e| err(format!("cannot resolve effective cwd: {e}")))?,
     };
-    cmd = cmd.current_dir(&cwd);
 
     let mut env_added: Vec<(String, String)> = Vec::new();
     match spec.get::<LuaValue>("env")? {
@@ -454,8 +509,12 @@ pub(crate) fn validate_proc(
                         "env names must be nonempty without NUL or '=', values without NUL".into(),
                     ));
                 }
-                env_added.push((k.clone(), v.clone()));
-                cmd = cmd.env(k, v);
+                let v = if cfg!(windows) && k.eq_ignore_ascii_case("PATH") {
+                    windows_path_list(&v, git_root())
+                } else {
+                    v
+                };
+                env_added.push((k, v));
             }
         }
         other => {
@@ -465,6 +524,36 @@ pub(crate) fn validate_proc(
             )));
         }
     }
+    // ORDER 2305-zm8j: names this call drops from the inherited environment.
+    let mut env_unset: Vec<String> = Vec::new();
+    match spec.get::<LuaValue>("env_unset")? {
+        LuaValue::Nil => {}
+        LuaValue::Table(t) => {
+            for pair in t.pairs::<LuaValue, LuaValue>() {
+                let (LuaValue::Integer(_), LuaValue::String(p)) = pair? else {
+                    return Err(err("env_unset must be a list of strings".into()));
+                };
+                let p = p.to_str()?.to_string();
+                if !crate::child_env::unset_pattern_ok(&p) {
+                    return Err(err(format!(
+                        "env_unset entry '{p}' must be a variable name, or a name prefix ending in one '*'"
+                    )));
+                }
+                env_unset.push(p);
+            }
+        }
+        other => {
+            return Err(err(format!(
+                "env_unset must be a list of strings, not a {}",
+                other.type_name()
+            )));
+        }
+    }
+    // ORDER 2031-dwwy: the one builder; a per-call class-A literal is a
+    // programmer error and raises before anything is authorised or spawned.
+    let mut cmd = base_env_command(argv.clone(), &env_added, &env_unset)
+        .map_err(|r| err(r.lines()))?
+        .current_dir(&cwd);
 
     let explicit_stdin = match spec.get::<LuaValue>("stdin")? {
         LuaValue::Nil => false,
@@ -509,6 +598,30 @@ pub(crate) fn validate_proc(
             "group=false is not supported by script-owned {caller}"
         )));
     }
+
+    // ORDER 2294-dtch. `detach = true`: the group is NOT reaped when the
+    // leader exits (by itself or by a kill from the script), so a fixture can
+    // see what its subject left behind. The deadline, `:kill()` and the
+    // script's scope close still end the whole group. Without it every
+    // "nothing survived" arm passes on a subject that leaks, because the
+    // runner reaped the leak first. The caller owns killing what survives.
+    // Unix only: on Windows the job object still ends descendants.
+    let detach = match spec.get::<LuaValue>("detach")? {
+        LuaValue::Nil => false,
+        LuaValue::Boolean(b) => b,
+        other => {
+            return Err(err(format!(
+                "detach must be a boolean, not a {}",
+                other.type_name()
+            )));
+        }
+    };
+    if detach && !group {
+        return Err(err(format!(
+            "detach=true needs group (the default); with group=false there is no group to leave unreaped in {caller}"
+        )));
+    }
+    cmd = cmd.detach(detach);
 
     // Per-fd capture cap (order 1443-esm5). Unset keeps the executor's default
     // (tillandsias_exec::DEFAULT_CAPTURE_BYTES); a clipped capture comes back
@@ -570,6 +683,7 @@ pub(crate) fn authorize_proc(
 }
 
 fn proc_run(lua: &Lua, spec: LuaTable) -> LuaResult<LuaTable> {
+    let allow = proc_allow_truncated(&spec)?;
     let (argv, cmd) = match prepare_proc(lua, spec, "proc.run", false)? {
         PreparedProc::Refused(t) => return Ok(t),
         PreparedProc::Command { argv, command } => (argv, command),
@@ -590,9 +704,54 @@ fn proc_run(lua: &Lua, spec: LuaTable) -> LuaResult<LuaTable> {
     // shutdown_background returns now and lets those threads end on their own.
     rt.shutdown_background();
 
-    proc_result_to_lua(lua, &argv, result, wall_ms)
+    refuse_truncated(proc_result_to_lua(lua, &argv, result, wall_ms)?, allow)
 }
 
+/// ORDER 2800-b8st — a CLIPPED capture is an error unless the caller asked for one.
+/// The executor keeps at most `capture_bytes` (default 8 MiB) per fd and says
+/// so only in `truncated`; status stays "exited" and code 0. A decider that
+/// read `r.stdout` after a clean exit judged part of its input and printed a
+/// well-formed answer: measured 2026-12-11, a 9.6 MB `git diff` cut to 8 MiB
+/// gave 908 violations where the streamed .sh gave 979 (2800-fxsm). So
+/// proc.run RAISES on a capture that DROPPED bytes over its cap by default (a pipe
+/// anomaly with nothing dropped keeps its table); a caller that wants a bounded
+/// head opts in with `allow_truncated = true` and gets the clipped table,
+/// still marked `truncated = true, ok = false`.
+pub(crate) fn proc_allow_truncated(spec: &LuaTable) -> LuaResult<bool> {
+    match spec.get::<LuaValue>("allow_truncated")? {
+        LuaValue::Nil => Ok(false),
+        LuaValue::Boolean(b) => Ok(b),
+        other => Err(mlua::Error::RuntimeError(format!(
+            "proc.run: allow_truncated must be a boolean, not {other:?}"
+        ))),
+    }
+}
+
+pub(crate) fn refuse_truncated(t: LuaTable, allow: bool) -> LuaResult<LuaTable> {
+    if allow || !t.get::<Option<bool>>("truncated")?.unwrap_or(false) {
+        return Ok(t);
+    }
+    let argv0: String = t
+        .get::<Option<LuaTable>>("argv")?
+        .and_then(|a| a.get::<Option<String>>(1).ok().flatten())
+        .unwrap_or_default();
+    let dropped: u64 = t.get::<Option<u64>>("dropped")?.unwrap_or(0);
+    // SIZE truncation only. `truncated` also marks a PIPE anomaly: a detached
+    // grandchild holds the fd, the drain grace expires, and nothing over the cap
+    // was dropped (dropped = 0). That case keeps its table (ok = false), as
+    // before: raising there would break every proc.run that starts a daemon, a
+    // wider change than this order measured.
+    if dropped == 0 {
+        return Ok(t);
+    }
+    Err(mlua::Error::RuntimeError(format!(
+        "proc.run: refused:proc-run:truncated:{argv0} — the capture exceeded its cap \
+         ({dropped} byte(s) dropped), so the output is partial and cannot be judged \
+         as whole (2800-b8st). remedy: split the read (one file or range at a time), \
+         raise capture_bytes, or pass allow_truncated = true if a bounded head is \
+         what you want"
+    )))
+}
 pub(crate) fn proc_result_to_lua(
     lua: &Lua,
     argv: &[String],
@@ -655,7 +814,7 @@ pub(crate) fn proc_result_to_lua(
 /// on native Windows while porting the archiver, order 1380-u7sq). Strip the
 /// prefix for drive-letter paths only; UNC and device paths are left as they
 /// are. A no-op everywhere else.
-fn strip_verbatim(p: PathBuf) -> PathBuf {
+pub(crate) fn strip_verbatim(p: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
         if let Some(s) = p.to_str()
@@ -666,6 +825,30 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
         }
     }
     p
+}
+
+/// ORDER 2453-ap8y (census item cens-a). A path a script received from Git bash on Windows is in
+/// msys form, `/c/Users/...`. Natively that has a root but no drive prefix, so
+/// `is_absolute()` is false and `root.join` turned it into `C:\c\Users\...`,
+/// which every fs verb then refused as "outside the repository root" even for
+/// a scratch dir under <repo>/target (doris's msys census, 2026-11-27: about 9
+/// fixtures failed on this alone). Translate a leading `/<letter>/` (or a bare
+/// `/<letter>`) to `<LETTER>:/`. Windows only; everywhere else `/c/x` is an
+/// ordinary absolute path and is returned unchanged.
+pub fn host_path_str(s: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) {
+        let b = s.as_bytes();
+        if b.len() >= 2
+            && b[0] == b'/'
+            && b[1].is_ascii_alphabetic()
+            && (b.len() == 2 || b[2] == b'/')
+        {
+            let drive = (b[1] as char).to_ascii_uppercase();
+            let rest = if b.len() == 2 { "/" } else { &s[2..] };
+            return std::borrow::Cow::Owned(format!("{drive}:{rest}"));
+        }
+    }
+    std::borrow::Cow::Borrowed(s)
 }
 
 /// The path the CONTAINMENT test compares against the (canonical) root: the
@@ -717,7 +900,8 @@ fn resolve_write_path(root: &Path, path_str: &str, verb: &str) -> Result<PathBuf
     if path_str.is_empty() {
         return Err(format!("{verb}: refused — empty path"));
     }
-    let path = Path::new(path_str);
+    let host = host_path_str(path_str);
+    let path = Path::new(host.as_ref());
     let normalized = if path.is_absolute() {
         normalize_path(path)
     } else {
@@ -769,6 +953,7 @@ fn fixture_write_guard(root: &Path, target: &Path, verb: &str) -> Result<(), mlu
         regime: "fixture".into(),
         caller: verb.to_string(),
         env: Vec::new(),
+        script: None,
     };
     cp::audit_decision(&req, &d, None);
     Err(mlua::Error::RuntimeError(format!(
@@ -862,6 +1047,129 @@ impl LuaUserData for UnixSocketHandle {
         methods.add_method("path", |_, this, ()| Ok(this.path.display().to_string()));
         methods.add_method_mut("close", |_, this, ()| {
             this.close();
+            Ok(())
+        });
+    }
+}
+
+/// ORDER 2694-wkz5: one CONNECTED AF_UNIX stream socket owned by a Lua
+/// script (fs.connect_unix). Line-oriented: `send(line)` writes the line and a
+/// newline, `recv_line(timeout_ms?)` returns the next line without its newline,
+/// or nil plus "timeout" / "eof". A line is capped at [`MAX_CONN_LINE_BYTES`].
+/// No TCP: only AF_UNIX, and only at a path the script declared as a read
+/// root (`-- @read-env NAME`), judged by script_run before this is built.
+pub(crate) struct UnixConnHandle {
+    #[cfg(unix)]
+    stream: Option<std::io::BufReader<std::os::unix::net::UnixStream>>,
+}
+
+/// Per-line cap on fs.connect_unix reads (the lane's own MCP line cap).
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) const MAX_CONN_LINE_BYTES: usize = 8 * 1024 * 1024;
+
+impl UnixConnHandle {
+    pub(crate) fn connect(path: &Path) -> Result<Self, String> {
+        if let Some(r) = sun_path_refusal(path) {
+            return Err(r);
+        }
+        #[cfg(unix)]
+        {
+            let s = std::os::unix::net::UnixStream::connect(path)
+                .map_err(|e| format!("could not connect '{}': {e}", path.display()))?;
+            Ok(Self {
+                stream: Some(std::io::BufReader::new(s)),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Err(format!(
+                "unsupported — AF_UNIX sockets are not available on this platform ('{}')",
+                path.display()
+            ))
+        }
+    }
+}
+
+impl LuaUserData for UnixConnHandle {
+    fn add_methods<M: LuaUserDataMethods<Self>>(methods: &mut M) {
+        #[cfg(unix)]
+        {
+            methods.add_method_mut("send", |_, this, line: String| {
+                use std::io::Write;
+                let Some(r) = this.stream.as_mut() else {
+                    return Err(mlua::Error::RuntimeError("send: connection closed".into()));
+                };
+                let s = r.get_mut();
+                s.write_all(line.trim_end_matches('\n').as_bytes())
+                    .and_then(|_| s.write_all(b"\n"))
+                    .and_then(|_| s.flush())
+                    .map_err(|e| mlua::Error::RuntimeError(format!("send: {e}")))
+            });
+            methods.add_method_mut(
+                "recv_line",
+                |lua, this, timeout_ms: Option<u64>| -> LuaResult<LuaMultiValue> {
+                    use std::io::{BufRead, Read};
+                    let Some(r) = this.stream.as_mut() else {
+                        return (LuaValue::Nil, "eof").into_lua_multi(lua);
+                    };
+                    // macOS answers SO_RCVTIMEO with EINVAL once the peer has
+                    // closed (darwin portability, order 2730-3iif). The read
+                    // below then drains what is buffered and reports eof, so
+                    // that error is not a failure of this call.
+                    //
+                    // Narrow by construction: 0 or nil means "block" (the 2694-wkz5
+                    // API), so it never reaches the syscall as a value; anything
+                    // else is Duration::from_millis(n > 0). Rust rejects a zero
+                    // Duration itself as InvalidInput with NO raw os error, so it
+                    // still errors here, and mlua refuses a negative or NaN before
+                    // the call. The only OS EINVAL left is setsockopt on a socket
+                    // the peer has shut down.
+                    match r.get_ref().set_read_timeout(
+                        timeout_ms
+                            .filter(|m| *m > 0)
+                            .map(std::time::Duration::from_millis),
+                    ) {
+                        Err(e) if e.raw_os_error() != Some(libc::EINVAL) => {
+                            return Err(mlua::Error::RuntimeError(format!("recv_line: {e}")));
+                        }
+                        _ => {}
+                    }
+                    let mut buf = Vec::new();
+                    match r
+                        .by_ref()
+                        .take(MAX_CONN_LINE_BYTES as u64 + 1)
+                        .read_until(b'\n', &mut buf)
+                    {
+                        Ok(0) => (LuaValue::Nil, "eof").into_lua_multi(lua),
+                        Ok(n) if n > MAX_CONN_LINE_BYTES => Err(mlua::Error::RuntimeError(
+                            format!("recv_line: line exceeds {MAX_CONN_LINE_BYTES} bytes"),
+                        )),
+                        Ok(_) => {
+                            while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+                                buf.pop();
+                            }
+                            lua.create_string(&buf)?.into_lua_multi(lua)
+                        }
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            ) =>
+                        {
+                            (LuaValue::Nil, "timeout").into_lua_multi(lua)
+                        }
+                        Err(e) => Err(mlua::Error::RuntimeError(format!("recv_line: {e}"))),
+                    }
+                },
+            );
+        }
+        methods.add_method_mut("close", |_, this, ()| {
+            #[cfg(unix)]
+            {
+                this.stream = None;
+            }
+            #[cfg(not(unix))]
+            let _ = this;
             Ok(())
         });
     }
@@ -1091,41 +1399,129 @@ fn validate_repo_root(root: PathBuf) -> Result<PathBuf, String> {
     Ok(root)
 }
 
+/// ORDER 2213-ag5u. Set once by `script run` to the script's own path. In
+/// script mode the root is the repository containing the cwd, else the one
+/// containing the SCRIPT, else none: never the runner binary's own checkout.
+/// The current_exe walk below made a scratch-dir fixture (no `git init`) run
+/// against the real tree — fs.*, proc.run's default cwd and the port's own
+/// probe all resolved there (27/27 where a dead ELF should have skipped).
+static SCRIPT_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The running script's path relative to `root`, both canonicalised; `None`
+/// outside script mode or when the script is not under `root`. It comes from
+/// the runner's argv, so a script cannot name itself as another (2469-qigv).
+fn script_rel(root: &Path) -> Option<String> {
+    let script = SCRIPT_PATH.get()?.canonicalize().ok()?;
+    let root = root.canonicalize().ok()?;
+    let rel = script.strip_prefix(&root).ok()?;
+    Some(rel.to_string_lossy().replace('\\', "/"))
+}
+
+/// Enter script mode for this process (see [`SCRIPT_PATH`]). Idempotent.
+pub(crate) fn enter_script_mode(script: &Path) {
+    let abs = if script.is_absolute() {
+        script.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|d| d.join(script))
+            .unwrap_or_else(|_| script.to_path_buf())
+    };
+    let _ = SCRIPT_PATH.set(abs);
+}
+
+/// Whether `root` is the cwd's NEAREST repository: the first ancestor of the
+/// cwd, itself included, holding plan/index.yaml or .git, both canonicalised.
+/// Containment alone is not enough: fixtures build scratch trees under the
+/// checkout's own target/, so the cwd is inside PROJECT_ROOT while its tree is
+/// the scratch one (2120-a44w). No marker above the cwd keeps the old answer
+/// (PROJECT_ROOT counts when it contains the cwd); no cwd, or an unreadable cwd
+/// or root, answers false.
+fn project_root_is_the_cwds_repo(root: &Path, cwd: Option<&Path>) -> bool {
+    let (Some(Ok(cwd)), Ok(root)) = (cwd.map(|c| c.canonicalize()), root.canonicalize()) else {
+        return false;
+    };
+    match walk_up_to_repo(cwd.clone()) {
+        Some(nearest) => nearest == root,
+        None => cwd.starts_with(&root),
+    }
+}
+
+/// The first ancestor of `start` (inclusive) that holds plan/index.yaml or .git.
+/// ORDER 2417-jzhh. The repository containing the running script, for
+/// `require` only: a library module travels with the script that requires it.
+/// A fixture that roots a checker in a scratch tree (cwd or
+/// TILLANDSIAS_REPO_ROOT) keeps fs.* and proc.run there, but the checker's
+/// `require "common.x"` still finds the module beside the checker.
+pub(crate) fn script_repo_root() -> Option<PathBuf> {
+    let script = SCRIPT_PATH.get()?;
+    walk_up_to_repo(script.parent()?.to_path_buf())
+}
+
+fn walk_up_to_repo(mut dir: PathBuf) -> Option<PathBuf> {
+    loop {
+        if dir.join("plan/index.yaml").is_file() || dir.join(".git").exists() {
+            return Some(dir);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
 fn locate_repo_root() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("TILLANDSIAS_REPO_ROOT") {
-        let pb = PathBuf::from(p);
-        if pb.is_dir() {
-            return Some(pb);
-        }
+    locate_repo_root_from(
+        std::env::var("TILLANDSIAS_REPO_ROOT").ok(),
+        std::env::var("PROJECT_ROOT").ok(),
+        std::env::current_dir().ok(),
+        SCRIPT_PATH.get().cloned(),
+        std::env::current_exe().ok(),
+    )
+}
+
+/// The resolution order, with every input passed in so it is testable without
+/// touching the process environment or cwd.
+fn locate_repo_root_from(
+    repo_root_env: Option<String>,
+    project_root_env: Option<String>,
+    cwd: Option<PathBuf>,
+    script: Option<PathBuf>,
+    exe: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(pb) = repo_root_env.map(PathBuf::from).filter(|p| p.is_dir()) {
+        return Some(pb);
     }
-    if let Ok(p) = std::env::var("PROJECT_ROOT") {
-        let pb = PathBuf::from(p);
-        if pb.is_dir() {
-            return Some(pb);
-        }
+    // ORDER 2120-a44w: PROJECT_ROOT counts only when it is the cwd's own repo.
+    // The litmus runner exports it for its children (1268-m2ir), so a fixture
+    // that runs a guard from a scratch repo used to have the guard read the REAL
+    // checkout instead: a negative control "passed a dead glob", and the
+    // status-loss fixture read real rows. Otherwise the cwd's own repo wins (the
+    // walk below). TILLANDSIAS_REPO_ROOT stays an explicit override.
+    if let Some(pb) = project_root_env
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir() && project_root_is_the_cwds_repo(p, cwd.as_deref()))
+    {
+        return Some(pb);
     }
-    if let Ok(mut dir) = std::env::current_dir() {
-        loop {
-            if dir.join("plan/index.yaml").is_file() || dir.join(".git").exists() {
-                return Some(dir);
-            }
-            if !dir.pop() {
-                break;
-            }
-        }
+    if let Some(found) = cwd.and_then(walk_up_to_repo) {
+        return Some(found);
     }
-    if let Ok(mut exe) = std::env::current_exe() {
-        exe.pop();
-        loop {
-            if exe.join("plan/index.yaml").is_file() || exe.join(".git").exists() {
-                return Some(exe);
-            }
-            if !exe.pop() {
-                break;
-            }
-        }
+    if let Some(script) = script {
+        // Script mode: the script's repository, and nothing after it.
+        let dir = script.canonicalize().unwrap_or(script);
+        return dir
+            .parent()
+            .map(Path::to_path_buf)
+            .and_then(walk_up_to_repo);
     }
-    None
+    let mut exe = exe?;
+    exe.pop();
+    walk_up_to_repo(exe)
+}
+
+/// ORDER 2213-ag5u: whether a repository root resolves for this process, for
+/// `script run`'s up-front refusal.
+pub(crate) fn repo_root_resolves() -> bool {
+    find_repo_root().is_ok()
 }
 
 /// Lexicographically normalize a path, eliminating `.` and `..` segments.
@@ -1416,7 +1812,8 @@ pub fn build_environment_logged(class: PredicateClass, reads: ReadLog) -> Result
                         "fs.read: refused — empty path".to_string(),
                     ));
                 }
-                let path = Path::new(&path_str);
+                let host = host_path_str(&path_str);
+                let path = Path::new(host.as_ref());
                 let normalized = if path.is_absolute() {
                     normalize_path(path)
                 } else {
@@ -1738,7 +2135,7 @@ impl PredicateRegistry {
         // Compile it once here so a syntax error is a registration failure
         // rather than a surprise at the first call.
         let lua = build_environment(class)?;
-        lua.load(source)
+        lua.load(crate::script_run::shebang_as_comment(source).as_ref())
             .exec()
             .map_err(|e| LuaError::LoadError(format!("predicate {name}: {e}")))?;
         let _: LuaFunction = lua
@@ -1807,7 +2204,7 @@ impl PredicateRegistry {
 
         let reads = ReadLog::default();
         let lua = build_environment_logged(class, reads.clone())?;
-        lua.load(&source)
+        lua.load(crate::script_run::shebang_as_comment(&source).as_ref())
             .exec()
             .map_err(|e| LuaError::VmError(format!("predicate {name}: {e}")))?;
         let f: LuaFunction = lua
@@ -1834,6 +2231,131 @@ impl PredicateRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_colon_joined_path_becomes_a_windows_list() {
+        let g = Some("C:/Git");
+        let cases = [
+            // a stub dir glued to the inherited list, the shape fixtures write
+            (
+                r"C:/w/bin:C:\Windows\system32;D:\tools",
+                r"C:/w/bin;C:\Windows\system32;D:\tools",
+            ),
+            (
+                "C:/w/bin:/usr/bin:/bin",
+                "C:/w/bin;C:/Git/usr/bin;C:/Git/bin",
+            ),
+            // already a Windows list: unchanged, but for empty entries
+            (r"C:\a;C:\b c\d;", r"C:\a;C:\b c\d"),
+            ("", ""),
+        ];
+        for (list, want) in cases {
+            assert_eq!(windows_path_list(list, g), want, "{list}");
+        }
+        assert_eq!(windows_path_list("/usr/bin", None), "/usr/bin");
+        if cfg!(windows) {
+            assert_eq!(windows_path_list("/c/w:/d/x", g), "C:/w;D:/x");
+        }
+    }
+
+    #[test]
+    fn a_unix_program_path_becomes_gits_own() {
+        let g = Some("Z:/no-such-git");
+        for (program, want) in [
+            ("/usr/bin/env", "Z:/no-such-git/usr/bin/env"),
+            ("/bin/sleep", "Z:/no-such-git/usr/bin/sleep"),
+            ("git", "git"),
+            ("C:/x/y.exe", "C:/x/y.exe"),
+            ("/usr/local/bin/x", "/usr/local/bin/x"),
+        ] {
+            assert_eq!(windows_program(program, g), want, "{program}");
+        }
+        assert_eq!(windows_program("/usr/bin/env", None), "/usr/bin/env");
+        if cfg!(windows) {
+            assert_eq!(windows_program("/c/x/y.sh", g), "C:/x/y.sh");
+            for program in ["/usr/bin/env", "/bin/bash", "/bin/sh"] {
+                let p = windows_program(program, git_root());
+                assert!(Path::new(&format!("{p}.exe")).is_file(), "{program} -> {p}");
+            }
+        }
+    }
+
+    /// ORDER 2979-zyid.
+    #[test]
+    fn a_path_given_to_env_takes_the_form_gits_env_searches() {
+        let run = |args: &[&str]| {
+            let mut v: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            posix_path_for_env(&mut v, Some("C:/Git"));
+            v
+        };
+        let mixed = "PATH=C:/w/bin:D:\\tools;C:\\Windows:/usr/bin";
+        assert_eq!(
+            run(&[
+                "C:/Git/usr/bin/env",
+                "-i",
+                "A=b",
+                mixed,
+                "bash",
+                "PATH=C:/kept"
+            ]),
+            [
+                "C:/Git/usr/bin/env",
+                "-i",
+                "A=b",
+                "PATH=/c/w/bin:/d/tools:/c/Windows:/c/Git/usr/bin",
+                "bash",
+                "PATH=C:/kept",
+            ]
+        );
+        assert_eq!(run(&["env", "PATH="]), ["env", "PATH="]);
+        assert_eq!(run(&["printf", mixed]), ["printf", mixed]);
+        assert!(run(&[]).is_empty());
+    }
+
+    /// The door applies both: a child runs in an msys cwd and finds a program
+    /// that only a `:`-joined PATH names.
+    #[test]
+    #[cfg(windows)]
+    fn proc_run_takes_an_msys_cwd_and_a_colon_joined_path() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().to_str().unwrap().replace('\\', "/");
+        let msys = format!("/{}{}", dir[..1].to_ascii_lowercase(), &dir[2..]);
+        let lua = Lua::new();
+        let spec: LuaTable = lua
+            .load(format!(
+                "return {{ argv = {{ 'git' }}, cwd = '{msys}', env = {{ PATH = '{dir}/bin:/usr/bin' }} }}"
+            ))
+            .eval()
+            .unwrap();
+        let snap = validate_proc(spec, "proc.run", false).unwrap();
+        assert_eq!(snap.cwd.to_str().unwrap(), dir);
+        let path = &snap.env[0].1;
+        assert!(path.starts_with(&format!("{dir}/bin;")), "{path}");
+        assert!(
+            path.ends_with("/usr/bin") && Path::new(&path[dir.len() + 5..]).is_dir(),
+            "{path}"
+        );
+    }
+
+    /// ORDER 2453-ap8y (census item cens-a). On Windows an msys path gains its drive; elsewhere
+    /// `/c/x` is an ordinary absolute path and is left exactly as written.
+    /// Strings that only look similar (`/cx`, `//c/x`, a relative `c/x`) never
+    /// translate.
+    #[test]
+    fn an_msys_path_gains_its_drive_on_windows_only() {
+        let cases = [("/c/Users/x", "C:/Users/x"), ("/d", "D:/"), ("/c/", "C:/")];
+        for (input, windows) in cases {
+            let want = if cfg!(windows) { windows } else { input };
+            assert_eq!(host_path_str(input), want, "{input}");
+        }
+        for unchanged in ["/cx/y", "//c/x", "c/x", "C:/Users/x", "", "/", "/1/x"] {
+            assert_eq!(
+                host_path_str(unchanged),
+                unchanged,
+                "{unchanged:?} must not translate"
+            );
+        }
+    }
 
     /// Order 1470-dbuw: replacing source must never replay the old verdict.
     #[test]
@@ -1867,6 +2389,20 @@ mod tests {
         .expect("register replacement source");
         assert!(!reg.eval("changed", rel).expect("replacement evaluation"));
         assert_eq!(reg.cache_hits, 1, "replacement may not be a cache hit");
+    }
+
+    /// A predicate file that carries the runner shebang still registers and
+    /// evaluates: Lua's load() rejects a `#!` first line (2865-vqbj).
+    #[test]
+    fn a_predicate_with_a_runner_shebang_loads() {
+        let mut reg = PredicateRegistry::new();
+        reg.register(
+            "sb",
+            PredicateClass::Cacheable,
+            "#!/usr/bin/env -S tillandsias-plan script run\nfunction sb(x) return x == 'y' end",
+        )
+        .expect("a shebang first line must not be a syntax error");
+        assert!(reg.eval("sb", "y").expect("evaluates"));
     }
 
     /// The read log captures observed bytes before a later file replacement.
@@ -1917,6 +2453,135 @@ mod tests {
         let missing = validate_repo_root(PathBuf::from("/definitely/not/a/dir/1367")).unwrap_err();
         assert!(missing.contains("unresolvable"), "{missing}");
         assert!(validate_repo_root(std::env::temp_dir()).is_ok());
+    }
+
+    /// ORDER 2120-a44w. PROJECT_ROOT names the real checkout (the litmus runner
+    /// exports it); a fixture's scratch repository lives under that checkout's
+    /// target/. From inside the scratch repo the scratch repo is the root, not
+    /// the checkout; from the checkout itself PROJECT_ROOT is honoured; and
+    /// TILLANDSIAS_REPO_ROOT is still the explicit override.
+    #[test]
+    fn project_root_is_honoured_only_from_its_own_repository() {
+        let base = std::env::temp_dir().join(format!("a44w-{}", std::process::id()));
+        let project = base.join("project");
+        let scratch = project.join("target/plan-scratch/fixture");
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+        std::fs::create_dir_all(scratch.join(".git")).unwrap();
+        let pr = Some(project.to_string_lossy().into_owned());
+        let canon = |p: Option<PathBuf>| p.map(|p| p.canonicalize().unwrap());
+
+        // The defect: PROJECT_ROOT beat the scratch repo the cwd is in.
+        assert_eq!(
+            canon(locate_repo_root_from(
+                None,
+                pr.clone(),
+                Some(scratch.clone()),
+                None,
+                None
+            )),
+            Some(scratch.canonicalize().unwrap())
+        );
+        // From the project itself (or a subdir with no marker of its own) it counts.
+        assert_eq!(
+            canon(locate_repo_root_from(
+                None,
+                pr.clone(),
+                Some(project.join("target")),
+                None,
+                None
+            )),
+            Some(project.canonicalize().unwrap())
+        );
+        // The explicit override is not narrowed.
+        assert_eq!(
+            canon(locate_repo_root_from(
+                Some(project.to_string_lossy().into_owned()),
+                None,
+                Some(scratch.clone()),
+                None,
+                None
+            )),
+            Some(project.canonicalize().unwrap())
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// ORDER 2213-ag5u. In script mode the runner binary's own checkout is
+    /// never the root: a scratch dir that is not a repository (the fixture
+    /// that measured the real tree 27/27) resolves to NOTHING, and a script
+    /// inside a repository roots at that repository even from a foreign cwd.
+    #[test]
+    fn script_mode_never_falls_back_to_the_runners_checkout() {
+        let base = crate::test_scratch::path(format!("ag5u-{}", std::process::id()));
+        let scratch = base.join("scratch");
+        let repo = base.join("repo");
+        let runner_checkout = base.join("runner");
+        for d in [
+            &scratch,
+            &repo.join("scripts/lua"),
+            &runner_checkout.join("target/release"),
+        ] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(runner_checkout.join(".git")).unwrap();
+        let exe = runner_checkout.join("target/release/tillandsias-plan");
+        let in_scratch = scratch.join("fixture.lua");
+        let in_repo = repo.join("scripts/lua/fixture.lua");
+
+        // The defect's shape: cwd and script in a non-repo scratch dir, the
+        // runner in a checkout. Script mode: no root. Pre-fix: the runner's.
+        assert_eq!(
+            locate_repo_root_from(
+                None,
+                None,
+                Some(scratch.clone()),
+                Some(in_scratch.clone()),
+                Some(exe.clone())
+            ),
+            None
+        );
+        // MUTATION CONTROL: outside script mode the exe walk still answers, so
+        // the None above is script mode's doing, not a fixture that cannot find
+        // the runner's checkout at all.
+        assert_eq!(
+            locate_repo_root_from(None, None, Some(scratch.clone()), None, Some(exe.clone())),
+            Some(runner_checkout.clone())
+        );
+        // A script inside a repository, run from a foreign cwd: its repository.
+        assert_eq!(
+            locate_repo_root_from(
+                None,
+                None,
+                Some(scratch.clone()),
+                Some(in_repo.clone()),
+                Some(exe.clone())
+            )
+            .map(|p| p.canonicalize().unwrap()),
+            Some(repo.canonicalize().unwrap())
+        );
+        // The cwd's repository still comes first, and the explicit override first of all.
+        assert_eq!(
+            locate_repo_root_from(
+                None,
+                None,
+                Some(repo.join("scripts")),
+                Some(in_scratch.clone()),
+                Some(exe.clone())
+            ),
+            Some(repo.clone())
+        );
+        assert_eq!(
+            locate_repo_root_from(
+                Some(scratch.display().to_string()),
+                None,
+                Some(repo.clone()),
+                Some(in_repo),
+                Some(exe)
+            ),
+            Some(scratch.clone())
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// ORDER 1411-b5fk. The macOS shape on any Unix: the root is canonical, the

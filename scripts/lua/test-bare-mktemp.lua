@@ -1,4 +1,6 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1619-7i9r
+-- inputs: scripts/lua/check-bare-mktemp.lua lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-bare-mktemp.lua — both exit criteria of 1619-7i9r.
@@ -16,7 +18,7 @@
 --   5 EMPTY   no scripts: could-not-run, exit 3
 --   6 DUMP    --dump-floor prints the file at its count
 -- THE CONVERSION, on this host, in one run: the mktemp call from
--- scripts/test-capture-helper.sh as it stood at PRE_REV, and as it stands now,
+-- scripts/test-capture-helper.sh as it stood at PRE_REV, and at CONV_REV,
 -- each run with TMPDIR set to a fresh directory:
 --   7 the converted call lands in TMPDIR. On darwin the bare call lands outside
 --     it (the defect, measured on darwin 27.0.1). On GNU the bare call lands
@@ -25,12 +27,16 @@
 -- Usage: tillandsias-plan script run scripts/lua/test-bare-mktemp.lua
 
 local PRE_REV = "699a7d767"
+-- The converted call as it stood when it was converted (fa220e866). The .sh
+-- was ported to scripts/lua/test-capture-helper.lua (2593-6hga), so the live file
+-- no longer exists; both samples are read from history.
+local CONV_REV = "fa220e866"
 local CONVERTED = "scripts/test-capture-helper.sh"
 local SUBJECT_REL = "scripts/lua/check-bare-mktemp.lua"
 if not fs.exists(SUBJECT_REL) then
     verdict.emit("violation:bare-mktemp-fixture:no-subject", 1, SUBJECT_REL .. " does not exist (1619-7i9r)")
 end
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = require("common.fixture").plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("bare-mktemp-fixture", "no plan binary named (TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")
@@ -128,8 +134,9 @@ local function call_in(body)
     return body and body:match('%$%((mktemp[^)]*)%)') or nil
 end
 local pre_src = proc.run({ argv = { "git", "show", PRE_REV .. ":" .. CONVERTED }, cwd = ROOT, timeout_ms = 30000 })
-local bare, conv = call_in(pre_src.stdout), call_in(fs.read(CONVERTED))
-if pre_src.code ~= 0 or not bare or not conv or bare == conv then
+local conv_src = proc.run({ argv = { "git", "show", CONV_REV .. ":" .. CONVERTED }, cwd = ROOT, timeout_ms = 30000 })
+local bare, conv = call_in(pre_src.stdout), call_in(conv_src.stdout)
+if pre_src.code ~= 0 or conv_src.code ~= 0 or not bare or not conv or bare == conv then
     arm("7 premise: the bare call at " .. PRE_REV .. " and the converted call in " .. CONVERTED .. " both found, and different",
         false, "bare=" .. tostring(bare) .. " converted=" .. tostring(conv))
 else
@@ -139,7 +146,7 @@ else
         fs.write(REL .. "/" .. name .. ".sh", 'p=$(' .. call .. ') || exit 3\necho "$p"\nrm -rf "$p"\n')
         local r = proc.run({ argv = { "bash", ROOT .. "/" .. REL .. "/" .. name .. ".sh" }, cwd = ROOT,
             env = { TMPDIR = TMPD }, timeout_ms = 30000 })
-        local p = text.trim(r.stdout or "")
+        local p = require("common.fixture").native_path(text.trim(r.stdout or ""))
         return p, p:sub(1, #TMPD + 1) == TMPD .. "/"
     end
     local bp, b_in = where(bare, "bare")

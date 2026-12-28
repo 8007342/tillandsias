@@ -4,13 +4,21 @@
 # cannot lint it (measured on lenovinha 2026-09-28: a Linux clippy for
 # aarch64-apple-darwin dies in ring's build script), so a relayed
 # useless_format reddened trunk for every Mac (d44909353). A change to a gated
-# crate now needs a Native-Lint attestation from scripts/attest-native-lint.sh
+# crate now needs a Native-Lint attestation from scripts/lua/attest-native-lint.lua
 # bound to the crate's content; land-on-platform-branch.sh refuses without it.
 # The fixture drives both scripts over scratch repos with a stub cargo.
 #
 # STEP_SCRIPT is a LITERAL path on purpose (1063-nraf).
 STEP_DESC="Checking a cfg-gated platform crate cannot relay without a native-lint attestation (1235-rfub)"
-STEP_SCRIPT="scripts/test-native-lint-attested.sh"
+# PORTED to Lua (2208-vxb6): run with STEP_LUA through the one runner.
+STEP_LUA="scripts/lua/test-native-lint-attested.lua"
 STEP_ERROR="a change to a cfg-gated platform crate can again reach trunk with no host having linted it natively (1235-rfub); see which arm failed above"
 STEP_OK="cfg-gated crates relay only with a content-bound native-lint attestation"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-09-28 darwin ok:native-lint-attested-fixture:8/8"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-08 darwin ok:native-lint-attested-fixture:11/11 (Lua checker, 2710-7mu4)"
+# ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
+STEP_SERIAL="writes fixed-name scratch or mutant files inside the checkout"
+STEP_LANES="checkout"
+# ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
+# consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
+# cut: the step's own script plus every repo path it names literally.
+STEP_READS="crates/tillandsias-macos-tray/** crates/tillandsias-macos-tray/src/** crates/tillandsias-macos-tray/src/action_host.rs scripts/lua/attest-native-lint.lua scripts/lua/check-native-lint-attested.lua scripts/land-on-platform-branch.sh scripts/lua/test-native-lint-attested.lua"

@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: router-per-turn-knobs-by-class
+    order: 2891-v9mr
+    title: "Forge router: per-class turn knobs (thinking, reasoning budget, max_tokens, seq-limit fit) and decision-event fields, default-off"
+    status: in_progress
+    priority: p2
+    kind: feature
+    owner_host: memo
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - images/default/opencode-router.mjs
+      - images/default/local-models-roles.json
+      - crates/tillandsias-metrics/src/curated.rs
+      - scripts/lua/test-router-turn-knobs.lua
+      - openspec/litmus-tests/litmus-router-turn-knobs.yaml
+    verifiable_closure: "litmus:router-turn-knobs"
+    context: |
+      operator question 2026-12-16; coordinator-assigned. Today the router picks only the model per turn by the
+      classifier's class. Add per-class knobs read from the role map (default-off, bodies byte-identical to today):
+      chat_template_kwargs.enable_thinking, a reasoning budget only if the llama-server build Lemonade 2026.50.5
+      bundles honours one per request (measured first), a max_tokens cap, and the model choice by estimated context
+      need against the per-sequence limit. Each decision carries class, model, thinking, budget, est_ctx, tokens
+      in/out, latency and outcome, shaped for OpenTelemetry gen_ai.* attributes and for the model-provenance join.
+    exit_criteria:
+      - "with the default role map the upstream request bodies are byte-identical to before, for every class"
+      - "enabling a knob for a class changes exactly that class's body as configured"
+      - "a reasoning budget is sent only because the pinned llama.cpp tag accepts it per request (cited file:line)"
+      - "router.decision carries the new fields, admitted by curated.rs, with a documented OTel gen_ai mapping"
+    event:
+      ts: "2026-12-16T06:56:03Z"
+      kind: filed
+      note: "filed by memo for the coordinator-assigned operator question"

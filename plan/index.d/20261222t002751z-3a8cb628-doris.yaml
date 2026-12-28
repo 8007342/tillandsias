@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-experts-has-a-mathlib-tier-pre-embedded-with-the-8b
+    field: next_action
+    value: 'Do not build a second Mathlib index: the tier calls lean-forge''s lemma-finder serve (tools/lemma-finder in 8007342/lean: name/prefix/namespace/shape tables, tantivy BM25 and the Qwen3-Embedding-4B vectors at 512 dims over 350,136 declarations), which runs in the per-project long-lived slot yoga is building. Agreed with lean-forge 2026-12-21 on: a versioned request/reply contract the Experts side codes to; the service reports its Mathlib commit and Experts refuses a mismatch with the project''s lake-manifest, naming both; the confidence floor (0.755 today) is the service''s and Experts never re-thresholds; an absent service is said once with how to start it, with no fallback embedding and no hang; local only (unix socket or loopback in the slot). Fixture: a lemma query through Experts returns a Mathlib hit from a stub that speaks the contract, plus the mismatch and absent refusals. Trial-2 numbers for the 4B: see plan/mathlib-access.md in 8007342/lean.'
+    ts: "2026-12-22T00:27:51Z"
+    host: doris
+    replaces_sha256: "57000b4fb515e563f9ed2573c787345350031865a7453feca7e77673053aec49"
+
+events:
+  - packet_id: local-experts-has-a-mathlib-tier-pre-embedded-with-the-8b
+    event:
+      type: note
+      ts: "2026-12-22T00:27:51Z"
+      host: doris
+      summary: |-
+        Reuse lean-forge's lemma-finder serve instead of a second index (lean-forge's proposal, accepted with conditions).

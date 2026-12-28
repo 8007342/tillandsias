@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-path-given-to-env-as-an-argument-works-on-native-windows
+    field: status
+    value: completed
+    ts: "2026-12-19T15:24:47Z"
+    host: doris
+
+events:
+  - packet_id: a-path-given-to-env-as-an-argument-works-on-native-windows
+    event:
+      type: completed
+      ts: "2026-12-19T15:24:47Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 9b4ce49d5 cargo test -p tillandsias-plan --lib a_path_given_to_env_takes_the_form_gits_env_searches ok
+  - packet_id: a-path-given-to-env-as-an-argument-works-on-native-windows
+    event:
+      type: note
+      ts: "2026-12-19T15:24:47Z"
+      host: doris
+      summary: |-
+        58 fixtures that use env or a bare bash rerun on native Windows: none that passed with the old binary fails with the new one.

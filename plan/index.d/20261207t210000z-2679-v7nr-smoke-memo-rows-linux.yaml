@@ -1,0 +1,65 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# The four rows filed in plan/issues/smoke-e2e-findings-v56.12.6.1-2026-12-07-linux-memo.md
+# never reached the ledger. Filed on the coordinator's ask, 2026-12-07. The memo gives
+# no priority for pt2a/x7hi/ksdq; p2 is assumed.
+packets:
+- packet_id: smoke-finding/destructive-smoke-wipes-host-dev-toolbox
+  order: 2679-v7nr
+  status: completed
+  kind: bug
+  priority: p1
+  owner_host: linux
+  capability_tags: [smoke, podman, skills]
+  title: "Destructive smoke §2 wipes the host's dev toolbox (podman system reset --force)"
+  next_action: >-
+    Done: §2 runs scripts/lua/tillandsias-substrate-reset.lua, scoped to Tillandsias-owned
+    objects; toolbox-labelled containers survive.
+  verifiable_closure: "litmus:smoke-reset-spares-toolbox"
+  events:
+  - {type: filed, ts: "2026-12-07T18:38:00Z", host: linux, summary: 'smoke v56.12.6.1 on memo wiped tillandsias-builder'}
+  - {type: completed, ts: "2026-12-07T21:00:00Z", host: linux, summary: 'scoped substrate wipe 57f1b2136; litmus:smoke-reset-spares-toolbox 6/6 (PR #2075)'}
+- packet_id: smoke-finding/no-ledger-row-v56.12.6.1
+  order: 2679-pt2a
+  unscoreable: "unpinnable-until-the-guard-exists: future litmus litmus-readme-ledger-row-per-promoted-release.yaml — every promoted, non-prerelease tag has a README ledger row; NEGATIVE CONTROL: a tag with no row is refused"
+  status: ready
+  kind: bug
+  priority: p2
+  owner_host: any
+  capability_tags: [release, docs]
+  title: "No README ledger row for the promoted v56.12.6.1"
+  next_action: >-
+    Add the v56.12.6.1 row (tag 063122f5b) to the README ledger, and check why the
+    release/promotion skill's append step did not run for it.
+  events:
+  - {type: filed, ts: "2026-12-07T18:38:00Z", host: linux, summary: 'smoke v56.12.6.1: NO LEDGER ROW'}
+- packet_id: smoke-finding/smoke-skill-calls-removed-with-smoke-lock
+  order: 2679-x7hi
+  unscoreable: "unpinnable-until-the-guard-exists: future litmus litmus-smoke-skill-names-no-missing-script.yaml (per the memo) — every scripts/ path the smoke skill names exists; NEGATIVE CONTROL: a skill naming scripts/with-smoke-lock.sh is refused"
+  status: ready
+  kind: bug
+  priority: p2
+  owner_host: any
+  capability_tags: [testing, release, docs]
+  title: "Smoke skill still calls the removed scripts/with-smoke-lock.sh; cosign tag unpinned"
+  next_action: >-
+    Replace every `TILLANDSIAS_SMOKE_LOCK_LOG=… scripts/with-smoke-lock.sh --name X --`
+    with `tillandsias-plan lock run --name X --log <file> --` in the smoke skill, pin
+    a cosign v3 image tag in §1s, and add a litmus that the skill names no missing script.
+  events:
+  - {type: filed, ts: "2026-12-07T18:38:00Z", host: linux, summary: 'smoke v56.12.6.1: install_exit=127 from the removed wrapper'}
+- packet_id: smoke-finding/forge-cloud-agents-tmp-write-refused
+  order: 2679-ksdq
+  unscoreable: "unpinnable-until-the-guard-exists: future forge test (per the memo) that the cloud-agents banner note reads added; NEGATIVE CONTROL: a scratch path outside the allowed roots still reads not-added"
+  status: ready
+  kind: bug
+  priority: p2
+  owner_host: linux
+  capability_tags: [forge, opencode, lua]
+  title: "Forge cloud-agents step refused: fs.write outside the repository root"
+  next_action: >-
+    The cloud-agents step writes its scratch file through the repo-rooted Lua fs.write
+    sandbox, so the cloud agents (#1828) are never added in the forge. Write under an
+    allowed root (or allow the project tmp cache), and add a forge test that the note
+    reads `added`.
+  events:
+  - {type: filed, ts: "2026-12-07T18:38:00Z", host: linux, summary: 'smoke v56.12.6.1: note:cloud-agents:not-added, seen on memo and macuahuitl'}

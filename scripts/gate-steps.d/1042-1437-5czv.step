@@ -1,0 +1,16 @@
+# Gate step 1437-5czv — data, not code (order 1072-b7eq).
+#
+# Exactly one crate-wide ENV_LOCK/ENV_LOCK2 mutex may exist in
+# tillandsias-headless, in test_support.rs: two independent mutexes serialize
+# nothing against each other (1242-4x53). The gate runs the STRUCTURAL arm only
+# (pure file reads); the 10-round cargo stress arm stays opt-in
+# (`-- --stress`). It was an orphan .sh (never bound) until this Lua port bound
+# it; a second `static ENV_LOCK:` in another file turns it red.
+#
+# STEP_LUA is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking tillandsias-headless has exactly one shared ENV_LOCK (1437-5czv)"
+STEP_LUA="scripts/lua/test-headless-env-lock-is-single.lua"
+STEP_ERROR="a second ENV_LOCK/ENV_LOCK2 mutex exists in tillandsias-headless, or the shared one left test_support.rs; env-mutating tests no longer serialize against each other (1437-5czv, 1242-4x53)"
+STEP_OK="Headless ENV_LOCK is single"
+STEP_SECOND_REGIME="macbookair 2026-12-05 darwin ok:headless-env-lock:1"
+STEP_READS="scripts/lua/test-headless-env-lock-is-single.lua crates/tillandsias-headless/src"

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 -- @trace order:933-4gm8, order:1585-hb8w
 --
@@ -25,8 +26,15 @@
 --   blocked:litmus-yaml-unparseable:<n-broken>
 --   skip:litmus-yaml-parses:no-runnable-reader (run scripts/cycle-preflight.sh)
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local READER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if READER == nil or READER == "" then READER = env.get("TILLANDSIAS_PLAN_BIN") end
+if READER == nil or READER == "" then READER = named_plan_bin() end
 local probe = (READER ~= nil and READER ~= "") and proc.run({ argv = { READER, "capabilities" } }) or nil
 if probe == nil or probe.status ~= "exited" or probe.code ~= 0 then
     -- No reader is its own named state, not a pass and not this gate's red:

@@ -1,0 +1,221 @@
+packets:
+- packet_id: windows-small-profile-and-one-windows-profile-selector
+  order: 2717-yus2
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  owner_host: yolanda
+  pickup_role: windows
+  capability_tags: [local-models, lemonade, npu, role-map, windows, relay]
+  related: [2686-m2v7, 2574-lmrc, 2585-lmpl, 2683-g4e6, 2609-kncz, 2685-jycj, 2709-rphq, 2714-v64k]
+  owned_files: [images/default/local-models-roles.json, crates/tillandsias-windows-tray/src/role_preload.rs, crates/tillandsias-windows-tray/src/lemonade_relay.rs]
+  title: "a windows-small role-map profile (NPU first, one resident LLM), selected by memory once for the tray preload, the relay chat policy and the forge router"
+  context: |
+    Operator direction 2026-12-08: a forge on a low-power host runs local chat and coding models, NPU and
+    power-efficient backends first. Measured on yolanda (Ryzen AI 7 350, 15.2 GB, Lemonade 2026.47.1 on
+    localhost:8000, max_models llm:1 embedding:1): the tray names the "windows" profile as a literal at
+    role_preload.rs:446 and lemonade_relay.rs:82, and the forge falls back to "windows" too. That profile is
+    doris's (64 GB, 35B coder); yolanda has none of its models, so every role is unresolved and the chat
+    guard may load nothing this host has. Design and the profile JSON:
+    openspec/changes/small-host-npu-local-models (profile-windows-small.json, design.md sections 1, 2, 5).
+  constraints:
+    - "no pull, no licence acceptance, no sign-in; an id Lemonade does not list as downloaded is skipped"
+    - "windows, linux, linux-cuda, macos and macos-large are not edited"
+    - "an uncommitted edit in the yolanda checkout already adds a windows-small profile, windows_profile_for and a tillandsias_profile field in the relay /health; reconcile with it (design.md 5a), do not write a second selector or a second profile"
+    - "the swap fields (llm_swap, swap_idle_return_secs) are data in this row and inert until the swap row lands"
+  next_action: >-
+    Add the profile. Add the tray selector (explicit OPENCODE_ROUTER_HOST_PROFILE, else windows at 48 GB or
+    more, else windows-small, unknown memory small) and point both literals at it. Make preload stop
+    after one model per Lemonade pool on a profile with llm_swap. The forge reads the name from the relay /health; make a failed read fall to the small profile, not to windows. Write
+    the litmus with yolanda's inventory as the fixture.
+  exit_criteria:
+    - "under windows-small with yolanda's downloaded inventory, ROUTER, FAST, DELEGATE, CODE, THINK and EMBED each resolve to a downloaded id, and no flm id is sent while none is downloaded"
+    - "the same inventory under windows resolves zero chat roles (positive control, asserted by count)"
+    - "tray selector: 16 and 32 GB and unknown memory give windows-small, 48 and 64 GB give windows, an explicit profile wins"
+    - "no string literal names a profile in the tray's preload or relay wiring (comment-stripped scan)"
+    - "on one launch fixture the tray's profile name equals the forge router's"
+    - "preload loads the embedder and the first downloaded home candidate and stops, with zero evictions"
+  verifiable_closure: "litmus:windows-small-host-profile (new; scripts/lua/test-local-models-role-map.lua arm plus cargo test -p tillandsias-windows-tray role_preload) ok on trunk"
+  notes: |
+    size: M. Profile name is windows-small (the in-flight name), not windows-small-npu: the selector keys on
+    memory, not on an NPU probe.
+- packet_id: npu-power-and-performance-benchmark-yolanda
+  order: 2717-62kd
+  status: blocked
+  blocked_on: "operator: reads and accepts (or declines) the FastFlowLM and Ryzen AI model terms in person, per model, and approves each pull with its size shown first"
+  kind: research
+  priority: p2
+  desired_release: v0.5
+  owner_host: yolanda
+  pickup_role: windows
+  capability_tags: [local-models, lemonade, npu, benchmark, power]
+  related: [2686-m2v7, 2685-3eji, 2708-6y8m]
+  title: "OPERATOR-GATED: measure NPU (flm), hybrid (ryzenai-llm) and llama.cpp models on yolanda for energy per token, score and swap cost, and reorder windows-small from the rows"
+  context: |
+    Operator direction 2026-12-08: a later NPU benchmark, power-preferring. Extends 2686-m2v7, whose FLM row
+    reads "pending: FLM licence (operator)"; same task set (scripts/lua/bench-small-models.lua), same columns,
+    so nothing already measured is re-run except one llama.cpp row used to validate the energy method.
+    The standing approval of 2026-12-07 covers ungated pulls for 2686-m2v7 only; it does not cover FLM terms
+    or this row. Candidates and sizes (GB): qwen3-1.7b-FLM 1.6, qwen3-4b-FLM 3.1, qwen3.5-2b-FLM,
+    qwen3.5-4b-FLM, qwen3-it-4b-FLM, Qwen3-1.7B-Hybrid 2.55, Qwen3-4B-Hybrid 5.17, Bonsai-4B-gguf 0.57,
+    Qwen3-Embedding-0.6B-GGUF 0.64; already downloaded: the 27B ternary Bonsai 8.01, qwen3-0.6b-FLM,
+    embed-gemma-300m-FLM. Design: openspec/changes/small-host-npu-local-models/design.md sections 3 and 8.
+  constraints:
+    - "no agent accepts a licence or clicks through terms; a model the operator has not accepted is named 'not run: licence' in the table"
+    - "one model loaded at a time; stop a run at 2.5 GB host free memory (the measured reap floor)"
+    - "no worktrees and no guest litmus during a run; raw logs stay in target/work/bench, uncommitted"
+  next_action: >-
+    Show the operator the candidate list with sizes and licence text. After approval: first measure whether
+    an flm LLM and the flm embedder co-reside on the NPU and whether flm honours ctx_size. Validate the
+    energy method (battery discharge rate, on battery) against an already-measured llama.cpp row. Then one
+    row per model x backend, then the swap cost home -> swap-in -> home, then whether the 27B loads at all.
+  exit_criteria:
+    - "one row per model x backend in cheatsheets/runtime/local-small-models-capability.md with score, tok/s, TTFT, working set, minimum free, joules per token and idle watts, and provenance (host, Lemonade version, date, raw log digest)"
+    - "the NPU co-residency and flm ctx_size answers are stated as measured facts"
+    - "every candidate not run is named with its reason (licence, size, load failure)"
+    - "the windows-small lists are reordered from the rows, or left as they are with the row that justifies it; the 27B is removed from CODE/THINK if it does not fit"
+  unscoreable: "measurement row; its deliverable is cheatsheet data with provenance, not a guard"
+  notes: |
+    size: L. Energy method is unvalidated: Windows exposes no per-process NPU power; battery discharge rate
+    is whole-system, so rows are deltas against an idle baseline taken in the same session.
+- packet_id: single-llm-host-swaps-fat-models-when-idle-and-returns-home
+  order: 2717-px7p
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: windows
+  capability_tags: [local-models, lemonade, relay, router, local-experts]
+  related: [2683-g4e6, 2700-jake, 2708-6y8m, 2587-rbsy, 2708-uk9j]
+  title: "on a one-LLM host the relay swaps a CODE/THINK model in only when idle, /v1/delegate refuses with a retry time during the swap, and the tray returns the home model"
+  context: |
+    With Lemonade max_models llm:1 the router's admits() never sends a pick that would evict, so once the
+    home model is resident the coder is unreachable; if the coder is resident, /v1/delegate (resident-only)
+    refuses every call from Claude, Codex, Antigravity and OpenCode alike. The relay holds the in-flight
+    count and owns loads, so it decides the swap; the router only forwards. Design:
+    openspec/changes/small-host-npu-local-models/design.md section 4, spec delta SMALL-HOST-3.
+  constraints:
+    - "the router issues zero load calls; relay ruling (b) holds"
+    - "a swap never starts while any LLM request is in flight host-wide"
+    - "one event-armed timer for the return; no polling"
+    - "profiles without llm_swap behave byte-identically to today"
+    - "busy or not-resident never becomes a cloud turn"
+  next_action: >-
+    Router: forward an unresident CODE/THINK candidate when the profile declares llm_swap idle. ChatGuard:
+    admit an evicting load only at zero in-flight, else 503 pool_busy with Retry-After. Delegate: add the
+    retry time to not-resident. Tray: the return timer. Fake Lemonade with max_models.llm 1 for the litmus.
+  exit_criteria:
+    - "idle home model plus a CODE turn: the relay loads the CODE candidate with the profile ctx and serves it"
+    - "a CODE turn during an in-flight delegated call gets 503 with Retry-After and the delegated call completes"
+    - "/v1/delegate during a swap answers not-resident with a retry time; /v1/expand still answers"
+    - "after swap_idle_return_secs with no request the home model is resident again"
+    - "the sabotage arm (idle gate removed) is red, and asserts its own edit landed"
+  verifiable_closure: "litmus:single-llm-swap-home-return (new) ok on trunk"
+  notes: |
+    size: M. Depends on the profile row for the llm_swap field. Fallback if the swap proves unstable on
+    hardware: a tray-menu mode switch, recorded as a declined alternative in design.md.
+- packet_id: windows-tray-relay-dials-the-configured-lemonade-port
+  order: 2717-t4d6
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  owner_host: yolanda
+  pickup_role: windows
+  capability_tags: [local-models, lemonade, relay, windows]
+  related: [2456-lrly, 2609-kncz]
+  title: "the Windows tray relay reaches a host Lemonade that does not listen on 13305"
+  context: |
+    crates/tillandsias-lemonade-relay/src/lib.rs:85 fixes LEMONADE_UPSTREAM at 127.0.0.1:13305 and the
+    tray's RelayConfig::tray_default and HttpAdmin::tray_default both use it. yolanda's Lemonade 2026.47.1
+    listens on localhost:8000 (cheatsheet, yolanda 2026-12-08). If nothing overrides the constant, no forge
+    on this host reaches Lemonade whatever the profile says.
+  next_action: >-
+    FIRST confirm the defect: grep for an existing override and try a relay health read on yolanda. If it is
+    real, add a host-only tray setting for the port (default 13305), resolved to loopback and refused
+    otherwise, never read from the guest. If Lemonade can simply be moved to 13305 on this host, say so and
+    close this row as an operator setting instead.
+  exit_criteria:
+    - "with the setting at 8000 the relay's upstream and the tray's admin client both dial loopback:8000"
+    - "a non-loopback resolution is refused, and a value arriving from the guest is ignored"
+  verifiable_closure: "cargo test -p tillandsias-lemonade-relay upstream (new tests named in the commit)"
+  unscoreable: "pinned by Rust unit tests in the relay crate, not a litmus"
+  notes: |
+    size: S. Unverified claim: the constant may already be overridden somewhere the design pass did not find.
+- packet_id: small-model-capability-claims-match-lemonade-ids
+  order: 2717-c77j
+  status: ready
+  kind: bug
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: any
+  capability_tags: [local-models, local-experts, capability]
+  related: [2685-3eji, 2686-m2v7]
+  title: "small_model_capability claims reach AGENTS.md and tellme on a Lemonade host, keyed by the ids Lemonade lists and never across backend class"
+  context: |
+    The block is keyed by quant names from yoga's llama.cpp runs (Qwen3-4B-Q4_K_M, Bonsai-8B-Q1_0). Lemonade
+    lists Qwen3-4B-GGUF, Bonsai-8B-gguf, qwen3-4b-FLM, so on yolanda the CAP renderer finds no claim for any
+    model and cloud and local agents are told nothing about what the local models can do, including that
+    this profile's context is 8192 and an OpenCode first turn does not fit.
+  next_action: >-
+    Add optional lemonade_ids to each entry; match on them in the CAP renderer; refuse a claim for an flm
+    id from a llama.cpp measurement; state the profile's context bound in the rendered line.
+  exit_criteria:
+    - "with yolanda's inventory the renderer emits the measured line for Qwen3-1.7B-GGUF and Qwen3-4B-GGUF"
+    - "qwen3-4b-FLM gets no claim until an flm row exists"
+  verifiable_closure: "cargo test -p tillandsias-headless capability (new tests named in the commit)"
+  unscoreable: "pinned by Rust unit tests in capability.rs, not a litmus"
+  notes: |
+    size: S.
+- packet_id: local-models-lane-accepts-a-first-prompt
+  order: 2717-swpn
+  status: ready
+  kind: feature
+  priority: p2
+  desired_release: v0.5
+  owner_host: yolanda
+  pickup_role: windows
+  capability_tags: [local-models, forge, opencode, cli]
+  related: [2717-yus2, 2574-lmrc]
+  title: "tillandsias --local-models accepts --prompt, so an unattended forge can run on local models only"
+  context: |
+    Measured on yolanda 2026-12-09: `tillandsias-headless --cloud 8007342/tlatoani.net --local-models --prompt ...`
+    refuses with "--local-models does not support --prompt; use --claude --prompt, --codex --prompt, or
+    --opencode --prompt". The --opencode lane accepted the same prompt and completed the task (wrangler dev
+    in a sibling container, dev browser), but on the cloud model: Lemonade loaded only the embedding model.
+    An operator away from the terminal therefore cannot start a local-models-only run.
+  next_action: >-
+    Let --local-models take --prompt the way --opencode does (non-interactive opencode run with the local
+    router as the default model); keep the refusal for lanes that cannot take one.
+  exit_criteria:
+    - "--local-models --prompt runs opencode run non-interactively with the local router as default model"
+    - "during that run Lemonade lists a chat model of the host profile as loaded (asserted, not inferred)"
+  unscoreable: "unpinnable-until-the-guard-exists: litmus-local-models-lane-takes-a-prompt.yaml, written with the change; it asserts --local-models --prompt reaches opencode run with the local default model and the refusal no longer names --local-models"
+  notes: "filed by yolanda from the 2026-12-09 tlatoani.net forge run; token minted locally per coordinator"
+- packet_id: tray-restart-orphaned-launch-releases-the-mirror-bringup-lock
+  order: 2717-hcm6
+  status: ready
+  kind: bug
+  priority: p2
+  desired_release: v0.5
+  owner_host: yolanda
+  pickup_role: windows
+  capability_tags: [forge, git-mirror, resource-lock, windows, tray]
+  related: [1956-4pxj]
+  title: "a --forge launch orphaned by a tray restart holds git-mirror-bringup for 10+ minutes and times out the next launch"
+  context: |
+    Measured on yolanda 2026-12-09: tray --forge tlatoani.net --opencode at 02:59Z, then the tray was
+    restarted at 03:00Z. Guest pid 64107 (tillandsias-headless --cloud tlatoani.net --opencode) kept
+    /run/user/0/tillandsias-locks/resource-git-mirror-bringup-tlatoani.net.lock after its git container
+    died at 19:00:57 local; the next launch waited 600 s and failed with "resource-lock: timed out ...
+    held by another tillandsias process". Killing 64107 released it and the next launch succeeded.
+  next_action: >-
+    Find why the launch outlives its PTY and its git container; either end the launch when its PTY
+    peer goes away, or have the lock waiter detect a holder whose mirror container no longer exists.
+  exit_criteria:
+    - "after a tray restart mid-launch, a second launch of the same project acquires the bringup lock within the normal bringup time"
+  unscoreable: "unpinnable-until-reproduced: the orphaning path (PTY peer loss across a tray restart) has to be reproduced in a fixture first"
+  notes: "filed by yolanda; token minted locally per coordinator"

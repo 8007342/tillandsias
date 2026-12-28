@@ -257,7 +257,7 @@ if [[ "$version_touched" == true && "$version_sync_forward" == false \
     echo "  Before releasing, ensure:" >&2
     echo "    1. All specs have @trace annotations in code" >&2
     echo "    2. All specs reference cheatsheets via 'Sources of Truth'" >&2
-    echo "    3. Run: bash scripts/validate-spec-cheatsheet-binding.sh --threshold 90" >&2
+    echo "    3. Run: tillandsias-plan script run scripts/lua/validate-spec-cheatsheet-binding.lua" >&2
     echo "" >&2
 fi
 

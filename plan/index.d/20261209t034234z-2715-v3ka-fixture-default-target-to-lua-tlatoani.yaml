@@ -1,0 +1,29 @@
+packets:
+  - packet_id: port-test-preflight-fixtures-default-target-to-lua
+    order: 2715-v3ka
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, fixture]
+    estimated_hours: 2
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:fixture-default-target-fixture"
+    owned_files: [scripts/test-preflight-fixtures-default-target.sh, scripts/lua/test-preflight-fixtures-default-target.lua, scripts/gate-steps.d/540-1401-x76w.step]
+    title: |
+      Port the shell fixture test-preflight-fixtures-default-target.sh to Lua; the decider preflight-fixtures-default-target.sh stays shell (bootstrap allowlist)
+    context: |
+      Ported 2026-12-09 on tlatoanis-macbook-air. All 18 arms pass as Lua (masked cd-first refused under CARGO_TARGET_DIR and PATH, absolutising admitted, skip refused, the six ungated-red/note shapes, no-timeout named skip, the Lua-fixture arms 8-12, population and test-support arms), plus a mutant decider that keeps plan binaries on PATH and so admits ARM 2's fixture: 19/19. Gate step 540 runs the .lua and passes; the decider's self-skip line names the .lua.
+    exit_criteria:
+      - the .sh is deleted and gate step 540 runs the .lua
+      - the fixture keeps its arms and gains a mutant arm
+status:
+  - packet_id: port-test-sigpipe-verdict-pipelines-to-lua
+    field: status
+    value: completed
+    ts: "2026-12-09T03:42:34Z"
+    host: tlatoanis-macbook-air
+events:
+  - packet_id: port-test-sigpipe-verdict-pipelines-to-lua
+    event: {type: completed, ts: "2026-12-09T03:42:34Z", host: tlatoanis-macbook-air, sha: 0e2808684, summary: "Landed via #2151 in land-train 0e2808684. scripts/lua/test-sigpipe-verdict-pipelines.lua replaces the .sh: 25 arms including a guard mutant; litmus:sigpipe-verdict-pipeline-shape runs it with no pipe."}

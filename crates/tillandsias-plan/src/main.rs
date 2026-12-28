@@ -29,8 +29,15 @@ use tillandsias_plan::{
 // @trace order:984-i4k2
 #[path = "source_revision.rs"]
 mod source_revision;
+// ORDER 2804-rvnj: the --emit-* writers of cycle-metrics.sh, as `metrics-emit`.
+mod metrics_emit;
+// ORDER 2872-79zg: check-bash-dialect.lua, ported in slices.
+mod bash_dialect;
+mod mo_full_attestations;
+mod shell_ratchet;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
 // the runtime hash are one implementation.
+mod self_rebuild;
 #[path = "validator_surface.rs"]
 mod validator_surface;
 
@@ -68,6 +75,7 @@ fn capability_tokens() -> Vec<&'static str> {
 const DISPATCH_ARMS: &[&str] = &[
     "set-field",
     "session-tokens",
+    "lock",
     "append-event",
     "answer",
     "arrival-routing-check",
@@ -89,10 +97,15 @@ const DISPATCH_ARMS: &[&str] = &[
     "declared-closures-check",
     "dependencies-of",
     "decompose",
+    "disk-preflight",
     "discipline",
+    "roles",
     "policy",
     "expert-context-pack",
     "expert-serve",
+    "experts-expand",
+    "experts-retrieve",
+    "experts-retrieve-exact",
     "expire-claims",
     "plan-events",
     "fragment-event-packets",
@@ -109,9 +122,15 @@ const DISPATCH_ARMS: &[&str] = &[
     "loop-status-fragments",
     "loop-status-verify",
     "lua",
+    "mathlib-search",
     "methodology",
     "methodology-ask",
     "metrics-log-path",
+    "metrics-emit",
+    "check-bash-dialect",
+    "check-mo-full-attestations",
+    "check-shell-ratchet",
+    "wip-check-added",
     "methodology-index",
     "msg",
     "next",
@@ -122,8 +141,10 @@ const DISPATCH_ARMS: &[&str] = &[
     "ask",
     "coord",
     "predicate",
+    "project-embed",
     "query",
     "ready",
+    "fold-at",
     "forgotten",
     "select-rows",
     "split-parents",
@@ -241,7 +262,7 @@ const USAGE: &str = concat!(
     "                                     line, exit 0. A YAML parse bounds attribution to the\n",
     "                                     events block, so PROSE that quotes the marker inside a\n",
     "                                     block scalar is never read as a declaration. Backs the\n",
-    "                                     closure-event pass of check-fragment-status-loss.sh.\n",
+    "                                     closure-event pass of check-fragment-status-loss.lua.\n",
     "           carry-forward-check-batch <fragment.yaml>...\n",
     "                                     ORDER 1500-gu5r. carry-forward-check over MANY\n",
     "                                     fragments in one process: one tab-separated line per\n",
@@ -258,7 +279,7 @@ const USAGE: &str = concat!(
     "                                     letter no selector reads again. Same YAML parse and the\n",
     "                                     same exit 3 on an unparseable fragment as its three\n",
     "                                     fragment-* siblings. ADVISORY today (adoption 4.6%),\n",
-    "                                     see scripts/check-carry-forward.sh for the promotion bar.\n",
+    "                                     see scripts/lua/check-carry-forward.lua for the promotion bar.\n",
     "           arrival-routing-check <fragment.yaml>...\n",
     "                                     ORDER 831-ezea, the ARRIVAL half of carry-forward.\n",
     "                                     Print `population|<n>` (rows the named fragments NEWLY\n",
@@ -271,7 +292,7 @@ const USAGE: &str = concat!(
     "                                     the re-filing class, never semantic sameness). Does NOT\n",
     "                                     decide the pickup_role disjunct: both roles are printed\n",
     "                                     for the reader. Exit 0 with overlaps (ADVISORY, bar in\n",
-    "                                     scripts/check-arrival-routing.sh), 3 on a named fragment\n",
+    "                                     scripts/lua/check-arrival-routing.lua), 3 on a named fragment\n",
     "                                     the fold could not read.\n",
     "           next-order [prefix] [--quiet]\n",
     "                                     mint a COLLISION-FREE order token for a new packet.\n",
@@ -349,11 +370,12 @@ const USAGE: &str = concat!(
     "                                     criteria holders are never offered as claims. Natural\n",
     "                                     aliases via `answer`: \"what's next?\" and\n",
     "                                     \"what v0.5 work can I do on linux?\".\n",
-    "           blocking-counts [--release V] [--limit N]\n",
+    "           blocking-counts [--release V] [--limit N] [--epic E --claimable-by ROLE]\n",
     "                                     ORDER 632-retq. `<packet_id>\\t<count>` — how many READY\n",
     "                                     packets each id blocks, counted over EVERY ready packet\n",
     "                                     rather than one role's, because a packet in another column\n",
     "                                     is frequently the thing this one waits on.\n",
+    "           fold-at <rev> <out.yaml>  write that commit's folded ledger as one file\n",
     "           forgotten [--limit N] [--min-age-days N] [--now-epoch S]\n",
     "                                     ORDER 718-jqt5. READY packets the fleet has stopped\n",
     "                                     noticing, as TSV: order, packet_id, age_days, leased,\n",
@@ -386,6 +408,18 @@ const USAGE: &str = concat!(
     "                                     emits the plan_query projection array.\n",
     "           burndown <milestone>      release-target children with statuses\n",
     "           answer <question...>      the CITED answer envelope as JSON (order 394b)\n",
+    "           disk-preflight [--repo D] [--target D] [--l0] [--floor-gib N] [--cargo-target D] [--no-worktrees] [--dry-run]\n",
+    "                                     ORDER 1878-2cwt. Before a new worktree: when free\n",
+    "                                     space on --target (default --repo, default .) is\n",
+    "                                     below max(2 GiB, 15%) (--l0: 25%), evict CLEAN and\n",
+    "                                     PUSHED worktrees, oldest HEAD first. Prints ok:disk-\n",
+    "                                     preflight:... (exit 0) or refused:disk-low:<path>:<free>\n",
+    "                                     (exit 1). Never evicts dirty or unpushed worktrees.\n",
+    "                                     First prunes <cargo target>/debug/incremental (oldest\n",
+    "                                     session first; never deps/ or build/; not while a build\n",
+    "                                     holds the target) and prints pruned:incremental:<dir>:\n",
+    "                                     dirs=<n>:freed=<bytes>. --floor-gib sets the floor;\n",
+    "                                     --no-worktrees evicts none (2329-9etw).\n",
     "           decompose <query...>      adversarial query decomposition via LLM\n",
     "                                     (order 920-pxg6). Returns a JSON array of\n",
     "                                     {prompt, kind} variants for concurrent dispatch.\n",
@@ -416,12 +450,35 @@ const USAGE: &str = concat!(
     "                                     the project's own identity, discipline and\n",
     "                                     CLAUDE.md/AGENTS.md excerpts. Leads every synthesis\n",
     "                                     prompt byte-identically (prefix-cache reuse).\n",
+    "           experts-expand [--index-dir D] <excerpt-id>\n",
+    "                                     ORDER 2685-jvp6. Expand an experts-retrieve id\n",
+    "                                     (x1:<commit>:<a>-<b>:<path>) to its chunk text; a\n",
+    "                                     typed stale: refusal when the index has moved on.\n",
+    "           mathlib-search [--root D] [--mode hybrid|name|vector|text] [--k N]\n",
+    "                          [--goal <binders : statement>] <query...>\n",
+    "                                     ORDER 3073-mlsr. The project's lean-search service\n",
+    "                                     (lean-finder fused in hybrid): ranked Mathlib hits\n",
+    "                                     {name, kind, signature, module, score, source} or a\n",
+    "                                     typed status with a remedy. The forge-plan MCP's\n",
+    "                                     mathlib_search tool.\n",
+    "           experts-retrieve [--root D] [--index-dir D] [--mode exact|survey]\n",
+    "                            [--max-results N] [--expand section|chunk] <question...>\n",
+    "                                     ORDER 2677-iicq. Retrieve-only Local Experts for a\n",
+    "                                     cloud agent: top-k {path, lines, key, kind, tier, score,\n",
+    "                                     above_floor, excerpt} above-floor first + freshness,\n",
+    "                                     excerpts <= 6000 chars, typed unsupported: (scores\n",
+    "                                     kept) under the floor, zero chat calls. ORDER\n",
+    "                                     2886-v3eh: --mode exact answers ONE section in full\n",
+    "                                     (--expand chunk: the chunk alone), or ambiguous: with\n",
+    "                                     <= 3 names, never a list; --max-results caps survey.\n",
+    "                                     Capability token: experts-retrieve-exact.\n",
     "           expert-serve [--port N] [--root D]\n",
     "                                     ORDER 920-pxg6. OpenAI-compatible loopback front-end\n",
     "                                     over the SAME grounded pipeline: 127.0.0.1:11436 by\n",
     "                                     default, POST /v1/chat/completions (non-stream and\n",
     "                                     stream:true SSE ending 'data: [DONE]'; the model id\n",
-    "                                     IS the domain: all|spec|code|methodology|cheatsheet),\n",
+    "                                     IS the domain: all|spec|code|methodology|cheatsheet;\n",
+    "                                     model retrieve = scored excerpts, no synthesis),\n",
     "                                     GET /v1/models, 404 JSON otherwise. Refusals are\n",
     "                                     rendered VERBATIM as completion content (HTTP 200,\n",
     "                                     finish_reason stop). Serves until stdin EOF —\n",
@@ -432,6 +489,7 @@ const USAGE: &str = concat!(
     "                                     returns collected envelope on stdout.\n",
     "           validate-yaml <file>...   ORDER 746-htj9. Load each file with serde_yaml and\n",
     "                                     report ok:yaml-loads / blocked:yaml-load-failed /\n",
+    "                                     blocked:yaml-empty (zero bytes or whitespace only) /\n",
     "                                     blocked:yaml-unreadable. THE sanctioned YAML reader:\n",
     "                                     no interpreter (yq, ruby) exists in all three\n",
     "                                     environments the gates run in; this binary does.\n",
@@ -461,6 +519,14 @@ const USAGE: &str = concat!(
     "                                     then answer it. Unrouted questions are unsupported.\n",
     "           methodology-index [--root D]\n",
     "                                     every indexed path with its file:line (the query surface)\n",
+    "           push-row <plan/index.d/FRAGMENT.yaml>...\n",
+    "                                     ORDER 2525-prow. Push fragments to trunk through the lane, and\n",
+    "                                     remove each untracked copy once trunk holds the same bytes.\n",
+    "           lock run [--name N] [--timeout SECS|none] [--root DIR] [--log FILE] -- CMD...\n",
+    "                                     ORDER 2115-jkdv. Run CMD under a host-wide named flock\n",
+    "                                     (replaces scripts/with-smoke-lock.sh). CMD inherits the TTY and\n",
+    "                                     stdio but never the lock fd (CLOEXEC); exit is CMD's, 75 on\n",
+    "                                     lock-wait timeout, 64 usage.\n",
     "           session-tokens [--since <utc>] [--transcript <path>]\n",
     "                                     ORDER 1437-3pj7. This session's BILLED tokens from the harness\n",
     "                                     transcript (message.usage, deduplicated by message.id), plus the\n",
@@ -478,6 +544,10 @@ const USAGE: &str = concat!(
     "                                     enforcement, integration branch per platform, ref grammar.\n",
     "                                     No seed = level 0 advised: nothing is refused. check-ref exits\n",
     "                                     1 only when an ENFORCED rule refuses the ref.\n",
+    "           roles check [--root D]\n",
+    "                                     Check .tillandsias/agent-roles.yaml and show which limits each\n",
+    "                                     harness enforces.\n",
+    "           roles render --harness H --facts FILE [--root D]\n",
     "           policy eval [--host-kind bare-metal|forge|ci] [--regime R] [--caller C] [--cwd D]\n",
     "                       [--root D] [--seed F] -- <argv...>  |  policy show [--root D] [--seed F]\n",
     "                                     ORDER 1443-isrk. The command policy: allow | deny | consent for\n",
@@ -486,7 +556,7 @@ const USAGE: &str = concat!(
     "                                     force-push) plus .tillandsias/command-policies.yaml, which can\n",
     "                                     only tighten it. Token on stdout, why:/remedy: on stderr;\n",
     "                                     exit 0 allow, 1 deny, 4 consent.\n",
-    "           msg whoami|send|recv|list|status|lint|gc [--lane <lane>]\n",
+    "           msg whoami|send|recv|list|agents|status|lint|gc [--lane <lane>]\n",
     "                                     ORDER 1506-nvqt. The fleet message bus's LOCAL store: send\n",
     "                                     (body on stdin or --body-file, never argv) checks the 600-byte/\n",
     "                                     8-line shape, refuses secret-shaped bodies and out-of-bounds\n",
@@ -495,13 +565,28 @@ const USAGE: &str = concat!(
     "                                     status reads the receipt (pending | acked:<mailbox>@<ts> +\n",
     "                                     via:<rung> | undelivered:<reason>). There is no ack verb: the\n",
     "                                     ack is the infrastructure's. `msg` alone prints the grammar.\n",
+    "           check-bash-dialect\n",
+    "                                     ORDER 2872-79zg: the bash-3.2 / BSD-tool dialect check (was\n",
+    "                                     scripts/lua/check-bash-dialect.lua, now a shim): same verdicts, exit 0/1/3.\n",
+    "           check-mo-full-attestations [--host <label>]\n",
+    "                                     ORDER 2872-ntxp: the MO-FULL ledger check (was scripts/lua/\n",
+    "                                     check-mo-full-attestations.lua, now a shim); same verdict lines, exit 0/1.\n",
+    "           check-shell-ratchet [--dump-floors]\n",
+    "                                     ORDER 2872-847h: the shell ratchet (was scripts/lua/check-shell-ratchet.lua,\n",
+    "                                     now a shim): same verdict lines and exit codes 0/1/3.\n",
+    "           metrics-emit [--root <dir>] <timing|context|timing-batch|tokens|flow> [key=value ...]\n",
+    "                                     ORDER 2804-rvnj: append one metrics record (the cycle-metrics.sh\n",
+    "                                     --emit-* writers, same bytes); always exits 0.\n",
+    "           wip-check-added <fragment.yaml>...\n",
+    "                                     ORDER 2806-gfdp: refuse added fragments that file a row at\n",
+    "                                     in_progress past its host's WIP limit (the set-field count).\n",
     "           metrics-log-path <basename> [repo-root]\n",
     "                                     ORDER 1125-92xa. Where THIS BINARY would put a metrics log:\n",
     "                                     <checkout>/.cache/metrics/<basename>, falling back to /tmp when\n",
     "                                     there is no writable checkout. Mirrors scripts/metrics-log-path.sh,\n",
     "                                     which a Rust binary cannot source — this subcommand exists so the\n",
     "                                     two implementations can be COMPARED by a gate (arm 1b of\n",
-    "                                     scripts/test-metrics-log-path-agreement.sh) instead of drifting.\n",
+    "                                     scripts/lua/test-metrics-log-path-agreement.lua) instead of drifting.\n",
     "                                     Before it, the CLI wrote usage records to a hardcoded /tmp while\n",
     "                                     every shell reader looked in .cache/metrics: 901 records written,\n",
     "                                     0 readable. Reads no ledger, so it answers on a broken one.\n",
@@ -526,7 +611,20 @@ const USAGE: &str = concat!(
     "                                     --envelope grades ONE case against an envelope captured\n",
     "                                     elsewhere (e.g. off the MCP server). Exit 1 = graded RED,\n",
     "                                     exit 2 = the harness could not run at all.\n",
-    "           spec-index --out <dir> [--root D]\n",
+    "           spec-index --out <dir> [--root D] [--project [--prev <dir>] [--repo <git dir>]]\n",
+    "                                     ORDER 2937-xdxy: chunks.jsonl = the existing tiers only;\n",
+    "                                     project.jsonl = the project queue in value order (prose,\n",
+    "                                     source newest-first by git log, tests, rest).\n",
+    "           project-embed --entry <dir> --endpoint <v1 base> --model M [--prefix P]\n",
+    "                         [--prev <dir>] [--health <base>] [--batch N] [--segment N]\n",
+    "                                     ORDER 2937-xdxy. Embed <entry>/project.jsonl in the\n",
+    "                                     background into atomically renamed segments/<seq>/;\n",
+    "                                     pauses while a chat turn runs (Lemonade /health), only\n",
+    "                                     with the embedder resident; resumable; reuses vectors.\n",
+    "                                     ORDER 2934-qdpy. --project: the whole project (source by\n",
+    "                                     symbol, plan rows, manifests by key, forge tier), files.jsonl\n",
+    "                                     + coverage.tsv beside chunks.jsonl, coverage lines on stderr;\n",
+    "                                     --prev reuses chunks of files whose sha256 is unchanged.\n",
     "                                     ORDER 547. Chunk the whole-spec corpus into <dir>/chunks.jsonl\n",
     "           spec-retrieve --index-dir <dir> --query-vec <f> [--query-text Q] [--k N]\n",
     "                                     network-free cosine top-k over caller-supplied embeddings\n",
@@ -540,7 +638,9 @@ const USAGE: &str = concat!(
     "                                     monotone band (a tombstone changes the denominator),\n",
     "                                     because a bare number cannot say which side it is on.\n",
     "                                     A malformed line REFUSES rather than scoring a partial\n",
-    "                                     denominator, which would raise the percentage.\n",
+    "                                     denominator, which would raise the percentage. So\n",
+    "                                     do a repeated id, a weight of 0, an overflow and an\n",
+    "                                     empty list (2996-8ddx): exit 2 and no score.\n",
     "           spec-refusal-calibrate --index-dir D --questions F [--k N]\n",
     "                                     ORDER 1820-m2kq. Embed a labelled question set\n",
     "                                     (JSONL {band,corpus,q} or a measure-bands TSV) against\n",
@@ -587,7 +687,7 @@ const USAGE: &str = concat!(
     "                                     capability_tags, depends_on, owned_files, related) with\n",
     "                                     the whole new list. The latest replace by (ts, host) is\n",
     "                                     the folded value; the declaration is never edited.\n",
-    "           set-field <id|order> <field> <value> [--ts ISO] [--host H] [--reason TEXT]\n",
+    "           set-field <id|order> <field> <value> [--ts ISO] [--host H] [--agent A] [--reason TEXT]\n",
     "                                     ORDER 636-9m79. Correct a packet field by writing the LWW\n",
     "                                     channel as a NEW fragment. USE THIS instead of hand-authoring:\n",
     "                                     re-declaring a packet under `packets:` is a G-Set no-op that\n",
@@ -750,6 +850,17 @@ fn usage() -> ! {
 /// dump where it asked for an answer, and the capability probe in
 /// images/default/lib-expert-capability.sh loses its negative control.
 fn unknown_subcommand(name: &str) -> ! {
+    // ORDER 2870-5zz8: `--help`, `-h` and `help` are asking, not mistyping. A
+    // local-model agent in a forge ran `tillandsias-plan --help`, got "unknown
+    // subcommand '--help'" with rc 2 and spent turns working out the tool.
+    // Answer on stdout with rc 0; every other unknown name keeps the named
+    // failure below.
+    if matches!(name, "--help" | "-h" | "help") {
+        println!("{USAGE}");
+        println!("this binary can do: {}", capability_tokens().join(", "));
+        println!("run a Lua script: tillandsias-plan script run <scripts/lua/x.lua> [-- args]");
+        std::process::exit(0);
+    }
     eprintln!(
         "error: unknown subcommand '{name}' — this tillandsias-plan was built from sources \
          that do not provide it."
@@ -1103,6 +1214,95 @@ fn sibling_refs() -> Vec<String> {
     }
 }
 
+/// ORDER 920-pxg6 / 1823-4kwh: `pipeline` and `ask`, the grounded pipeline's
+/// CLI front-end. ORDER 2763-q2jq: dispatched BEFORE the ledger load, like
+/// `experts-retrieve` and `expert-serve`: it answers from the spec index, not
+/// the plan ledger, so it must work in a project with no plan/ (every
+/// non-Tillandsias forge project). It used to exit 1 there with
+/// "error: read plan/index.yaml", and forge-plan.sh's spec_answer blamed the
+/// experts state for it.
+fn cmd_ask(args: &[String], index: &Path) {
+    // ORDER 920-pxg6. The grounded pipeline's CLI front-end — the
+    // SAME `run_grounded` expert-serve calls (one pipeline, two
+    // front-ends). Emits the ratified envelope: cited, or the typed
+    // refusal. The pre-920-pxg6 skeleton — no retrieval, hardcoded
+    // validated:true/confidence:0.5/citations:[], and a
+    // Freshness::for_corpus stamp that presented this process's HEAD
+    // as the frame of an index it never read — is deleted; freshness
+    // now comes from the resolved index entry itself (801-g9nn).
+    // --domain <name> filters retrieval to one corpus domain.
+    // ORDER 1823-4kwh: `ask` is the same arm under the name the shell
+    // front-ends call, plus --root (their checkout) and `--` (a
+    // question that starts with a dash stays a question).
+    let mut domain: Option<String> = None;
+    let mut root_override: Option<PathBuf> = None;
+    let mut query_parts = Vec::new();
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--" {
+            query_parts.extend(args[i + 1..].iter().cloned());
+            break;
+        } else if args[i] == "--domain" && i + 1 < args.len() {
+            domain = Some(args[i + 1].clone());
+            i += 2;
+        } else if args[i] == "--root" && i + 1 < args.len() {
+            root_override = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
+        } else {
+            query_parts.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let query = query_parts.join(" ");
+    if query.trim().is_empty() {
+        usage();
+    }
+    let root = match root_override {
+        Some(r) => r.canonicalize().unwrap_or(r),
+        None => root_for(index),
+    };
+    // EXIT 0 EVEN WHEN UNSUPPORTED, like `answer`: the MCP wrapper
+    // runs under `set -e` and the envelope IS the signal. Only the
+    // runtime substrate failing to come up is a hard error.
+    let unknown_freshness =
+        || tillandsias_plan::answer::Freshness::new("unknown".to_string(), "unknown".to_string());
+    // ORDER 2812-hm9s: spec_answer's `ask` answers the typed not-ready while
+    // the spec index is still being built.
+    if let Some(progress) = tillandsias_plan::spec_index::not_ready_for(
+        tillandsias_plan::spec_index::resolve_dir().as_deref(),
+    ) {
+        println!(
+            "{}",
+            tillandsias_plan::spec_index::not_ready_json(&progress, &query)
+        );
+        return;
+    }
+    let envelope = match tillandsias_plan::spec_index::SpecIndexEntry::load() {
+        Err(e) => tillandsias_plan::answer::Envelope::unsupported(e, unknown_freshness()),
+        Ok(entry) => match tillandsias_plan::lua_runtime::create_shared_runtime(&root) {
+            Err(e) => tillandsias_plan::answer::Envelope::unsupported(
+                format!("the Lua tier/trim/collect scripts failed to load: {e}"),
+                unknown_freshness(),
+            ),
+            Ok(shared_rt) => {
+                let rt_handle = tokio::runtime::Runtime::new().unwrap_or_else(|e| {
+                    eprintln!("error: tokio runtime init failed: {e}");
+                    std::process::exit(1);
+                });
+                let mut cfg = tillandsias_plan::pipeline::GroundedConfig::from_env(root.clone());
+                cfg.inference.domain = domain;
+                rt_handle.block_on(tillandsias_plan::pipeline::run_grounded(
+                    &shared_rt, &entry, &cfg, &query,
+                ))
+            }
+        },
+    };
+    // Envelope-level frame stamps (default citation commit = the
+    // entry frame) were already applied inside run_grounded, BEFORE
+    // this emit path's HEAD default — spec-envelope's 801-g9nn rule.
+    emit_verified_envelope(envelope, &root, &[]);
+}
+
 fn emit_verified_envelope(envelope: answer::Envelope, root: &Path, skipped: &[PathBuf]) {
     // Stamped AFTER self-verification: `self_verified` may replace the envelope
     // with a fresh refusal, and the corpus was still partial either way.
@@ -1146,7 +1346,10 @@ const CALLER_HEAD_ENV: &str = "TILLANDSIAS_CALLER_HEAD";
 /// exists.
 fn stamp_frame(envelope: answer::Envelope, root: &Path) -> answer::Envelope {
     let commit = envelope.freshness().source_commit().to_string();
-    let envelope = envelope.with_default_citation_commit(&commit);
+    // 2870-3339: every emitted answer states its age against this HEAD.
+    let envelope = envelope
+        .with_default_citation_commit(&commit)
+        .with_age_against(root);
     let Ok(caller_head) = std::env::var(CALLER_HEAD_ENV) else {
         return envelope;
     };
@@ -1395,6 +1598,33 @@ fn claim_story_of(
                 .map(|v| v.trim().to_string())
         })
         .filter(|v| !v.is_empty())
+}
+
+/// ORDER 2806-gfdp — the hosts that would exceed `cap` once the `added` rows
+/// (pid, order, host) are counted with what each host already `held` (loose,
+/// in_progress orders). Each refusal is (host, total, every order it would hold).
+fn wip_over_limit(
+    held: &std::collections::BTreeMap<String, Vec<String>>,
+    added: &[(String, String, String)],
+    cap: usize,
+) -> Vec<(String, usize, Vec<String>)> {
+    let mut by_host: std::collections::BTreeMap<&str, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for (_, order, host) in added {
+        by_host
+            .entry(host.as_str())
+            .or_default()
+            .push(order.clone());
+    }
+    let mut out = Vec::new();
+    for (host, new) in by_host {
+        let mut all = held.get(host).cloned().unwrap_or_default();
+        all.extend(new);
+        if all.len() > cap {
+            out.push((host.to_string(), all.len(), all));
+        }
+    }
+    out
 }
 
 /// ORDER 1367-2sbc — the WIP limit lives in ONE place, the methodology rule
@@ -1704,6 +1934,117 @@ fn resolve_ts(supplied: Option<String>, backfill: bool, subcommand: &str) -> Str
     ts
 }
 
+// ORDER 1386-xht9. The claim-relevant fields of one row, for `status <ref>
+// --detail`. Every value is the FOLDED one (what `--field` prints); each is
+// capped so one row can never dump the ledger, and the cap is SAID, never silent.
+const DETAIL_FIELD_CAP: usize = 1200;
+const DETAIL_EVENTS: usize = 5;
+const DETAIL_EVENT_CAP: usize = 240;
+
+fn detail_cap(s: &str, cap: usize) -> String {
+    let s = s.trim_end();
+    if s.chars().count() <= cap {
+        return s.to_string();
+    }
+    let kept: String = s.chars().take(cap).collect();
+    format!("{kept} …[truncated at {cap} chars; `status <ref> --field <name>` prints it whole]")
+}
+
+fn detail_value(v: &serde_yaml::Value) -> String {
+    match v {
+        serde_yaml::Value::String(s) => s.clone(),
+        serde_yaml::Value::Sequence(items) => items
+            .iter()
+            .map(|i| format!("- {}", detail_value(i).trim_end()))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => serde_yaml::to_string(other)
+            .unwrap_or_default()
+            .trim_end()
+            .to_string(),
+    }
+}
+
+fn status_detail(header: &str, p: &serde_yaml::Value) -> String {
+    let mut out = format!("{header}\n");
+    let mut section = |name: &str, body: Option<String>| {
+        out.push_str(&format!("{name}:"));
+        match body {
+            Some(b) if !b.trim().is_empty() => {
+                out.push('\n');
+                for l in detail_cap(&b, DETAIL_FIELD_CAP).lines() {
+                    out.push_str(&format!("  {l}\n"));
+                }
+            }
+            _ => out.push_str(" (none)\n"),
+        }
+    };
+    for field in [
+        "title",
+        "owned_files",
+        "unscoreable",
+        "verifiable_closure",
+        "exit_criteria",
+    ] {
+        section(field, p.get(field).map(detail_value));
+    }
+    // The EFFECTIVE next_action: newest event or set-field, never the
+    // creation-time field (864-r9wt), through the one shared reader.
+    section(
+        "next_action",
+        tillandsias_plan::answer::effective_next_action(p).map(|(t, _)| t.to_string()),
+    );
+    let mut evs: Vec<&serde_yaml::Value> = p
+        .get("events")
+        .and_then(serde_yaml::Value::as_sequence)
+        .map(|s| s.iter().collect())
+        .unwrap_or_default();
+    let ts_of = |e: &serde_yaml::Value| {
+        e.get("ts")
+            .and_then(serde_yaml::Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    evs.sort_by_key(|e| std::cmp::Reverse(ts_of(e)));
+    let total = evs.len();
+    let s = |e: &serde_yaml::Value, k: &str| {
+        e.get(k)
+            .and_then(serde_yaml::Value::as_str)
+            .unwrap_or("?")
+            .to_string()
+    };
+    let mut ev_out = String::new();
+    for e in evs.iter().take(DETAIL_EVENTS) {
+        let summary = detail_cap(&s(e, "summary").replace('\n', " "), DETAIL_EVENT_CAP);
+        ev_out.push_str(&format!(
+            "{} {} {}: {}\n",
+            s(e, "ts"),
+            s(e, "type"),
+            s(e, "host"),
+            summary
+        ));
+    }
+    if total > DETAIL_EVENTS {
+        ev_out.push_str(&format!(
+            "({} older event(s) not shown)\n",
+            total - DETAIL_EVENTS
+        ));
+    }
+    out.push_str(&format!(
+        "events (newest {} of {total}):",
+        DETAIL_EVENTS.min(total)
+    ));
+    if ev_out.is_empty() {
+        out.push_str(" (none)\n");
+    } else {
+        out.push('\n');
+        for l in ev_out.lines() {
+            out.push_str(&format!("  {l}\n"));
+        }
+    }
+    out
+}
+
 fn line(ledger: &Ledger, p: &serde_yaml::Value) -> String {
     let id = ledger.id_of(p);
     let order = p
@@ -1740,6 +2081,8 @@ struct QueryOptions {
     implementer_tier: Option<String>,
     limit: usize,
     json: bool,
+    // ORDER 1081-gynk: blocking-counts only — the epic whose selector figure to reproduce.
+    epic: Option<String>,
 }
 
 impl Default for QueryOptions {
@@ -1753,6 +2096,7 @@ impl Default for QueryOptions {
             implementer_tier: None,
             limit: 20,
             json: false,
+            epic: None,
         }
     }
 }
@@ -1844,6 +2188,14 @@ fn parse_query_options(args: &[String]) -> Result<QueryOptions, String> {
                 }
                 options.json = true;
                 i += 1;
+            }
+            // ORDER 1081-gynk: blocking-counts only — sum one epic's rows.
+            "--epic" => {
+                if options.epic.is_some() {
+                    return Err("--epic may be specified only once".to_string());
+                }
+                options.epic = Some(value_after(i)?);
+                i += 2;
             }
             other => return Err(format!("unknown query constraint: {other}")),
         }
@@ -1990,7 +2342,7 @@ fn query_json_projection(packet: &serde_yaml::Value) -> serde_json::Value {
         "deliverable",
         "depends_on",
         // ORDER 1218-25z3. `must_ship` marks a row as REQUIRED IN THE NEXT CUT,
-        // and scripts/check-must-ship-rows.sh reads it from this projection.
+        // and scripts/lua/check-must-ship-rows.lua reads it from this projection.
         //
         // IT IS HERE RATHER THAN AS A TAG BECAUSE THE ALTERNATIVES WERE
         // MEASURED AND BLOCKED, not because a field was the first idea:
@@ -2010,7 +2362,7 @@ fn query_json_projection(packet: &serde_yaml::Value) -> serde_json::Value {
         // would report "no rows are marked" — the answer that looks like
         // success.
         "must_ship",
-        // ORDER 1443-qwpj. scripts/verify-closure.sh runs a packet's OWN
+        // ORDER 1443-qwpj. scripts/lua/verify-closure.lua runs a packet's OWN
         // closure command and compares the printed output — the acceptance
         // an orchestrator runs instead of reading a delegate's "met". It
         // needs the FOLDED closure (a set-field correction wins), and this
@@ -2072,7 +2424,7 @@ fn query_json_projection(packet: &serde_yaml::Value) -> serde_json::Value {
 ///   host linux,           requires linux-mutable   -> FALSE
 ///
 /// Separators are normalised because the fleet spells one role three ways:
-/// packets use hyphens, scripts/host-capability-probe.sh emits underscores,
+/// packets use hyphens, scripts/lua/host-capability-probe.lua emits underscores,
 /// and the worker skill's host table passes a bare platform.
 fn role_satisfies(requirement: &str, host_role: &str) -> bool {
     let req = requirement.trim().to_ascii_lowercase().replace('_', "-");
@@ -2083,6 +2435,152 @@ fn role_satisfies(requirement: &str, host_role: &str) -> bool {
     // A TOKEN boundary, not a bare prefix: `linux` must not satisfy a
     // requirement of `linuxfoo`, which a plain starts_with would allow.
     have.starts_with(&req) && have.as_bytes().get(req.len()) == Some(&b'-')
+}
+
+/// ORDER 632-retq, extracted by 1081-gynk: the batch selector's projection —
+/// ready + role + release + dependency-clear + unleased + not a split parent
+/// with an open slice — one row per packet,
+/// `rank \t release_target \t order \t packet_id \t urgency \t release`.
+/// `select-rows` prints it; `blocking-counts --epic` sums over it, so the two
+/// cannot disagree about which rows an epic has (the defect 1081-gynk names:
+/// a second reader of the same question returned a THIRD number).
+fn select_rows_projection(ledger: &Ledger, options: &QueryOptions) -> Vec<String> {
+    let mut rows = Vec::new();
+    // The terminal set is computed over the WHOLE ledger, not the
+    // role-filtered pool: a linux packet is frequently the thing a
+    // windows packet waits on.
+    let mut terminal: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for p in query_packets(ledger, None, None, None, None, &[], usize::MAX) {
+        let status = p
+            .get("status")
+            .and_then(serde_yaml::Value::as_str)
+            .unwrap_or("");
+        if matches!(status, "done" | "completed" | "obsoleted") {
+            terminal.insert(ledger.id_of(p).to_string());
+        }
+    }
+
+    // ORDER 726-cjb8. A packet that has been SPLIT is a criteria holder,
+    // not work — its slices are the claimable things. It stays `ready`
+    // so it can hold the criteria until the children close, and until
+    // this filter existed the selector kept offering the parent as the
+    // urgent pick forever. 606-bvnp was split into four ready children
+    // and was immediately re-offered as `urgent=` on the very next
+    // cycle, outranking its own slices because it is older and p0. Two
+    // other split parents sit `ready` in the ledger with the same
+    // latent behaviour.
+    //
+    // The parent is skipped only while a child is still OPEN. Once
+    // every named slice is terminal the parent becomes visible again,
+    // which is exactly when someone should look at it — to close it.
+    //
+    // split_into entries are prose ("722-hthz — name (slice a: ...)"),
+    // so child identity is tested by substring against the ids and
+    // order tokens of packets that are NOT terminal. A prose entry that
+    // names nothing open cannot hold the parent back.
+    let open_tokens: Vec<String> = query_packets(ledger, None, None, None, None, &[], usize::MAX)
+        .into_iter()
+        .filter(|p| !terminal.contains(&ledger.id_of(p).to_string()))
+        .flat_map(|p| {
+            let mut toks = vec![ledger.id_of(p).to_string()];
+            if let Some(o) = p.get("order") {
+                match o {
+                    serde_yaml::Value::Number(n) => toks.push(n.to_string()),
+                    serde_yaml::Value::String(s) => toks.push(s.clone()),
+                    _ => {}
+                }
+            }
+            toks
+        })
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    let matched = query_packets(
+        ledger,
+        Some("ready"),
+        options.role.as_deref(),
+        options.claimable_by.as_deref(),
+        options.release.as_deref(),
+        &options.tags,
+        if options.implementer_tier.is_some() {
+            usize::MAX
+        } else {
+            options.limit
+        },
+    );
+
+    let mut emitted_rows = 0usize;
+    for p in matched {
+        // ORDER 1832-5a9z: exact-tier pool (untagged = opus, the 1437 ruling).
+        if let Some(want) = options.implementer_tier.as_deref() {
+            let have = tillandsias_plan::tier_field(p, "implementer_tier")
+                .unwrap_or_else(|| "opus".to_string());
+            if have != want {
+                continue;
+            }
+            if emitted_rows >= options.limit {
+                break;
+            }
+        }
+        let id = ledger.id_of(p).to_string();
+        let deps: Vec<String> = p
+            .get("depends_on")
+            .and_then(serde_yaml::Value::as_sequence)
+            .map(|s| {
+                s.iter()
+                    .filter_map(|v| match v {
+                        serde_yaml::Value::String(s) => Some(s.clone()),
+                        serde_yaml::Value::Number(n) => Some(n.to_string()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !dependencies_are_clear(&deps, &terminal) {
+            continue;
+        }
+        if inspect_lease(&id).map(|l| l.is_active).unwrap_or(false) {
+            continue;
+        }
+        // Split parent with at least one open slice — see above.
+        if let Some(entries) = p.get("split_into").and_then(serde_yaml::Value::as_sequence) {
+            let has_open_child = entries.iter().any(|e| {
+                e.as_str().is_some_and(|s| {
+                    open_tokens
+                        .iter()
+                        .any(|t| t != &id && s.contains(t.as_str()))
+                })
+            });
+            if has_open_child {
+                continue;
+            }
+        }
+        let (rank, display) = urgency_rank_and_display(
+            p.get("priority").and_then(serde_yaml::Value::as_str),
+            p.get("kind").and_then(serde_yaml::Value::as_str),
+        );
+        let epic = p
+            .get("release_target")
+            .and_then(serde_yaml::Value::as_str)
+            .unwrap_or("UNGROUPED");
+        let order = p
+            .get("order")
+            .map(|v| match v {
+                serde_yaml::Value::Number(n) => n.to_string(),
+                serde_yaml::Value::String(s) => s.clone(),
+                _ => "?".into(),
+            })
+            .unwrap_or_else(|| "?".into());
+        let release = p
+            .get("desired_release")
+            .and_then(serde_yaml::Value::as_str)
+            .unwrap_or("?");
+        rows.push(format!(
+            "{rank}\t{epic}\t{order}\t{id}\t{display}\t{release}"
+        ));
+        emitted_rows += 1;
+    }
+    rows
 }
 
 /// ORDER 582-26mm + 606-e2hg. Filter the FOLDED ledger by status and
@@ -2161,7 +2659,7 @@ fn query_packets<'a>(
             //
             // SEPARATORS ARE NORMALISED because the fleet spells the same role
             // three ways: packets use hyphens (`linux-mutable`),
-            // scripts/host-capability-probe.sh emits underscores
+            // scripts/lua/host-capability-probe.lua emits underscores
             // (`linux_immutable`), and the worker skill's host table passes the
             // bare platform. Both spellings happened to give the right answer
             // here by coincidence of substring matching; folding `_` to `-`
@@ -3012,7 +3510,7 @@ fn read_query_vec(path: &Path) -> Vec<f32> {
 /// terminal — until the 650-dq6u ladder added the non-terminal `implemented`
 /// rung. From then on an honest non-terminal write emitted a fragment claiming
 /// completion in the event stream while the status channel said otherwise, and
-/// `check-fragment-status-loss.sh` refused it AFTER the write and AFTER a
+/// `check-fragment-status-loss.lua` refused it AFTER the write and AFTER a
 /// commit. It cost two cycles on this host inside one hour.
 fn evidence_event_shape(status: &str) -> (&'static str, String) {
     if tillandsias_plan::is_terminal_status(status) {
@@ -3099,7 +3597,7 @@ fn utc_now_iso() -> String {
 ///
 /// So the algorithm is duplicated ON PURPOSE and the DRIFT is what gets gated: the
 /// `metrics-log-path` subcommand below exposes this function's answer, and arm 1 of
-/// `scripts/test-metrics-log-path-agreement.sh` compares it against the shell rule's
+/// `scripts/lua/test-metrics-log-path-agreement.lua` compares it against the shell rule's
 /// answer for the same root. A divergence cannot land silently, which is the property
 /// the single-file rule was protecting. Keep the two in step, and change them together.
 pub fn metrics_default_log(basename: &str, repo_root: Option<&Path>) -> PathBuf {
@@ -3129,8 +3627,66 @@ pub fn metrics_default_log(basename: &str, repo_root: Option<&Path>) -> PathBuf 
     // ORDER 1966-ubsw: a gate's private fallback, as the shell rule honours it.
     match std::env::var_os("TILLANDSIAS_METRICS_FALLBACK_DIR") {
         Some(d) if !d.is_empty() => PathBuf::from(d).join(basename),
-        _ => PathBuf::from("/tmp").join(basename),
+        _ => fallback_tmp().join(basename),
     }
+}
+
+/// ORDER 2392-nuca. The directory the shell rule's `/tmp` names. Off Windows it is
+/// `/tmp`. On native Windows `PathBuf::from("/tmp")` is `<current drive>:\tmp`, while
+/// Git for Windows mounts its `/tmp` on the user temp dir (`usertemp`, i.e. `%TEMP%`,
+/// which is `std::env::temp_dir()`), so the writer and the shell reader named two
+/// different directories whose strings agreed. The printed answer maps this back to
+/// `/tmp` under msys (`metrics-log-path`), so the strings still agree.
+fn fallback_tmp() -> PathBuf {
+    if cfg!(windows) {
+        std::env::temp_dir()
+    } else {
+        PathBuf::from("/tmp")
+    }
+}
+
+/// The printed spelling of a resolved metrics path: under msys, a path inside the
+/// Windows temp dir is spelled through Git Bash's `/tmp` mount, as the shell rule
+/// prints it (2392-nuca); everything else goes through `shell_spelling`.
+fn printed_metrics_path(resolved: &Path, windows: bool, msys: bool, tmp: &Path) -> String {
+    if windows
+        && msys
+        && let Ok(rest) = resolved.strip_prefix(tmp)
+    {
+        let rest = shell_spelling(&rest.to_string_lossy(), true, false);
+        return if rest.is_empty() {
+            "/tmp".to_string()
+        } else {
+            format!("/tmp/{rest}")
+        };
+    }
+    shell_spelling(&resolved.to_string_lossy(), windows, msys)
+}
+
+/// ORDER 2387-x65b. The spelling the shell rule prints for the same path, so the
+/// writer's answer and the reader's compare equal as STRINGS (cycle-metrics.sh's
+/// 1096-p3tn split guard and the agreement fixture both do). On Windows
+/// `Path::join` adds backslashes, so the answer was `C:/<checkout>\.cache\metrics\x`
+/// and `/tmp\x` while the shell said `/c/<checkout>/.cache/metrics/x` and `/tmp/x`:
+/// one file, never equal. Only the PRINTED answer changes; the writer opens the
+/// same file either way. Pure, so all three regimes are testable on any host.
+fn shell_spelling(p: &str, windows: bool, msys: bool) -> String {
+    if !windows {
+        return p.to_string();
+    }
+    let s = p.replace('\\', "/");
+    if msys {
+        let b = s.as_bytes();
+        if b.len() >= 2
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && (b.len() == 2 || b[2] == b'/')
+        {
+            let rest = if b.len() > 2 { &s[2..] } else { "/" };
+            return format!("/{}{}", (b[0] as char).to_ascii_lowercase(), rest);
+        }
+    }
+    s
 }
 
 /// Find the checkout THIS BINARY came from — not the one the caller happens to
@@ -3272,6 +3828,57 @@ fn validator_surface_drift() -> Option<(String, String)> {
 /// compared mtimes against the whole crate and would have refused every mint
 /// after every rebase — the defect this row is about, reintroduced inside its
 /// own fix.
+/// ORDER 2152-u7s4: the highest order prefix named by a fragment FILE on trunk.
+/// Fragment names are `<YYYYMMDD>t<HHMMSS>z-<order>-<suffix>-<slug>.yaml`;
+/// names of any other shape (hash-named event fragments, README) are skipped.
+fn highest_prefix_in_fragment_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<u64> {
+    names
+        .into_iter()
+        .filter_map(|n| {
+            let base = n.rsplit('/').next()?;
+            let mut parts = base.splitn(4, '-');
+            let ts = parts.next()?;
+            let order = parts.next()?;
+            let suffix = parts.next()?;
+            parts.next()?;
+            let ts_ok = ts.len() == 16
+                && ts.as_bytes()[8] == b't'
+                && ts.ends_with('z')
+                && ts[..8].bytes().all(|b| b.is_ascii_digit());
+            let suffix_ok = suffix.len() == 4 && suffix.bytes().all(|b| b.is_ascii_alphanumeric());
+            // At most 6 digits: an EVENT fragment is `<ts>-<8-hex hash>-<host>`,
+            // and a hash that happens to be all digits with a 4-letter host
+            // (`-33163463-yoga-silverblue.yaml`) has exactly an order's shape.
+            if !(ts_ok && suffix_ok)
+                || order.is_empty()
+                || order.len() > 6
+                || !order.bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            order.parse::<u64>().ok()
+        })
+        .max()
+}
+
+/// The trunk ref to consult (TILLANDSIAS_NEXT_ORDER_TRUNK, default
+/// origin/linux-next) and the highest prefix its fragment names carry.
+/// None when git or the ref is unavailable — the caller keeps the local answer.
+fn next_order_trunk_highest() -> Option<(String, u64)> {
+    let trunk = std::env::var("TILLANDSIAS_NEXT_ORDER_TRUNK")
+        .unwrap_or_else(|_| "origin/linux-next".to_string());
+    let out = std::process::Command::new("git")
+        .args(["ls-tree", "--name-only", &trunk, "plan/index.d/"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    highest_prefix_in_fragment_names(text.lines()).map(|h| (trunk, h))
+}
+
 fn plan_binary_currency_complaint() -> Option<String> {
     let (embedded, current) = validator_surface_drift()?;
     let built = if embedded.is_empty() {
@@ -3289,8 +3896,8 @@ fn plan_binary_currency_complaint() -> Option<String> {
          The plan-only lane will refuse the fragment this identifier is for. \
          Rebuild first:\n  \
          cargo build --release -p tillandsias-plan\n  \
-         (or scripts/check-plan-binary-current.sh, which rebuilds and refreshes \
-         the installed copy; 1270-5mz8)\n\
+         (then scripts/check-plan-binary-current.sh to confirm it; that script \
+         measures and does not rebuild; 1270-5mz8, 2068-9789)\n\
          Refusing BEFORE minting on purpose: an identifier handed out by a binary \
          the lane will not accept costs a rebuild, a rebase and a re-push once the \
          row is written, instead of a rebuild now."
@@ -3331,7 +3938,7 @@ pub fn log_cli_usage(tool: &str, outcome: &str, latency_ms: u128) {
 /// MEASURED on macuahuitl 2026-08-18: 133ms per invocation, of which 132ms is
 /// that load. `capabilities`, which returns before it, costs 1ms.
 ///
-/// check-fragment-status-loss.sh calls all three once per fragment, so the
+/// check-fragment-status-loss.lua calls all three once per fragment, so the
 /// waste was 3 x 102 x 132ms ~= 40s on EVERY `./build.sh --check`, on every
 /// host. It crossed litmus:fragment-status-loss-attribution-shape's 30s step
 /// budget when the second and third channels landed (797-qm4t, 812-d45t) —
@@ -3390,7 +3997,7 @@ pub fn log_cli_usage(tool: &str, outcome: &str, latency_ms: u128) {
 /// fresh definition from a re-declaration without loading the ledger, and it
 /// must not load the ledger (it lives with the 816-kq2z fragment-only arms for
 /// the same 132ms reason). The discarded-declaration class is
-/// check-fragment-status-loss.sh's, not this one; the remedy text points at
+/// check-fragment-status-loss.lua's, not this one; the remedy text points at
 /// `set-field`, which writes the LWW channel.
 ///
 /// Returns the gap packet_ids, sorted and deduplicated.
@@ -3562,7 +4169,7 @@ fn host_verbs_dispatch(subcommand: &str, args: &[String]) {
 /// ORDER 1401-bcd7. What `json get --help` / `yaml get --help` print, so a
 /// jq-ratchet migration reads the surface instead of probing the binary for it.
 /// `{SUB}` is replaced with `json` or `yaml`. Every "refused" line names the
-/// reshape that stays inside the subset; scripts/test-json-get-help-names-its-subset.sh
+/// reshape that stays inside the subset; scripts/lua/test-json-get-help-names-its-subset.lua
 /// pins each line against what the parser actually accepts.
 const JSON_QUERY_HELP: &str = "\
 usage: tillandsias-plan {SUB} get [flags] <filter> [file...]
@@ -3742,7 +4349,8 @@ fn json_query_dispatch(subcommand: &str, args: &[String]) {
                 }
                 s
             } else {
-                match std::fs::read_to_string(src) {
+                match std::fs::read_to_string(&*tillandsias_plan::lua_predicate::host_path_str(src))
+                {
                     Ok(s) => s,
                     Err(e) => {
                         eprintln!("{subcommand} get: cannot read {src}: {e}");
@@ -4027,6 +4635,16 @@ fn yaml_read_dispatch(subcommand: &str, args: &[String]) {
             let mut failed = false;
             for file in files {
                 match std::fs::read_to_string(file) {
+                    // ORDER 1117-66qv. serde_yaml loads the EMPTY document as
+                    // `Null`, so a zero-byte file (a heredoc that never wrote)
+                    // used to answer `ok:yaml-loads` — the strongest verdict
+                    // this reader emits, for a file with nothing in it. Empty
+                    // is its own verdict, distinct from load failure and from
+                    // the valid empty document a writer could mean.
+                    Ok(text) if text.trim().is_empty() => {
+                        println!("blocked:yaml-empty:{file}: file is empty or whitespace only");
+                        failed = true;
+                    }
                     Ok(text) => match serde_yaml::from_str::<serde_yaml::Value>(&text) {
                         Ok(_) => println!("ok:yaml-loads:{file}"),
                         Err(err) => {
@@ -4210,7 +4828,7 @@ fn dispatch_fragment_only(subcommand: &str, args: &[String]) -> bool {
         }
         "carry-forward-check-batch" => {
             // ORDER 1500-gu5r. The per-file arm below, over many fragments in ONE
-            // process. scripts/check-carry-forward.sh used to spawn this binary
+            // process. scripts/check-carry-forward.sh (Lua since 2650-jz8m) used to spawn this binary
             // once per fragment (3,300+): 13 s on yoga, over the preflight door's
             // 5 s deadline. Same parse, same carry_forward_gaps, same verdict per
             // file; the caller reconstructs its counts and messages from these
@@ -4245,7 +4863,7 @@ fn dispatch_fragment_only(subcommand: &str, args: &[String]) -> bool {
             // adoption would reject essentially every fragment the fleet writes
             // tonight, and a gate that blocks everyone on its first night is
             // switched off within a day. The caller
-            // (scripts/check-carry-forward.sh) prints the advisory and exits 0;
+            // (scripts/lua/check-carry-forward.lua) prints the advisory and exits 0;
             // the promotion threshold is recorded there.
             //
             // Exit 3 on an unparseable fragment, identically to its three
@@ -4309,7 +4927,7 @@ fn dispatch_fragment_only(subcommand: &str, args: &[String]) -> bool {
                 std::process::exit(2);
             }
             // ORDER 1307-kic6. MULTI-PATH MODE, AND IT NEVER COLLAPSES A
-            // VERDICT. check-fragment-status-loss.sh called this once per
+            // VERDICT. check-fragment-status-loss.lua called this once per
             // fragment; on a host where a process spawn costs 134 ms that is
             // 1302 spawns for one of three passes. Handed every path at once it
             // is ONE spawn -- but only if a bad fragment among good ones is
@@ -4460,7 +5078,7 @@ fn dispatch_fragment_only(subcommand: &str, args: &[String]) -> bool {
             true
         }
         "fragment-terminal-events" => {
-            // ORDER 752-pst5. The closure-event pass of check-fragment-status-loss.sh
+            // ORDER 752-pst5. The closure-event pass of check-fragment-status-loss.lua
             // reads every fragment in plan/index.d and asks, per packet: does its
             // events block DECLARE a terminal `completed` event? The shell's old
             // answer was a line-grep with ad-hoc resets, and it could not tell an
@@ -4478,7 +5096,7 @@ fn dispatch_fragment_only(subcommand: &str, args: &[String]) -> bool {
             // are the sibling added-fragments-parse gate's job. That made
             // "this fragment declares no terminal events" and "this fragment
             // could not be read" the SAME answer to the caller: empty stdout,
-            // exit 0. The caller (check-fragment-status-loss.sh) additionally
+            // exit 0. The caller (check-fragment-status-loss.lua) additionally
             // sent stderr to /dev/null, so the note reached nobody and a
             // fragment carrying an undelivered closure passed the gate green.
             // Found when the 785-sqe6 fixture wrote `": "` into a summary,
@@ -4500,7 +5118,7 @@ fn dispatch_fragment_only(subcommand: &str, args: &[String]) -> bool {
             }
             // ORDER 1307-kic6. MULTI-PATH MODE, AND THE PER-FILE VERDICT IS THE
             // WHOLE POINT HERE. This subcommand's EXIT CODE is how
-            // check-fragment-status-loss.sh detects an unparseable fragment --
+            // check-fragment-status-loss.lua detects an unparseable fragment --
             // 787-f7dh exists because "declares no terminal events" and "could
             // not be read" were once the same answer. Batching 1302 fragments
             // into one process must therefore NOT collapse 1302 verdicts into
@@ -4997,6 +5615,59 @@ fn run_predicate_cli(args: &[String]) {
     }
 }
 
+/// Order 3001-ff4f: `roles check [--root D]`, and 3001-bef6: `roles render
+/// --harness H --facts FILE [--root D]`. Exit 0 for a valid or absent file, 1
+/// for a refused one, 2 for usage or unusable facts. `render` prints JSON, and
+/// the launch notes on stderr.
+fn run_roles(args: &[String]) -> ! {
+    use tillandsias_plan::{agent_roles, agent_roles_render};
+    let here = || {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        tillandsias_plan::branch_discipline::find_root(&cwd).unwrap_or(cwd)
+    };
+    let fail = |why: &str| -> ! {
+        eprintln!("{why}");
+        std::process::exit(2);
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (args, root) = match args[..] {
+        [ref rest @ .., "--root", root] => (rest.to_vec(), PathBuf::from(root)),
+        _ => (args, here()),
+    };
+    match args[..] {
+        ["check"] => {
+            let (out, code) = agent_roles::check(&root);
+            print!("{out}");
+            std::process::exit(code);
+        }
+        ["render", "--harness", harness, "--facts", file] => {
+            let facts = std::fs::read_to_string(file)
+                .map_err(|e| format!("facts: {file}: {e}"))
+                .and_then(|t| agent_roles_render::Facts::parse(&t, harness))
+                .unwrap_or_else(|why| fail(&why));
+            let roles = match agent_roles::load(&root) {
+                Ok(roles) => roles.unwrap_or_default(),
+                Err(refusal) => {
+                    eprintln!("{refusal}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(r) = agent_roles_render::render(&roles, harness, &facts) else {
+                fail(&format!("unknown harness: {harness}"));
+            };
+            for note in &r.notes {
+                eprintln!("{note}");
+            }
+            println!("{}", r.value);
+            std::process::exit(0);
+        }
+        _ => fail(
+            "usage: tillandsias-plan roles check [--root D]\n       \
+             tillandsias-plan roles render --harness H --facts FILE [--root D]",
+        ),
+    }
+}
+
 /// ORDER 1443-w79y — `discipline show [--json] | target --platform <p> |
 /// check-ref <ref>`, each accepting `--root <dir>` and `--seed <path>`.
 /// Every answer names its source, level and the rule's enforcement. Exit 0
@@ -5021,7 +5692,7 @@ fn run_run_verb(args: &[String]) -> ! {
     use tillandsias_plan::run_verb as rv;
     let usage = || -> ! {
         eprintln!(
-            "usage: tillandsias-plan run [--json] [--caller run|mcp] [--cwd P] [--env K=V]… [--timeout-ms N] [--capture-bytes N] [--stdin-file F] -- <argv…>\n\
+            "usage: tillandsias-plan run [--json] [--caller run|mcp] [--cwd P] [--env K=V]… [--env-profile NAME]… [--env-inherit NAME]… [--timeout-ms N] [--capture-bytes N] [--stdin-file F] -- <argv…>\n\
              \x20 argv is argv: there is no command-string form and no --shell.\n\
              \x20 --json prints one object (run_id,status,code,signal,ok,stdout,stderr,truncated,wall_ms,argv,policy) and\n\
              \x20 exits 0 whenever a child ran, 1 for a policy refusal, 4 for consent, 2 for usage.\n\
@@ -5030,6 +5701,8 @@ fn run_run_verb(args: &[String]) -> ! {
              \x20 --timeout-ms defaults to 300000 (300 s); a long run (a full gate) MUST pass its own, or 0 for none.\n\
              \x20 The child env is scrubbed: passed (when set) PATH HOME TMPDIR CARGO_TARGET_DIR XDG_RUNTIME_DIR\n\
              \x20 DBUS_SESSION_BUS_ADDRESS TILLANDSIAS_*; fixed LC_ALL=C LANG=C TZ=UTC; all else dropped (use --env K=V).\n\
+             \x20 --env-profile NAME / --env-inherit NAME pass named caller variables (child_env::ENV_INHERIT_PROFILES);\n\
+             \x20 a class-A name (loader, shell-init, program-naming, credential-shape) is refused declared or per call.\n\
              \x20 --caller names the door in the audit log: run (default) or mcp (project-info run_command).\n\
              \x20 A child the verb kills (the deadline) is timed_out on every locus. {}: on Windows a child\n\
              \x20 killed from OUTSIDE (MSYS kill) reads as exited with the MSYS code (2304 for SIGKILL), undecoded.",
@@ -5038,6 +5711,8 @@ fn run_run_verb(args: &[String]) -> ! {
         std::process::exit(2);
     };
     let mut spec = rv::RunSpec::new(Vec::new());
+    let mut env_profiles: Vec<String> = Vec::new();
+    let mut env_inherit: Vec<String> = Vec::new();
     let mut json = false;
     let mut caller = "run";
     let mut i = 0;
@@ -5094,6 +5769,10 @@ fn run_run_verb(args: &[String]) -> ! {
                 _ => usage(),
             },
             "--cwd" => spec.cwd = Some(PathBuf::from(v)),
+            // ORDER 2031-dwwy: the declared inherit layer, the same table and
+            // hard block as a script header's @env-profile / @env-inherit.
+            "--env-profile" => env_profiles.push(v.to_string()),
+            "--env-inherit" => env_inherit.push(v.to_string()),
             "--env" => {
                 let Some((k, val)) = v.split_once('=') else {
                     usage()
@@ -5125,13 +5804,28 @@ fn run_run_verb(args: &[String]) -> ! {
     if !saw_dd || spec.argv.is_empty() {
         usage();
     }
-    let outcome = rv::execute(&spec, caller);
+    let outcome = match tillandsias_plan::child_env::Declared::validate(&env_profiles, &env_inherit)
+    {
+        Ok((declared, notes)) => {
+            for n in notes {
+                eprintln!("{n}");
+            }
+            spec.declared = declared;
+            rv::execute(&spec, caller)
+        }
+        Err(r) => rv::RunOutcome::EnvRefused(r),
+    };
     if json {
         let (value, code) = rv::outcome_json(&spec, &outcome);
         println!("{value}");
         std::process::exit(code);
     }
     match outcome {
+        // A class-A name declared or set per call (2031-dwwy): named, never valued.
+        rv::RunOutcome::EnvRefused(r) => {
+            eprintln!("{}", r.lines());
+            std::process::exit(1);
+        }
         rv::RunOutcome::Refused(d) => {
             eprintln!("{}", d.token);
             if let Some(w) = &d.why {
@@ -5225,10 +5919,33 @@ fn run_classify_bash(args: &[String]) -> ! {
             if tool != "Bash" || cmd.is_empty() {
                 std::process::exit(0);
             }
-            let c = bp::classify(cmd, &ctx);
+            let mut c = bp::classify(cmd, &ctx);
+            // ORDER 2094-h3rq: a merge the words cannot judge is resolved
+            // through gh (fail closed). Only here, never in classify, which
+            // stays pure. `gh` is resolved on the hook process PATH, which
+            // a Bash command cannot change (no env override: one would let
+            // an agent point the lookup at a stub).
+            if c.verdict == bp::Verdict::Allow
+                && let Some(d) = bp::resolve_merges(cmd, "gh")
+            {
+                c = d;
+            }
             bp::log_decision(&ctx, cmd, c.verdict.as_str(), &c.rule, false);
             match c.verdict {
-                bp::Verdict::Allow => std::process::exit(0),
+                // ORDER 2065-baby (operator approval 2026-11-09): in a FORGE, a
+                // removal whose every target is inside a safe root is answered
+                // `allow`, so Claude Code's own deletion prompt does not stop
+                // it. Anything else stays silent and Claude Code decides.
+                bp::Verdict::Allow => {
+                    let roots = tillandsias_plan::safe_roots::SafeRoots::forge();
+                    if let Some(answer) =
+                        tillandsias_plan::safe_roots::hook_allow(ctx.host_kind, cmd, &cwd, &roots)
+                    {
+                        bp::log_decision(&ctx, cmd, "allow", "safe-root-removal", false);
+                        println!("{answer}");
+                    }
+                    std::process::exit(0);
+                }
                 bp::Verdict::Deny => {
                     eprintln!("{}", c.token);
                     if let Some(w) = &c.why {
@@ -5298,13 +6015,47 @@ fn run_policy(args: &[String]) -> ! {
     use tillandsias_plan::command_policy as cp;
     let usage = || -> ! {
         eprintln!(
-            "usage: tillandsias-plan policy eval [--host-kind bare-metal|forge|ci] [--regime interactive|gate|fixture|hook|relay] [--caller c] [--cwd dir] [--root dir] [--seed path] -- <argv...>\n       tillandsias-plan policy show [--root dir] [--seed path]\n       tillandsias-plan policy audit [--since 24h|7d|30m] [--caller c] [--root dir]\n       tillandsias-plan policy consent grant <soft-reset|hard-reset|workspace-destroy|force-push> [--ttl 30m] [--root dir] -- <argv...>   (the OPERATOR, on the host)\n       tillandsias-plan policy classify-bash --hook | --status | --command <cmd>"
+            "usage: tillandsias-plan policy eval [--host-kind bare-metal|forge|ci] [--regime interactive|gate|fixture|hook|relay] [--caller c] [--cwd dir] [--root dir] [--seed path] -- <argv...>\n       tillandsias-plan policy show [--root dir] [--seed path]\n       tillandsias-plan policy audit [--since 24h|7d|30m] [--caller c] [--root dir]\n       tillandsias-plan policy consent grant <soft-reset|hard-reset|workspace-destroy|force-push> [--ttl 30m] [--root dir] -- <argv...>   (the OPERATOR, on the host)\n       tillandsias-plan policy classify-bash --hook | --status | --command <cmd>\n       tillandsias-plan policy session-start --hook   (forge SessionStart: plan/resume.md's first section, or nothing)\n       tillandsias-plan policy host-kind   (read-only: the detected host kind and its evidence)"
         );
         std::process::exit(2);
     };
     let Some(verb) = args.first() else { usage() };
     if verb == "classify-bash" {
         run_classify_bash(&args[1..]);
+    }
+    // ORDER 3074-nr74 — `policy session-start --hook`: the forge SessionStart
+    // hook. Reads the hook JSON for cwd, finds the project root, and prints the
+    // additionalContext answer, or nothing (exit 0 either way: a start hook
+    // never blocks a session).
+    if verb == "session-start" {
+        let mut input = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+        let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+        let cwd = v
+            .get("cwd")
+            .and_then(|x| x.as_str())
+            .map(PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let root = tillandsias_plan::branch_discipline::find_root(&cwd).unwrap_or(cwd);
+        if let Some(answer) = tillandsias_plan::session_start::hook_json(&root) {
+            println!("{answer}");
+        }
+        std::process::exit(0);
+    }
+    // ORDER 2444-vn38 — `policy host-kind`: what the policy engine reads as
+    // this host's kind, and the evidence behind it (marker, launch record,
+    // container record, env), with a note for each piece it ignored. Read-only
+    // and override-free: it takes no argument at all, so no flag can make it
+    // print a kind the engine would not use. Exit 0.
+    if verb == "host-kind" {
+        if args.len() > 1 {
+            usage();
+        }
+        for line in cp::host_kind_report_here() {
+            println!("{line}");
+        }
+        std::process::exit(0);
     }
     // ORDER 1443-w9hf — `policy audit [--since 24h|7d|…] [--caller c] [--root dir]`:
     // one line per (rule_id, decision) with its count, then the total. With no
@@ -5425,6 +6176,7 @@ fn run_policy(args: &[String]) -> ! {
             regime: "interactive".into(),
             caller: "consent-grant".into(),
             env: Vec::new(),
+            script: None,
         };
         let d = cp::decide_loaded(&req, loaded.as_ref(), &load, &protected);
         if d.strictness != cp::Strictness::Consent || d.rule_id != class {
@@ -5543,6 +6295,7 @@ fn run_policy(args: &[String]) -> ! {
                 regime,
                 caller,
                 env: Vec::new(),
+                script: None,
             };
             let d = cp::decide_loaded(&req, loaded.as_ref(), &load, &protected);
             cp::audit_decision(&req, &d, None);
@@ -5819,7 +6572,36 @@ fn mcp_tool_alias(name: &str) -> Option<String> {
         .then_some(candidate)
 }
 
+/// ORDER 2451-7wm7. On Windows the C runtime opens stdout and stderr in TEXT
+/// mode, which rewrites every "\n" as "\r\n". Lua's `print`, `io.write` and
+/// `io.stdout` all write through C stdio, while this binary's own lines go
+/// through Rust's std::io, which writes bytes as given. So one stream carried
+/// both endings: measured on yolanda (msys) 2026-11-28, a decider's stdout was
+/// `x\r\n` (Lua print) then `ok:...\n` (verdict), and a consumer comparing
+/// lines (tests/script_run_helper.rs, 0/5 on Windows) saw a stray "\r". Binary
+/// mode makes the Lua side match. The CRT is linked statically
+/// (.cargo/config.toml +crt-static), so the vendored Lua shares this CRT's
+/// stdio and the mode set here is the mode Lua writes with. Stdin is left in
+/// text mode: io.lines() over Git's stdin relies on its "\r\n" folding.
+#[cfg(windows)]
+fn lua_stdio_binary_mode() {
+    unsafe extern "C" {
+        fn _setmode(fd: i32, mode: i32) -> i32;
+    }
+    const O_BINARY: i32 = 0x8000;
+    for fd in [1, 2] {
+        // SAFETY: _setmode takes a CRT file descriptor and a mode flag; fds 1
+        // and 2 always exist in a console or piped process. A -1 return (no
+        // such fd) leaves the stream as it was, which is the old behaviour.
+        unsafe {
+            _setmode(fd, O_BINARY);
+        }
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    lua_stdio_binary_mode();
     let start_time = std::time::Instant::now();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut index = PathBuf::from("plan/index.yaml");
@@ -5829,7 +6611,9 @@ fn main() {
         if args.is_empty() {
             usage();
         }
-        index = PathBuf::from(args.remove(0));
+        index = PathBuf::from(&*tillandsias_plan::lua_predicate::host_path_str(
+            &args.remove(0),
+        ));
         index_explicit = true;
     }
     if args.is_empty() {
@@ -5839,6 +6623,17 @@ fn main() {
     // `plan_next`, `methodology_ask`) can type that name here too.
     if let Some(canonical) = mcp_tool_alias(&args[0]) {
         args[0] = canonical;
+    }
+    // ORDER 2690-3msj. `--version` / `-V`: the conventional liveness probe the
+    // forge image build and its litmus run (`tillandsias-plan --version`).
+    // Touches nothing; prints the same identity as `build-id`.
+    if args[0] == "--version" || args[0] == "-V" {
+        println!(
+            "tillandsias-plan {}+{}",
+            env!("CARGO_PKG_VERSION"),
+            env!("TILLANDSIAS_PLAN_REVISION")
+        );
+        return;
     }
     let subcommand = args.first().cloned().unwrap_or_else(|| "none".to_string());
 
@@ -5870,6 +6665,14 @@ fn main() {
     // (that is how the outside-a-checkout negative control is driven).
     // ORDER 1437-3pj7 — a session's billed token spend from its transcript.
     // Early: it reads the harness transcript, never the ledger.
+    // ORDER 2115-jkdv — `lock run`: early, it never reads the ledger.
+    if args[0] == "lock" {
+        std::process::exit(tillandsias_plan::lock_run::main(&args[1..]));
+    }
+    // ORDER 2525-prow — `push-row`: the lane reads the ledger, this does not.
+    if args[0] == "push-row" {
+        std::process::exit(tillandsias_plan::push_row::main(&args[1..]));
+    }
     if args[0] == "session-tokens" {
         let mut since = std::env::var("TILLANDSIAS_CYCLE_START_TS")
             .ok()
@@ -5921,10 +6724,34 @@ fn main() {
     if args[0] == "discipline" {
         run_discipline(&args[1..], index_explicit.then_some(index.as_path()));
     }
+    // Order 3001-ff4f: early, like discipline: it reads one project file.
+    if args[0] == "roles" {
+        run_roles(&args[1..]);
+    }
     // ORDER 1443-isrk — the command policy evaluator. Early, like discipline: it
     // reads a seed and the host's evidence, never the ledger.
     if args[0] == "policy" {
         run_policy(&args[1..]);
+    }
+    // ORDER 2804-rvnj: early, like metrics-log-path: it reads no ledger, and a
+    // metrics write must never fail (or slow) the step it measures.
+    if args[0] == "metrics-emit" {
+        metrics_emit::run(&args[1..]);
+    }
+    // ORDER 2872-79zg: the dialect check, ported from Lua. Early: it reads
+    // the tree, never the ledger.
+    if args[0] == "check-bash-dialect" {
+        bash_dialect::run(&args[1..]);
+    }
+    // ORDER 2872-ntxp: the MO-FULL ledger check, ported from Lua. Early: it
+    // reads plan/mo-full-attestations.d and git, never the ledger index.
+    if args[0] == "check-mo-full-attestations" {
+        mo_full_attestations::run(&args[1..]);
+    }
+    // ORDER 2872-847h: the shell ratchet, ported from Lua. Early: it reads the
+    // tree and the floor files' git history, never the ledger.
+    if args[0] == "check-shell-ratchet" {
+        shell_ratchet::run(&args[1..]);
     }
     if args[0] == "metrics-log-path" {
         let base = args.get(1).map(String::as_str).unwrap_or("");
@@ -5933,11 +6760,14 @@ fn main() {
             std::process::exit(2);
         }
         let root = args.get(2).map(PathBuf::from);
-        emit(
-            metrics_default_log(base, root.as_deref())
-                .to_string_lossy()
-                .as_ref(),
-        );
+        let resolved = metrics_default_log(base, root.as_deref());
+        let msys = cfg!(windows) && std::env::var_os("MSYSTEM").is_some_and(|v| !v.is_empty());
+        emit(&printed_metrics_path(
+            &resolved,
+            cfg!(windows),
+            msys,
+            &fallback_tmp(),
+        ));
         return;
     }
 
@@ -6018,6 +6848,52 @@ fn main() {
                  absence (order 583-dv9n)."
             );
         }
+        return;
+    }
+
+    // 3073-dxh5: both run BEFORE the ledger loads. In a project with no
+    // plan/index.yaml (most forge projects) `build-id` exited 1 on the missing
+    // ledger, and the capability line reported a current binary as one that
+    // "cannot report which sources it was built from".
+    if args[0] == "build-id" {
+        // ORDER 984-i4k2. WHICH CODE IS THIS BINARY, as opposed to which
+        // subcommands does it have.
+        //
+        // The expert-capability skew line compares subcommand SETS, so a
+        // subcommand present in both the running binary and the checkout is
+        // invisible to it however much its behaviour changed. Measured
+        // 2026-09-03: four hosts' binaries predated 823e3ac0d and kept
+        // writing `append-event` output into plan/index.yaml rather than a
+        // fragment, while the skew line truthfully reported `skew=none`.
+        // Baked by build.rs from the sources actually compiled.
+        println!(
+            "{}+{}",
+            env!("CARGO_PKG_VERSION"),
+            env!("TILLANDSIAS_PLAN_REVISION")
+        );
+        return;
+    }
+    if args[0] == "source-revision" {
+        // The other half of the comparison: what a REBUILD from this
+        // checkout would bake. Same code as build.rs uses (one
+        // implementation, `include!`d there), so the two sides cannot
+        // drift into reporting skew forever or never.
+        let dir = args
+            .get(1)
+            .cloned()
+            .unwrap_or_else(|| "crates/tillandsias-plan".to_string());
+        let path = std::path::Path::new(&dir);
+        if !path.is_dir() {
+            eprintln!(
+                "error: source-revision needs the tillandsias-plan crate directory; '{dir}' is not a directory"
+            );
+            std::process::exit(2);
+        }
+        println!(
+            "{}+{}",
+            env!("CARGO_PKG_VERSION"),
+            source_revision::source_revision(path)
+        );
         return;
     }
 
@@ -6170,6 +7046,200 @@ fn main() {
     // reason `verify-answer` does: it serves the SPEC-INDEX corpus, not the
     // plan ledger, and a long-lived endpoint must come up in a checkout whose
     // plan/index.yaml is broken or absent.
+    // Hybrid lane Y2 (order 2677-iicq): the retrieve-only answer on the
+    // command line, for the forge-plan MCP's experts_retrieve tool and for any
+    // shell. Scored excerpts plus freshness as one JSON object; no chat call.
+    // Exit 0 with an answer (retrieved or a typed unsupported:), 2 on usage.
+    if args[0] == "ask" || args[0] == "pipeline" {
+        cmd_ask(&args, &index);
+        return;
+    }
+    // `experts-retrieve-exact` is the capability token for targeted queries
+    // (2886-v3eh) and dispatches as `experts-retrieve --mode exact`, so the
+    // declared token is a real subcommand (capabilities.txt contract, 569).
+    // ORDER 3073-mlsr: the project's lean-search service (and its lean-finder
+    // layer) as one judged JSON object, for the forge-plan MCP's
+    // mathlib_search tool. Exit 0 with an answer (hits or a typed status), 2 on usage.
+    if args[0] == "mathlib-search" {
+        const USAGE: &str = "usage: tillandsias-plan mathlib-search [--root <dir>] [--mode hybrid|name|vector|text] [--k N] [--goal <binders : statement>] <query...>";
+        let mut root = root_for(&index);
+        let (mut mode, mut k, mut goal, mut words) = (None, None, None, Vec::<String>::new());
+        let mut i = 1;
+        while i < args.len() {
+            let flag = args[i].as_str();
+            let value = args.get(i + 1).cloned();
+            match flag {
+                "--root" | "--mode" | "--k" | "--goal" => {
+                    i += 1;
+                    match flag {
+                        "--root" => root = value.map(PathBuf::from).unwrap_or(root),
+                        "--mode" => mode = value,
+                        "--k" => k = value,
+                        _ => goal = value,
+                    }
+                }
+                "--" => {}
+                w => words.push(w.to_string()),
+            }
+            i += 1;
+        }
+        let req = match tillandsias_plan::mathlib_tier::Search::new(
+            &words.join(" "),
+            mode.as_deref(),
+            k.as_deref(),
+            goal.as_deref(),
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("{e}\n{USAGE}");
+                std::process::exit(2);
+            }
+        };
+        println!("{}", tillandsias_plan::mathlib_tier::search(&root, &req));
+        return;
+    }
+    if args[0] == "experts-retrieve" || args[0] == "experts-retrieve-exact" {
+        let mut root = root_for(&index);
+        let mut index_dir: Option<String> = None;
+        let mut words: Vec<String> = Vec::new();
+        let (mut mode, mut max_results, mut expand) = (None, None, None);
+        if args[0] == "experts-retrieve-exact" {
+            mode = Some("exact".to_string());
+        }
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--root" => {
+                    i += 1;
+                    if let Some(r) = args.get(i) {
+                        root = PathBuf::from(r);
+                    }
+                }
+                "--index-dir" => {
+                    i += 1;
+                    index_dir = args.get(i).cloned();
+                }
+                // ORDER 2886-v3eh: targeted queries.
+                "--mode" => {
+                    i += 1;
+                    mode = args.get(i).cloned();
+                }
+                "--max-results" => {
+                    i += 1;
+                    max_results = args.get(i).cloned();
+                }
+                "--expand" => {
+                    i += 1;
+                    expand = args.get(i).cloned();
+                }
+                "--" => {}
+                w => words.push(w.to_string()),
+            }
+            i += 1;
+        }
+        const RETRIEVE_USAGE: &str = "usage: tillandsias-plan experts-retrieve [--root <dir>] [--index-dir <dir>] [--mode exact|survey] [--max-results N] [--expand section|chunk] <question...>";
+        let opts = match tillandsias_plan::pipeline::RetrieveOptions::parse(
+            mode.as_deref(),
+            max_results.as_deref(),
+            expand.as_deref(),
+        ) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("{e}\n{RETRIEVE_USAGE}");
+                std::process::exit(2);
+            }
+        };
+        let query = words.join(" ");
+        if query.trim().is_empty() {
+            eprintln!("{RETRIEVE_USAGE}");
+            std::process::exit(2);
+        }
+        let resolved = index_dir.or_else(tillandsias_plan::spec_index::resolve_dir);
+        // ORDER 2812-hm9s: a build in progress answers the typed not-ready.
+        if let Some(progress) = tillandsias_plan::spec_index::not_ready_for(resolved.as_deref()) {
+            println!(
+                "{}",
+                tillandsias_plan::spec_index::not_ready_json(&progress, &query)
+            );
+            return;
+        }
+        let dir = match resolved {
+            Some(d) => PathBuf::from(d),
+            None => {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "confidence": "unsupported",
+                        "answer": format!("unsupported: no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) — {}", tillandsias_plan::spec_index::no_index_remedy()),
+                        "query": query,
+                        "results": [],
+                    })
+                );
+                return;
+            }
+        };
+        let entry = match tillandsias_plan::spec_index::SpecIndexEntry::load_dir(&dir) {
+            Ok(e) => e,
+            Err(e) => {
+                println!(
+                    "{}",
+                    serde_json::json!({"confidence": "unsupported", "answer": format!("unsupported: {e}"), "query": query, "results": []})
+                );
+                return;
+            }
+        };
+        let cfg = tillandsias_plan::pipeline::GroundedConfig::from_env(root);
+        println!(
+            "{}",
+            tillandsias_plan::pipeline::run_retrieve_with(&entry, &cfg, &query, &opts)
+        );
+        return;
+    }
+
+    // ORDER 2685-jvp6: expand an excerpt id from experts-retrieve to its full
+    // chunk text, refusing (typed `stale:`) when the index has moved on.
+    if args[0] == "experts-expand" {
+        let mut index_dir: Option<String> = None;
+        let mut id: Option<String> = None;
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--index-dir" => {
+                    i += 1;
+                    index_dir = args.get(i).cloned();
+                }
+                "--" => {}
+                w => id = Some(w.to_string()),
+            }
+            i += 1;
+        }
+        let Some(id) = id else {
+            eprintln!("usage: tillandsias-plan experts-expand [--index-dir <dir>] <excerpt-id>");
+            std::process::exit(2);
+        };
+        let dir = match index_dir.or_else(tillandsias_plan::spec_index::resolve_dir) {
+            Some(d) => PathBuf::from(d),
+            None => {
+                println!(
+                    "{}",
+                    serde_json::json!({"confidence": "unsupported", "answer": "unsupported: no usable spec index", "id": id, "stale": false})
+                );
+                return;
+            }
+        };
+        match tillandsias_plan::spec_index::SpecIndexEntry::load_dir(&dir) {
+            Ok(entry) => println!(
+                "{}",
+                tillandsias_plan::pipeline::expand_excerpt(&entry, &id)
+            ),
+            Err(e) => println!(
+                "{}",
+                serde_json::json!({"confidence": "unsupported", "answer": format!("unsupported: {e}"), "id": id, "stale": false})
+            ),
+        }
+        return;
+    }
+
     if args[0] == "expert-serve" {
         let mut port: u16 = tillandsias_plan::expert_serve::DEFAULT_PORT;
         let mut root = root_for(&index);
@@ -6205,7 +7275,12 @@ fn main() {
         let cfg = tillandsias_plan::expert_serve::ServeConfig {
             port,
             root: root.clone(),
-            grounded: tillandsias_plan::pipeline::GroundedConfig::from_env(root),
+            // 2778-zczq: expert-serve's own model calls go through the Local
+            // Router on localhost:13306 when it answers, tagged lane=expert.
+            grounded: tillandsias_plan::pipeline::GroundedConfig {
+                router: tillandsias_plan::pipeline::RouterPolicy::Auto,
+                ..tillandsias_plan::pipeline::GroundedConfig::from_env(root)
+            },
             index_dir: None,
         };
         std::process::exit(tillandsias_plan::expert_serve::run_blocking(cfg));
@@ -6221,63 +7296,22 @@ fn main() {
         // the shell through the model so there is ONE ranking function.
         //
         // INPUT is one `<check-id> <weight> <pass|fail>` per line on
-        // stdin, which is what local-ci.sh already has in hand. Each
-        // check becomes an obligation: a PASS establishes
-        // PositivelyTested, a FAIL leaves it Absent.
-        //
-        // WHY PositivelyTested AND NOT THE TOP OF THE CHAIN, which is
-        // the honest part: a green check witnesses that a test passed.
-        // It says nothing about RuntimeObserved or EvidenceBundled, and
-        // scoring it as though it did would be the model agreeing with
-        // whatever the shell already believed. The numbers are
-        // UNCHANGED today because every weight is earned at exactly the
-        // bar a passing check reaches — so this wiring is verifiable
-        // against the previous behaviour rather than a silent
-        // re-definition of what percent_closed means.
-        use tillandsias_plan::obligation::{
-            ObligationState, Regime, SpecState, Weights, centicolon_function,
-        };
-        let mut state = SpecState::new();
-        let mut weights = Weights::new();
-        let mut malformed = 0usize;
-        let stdin = std::io::stdin();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match std::io::BufRead::read_line(&mut stdin.lock(), &mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            let t = line.trim();
-            if t.is_empty() {
-                continue;
-            }
-            let parts: Vec<&str> = t.split_whitespace().collect();
-            if parts.len() != 3 {
-                malformed += 1;
-                continue;
-            }
-            let Ok(w) = parts[1].parse::<u64>() else {
-                malformed += 1;
-                continue;
-            };
-            weights = weights.with(parts[0], w, ObligationState::PositivelyTested);
-            if parts[2] == "pass" {
-                state.set(parts[0], ObligationState::PositivelyTested);
-            }
-        }
-        // A MALFORMED LINE IS NOT A ZERO. Silently dropping it would
-        // shrink the denominator and RAISE the percentage, which is the
-        // direction nobody audits.
-        if malformed > 0 {
-            eprintln!(
-                "blocked:score-checks:malformed-input:{malformed} line(s) were not \
-                     `<id> <weight> <pass|fail>` — refusing rather than scoring a \
-                     partial denominator"
-            );
+        // stdin, which is what local-ci.sh already has in hand.
+        // obligation::score_checks turns each line into an obligation, and
+        // refuses input that has no score (order 2996-8ddx).
+        use tillandsias_plan::obligation::{Regime, score_checks};
+        let mut input = Vec::new();
+        if let Err(e) = std::io::Read::read_to_end(&mut std::io::stdin(), &mut input) {
+            eprintln!("blocked:score-checks:unreadable-input:{e}");
             std::process::exit(2);
         }
-        let score = centicolon_function(&state, &weights);
+        let score = match score_checks(&input) {
+            Ok(score) => score,
+            Err(why) => {
+                eprintln!("{why}");
+                std::process::exit(2);
+            }
+        };
         let regime = match &score.regime {
             Regime::Monotone => "monotone".to_string(),
             Regime::Broken(why) => format!("broken:{why}"),
@@ -6333,7 +7367,7 @@ fn main() {
                     };
                     eprintln!("stale:validator-surface built-from={built} checkout={cur}");
                     eprintln!(
-                        "  remedy: scripts/check-plan-binary-current.sh (rebuilds and refreshes the installed copy), or cargo build --release -p tillandsias-plan (1270-5mz8)"
+                        "  remedy: cargo build --release -p tillandsias-plan, then scripts/check-plan-binary-current.sh to confirm (it measures; it does not rebuild) (1270-5mz8, 2068-9789)"
                     );
                     std::process::exit(3);
                 }
@@ -6355,6 +7389,23 @@ fn main() {
             std::process::exit(4);
         }
         println!("{embedded}");
+        return;
+    }
+
+    // ORDER 2971-4pq2. `fold-at <rev> <out.yaml>`: a commit's folded ledger as
+    // one index file. Before the ledger load, which reads the worktree's.
+    if args[0] == "fold-at" {
+        let (Some(rev), Some(out)) = (args.get(1), args.get(2)) else {
+            usage()
+        };
+        let out = tillandsias_plan::lua_predicate::host_path_str(out);
+        let done = fragments::fold_at(&root_for(&index), rev)
+            .and_then(|doc| std::fs::write(&*out, doc).map_err(|e| format!("write {out}: {e}")));
+        if let Err(e) = done {
+            eprintln!("could-not-run:fold-at: {e}");
+            std::process::exit(3);
+        }
+        println!("ok:fold-at:{rev}");
         return;
     }
 
@@ -6430,6 +7481,12 @@ fn main() {
         return;
     }
 
+    // ORDER 2937-xdxy. The background project embed: never blocks the forge
+    // or the experts (fail-soft; exit 0 = complete, 3 = stopped early).
+    if args[0] == "project-embed" {
+        std::process::exit(tillandsias_plan::project_embed::cli(&args[1..]));
+    }
+
     // ORDER 547. The whole-spec RAG corpus (openspec/specs + cheatsheets +
     // methodology) is a DIFFERENT corpus from the plan ledger, so — like
     // `methodology` — these run before (and independently of) the ledger load.
@@ -6458,6 +7515,13 @@ fn main() {
         // envelope would stamp the reader's own HEAD onto spans it never read
         // there, which is a worse lie than no stamp at all.
         let mut corpus_commit: Option<String> = None;
+        // ORDER 2934-qdpy: spec-index --project indexes the whole project
+        // (source by symbol, plan rows, manifests, a forge tier) with a
+        // per-directory coverage report; --prev <dir> reuses unchanged files.
+        let mut project = false;
+        let mut prev: Option<PathBuf> = None;
+        // ORDER 2937-xdxy: the git checkout whose log orders source by recency.
+        let mut repo: Option<PathBuf> = None;
         let mut k = 8usize;
         let mut i = 1;
         while i < args.len() {
@@ -6504,6 +7568,15 @@ fn main() {
                     i += 1;
                     corpus_commit = args.get(i).cloned();
                 }
+                "--project" => project = true,
+                "--prev" => {
+                    i += 1;
+                    prev = args.get(i).map(PathBuf::from);
+                }
+                "--repo" => {
+                    i += 1;
+                    repo = args.get(i).map(PathBuf::from);
+                }
                 "--k" => {
                     i += 1;
                     if let Some(v) = args.get(i) {
@@ -6527,6 +7600,55 @@ fn main() {
                 if let Err(e) = std::fs::create_dir_all(&out_dir) {
                     eprintln!("error: cannot create {}: {e}", out_dir.display());
                     std::process::exit(1);
+                }
+                if project {
+                    let t0 = std::time::Instant::now();
+                    let mut pc = tillandsias_plan::project_corpus::chunk_project_corpus(
+                        &root,
+                        prev.as_deref(),
+                    );
+                    // 2937-xdxy: the project queue in value order (prose
+                    // first, source newest-first, then tests, then the rest).
+                    let repo = repo
+                        .clone()
+                        .or_else(|| root.join(".git").exists().then(|| root.clone()));
+                    let recency = tillandsias_plan::project_corpus::file_recency(
+                        &root,
+                        repo.as_deref(),
+                        pc.chunks[pc.base_count..].iter().map(|c| c.path.as_str()),
+                    );
+                    tillandsias_plan::project_corpus::order_by_value(&mut pc, &recency);
+                    if let Err(e) = tillandsias_plan::project_corpus::write_outputs(&pc, &out_dir) {
+                        eprintln!("error: write {}: {e}", out_dir.display());
+                        std::process::exit(1);
+                    }
+                    // 2937-xdxy: the entry is born reporting its queue pending.
+                    let queue = &pc.chunks[pc.base_count.min(pc.chunks.len())..];
+                    if let Err(e) = tillandsias_plan::project_embed::write_progress(
+                        &out_dir,
+                        &tillandsias_plan::project_embed::initial_progress(queue),
+                    ) {
+                        eprintln!("error: write {}: {e}", out_dir.display());
+                        std::process::exit(1);
+                    }
+                    // The coverage report goes to stderr: the build log.
+                    for l in pc.coverage_lines() {
+                        eprintln!("{l}");
+                    }
+                    let bytes: usize = pc.chunks.iter().map(|c| c.text.len()).sum();
+                    eprintln!(
+                        "coverage:total chunks={} files={} reused_files={} text_bytes={bytes} ms={}",
+                        pc.chunks.len(),
+                        pc.files.len(),
+                        pc.reused_files,
+                        t0.elapsed().as_millis()
+                    );
+                    println!(
+                        "spec-index: {} chunks -> {}",
+                        pc.chunks.len(),
+                        out_dir.join("chunks.jsonl").display()
+                    );
+                    return;
                 }
                 let chunks = spec::chunk_corpus(&root);
                 let chunks_path = out_dir.join("chunks.jsonl");
@@ -6656,7 +7778,7 @@ fn main() {
                 // index (ONE index load, not one per question), and emit the
                 // signals plus the verdict of the floor-only rule and the
                 // current (env/default) rule, one TSV row per question.
-                // scripts/refusal-calibration/measure-margin-bands.sh drives
+                // scripts/lua/measure-margin-bands.lua drives
                 // it and reduces the rows to confusion counts.
                 let (Some(dir), Some(qf)) = (index_dir, questions) else {
                     eprintln!(
@@ -6680,20 +7802,34 @@ fn main() {
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
                 };
-                let model = std::env::var("TILLANDSIAS_EMBED_MODEL")
-                    .ok()
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| marker(".model"))
-                    .unwrap_or_else(|| "nomic-embed-text".to_string());
-                let query_prefix = if marker(".prefix").is_some() {
-                    "search_query: "
-                } else {
-                    ""
-                };
+                // 2693-masq: the index's .model names the embedder (as
+                // run_retrieve and resolve_embed_pair do, #2217): the query
+                // prefix and the floor must belong to the model that wrote
+                // the vectors. The env only fills in for a markerless index.
                 let base = std::env::var("TILLANDSIAS_EMBED_ENDPOINT")
                     .ok()
                     .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "http://127.0.0.1:11434/v1".to_string());
+                    .unwrap_or_else(|| "http://localhost:11434/v1".to_string());
+                // 2844-7aax: the fallback follows the backend (a Lemonade
+                // endpoint gets a Lemonade id), and an ollama name against
+                // Lemonade is refused by name rather than sent to 404.
+                let requested = marker(".model").or_else(|| {
+                    std::env::var("TILLANDSIAS_EMBED_MODEL")
+                        .ok()
+                        .filter(|s| !s.is_empty())
+                });
+                let model = tillandsias_plan::spec_index::embed_model_for_endpoint(
+                    &base,
+                    requested.as_deref(),
+                )
+                .unwrap_or_else(|refusal| {
+                    eprintln!("error: {refusal} (endpoint {base})");
+                    std::process::exit(1);
+                });
+                let query_prefix = tillandsias_plan::spec_index::query_prefix_for(
+                    &model,
+                    marker(".prefix").as_deref(),
+                );
                 let text = std::fs::read_to_string(&qf).unwrap_or_else(|e| {
                     eprintln!("error: read {}: {e}", qf.display());
                     std::process::exit(1);
@@ -7605,52 +8741,16 @@ fn main() {
                 removed
             );
         }
-        "build-id" => {
-            // ORDER 984-i4k2. WHICH CODE IS THIS BINARY, as opposed to which
-            // subcommands does it have.
-            //
-            // The expert-capability skew line compares subcommand SETS, so a
-            // subcommand present in both the running binary and the checkout is
-            // invisible to it however much its behaviour changed. Measured
-            // 2026-09-03: four hosts' binaries predated 823e3ac0d and kept
-            // writing `append-event` output into plan/index.yaml rather than a
-            // fragment, while the skew line truthfully reported `skew=none`.
-            // Baked by build.rs from the sources actually compiled.
-            println!(
-                "{}+{}",
-                env!("CARGO_PKG_VERSION"),
-                env!("TILLANDSIAS_PLAN_REVISION")
-            );
-            return;
-        }
-        "source-revision" => {
-            // The other half of the comparison: what a REBUILD from this
-            // checkout would bake. Same code as build.rs uses (one
-            // implementation, `include!`d there), so the two sides cannot
-            // drift into reporting skew forever or never.
-            let dir = args
-                .get(1)
-                .cloned()
-                .unwrap_or_else(|| "crates/tillandsias-plan".to_string());
-            let path = std::path::Path::new(&dir);
-            if !path.is_dir() {
-                eprintln!(
-                    "error: source-revision needs the tillandsias-plan crate directory; '{dir}' is not a directory"
-                );
-                std::process::exit(2);
-            }
-            println!(
-                "{}+{}",
-                env!("CARGO_PKG_VERSION"),
-                source_revision::source_revision(path)
-            );
-            return;
-        }
         "next-order" => {
             // ORDER 1287-h6qn output (2): refuse to mint from a binary the lane
             // will refuse. Checked BEFORE any parsing, so a stale binary cannot
-            // hand out a token even on the flag paths.
+            // hand out a token even on the flag paths. ORDER 2527-pbin: when
+            // asked to, rebuild and let the fresh binary mint; otherwise refuse.
             if let Some(complaint) = plan_binary_currency_complaint() {
+                if let Some(code) = surface_root().and_then(|r| self_rebuild::rebuild_and_rerun(&r))
+                {
+                    std::process::exit(code);
+                }
                 eprintln!("{complaint}");
                 std::process::exit(3);
             }
@@ -7753,6 +8853,30 @@ fn main() {
             // ORDER 1874-4sqt: the token comes FIRST. It used to print after
             // the report below, so in a terminal it was the last line under a
             // list of rows; `--quiet` drops the report and leaves the token.
+            // ORDER 2152-u7s4 (yoga, 2026-11-21): the mint read only THIS checkout's
+            // fold, so a checkout behind trunk minted a prefix trunk already
+            // carried (2149 after 2149-3zy5 had landed). With no explicit
+            // prefix, also read the FRAGMENT NAMES on trunk — one `git ls-tree`,
+            // no blobs — and mint above the higher of the two. An unreadable
+            // trunk leaves the local answer unchanged.
+            let prefix = match prefix {
+                Some(p) => Some(p),
+                None => {
+                    let local = tillandsias_plan::allocate::highest_prefix(&ledger);
+                    match next_order_trunk_highest() {
+                        Some((trunk_ref, remote)) if remote > local => {
+                            if !args.iter().any(|a| a == "--quiet") {
+                                eprintln!(
+                                    "next-order: {trunk_ref} carries prefix {remote}, above this \
+                                     checkout's {local}; minting above trunk (2152-u7s4). Fetch to see those rows."
+                                );
+                            }
+                            Some(remote + 1)
+                        }
+                        _ => None,
+                    }
+                }
+            };
             match tillandsias_plan::allocate::mint_batch(&ledger, prefix, count) {
                 Ok(tokens) => {
                     for t in tokens {
@@ -7765,10 +8889,13 @@ fn main() {
                 }
             }
             if !args.iter().any(|a| a == "--quiet") {
+                // 1874-4sqt wrote this advisory. It cites no order of its own:
+                // a real token beside the minted one gets copied as the new
+                // packet's order (1903-sj5t).
                 eprintln!(
                     "next-order: the suffix is random on every call, so repeated calls \
                  return different suffixes for the same prefix; that is expected. \
-                 Use one token per packet (1874-4sqt)."
+                 Use one token per packet."
                 );
                 let since_flag = args
                     .iter()
@@ -7877,6 +9004,20 @@ fn main() {
                 );
                 std::process::exit(1);
             }
+            // ORDER 1903-sj5t — one order token on two packet_ids is a misfile:
+            // every by-order verb (status, set-field, append-event) then
+            // resolves to whichever packet it meets first.
+            let duplicate_orders = ledger.duplicate_order_tokens();
+            for d in &duplicate_orders {
+                eprintln!("refused:duplicate-order: {d}");
+            }
+            if strict_fragments && !duplicate_orders.is_empty() {
+                eprintln!(
+                    "refusing (--strict-fragments): {} order token(s) name more than one packet_id (1903-sj5t)",
+                    duplicate_orders.len()
+                );
+                std::process::exit(1);
+            }
             // 686-7qcm — the invisible-block report. A dependent waiting on a
             // PARKED packet (implemented / needs_clarification / blocked /
             // failed) is otherwise silently stuck: `ready` skips it and
@@ -7913,7 +9054,7 @@ fn main() {
             // can branch on, and refuses only under `--strict-fragments`, which
             // the surfaces that genuinely cannot tolerate a partial corpus turn
             // on for themselves. The author-side diff-scoped gate
-            // (698-7n6q / check-added-fragments-parse.sh) keeps its job of
+            // (698-7n6q / check-added-fragments-parse.lua) keeps its job of
             // stopping the fragment at whoever wrote it.
             let skipped = ledger.skipped_fragments();
             for bad in skipped {
@@ -7938,9 +9079,15 @@ fn main() {
             // build on a file they did not write. `--strict-fragments` arms the
             // refusal for callers that cannot tolerate a partial write.
             let dropped = tillandsias_plan::fragments::overlay_coverage_gaps(&index);
+            // ORDER 2509-qibr: a pending capability row is named apart and is not a
+            // loss, so one joining host does not refuse every host's plan push.
+            let mut dropped_entries = 0usize;
             for (path, gaps) in &dropped {
                 for gap in gaps {
-                    emit(&format!("dropped-entry: {}: {gap}", path.display()));
+                    let pending = tillandsias_plan::fragments::gap_is_pending(gap);
+                    dropped_entries += usize::from(!pending);
+                    let kind = if pending { "pending" } else { "dropped" };
+                    emit(&format!("{kind}-entry: {}: {gap}", path.display()));
                 }
             }
             // ORDER 920-eqjr. A fragment the fold can read NOTHING from is the
@@ -7983,7 +9130,6 @@ fn main() {
             // one is repaired by fixing a parse error, the other by rewriting an
             // entry the fold cannot use, and a reader who confuses them repairs
             // the wrong thing.
-            let dropped_entries: usize = dropped.iter().map(|(_, g)| g.len()).sum();
             if skipped.is_empty() && dropped_entries == 0 {
                 // `emit`, not `println!`: this line is routinely piped
                 // (litmus:parked-blocks-visibility-shape does `check | grep -q`),
@@ -8060,7 +9206,7 @@ fn main() {
             // string EQUALITY, nothing cleverer. It catches the re-filing class
             // (a finding written twice in the same words) and nothing else.
             // Stated as its own predicate token so a reader can never mistake
-            // it for semantic sameness — see scripts/check-arrival-routing.sh.
+            // it for semantic sameness — see scripts/lua/check-arrival-routing.lua.
             //
             // NEWLY DEFINED is decided by `origin_source_of`, not by the
             // fragment text: a `packets:` entry that RE-declares an existing
@@ -8653,6 +9799,107 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 }
             }
         }
+        // ORDER 2806-gfdp — a row FILED at in_progress is a claim, so it meets
+        // the same WIP limit set-field enforces (1367-2sbc). The plan-only
+        // lane and the gate pass the fragments a push ADDS; see wip_over_limit.
+        "wip-check-added" => {
+            let frag_dir = fragments::fragment_dir(&index);
+            let (cap, cap_source) = wip_limit_of(&index);
+            let mut added: Vec<(String, String, String)> = Vec::new(); // (pid, order, host)
+            for path in &args[1..] {
+                let Ok(text) = std::fs::read_to_string(path) else {
+                    eprintln!("could-not-run:wip-check-added:unreadable:{path}");
+                    std::process::exit(2);
+                };
+                let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+                    continue;
+                };
+                let Some(pkts) = doc.get("packets").and_then(|v| v.as_sequence()) else {
+                    continue;
+                };
+                for pk in pkts {
+                    if pk.get("status").and_then(|v| v.as_str()) != Some("in_progress") {
+                        continue;
+                    }
+                    let Some(pid) = pk.get("packet_id").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let order = pk
+                        .get("order")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(pid)
+                        .to_string();
+                    // The claiming host: the fold's own lease (as set-field reads it), else
+                    // the row's own `claimed` event, else nothing to count against.
+                    let host = ledger
+                        .status_lease_of(pid)
+                        .map(|(h, _)| h.to_string())
+                        .or_else(|| {
+                            pk.get("events")
+                                .and_then(|e| e.as_sequence())
+                                .and_then(|ev| {
+                                    ev.iter().rev().find_map(|e| {
+                                        (e.get("type").and_then(|t| t.as_str()) == Some("claimed"))
+                                            .then(|| {
+                                                e.get("host")
+                                                    .and_then(|h| h.as_str())
+                                                    .map(str::to_string)
+                                            })
+                                            .flatten()
+                                    })
+                                })
+                        });
+                    if let Some(h) = host
+                        && claim_story_of(&ledger, &frag_dir, pid).is_none()
+                        && pk.get("story").is_none()
+                    {
+                        added.push((pid.to_string(), order, h));
+                    }
+                }
+            }
+            let added_pids: std::collections::BTreeSet<&str> =
+                added.iter().map(|a| a.0.as_str()).collect();
+            let mut held: std::collections::BTreeMap<String, Vec<String>> =
+                std::collections::BTreeMap::new();
+            for p in &ledger.packets {
+                let Some(pid) = str_field(p, "packet_id") else {
+                    continue;
+                };
+                if added_pids.contains(pid) || str_field(p, "status") != Some("in_progress") {
+                    continue;
+                }
+                let Some((h, _)) = ledger.status_lease_of(pid) else {
+                    continue;
+                };
+                if claim_story_of(&ledger, &frag_dir, pid).is_some() {
+                    continue;
+                }
+                held.entry(h.to_string())
+                    .or_default()
+                    .push(str_field(p, "order").unwrap_or(pid).to_string());
+            }
+            let refusals = wip_over_limit(&held, &added, cap);
+            if refusals.is_empty() {
+                println!(
+                    "ok:wip-check-added:{} added in_progress row(s) within the limit {cap}",
+                    added.len()
+                );
+                return;
+            }
+            for (host, n, orders) in &refusals {
+                println!(
+                    "refused:wip-check-added:wip-limit:{n}/{cap} — {host} would hold {n} in_progress packet(s) outside a story: {} (2806-gfdp; the limit is {cap}, from {cap_source}).",
+                    orders.join(", ")
+                );
+            }
+            eprintln!(
+                "  why: a row filed directly at in_progress is a claim, and set-field refuses a claim past the WIP limit (1367-2sbc)"
+            );
+            eprintln!(
+                "  remedy: file the row at ready and claim it with set-field once a held packet is terminal or released (set-field --over-wip \"<why>\" records an override)"
+            );
+            std::process::exit(1);
+        }
         "status" => {
             let Some(reference) = args.get(1) else {
                 usage()
@@ -8678,6 +9925,19 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                         std::process::exit(1);
                     }
                 }
+                return;
+            }
+            // ORDER 1386-xht9. `--detail` prints what a CLAIMER must read first:
+            // the bare status line said only order/status/slug, so every claim
+            // fell back to reading the fragment file for its most important read.
+            // Folded values, each capped, the effective next_action (the same
+            // reader as `next-action`), and the newest events by ts.
+            if args.get(2).map(String::as_str) == Some("--detail") {
+                let Some(p) = ledger.resolve(reference) else {
+                    eprintln!("error: {}", unresolved_reason(&ledger, reference));
+                    std::process::exit(1);
+                };
+                print!("{}", status_detail(&line(&ledger, p), p));
                 return;
             }
             match ledger.resolve(reference) {
@@ -8956,6 +10216,50 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                     }
                 }
             }
+            // ORDER 1081-gynk criterion 1: `--epic E` reproduces the selector's
+            // frontier `blocking=` for one epic in ONE command. It sums these
+            // per-packet counts over the epic's rows of the SAME projection
+            // select-rows prints (select_rows_projection, never a re-derived
+            // query: a raw query_packets returned rows=23 blocking=10 against the
+            // frontier's 8/9, a third number). Pass the selector's own options:
+            //   blocking-counts --epic E --claimable-by <role> [--release V] --limit 400
+            // What the selector does that this cannot, said in the output: it
+            // may drop rows afterwards (tier floor, tools, accelerators the host lacks).
+            if let Some(epic) = options.epic.as_deref() {
+                let mut rows = 0usize;
+                let mut sum = 0usize;
+                for row in select_rows_projection(&ledger, &options) {
+                    let cols: Vec<&str> = row.split('\t').collect();
+                    if cols.get(1).copied() != Some(epic) {
+                        continue;
+                    }
+                    rows += 1;
+                    sum += cols
+                        .get(3)
+                        .and_then(|id| counts.get(*id))
+                        .copied()
+                        .unwrap_or(0);
+                }
+                emit(&format!(
+                    "epic\t{epic}\tpackets={rows}\tblocking={}\tblocking_sum={sum}",
+                    sum.min(10)
+                ));
+                emit(
+                    "  (blocking = the sum of each row's ready dependents, capped at 10, as the \
+                     selector's frontier line prints it; blocking_sum is uncapped. Rows are \
+                     select-rows' projection with these same options; the selector may then drop \
+                     rows its host cannot take (the tier floor, a missing tool or accelerator), \
+                     which this does not apply: its packets= and blocking= are then at most these, \
+                     and equal whenever packets= is)",
+                );
+                if scanned == options.limit {
+                    emit(&format!(
+                        "  (dependent scan stopped at --limit {}: a SAMPLE — the selector passes --limit 400)",
+                        options.limit
+                    ));
+                }
+                return;
+            }
             for (id, n) in counts {
                 emit(&format!("{id}	{n}"));
             }
@@ -9003,142 +10307,8 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 }
             }
 
-            // The terminal set is computed over the WHOLE ledger, not the
-            // role-filtered pool: a linux packet is frequently the thing a
-            // windows packet waits on.
-            let mut terminal: std::collections::BTreeSet<String> =
-                std::collections::BTreeSet::new();
-            for p in query_packets(&ledger, None, None, None, None, &[], usize::MAX) {
-                let status = p
-                    .get("status")
-                    .and_then(serde_yaml::Value::as_str)
-                    .unwrap_or("");
-                if matches!(status, "done" | "completed" | "obsoleted") {
-                    terminal.insert(ledger.id_of(p).to_string());
-                }
-            }
-
-            // ORDER 726-cjb8. A packet that has been SPLIT is a criteria holder,
-            // not work — its slices are the claimable things. It stays `ready`
-            // so it can hold the criteria until the children close, and until
-            // this filter existed the selector kept offering the parent as the
-            // urgent pick forever. 606-bvnp was split into four ready children
-            // and was immediately re-offered as `urgent=` on the very next
-            // cycle, outranking its own slices because it is older and p0. Two
-            // other split parents sit `ready` in the ledger with the same
-            // latent behaviour.
-            //
-            // The parent is skipped only while a child is still OPEN. Once
-            // every named slice is terminal the parent becomes visible again,
-            // which is exactly when someone should look at it — to close it.
-            //
-            // split_into entries are prose ("722-hthz — name (slice a: ...)"),
-            // so child identity is tested by substring against the ids and
-            // order tokens of packets that are NOT terminal. A prose entry that
-            // names nothing open cannot hold the parent back.
-            let open_tokens: Vec<String> =
-                query_packets(&ledger, None, None, None, None, &[], usize::MAX)
-                    .into_iter()
-                    .filter(|p| !terminal.contains(&ledger.id_of(p).to_string()))
-                    .flat_map(|p| {
-                        let mut toks = vec![ledger.id_of(p).to_string()];
-                        if let Some(o) = p.get("order") {
-                            match o {
-                                serde_yaml::Value::Number(n) => toks.push(n.to_string()),
-                                serde_yaml::Value::String(s) => toks.push(s.clone()),
-                                _ => {}
-                            }
-                        }
-                        toks
-                    })
-                    .filter(|t| !t.is_empty())
-                    .collect();
-
-            let matched = query_packets(
-                &ledger,
-                Some("ready"),
-                options.role.as_deref(),
-                options.claimable_by.as_deref(),
-                options.release.as_deref(),
-                &options.tags,
-                if options.implementer_tier.is_some() {
-                    usize::MAX
-                } else {
-                    options.limit
-                },
-            );
-
-            let mut emitted_rows = 0usize;
-            for p in matched {
-                // ORDER 1832-5a9z: exact-tier pool (untagged = opus, the 1437 ruling).
-                if let Some(want) = options.implementer_tier.as_deref() {
-                    let have = tillandsias_plan::tier_field(p, "implementer_tier")
-                        .unwrap_or_else(|| "opus".to_string());
-                    if have != want {
-                        continue;
-                    }
-                    if emitted_rows >= options.limit {
-                        break;
-                    }
-                }
-                let id = ledger.id_of(p).to_string();
-                let deps: Vec<String> = p
-                    .get("depends_on")
-                    .and_then(serde_yaml::Value::as_sequence)
-                    .map(|s| {
-                        s.iter()
-                            .filter_map(|v| match v {
-                                serde_yaml::Value::String(s) => Some(s.clone()),
-                                serde_yaml::Value::Number(n) => Some(n.to_string()),
-                                _ => None,
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if !dependencies_are_clear(&deps, &terminal) {
-                    continue;
-                }
-                if inspect_lease(&id).map(|l| l.is_active).unwrap_or(false) {
-                    continue;
-                }
-                // Split parent with at least one open slice — see above.
-                if let Some(entries) = p.get("split_into").and_then(serde_yaml::Value::as_sequence)
-                {
-                    let has_open_child = entries.iter().any(|e| {
-                        e.as_str().is_some_and(|s| {
-                            open_tokens
-                                .iter()
-                                .any(|t| t != &id && s.contains(t.as_str()))
-                        })
-                    });
-                    if has_open_child {
-                        continue;
-                    }
-                }
-                let (rank, display) = urgency_rank_and_display(
-                    p.get("priority").and_then(serde_yaml::Value::as_str),
-                    p.get("kind").and_then(serde_yaml::Value::as_str),
-                );
-                let epic = p
-                    .get("release_target")
-                    .and_then(serde_yaml::Value::as_str)
-                    .unwrap_or("UNGROUPED");
-                let order = p
-                    .get("order")
-                    .map(|v| match v {
-                        serde_yaml::Value::Number(n) => n.to_string(),
-                        serde_yaml::Value::String(s) => s.clone(),
-                        _ => "?".into(),
-                    })
-                    .unwrap_or_else(|| "?".into());
-                let release = p
-                    .get("desired_release")
-                    .and_then(serde_yaml::Value::as_str)
-                    .unwrap_or("?");
-                emit(&format!(
-                    "{rank}\t{epic}\t{order}\t{id}\t{display}\t{release}"
-                ));
-                emitted_rows += 1;
+            for row in select_rows_projection(&ledger, &options) {
+                emit(&row);
             }
         }
         "query" => {
@@ -9284,6 +10454,105 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             // confidence=exact with a citation `verify-answer` refused.
             emit_verified_envelope(envelope, &root, ledger.skipped_fragments());
         }
+        "disk-preflight" => {
+            use tillandsias_plan::disk_preflight as dp;
+            let mut repo = PathBuf::from(".");
+            let mut target: Option<PathBuf> = None;
+            let (mut l0, mut dry) = (false, false);
+            let (mut floor, mut cargo_target, mut worktrees) = (None, None, true);
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--repo" | "--target" if i + 1 < args.len() => {
+                        let v = PathBuf::from(&args[i + 1]);
+                        if args[i] == "--repo" {
+                            repo = v
+                        } else {
+                            target = Some(v)
+                        }
+                        i += 1;
+                    }
+                    "--floor-gib" if i + 1 < args.len() => {
+                        let Ok(n) = args[i + 1].parse::<u64>() else {
+                            eprintln!(
+                                "disk-preflight: --floor-gib wants whole GiB, got {:?}",
+                                args[i + 1]
+                            );
+                            std::process::exit(2);
+                        };
+                        floor = Some(n << 30);
+                        i += 1;
+                    }
+                    "--cargo-target" if i + 1 < args.len() => {
+                        cargo_target = Some(PathBuf::from(&args[i + 1]));
+                        i += 1;
+                    }
+                    "--no-worktrees" => worktrees = false,
+                    "--l0" => l0 = true,
+                    "--dry-run" => dry = true,
+                    other => {
+                        eprintln!(
+                            "usage: tillandsias-plan disk-preflight [--repo D] [--target D] [--l0] [--floor-gib N] [--cargo-target D] [--no-worktrees] [--dry-run] (unknown {other:?})"
+                        );
+                        std::process::exit(2);
+                    }
+                }
+                i += 1;
+            }
+            let target = target.unwrap_or_else(|| repo.clone());
+            let Some(wts) = dp::list_worktrees(&repo) else {
+                println!("refused:disk-preflight:not-a-repo:{}", repo.display());
+                std::process::exit(2);
+            };
+            let wts = if worktrees { wts } else { Vec::new() };
+            // 2329-9etw: the regenerable cache before anybody's worktree.
+            if let Some(ct) = cargo_target.or_else(|| dp::cargo_target_of(&repo)) {
+                let limit = dp::space_of(&target)
+                    .map(|s| floor.unwrap_or_else(|| dp::threshold(s.total, l0)))
+                    .unwrap_or(0);
+                let pruned =
+                    dp::prune_incremental(&ct, &target, limit, dry, || dp::space_of(&target));
+                if let Some(line) = dp::prune_line(&ct, &pruned, dry) {
+                    println!("{line}");
+                }
+            }
+            let out = dp::run_to(
+                floor,
+                &wts,
+                l0,
+                || dp::space_of(&target),
+                |p| {
+                    if dry {
+                        println!("would-evict:{}", p.display());
+                        true
+                    } else {
+                        dp::remove_worktree(&repo, p)
+                    }
+                },
+            );
+            for p in match &out {
+                dp::Outcome::Ok { evicted, .. } | dp::Outcome::DiskLow { evicted, .. } if !dry => {
+                    evicted.as_slice()
+                }
+                _ => &[],
+            } {
+                println!("evicted:{}", p.display());
+            }
+            // ORDER 2675-4mm8: a worktree holding another was kept; name both.
+            if let dp::Outcome::Ok { kept_nested, .. } | dp::Outcome::DiskLow { kept_nested, .. } =
+                &out
+            {
+                for (parent, child) in kept_nested {
+                    println!("kept:nested:{}:holds:{}", parent.display(), child.display());
+                }
+            }
+            println!("{}", dp::verdict(&target, &out));
+            std::process::exit(if matches!(out, dp::Outcome::Ok { .. }) {
+                0
+            } else {
+                1
+            });
+        }
         "decompose" => {
             // ORDER 920-pxg6. LLM-based adversarial query decomposition.
             // The model generates the adversarial variants — no regex.
@@ -9342,81 +10611,6 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                     std::process::exit(1);
                 }
             }
-        }
-        "pipeline" | "ask" => {
-            // ORDER 920-pxg6. The grounded pipeline's CLI front-end — the
-            // SAME `run_grounded` expert-serve calls (one pipeline, two
-            // front-ends). Emits the ratified envelope: cited, or the typed
-            // refusal. The pre-920-pxg6 skeleton — no retrieval, hardcoded
-            // validated:true/confidence:0.5/citations:[], and a
-            // Freshness::for_corpus stamp that presented this process's HEAD
-            // as the frame of an index it never read — is deleted; freshness
-            // now comes from the resolved index entry itself (801-g9nn).
-            // --domain <name> filters retrieval to one corpus domain.
-            // ORDER 1823-4kwh: `ask` is the same arm under the name the shell
-            // front-ends call, plus --root (their checkout) and `--` (a
-            // question that starts with a dash stays a question).
-            let mut domain: Option<String> = None;
-            let mut root_override: Option<PathBuf> = None;
-            let mut query_parts = Vec::new();
-            let mut i = 1;
-            while i < args.len() {
-                if args[i] == "--" {
-                    query_parts.extend(args[i + 1..].iter().cloned());
-                    break;
-                } else if args[i] == "--domain" && i + 1 < args.len() {
-                    domain = Some(args[i + 1].clone());
-                    i += 2;
-                } else if args[i] == "--root" && i + 1 < args.len() {
-                    root_override = Some(PathBuf::from(&args[i + 1]));
-                    i += 2;
-                } else {
-                    query_parts.push(args[i].clone());
-                    i += 1;
-                }
-            }
-            let query = query_parts.join(" ");
-            if query.trim().is_empty() {
-                usage();
-            }
-            let root = match root_override {
-                Some(r) => r.canonicalize().unwrap_or(r),
-                None => root_for(&index),
-            };
-            // EXIT 0 EVEN WHEN UNSUPPORTED, like `answer`: the MCP wrapper
-            // runs under `set -e` and the envelope IS the signal. Only the
-            // runtime substrate failing to come up is a hard error.
-            let unknown_freshness = || {
-                tillandsias_plan::answer::Freshness::new(
-                    "unknown".to_string(),
-                    "unknown".to_string(),
-                )
-            };
-            let envelope = match tillandsias_plan::spec_index::SpecIndexEntry::load() {
-                Err(e) => tillandsias_plan::answer::Envelope::unsupported(e, unknown_freshness()),
-                Ok(entry) => match tillandsias_plan::lua_runtime::create_shared_runtime(&root) {
-                    Err(e) => tillandsias_plan::answer::Envelope::unsupported(
-                        format!("the Lua tier/trim/collect scripts failed to load: {e}"),
-                        unknown_freshness(),
-                    ),
-                    Ok(shared_rt) => {
-                        let rt_handle = tokio::runtime::Runtime::new().unwrap_or_else(|e| {
-                            eprintln!("error: tokio runtime init failed: {e}");
-                            std::process::exit(1);
-                        });
-                        let mut cfg =
-                            tillandsias_plan::pipeline::GroundedConfig::from_env(root.clone());
-                        cfg.inference.domain = domain;
-                        rt_handle.block_on(tillandsias_plan::pipeline::run_grounded(
-                            &shared_rt, &entry, &cfg, &query,
-                        ))
-                    }
-                },
-            };
-            // Envelope-level frame stamps (default citation commit = the
-            // entry frame) were already applied inside run_grounded, BEFORE
-            // this emit path's HEAD default — spec-envelope's 801-g9nn rule.
-            emit_verified_envelope(envelope, &root, &[]);
         }
         "coord" => cmd_coord(&args, &index, &ledger),
         "next" => {
@@ -10129,6 +11323,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 "--value-file",
                 "--story",
                 "--over-wip",
+                "--agent",
             ];
             const BOOL_FLAGS: &[&str] = &["--append", "--replace", "--backfill"];
 
@@ -10152,7 +11347,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                                  \n\
                                  set-field accepts:\n\
                                    with a value: --ts --host --reason --evidence --reopen-evidence --value-file\n\
-                                                 --story --over-wip\n\
+                                                 --story --over-wip --agent\n\
                                    on their own: --append --replace --backfill\n\
                                  \n\
                                  For long prose use --value-file <path>, so no shell ever sees the text."
@@ -10177,6 +11372,13 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             // this reason; set-field offering only a positional <value> is what
             // pushed long-form writes through shell quoting in the first place,
             // and a long-form field is where a mangled value does the most harm.
+            // ORDER 2525-prow: optional, and held to append-event's grammar.
+            let agent = args.iter().any(|a| a == "--agent").then(|| {
+                writer_agent_from(flagged("--agent"), None).unwrap_or_else(|msg| {
+                    eprintln!("{msg}");
+                    std::process::exit(2);
+                })
+            });
             let value_file = flagged("--value-file");
             if let Some(ref vf) = value_file {
                 if positional.len() > 2 {
@@ -10629,6 +11831,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 body.push_str(&format!("      ts: \"{ts}\"\n"));
                 body.push_str(&format!("      host: {host}\n"));
                 body.push_str(&format!("      summary: {}", prose_block_scalar(&note, 8)));
+                let body = fragments::with_agent(&body, agent.as_deref());
                 if let Err(e) = std::fs::write(&path, body) {
                     eprintln!("error: write {}: {e}", path.display());
                     std::process::exit(1);
@@ -10669,7 +11872,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 //
                 // plan/long-running.md is a filtered view of ACTIVE multi_cycle
                 // packets, so a terminal packet must leave it.
-                // check-long-running-view.sh enforces that correctly — but it runs
+                // check-long-running-view.lua enforces that correctly — but it runs
                 // inside the gate (build.sh), so the refusal fires for WHOEVER LANDS
                 // NEXT. Measured 2026-09-15: completing 330 left its row behind, and
                 // the fleet-wide land block was paid for by yoga, who had to prove
@@ -10730,7 +11933,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                                 "error: '{order}' is multi_cycle and still listed in {view_path}, which is a filtered view of ACTIVE multi_cycle packets."
                             );
                             eprintln!(
-                                "       Remove its row in the SAME COMMIT as this status change (the wording check-long-running-view.sh uses)."
+                                "       Remove its row in the SAME COMMIT as this status change (the wording check-long-running-view.lua uses)."
                             );
                             eprintln!(
                                 "       Refused here rather than at land time, where the cost falls on whoever lands next rather than on you (1211-q9bm)."
@@ -10907,7 +12110,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 // from then on an honest `--evidence "..."` on a non-terminal
                 // rung emitted a fragment claiming completion in the event
                 // stream while the status channel said otherwise —
-                // check-fragment-status-loss.sh (correctly) refused it, AFTER
+                // check-fragment-status-loss.lua (correctly) refused it, AFTER
                 // the write and AFTER a commit, and its remedy text describes
                 // the other violation class. It cost two cycles on this host in
                 // one hour before being fixed here.
@@ -10925,13 +12128,14 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             }
             let body =
                 fragments::set_field_fragment_body(&pid, &field, &value, &ts, &host, &event_blocks);
+            let body = fragments::with_agent(&body, agent.as_deref());
             let body = match claim_story {
                 Some(ref st) => fragments::with_claim_story(&body, st),
                 None => body,
             };
             // ORDER 1458-8y85. A DELIBERATE --replace of long-form prose writes
             // an acknowledgement into its own bytes: the sha256 of the exact
-            // folded value it read and replaced. check-append-vs-origin-fold.sh
+            // folded value it read and replaced. check-append-vs-origin-fold.lua
             // (1261-bn7v) admits the drop only when that hash equals ORIGIN's
             // current fold of the field, so "I read these lines and drop them"
             // is distinguishable from "I never saw them" (a peer's newer append
@@ -11989,6 +13193,25 @@ fn read_prose_source(path: &str) -> std::io::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn next_order_reads_prefixes_from_trunk_fragment_names() {
+        // 2152-u7s4: the names trunk carried when yoga was handed 2149 again.
+        let names = [
+            "plan/index.d/20261121t033905z-2149-3zy5-demucs-spec-trace-yoga.yaml",
+            "plan/index.d/20261120t200452z-2118-tnut-declared-inputs-gate-roster-lenovinha.yaml",
+            "plan/index.d/20261119t232820z-39e5e025-calmecacpilli.yaml",
+            // An event fragment whose hash is all digits, from a 4-letter host.
+            "plan/index.d/20260928t130215z-33163463-yoga-silverblue.yaml",
+            "plan/index.d/README.md",
+            "plan/index.d/99999999-not-a-fragment.yaml",
+        ];
+        assert_eq!(super::highest_prefix_in_fragment_names(names), Some(2149));
+        assert_eq!(
+            super::highest_prefix_in_fragment_names(["plan/index.d/README.md"]),
+            None
+        );
+    }
+
     use super::role_satisfies;
 
     /// ORDER 1745-ntuq. A binary under checkout A's target, run from worktree B,
@@ -12068,7 +13291,7 @@ mod tests {
     }
 
     /// The fleet spells one role three ways — packets hyphenate,
-    /// host-capability-probe.sh underscores, the skill passes a bare platform.
+    /// host-capability-probe.lua underscores, the skill passes a bare platform.
     /// Agreement must be deliberate rather than a coincidence of substring
     /// matching.
     #[test]
@@ -12285,7 +13508,7 @@ mod tests {
     /// 696-6byc. A non-terminal ladder rung written with `--evidence` must NOT
     /// emit a terminal event: doing so makes the fragment claim completion in
     /// the event stream while its status channel says otherwise, which
-    /// check-fragment-status-loss.sh refuses — after the write, after a commit.
+    /// check-fragment-status-loss.lua refuses — after the write, after a commit.
     #[test]
     fn evidence_event_type_follows_the_status_being_written() {
         let (ty, prefix) = evidence_event_shape("implemented");
@@ -12616,7 +13839,8 @@ mod tests {
     #[test]
     fn a_status_entry_is_a_lease_whatever_the_reason_text_says() {
         // Same temp-dir idiom the sibling fold tests use; no dev-dependency.
-        let dir = std::env::temp_dir().join(format!("tilland-lease-{}", std::process::id()));
+        let dir =
+            tillandsias_plan::test_scratch::path(format!("tilland-lease-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("tempdir");
         let index = dir.join("index.yaml");
@@ -13004,7 +14228,8 @@ mod tests {
     /// actually fires, which is what this pins.
     #[test]
     fn a_failing_envelope_is_downgraded_to_unsupported_naming_the_violations() {
-        let dir = std::env::temp_dir().join(format!("tilland-523-sv-{}", std::process::id()));
+        let dir =
+            tillandsias_plan::test_scratch::path(format!("tilland-523-sv-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("mk root");
         let fresh = Freshness::new("deadbeef".to_string(), "2026-07-29T00:00:00Z".to_string());
@@ -13081,7 +14306,8 @@ mod tests {
 
     #[test]
     fn citation_root_is_carried_and_derivable() {
-        let dir = std::env::temp_dir().join(format!("tilland-523-cr-{}", std::process::id()));
+        let dir =
+            tillandsias_plan::test_scratch::path(format!("tilland-523-cr-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("plan")).expect("mk plan dir");
         std::fs::write(
@@ -13616,5 +14842,128 @@ owned_files:
         // unable to ADD a scalar field that does not exist yet.
         let p = packet();
         assert!(!field_is_list(&p, "verifiable_closure"));
+    }
+}
+
+#[cfg(test)]
+mod shell_spelling_tests_2387_x65b {
+    use super::shell_spelling;
+
+    #[test]
+    fn unix_is_identity() {
+        assert_eq!(shell_spelling(r"/a\b/c", false, false), r"/a\b/c");
+    }
+
+    #[test]
+    fn windows_native_uses_forward_slashes() {
+        assert_eq!(
+            shell_spelling(r"C:/r\.cache\metrics\x.jsonl", true, false),
+            "C:/r/.cache/metrics/x.jsonl"
+        );
+        assert_eq!(shell_spelling(r"/tmp\x.jsonl", true, false), "/tmp/x.jsonl");
+    }
+
+    #[test]
+    fn msys_uses_the_shell_drive_form() {
+        assert_eq!(
+            shell_spelling(r"C:/r\.cache\metrics\x.jsonl", true, true),
+            "/c/r/.cache/metrics/x.jsonl"
+        );
+        assert_eq!(shell_spelling(r"/tmp\x.jsonl", true, true), "/tmp/x.jsonl");
+        assert_eq!(shell_spelling("D:", true, true), "/d/");
+    }
+}
+
+#[cfg(test)]
+mod printed_metrics_path_tests_2392_nuca {
+    use super::printed_metrics_path;
+    use std::path::Path;
+
+    #[test]
+    fn msys_spells_the_temp_dir_through_the_tmp_mount() {
+        let tmp = Path::new(r"C:\Users\u\AppData\Local\Temp");
+        assert_eq!(
+            printed_metrics_path(&tmp.join("x.jsonl"), true, true, tmp),
+            "/tmp/x.jsonl"
+        );
+    }
+
+    #[test]
+    fn native_windows_prints_the_real_dir_and_unix_is_unchanged() {
+        let tmp = Path::new(r"C:\Users\u\AppData\Local\Temp");
+        assert_eq!(
+            printed_metrics_path(&tmp.join("x.jsonl"), true, false, tmp),
+            "C:/Users/u/AppData/Local/Temp/x.jsonl"
+        );
+        assert_eq!(
+            printed_metrics_path(Path::new("/tmp/x.jsonl"), false, false, Path::new("/tmp")),
+            "/tmp/x.jsonl"
+        );
+    }
+
+    #[test]
+    fn a_checkout_path_is_not_mistaken_for_temp() {
+        let tmp = Path::new(r"C:\Users\u\AppData\Local\Temp");
+        assert_eq!(
+            printed_metrics_path(Path::new(r"C:/r\.cache\metrics\x.jsonl"), true, true, tmp),
+            "/c/r/.cache/metrics/x.jsonl"
+        );
+    }
+}
+
+#[cfg(test)]
+mod status_detail_tests {
+    use super::*;
+
+    fn row(yaml: &str) -> serde_yaml::Value {
+        serde_yaml::from_str(yaml).expect("test yaml parses")
+    }
+
+    #[test]
+    fn prints_every_claim_field_and_names_absent_ones() {
+        let p = row(
+            "title: T\nowned_files: [a.rs, b.lua]\nunscoreable: |\n  why it cannot be scored\nexit_criteria:\n  - one\n",
+        );
+        let d = status_detail("1-abcd\tready\tslug", &p);
+        assert!(d.starts_with("1-abcd\tready\tslug\n"), "{d}");
+        assert!(d.contains("title:\n  T\n"), "{d}");
+        assert!(d.contains("owned_files:\n  - a.rs\n  - b.lua\n"), "{d}");
+        assert!(
+            d.contains("unscoreable:\n  why it cannot be scored\n"),
+            "{d}"
+        );
+        assert!(d.contains("exit_criteria:\n  - one\n"), "{d}");
+        assert!(d.contains("verifiable_closure: (none)\n"), "{d}");
+        assert!(d.contains("events (newest 0 of 0): (none)\n"), "{d}");
+    }
+
+    #[test]
+    fn events_are_newest_first_and_capped_in_count() {
+        let mut y = String::from("title: T\nevents:\n");
+        for i in 0..7 {
+            y.push_str(&format!(
+                "  - {{type: note, ts: \"2026-11-2{i}T00:00:00Z\", host: h, summary: \"n{i}\"}}\n"
+            ));
+        }
+        let d = status_detail("h", &row(&y));
+        let first = d.find("n6").expect("newest shown");
+        let second = d.find("n5").expect("second newest shown");
+        assert!(first < second, "newest first: {d}");
+        assert!(
+            !d.contains(": n1\n") && !d.contains(": n0\n"),
+            "older beyond the cap are not shown: {d}"
+        );
+        assert!(
+            d.contains("events (newest 5 of 7):") && d.contains("(2 older event(s) not shown)"),
+            "{d}"
+        );
+    }
+
+    #[test]
+    fn a_long_field_is_truncated_and_says_so() {
+        let long = "x".repeat(DETAIL_FIELD_CAP + 50);
+        let d = status_detail("h", &row(&format!("title: {long}\n")));
+        assert!(d.contains("…[truncated at 1200 chars"), "{d}");
+        assert!(!d.contains(&long), "the whole value is not printed");
     }
 }

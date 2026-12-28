@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: once-check-cheatsheet-refs-is-lua-decide-whether-check-ripgrep-available-and-the-rg-row-of-check-host-tools-spec-are-still-a-host-gate-prerequisite
+    field: status
+    value: completed
+    ts: "2026-12-09T09:46:20Z"
+    host: linux
+
+events:
+  - packet_id: once-check-cheatsheet-refs-is-lua-decide-whether-check-ripgrep-available-and-the-rg-row-of-check-host-tools-spec-are-still-a-host-gate-prerequisite
+    event:
+      type: completed
+      ts: "2026-12-09T09:46:20Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 945102d3bf5bc929828431183b361594b4d529fb (PR #2166 merge) + check-host-tools ok:host-tools:linux:gate:4 present; test-host-tools.sh rc 0
+  - packet_id: once-check-cheatsheet-refs-is-lua-decide-whether-check-ripgrep-available-and-the-rg-row-of-check-host-tools-spec-are-still-a-host-gate-prerequisite
+    event:
+      type: note
+      ts: "2026-12-09T09:46:20Z"
+      host: linux
+      summary: |-
+        closed after merge: rg is not a host gate prerequisite; check-ripgrep-available.lua and the rg SPEC row removed; forge image still ships rg

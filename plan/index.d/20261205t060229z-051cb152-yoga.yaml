@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: headless-podman-unix-streams
+    field: status
+    value: completed
+    ts: "2026-12-05T06:02:29Z"
+    host: yoga
+
+events:
+  - packet_id: headless-podman-unix-streams
+    event:
+      type: completed
+      ts: "2026-12-05T06:02:29Z"
+      host: yoga
+      summary: |-
+        status 'completed' with evidence_refs: 569c1f0f1 audit (SC-12/SC-13 grep+awk scans PASS on crates/tillandsias-headless/src; SC-14 output met via CloudflareLoginStored control-socket notify, 679-rp9m) + operator ruling 2026-12-05 via macuahuitl-fedora
+  - packet_id: headless-podman-unix-streams
+    event:
+      type: note
+      ts: "2026-12-05T06:02:29Z"
+      host: yoga
+      summary: |-
+        closed on criteria 1, 2, 6 per operator ruling; 3-5 retired as superseded

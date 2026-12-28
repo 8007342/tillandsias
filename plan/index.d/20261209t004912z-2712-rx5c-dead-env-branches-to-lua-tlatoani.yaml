@@ -1,0 +1,20 @@
+packets:
+  - packet_id: port-check-dead-env-branches-to-lua
+    order: 2712-rx5c
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, deslop]
+    estimated_hours: 3
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:dead-env-branches-fixture"
+    owned_files: [scripts/check-dead-env-branches.sh, scripts/lua/check-dead-env-branches.lua, scripts/lua/test-dead-env-branches.lua, scripts/local-ci.sh]
+    title: |
+      Port scripts/check-dead-env-branches.sh (the 829-dkuc dead-env-branch sweep detector) to Lua, with every reader in the same PR
+    context: |
+      Ported 2026-12-09 on tlatoanis-macbook-air. On the real tree the Lua and the .sh print the same report line (total=761 unassigned=313 dead=39) and byte-identical findings and evidence on stderr. Each grep is a direct argv call; the pipes' post-processing and the Rust statement/setter joins are in Lua. The report line is unchanged (local-ci matches it) and is followed by one closing verdict the runner allows (ok:/violation:, the .sh's exit codes). The --self-test keeps all 14 controls; test-dead-env-branches.lua runs it plus a mutant (Rust nonempty-default exclusion removed) that the self-test catches.
+    exit_criteria:
+      - the .sh is deleted and every caller runs the .lua
+      - the self-test keeps its controls and a mutant arm catches a removed exclusion

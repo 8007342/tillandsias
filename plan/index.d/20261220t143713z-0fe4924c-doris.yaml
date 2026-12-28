@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: an-integrated-gpu-that-becomes-container-usable-reports-accel-class-workstation-gpu-which-tells-agents-larger-models-are-cheap-here-so-the-vocabulary-needs-an-integrated-gpu-class
+    field: status
+    value: in_progress
+    ts: "2026-12-20T14:37:13Z"
+    host: doris
+
+events:
+  - packet_id: an-integrated-gpu-that-becomes-container-usable-reports-accel-class-workstation-gpu-which-tells-agents-larger-models-are-cheap-here-so-the-vocabulary-needs-an-integrated-gpu-class
+    event:
+      type: note
+      ts: "2026-12-20T14:37:13Z"
+      host: doris
+      summary: |-
+        Claimed by doris-windows: an integrated-gpu class keyed on the memory model the probe already records; the agent-facing definition goes up for the operator's wording OK.

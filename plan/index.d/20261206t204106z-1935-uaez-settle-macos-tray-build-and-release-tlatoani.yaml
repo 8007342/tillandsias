@@ -1,0 +1,46 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air settling stale openspec change macos-tray-build-and-release (1935-uaez).
+packets:
+  - packet_id: macos-release-notes-lack-the-install-line-and-the-installer-cannot-verify-cosign
+    order: 2645-kwd8
+    status: ready
+    kind: fix
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [release, macos, signing]
+    size: S
+    implementer_tier: sonnet
+    title: |
+      Tagged release notes carry no macOS curl-install line, and install-macos.sh has no opt-in cosign verification of the tarball it installs
+    context: |
+      macos-tray-build-and-release (archived 2026-12-06) asked for both: the release body names
+      "curl -fsSL https://github.com/8007342/tillandsias/releases/latest/download/install-macos.sh | bash"
+      (task 5.6, spec Requirement 7), and install-macos.sh --verify-cosign downloads the .cosign.bundle and runs
+      cosign verify-blob, skipping with a named reason when cosign is absent (task 3.11). Measured on
+      tlatoanis-macbook-air at 1935-uaez: the v56.12.6.1 release body has no such line (only the unstable channel
+      notes print one, release.yml:538), and install-macos.sh verifies sha256 only. The release DOES publish a
+      verifiable bundle: cosign verify-blob on the v56.12.6.1 tarball with the release.yml identity is Verified OK.
+      Neither requirement was synced into openspec/specs/macos-tray-build-and-release; both remain in the archived delta.
+    exit_criteria:
+      - 'A tagged release body contains the macOS install line verbatim, pinned by a check of the notes generator.'
+      - 'install-macos.sh --verify-cosign verifies the tarball against its .cosign.bundle with the release.yml identity, refuses on mismatch, and names the skip when cosign is absent; pinned by a fixture with a stub cosign.'
+    verifiable_closure: 'the notes check and the installer fixture each red when their line or flag is removed'
+    unscoreable: 'no litmus or fixture names the notes line or the --verify-cosign flag yet; writing them is the deliverable'
+    related: [1935-uaez, 1273-4mak]
+    next_action: Add the line to the release-notes step, then the opt-in flag with its fixture.
+status:
+  - packet_id: openspec-change-macos-tray-build-and-release-is-stale-over-90-days-triage-likely-implemented-unticked
+    field: status
+    value: completed
+    ts: "2026-12-06T20:41:06Z"
+    host: tlatoanis-macbook-air
+
+events:
+  - packet_id: openspec-change-macos-tray-build-and-release-is-stale-over-90-days-triage-likely-implemented-unticked
+    event:
+      type: completed
+      ts: "2026-12-06T20:41:06Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        archived macos-tray-build-and-release as 2026-12-06-macos-tray-build-and-release with every task annotated; synced the shipped requirements, corrected (bundle id com.tlatoani.tillandsias.tray, SHA256SUMS-macos, VERSION-file version), as openspec/specs/macos-tray-build-and-release; the CI job was superseded (no ci.yml); the release-notes install line and the installer's cosign opt-in were carried to 2645-kwd8. Verified on the published v56.12.6.1: codesign --verify --deep --strict valid, entitlements present, cosign verify-blob Verified OK.

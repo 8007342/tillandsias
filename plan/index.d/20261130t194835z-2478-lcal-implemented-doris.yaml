@@ -1,0 +1,16 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: 2478-lcal implemented (2026-11-30).
+packets:
+  - packet_id: lemonade-catalog-tray-caller
+    order: 2478-lcal
+    status: implemented
+    next_action: |
+      Landed: the Windows tray shows an operator-initiated "Local models" submenu only when the host-only
+      TILLANDSIAS_LEMONADE_RELAY flag is on. One leaf per catalog role (ready / not downloaded / refused by name);
+      the menu model is the pure lemonade_models::local_models_menu. A click runs click_role -> ensure_role off the UI
+      thread; an Ask shows a modal Yes/No whose body is ask_download verbatim; Yes spends the token and pulls, No
+      declines it. Gated and non-permissive rows are refused by name and never offered. HostDevices is a conservative
+      default (16 GB GPU, no NPU) until a tray-side DXGI probe exists. Red first: menu model, verbatim ask, gated
+      refusal, decline. Live check: operator sets TILLANDSIAS_LEMONADE_RELAY=1, restarts the tray, opens Local models,
+      clicks a missing role and sees the verbatim ask; No pulls nothing; after a tray restart the same role asks again
+      (this also closes 2477-lgrt's live check).

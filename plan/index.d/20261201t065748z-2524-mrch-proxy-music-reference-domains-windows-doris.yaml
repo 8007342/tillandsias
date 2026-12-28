@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-11-30, with its change.
+packets:
+- packet_id: forges-reach-read-only-music-and-audio-production-references
+  order: 2524-mrch
+  status: in_progress
+  kind: feature
+  priority: p2
+  desired_release: v0.5
+  pickup_role: any
+  capability_tags: [proxy, research, creative]
+  size: S
+  implementer_tier: sonnet
+  estimated_hours: 1
+  title: 'The proxy research tier admits read-only music and audio-production references (mix/master press, loudness standards, IR libraries, credit databases)'
+  context: >-
+    The operator approved this on 2026-11-30: "Extend the list of allowlisted domains to approve these kind of searches for musical information. Creative work should have access to this kind of searches."
+    On 2026-12-01 the demon_attack forge's proxy reset every audio reference site its research tried. Adds 22 domains to tiers/research.txt; allowlist.txt is regenerated.
+  exit_criteria:
+  - 'build-proxy-allowlist.lua --check reports ok with the new domains in the union.'
+  - 'Live: from a forge on the next release, curl -sI https://www.soundonsound.com/ through the proxy returns an HTTP status, not a reset.'
+  verifiable_closure: 'litmus:proxy-allowlist-from-tiers'
+  next_action: 'Land, then live-check from the demon_attack forge.'
+  provenance: 'doris-windows 2026-11-30, from the operator approval and the demon_attack audio research.'
+  events:
+  - {type: filed, ts: '2026-12-01T06:57:49Z', host: doris-windows, summary: 'filed with its change'}

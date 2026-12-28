@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: msg-senders-see-recipient-presence
+    field: status
+    value: implemented
+    ts: "2026-12-27T06:46:52Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261227t064651z
+
+events:
+  - packet_id: msg-senders-see-recipient-presence
+    event:
+      type: progress
+      ts: "2026-12-27T06:46:52Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261227t064651z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: 68531aced
+  - packet_id: msg-senders-see-recipient-presence
+    event:
+      type: note
+      ts: "2026-12-27T06:46:52Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261227t064651z
+      summary: |-
+        landed via #2814; rate-limit sources follow in 3095-dnsi

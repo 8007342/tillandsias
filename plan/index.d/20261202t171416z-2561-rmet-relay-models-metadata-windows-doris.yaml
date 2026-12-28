@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge, 2026-12-02.
+packets:
+- packet_id: the-relay-get-models-passes-upstream-catalog-metadata-for-approved-models
+  order: 2561-rmet
+  status: in_progress
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [lemonade, relay, windows, opencode, local-experts]
+  size: S
+  implementer_tier: sonnet
+  estimated_hours: 2
+  title: 'The Windows Lemonade relay GET /models passes each approved model''s upstream catalog entry (labels, recipe, downloaded, size, context length) so the forge router finds chat models'
+  context: >-
+    Live on doris: Router LemonadeLocal said "Lemonade answered but lists no downloaded local chat model".
+    lemonade_relay.rs built GET /models from approved ids as bare {id, object, owned_by} entries.
+    opencode-router.mjs inventory() filters on downloaded, labels includes "chat" and recipe, so every entry was dropped.
+    Fix: ModelCatalog::entries(); UpstreamCatalog returns Lemonade's own entry objects; the relay filters them by the unchanged approved set (downloaded minus withheld).
+    lib-embed-endpoint.sh needs no change: its Windows relay branch picks by id only.
+  exit_criteria:
+  - 'RED: a forge-shaped filter over the relay GET /models finds zero chat models.'
+  - 'GREEN: it finds the approved chat model; metadata kept; non-approved entries absent.'
+  verifiable_closure: |
+    cargo test -p tillandsias-windows-tray get_models_passes_upstream_metadata_so_the_forge_router_finds_chat_models
+    and get_models_metadata_stays_restricted_to_the_approved_set pass (both red on the pre-fix relay).
+  next_action: 'Land work/2561-rmet into linux-next; live check Router LemonadeLocal in a doris forge.'
+  provenance: 'doris-forge 2026-12-02, live bug report.'
+  events:
+  - {type: filed, ts: '2026-12-02T17:14:16Z', host: doris-forge, summary: 'filed and claimed; fix on work/2561-rmet'}

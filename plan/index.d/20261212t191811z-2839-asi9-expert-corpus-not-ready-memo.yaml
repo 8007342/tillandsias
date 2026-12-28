@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: expert-corpus-build-not-ready
+    order: 2839-asi9
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [spec-index, local-experts, expert-corpus]
+    related: [2812-hm9s, 2828-f77a, 2773-wubi]
+    title: "experts answer unsupported, not not-ready, while forge-expert-corpus.sh builds or publishes a non-tillandsias project's index"
+    context: |
+      doris-windows, 2026-12-12, a fresh demon_attack Local Models forge, tray from trunk b26290df0:
+        - forge-expert-corpus.sh built the index 19:07-19:16Z (3724 chunks, ok:expert-corpus:built).
+        - experts_retrieve was called 3 times at 19:16:24-31Z and answered confidence "unsupported", with no
+          not-ready:spec-index:building and no retry_after_s.
+        - The agent took the index to be missing and tried to build one itself.
+        - At 19:17:55Z the same tool answered "retrieved".
+      #2362's typed not-ready reads <root>/.build.progress, which spec-index-ensure.sh writes; forge-expert-corpus.sh
+      (images/default/forge-expert-corpus.sh) writes no progress or building marker, and its publish step leaves a
+      window with no usable current index.
+    next_action: "forge-expert-corpus.sh writes the same .build.progress marker (owner host+pid, heartbeat as in 2828-f77a) from lock through publish, and publishes atomically (stage, then rename current); the Rust and forge-plan.sh readers answer not-ready:spec-index:building:<d>/<t> with retry_after_s during that window"
+    exit_criteria:
+      - "during a non-tillandsias corpus build and its publish, experts_retrieve answers not-ready with retry_after_s, never unsupported"
+    verifiable_closure: "fixture drives the real forge-expert-corpus.sh with a fake embedder held mid-batch and again held at publish, and the real reader answers not-ready both times; a negative control without the marker reproduces unsupported; doris re-checks on a fresh non-tillandsias Local Models forge"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S. Same forge also confirmed yolanda gaps 4 and 6 and 2717-swpn c2 (35B in_use during --prompt).
+    events:
+    - {type: filed, ts: "2026-12-12T19:18:11Z", host: memo, summary: "doris: unsupported during expert-corpus build/publish"}

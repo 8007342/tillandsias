@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR
 -- @trace order:1921-7aa5 (spec: openspec/changes/local-image-generation, not yet archived)
 --
@@ -45,6 +46,12 @@ local noisy_stderr = "Copying blob sha256:0000\nWriting manifest to image destin
 local v0, c0 = judge(true, noisy_stdout, noisy_stderr)
 if c0 ~= 0 or v0 ~= "ok:studio-custom-nodes:6-arms" then
     verdict.emit("violation:studio-custom-nodes:arm0-pull-noise-on-stderr-decided-the-verdict:" .. tostring(v0), 1)
+end
+
+-- 2731-sgiu: a podman client with no reachable engine (a darwin host) is an
+-- absent precondition; the pull below would only fail on it.
+if not proc.run{ argv = { "podman", "info", "--format", "{{.Host.Arch}}" }, timeout_ms = 20000 }.ok then
+    verdict.skip("studio-custom-nodes", "could-not-run:no-podman-engine")
 end
 
 local pull = proc.run{ argv = { "podman", "pull", "-q", image }, timeout_ms = 600000 }

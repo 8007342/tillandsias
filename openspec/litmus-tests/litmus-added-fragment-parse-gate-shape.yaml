@@ -23,17 +23,19 @@ size: instant
 phase: pre-build
 
 preconditions:
-  - workspace contains scripts/check-added-fragments-parse.sh
-  - workspace contains scripts/check-plan-schema-divergence.sh
+  - workspace contains scripts/lua/check-added-fragments-parse.lua
+  - workspace contains scripts/lua/check-plan-schema-divergence.lua
 
 critical_path:
   - step: "Req: both admission gates exist and are executable"
-    command: "test -x scripts/check-added-fragments-parse.sh && test -x scripts/check-plan-schema-divergence.sh && echo 'ok: gates present'"
+    # missing-path-ok: scripts/check-plan-schema-divergence.sh absence assertion: test ! -e proves the Lua port retired the shell gate
+    # missing-path-ok: scripts/check-added-fragments-parse.sh absence assertion: test ! -e proves the Lua port retired the shell gate
+    command: "test -s scripts/lua/check-added-fragments-parse.lua && test ! -e scripts/check-added-fragments-parse.sh && test -s scripts/lua/check-plan-schema-divergence.lua && test ! -e scripts/check-plan-schema-divergence.sh && echo 'ok: gates present'"
     timeout_ms: 3000
     expected_behavior: "ok: gates present"
 
   - step: "Req: the fragment gate emits its pinned verdict grammar on this tree"
-    command: "mf_stage prod 0 OUT -- scripts/check-added-fragments-parse.sh && mf_holds_ere OUT '^(ok:added-fragments-parse:[0-9]+ checked|violation:added-fragment-(unparseable|bare-timestamp):[0-9]+)$' && echo 'ok: fragment gate grammar pinned'"
+    command: "MFPLAN=\"$(mf_plan_binary)\" || { echo 'FAIL: no runnable tillandsias-plan'; exit 1; }; mf_stage prod 0 OUT -- env TILLANDSIAS_REPO_ROOT=\"$PWD\" TILLANDSIAS_SCRIPT_RUNNER_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/check-added-fragments-parse.lua && mf_holds_ere OUT '^(ok:added-fragments-parse:[0-9]+ checked|violation:added-fragment-(unparseable|bare-timestamp):[0-9]+)$' && echo 'ok: fragment gate grammar pinned'"
     timeout_ms: 30000
     expected_behavior: "ok: fragment gate grammar pinned"
 
@@ -41,21 +43,21 @@ critical_path:
     # Hermetic: a throwaway git repo containing only the gate and one fragment.
     # `ts: 2026-08-12T15:31:54Z` is valid YAML to yq and serde_yaml, which is
     # exactly why it survived every check and only detonated at the fold.
-    command: "d=$(mktemp -d); mkdir -p \"$d/scripts\" \"$d/plan/index.d\" \"$d/target/release\"; cp scripts/check-added-fragments-parse.sh scripts/plan-binary-probe.sh \"$d/scripts/\"; cp target/release/tillandsias-policy \"$d/target/release/\" 2>/dev/null || true; MFPLAN=\"$(mf_plan_binary)\" && cp \"$MFPLAN\" \"$d/target/release/tillandsias-plan\" 2>/dev/null || true; ( cd \"$d\" && git init -q . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m base && git branch -q -f linux-next && printf 'events:\\n  - packet_id: p\\n    event:\\n      type: note\\n      ts: 2026-08-12T15:31:54Z\\n      summary: bare\\n' > plan/index.d/bad.yaml && out=$(TILLANDSIAS_FRAGMENT_PARSE_BASE=linux-next bash scripts/check-added-fragments-parse.sh 2>/dev/null); rc=$?; [ \"$rc\" -ne 0 ] && printf '%s' \"$out\" | grep -qE '^violation:added-fragment-bare-timestamp:[0-9]+$' && echo 'ok: bare timestamp refused' ); rm -rf \"$d\""
+    command: "d=$(mktemp -d); mkdir -p \"$d/scripts\" \"$d/plan/index.d\" \"$d/target/release\"; mkdir -p \"$d/scripts/lua\"; cp scripts/lua/check-added-fragments-parse.lua \"$d/scripts/lua/\"; cp target/release/tillandsias-policy \"$d/target/release/\" 2>/dev/null || true; MFPLAN=\"$(mf_plan_binary)\" && cp \"$MFPLAN\" \"$d/target/release/tillandsias-plan\" 2>/dev/null || true; ( cd \"$d\" && git init -q . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m base && git branch -q -f linux-next && printf 'events:\\n  - packet_id: p\\n    event:\\n      type: note\\n      ts: 2026-08-12T15:31:54Z\\n      summary: bare\\n' > plan/index.d/bad.yaml && out=$(TILLANDSIAS_REPO_ROOT=\"$d\" TILLANDSIAS_FRAGMENT_PARSE_BASE=linux-next TILLANDSIAS_SCRIPT_RUNNER_BIN=\"$d/target/release/tillandsias-plan\" \"$d/target/release/tillandsias-plan\" script run scripts/lua/check-added-fragments-parse.lua 2>/dev/null); rc=$?; [ \"$rc\" -ne 0 ] && printf '%s' \"$out\" | grep -qE '^violation:added-fragment-bare-timestamp:[0-9]+$' && echo 'ok: bare timestamp refused' ); rm -rf \"$d\""
     timeout_ms: 30000
     expected_behavior: "ok: bare timestamp refused"
 
   - step: "POSITIVE CONTROL: the same fragment with the timestamp QUOTED passes"
     # Without this the negative control above could be satisfied by a gate that
     # refuses every fragment.
-    command: "d=$(mktemp -d); mkdir -p \"$d/scripts\" \"$d/plan/index.d\" \"$d/target/release\"; cp scripts/check-added-fragments-parse.sh scripts/plan-binary-probe.sh \"$d/scripts/\"; cp target/release/tillandsias-policy \"$d/target/release/\" 2>/dev/null || true; MFPLAN=\"$(mf_plan_binary)\" && cp \"$MFPLAN\" \"$d/target/release/tillandsias-plan\" 2>/dev/null || true; ( cd \"$d\" && git init -q . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m base && git branch -q -f linux-next && printf 'events:\\n  - packet_id: p\\n    event:\\n      type: note\\n      ts: \"2026-08-12T15:31:54Z\"\\n      summary: quoted\\n' > plan/index.d/good.yaml && out=$(TILLANDSIAS_FRAGMENT_PARSE_BASE=linux-next bash scripts/check-added-fragments-parse.sh 2>/dev/null); rc=$?; [ \"$rc\" -eq 0 ] && printf '%s' \"$out\" | grep -qE '^ok:added-fragments-parse:[0-9]+ checked$' && echo 'ok: quoted timestamp accepted' ); rm -rf \"$d\""
+    command: "d=$(mktemp -d); mkdir -p \"$d/scripts\" \"$d/plan/index.d\" \"$d/target/release\"; mkdir -p \"$d/scripts/lua\"; cp scripts/lua/check-added-fragments-parse.lua \"$d/scripts/lua/\"; cp target/release/tillandsias-policy \"$d/target/release/\" 2>/dev/null || true; MFPLAN=\"$(mf_plan_binary)\" && cp \"$MFPLAN\" \"$d/target/release/tillandsias-plan\" 2>/dev/null || true; ( cd \"$d\" && git init -q . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m base && git branch -q -f linux-next && printf 'events:\\n  - packet_id: p\\n    event:\\n      type: note\\n      ts: \"2026-08-12T15:31:54Z\"\\n      summary: quoted\\n' > plan/index.d/good.yaml && out=$(TILLANDSIAS_REPO_ROOT=\"$d\" TILLANDSIAS_FRAGMENT_PARSE_BASE=linux-next TILLANDSIAS_SCRIPT_RUNNER_BIN=\"$d/target/release/tillandsias-plan\" \"$d/target/release/tillandsias-plan\" script run scripts/lua/check-added-fragments-parse.lua 2>/dev/null); rc=$?; [ \"$rc\" -eq 0 ] && printf '%s' \"$out\" | grep -qE '^ok:added-fragments-parse:[0-9]+ checked$' && echo 'ok: quoted timestamp accepted' ); rm -rf \"$d\""
     timeout_ms: 30000
     expected_behavior: "ok: quoted timestamp accepted"
 
   - step: "NEGATIVE CONTROL: an unloadable index reports index-load-failed, NOT a vocabulary divergence (720-24u6)"
     # The two lists in this fixture are identical, so a gate that blamed
     # divergence would be naming a fault that provably is not there.
-    command: "d=$(mktemp -d); mkdir -p \"$d/plan\"; printf 'plan_index:\\n  default_status_values: [ready\\n' > \"$d/plan/index.yaml\"; printf 'statuses: [ready]\\n' > \"$d/plan/schema.yaml\"; out=$( cd \"$d\" && bash \"$OLDPWD/scripts/check-plan-schema-divergence.sh\" 2>/dev/null ); rc=$?; rm -rf \"$d\"; [ \"$rc\" -ne 0 ] && printf '%s' \"$out\" | grep -q '^blocked:index-load-failed: ' && ! printf '%s' \"$out\" | grep -q 'status-vocab-diverges' && echo 'ok: load failure named honestly'"
+    command: "PB=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; case \"$PB\" in ./*) PB=\"$PWD/${PB#./}\" ;; esac; d=$(mktemp -d); mkdir -p \"$d/plan\"; printf 'plan_index:\\n  default_status_values: [ready\\n' > \"$d/plan/index.yaml\"; printf 'statuses: [ready]\\n' > \"$d/plan/schema.yaml\"; out=$( cd \"$d\" && TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run \"$OLDPWD/scripts/lua/check-plan-schema-divergence.lua\" 2>/dev/null ); rc=$?; rm -rf \"$d\"; [ \"$rc\" -ne 0 ] && printf '%s' \"$out\" | grep -q '^blocked:index-load-failed: ' && ! printf '%s' \"$out\" | grep -q 'status-vocab-diverges' && echo 'ok: load failure named honestly'"
     timeout_ms: 15000
     expected_behavior: "ok: load failure named honestly"
 
@@ -66,17 +68,17 @@ critical_path:
     # hermetic tree — a name no test declares, a test no spec binds, and a
     # correct claim — asserting three DIFFERENT verdicts. One fixture would be
     # satisfied by a checker that refuses everything.
-    command: "d=$(mktemp -d); mkdir -p \"$d/scripts\" \"$d/probe\" \"$d/openspec/litmus-tests\"; cp scripts/check-litmus-pin-claims.sh \"$d/scripts/\"; printf 'name: litmus:real-and-bound\\n' > \"$d/openspec/litmus-tests/a.yaml\"; printf 'name: litmus:real-but-unbound\\n' > \"$d/openspec/litmus-tests/b.yaml\"; printf -- '- spec_id: s\\n  litmus_tests:\\n  - litmus:real-and-bound\\n' > \"$d/openspec/litmus-bindings.yaml\"; r=''; for n in does-not-exist real-but-unbound real-and-bound; do printf '#!/bin/sh\\n# Pinned by litmus:%s\\n' \"$n\" > \"$d/probe/fake.sh\"; r=\"$r$( cd \"$d\" && TILLANDSIAS_PIN_SCAN_DIR=probe bash scripts/check-litmus-pin-claims.sh 2>/dev/null )|\"; done; rm -rf \"$d\"; [ \"$r\" = 'violation:litmus-pin-unresolvable:1|violation:litmus-pin-unbound:1|ok:litmus-pin-claims:1 checked|' ] && echo 'ok: pin claims get three distinct verdicts'"
+    command: "d=$(mktemp -d); mkdir -p \"$d/scripts\" \"$d/probe\" \"$d/openspec/litmus-tests\"; PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; printf 'name: litmus:real-and-bound\\n' > \"$d/openspec/litmus-tests/a.yaml\"; printf 'name: litmus:real-but-unbound\\n' > \"$d/openspec/litmus-tests/b.yaml\"; printf -- '- spec_id: s\\n  litmus_tests:\\n  - litmus:real-and-bound\\n' > \"$d/openspec/litmus-bindings.yaml\"; r=''; for n in does-not-exist real-but-unbound real-and-bound; do printf '#!/bin/sh\\n# Pinned by litmus:%s\\n' \"$n\" > \"$d/probe/fake.sh\"; r=\"$r$( TILLANDSIAS_PIN_SCAN_DIR=\"$d/probe\" TILLANDSIAS_LITMUS_DIR=\"$d/openspec/litmus-tests\" TILLANDSIAS_LITMUS_BINDINGS=\"$d/openspec/litmus-bindings.yaml\" \"$PB\" script run scripts/lua/check-litmus-pin-claims.lua 2>/dev/null )|\"; done; rm -rf \"$d\"; [ \"$r\" = 'violation:litmus-pin-unresolvable:1|violation:litmus-pin-unbound:1|ok:litmus-pin-claims:1 checked|' ] && echo 'ok: pin claims get three distinct verdicts'"
     timeout_ms: 30000
     expected_behavior: "ok: pin claims get three distinct verdicts"
 
   - step: "POSITIVE CONTROL: every pin claim in this tree resolves to a bound test"
-    command: "mf_stage prod 0 OUT -- scripts/check-litmus-pin-claims.sh && mf_holds_ere OUT '^ok:litmus-pin-claims:[0-9]+ checked$' && echo 'ok: live pin claims all executable'"
+    command: "mf_stage prod 0 OUT -- \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-litmus-pin-claims.lua && mf_holds_ere OUT '^ok:litmus-pin-claims:[0-9]+ checked$' && echo 'ok: live pin claims all executable'"
     timeout_ms: 30000
     expected_behavior: "ok: live pin claims all executable"
 
   - step: "POSITIVE CONTROL: the real ledger loads and its vocabularies agree"
-    command: "mf_stage prod 0 OUT -- scripts/check-plan-schema-divergence.sh && mf_holds_ere OUT '^ok:status-vocab-in-sync$' && echo 'ok: live ledger loads and agrees'"
+    command: "PB=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; case \"$PB\" in ./*) PB=\"$PWD/${PB#./}\" ;; esac; mf_stage prod 0 OUT -- env TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/check-plan-schema-divergence.lua && mf_holds_ere OUT '^ok:status-vocab-in-sync$' && echo 'ok: live ledger loads and agrees'"
     timeout_ms: 30000
     expected_behavior: "ok: live ledger loads and agrees"
 
@@ -87,8 +89,8 @@ observability:
   log_fields:
     spec: "ci-release"
     test: "litmus-added-fragment-parse-gate-shape"
-    artifact: "scripts/check-added-fragments-parse.sh + scripts/check-plan-schema-divergence.sh"
+    artifact: "scripts/lua/check-added-fragments-parse.lua + scripts/lua/check-plan-schema-divergence.lua"
 
 rollback:
-  on_failure: "run scripts/check-added-fragments-parse.sh and scripts/check-plan-schema-divergence.sh directly and compare their verdict lines against the pinned grammar"
-  command: "scripts/check-added-fragments-parse.sh; scripts/check-plan-schema-divergence.sh"
+  on_failure: "run scripts/lua/check-added-fragments-parse.lua and scripts/lua/check-plan-schema-divergence.lua (tillandsias-plan script run) directly and compare their verdict lines against the pinned grammar"
+  command: "tillandsias-plan script run scripts/lua/check-added-fragments-parse.lua; tillandsias-plan script run scripts/lua/check-plan-schema-divergence.lua"

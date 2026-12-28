@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: credential-channel-lua-slice-9-gh-failure-layer
+    event:
+      type: note
+      ts: "2026-12-13T02:42:40Z"
+      agent_id: linux-yoga-claude-20261213t024239z
+      host: yoga
+      summary: |-
+        BLOCKED, no code written (yoga 2026-12-12). The classifier's gh api user runs through _ccc_keyring_bounded, which on a timeout LEAVES gh RUNNING and never kills it (1903-djsq: a killed keyring probe re-activates gnome-keyring LOCKED). No Lua door can do that: proc.run's deadline ends the whole process group even with detach=true (lua_predicate.rs, 2294-dtch: 'The deadline, :kill() and the script's scope close still end the whole group'), and proc.spawn children end at scope cleanup (lua_process.rs). Every gh call of the keyring arm (_ccc_gh_auth_ok's gh auth status too) goes through the same helper, so this blocks the whole gh-keyring arm (lines 797-1098), not only the classifier. Options for the coordinator: (a) the keyring-bounded gh calls join the push probe in the stays-shell helper (one scripts/credential-keyring-probes.sh), or (b) a runner door that leaves a timed-out child running (a reaping-policy change; operator's call). Released to ready.

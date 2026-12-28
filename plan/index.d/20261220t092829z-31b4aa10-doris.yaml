@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-score-regime-is-judged-against-the-previous-run
+    field: next_action
+    value: 'WAIT, do not build yet. The coordinator said on 2026-12-20 that this becomes part of a shared ledger core, the successor to score-checks, which is being proved in Lean first (8007342/lean, branch work/2001-core). Start when that work sends a proved commit with test vectors; doris then implements it on top of PR #2674 and tests it against the model'
+    ts: "2026-12-20T09:28:29Z"
+    host: doris
+    replaces_sha256: "86f25927784e9d50a71edcde9d54c60a761c5357584bf13a01bb35bca087d536"
+
+events:
+  - packet_id: the-score-regime-is-judged-against-the-previous-run
+    event:
+      type: note
+      ts: "2026-12-20T09:28:29Z"
+      host: doris
+      summary: |-
+        folded into the ledger core by the coordinator

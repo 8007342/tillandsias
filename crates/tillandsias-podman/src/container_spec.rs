@@ -116,6 +116,10 @@ pub struct ContainerSpec {
     mounts: Vec<MountSpec>,
     tmpfs: Vec<String>,
     devices: Vec<String>,
+    /// ORDER 2842-kahu: supplementary group ids, typed (numbers only) rather
+    /// than a passthrough option. A WSL browser window needs the gid that owns
+    /// /dev/dri/card0 to reach the D3D12 GPU.
+    group_adds: Vec<u32>,
     /// `--add-host` entries, typed rather than a passthrough option (order
     /// 1656-tjv4): a WebKit window maps exactly its project's names to its
     /// forwarder. Only a validated hostname and a parsed IP get here.
@@ -158,6 +162,7 @@ impl ContainerSpec {
             mounts: Vec::new(),
             tmpfs: Vec::new(),
             devices: Vec::new(),
+            group_adds: Vec::new(),
             hosts: Vec::new(),
             ipv6_disabled: false,
             options: Vec::new(),
@@ -236,6 +241,14 @@ impl ContainerSpec {
         self
     }
 
+    /// `env` when `value` is `Some`; otherwise unchanged.
+    pub fn env_opt(self, key: impl Into<String>, value: Option<impl Into<String>>) -> Self {
+        match value {
+            Some(v) => self.env(key, v),
+            None => self,
+        }
+    }
+
     pub fn label(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.labels.push((key.into(), value.into()));
         self
@@ -300,6 +313,13 @@ impl ContainerSpec {
 
     pub fn device(mut self, spec: impl Into<String>) -> Self {
         self.devices.push(spec.into());
+        self
+    }
+
+    /// ORDER 2842-kahu: `--group-add=<gid>`. Numeric only, so no group NAME
+    /// (or `keep-groups`) can reach the argv through this method.
+    pub fn group_add(mut self, gid: u32) -> Self {
+        self.group_adds.push(gid);
         self
     }
 
@@ -453,6 +473,9 @@ impl ContainerSpec {
         for device in &self.devices {
             args.push("--device".to_string());
             args.push(device.clone());
+        }
+        for gid in &self.group_adds {
+            args.push(format!("--group-add={gid}"));
         }
 
         for (host, ip) in &self.hosts {

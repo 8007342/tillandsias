@@ -13,10 +13,11 @@
 #
 # Usage:
 #   scripts/build-macos-tray.sh
+#   scripts/build-macos-tray.sh --check-host    sections 1-2 only, builds nothing
 #
-# Prereqs: macOS (Apple Silicon), Rust toolchain with aarch64-apple-darwin
-# target (= host triple on Apple Silicon), zig, cargo-zigbuild, codesign, tar,
-# shasum.
+# Prereqs: macOS on Apple Silicon or Intel, the pinned Rust toolchain with the
+# aarch64-apple-darwin target, zig, cargo-zigbuild, codesign, lipo, tar, shasum.
+# The product is always arm64, whatever the build host (3095-ce5n).
 #
 # @trace spec:macos-tray-build-and-release, spec:macos-native-tray
 # =============================================================================
@@ -45,11 +46,24 @@ die() { printf '  ERROR: %s\n' "$*" >&2; exit 1; }
 
 # ── 1. Host arch gate ────────────────────────────────────────────────────
 [[ "$(uname -s)" == "Darwin" ]] || die "build-macos-tray.sh must run on macOS (uname -s is $(uname -s))"
-[[ "$(uname -m)" == "arm64"  ]] || die "build host must be Apple Silicon (uname -m must be arm64; got $(uname -m))"
+# ORDER 3095-ce5n: GitHub's hosted arm64 Macs had no capacity for four cuts
+# (12-09 to 12-25), so the release builds on a hosted Intel Mac. Both hosts
+# build the same arm64 product through one explicit --target.
+TRAY_TARGET="aarch64-apple-darwin"
+HOST_ARCH="$(uname -m)"
+case "$HOST_ARCH" in
+    arm64|x86_64) ;;
+    *) die "build host must be an Apple Silicon or Intel Mac (uname -m must be arm64 or x86_64; got $HOST_ARCH)" ;;
+esac
+# The sidecar runs in the guest of an Apple Silicon Mac. build-sidecar.sh takes
+# its target from uname -m, so an Intel host would embed an x86-64 sidecar the
+# aarch64 guest cannot exec. Pinned here, never derived.
+export TILLANDSIAS_SIDECAR_TARGET="aarch64-unknown-linux-musl"
 
 # ── 2. Toolchain check ───────────────────────────────────────────────────
 command -v cargo    >/dev/null || die "cargo not in PATH (install Rust: https://rustup.rs)"
 command -v codesign >/dev/null || die "codesign not in PATH (install Xcode Command Line Tools)"
+command -v lipo     >/dev/null || die "lipo not in PATH (install Xcode Command Line Tools)"
 command -v shasum   >/dev/null || die "shasum not in PATH"
 command -v zig      >/dev/null || die "zig not in PATH (install via brew install zig)"
 command -v cargo-zigbuild >/dev/null || die "cargo-zigbuild not in PATH (install via cargo install cargo-zigbuild)"
@@ -64,9 +78,13 @@ ACTIVE_RUST="$(rustc --version | awk '{print $2}')"
 [[ "$ACTIVE_RUST" == "$PINNED_RUST" ]] || die "rustc $ACTIVE_RUST is active but rust-toolchain.toml pins $PINNED_RUST (1562-tc7p). Use a rustup-managed cargo and unset RUSTUP_TOOLCHAIN"
 say "rustc $ACTIVE_RUST (pinned by rust-toolchain.toml)"
 
-# Apple Silicon is the host triple, so 'cargo build --release' is enough; an
-# explicit --target aarch64-apple-darwin produces the same binary but adds
-# a different output path. We use --release without --target.
+[[ -d "$(rustc --print sysroot)/lib/rustlib/$TRAY_TARGET" ]] \
+    || die "the $TRAY_TARGET Rust target is not installed (rustup target add $TRAY_TARGET)"
+
+if [[ "${1:-}" == "--check-host" ]]; then
+    echo "ok:build-macos-tray-host:host=$HOST_ARCH:target=$TRAY_TARGET:sidecar=$TILLANDSIAS_SIDECAR_TARGET"
+    exit 0
+fi
 
 # ── 3. Resolve version ──────────────────────────────────────────────────
 [[ -f VERSION ]] || die "VERSION file not found at $ROOT/VERSION"
@@ -151,11 +169,14 @@ export TILLANDSIAS_GUEST_DIGEST_X86_64_MUSL="$(guest_digest "$GUEST_ASSET_X86_64
 say "guest digests: aarch64=${TILLANDSIAS_GUEST_DIGEST_AARCH64_MUSL:0:12}… x86_64=${TILLANDSIAS_GUEST_DIGEST_X86_64_MUSL:0:12}…"
 
 # ── 4. Build ────────────────────────────────────────────────────────────
-say "cargo build --release -p tillandsias-macos-tray …"
-cargo build --release -p tillandsias-macos-tray >&2
+say "cargo build --release -p tillandsias-macos-tray --target $TRAY_TARGET …"
+cargo build --release -p tillandsias-macos-tray --target "$TRAY_TARGET" >&2
 
-BIN_PATH="$ROOT/target/release/tillandsias-tray"
+BIN_PATH="$ROOT/target/$TRAY_TARGET/release/tillandsias-tray"
 [[ -x "$BIN_PATH" ]] || die "expected binary at $BIN_PATH after release build"
+BIN_ARCHS="$(lipo -archs "$BIN_PATH")"
+[[ "$BIN_ARCHS" == "arm64" ]] || die "the tray binary is '$BIN_ARCHS', not arm64 (3095-ce5n)"
+say "tray binary: $BIN_ARCHS, built on $HOST_ARCH"
 
 # ── 5. Assemble .app bundle ─────────────────────────────────────────────
 DIST="$ROOT/dist"
@@ -260,7 +281,7 @@ codesign --verify --deep --strict --verbose=2 "$APP" >&2
 
 # Check entitlement present
 ENTITLE_DUMP="$(codesign -d --entitlements - "$APP" 2>&1 || true)"
-echo "$ENTITLE_DUMP" | grep -q 'com.apple.security.virtualization' \
+grep -q <<<"$ENTITLE_DUMP" 'com.apple.security.virtualization' \
     || die "com.apple.security.virtualization entitlement NOT present after sign"
 
 # ── 6b. Notarize + staple (only with a real identity AND notary creds) ──
@@ -274,14 +295,24 @@ echo "$ENTITLE_DUMP" | grep -q 'com.apple.security.virtualization' \
 # cannot staple an archive, so stapling after packaging would silently produce
 # an un-stapled release that works only while Apple's notary service is
 # reachable — the kind of green that fails in someone else's airport lounge.
-if [[ "$SIGN_IDENTITY" != "-" && -n "${TILLANDSIAS_NOTARY_KEY:-}" \
+# ORDER 2031-z4rm: the .p8 path is TILLANDSIAS_NOTARY_KEY_FILE. It used to be
+# TILLANDSIAS_NOTARY_KEY, a name spelled like a credential although it holds a
+# path, which the Lua door's credential filter would drop. The old name is read
+# for one transition window, with a warning, so a Mac whose environment still
+# exports it keeps notarizing.
+NOTARY_KEY_FILE="${TILLANDSIAS_NOTARY_KEY_FILE:-}"
+if [[ -z "$NOTARY_KEY_FILE" && -n "${TILLANDSIAS_NOTARY_KEY:-}" ]]; then
+    NOTARY_KEY_FILE="$TILLANDSIAS_NOTARY_KEY"
+    say "warn: TILLANDSIAS_NOTARY_KEY is deprecated (2031-z4rm); export TILLANDSIAS_NOTARY_KEY_FILE instead"
+fi
+if [[ "$SIGN_IDENTITY" != "-" && -n "$NOTARY_KEY_FILE" \
       && -n "${TILLANDSIAS_NOTARY_KEY_ID:-}" && -n "${TILLANDSIAS_NOTARY_ISSUER:-}" ]]; then
     command -v xcrun >/dev/null || die "xcrun not in PATH (needed to notarize)"
     NOTARY_ZIP="$DIST/Tillandsias-notarize.zip"
     say "notarize: submitting (this waits for Apple's verdict)"
     ditto -c -k --keepParent "$APP" "$NOTARY_ZIP"
     if ! xcrun notarytool submit "$NOTARY_ZIP" \
-            --key "$TILLANDSIAS_NOTARY_KEY" \
+            --key "$NOTARY_KEY_FILE" \
             --key-id "$TILLANDSIAS_NOTARY_KEY_ID" \
             --issuer "$TILLANDSIAS_NOTARY_ISSUER" \
             --wait >&2; then
@@ -296,7 +327,7 @@ if [[ "$SIGN_IDENTITY" != "-" && -n "${TILLANDSIAS_NOTARY_KEY:-}" \
     spctl -a -vvv -t exec "$APP" >&2 || die "spctl assessment rejected the stapled app"
     say "notarize: accepted and stapled"
 elif [[ "$SIGN_IDENTITY" != "-" ]]; then
-    say "notarize: SKIPPED (identity set, but TILLANDSIAS_NOTARY_KEY/_KEY_ID/_ISSUER not all set)"
+    say "notarize: SKIPPED (identity set, but TILLANDSIAS_NOTARY_KEY_FILE/_KEY_ID/_ISSUER not all set)"
     say "          the app is Developer-ID signed but NOT notarized — Gatekeeper will still block a quarantined copy"
 fi
 

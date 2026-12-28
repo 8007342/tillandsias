@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-commit-no-gate-step-read-still-forces-a-full-re-gate
+    order: 3004-3uxu
+    status: ready
+    kind: optimization
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [gate, hooks]
+    related: [2528-cstp, 930-i6x4, 765-dt8h]
+    owned_files: [scripts/gate-stamp.sh, scripts/hooks/pre-push-local-gate.sh, scripts/lua/test-gate-stamp.lua]
+    title: "A commit or trunk merge that changes nothing a gate step read still forces a full re-gate"
+    context: |
+      Split from 2528-cstp at macuahuitl's request. Plan fragments no longer stale the stamp (930-i6x4); everything else does.
+      Measured on doris's Linux VM, 2026-12-20, in a scratch repository with a freshly written stamp: after a commit
+      that changes only docs/note.md, and after a merge that brings in only docs/other.md, gate-stamp.sh verify prints
+      stale:tree-changed-since-gate.
+      351 of the 352 files in scripts/gate-steps.d declare STEP_READS. Checks written directly in build.sh declare
+      nothing there, so what they read is not known from those files.
+    next_action: "List what the checks written directly in build.sh read. Then let the stamp stay fresh for a path that no step and no such check reads; a path nobody declared must still stale it."
+    exit_criteria:
+      - "test-gate-stamp.lua gains an arm: after a commit that changes only a file no gate check reads, gate-stamp.sh verify prints ok:gate-fresh. Today it prints stale:tree-changed-since-gate."
+      - "the same holds after a merge of trunk that brings in only such files"
+      - "NEGATIVE: a changed file named by any STEP_READS, and a file no declaration covers, each still print stale:tree-changed-since-gate"
+    unscoreable: "a cost fix to the gate's own stamp; its fixture runs in the gate, not as a litmus"
+    notes: |
+      size: L
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T16:58:12Z", host: doris, summary: "split from 2528-cstp, whose two written criteria were already met"}

@@ -148,6 +148,7 @@ pub(crate) fn pick_router_network(
 pub(crate) fn forwarder_spec(
     handle: &ContainerHandle,
     project: &str,
+    window_id: &str,
     router_ip: &str,
     extra_ports: &[u16],
 ) -> tillandsias_podman::ContainerSpec {
@@ -160,6 +161,9 @@ pub(crate) fn forwarder_spec(
     .read_only()
     .detached()
     .name(forwarder_name(handle))
+    // 1911-3gqy: the same label as the window network, so a sweep by label
+    // finds a leaked forwarder.
+    .label("tillandsias.browser-window", window_id)
     .network(format!("{}:alias=router", handle.network_name))
     // 1911-3dqo: a small forge sibling, reclaimed before the forge.
     // 1913-ebv8: beside the forge in tillandsias.slice, ranked before it.
@@ -299,10 +303,15 @@ impl TrayBrowserContainers {
                 network_budget(),
             )?;
             let (router_network, router_ip) = router_upstream(request.project_label)?;
-            let forwarder =
-                forwarder_spec(&handle, request.project_label, &router_ip, &[preview_port])
-                    .build_run_argv()
-                    .map_err(|e| format!("forwarder argv refused: {e}"))?;
+            let forwarder = forwarder_spec(
+                &handle,
+                request.project_label,
+                request.window_id,
+                &router_ip,
+                &[preview_port],
+            )
+            .build_run_argv()
+            .map_err(|e| format!("forwarder argv refused: {e}"))?;
             let forwarder: Vec<&str> = forwarder.iter().map(String::as_str).collect();
             podman(&forwarder, RUN_BUDGET)?;
             podman(
@@ -341,6 +350,7 @@ impl TrayBrowserContainers {
             self.stop(&handle);
             return Err(LaunchError::Spawn(err));
         }
+        watch_window_exit(&handle, self.debug);
         Ok(handle)
     }
 }
@@ -687,12 +697,49 @@ fn ensure_window_image(
 /// process (the seam's per-image lock still serialises across processes).
 /// `outcome` is the finished [`ensure_window_image`] result, kept until the
 /// next `browser.open` collects it.
+#[derive(Default)]
 pub(crate) struct EngineBuild {
     outcome: Option<Result<Option<String>, String>>,
+    /// "Preparing" replies already given for this build (2755-8jmx).
+    asked: u32,
 }
 
 static ENGINE_BUILDS: std::sync::Mutex<[Option<EngineBuild>; 2]> =
     std::sync::Mutex::new([None, None]);
+
+/// Signalled, under [`ENGINE_BUILDS`], when a build ends (2755-8jmx).
+static ENGINE_BUILT: std::sync::Condvar = std::sync::Condvar::new();
+
+/// 2755-8jmx: how long a `browser.open` waits for a running build before it
+/// answers "preparing". A model has no way to sleep, so a wait it is only told
+/// about is a wait it skips. Well under an MCP client's 60 s call timeout, with
+/// room for the window to open after a build that ends inside it.
+const ENGINE_HOLD: std::time::Duration = std::time::Duration::from_secs(25);
+
+/// One `attempt`; if the engine is still preparing, wait up to `hold` for the
+/// build to END (a signal, never a poll), then attempt again.
+fn attempt_held(
+    builds: &std::sync::Mutex<[Option<EngineBuild>; 2]>,
+    built: &std::sync::Condvar,
+    index: usize,
+    hold: std::time::Duration,
+    attempt: impl Fn(&mut Option<EngineBuild>) -> Result<Option<String>, LaunchError>,
+) -> Result<Option<String>, LaunchError> {
+    let mut slots = builds.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(build) = slots[index].as_mut() {
+        build.asked += 1;
+    }
+    match attempt(&mut slots[index]) {
+        Err(LaunchError::Preparing { .. }) => {}
+        done => return done,
+    }
+    let (mut slots, _) = built
+        .wait_timeout_while(slots, hold, |s| {
+            s[index].as_ref().is_some_and(|b| b.outcome.is_none())
+        })
+        .unwrap_or_else(|p| p.into_inner());
+    attempt(&mut slots[index])
+}
 
 fn engine_index(engine: Engine) -> usize {
     match engine {
@@ -729,7 +776,7 @@ pub(crate) fn engine_image_ready_or_preparing(
                 *slot = None;
                 return Err(LaunchError::Spawn(e));
             }
-            None => return Err(preparing(engine, &progress, &busy)),
+            None => return Err(preparing(engine, build.asked, &progress, &busy)),
         }
     }
     let site = match engine {
@@ -743,9 +790,9 @@ pub(crate) fn engine_image_ready_or_preparing(
     {
         return Ok(None);
     }
-    *slot = Some(EngineBuild { outcome: None });
+    *slot = Some(EngineBuild::default());
     spawn();
-    Err(preparing(engine, &progress, &busy))
+    Err(preparing(engine, 0, &progress, &busy))
 }
 
 /// The reply while an engine's image builds: the step of whichever of its
@@ -753,6 +800,7 @@ pub(crate) fn engine_image_ready_or_preparing(
 /// automatic retry, how long to wait.
 fn preparing(
     engine: Engine,
+    asked: u32,
     progress: &impl Fn(&str) -> Option<(u64, u64, String)>,
     busy: &impl Fn(&str) -> Option<u64>,
 ) -> LaunchError {
@@ -767,15 +815,17 @@ fn preparing(
         }
         names.push(name);
     }
-    let retry = tillandsias_browser_mcp::server::PREPARING_RETRY_AFTER_S;
+    use tillandsias_browser_mcp::server::{preparing_retry_after_s, wait_advice};
+    let retry = preparing_retry_after_s(asked);
     if let Some(wait) = names.iter().rev().find_map(|name| busy(name)) {
         let wait = wait.max(retry);
         return LaunchError::Preparing {
             engine,
             notice: format!(
-                "Preparing the {} engine (first use) — busy; call browser.open again in {} min",
+                "Preparing the {} engine (first use) — busy; call browser.open again in {} min; {}",
                 engine.label(),
-                wait.div_ceil(60)
+                wait.div_ceil(60),
+                wait_advice(wait, "browser.open")
             ),
             step: None,
             retry_after_s: wait,
@@ -787,14 +837,18 @@ fn preparing(
         .find_map(|name| progress(name).map(|p| (*name, p)));
     let notice = match &step {
         Some((name, (n, m, what))) => format!(
-            "Preparing the {} engine (first use) — building {name}, step {n}/{m}: {what}; call browser.open again in {retry} s",
-            engine.label()
+            "Preparing the {} engine (first use) — building {name}, step {n}/{m}: {what}; {}",
+            engine.label(),
+            wait_advice(retry, "browser.open")
         ),
         None => format!(
-            "Preparing the {} engine (first use) — starting the build; call browser.open again in {retry} s",
-            engine.label()
+            "Preparing the {} engine (first use) — {}; {}",
+            engine.label(),
+            crate::image_build_progress::STEP_UNKNOWN,
+            wait_advice(retry, "browser.open")
         ),
     };
+    // cold-start-advice: both arms of `notice` above
     LaunchError::Preparing {
         engine,
         notice,
@@ -815,34 +869,56 @@ impl TrayBrowserContainers {
             )
             .is_ok()
         };
-        let mut slots = ENGINE_BUILDS.lock().unwrap_or_else(|p| p.into_inner());
-        engine_image_ready_or_preparing(
-            engine,
-            &mut slots[engine_index(engine)],
-            present,
-            move || {
-                std::thread::spawn(move || {
-                    let outcome = ensure_window_image(engine, present, |images| {
-                        let version = crate::VERSION.trim();
-                        let root = crate::resolve_runtime_asset_root(version, debug)?;
-                        crate::ensure_versioned_images(&root, images, version, debug)
-                    })
-                    .map_err(|e| e.to_string());
-                    let mut slots = ENGINE_BUILDS.lock().unwrap_or_else(|p| p.into_inner());
-                    if let Some(build) = slots[engine_index(engine)].as_mut() {
-                        build.outcome = Some(outcome);
-                    }
-                });
-            },
-            crate::image_build_progress::image_build_progress,
-            |name: &str| {
-                let dir = crate::image_ensure_marker_dir()?;
-                let marker = crate::image_ensure_marker::load(&dir, name)?;
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
-                crate::image_ensure_marker::busy_retry_after_secs(&marker, now)
-            },
+        // A base builds in its dependent's helper, so its step is in that log.
+        let progress = |name: &str| {
+            crate::image_build_progress::image_build_progress(name).or_else(|| {
+                let site = match engine {
+                    Engine::Chromium => crate::launch_images::LaunchSite::ChromiumWindow,
+                    Engine::WebKit => crate::launch_images::LaunchSite::WebKitWindow,
+                };
+                crate::launch_images::launch_images(site)
+                    .iter()
+                    .find(|d| crate::image_dependency(d) == Some(name))
+                    .and_then(|d| crate::image_build_progress::base_build_progress(name, d))
+            })
+        };
+        let attempt = |slot: &mut Option<EngineBuild>| {
+            engine_image_ready_or_preparing(
+                engine,
+                slot,
+                present,
+                move || {
+                    std::thread::spawn(move || {
+                        let outcome = ensure_window_image(engine, present, |images| {
+                            let version = crate::VERSION.trim();
+                            let root = crate::resolve_runtime_asset_root(version, debug)?;
+                            crate::ensure_versioned_images(&root, images, version, debug)
+                        })
+                        .map_err(|e| e.to_string());
+                        let mut slots = ENGINE_BUILDS.lock().unwrap_or_else(|p| p.into_inner());
+                        if let Some(build) = slots[engine_index(engine)].as_mut() {
+                            build.outcome = Some(outcome);
+                        }
+                        ENGINE_BUILT.notify_all();
+                    });
+                },
+                progress,
+                |name: &str| {
+                    let dir = crate::image_ensure_marker_dir()?;
+                    let marker = crate::image_ensure_marker::load(&dir, name)?;
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs());
+                    crate::image_ensure_marker::busy_retry_after_secs(&marker, now)
+                },
+            )
+        };
+        attempt_held(
+            &ENGINE_BUILDS,
+            &ENGINE_BUILT,
+            engine_index(engine),
+            ENGINE_HOLD,
+            attempt,
         )
     }
 }
@@ -951,9 +1027,15 @@ impl BrowserContainers for TrayBrowserContainers {
                 network_budget(),
             )?;
             let (router_network, router_ip) = router_upstream(request.project_label)?;
-            let forwarder = forwarder_spec(&handle, request.project_label, &router_ip, &[])
-                .build_run_argv()
-                .map_err(|e| format!("forwarder argv refused: {e}"))?;
+            let forwarder = forwarder_spec(
+                &handle,
+                request.project_label,
+                request.window_id,
+                &router_ip,
+                &[],
+            )
+            .build_run_argv()
+            .map_err(|e| format!("forwarder argv refused: {e}"))?;
             let forwarder: Vec<&str> = forwarder.iter().map(String::as_str).collect();
             podman(&forwarder, RUN_BUDGET)?;
             podman(
@@ -987,28 +1069,167 @@ impl BrowserContainers for TrayBrowserContainers {
             self.stop(&handle);
             return Err(LaunchError::Spawn(err));
         }
+        watch_window_exit(&handle, self.debug);
         Ok(add_audio(handle))
     }
 
     fn stop(&self, handle: &ContainerHandle) {
-        let forwarder = forwarder_name(handle);
-        let steps: [&[&str]; 3] = [
-            &["rm", "-f", "-t", "0", &handle.container_name],
-            &["rm", "-f", "-t", "0", &forwarder],
-            &["network", "rm", "-f", &handle.network_name],
-        ];
-        for args in steps {
-            if let Err(err) = podman(args, network_budget())
-                && self.debug
-            {
-                eprintln!("[tillandsias] browser.close: {err}");
-            }
-        }
-        let _ = std::fs::remove_dir_all(&handle.profile_dir);
-        if let Some(dir) = handle.cdp_socket.as_deref().and_then(Path::parent) {
-            let _ = std::fs::remove_dir_all(dir);
+        reap_window(handle, self.debug);
+    }
+}
+
+/// Remove everything a window made: its container, forwarder, network,
+/// profile dir and CDP dir. Idempotent, so a close and the exit watcher may
+/// both run it (order 1911-3gqy).
+fn reap_window(handle: &ContainerHandle, debug: bool) {
+    let forwarder = forwarder_name(handle);
+    let steps: [&[&str]; 3] = [
+        &["rm", "-f", "-t", "0", &handle.container_name],
+        &["rm", "-f", "-t", "0", &forwarder],
+        &["network", "rm", "-f", &handle.network_name],
+    ];
+    for args in steps {
+        if let Err(err) = podman(args, network_budget())
+            && debug
+        {
+            eprintln!("[tillandsias] browser.close: {err}");
         }
     }
+    let _ = std::fs::remove_dir_all(&handle.profile_dir);
+    if let Some(dir) = handle.cdp_socket.as_deref().and_then(Path::parent) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// How long one `podman wait` may block. A window can stay open for days, and
+/// the watcher re-checks after each wait returns, so this only bounds a single
+/// call.
+const WINDOW_WAIT_BUDGET: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Order 1911-3gqy. A window runs `--rm`, so closing it removes only the
+/// window: its forwarder, network and profile dir used to leak (11 forwarders
+/// and 12 networks live on lenovinha with zero windows). This waits for the
+/// window to exit on its own thread, then reaps what it left. `wait` returns
+/// once the named container is gone; `reap` removes the rest.
+fn reap_when_window_exits<W, R>(handle: ContainerHandle, wait: W, reap: R)
+where
+    W: FnOnce(&str) + Send + 'static,
+    R: FnOnce(&ContainerHandle) + Send + 'static,
+{
+    std::thread::spawn(move || {
+        wait(&handle.container_name);
+        reap(&handle);
+    });
+}
+
+/// The production exit watcher: `podman wait` on the window, then reap it. A
+/// failed or timed-out `podman wait` is NOT an exit: it reaps only once the
+/// window is gone or no longer running, so a transient podman error never
+/// closes a live window.
+fn watch_window_exit(handle: &ContainerHandle, debug: bool) {
+    reap_when_window_exits(
+        handle.clone(),
+        |name: &str| loop {
+            let _ = crate::podman_command()
+                .args(["wait", name])
+                .output_bounded(WINDOW_WAIT_BUDGET);
+            let running = podman(
+                &[
+                    "container",
+                    "inspect",
+                    "--format",
+                    "{{.State.Running}}",
+                    name,
+                ],
+                network_budget(),
+            );
+            if running.as_deref() != Ok("true") {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        },
+        move |h: &ContainerHandle| reap_window(h, debug),
+    );
+}
+
+/// Order 1911-3gqy (slice 3). The window suffixes whose forwarder or network
+/// survives with NO window container. A window is
+/// `tillandsias-browser-<project>-<suffix>`, its forwarder
+/// `tillandsias-browser-fwd-<suffix>` and its network
+/// `tillandsias-browser-net-<suffix>`; the suffix is the join. Liveness is the
+/// window container itself, never a registry: a plain tray exit leaves forges
+/// and their windows running for the next tray to adopt (1988-trkp), so a
+/// sweep by label alone would close windows an agent is still using.
+#[cfg_attr(not(feature = "tray"), allow(dead_code))]
+pub(crate) fn orphan_window_suffixes(containers: &[String], networks: &[String]) -> Vec<String> {
+    let mut windows = std::collections::BTreeSet::new();
+    let mut leftovers = std::collections::BTreeSet::new();
+    for name in containers {
+        let Some(rest) = name.strip_prefix("tillandsias-browser-") else {
+            continue;
+        };
+        if let Some(suffix) = rest.strip_prefix("fwd-") {
+            leftovers.insert(suffix.to_string());
+        } else if let Some((_, suffix)) = rest.rsplit_once('-') {
+            windows.insert(suffix.to_string());
+        }
+    }
+    for name in networks {
+        if let Some(suffix) = name.strip_prefix("tillandsias-browser-net-") {
+            leftovers.insert(suffix.to_string());
+        }
+    }
+    leftovers
+        .into_iter()
+        .filter(|s| !s.is_empty() && !windows.contains(s))
+        .collect()
+}
+
+/// Remove every orphaned forwarder and window network (see
+/// [`orphan_window_suffixes`]). Called on tray start and on Quit; `--reset`
+/// already removes every Tillandsias network. Returns how many windows' worth
+/// of leftovers it reaped. A podman listing that fails reaps nothing.
+#[cfg_attr(not(feature = "tray"), allow(dead_code))]
+pub(crate) fn sweep_orphan_windows(debug: bool) -> usize {
+    let filter = "label=tillandsias.browser-window";
+    let Ok(containers) = podman(&["ps", "-a", "--format", "{{.Names}}"], network_budget()) else {
+        return 0;
+    };
+    let Ok(networks) = podman(
+        &["network", "ls", "--filter", filter, "--format", "{{.Name}}"],
+        network_budget(),
+    ) else {
+        return 0;
+    };
+    let lines = |s: &str| {
+        s.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let orphans = orphan_window_suffixes(&lines(&containers), &lines(&networks));
+    for suffix in &orphans {
+        let fwd = format!("tillandsias-browser-fwd-{suffix}");
+        let net = format!("tillandsias-browser-net-{suffix}");
+        for args in [
+            &["rm", "-f", "-t", "0", fwd.as_str()][..],
+            &["network", "rm", "-f", net.as_str()][..],
+        ] {
+            if let Err(err) = podman(args, network_budget())
+                && debug
+            {
+                eprintln!("[tillandsias] browser sweep: {err}");
+            }
+        }
+    }
+    if debug && !orphans.is_empty() {
+        eprintln!(
+            "[tillandsias] browser sweep: reaped {} orphaned window(s) (1911-3gqy)",
+            orphans.len()
+        );
+    }
+    orphans.len()
 }
 
 #[cfg(test)]
@@ -1128,6 +1349,58 @@ mod tests {
 
     use super::*;
 
+    /// Order 1911-3gqy, red first. A window runs `--rm` and removes itself
+    /// when closed, but nothing watched it exit, so its forwarder, network and
+    /// profile dir leaked (11 forwarders and 12 networks live on lenovinha,
+    /// zero windows). The forwarder now carries the window label, and a window
+    /// exit reaps what the window made, only after the wait has returned.
+    #[test]
+    fn browser_window_exit_reaps_forwarder_and_network() {
+        let handle = ContainerHandle {
+            container_name: "tillandsias-browser-acme-0123456789ab".into(),
+            network_name: "tillandsias-browser-net-0123456789ab".into(),
+            profile_dir: PathBuf::from("/tmp/x"),
+            cdp_socket: None,
+            notice: None,
+        };
+        let joined = forwarder_spec(&handle, "acme", "w-0123456789ab", "10.0.42.7", &[])
+            .build_run_argv()
+            .unwrap()
+            .join(" ");
+        assert!(
+            joined.contains("--label tillandsias.browser-window=w-0123456789ab"),
+            "the forwarder must carry its window's label: {joined}"
+        );
+
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<String>();
+        let waited = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let seen = waited.clone();
+        reap_when_window_exits(
+            handle.clone(),
+            move |name: &str| {
+                *seen.lock().unwrap() = name.to_string();
+                // the window is still open until the test releases it
+                release_rx.recv().unwrap();
+            },
+            move |h: &ContainerHandle| done_tx.send(h.network_name.clone()).unwrap(),
+        );
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "nothing may be reaped while the window is still running"
+        );
+        release_tx.send(()).unwrap();
+        let reaped = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a window exit must reap what the window made");
+        assert_eq!(reaped, handle.network_name);
+        assert_eq!(
+            *waited.lock().unwrap(),
+            handle.container_name,
+            "it waits on the WINDOW"
+        );
+    }
+
     /// 1776-pr0g: browser.open is never held through a first-use build: the
     /// first call starts ONE build and reports its step, later calls report
     /// the newer step without a second build, and the call after it finished
@@ -1212,6 +1485,7 @@ mod tests {
             outcome: Some(Err(
                 "refused:image-ensure:chromium-core:build-failed-previously".into(),
             )),
+            asked: 0,
         });
         let failed = engine_image_ready_or_preparing(
             Engine::Chromium,
@@ -1229,6 +1503,61 @@ mod tests {
         assert!(slot.is_none());
     }
 
+    /// 2755-8jmx, doris 2026-12-10 09:11-09:14Z: a local model called
+    /// browser.open again 5.5 s after every "preparing" reply, 20-odd times
+    /// through one 162 s build. The same caller at 1/100 of the time scale now
+    /// makes at most six calls, and the last one gets the window.
+    #[test]
+    fn a_caller_that_ignores_the_wait_makes_at_most_six_calls_through_a_build() {
+        use std::sync::{Arc, Condvar, Mutex};
+        use std::time::Duration;
+        let builds: Arc<(Mutex<[Option<EngineBuild>; 2]>, Condvar)> = Arc::default();
+        let attempt = |slot: &mut Option<EngineBuild>| {
+            let shared = builds.clone();
+            engine_image_ready_or_preparing(
+                Engine::Chromium,
+                slot,
+                |_| false,
+                move || {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(1620));
+                        shared.0.lock().unwrap()[0].as_mut().unwrap().outcome =
+                            Some(Ok(Some("built".into())));
+                        shared.1.notify_all();
+                    });
+                },
+                |_| None,
+                |_| None,
+            )
+        };
+        let mut waits = Vec::new();
+        let opened = loop {
+            match attempt_held(&builds.0, &builds.1, 0, ENGINE_HOLD / 100, attempt) {
+                Err(LaunchError::Preparing {
+                    retry_after_s,
+                    notice,
+                    ..
+                }) => {
+                    assert!(notice.contains("step unknown: "), "{notice}");
+                    assert!(
+                        notice.contains(&format!("wait at least {retry_after_s} s")),
+                        "{notice}"
+                    );
+                    waits.push(retry_after_s);
+                }
+                other => break other.expect("opened"),
+            }
+            assert!(
+                waits.len() < 6,
+                "still preparing after six calls: {waits:?}"
+            );
+            std::thread::sleep(Duration::from_millis(55));
+        };
+        assert_eq!(opened.as_deref(), Some("built"));
+        assert_eq!(waits[..3], [10, 20, 40], "the wait asked for grows");
+        assert!(waits.iter().all(|w| *w <= 60), "{waits:?}");
+    }
+
     /// 1776-brk3, operator ruling 2026-10-17: while a failed build waits for
     /// its automatic retry, an agent is told "busy, try again in N min" with
     /// a matching retry_after, never that anything failed.
@@ -1237,7 +1566,7 @@ mod tests {
         let progress =
             |name: &str| (name == "chromium-core").then(|| (7, 9, "installing fonts".to_string()));
         let busy = |name: &str| (name == "chromium-core").then_some(150);
-        let mut slot = Some(EngineBuild { outcome: None });
+        let mut slot = Some(EngineBuild::default());
         let waiting = engine_image_ready_or_preparing(
             Engine::Chromium,
             &mut slot,
@@ -1408,7 +1737,7 @@ mod tests {
             cdp_socket: None,
             notice: None,
         };
-        let argv = forwarder_spec(&handle, "acme", "10.0.42.7", &[])
+        let argv = forwarder_spec(&handle, "acme", "w-0123456789ab", "10.0.42.7", &[])
             .build_run_argv()
             .unwrap();
         let joined = argv.join(" ");
@@ -1670,7 +1999,9 @@ mod tests {
                 "--add-host=www.acme.localhost:10.89.1.2",
                 // 1725-wkfl: every dev service the router serves, from its list.
                 "--add-host=flutter.acme.localhost:10.89.1.2",
-                "--add-host=comfyui.acme.localhost:10.89.1.2"
+                "--add-host=comfyui.acme.localhost:10.89.1.2",
+                // 2067-uc3k: the web-studio window.
+                "--add-host=studio.acme.localhost:10.89.1.2"
             ]
         );
         assert!(
@@ -2663,5 +2994,29 @@ mod tests {
         assert!(ps.is_empty());
         assert!(!nets.lines().any(|n| n == net));
         assert!(!router_nets.split_whitespace().any(|n| n == net));
+    }
+
+    /// 1911-3gqy slice 3: a forwarder or network whose window container is
+    /// gone is an orphan; one whose window still runs (an adopted lane's) is
+    /// not, and an unrelated container never matters.
+    #[test]
+    fn orphan_sweep_takes_leftovers_whose_window_is_gone_and_spares_live_windows() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let containers = s(&[
+            "tillandsias-browser-my-proj-aaaa11112222",
+            "tillandsias-browser-fwd-aaaa11112222",
+            "tillandsias-browser-fwd-bbbb33334444",
+            "tillandsias-forge-my-proj",
+        ]);
+        let networks = s(&[
+            "tillandsias-browser-net-aaaa11112222",
+            "tillandsias-browser-net-bbbb33334444",
+            "tillandsias-browser-net-cccc55556666",
+        ]);
+        assert_eq!(
+            orphan_window_suffixes(&containers, &networks),
+            vec!["bbbb33334444".to_string(), "cccc55556666".to_string()]
+        );
+        assert!(orphan_window_suffixes(&containers[..1], &networks[..1]).is_empty());
     }
 }

@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-install-release-tier-timer-to-lua
+    order: 2881-aa6r
+    title: "Port install-release-tier-timer.sh to Lua beside install-cycle-timer.lua, and retire the .sh"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/install-release-tier-timer.lua
+      - scripts/lua/test-release-tier-timer-render.lua
+      - scripts/install-release-tier-timer.sh
+    unscoreable: "fixture-scored"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). The .sh (890-27mv) arms the systemd user timer that runs the
+      release tier on a cadence. Its sibling is already install-cycle-timer.lua (2743-hqkg). Its fixture is already Lua
+      and runs in litmus:unreferenced-lane-fixtures-run. The .sh never returns when an option is given without a value.
+    exit_criteria:
+      - "the rendered units, systemctl and loginctl calls, verdict lines and exit codes match the .sh"
+      - "an option given without a value is refused instead of looping"
+      - "a template with an unknown placeholder is refused before anything is written"
+      - "the .sh is deleted and live references name the Lua"

@@ -42,6 +42,10 @@ if [ "${TILLANDSIAS_FORGE_MSG_DRY_RUN:-}" = "1" ]; then
     exit 0
 fi
 
+# ORDER 2862-m7m2: the lane is known BEFORE lib-common.sh is sourced, because
+# lib-embed-endpoint.sh resolves the embed endpoint at source time and picks
+# the forge default (inference:11434) only when it can see this.
+export TILLANDSIAS_HOST_KIND="forge"
 source /usr/local/lib/tillandsias/lib-common.sh
 # shellcheck source=codex-safe-state.sh
 source /usr/local/lib/tillandsias/codex-safe-state.sh
@@ -56,7 +60,6 @@ load_agent_profile   # lib-common; 1517-p83m (the /opt path never existed)
 # Agent attribution for git commit trailers.
 export TILLANDSIAS_AGENT_NAME="OpenAI Codex"
 export TILLANDSIAS_GENERATED_BY="tool=codex"
-export TILLANDSIAS_HOST_KIND="forge"
 
 # @trace spec:simplified-tray-ux
 # EXIT trap: pause on error so the popup terminal stays open long enough to
@@ -115,7 +118,13 @@ forge_step_done hot-paths
 forge_step_mark
 start_flaky_installs
 forge_step_done flaky-installs
-ensure_forge_harnesses >>/tmp/forge-lifecycle.log 2>&1 &
+# 3071-q44e: codex runs from a staged slot, never from a tree being rewritten.
+# The refresh below installs @latest into a NEW slot; this launch switches
+# to the slot the previous launch staged, before that refresh starts (yoga
+# 2026-12-24: npm rewrote the live package 02:57:13-16Z and codex failed to
+# spawn codex-code-mode-host at 02:57:15.89Z, then could run no command).
+codex_promote_staged
+ensure_forge_harnesses codex >>/tmp/forge-lifecycle.log 2>&1 &
 
 # @trace spec:forge-welcome
 trace_lifecycle "entrypoint" "codex starting"
@@ -159,6 +168,13 @@ forge_step_mark
 require_codex
 forge_step_done require-harness
 [ -x "$CX_BIN" ] || harness_missing_fatal codex
+# 3071-q44e: codex runs every shell command through its code-mode host, a
+# vendor binary of the platform package. Without it the TUI starts and can
+# run nothing, so refuse before it starts.
+if ! codex_code_mode_host_present "$CX_BIN"; then
+    trace_lifecycle "harness" "refused:forge-codex:code-mode-host-missing — no codex-code-mode-host under the @openai/codex install that $CX_BIN runs; remedy: relaunch — the install retries at every launch"
+    harness_missing_fatal codex
+fi
 
 # API-key launches need no OAuth state. Otherwise restore the complete opaque
 # Codex credential document from the scoped Vault lease mounted only for this

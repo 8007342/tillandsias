@@ -28,6 +28,8 @@ use serde_yaml::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+pub mod agent_roles;
+pub mod agent_roles_render;
 pub mod answer;
 pub mod bash_policy;
 /// ORDER 801-g9nn — the commit-DAG plumbing behind a citation's `commit` and
@@ -44,6 +46,7 @@ pub mod context_pack;
 /// adaptive heartbeat and a git-ledger fallback.
 pub mod coordinator_client;
 pub mod discipline_hooks;
+pub mod disk_preflight;
 /// ORDER 920-pxg6 — the OpenAI-compatible loopback front-end over
 /// `pipeline::run_grounded`. One grounded pipeline, two front-ends.
 pub mod expert_serve;
@@ -71,14 +74,20 @@ pub mod json_query;
 /// justification and the fail-closed guards.
 /// ORDER 964-tzmp — derived, disposable redb cache of the folded ledger.
 pub mod ledger_cache;
+pub mod ledger_core;
 pub mod loop_status;
 /// Lua runtime for the adversarial decomposition pipeline. Sandboxed,
 /// hot-reloadable, type-checked middle layer between Rust and Shell.
 pub mod lua_predicate;
 pub mod lua_runtime;
 pub mod lua_std;
+pub mod mathlib_tier;
 pub mod methodology;
+pub mod safe_roots;
+pub mod session_start;
 pub mod sibling_claims;
+#[doc(hidden)]
+pub mod test_scratch;
 /// ORDER 1506-nvqt — the fleet message bus's pure checks (body budget, secret
 /// shapes, TTL bounds), shared by `msg send` and the mover. Lives in the
 /// `tillandsias-msg` crate since 1506-q7ab so the mover can link it.
@@ -86,10 +95,17 @@ pub use tillandsias_msg::shape as msg_shape;
 /// ORDER 1506-nvqt — the Maildir-shaped lane store behind `tillandsias-plan
 /// msg`; no networking, no ack verb (the ack is the infrastructure's).
 pub mod msg_store;
+// ORDER 2031-dwwy: THE one child-environment builder every door calls.
+pub mod child_env;
 pub mod run_verb;
 // ORDER 1384-bqhy: `script run` (the Lua decider runner) and the one classify.
+pub mod scratch_root;
 pub mod script_run;
 
+/// ORDER 2778-rds6 — code-attached citations, the explanation verifier, and
+/// the retry / escalate / excerpts ladder (local-experts-router-pipeline R10-R12).
+pub mod explain_verify;
+pub mod lock_run;
 /// Order 977-56fd — the seven-state obligation lattice, the product order over
 /// spec and project states, and the refinement operator that
 /// `methodology/math-foundations.yaml` describes and nothing implemented.
@@ -100,6 +116,14 @@ pub mod obligation_props;
 /// Adversarial decomposition pipeline: decompose → tier trim → concurrent
 /// dispatch → CRDT collection.
 pub mod pipeline;
+/// ORDER 2934-qdpy — the whole-project corpus for a forge's Local Experts
+/// (source by symbol, plan rows, manifests, forge tier, coverage, reuse).
+pub mod project_corpus;
+/// ORDER 2937-xdxy — the project corpus embeds in the background: value
+/// order, atomically published segments, coverage while partial, yields to
+/// chat turns.
+pub mod project_embed;
+pub mod push_row;
 /// ORDER 706-f7mq — modular semantic explanation and fallback for documentation & plan corpora.
 pub mod semantic_expert;
 pub mod session_tokens;
@@ -1346,6 +1370,31 @@ impl Ledger {
         out
     }
 
+    /// ORDER 1903-sj5t — an order token that names two distinct packet_ids.
+    /// `check_integrity` proves packet_ids unique, not orders, so a packet
+    /// filed under an order another packet already holds passed as "ids
+    /// unique" (lenovinha's 1874-4sqt misfile, 2026-10-27). One line per order:
+    /// `<order>: <id>, <id>[, …]`, ids sorted.
+    pub fn duplicate_order_tokens(&self) -> Vec<String> {
+        let mut by_order: std::collections::BTreeMap<&str, std::collections::BTreeSet<String>> =
+            std::collections::BTreeMap::new();
+        for p in &self.packets {
+            if let Some(order) = str_field(p, "order") {
+                by_order.entry(order).or_default().insert(self.id_of(p));
+            }
+        }
+        by_order
+            .into_iter()
+            .filter(|(_, ids)| ids.len() > 1)
+            .map(|(order, ids)| {
+                format!(
+                    "{order}: {}",
+                    ids.into_iter().collect::<Vec<_>>().join(", ")
+                )
+            })
+            .collect()
+    }
+
     pub fn validate_against_schema(&self, schema: &Schema) -> Vec<String> {
         let mut violations = Vec::new();
         for p in &self.packets {
@@ -2081,7 +2130,7 @@ plan_index:
     /// total confidence. Folds, not greps.
     #[test]
     fn a_packet_fragment_changes_the_rendered_release_count() {
-        let d = std::env::temp_dir().join(format!("tilland-count-{}", std::process::id()));
+        let d = crate::test_scratch::path(format!("tilland-count-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let index = d.join("plan/index.yaml");
         std::fs::create_dir_all(d.join("plan/index.d")).expect("mkdir");

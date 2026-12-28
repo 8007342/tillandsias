@@ -21,7 +21,7 @@ is ephemeral; broadcasts ack per recipient and are never replied to.
       and the `capabilities` entry; `send` with several `--to`, groups
       from `plan/fleet/groups.yaml`, `--ttl`, `--in-reply-to` with the
       reply-to-broadcast and unknown-reply-target refusals.
-- [x] 1.4 `scripts/test-fleet-msg-store.sh`: shape refusals, secret
+- [x] 1.4 `scripts/lua/test-fleet-msg-store.lua`: shape refusals, secret
       refusals, duplicate id, `send` returns the id with no daemon, `recv`
       twice with the sender's receipt byte-identical, `status` transitions
       from fixture-written receipts, TTL bounds refusal, unread message
@@ -108,7 +108,7 @@ Implementation notes for 1506-q7ab (what 1506-7tq4 and 1506-ssb5 inherit):
       `msg_status` wrapping the verbs with the capability probe.
 - [ ] 3.2 `entrypoint-forge-codex.sh` and the OpenCode entrypoint print
       `msg recv --keep` at session start.
-- [ ] 3.3 `scripts/test-fleet-msg-mcp.sh`: JSON-RPC round trip; an old
+- [ ] 3.3 `scripts/lua/test-fleet-msg-mcp.lua`: JSON-RPC round trip; an old
       binary without the verb answers the degraded envelope.
 
 ## 4. Host identity and Noise XX [1506-32k5, opus]
@@ -119,7 +119,7 @@ Implementation notes for 1506-q7ab (what 1506-7tq4 and 1506-ssb5 inherit):
       readers; fingerprint.
 - [ ] 4.3 `tillandsias-secure-channel`: `Noise_XX_25519_ChaChaPoly_BLAKE2s`
       constructor on `EncryptedStream`; `proto` first frame.
-- [ ] 4.4 `scripts/test-fleet-msg-identity.sh`: known peer completes,
+- [ ] 4.4 `scripts/lua/test-fleet-msg-identity.lua`: known peer completes,
       unknown key refused before any envelope, wrong `proto` major refused.
 
 ## 5. LAN rung [1506-7tq4, opus]
@@ -165,3 +165,12 @@ Implementation notes for 1506-q7ab (what 1506-7tq4 and 1506-ssb5 inherit):
 
 - [ ] 9.1 Same-host and LAN fixtures green; the live arm recorded;
       research outcome recorded; delta synced to `openspec/specs/`.
+
+## 3094-nj4v — the sender sees the recipient's presence
+
+- [x] The roster entry carries `rate_limited_until`; the mover writes `agents.renewed` into every lane on each sweep.
+- [x] `msg send` and `msg status` print `recipient:<address>:<state>` lines from the roster; nothing when unknown.
+- [x] The mover's rate-limit source (3095-dnsi): `lib-provider-limit.sh` also leaves its record at the top of the forge's lane as `provider-limit`; the mover reads it for each running agent within its existing sweep.
+- [x] Antigravity (3095-dnsi): its CLI log's `HTTP 429 RESOURCE_EXHAUSTED … Resets in <h>h<m>m<s>s` line is followed from the entrypoint and recorded with that reset.
+- [ ] Rate-limit detection for Codex, Claude Code and Copilot CLI, which record nothing today (Copilot 1.0.129 died SIGSEGV out of quota, so its detector reads its last output before the exit).
+- [ ] The MCP `msg_send` / `msg_status` descriptions name the new lines (operator wording).

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: run-litmus-test-diff-scope-self-check-lets-sigpipe-skip-a-changed-litmus
+    field: status
+    value: completed
+    ts: "2026-12-05T18:29:51Z"
+    host: lenovinha
+
+events:
+  - packet_id: run-litmus-test-diff-scope-self-check-lets-sigpipe-skip-a-changed-litmus
+    event:
+      type: completed
+      ts: "2026-12-05T18:29:51Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: c33438195 land-train (#1913) on linux-next; sigpipe-verdict-added 0; test-litmus-diff-scope 20/20
+  - packet_id: run-litmus-test-diff-scope-self-check-lets-sigpipe-skip-a-changed-litmus
+    event:
+      type: note
+      ts: "2026-12-05T18:29:51Z"
+      host: lenovinha
+      summary: |-
+        landed: run-litmus-test diff-scope self-check is a here-string

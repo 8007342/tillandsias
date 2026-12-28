@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with slice 3 of the cycle-metrics port.
+events:
+  - packet_id: cycle-metrics-to-lua-slice-3-repeat-recur-skippable-plan-repo-and-verdict
+    event:
+      type: note
+      ts: "2026-12-11T19:44:20Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        slice 3 implemented: lib/lua/common/metrics_recurrence.lua prints repeat:, recur:, skippable:, plan:, repo: and verdict: byte-identical to scripts/cycle-metrics.sh; the driver composes it after slices 1 and 2 (verdict ok:cycle-metrics:slices=1,2,3). The .sh's jq program is ported rule for rule (ts windowing with fraction strip, step sanitising, floor/round, byte-order ties). metrics_experts gains an additive M.stats (calls, answered, degraded, graded) for the verdict, graded taken from the harness when it ran, as the .sh does. Parity fixture test-cycle-metrics-recurrence-parity.lua, 9 arms: BASIC, ABSENT, EDGES, SKIP, UNPARSED, KNOBS, two VERDICT arms, and a floor-for-round MUTANT. Found on the way: json.parse yields a JSON null as a userdata that does not equal json.null, so a null step read as "null" and exit:null counted as a failure; the module treats any userdata as null. metrics_flow.lua carries the same is_null and is told to lenovinha. Named differences: none for well-formed input; the .sh's jq-missing branches cannot occur in Lua.

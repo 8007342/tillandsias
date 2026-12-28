@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha at the coordinator's direction (macuahuitl-fedora, gate-tooling port bundle).
+packets:
+  - packet_id: retire-caller-less-diagnose-proxy-sh
+    order: "2743-hqkg"
+    status: ready
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt]
+    estimated_hours: 1
+    title: "Retire scripts/diagnose-proxy.sh: no executing caller; the bundle's other two named scripts are bootstrap-allowlisted"
+    context: |
+      Coordinator named three scripts to port: check-gate-memory-floor.sh, check-yaml-reader-availability.sh
+      and diagnose-proxy.sh. The first two are listed in scripts/portability/bootstrap-shell-allowlist.txt
+      (they run before the plan binary exists), so they are skipped by the coordinator's own rule; no
+      unclaimed non-allowlisted check-/verify-/gate-*.sh sibling under 160 lines exists on trunk (the only
+      one, check-groundtruth-regime-invariance.sh, is on two open work refs). diagnose-proxy.sh has no
+      executing caller (only a proposal's prose, a comment, a floor-file line, and a litmus grep that
+      asserts the script holds no CA-key path), so by the caller-less rule it is retired, not ported.
+    exit_criteria:
+      - "scripts/diagnose-proxy.sh is deleted; its floor-file line and the litmus grep operand are removed."
+      - "litmus:proxy-ca-key-not-world-readable passes on the branch."
+    unscoreable: "deletion: the evidence is the absent file plus the passing litmus."
+    next_action: "Claimed by lenovinha."
+    provenance: "macuahuitl-fedora, 2026-12-09."
+    events:
+      - type: filed
+        ts: "2026-12-09T23:48:32Z"
+        host: lenovinha
+        summary: "filed ready"

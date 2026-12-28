@@ -3,7 +3,7 @@
 # The verbatim host-bundled source layer (cheatsheet-sources/<host>/<path>
 # with .meta.yaml sidecars + INDEX.json) is replaced by:
 #   - image-baked /opt/cheatsheet-sources/ for the bundled tier
-#     (build-time fetch via scripts/fetch-cheatsheet-source.sh --tier=bundled,
+#     (build-time fetch via tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- --tier=bundled,
 #      staged in images/default/.cheatsheet-sources/ during build, COPYed
 #      into the forge image)
 #   - per-project pull cache for the pull-on-demand tier

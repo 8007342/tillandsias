@@ -661,6 +661,132 @@ capabilities:
         host_kind: windows
       timestamp: "2026-09-12T04:07:21.223908100+00:00"
       probe_identity: 0.4.260819+dd67baad90407fa3
+  - ts: "2026-12-01T01:12:10Z"
+    host: linux_immutable
+    locus: bare-metal
+    document:
+      {
+        "schema_version": 3,
+        "legacy_tier": "gpu-rocm",
+        "devices": [
+          {
+            "device_class": "cpu",
+            "vendor": "amd",
+            "name": "AMD Ryzen 9 8945HS w/ Radeon 780M Graphics",
+            "device_node": null,
+            "fw_version": null,
+            "driver": null,
+            "usable": true,
+            "unusable_reason": null,
+            "policy_unscheduled": null,
+            "lanes": [
+              "container",
+              "host-native"
+            ],
+            "memory_bandwidth_gbps": null,
+            "memory_bandwidth_source": "unknown",
+            "cpu_flags": [
+              "fma",
+              "avx",
+              "avx2",
+              "avx512f",
+              "avx512dq",
+              "avx512ifma",
+              "avx512cd",
+              "avx512bw",
+              "avx512vl",
+              "avx512_bf16",
+              "avx512vbmi",
+              "avx512_vbmi2",
+              "avx512_vnni",
+              "avx512_bitalg",
+              "avx512_vpopcntdq"
+            ],
+            "cpu_cores": {
+              "physical": 8,
+              "logical": 16
+            },
+            "system_ram_gb": 59.63090515136719,
+            "name_source": "measured",
+            "memory_model": null,
+            "vram_gb": null
+          },
+          {
+            "device_class": "gpu",
+            "vendor": "amd",
+            "name": "HawkPoint1 [Radeon 760M / 780M Graphics]",
+            "device_node": "/dev/dri/renderD128",
+            "fw_version": null,
+            "driver": "amdgpu",
+            "usable": true,
+            "unusable_reason": "container-lane-unverified",
+            "policy_unscheduled": null,
+            "lanes": [
+              "host-native"
+            ],
+            "memory_bandwidth_gbps": null,
+            "memory_bandwidth_source": "unknown",
+            "cpu_flags": null,
+            "cpu_cores": null,
+            "system_ram_gb": null,
+            "name_source": "measured",
+            "memory_model": "unified",
+            "vram_gb": null
+          },
+          {
+            "device_class": "npu",
+            "vendor": "AMD XDNA",
+            "name": "AMD XDNA NPU",
+            "device_node": "/dev/accel/accel0",
+            "fw_version": "1.5.5.391",
+            "driver": "amdxdna",
+            "usable": false,
+            "unusable_reason": "engine-missing",
+            "policy_unscheduled": null,
+            "lanes": [
+              "host-native"
+            ],
+            "memory_bandwidth_gbps": null,
+            "memory_bandwidth_source": "unknown",
+            "cpu_flags": null,
+            "cpu_cores": null,
+            "system_ram_gb": null,
+            "name_source": "placeholder",
+            "memory_model": null,
+            "vram_gb": null
+          }
+        ],
+        "engines": [
+          {
+            "name": "ollama",
+            "backend": "llama-server",
+            "supported_device_classes": [
+              "cpu",
+              "gpu"
+            ],
+            "lanes": [
+              "container"
+            ]
+          }
+        ],
+        "measurements": [],
+        "host": {
+          "is_battery_present": true,
+          "kernel_release": "7.3.6-300.fc45.x86_64",
+          "host_id": "memo",
+          "host_id_source": "node-name",
+          "host_kind": "linux",
+          "side": "native-linux"
+        },
+        "timestamp": "2026-12-01T01:12:11.052033576+00:00",
+        "probe_identity": "56.11.30.1+ba91cc9e06485ef5",
+        "enumeration_gaps": [
+          "container-lane"
+        ],
+        "hardware_fingerprint": "hw2-35d1219b0c6b74c0",
+        "render_nodes": [],
+        "envelope_source": "measured"
+      }
 plan_index:
   version: v1
   root: plan/

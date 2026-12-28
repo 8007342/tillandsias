@@ -1,0 +1,20 @@
+packets:
+  - packet_id: carried-waiver-remedy-names-blocked-by-only-if-true
+    order: 2720-4w7t
+    status: in_progress
+    kind: fix
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [carried-obligations, methodology, guard]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:carried-obligations-fixture"
+    owned_files: [scripts/lua/check-carried-obligations.lua, scripts/lua/test-carried-obligations.lua, methodology/convergence.yaml]
+    title: |
+      The carried-obligation remedy and methodology name blocked-by:<order> only if that row really blocks the work, and say a free-text reason counts the same
+    context: |
+      Coordinator-assigned 2026-12-09 after #2167 carried `Carried-Waiver: shell-to-lua blocked-by:1779-udga`, a live row that blocked nothing, because the preferred blocked-by form pulled an agent into a false record (superseded on #2167 by a true free-text reason, which the hook accepted). The guard's no-item-in-reach branch already offered the right waiver; the general remedy listed blocked-by beside the other reasons with no condition. Now the remedy and the waiver list in methodology/convergence.yaml say blocked-by ONLY if that row really blocks this work, otherwise a free-text reason, which counts the same at the gentle stage.
+    exit_criteria:
+      - test-carried-obligations WAIVED-FREE: a free-text waiver lands with the same rc and waived:<reason> shape as a blocked-by one
+      - test-carried-obligations HINT: the remedy names blocked-by only with the "ONLY if" condition and offers free text (red against the pre-fix remedy)

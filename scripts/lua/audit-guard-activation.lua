@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1570-25iq, order:599-4wzr, order:1087-h2z9, order:831-ezea
 --
 -- audit-guard-activation.lua — "a guard nobody can prove is running is not a
@@ -64,8 +65,11 @@ local SURFACES = {
     -- orphan while bound this way (2026-09-06).
     "scripts/gate-steps.d",
     "scripts/local-ci.sh",
+    -- 2231-zmzd: local-ci.sh's "Recently Landed Guards" are rows of this
+    -- roster, and local-ci.sh runs every row; the names left local-ci.sh.
+    "scripts/lua/local-ci-landed-guards.lua",
     "scripts/run-litmus-test.sh",
-    "scripts/mo-full-attest.sh",
+    "scripts/lua/mo-full-attest.lua",
     "openspec/litmus-tests",
     ".github/workflows",
     "scripts/install-hooks.sh",
@@ -76,7 +80,7 @@ local SURFACES = {
     "methodology.yaml",
     "methodology",
     -- SECOND-LEVEL INVOKERS, listed explicitly ON PURPOSE (see the header):
-    -- check-archive-answerability.sh <- archive-plan-packets.sh (2026-08-21)
+    -- check-archive-answerability.lua <- archive-plan-packets.sh (2026-08-21; Lua since 2861-4m38)
     "scripts/archive-plan-packets.sh",
     -- 1194-davi: an advisory run from the LAND path, which a land that adopts
     -- a valid stamp (1174-u5wp) reaches without any gate.
@@ -87,17 +91,27 @@ local SURFACES = {
     -- 1261-bn7v: a guard run from the pre-push hook's plan-only lane, the only
     -- surface that sees a plan-only push and has already fetched origin.
     "scripts/hooks/pre-push-local-gate.sh",
-    -- 861-n7f5: check-engine-cpu-dispatch.sh via a $(dirname)-relative path.
-    "scripts/bench-inference-floor.sh",
+    -- 2167-gmfl: build.sh calls the memory-floor BOOTSTRAP at gate start (it
+    -- must run before a plan binary exists), which execs the Lua decider.
+    "scripts/check-gate-memory-floor.sh",
+    -- 861-n7f5: check-engine-cpu-dispatch (the .lua since 2199-luab), run by the bench harness (the .lua since 2918-h7xz) from a root-relative path.
+    "scripts/lua/bench-inference-floor.lua",
     -- 1129-xm5z: check-host-tools.sh's SPEC table names each <prover>, which
-    -- test-host-tools.sh then runs from a variable (invisible to a name scan).
+    -- test-host-tools.lua (the .sh until 2855-d4w3) then runs from a variable (invisible to a name scan).
     "scripts/check-host-tools.sh",
+    -- 2717-7v6d: the SPEC rows (and their <prover> names) now live here as data.
+    "scripts/host-tools-spec.txt",
     -- 1049-s35z / 823-u5zf: guards invoked by fixtures that are themselves
     -- bound as gate steps, one hop further than the list reached; reported as
     -- orphans for a day while actively guarding (and "fixing" that by wiring
     -- them again would have double-run them).
-    "scripts/test-jq-multiline-capture.sh",
-    "scripts/test-wt-reparse-scan.sh",
+    "scripts/lua/test-jq-multiline-capture.lua",
+    "scripts/lua/test-wt-reparse-scan.lua",
+    -- 2031-zq68: lua/verify-image-usable.lua is run by build-image.sh and
+    -- with-nix-builder.sh at runtime, and in the gate by this fixture (bound
+    -- as gate step 105-1073-dqtx); the .sh it replaced was outside the
+    -- population, so the port made it countable.
+    "scripts/lua/test-image-usability-check.lua",
 }
 
 local function ends_with(s, suffix) return suffix == "" or s:sub(-#suffix) == suffix end

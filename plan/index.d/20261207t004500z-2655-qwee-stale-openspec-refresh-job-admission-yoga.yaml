@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga under the coordinator's stale-OpenSpec pool direction (macuahuitl-fedora 2026-12-06).
+packets:
+  - packet_id: openspec-change-job-admission-tasks-lag-the-landed-queue
+    order: 2655-qwee
+    status: in_progress
+    kind: docs
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [openspec]
+    size: S
+    title: |
+      openspec change job-admission-and-host-watch leaves its 2094-ay52 and 2095-kgdj tasks open although the queue landed in a055604f3; refresh tasks.md, and flag that both rows still read ready
+    context: |
+      Hidden from the stale notice by its quoted created: date (2643-7t5a). c42be7a1a ("job admission queue, rules
+      only, with its affordances (2094-ay52, 2095-kgdj)") landed in a055604f3: job_queue.rs (queue.submit, status,
+      cancel and list; round-robin with reserves; the idempotent run-once rule; retry_after_seconds), job_classes.toml,
+      and the guidance lines in forge-agent-guidance.md and the forge-quick-intro skill. Both rows still read
+      ready, and closing them is their owners' call. The other twelve rows are ready with nothing landed.
+    exit_criteria:
+      - 'tasks.md ticks the three 2094-ay52 and 2095-kgdj items, citing a055604f3 and the files, and names the state of every open item.'
+    unscoreable: 'a ledger-to-reality refresh of a planning document'
+    related: [2094-ay52, 2095-kgdj, 2651-cbni, 2643-7t5a]
+    next_action: Refresh tasks.md on the work ref and land it.

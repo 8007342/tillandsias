@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt pass (coordinator macuahuitl-fedora queue item 5).
+packets:
+  - packet_id: port-test-timing-clock-resolution-sh-to-lua
+    order: 2592-trbu
+    status: in_progress
+    kind: chore
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, timing]
+    size: S
+    related: [1279-a7b6, 693-tf79]
+    title: |
+      Port scripts/test-timing-clock-resolution.sh to scripts/lua/test-timing-clock-resolution.lua and repoint its litmus step
+    exit_criteria:
+      - 'scripts/test-timing-clock-resolution.sh is deleted and off the shell-decider and pipe-site floors; litmus:unreferenced-lane-fixtures-run runs the Lua fixture.'
+      - 'The Lua fixture keeps the four arms; mutants whole-seconds-only and both-guards-removed are killed.'
+    verifiable_closure: 'litmus:unreferenced-lane-fixtures-run step "timing clock has sub-second resolution off GNU date" prints ok:timing-clock-resolution:4 arms on the landed sha.'
+    next_action: Land the PR from work/2592-trbu after the v56.12.5.1 freeze lifts.

@@ -8,6 +8,10 @@
 # 2004-in3v: the start of the forge-entry-total span (bash 5 in the image).
 FORGE_ENTRY_T0_US="${EPOCHREALTIME//[.,]/}"
 
+# ORDER 2862-m7m2: the lane is known BEFORE lib-common.sh is sourced, because
+# lib-embed-endpoint.sh resolves the embed endpoint at source time and picks
+# the forge default (inference:11434) only when it can see this.
+export TILLANDSIAS_HOST_KIND="forge"
 source /usr/local/lib/tillandsias/lib-common.sh
 
 # @trace gap:ON-008
@@ -18,7 +22,6 @@ load_agent_profile   # lib-common; 1517-p83m (the /opt path never existed)
 # Agent attribution for git commit trailers.
 export TILLANDSIAS_AGENT_NAME="Google Antigravity"
 export TILLANDSIAS_GENERATED_BY="tool=antigravity"
-export TILLANDSIAS_HOST_KIND="forge"
 
 # @trace spec:simplified-tray-ux
 # EXIT trap: pause on error so the popup terminal stays open long enough to
@@ -65,7 +68,7 @@ forge_step_done flaky-installs
 # Refresh every provider harness on each forge launch.  The updater is
 # idempotent and fail-soft; require_antigravity below remains the primary
 # lane's actionable gate when no cached binary exists.
-ensure_forge_harnesses >>/tmp/forge-lifecycle.log 2>&1 &
+ensure_forge_harnesses antigravity >>/tmp/forge-lifecycle.log 2>&1 &
 
 # @trace spec:forge-welcome
 trace_lifecycle "entrypoint" "antigravity starting"
@@ -127,12 +130,14 @@ if ! require_antigravity; then
     echo "═══════════════════════════════════════════════════════"
     echo "ERROR: Antigravity CLI (agy) could not be installed."
     echo ""
-    echo "The installer failed after 3 attempts. Common causes:"
-    echo "  - Forge proxy does not allow antigravity.google domains"
-    echo "  - Network timeout during installer download"
-    echo ""
-    echo "To fix: ensure the forge proxy egress allowlist includes"
-    echo "  antigravity-cli-auto-updater-*.us-central1.run.app"
+    # 3022-zp9b: the failing step's own words, not a guess.
+    echo "Failed 3 times, last at the ${AGY_INSTALL_STEP:-install} step. Its output:"
+    printf '  %s\n' "${AGY_INSTALL_ERROR:-(it printed nothing)}"
+    if [ "${AGY_INSTALL_STEP:-}" = download ]; then
+        echo ""
+        echo "The download of https://antigravity.google/cli/install.sh failed: check"
+        echo "the forge proxy's egress for antigravity.google."
+    fi
     echo "═══════════════════════════════════════════════════════"
     echo ""
     exit 1
@@ -165,6 +170,32 @@ if [ -z "${GEMINI_API_KEY:-}" ]; then
     trace_lifecycle "credentials" "antigravity: OAuth restored (file + ANTIGRAVITY_TOKEN env)"
 else
     trace_lifecycle "credentials" "antigravity: API-key session (no OAuth restore)"
+fi
+
+# ── Provider limit ──────────────────────────────────────────
+# 3095-dnsi: agy writes its quota refusal to its own CLI log, not to the lane
+# (`HTTP 429 RESOURCE_EXHAUSTED: Individual quota reached … Resets in 3h8m1s`).
+# Follow the log this run creates and record the limit, so the message mover
+# tells senders this lane is rate limited until it resets. It outlives the
+# exec below as agy's child and ends with the container.
+# shellcheck source=/dev/null
+if [ -r /usr/local/lib/tillandsias/lib-provider-limit.sh ]; then
+    (
+        . /usr/local/lib/tillandsias/lib-provider-limit.sh
+        logdir="$HOME/.gemini/antigravity-cli/log"
+        mark="$(mktemp)"
+        log=""
+        for _ in $(seq 1 120); do
+            log="$(find "$logdir" -maxdepth 1 -name 'cli-*.log' -newer "$mark" 2>/dev/null | head -n 1)"
+            [ -n "$log" ] && break
+            sleep 1
+        done
+        rm -f "$mark"
+        [ -n "$log" ] || exit 0
+        tail -n 0 -F "$log" 2>/dev/null | while IFS= read -r line; do
+            provider_limit_watch_line antigravity "$line" >/dev/null
+        done
+    ) </dev/null >/dev/null 2>&1 &
 fi
 
 # ── Launch Antigravity ──────────────────────────────────────

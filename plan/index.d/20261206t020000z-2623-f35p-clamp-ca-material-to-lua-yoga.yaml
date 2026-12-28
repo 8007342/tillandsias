@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt (coordinator macuahuitl-fedora; claim acked by macbookair).
+packets:
+  - packet_id: port-clamp-ca-material-sh-to-lua
+    order: 2623-f35p
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [shell-to-lua, scripts, ca, security]
+    size: S
+    title: |
+      Port scripts/clamp-ca-material.sh to Lua; the .sh read a symlinked key's LINK mode (777), so --check was permanently red and --fix reported clamped:2 every run on hosts whose keys live in $XDG_RUNTIME_DIR
+    exit_criteria:
+      - 'scripts/clamp-ca-material.sh is deleted and off the floors; cycle-preflight runs scripts/lua/clamp-ca-material.lua --fix through the plan binary it resolved.'
+      - 'scripts/lua/test-clamp-ca-material.lua (12 arms) holds the .sh selftest cases plus a symlinked key with a 0600 target: --check clean and --fix already-clamped. The .sh answered violation and clamped:1 on that layout (measured).'
+    verifiable_closure: 'litmus:proxy-ca-key-not-world-readable passes on the landed sha with its step running scripts/lua/test-clamp-ca-material.lua (12 arms).'
+    next_action: Land the PR from work/2623-f35p.

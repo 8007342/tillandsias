@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: pre-commit-openspec-counts-lua-trace-annotations
+    order: "2468-h333"
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [hooks, openspec, shell-to-lua]
+    estimated_hours: 2
+    owned_files: [scripts/hooks/pre-commit-openspec.sh]
+    title: "pre-commit-openspec.sh never reads .lua files for spec: traces, so every shell-to-Lua port makes its spec read 'no @trace annotations in code'"
+    context: |
+      scripts/hooks/pre-commit-openspec.sh:195 greps spec: tokens with --include='*.rs' '*.sh' '*.toml' 'Containerfile*'
+      only. A port that moves a spec's only trace from a .sh into a .lua (seen 2026-11-29 on #1752:
+      spec:guest-crashloop-detection now lives in scripts/lua/test-guest-crashloop-detection.lua) makes the hook print
+      "◌ OpenSpec: spec 'guest-crashloop-detection' has no @trace annotations in code". The notice is non-blocking, but
+      the drift grows with every port, and the shell-to-Lua program is deleting the .sh files it reads.
+      Coordinator 2026-11-29: real drift, file it.
+    exit_criteria:
+      - "The zero-trace scan includes *.lua (and the Lua files the tree runs without that extension, e.g. images/default/cli/tellme, if any carry spec: traces)."
+      - "A fixture plants a spec whose only trace is in a .lua file: before the fix the hook names it zero-trace; after, it does not. A spec with no trace anywhere is still named."
+    unscoreable: "fixture-scored"
+    provenance: "coordinator 2026-11-29; yoga"
+    related: [2282-77ez]
+    events:
+      - {type: filed, ts: "2026-11-29T08:29:54Z", host: yoga, summary: "filed from #1752"}

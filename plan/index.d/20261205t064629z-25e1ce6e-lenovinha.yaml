@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 699-usxc).
+#
+# six-more-shell-tests-move-onto-the-lua-fixture-kit-or-onto-the-fixture-mode-they-wrapped.status was ALREADY 'in_progress', so no field changed — but the caller
+# supplied a note, and discarding it silently is what this packet is about.
+events:
+  - packet_id: six-more-shell-tests-move-onto-the-lua-fixture-kit-or-onto-the-fixture-mode-they-wrapped
+    event:
+      type: note
+      ts: "2026-12-05T06:46:29Z"
+      host: lenovinha
+      summary: |-
+        hand-off: macuahuitl-fedora assigned the 2106->2111 stack to lenovinha 2026-12-05; claimed for refresh of PR #1150 onto trunk by linux-lenovinha-claude-20261205t064628z

@@ -10,9 +10,11 @@
 #      (the operator-owned gate; --force overrides with a loud record),
 #   2. flips the release to prerelease=false and marks it "latest",
 #   3. moves the annotated `stable` git tag to the release commit,
-#   4. advances refs/heads/deploy/observatorium to that commit's tree, the
-#      ONLY branch the observatorium's Cloudflare Worker builds (1798-khw6;
-#      scripts/advance-deploy-ref.sh). Demotion advances it too.
+#   It does NOT deploy anything else. The observatorium used to follow the
+#   channel through a deploy branch here (1798-khw6, step 4); operator ruling
+#   2026-11-09 (order 2066-obsv): no auto-deploy anywhere. Publishing it is a
+#   separate, manual act: observatorium/site/publish.mjs <tag>, a hand push and
+#   `npm run deploy` by the operator.
 # DEMOTING A MISTAKEN PROMOTION IS NOT ONE COMMAND, and this comment used to
 # claim it was (`gh release edit <tag> --prerelease`). Measured false on
 # 2026-08-23: that sets prerelease=true and /releases/latest GOES ON SERVING THE
@@ -30,15 +32,17 @@
 #   ^demoted:<mistaken>:latest-now:<intended>$    demotion happened AND verified
 #   ^would-demote:<mistaken>:latest-would-be:<intended>$   --dry-run
 #   ^verified:stable-tag:<sha>$                   step 3 landed on origin (1061-zd83)
-#   ^verified:deploy-ref:<sha>:tree=<tree>$       step 4 landed on origin (1798-khw6)
 #   ^website-update:enqueued:<tag>:ns=<ns>$       step 5 enqueued (1846-dykd)
 #   ^website-update:already-enqueued:<tag>$       step 5, this tag was enqueued before
 #   ^website-update:deferred:<tag>:<why>$         step 5 could not enqueue; promotion stands
 #                                                 (no line: no Website-Update trailer in range)
 #   ^refused:stable-tag-push-refused:<sha>$       release flipped, tag push failed (1768-2k56)
+#   ^refused:promote-gate:<tag>$                  a smoke record is missing, or the queue is busy
 #   ^refused:(no-evidence|no-release|bad-tag|missing-target|demote-verify-failed
-#            |promote-commit-unresolvable|stable-tag-not-moved|stable-tag-unverified
-#            |deploy-ref-*):.*$
+#            |promote-commit-unresolvable|stable-tag-not-moved|stable-tag-unverified):.*$
+#   ^refused:promote-stable:attest-fetch-failed:fetch-rc<n>$
+#                                                 origin exists but its attest refs could not be fetched
+#                                                 (no origin at all: stderr `note: attest-fetch skipped: no origin`)
 #                                                 refusal (exit 1)
 #
 # --dry-run RUNS EVERY GATE AND MUTATES NOTHING (order 864-8tqv). It exists
@@ -51,7 +55,7 @@
 # is outward-facing should be ASKABLE.
 #
 # Usage:
-#   scripts/promote-stable.sh vX.Y.YYMMDD.N [--force] [--dry-run]
+#   scripts/promote-stable.sh vX.Y.YYMMDD.N [--force] [--dry-run] [--allow-unmeasured <platform>[,..] --approval <row>]
 #   scripts/promote-stable.sh demote <mistaken-tag> --to <intended-tag> [--dry-run]
 
 set -euo pipefail
@@ -70,46 +74,34 @@ TAG=""
 TARGET=""
 FORCE=""
 DRY_RUN=0
+ALLOW_UNMEASURED=""
+APPROVAL=""
 while [ $# -gt 0 ]; do
     case "$1" in
         demote)     MODE="demote" ;;
         --force)    FORCE="--force" ;;
         --dry-run)  DRY_RUN=1 ;;
+        --allow-unmeasured) shift; ALLOW_UNMEASURED="${1:-}" ;;
+        --approval) shift; APPROVAL="${1:-}" ;;
         --to)       shift; TARGET="${1:-}" ;;
         -*)         echo "usage: $0 vX.Y.YYMMDD.N [--force] [--dry-run]" >&2
-                    _afford "this script takes a release tag and only --force, --dry-run and --to" "pass the daily tag to promote (vX.Y.YYMMDD.N), or demote <mistaken> --to <intended>, and drop the unknown flag"; echo "refused:bad-tag:$1"; exit 1 ;;
+                    _afford "this script takes a release tag and only --force, --dry-run, --allow-unmeasured, --approval and --to" "pass the daily tag to promote (vX.Y.YYMMDD.N), or demote <mistaken> --to <intended>, and drop the unknown flag"; echo "refused:bad-tag:$1"; exit 1 ;;
         *)          if [ -z "$TAG" ]; then TAG="$1"; else TARGET="$1"; fi ;;
     esac
     shift
 done
 
 # A tag is well-formed or it is not; both paths need the same answer.
-_valid_tag() { printf '%s' "${1:-}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; }
+# [[ =~ ]] anchors ^ and $ to the WHOLE string (no REG_NEWLINE), so a tag with
+# an embedded newline is malformed here; grep matched per line and passed it
+# when its first line was a valid tag (coordinator, 2625-uxxf).
+_valid_tag() { [[ ${1:-} =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 
 # owner/repo for the endpoints `gh release` does not cover. Derived, never
 # hardcoded: this script is read by other forks of the runbook.
 _nwo() { gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null; }
 
-# ORDER 1798-khw6. Step 4: the observatorium deploys ONLY when this moves. Its
-# own grammar line (verified:deploy-ref: or refused:deploy-ref-*) is echoed so
-# this script's output names it; a refusal here is a release that is stable on
-# GitHub with a dashboard that did not follow, and it says how to finish.
-DEPLOY_REF="refs/heads/deploy/observatorium"
-_advance_deploy_ref() { # $1=commit $2=tag
-    local _out _rc=0
-    _out="$(bash "$REPO_ROOT/scripts/advance-deploy-ref.sh" "$1" --label "$2" --ref "$DEPLOY_REF" | tail -1)" || _rc=$?
-    echo "$_out"
-    if [ "$_rc" -ne 0 ] || ! printf '%s' "$_out" | grep -q '^verified:deploy-ref:'; then
-        echo "HALF-PROMOTED: the stable channel moved, but $DEPLOY_REF did not, so observatorium.tillandsias.org" >&2
-        echo "still serves the previous stable release (1798-khw6)." >&2
-        echo "  remedy: bash scripts/advance-deploy-ref.sh $1 --label $2" >&2
-        # affordance-ok: the HALF-PROMOTED lines above carry the why and the remedy
-        case "$_out" in refused:deploy-ref-*) ;; *) echo "refused:deploy-ref-unverified:$1" ;; esac
-        exit 1
-    fi
-}
-
-# ORDER 1846-dykd. Step 5: after the stable tag and the deploy ref landed, a
+# ORDER 1846-dykd. Step 5: after the stable tag landed, a
 # release whose range previous-stable..release carries `Website-Update:`
 # trailers enqueues one website-update task (tag + reasons, nothing about
 # hosts or the fleet) on the site project's coordinator namespace, through the
@@ -120,7 +112,17 @@ _advance_deploy_ref() { # $1=commit $2=tag
 WEBSITE_NS="${TILLANDSIAS_WEBSITE_NS:-8007342/tillandsias.org}"
 _enqueue_website_update() { # $1=previous stable commit (may be empty) $2=commit $3=tag
     local _reasons _plan _state _body _out _rc=0
-    _reasons="$(bash "$REPO_ROOT/scripts/release-website-marker.sh" "$1" "$2" 2>/dev/null)" || _reasons=""
+    # The Lua marker runs on the REAL plan binary, never the TILLANDSIAS_PLAN_BIN
+    # coordinator client below (a test stubs that), and in the caller's cwd, whose
+    # git it reads, as the .sh did. Its last line is its verdict,
+    # ok:website-marker:<n>-reasons; drop it. No runner: no reasons, never a block.
+    local _runner
+    _runner="$(cd "$REPO_ROOT" && unset TILLANDSIAS_PLAN_BIN && . scripts/plan-binary-probe.sh && resolve_plan_binary 2>/dev/null)" || _runner=""
+    _reasons=""
+    if [ -n "$_runner" ]; then
+        _reasons="$("$_runner" script run "$REPO_ROOT/scripts/lua/release-website-marker.lua" -- "$1" "$2" 2>/dev/null)" || _reasons=""
+        _reasons="$(printf '%s\n' "$_reasons" | grep -v '^ok:website-marker:' || true)"
+    fi
     [ -n "$_reasons" ] || return 0
     _state="${XDG_STATE_HOME:-$HOME/.local/state}/tillandsias/website-update"
     if [ -e "$_state/$3" ]; then
@@ -181,7 +183,7 @@ if [ "$MODE" = "demote" ]; then
     fi
 
     if [ "$DRY_RUN" -eq 1 ]; then
-        echo "would demote $TAG, re-mark $TARGET as latest, move the stable tag, and advance $DEPLOY_REF to $TARGET's tree." >&2
+        echo "would demote $TAG, re-mark $TARGET as latest, and move the stable tag." >&2
         echo "would-demote:$TAG:latest-would-be:$TARGET"
         exit 0
     fi
@@ -211,12 +213,6 @@ if [ "$MODE" = "demote" ]; then
     fi
     echo "/releases/latest verified: now resolves to $TARGET." >&2
 
-    # The dashboard follows the channel back (1798-khw6). The release TAG's
-    # own commit is exact; targetCommitish can be a branch name (1061-zd83).
-    git -C "$REPO_ROOT" fetch -q --force origin "refs/tags/$TARGET:refs/tags/$TARGET" 2>/dev/null || true
-    DEPLOY_COMMIT="$(git -C "$REPO_ROOT" rev-parse --verify --quiet "refs/tags/$TARGET^{commit}" || true)"
-    [ -n "$DEPLOY_COMMIT" ] || DEPLOY_COMMIT="$TARGET_COMMIT"
-    _advance_deploy_ref "$DEPLOY_COMMIT" "$TARGET"
     echo "demoted:$TAG:latest-now:$TARGET"
     exit 0
 fi
@@ -351,6 +347,70 @@ done <<EOF
 $(find "$REPO_ROOT/plan" -type f \( -iname "*e2e*" -o -iname "*smoke*" -o -iname "*findings*" \) 2>/dev/null)
 EOF
 
+# ATTESTATION REFS ARE EVIDENCE TOO (order 2802-uqt4, coordinator p1, 2026-12-11). The smoke skill now
+# records each run as refs/attest/smoke/<darwin|msys|linux>/<commit> (attest-smoke.lua),
+# and check-smoke-attested.lua is the decider over them: a platform counts only when its
+# ref names that platform and that commit and says exactly `pass`, so a partial, a fail
+# or a ref copied under another name never counts. v56.12.10.1 had a pass ref on all three
+# platforms and was still refused here, because this gate read only report files. The
+# decider is asked for the TAG'S commit; a platform it passes is covered, and the report
+# scan above stays the fallback for a platform it does not.
+# FETCH THE ATTEST REFS BEFORE JUDGING THEM (order 2876-kqhn, coordinator-reported
+# 2026-12-15). check-smoke-attested.lua reads LOCAL refs/attest/smoke/*, so a peer's
+# ref pushed after this clone's last fetch read as darwin=missing and promotion was
+# refused until a hand fetch. The fetch lives HERE, not in the decider: the decider is
+# also asked read-only by check-promote-gate.lua and by fixtures that build refs in
+# scratch repos, and a decider that reaches the network is no longer a pure judge.
+# It uses the origin remote exactly as configured (no credentials are added). A fetch
+# that fails refuses by name: judging stale refs is the bug this replaces. It runs here,
+# right before the attestation judgement, after the tag and release checks, so their
+# named refusals keep precedence; a checkout with no origin skips it (noted on stderr).
+_af_rc=0
+_af_url="$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null)" || _af_rc=$?
+if [ "$_af_rc" -ne 0 ] || [ -z "$_af_url" ]; then
+    # No origin configured: nothing to fetch FROM, so this is not a failed fetch. Say so
+    # and judge the local refs (a sandbox or an offline clone); the refusal is kept for an
+    # origin that exists and cannot be read.
+    echo "note: attest-fetch skipped: no origin" >&2
+else
+    _af_err="$(git -C "$REPO_ROOT" fetch -q --no-tags origin '+refs/attest/smoke/*:refs/attest/smoke/*' 2>&1)" || _af_rc=$?
+    if [ "$_af_rc" -ne 0 ]; then
+        _afford "git fetch of refs/attest/smoke/* from origin failed (rc $_af_rc): ${_af_err%%$'\n'*}" "check that origin is reachable (git ls-remote origin 'refs/attest/smoke/*'), then re-run"; echo "refused:promote-stable:attest-fetch-failed:fetch-rc$_af_rc"; exit 1
+    fi
+fi
+
+_sa_plan="${TILLANDSIAS_PLAN_BIN:-$(command -v tillandsias-plan || true)}"
+if [ -n "$_sa_plan" ] && [ -x "$_sa_plan" ]; then
+    _sa_rc=0
+    _sa_out="$(cd "$REPO_ROOT" && "$_sa_plan" script run scripts/lua/check-smoke-attested.lua -- --version "$TAG" 2>/dev/null)" || _sa_rc=$?
+    _sa_last="${_sa_out##*$'\n'}"
+    _sa_pass=""
+    # Only the two JUDGED shapes count, each with its own exit code and a commit sha in the
+    # third field: a usage or unknown-rc refusal (rc 2) names no platform and judged nothing.
+    # A pattern match in the shell, not a verdict piped into grep (check-sigpipe-verdict-pipelines-added).
+    _sa_ok_re='^ok:smoke-attested:[0-9a-f]{7,40}:[a-z,]*$'
+    _sa_no_re='^refused:smoke-attested:[0-9a-f]{7,40}:'
+    _sa_kind=""
+    if [ "$_sa_rc" -eq 0 ] && [[ $_sa_last =~ $_sa_ok_re ]]; then _sa_kind=ok
+    elif [ "$_sa_rc" -eq 1 ] && [[ $_sa_last =~ $_sa_no_re ]]; then _sa_kind=refused; fi
+    case "$_sa_kind" in
+        ok) _sa_pass="${_sa_last##*:}" ;;
+        refused)
+            # every platform asked for that the refusal does not list as missing or not-pass
+            _sa_bad=" ${_sa_last#refused:smoke-attested:*:} "
+            for _q in darwin msys linux; do
+                case "$_sa_bad" in *" $_q="*) ;; *) _sa_pass="$_sa_pass,$_q" ;; esac
+            done ;;
+    esac
+    for _q in $(printf '%s' "$_sa_pass" | tr ',' ' '); do
+        case "$_q" in darwin) _q=macos ;; msys) _q=windows ;; linux) ;; *) continue ;; esac
+        case " $_ev_found " in *" $_q "*) continue ;; esac
+        _ev_found="$_ev_found $_q"
+        _ev_src="$_ev_src
+  $_q	attestation ref (check-smoke-attested.lua --version $TAG)"
+    done
+fi
+
 _ev_missing=""
 for _p in $_ev_required; do
     case " $_ev_found " in *" $_p "*) ;; *) _ev_missing="$_ev_missing,$_p" ;; esac
@@ -372,7 +432,7 @@ _has_evidence=1
 # volume and watching it resolve, which cannot fail and therefore measured
 # nothing. Independently re-checked before this comment was rewritten — there is
 # no `Application Support/Tillandsias` anywhere in the tree; every site is
-# lowercase (status_item.rs:367, diagnose.rs:71, diagnose-macos-enclave.sh:43,
+# lowercase (status_item.rs:367, diagnose.rs:71,
 # and the rest). The general caveat above stands on its own; a release gate must
 # not cite a retracted finding as if it were evidence, which is the same
 # category error as the junk-matching this gate was fixed for.
@@ -420,11 +480,33 @@ if [ "$_has_evidence" -eq 0 ]; then
     fi
 fi
 
+# ORDER 2296-pn45 (bundle landing phase 4). THE RECORD GATE, beside the report gate above:
+# each of linux, darwin and windows has a smoke-record for THIS tag on the ledger row
+# smoke-<tag>, and the land queue is idle. scripts/lua/check-promote-gate.lua decides; no
+# plan binary, or a gate that could not run, refuses. --force overrides it as loudly.
+_pg_plan="${TILLANDSIAS_PLAN_BIN:-$(command -v tillandsias-plan || true)}"
+_pg_rc=3; _pg_out="could-not-run:promote-gate:no-plan-binary"
+if [ -n "$_pg_plan" ] && [ -x "$_pg_plan" ]; then
+    _pg_rc=0
+    _pg_out="$(cd "$REPO_ROOT" && TILLANDSIAS_PLAN_BIN="$_pg_plan" "$_pg_plan" script run scripts/lua/check-promote-gate.lua -- \
+        "$TAG" ${ALLOW_UNMEASURED:+--allow-unmeasured "$ALLOW_UNMEASURED"} ${APPROVAL:+--approval "$APPROVAL"} 2>&1)" || _pg_rc=$?
+fi
+printf '%s\n' "$_pg_out" >&2
+_pg_last="${_pg_out##*$'\n'}"
+if [ "$_pg_rc" -ne 0 ] || [[ "$_pg_last" != "ok:promote-gate:$TAG:"* ]]; then
+    if [ "$FORCE" = "--force" ]; then
+        echo "WARNING: promoting $TAG over the record gate (--force): $_pg_last" >&2
+        echo "Record the override as a cycle entry via 'tillandsias-plan loop-status-append' (who/when/why)." >&2
+    else
+        _afford "the record gate did not pass: $_pg_last" "clear what it names (its header has the smoke-record grammar), or the operator passes --force"; echo "refused:promote-gate:$TAG"; exit 1
+    fi
+fi
+
 # 864-8tqv. Every gate above has run; below this line the script mutates an
 # outward-facing channel. --dry-run stops exactly here, which is what makes the
 # gates testable without publishing anything.
 if [ "$DRY_RUN" -eq 1 ]; then
-    echo "would promote $TAG: flip prerelease=false + latest, move the stable tag, advance $DEPLOY_REF (deploys the observatorium)." >&2
+    echo "would promote $TAG: flip prerelease=false + latest, move the stable tag." >&2
     echo "would-promote:$TAG"
     exit 0
 fi
@@ -507,9 +589,6 @@ if [ "$STABLE_REMOTE" != "$COMMIT" ]; then
     exit 1
 fi
 echo "verified:stable-tag:$COMMIT"
-
-# Step 4 (1798-khw6): the one event that deploys observatorium.tillandsias.org.
-_advance_deploy_ref "$COMMIT" "$TAG"
 
 # Step 5 (1846-dykd): a release whose range carries a Website-Update trailer
 # enqueues ONE website-update task on the site project's coordinator namespace.

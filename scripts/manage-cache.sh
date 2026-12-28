@@ -134,7 +134,7 @@ get_old_images() {
     # Parse JSON to find tillandsias-* images older than cutoff
     # Expects: [{"ID":"sha256:...", "Names":["tillandsias-forge:..."], "Created":"2026-05-14T..."}]
     echo "$images_json" | "$JQ" -r '.[] |
-        select(.Names[]? | startswith("tillandsias-")) |
+        select(any(.Names[]?; test("(^|/)tillandsias-"))) |
         [.ID, .Created] | @tsv' 2>/dev/null | while read -r image_id created_str; do
 
         # Parse ISO8601 timestamp to epoch seconds
@@ -191,7 +191,7 @@ evict_old_images() {
     fi
 
     # Evict images one by one until below threshold or no more candidates
-    while IFS= read -r image_id created_epoch; do
+    while read -r image_id created_epoch; do
         # Re-check disk usage after each deletion
         if ! current_percent=$(get_disk_usage_percent "$PODMAN_STORAGE"); then
             log_error "Cannot determine current disk usage; stopping eviction"
@@ -210,7 +210,7 @@ evict_old_images() {
         log_info "Evicting image: $image_name (created: $(date -d @$created_epoch 2>/dev/null || date -r $created_epoch))"
 
         if delete_image "$image_id"; then
-            ((deleted_count++))
+            deleted_count=$((deleted_count + 1))
             log_debug "Successfully deleted image $image_id"
         fi
     done <<< "$old_images"

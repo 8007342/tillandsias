@@ -1,0 +1,33 @@
+# @trace spec:ci-release
+# @trace order:765-xpct, order:2713-24sg
+#
+# The gate's change-class selector (scripts/change-class.sh) fails closed on every
+# path it must and keeps its cheap tiers reachable; its fixture is Lua since
+# 2713-24sg and carries a mutant that drops the last-FULL freshness bound.
+name: litmus:change-class-fixture
+spec: ci-release
+phase: pre-build
+description: the change-class selector answers LIGHT, SCOPED and FULL as its fixture's controls require, fails closed on unknown paths, unresolvable bases, its own deciders and a stale or absent last-FULL run, and its mutant without the freshness bound is caught
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary); bash; git; scratch repositories under target/plan-scratch; no network, no podman
+
+critical_path:
+  - step: "the selector's fixture passes, mutant included"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-change-class.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:change-class:29 arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "twenty-nine arms"
+  log_fields:
+    spec: "ci-release"
+    test: "change-class-fixture"
+
+rollback:
+  on_failure: "read the FAIL lines; the subject is scripts/change-class.sh (change_class_tier, change_class_may_skip)"
+  command: "grep -n 'change_class_tier\\|change_class_may_skip' scripts/change-class.sh"

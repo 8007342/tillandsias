@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:785-ibu9, order:1588-bzre
 --
 -- test-slowest-span-marker.lua — PORTED from test-slowest-span-marker.sh
@@ -27,7 +28,11 @@ local function bad(m) out.line("FAIL: " .. m); failed = failed + 1 end
 local function timing(name, jsonl)
     fs.write(REL .. "/" .. name, jsonl)
     local r = proc.run({ argv = { "bash", "scripts/cycle-metrics.sh", "--experts-only", "--no-experts" },
-        env = { TILLANDSIAS_TIMING_LOG = ROOT .. "/" .. REL .. "/" .. name }, timeout_ms = 120000 })
+        env = { TILLANDSIAS_TIMING_LOG = ROOT .. "/" .. REL .. "/" .. name,
+            -- 2150-vf2v: every metrics log pinned; a defaulted one is the host's real log
+            TILLANDSIAS_EXPERT_USAGE_LOG = ROOT .. "/" .. REL .. "/pinned-usage.jsonl",
+            TILLANDSIAS_CYCLE_FLOW_LOG = ROOT .. "/" .. REL .. "/pinned-flow.jsonl",
+            TILLANDSIAS_EXPERT_HEALTH_LOG = ROOT .. "/" .. REL .. "/pinned-health.jsonl" }, timeout_ms = 120000 })
     for _, l in ipairs(text.lines(r.stdout or "")) do
         if l:sub(1, 7) == "timing:" then return l end
     end
@@ -49,16 +54,18 @@ else bad("legacy record changed shape — " .. o) end
 -- 4: the retired failure line, assembled so this file cannot match itself.
 local NEEDLE = "fa" .. "il: slowest-span-marker"
 local SELF = "scripts/lua/test-slowest-span-marker.lua"
+local R = require("common.listed_read").reader("slowest-span-marker-census")
 local searched, hits = 0, {}
 for _, root in ipairs({ "scripts", "openspec/litmus-tests" }) do
     for _, f in ipairs(fs.walk(root)) do
         if f ~= SELF and (f:sub(-3) == ".sh" or f:sub(-4) == ".lua" or f:sub(-5) == ".step" or f:sub(-5) == ".yaml") then
             searched = searched + 1
-            local okr, body = pcall(fs.read, f)
+            local body = R:read(f); local okr = body ~= nil
             if okr and text.contains(body, NEEDLE) then hits[#hits + 1] = f end
         end
     end
 end
+R:done()
 if #hits == 0 and searched > 100 then
     ok("the retired fail: terminal line has 0 readers (" .. searched .. " files searched: scripts/, gate steps, litmus specs)")
 else

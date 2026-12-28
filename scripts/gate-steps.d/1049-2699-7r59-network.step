@@ -1,0 +1,11 @@
+# Gate step 2699-7r59 — the three refusal-calibration tools that talk to an
+# inference endpoint (Lua ports of measure-bands.sh, measure-recall-at-k.sh,
+# inject-negatives.sh), against a stub curl and a stub plan binary: unembedded
+# questions are never scored, SUPPORTED stops the rank walk, negatives append
+# with the server's raw vector and a proven join. Hermetic.
+STEP_DESC="Checking the refusal-calibration endpoint tools (2699-7r59)"
+STEP_LUA="scripts/lua/test-refusal-calibration-network.lua"
+STEP_ERROR="a refusal-calibration endpoint tool drifted (2699-7r59) — see the FAIL lines above"
+STEP_OK="refusal-calibration endpoint tools fixture passed"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-08 darwin ok:refusal-calibration-network-fixture:10 arms"
+STEP_READS="scripts/lua/test-refusal-calibration-network.lua scripts/lua/measure-bands.lua scripts/lua/measure-recall-at-k.lua scripts/lua/inject-negatives.lua lib/lua/common/embed_http.lua"

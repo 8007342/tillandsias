@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: image-removing-tests-run-on-a-scratch-store
+    field: title
+    value: The order-281 overlay self-heal ran podman system reset --force inside the installer's own init, removing every image on the operator's store (toolbox, alpine, the just-built chromium-core); scope it, announce it, and rebuild what it removed
+    ts: "2026-12-09T20:57:40Z"
+    host: tlatoanis-macbook-air
+    replaces_sha256: "6332407ee39204b881fa755eab12c09d61fd9142f15ad14eb951ef3e9dbf6833"
+
+events:
+  - packet_id: image-removing-tests-run-on-a-scratch-store
+    event:
+      type: note
+      ts: "2026-12-09T20:57:40Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        macuahuitl confirmed overlay_heal_retry_failed on the framework's event; the first title blamed a gate fixture

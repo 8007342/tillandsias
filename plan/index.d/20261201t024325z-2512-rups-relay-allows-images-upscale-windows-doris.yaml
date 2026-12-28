@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-12-01, with its fix.
+packets:
+- packet_id: the-lemonade-relay-passes-images-upscale
+  order: 2512-rups
+  status: in_progress
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [lemonade, relay, windows, image]
+  size: S
+  implementer_tier: sonnet
+  estimated_hours: 1
+  title: 'The Lemonade relay passes POST /api/v1/images/upscale (JSON {model, image: base64}, media-sized), as the 2490-dalc contract lists it'
+  context: >-
+    demon_attack-forge, 2026-12-01: from a forge, /api/v1/images/upscale returns refused:lemonade-relay:route-not-allowed. /images/edits, /images/generations and /chat/completions pass.
+    Spec inference-policy-router req 670f192b (2490-dalc) lists /images/upscale in the contract, but the relay ROUTES table (windows-tray lemonade_relay.rs) never had it.
+    Added as a Media route (32 MiB cap, because a base64 PNG exceeds the 1 MiB JSON cap) and serialised like the other image routes.
+  exit_criteria:
+  - 'RED: images_upscale_is_relayed_with_a_media_sized_json_body fails against linux-next (403 route-not-allowed).'
+  - 'GREEN: it passes, and the tray suite, clippy -D warnings and fmt are clean on Windows.'
+  - 'Live: RealESRGAN-x4plus upscale works from a forge on the next release.'
+  verifiable_closure: 'cargo test -p tillandsias-windows-tray images_upscale_is_relayed_with_a_media_sized_json_body'
+  next_action: 'Land, then live-check with demon_attack.'
+  provenance: 'doris-windows 2026-12-01, from the demon_attack forge report.'
+  events:
+  - {type: filed, ts: '2026-12-01T02:43:25Z', host: doris-windows, summary: 'filed with its fix'}

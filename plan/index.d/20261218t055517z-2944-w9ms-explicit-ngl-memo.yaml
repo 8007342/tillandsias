@@ -1,0 +1,25 @@
+packets:
+  - packet_id: lane-explicit-ngl-and-offload-note
+    order: 2944-w9ms
+    status: ready
+    kind: perf
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, inference, cuda, lemonade]
+    related: [2940-tey7, 2917-tgbj]
+    title: "coordinator 2026-12-18: explicit ngl, silent fit offload costs 2.5-3x"
+    context: |
+      lenovinha measured that without an explicit -ngl 99, llama.cpp's automatic fit silently moves layers to RAM:
+      a 9B ran at 19 tok/s instead of 61, a 4B-MTP at 128k at 71 instead of 175. macuahuitl's linux-cuda Qwen4-35B-A3B
+      args carry only --n-cpu-moe 36, no -ngl, and Lemonade's log does not show the split.
+    next_action: "On work/2944-w9ms: param_set keys ngl and mmproj_offload (role map, check-lane-param-sets, lane heredoc, warmth); ngl 99 on the three linux-cuda models (re-keyed); lane note:lane:offload:<model>:<N>/<M> and offload-partial after each preload and re-apply; hermetic arms."
+    unscoreable: "unpinnable-until-the-guard-exists: litmus:inference-lemonade-profile-reapply and litmus:lane-param-sets arms land in the same commit"
+    exit_criteria:
+      - "linux-cuda Qwen4 rendered args carry -ngl 99 and --n-cpu-moe 36; preload and re-apply send the same args"
+      - "check-lane-param-sets accepts ngl/mmproj_offload and refuses ngl lane-only and a bad mmproj_offload"
+      - "offloaded 41/41 gives note:lane:offload, 30/41 gives offload-partial; other profiles byte-identical"
+    events:
+    - {type: filed, ts: "2026-12-18T05:55:17Z", host: memo, summary: "p1 perf: coordinator 2026-12-18, explicit ngl"}

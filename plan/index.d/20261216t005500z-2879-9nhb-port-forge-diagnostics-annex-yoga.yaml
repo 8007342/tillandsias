@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-forge-diagnostics-annex-to-lua
+    order: 2879-9nhb
+    title: "Port forge-diagnostics-annex.sh to Lua, with its first fixture, and retire the .sh"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/forge-diagnostics-annex.lua
+      - scripts/lua/test-forge-diagnostics-annex.lua
+      - scripts/forge-diagnostics-annex.sh
+    verifiable_closure: "litmus:forge-diagnostics-annex"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). Every .sh left in the counted check-/test-/verify-/guard-
+      population is in #2368 or is macOS/Windows only, so this takes an uncounted one. The annex runs one forge
+      diagnostics prompt per cycle, dedupes by the prompt's sha256, and must never fail its caller. Nothing executes
+      it in a gate and it has no fixture. Its callers are agents, through skills/advance-work-from-plan/SKILL.md.
+    exit_criteria:
+      - "scripts/lua/forge-diagnostics-annex.lua keeps the .sh behaviour: same [forge-annex] lines, files, marker format, flags, and exit 0 on every path"
+      - "the launched tillandsias still receives the caller's display and XDG variables"
+      - "a fixture with a stub tillandsias covers capture, dedup, prompt change, launch failure, empty output, --reset, --status and an unknown flag, and a litmus runs it"
+      - "the .sh is deleted and every reference to it outside plan/ names the Lua"

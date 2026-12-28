@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: litmus-step-scripts-exist-whole-corpus
+    order: 2734-azki
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, litmus, ci-release]
+    size: S
+    related: [2731-rt75, 2186]
+    title: |
+      check-litmus-step-scripts-exist covers one litmus file; the corpus names 32 missing scripts/ and images/ paths
+    context: |
+      2731-rt75 (#2190) added scripts/lua/check-litmus-step-scripts-exist.lua for the unreferenced-slow litmus only.
+      Swept over openspec/litmus-tests it reports 32 missing paths (33 before rt75's own fix): test ! -e absence
+      assertions for retired .sh originals, negative-control fakes, a grep literal, a tombstoned trace-index litmus,
+      and scripts/build.sh in four retired litmus files (build.sh lives at the root). Step 3 of the same litmus (musl
+      sidecar build) fails on a host with no musl toolchain instead of ending could-not-run.
+    exit_criteria:
+      - 'intentional missing paths carry a per-step "# missing-path-ok: <path> <why>" marker; an empty why admits nothing and a stale marker is refused'
+      - 'retired paths are re-pointed (scripts/build.sh -> build.sh)'
+      - 'the checker sweeps every litmus file by default, prints its population, and refuses below a file/command floor; fixture keeps the negative controls'
+      - 'test-sidecar-ignores-rustc-wrapper ends could-not-run rc 3 with why/remedy when the build refuses for want of a musl toolchain'
+    verifiable_closure: 'scripts/run-litmus-test.sh --test litmus:unreferenced-slow-and-regime-fixtures-run --phase pre-build --compact (step 1 runs scripts/lua/test-litmus-step-scripts-exist.lua over the whole corpus)'
+    next_action: memo lands work/2734-azki into linux-next, stacked on #2190 (2731-rt75).
+status:
+  - packet_id: litmus-step-scripts-exist-whole-corpus
+    field: status
+    value: in_progress
+    ts: "2026-12-09T17:04:20Z"
+    host: memo
+events:
+  - packet_id: litmus-step-scripts-exist-whole-corpus
+    event: {type: note, ts: "2026-12-09T17:04:20Z", host: memo, summary: "filed and claimed by memo on work/2734-azki; stacked on 2731-rt75 (#2190)"}

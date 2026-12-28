@@ -323,7 +323,7 @@ Copy-Item $exe (Join-Path $stage 'tillandsias-tray.exe')
 #
 # The release carried only the tray, so a Windows host had no native
 # `tillandsias` anywhere: esmeraldinha's windows-host locus could not publish a
-# capability row at all, and scripts/host-capability-probe.sh exited 2 at the
+# capability row at all, and scripts/lua/host-capability-probe.lua exited 2 at the
 # very locus whose expired-row verdict told it to publish. The checkout's
 # `target/release/tillandsias` is no help there -- on a host that builds through
 # with-wsl2-builder's re-exec it is a Linux ELF, which exits 126 under Git Bash.

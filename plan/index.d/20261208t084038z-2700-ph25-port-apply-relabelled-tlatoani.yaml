@@ -1,0 +1,20 @@
+packets:
+  - packet_id: port-refusal-calibration-apply-relabelled-561-to-lua
+    order: 2700-ph25
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, refusal-calibration]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:apply-relabelled-561"
+    owned_files: [scripts/refusal-calibration/apply-relabelled-561.sh, scripts/lua/apply-relabelled-561.lua, scripts/lua/test-apply-relabelled-561.lua]
+    title: |
+      Port scripts/refusal-calibration/apply-relabelled-561.sh to scripts/lua/apply-relabelled-561.lua (shell-to-lua census, pure row), with a hermetic fixture and a mutant arm
+    context: |
+      Measured 2026-12-08 on tlatoanis-macbook-air: --verify reproduces results-relabelled-561-nomic.tsv, and --in/--out output is byte-identical to the .sh on all six recorded results-wide-579-*.tsv files. The runner writes inside the repository only, so --out outside it is a typed blocked: verdict.
+    exit_criteria:
+      - the .sh is deleted and its floor rows dropped
+      - test-apply-relabelled-561.lua passes with a mutant arm that fails the projection arm

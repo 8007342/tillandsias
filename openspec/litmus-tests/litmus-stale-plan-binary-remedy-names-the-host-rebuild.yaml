@@ -1,0 +1,36 @@
+# @trace spec:ci-release
+# @trace order:2705-s9pv
+#
+# After a plan-crate change lands, every host's plan-only push is refused "the
+# resolved plan binary is STALE". With no fresher build, the remedy was a bare
+# cargo build, which a Silverblue host without a linker cannot run. The refusal
+# now names the rebuild this host can run, and the binary to push with.
+# Red before 2705-s9pv: the hook had no _lane_stale_remedy and no remedy tool.
+name: litmus:stale-plan-binary-remedy-names-the-host-rebuild
+spec: ci-release
+phase: pre-build
+description: The plan-only lane's STALE refusal names the builder-toolbox rebuild on a host with no linker, plain cargo where cargo and cc exist, the WSL builder under WSL, and could-not-run where nothing can build; the hook's own function prints it against a stale copy of the binary
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary), bash and grep; stub tools on a scratch PATH under target/plan-scratch; no toolbox, cargo build or network
+
+critical_path:
+  - step: "toolbox, cargo, WSL and no-toolchain choices; the hook's function against a stale binary"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-plan-rebuild-remedy.lua 2>&1"
+    timeout_ms: 120000
+    success_pattern: "^ok:plan-rebuild-remedy-fixture:[0-9]+ arms$"
+    expected_behavior: "ok:plan-rebuild-remedy-fixture:<n> arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "five arms: toolbox, cargo, wsl, none, and the hook's function against a stale binary"
+  log_fields:
+    spec: "ci-release"
+    test: "stale-plan-binary-remedy-names-the-host-rebuild"
+
+rollback:
+  on_failure: "read the FAIL lines; the tool is scripts/lua/plan-rebuild-remedy.lua and the hook calls it from _lane_stale_remedy in scripts/hooks/pre-push-local-gate.sh"
+  command: "grep -n _lane_stale_remedy scripts/hooks/pre-push-local-gate.sh"

@@ -1,0 +1,40 @@
+# @trace spec:default-image, order:2690-3msj
+# Litmus: a BUILT forge image runs tillandsias-plan --version, and the embed
+# gate refuses a linux build with no staged decider.
+name: litmus:forge-image-ships-plan-bin
+spec: default-image
+phase: post-build
+description: >
+  2690-3msj, the runtime half of litmus:forge-plan-bin-staged. The built forge
+  image answers `tillandsias-plan --version` on both the image PATH and the
+  policy-bin path the bash-policy hook runs; NEGATIVE CONTROL: a name that is
+  not on the image's PATH fails the same probe, so the probe can go red. The
+  embed-gate arm compiles crates/tillandsias-embed in a scratch worktree with
+  no staged decider: it is refused:forge-image:no-plan-binary, passes with the
+  WARNING under TILLANDSIAS_FORGE_PLAN_OPTIONAL=1, is
+  refused:forge-image:plan-optional-in-release with TILLANDSIAS_RELEASE_BUILD=1,
+  and is quiet once a decider is staged.
+severity: high
+size: long
+
+preconditions:
+  - forge image is built (tillandsias-forge)
+  - podman is available
+  - images/router/tillandsias-router-sidecar is staged
+
+critical_path:
+  # 2744-3yj4: an image whose plan binary predates --version-without-a-repo
+  # (it answers "read plan/index.yaml") is a stale image on this host, not a
+  # defect in the tree: could-not-run (rc 3) naming it, never FAIL.
+  - step: "the built forge image runs tillandsias-plan --version (PATH and policy-bin)"
+    command: "I=\"${TILLANDSIAS_FORGE_IMAGE:-$(podman images --format '{{.Repository}}:{{.Tag}}' | grep -E '(^|/)tillandsias-forge:' | head -1)}\"; test -n \"$I\" || { echo 'FAIL: no tillandsias-forge image present'; exit 1; }; a=$(podman run --rm --entrypoint tillandsias-plan \"$I\" --version 2>&1) && b=$(podman run --rm --entrypoint /usr/local/lib/tillandsias/policy-bin/tillandsias-plan \"$I\" --version 2>&1) && case \"$a|$b\" in 'tillandsias-plan '*'|tillandsias-plan '*) echo \"ok: $I ships $a\";; *) echo \"FAIL: unexpected --version output: $a | $b\"; exit 1;; esac || { case \"$a $b\" in *'read plan/index.yaml'*) echo \"could-not-run:forge-image-ships-plan-bin:stale-image:$I ships a tillandsias-plan that predates --version without a repo; rebuild the forge image\"; exit 3;; esac; echo \"FAIL: $I has no runnable tillandsias-plan: $a $b\"; exit 1; }"
+    timeout_ms: 120000
+    expected_behavior: "ok: "
+  - step: "NEGATIVE CONTROL: the same probe on a name the image does not ship fails"
+    command: "I=\"${TILLANDSIAS_FORGE_IMAGE:-$(podman images --format '{{.Repository}}:{{.Tag}}' | grep -E '(^|/)tillandsias-forge:' | head -1)}\"; if podman run --rm --entrypoint tillandsias-plan-absent-2690 \"$I\" --version >/dev/null 2>&1; then echo 'FAIL: the probe cannot go red'; exit 1; else echo 'ok: the probe goes red on a missing binary'; fi"
+    timeout_ms: 60000
+    expected_behavior: "ok: the probe goes red on a missing binary"
+  - step: "the embed gate refuses a linux build with no staged decider (and the opt-out and release arms)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-plan-bin-embed-gate.lua 2>&1"
+    timeout_ms: 1800000
+    expected_behavior: "ok:forge-plan-bin-embed-gate:4"

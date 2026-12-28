@@ -7,10 +7,46 @@ sources:
   - https://raw.githubusercontent.com/mitmproxy/mitmproxy/main/docs/src/content/concepts/certificates.md
   - https://wiki.squid-cache.org/Features/SslBump
 authority: high
-status: current
+status: retired
 ---
 
 # MITM Proxy Design — Ephemeral CA Certificates for the Tillandsias Enclave
+
+> **RETIRED 2026-12-05 (order 2609-gt7x). This is a historical design, not the running system.**
+>
+> Operator ruling, verbatim: "We do want our local certificate chain for the
+> local web servers to use HTTPS, and every local connection to our sockets
+> should be secured, so only remove the squid and its cache certificates, and
+> leave the rest of the certificate chain untouched."
+>
+> What is retired: everything in this document about Squid decrypting TLS
+> (SSL bump), caching HTTPS content, `sslcrtd`/`ssl_db`, and delivering the CA
+> certificate and key to the proxy container. The proxy now peeks at the SNI
+> and splices every connection, stores nothing (`cache deny all`), and holds a
+> throwaway self-signed listener pair instead of the enclave CA.
+>
+> What is NOT retired: the certificate lifecycle and trust delivery parts
+> (sections 2, 6 and 7) still describe a chain that exists. The enclave CA and
+> its rotation, Vault's TLS leaf, `VAULT_CACERT`, the git mirror's `ca-trust`,
+> the preview CA for local HTTPS web servers, the forge system-trust
+> composition and the inference image's CA injection are unchanged. Read those
+> sections as "why containers trust the enclave CA", not "why they trust the
+> proxy".
+>
+> Why it was retired, measured on host memo on 2026-12-05: 1346 `TCP_TUNNEL`,
+> 9 `TCP_MISS` and 0 hits in about 62 minutes. The design's selective bump had
+> already shrunk to one host, `release-assets.githubusercontent.com`, whose
+> signed URLs rotate about every 120 s with the query in the cache key, so
+> independently resolved downloads never shared a key; the cache had no
+> persistent mount; and the bump broke a
+> downloader in the inference container (curl error 60). The benefit this
+> document promises in its Overview, package downloads "served from disk on
+> repeat installs", was never observed.
+>
+> Current contract: `openspec/specs/proxy-container/spec.md`. Current
+> patterns: `cheatsheets/runtime/enclave-proxy-patterns.md`. Change record:
+> `openspec/changes/retire-proxy-cache/`.
+
 
 @trace spec:proxy-container
 
@@ -960,7 +996,7 @@ The host Tillandsias binary generates certificates using `rcgen` (compiled in). 
 - `openspec/specs/forge-offline/spec.md` -- forge container security requirements
 
 **Source files:**
-- `images/proxy/squid.conf` -- current squid configuration (no SSL bump)
+- `images/proxy/squid.conf` -- current squid configuration (peek and splice, no bump, no cache; order 2609-gt7x)
 - `images/proxy/Containerfile` -- current proxy image definition
 - `images/proxy/entrypoint.sh` -- current proxy entrypoint
 - `crates/tillandsias-core/src/container_profile.rs` -- container profiles (env vars, mounts)
@@ -975,4 +1011,5 @@ The host Tillandsias binary generates certificates using `rcgen` (compiled in). 
 
 - https://raw.githubusercontent.com/mitmproxy/mitmproxy/main/docs/src/content/concepts/certificates.md — mitmproxy CA lifecycle reference (fetched via raw GitHub; rendered docs at `docs.mitmproxy.org` are JS-rendered and returned empty): CA generated at `~/.mitmproxy/` on first run, unique per installation, 4 cert files (`mitmproxy-ca.pem`, `mitmproxy-ca-cert.pem`, `mitmproxy-ca-cert.p12`, `mitmproxy-ca-cert.cer`), upstream cert sniffing for per-domain fake certs, `ignore_hosts` for certificate-pinned apps
 - https://wiki.squid-cache.org/Features/SslBump — Squid SSL Bump feature: `ssl_bump peek/stare/bump/splice` steps, `security_file_certgen` helper, `dynamic_cert_mem_cache_size`, selective bump vs splice strategy
-- **Last updated:** 2026-04-27
+- Operator ruling 2026-12-05 and the same-day audit on host memo (order 2609-gt7x) — the retirement banner at the top; nothing below the banner was re-verified on that date
+- **Last updated:** 2026-12-05

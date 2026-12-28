@@ -1,0 +1,12 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: land-queue-fetches-attest-refs-before-gating
+    field: status
+    value: in_progress
+    ts: "2026-11-29T09:58:16Z"
+    host: yoga
+events:
+  - packet_id: land-queue-fetches-attest-refs-before-gating
+    event: {type: claimed, ts: "2026-11-29T09:58:16Z", host: yoga, summary: "claimed by yoga (coordinator 2026-11-29: first of three, red first). Work ref work/2471-8ifv."}
+  - packet_id: land-and-cycle-locks-do-not-leak-into-children
+    event: {type: note, ts: "2026-11-29T09:58:16Z", host: yoga, summary: "RE-SCOPED by the coordinator 2026-11-29: tillandsias-land.lock is not a launcher file but the coordinator's own ad hoc command line (flock -w 600 $XDG_RUNTIME_DIR/tillandsias-land.lock env ... scripts/land-queue.sh); they switched it to flock -o themselves, so that half is DONE and out of this row. This row is now: (1) the fd 9 inheritance in scripts/tillandsias-cycle-driver.sh:74-76, and (2) a refusal line on every in-tree lock-wait timeout. Criterion 3 (find the macuahuitl launcher) is retired."}

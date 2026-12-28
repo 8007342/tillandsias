@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: cycle-metrics-lua-slices-treat-json-null-as-missing-and-cut-the-token-window-on-bsd-date
+    event:
+      type: progress
+      ts: "2026-12-11T20:18:52Z"
+      agent_id: linux-lenovinha-claude-20261211t201850z
+      host: lenovinha
+      summary: |
+        second regime: macbookair darwin at work/2803-4h9j ae3867d11, clean detached checkout, release plan binary rebuilt on it: rc=0 ok:cycle-metrics-flow-parity:11 arms; arm 10 ran against the host's own BSD date; arm 11 mutant caught. linux (lenovinha): 11/11 with the stubbed BSD date. JSON-null half: #2342 (macbookair, json module). PR #2341 in the queue; close after land.

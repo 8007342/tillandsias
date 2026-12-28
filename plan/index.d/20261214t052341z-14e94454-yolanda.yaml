@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: windows-tray-residency-follows-measured-ram-with-margin-and-hysteresis
+    event:
+      type: claim
+      ts: "2026-12-14T05:23:41Z"
+      agent_id: windows-yolanda-claude-20261214t052341z
+      host: yolanda
+      summary: |-
+        claimed by yolanda: #2407 landed (room_margin_mib, UPGRADE_DWELL_SECS on trunk 90452d06a); slot freed by #2393/#2417 at 01ac6174b

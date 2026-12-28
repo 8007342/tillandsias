@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-studio-image-that-failed-on-a-transient-network-error-retries-at-the-next-launch-on-windows-without-a-tray-update
+    field: next_action
+    value: 'The first criterion (a name-resolution failure is not latched) is done in the PR from work/2106-xvqu. Left: the Windows remedy text, which needs the operator''s OK on the wording.'
+    ts: "2026-12-19T16:08:54Z"
+    host: doris
+
+events:
+  - packet_id: a-studio-image-that-failed-on-a-transient-network-error-retries-at-the-next-launch-on-windows-without-a-tray-update
+    event:
+      type: note
+      ts: "2026-12-19T16:08:54Z"
+      host: doris
+      summary: |-
+        The latch half is done.

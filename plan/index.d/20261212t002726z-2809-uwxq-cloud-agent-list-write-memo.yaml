@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-models-lane-cloud-agent-list-write-refused
+    order: 2809-uwxq
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [forge-image, opencode, local-experts]
+    related: [2773-wubi]
+    title: "local-models lane drops cloud agents: fs.write to ~/.cache/tillandsias-project/tmp/opencode-router-cloud.txt refused as outside the repository root"
+    context: |
+      yolanda-windows gap 6 (measured 2026-12-11): the cloud-agent list for the local-models lane is written by a
+      Lua fs.write that is scoped to the repository root, so it is refused and the lane has no cloud agents.
+      The coordinator assigned it to memo on 2026-12-12. Code: images/default/lib-local-models.sh and
+      scripts/lua/test-forge-opencode-router-cloud-mode.lua.
+    next_action: "write the list through a sanctioned scratch declaration (scratch.declare) or into a path inside the allowed roots, and read it back from the same place"
+    exit_criteria:
+      - "the local-models lane lists cloud agents on a stock launch; no 'outside the repository root' refusal"
+    verifiable_closure: "the router-cloud-mode litmus gains an arm that writes and reads the list under the real fs policy, plus a negative control that the old path is refused"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-12T00:27:26Z", host: memo, summary: "yolanda gap 6, assigned to memo by the coordinator"}
+    - {type: claimed, ts: "2026-12-12T00:27:26Z", host: memo, summary: "memo claims"}

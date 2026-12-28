@@ -1,0 +1,30 @@
+packets:
+  - packet_id: windows-regime-litmus-preconditions-measure
+    order: 2740-5uyx
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [litmus, portability, precondition, windows]
+    estimated_hours: 3
+    observed_by: tlatoanis-macbook-air
+    unscoreable: "a measurement row: yolanda runs each listed litmus on Git-Bash and in WSL and records which preconditions fire; the per-litmus fixes, if any, are their own rows scored by their own bindings"
+    title: |
+      Measure which of the 17 darwin-regime preconditions (2731-sgiu) also fire on Windows Git-Bash and WSL
+    context: |
+      2731-sgiu (#2198, landed) made 17 litmus answer skip:<name>:could-not-run:<what> when a host precondition is absent. The same preconditions may fire on Windows. Expected from the tool list alone (UNMEASURED; yolanda measures), Git-Bash / WSL:
+      - systemd-run (headless-least-privilege-delegation-shape step 3): absent / present only with systemd enabled in WSL
+      - a reachable podman engine (common.gitimage: mirror-sshd-posture-shape, ssh-lane-sidecar-shape, mirror-host-cert-and-sshd-shape; studio-custom-nodes): absent / present if podman runs in WSL
+      - flock(1) (common.gitimage, concurrent-forge-shared-stack-safety): absent (no util-linux in Git-Bash) / present
+      - a tillandsias-forge image (forge-runtime-ca-trust, forge-standard-gitconfig-path, forge-gitconfig-bidirectional-quarantine, forge-config-trust-cross-platform-parity): absent / depends on WSL podman
+      - the installed headless binary at ~/.local/bin/tillandsias (cache-recovery-fresh-start): absent on Windows / present only if installed in WSL
+      - /proc/self/fd and setsid (smoke-lock-fd-isolation-shape steps 1-2): msys emulates /proc/self/fd, setsid absent / both present
+      - GNU `realpath -m` (codex-safe-state-shape): present in Git-Bash's GNU coreutils / present
+      - cfg(target_os = "linux") tests (no-credentials-at-rest step 5, dead-tray-run-is-reaped step 2): skip on a native Windows cargo / run in WSL
+      - user+pid namespace via unshare (inference-supervise PID-1 regime, dead-tray-run-is-reaped step 3): absent / usually present
+      Made host-independent already, nothing to measure: skills-canonical-and-mcp-first-shape (yaml-get, not yq), dev-inference-start-refusal-names-cause (container lane pinned).
+      Each skip names its precondition, so a fired one shows as a [SKIP] line, never a FAIL. The question is whether any of them FAILs instead on Windows (a probe that answers differently under msys, e.g. `command -v` on a .exe, or `podman info` through a Windows podman machine).
+    exit_criteria:
+      - each listed litmus is run on Git-Bash and in WSL, and its verdict (PASS / named SKIP / FAIL) is recorded here
+      - any FAIL on a missing precondition gets its own row

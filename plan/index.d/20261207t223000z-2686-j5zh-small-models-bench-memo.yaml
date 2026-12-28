@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo: the memo rows of the small-local-model benchmark (coordinator, operator approval 2026-12-07).
+packets:
+  - packet_id: small-local-models-benchmark-memo
+    order: "2686-j5zh"
+    status: in_progress
+    kind: investigation
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-models, inference, benchmark, vulkan]
+    estimated_hours: 6
+    depends_on: []
+    title: "Measure Bonsai-8B Q1_0, Ternary-Bonsai-2.5-27B Q2_0, Qwen3-4B-2507, Qwen3-1.7B and Qwen3.6-35B-A3B (experts on CPU) on memo, CPU and 780M Vulkan, with yoga's shared task set"
+    context: |
+      memo's half of the small-model benchmark (yoga owns the task set and cheatsheet, order 2685-3eji).
+      llama.cpp in throwaway podman containers capped at 24g (40g for the 35B), one model at a time under
+      the host GPU lock; the host Lemonade and the tillandsias containers are not touched. All five model
+      cards are Apache-2.0. Engine metrics (llama-bench pp512/tg128, load time, TTFT, RSS, GTT/VRAM, ctx
+      ladder 8k-64k) come from scripts/lua/bench-small-models-engine.lua, and the pass rate comes from yoga's
+      scripts/lua/bench-small-models.lua, run unchanged.
+    exit_criteria:
+      - "plan/benchmarks/small-models-memo-2026-12-07.yaml holds one row per memo x engine x model, each with sha256, build and metrics."
+      - "Rows whose engine failed or fell back carry a status and the error, not a missing result."
+    unscoreable: "pinned-elsewhere: the measurement rows themselves, in the same PR."
+    next_action: "Fold the memo rows into yoga's cheatsheets/runtime/local-small-models-capability.md when 2685-3eji lands."
+    provenance: "Coordinator dispatch 2026-12-07 with operator approval; licences read from each Hugging Face card before download."
+    events:
+      - type: filed
+        ts: "2026-12-07T22:30:00Z"
+        host: memo
+        summary: "filed in_progress"

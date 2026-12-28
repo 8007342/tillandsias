@@ -1,0 +1,29 @@
+packets:
+  - packet_id: script-runner-legacy-verdicts-for-three-shell-deciders
+    order: 2759-ppub
+    status: ready
+    kind: enabler
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, plan-binary, script-runner]
+    estimated_hours: 4
+    observed_by: yoga
+    unscoreable: "a runner change; the closure is a test per token pinning the exit code the .sh gives today, plus the three ports that need it"
+    owned_files: [crates/tillandsias-plan/src/script_run.rs]
+    title: |
+      Teach the script runner the verdict words and exits three shell deciders use (unpersisted:, refused: exit 2, absent:/unattested:/unexposed:, skip: exit 3), so check-forge-findings-persisted, check-no-competing-gate and check-mcp-surface can be ported byte-identically
+    context: |
+      Found by yoga's fleet pass 2026-12-10, which ported nothing: every unclaimed shell-to-lua item under ~400 lines
+      needed more than a port, and these three need only the runner. verdict.emit accepts a word outside the house
+      grammar only from LEGACY_VERDICT_WORDS (script_run.rs, order 2193-vtbl), each with the exact exits its .sh pairs it
+      with; the house words fix refused:=1 and skip:=0. FIRST SAMPLE by an awk pass over each echo of a verdict word and
+      the next exit (rough: several pairs unresolved): forge-findings unpersisted:1, skip:3; competing-gate refused:? (exit 2
+      at three sites), could-not-run:3, advisory:0; mcp-surface absent:2, unattested:3, refused:2, skip:3, ok: once
+      with exit 1, and unexposed: missed by the sample. Coordinator (macuahuitl) ruling: take this before the ports;
+      a verdict string is an interface. Then the three ports stack on one draft branch, one per pass.
+    exit_criteria:
+      - the exact (word, exit) pairs of all three .sh are derived from source, every echo site, and listed in the change
+      - every reader of each new token (callers, litmus regexes, startup context, AGENTS.md, skills) is listed with what it keys on; none changes
+      - a runner test per new pair proves verdict.emit accepts it with the .sh's exit and refuses it with any other
+      - a house word given a second exit (refused:2, skip:3) is scoped so no other script gains it silently, or the widening is measured and named

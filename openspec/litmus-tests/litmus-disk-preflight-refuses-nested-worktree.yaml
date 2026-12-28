@@ -1,0 +1,42 @@
+# @trace spec:disk-usage-detection
+# @trace order:2675-4mm8, order:1878-2cwt
+#
+# Pins that `tillandsias-plan disk-preflight` never evicts a worktree that
+# holds another registered worktree.
+#
+# Gate worktrees carry their own target/work, so worktrees nest:
+# target/work/<parent>/target/work/<child>. Removing the parent deletes the
+# child's directory, and the clean+pushed check only ever looked at the parent.
+# MEASURED on lenovinha 2026-12-07: a forced run (--floor-gib 2000) evicted 99
+# worktrees and with them two nested ones it never judged; one held an
+# uncommitted path, now unrecoverable, and the dry run's would-evict list named
+# neither. All three arms below FAIL on the tool as of that day (checked by
+# neutralising the guard: 3 of 3 red).
+name: litmus:disk-preflight-refuses-nested-worktree
+spec: disk-usage-detection
+phase: pre-build
+description: >
+  disk-preflight keeps a clean, pushed worktree that holds a nested dirty
+  worktree and names the child; keeps one that holds a nested clean worktree
+  that cannot itself be evicted; and evicts a parent holding a clean, pushed
+  child only after that child, in a later pass.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains crates/tillandsias-plan/src/disk_preflight.rs
+  - git and cargo are available in PATH
+
+critical_path:
+  - step: "the three nested-worktree arms pass (dirty child kept and named; unevictable clean child kept; evictable clean child evicted first, then its parent)"
+    command: "cargo test -p tillandsias-plan --lib disk_preflight::tests::a_parent_holding_ 2>&1"
+    timeout_ms: 600000
+    success_pattern: "^test result: ok\\. 3 passed; 0 failed"
+    expected_behavior: "test result: ok. 3 passed; 0 failed"
+
+evidence:
+  artifact: "crates/tillandsias-plan/src/disk_preflight.rs (run_to, kept_nested) + its three a_parent_holding_* tests"
+  measured_on: >
+    lenovinha (Fedora Silverblue) 2026-12-07: with the guard neutralised
+    (nested_in never matches) the three arms read 0 passed / 3 failed; with it,
+    3 passed, and the module's 11 earlier tests are unchanged.

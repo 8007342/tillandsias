@@ -1,0 +1,49 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-forge-reaches-the-slots-its-local-model-has
+    order: 2753-q6mt
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [router, relay, local-models, lemonade, performance]
+    size: M
+    related: [2708-6y8m, 2700-jake, 2683-g4e6, 2456-lrly]
+    title: |
+      A forge reaches the parallel slots its local model has: the router queue and the relay lane cap stop hiding them
+    context: |
+      REGIME, measured on doris 2026-12-10 straight against Lemonade on the host (2026.50.10, llama.cpp b12973,
+      Radeon 890M iGPU, ctx 32768, 64-token answers, short identical prompts; full table in the cheatsheet of PR #2228).
+      Qwen3-4B-Instruct-2507-GGUF aggregate tok/s at 1 / 2 / 4 concurrent requests:
+        --parallel 1                22.1 / 23.7 / 23.7
+        --parallel 2                23.0 / 40.2 / 41.0
+        --parallel 4                22.7 / 39.3 / 58.2
+        --parallel 4 --kv-unified   22.5 / 39.7 / 61.3
+      Single-request p50 stays 2.8-2.9 s. No number has been measured from a forge; that baseline is this row's first step.
+      WHAT HIDES THE SLOTS (read on trunk 2026-12-10):
+      (1) images/default/opencode-router.mjs serial(): /v1/chat/completions, /v1/route and media share one queue per
+      router, held until the whole answer is proxied. /v1/delegate is already outside it.
+      (2) crates/tillandsias-lemonade-relay/src/lib.rs PER_LANE_CONCURRENCY = 2, across all models; a third request is
+      429 lane-concurrency-cap. This alone bounds /v1/delegate.
+      The slots themselves need PR #2139 (the windows role map sends --parallel 4 for the 4B); without it the 4B has one.
+      2708-6y8m emits a parallelism hint but leaves both limits in place, so it does not cover this.
+    constraints:
+      - 'model selection and residency stay serialised: the queue also stops two turns racing a load into a full pool. Only proxying the answer may leave it'
+      - 'the slot count is per model and read from what is configured or loaded, never a global constant: fat models stay at one in flight, the embedder and the NPU model gained nothing from more'
+      - 'the relay lane cap is approved security policy (2456-lrly): it stays bounded and is enforced at the relay, and its policy gate changes in the same commit'
+      - 'one forge must not starve another: state what happens when two lanes each ask for every slot'
+    exit_criteria:
+      - 'measured INSIDE a forge, through the router and the relay, with the 4B at 4 slots: aggregate tok/s at 4 concurrent is at least 2x the same forge''s 1-concurrent figure in the same session, with zero 429s. The config change alone does not close this row'
+      - 'the same run reports before and after at 1, 2 and 4 concurrent with distinct prompts, Lemonade and llama.cpp versions, and single-request p50 no more than 10% worse'
+      - 'red before the fix: a stub-upstream test shows a second chat turn starting before the first answer ends, while two turns still never race a model load'
+      - 'a fat model still takes one request in flight from a forge'
+    verifiable_closure: 'the in-forge before/after table is committed beside the host numbers, with the script that produced it.'
+    unscoreable: 'unpinnable-until-the-guard-exists: the aggregate needs a live GPU host; the overlap and no-race arms are pinned by the stub-upstream test written with the fix'
+    next_action: >-
+      Measure the in-forge baseline first (1, 2 and 4 concurrent, chat and /v1/delegate), so each limit's cost is
+      known separately. Then split serial() so it covers selection and load but not the proxied answer, and derive
+      the relay bound from the model's slots.
+events:
+  - packet_id: a-forge-reaches-the-slots-its-local-model-has
+    event: {type: note, ts: "2026-12-10T08:20:50Z", host: doris-forge, summary: "filed by doris-forge at macuahuitl-fedora's request from the 2026-12-10 parallelism run; unclaimed"}

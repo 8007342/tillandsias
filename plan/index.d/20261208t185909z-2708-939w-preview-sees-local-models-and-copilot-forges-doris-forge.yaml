@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: preview-counts-every-forge-mode-as-a-live-lane
+    order: 2708-939w
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [local-web-preview, local-models, forge]
+    size: S
+    related: [2573-lmlb, 2063-nfag]
+    title: |
+      Local web preview finds a Local Models (or Copilot) forge as the project's live lane
+    context: |
+      Live on doris 2026-12-08: OpenCode/Qwen in the tlatoani.net Local Models forge could not use preview
+      publish; it reported the tools needed a forge lane. forge_names() in local_web_preview.rs listed five
+      ForgeAgentMode values by hand and missed LocalModels and Copilot, so resolve_live never matched the
+      container tillandsias-tlatoani.net-forge-local-models (its MCP socket mount was correct). The fix adds
+      ForgeAgentMode::ALL, kept exhaustive by a match in a test, and forge_names maps over it.
+    exit_criteria:
+      - 'forge_names omitting any ForgeAgentMode is red (every_forge_mode_container_is_a_preview_lane_candidate)'
+    verifiable_closure: 'cargo test -p tillandsias-headless --features host-services --bin tillandsias -- every_forge_mode_container forge_agent_mode_all passes on Linux.'
+    unscoreable: 'pinned by Rust unit tests in tillandsias-headless (host-services, Linux only), not a litmus'
+    next_action: Land, then re-try preview publish from the tlatoani.net Local Models forge.
+events:
+  - packet_id: preview-counts-every-forge-mode-as-a-live-lane
+    event: {type: note, ts: "2026-12-08T18:59:09Z", host: doris-forge, summary: "claimed at filing by doris-forge"}

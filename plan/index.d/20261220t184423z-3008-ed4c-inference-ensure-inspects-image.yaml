@@ -1,0 +1,23 @@
+packets:
+  - packet_id: inference-ensure-inspects-the-image-not-the-container
+    order: 3008-ed4c
+    title: "--ensure-enclave refused unknown on a host with the inference IMAGE and no container: a bare podman inspect matched the image, which has no .State"
+    status: in_progress
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - crates/tillandsias-headless/src/inference_freshness.rs
+    verifiable_closure: "litmus:ensure-enclave-missing-inference-creates (ensure_with_only_the_image_present_creates_the_container, red on trunk)"
+    context: |
+      yoga 2026-12-20, right after tillandsias --init rebuilt the images: --ensure-enclave answered
+      refused:inference-ensure:unknown:podman inspect exited 125: ... can't evaluate field State in type interface {}.
+      inspect_inference ran 'podman inspect --format {{.State.Status}}|{{.ImageName}} tillandsias-inference'. With no
+      container, podman found the IMAGE of that name. Every host that has run --init but not yet launched a lane hits it,
+      so 2975-gvgd's create-when-absent never fired.
+    exit_criteria:
+      - "the inspect is 'podman container inspect'"
+      - "a fake podman that answers like the real one (untyped inspect finds the image) reads absent and creates"
+    events:
+    - {type: filed, ts: "2026-12-20T18:44:23Z", host: yoga, summary: "found bringing up yoga's inference container for the Lean pool"}

@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air: a BSD portability hit found by the stale-regime sweep (2613-srgm).
+packets:
+- packet_id: claims-across-branches-fixture-ages-a-file-with-gnu-touch
+  order: 2614-tchd
+  status: ready
+  kind: bug
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: macos
+  capability_tags: [lua, fixtures, macos, portability]
+  related: [2392-tv47, 1034-whsp, 2611-bsdp]
+  title: "test-claims-across-branches.lua arms 18b/18e are red on darwin: GNU `touch -d '2 hours ago'` never ages the extract"
+  context: |
+    Found re-running gate step 953-1034-whsp on tlatoanis-macbook-air for the stale-regime sweep (linux-next
+    cdd4bf303). Failing lines, verbatim:
+      FAIL: 18b a pid-less extract over an hour old is swept — got: rc=2
+      FAIL: 18e the sweep says how many it removed — got: rc=2
+      violation:claims-across-branches:2-failed
+    The arm-18 setup runs `touch -d '2 hours ago'`. BSD touch answers "out of range or illegal time
+    specification: YYYY-MM-DDThh:mm:SS[.frac][tz]", so OLDLEGACY stays fresh and the sweep correctly keeps it.
+    The fixture is wrong on darwin, not the sweep. Step 953's darwin record (2026-11-25, 17 arms) predates arm 18.
+  next_action: "Fall back to BSD `touch -t $(date -v-2H +%Y%m%d%H%M)` when GNU touch -d fails."
+  exit_criteria:
+    - "test-claims-across-branches.lua is green on darwin (all arms, 18b and 18e included) and unchanged on Linux."
+  verifiable_closure: "gate step 953-1034-whsp green on tlatoanis-macbook-air, with its STEP_SECOND_REGIME re-taken after the fix."
+  unscoreable: "no litmus binds scripts/lua/test-claims-across-branches.lua; gate step 953-1034-whsp is its scorer"
+  notes: |
+    size: S
+    implementer_tier: haiku
+  events:
+  - {type: filed, ts: "2026-12-05T21:14:35Z", host: tlatoanis-macbook-air, summary: 'stale-regime sweep: step 953 red on darwin from GNU touch -d'}

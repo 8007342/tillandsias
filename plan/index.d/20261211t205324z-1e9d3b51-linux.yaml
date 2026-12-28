@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: forge-leftover-load-and-pull-paths
+    field: status
+    value: completed
+    ts: "2026-12-11T20:53:24Z"
+    host: linux
+
+events:
+  - packet_id: forge-leftover-load-and-pull-paths
+    event:
+      type: completed
+      ts: "2026-12-11T20:53:24Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: #2330 merged 2026-12-11T20:18:43Z into linux-next; litmus forge-start-router 12 arms + lemonade-backend 18 arms green

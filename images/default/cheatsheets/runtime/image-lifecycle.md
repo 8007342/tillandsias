@@ -35,7 +35,7 @@ committed_for_project: false
 |-------|---------|------|------|-----------|
 | **tillandsias-forge** | Dev environment (code editor, tools, agents) | Fedora Minimal 44 | ~5.7 GB | Build once per source digest, cached |
 | **tillandsias-git** | Git mirror + daemon + credentials | Alpine 3.20 | ~77 MB | Build as-needed for --github-login |
-| **tillandsias-proxy** | HTTPS caching proxy (squid + SSL bump) | Alpine 3.20 | ~27 MB | Build as-needed, rarely changes |
+| **tillandsias-proxy** | Egress allowlist proxy (squid; peek and splice, no cache, no TLS interception since 2026-12-05) | Alpine 3.20 | ~27 MB | Build as-needed, rarely changes |
 | **tillandsias-inference** | Ollama CPU binary + local LLM | Fedora Minimal 44 | ~187 MB | Build once per source digest, cached |
 | **tillandsias-router** | Caddy reverse proxy and route reload helper | Alpine 3.20 | small | Build once per release, cached |
 | **tillandsias-web** | OpenCode web UI runtime | Runtime image context | variable | Build once per release, cached |

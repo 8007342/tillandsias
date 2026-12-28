@@ -1,0 +1,33 @@
+# @trace spec:inference-policy-router
+# @trace order:2865-tcvx
+#
+# Operator direction 2026-12-14: local lanes use small parallelism and ask the
+# Local Experts much more, with a one-page onboarding path. The forge's OpenCode
+# overlay carries it as agent prompts and the instructions list.
+name: litmus:opencode-local-lanes-parallel-experts
+spec: inference-policy-router
+phase: pre-build
+description: forge-quick-intro.md is the first OpenCode instruction (about one page, names work/<order>, git push and where to ask); Router LemonadeLocal, lemon-delegate, lemon-router and lemon-coder ask the experts before each edit, before choosing a rule and when unsure, with experts_retrieve and expert_capability enabled; the orchestrators fan out 2-4 task calls in one message; lemon-experts stays read-only and no local agent tasks a cloud agent.
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary)
+
+critical_path:
+  - step: "the overlay pins the onboarding page, frequent expert queries and 2-4 way fan-out"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-opencode-local-lanes-parallel-experts.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:opencode-local-lanes-parallel-experts:12 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "local lanes fan out and ask the experts"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "opencode-local-lanes-parallel-experts"
+
+rollback:
+  on_failure: "read the FAIL arm: an agent prompt lost its expert or fan-out rule, the intro moved or grew, or a local agent gained a cloud task permission in images/default/config-overlay/opencode/config.json"
+  command: "tillandsias-plan script run scripts/lua/test-opencode-local-lanes-parallel-experts.lua"

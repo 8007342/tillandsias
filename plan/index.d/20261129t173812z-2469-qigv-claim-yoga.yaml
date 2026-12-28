@@ -1,0 +1,9 @@
+status:
+  - packet_id: reset-flags-fixture-port-blocked-by-door-soft-reset-consent
+    field: status
+    value: in_progress
+    ts: "2026-11-29T17:38:12Z"
+    host: yoga
+events:
+  - packet_id: reset-flags-fixture-port-blocked-by-door-soft-reset-consent
+    event: {type: claimed, ts: "2026-11-29T17:38:12Z", host: yoga, summary: "claimed by yoga after the operator consent; work ref work/2469-qigv"}

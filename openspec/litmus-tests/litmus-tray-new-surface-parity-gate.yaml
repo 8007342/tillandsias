@@ -17,7 +17,7 @@ description: >-
   document the shape). Ruby-free by construction (order 261): the check is
   the Rust policy binary, and Windows — the host class most likely to drift —
   runs it natively. The hermetic fixture
-  (scripts/test-tray-surface-parity-gate.sh, wired into ./build.sh --check)
+  (scripts/lua/test-tray-surface-parity-gate.lua, gate step 752 of ./build.sh --check)
   pins both directions: an added surface with no row FAILS naming the id and
   the columns to fill; the same surface with a claiming row PASSES.
 severity: high
@@ -34,7 +34,7 @@ critical_path:
     success_pattern: "Tray surfaces: every user-visible surface is claimed by a matrix row or the baseline"
     failure_pattern: "UNANNOTATED SURFACE:|MISSING ROW:|STALE BASELINE:"
   - step: "the fixture proves both directions: unclaimed surface fails, claimed surface passes"
-    command: "bash scripts/test-tray-surface-parity-gate.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-tray-surface-parity-gate.lua 2>&1"
     timeout_ms: 180000
     success_pattern: "ok:tray-surface-parity-gate:"
     failure_pattern: "FAIL "

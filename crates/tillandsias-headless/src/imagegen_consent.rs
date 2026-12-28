@@ -12,7 +12,7 @@
 //! @trace order:1874-p8w7, order:1957-5m8g, order:1957-8hkf
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -62,9 +62,26 @@ struct State {
     offers: HashMap<String, Offered>,
 }
 
+/// The consent store. Production: one per process, so a token minted by one
+/// call is redeemable by the next call on any thread.
+#[cfg(not(test))]
 fn state() -> &'static Mutex<State> {
-    static S: OnceLock<Mutex<State>> = OnceLock::new();
+    static S: std::sync::OnceLock<Mutex<State>> = std::sync::OnceLock::new();
     S.get_or_init(Mutex::default)
+}
+
+/// Fixtures (2719-rwu6): one store PER TEST THREAD. libtest runs each test on
+/// its own thread, so a `reset_for_test()` in one test can no longer drop a
+/// token another test minted (restricted_fetch.rs saw "unknown token" 5/10 at
+/// --test-threads=32). Per-test state, not a wider SEAM_TEST_LOCK, so the
+/// suite stays parallel. A thread a test spawns starts from an empty store,
+/// the state every test resets to; the leak is one small map per test thread.
+#[cfg(test)]
+fn state() -> &'static Mutex<State> {
+    thread_local! {
+        static S: &'static Mutex<State> = Box::leak(Box::default());
+    }
+    S.with(|s| *s)
 }
 
 /// The lane key a token is bound to.
@@ -101,7 +118,7 @@ fn mint_token() -> String {
 fn grants_path() -> Option<std::path::PathBuf> {
     #[cfg(test)]
     {
-        GRANTS_PATH_FOR_TEST.lock().ok().and_then(|p| p.clone())
+        GRANTS_PATH_FOR_TEST.with(|p| p.borrow().clone())
     }
     #[cfg(not(test))]
     {
@@ -241,6 +258,69 @@ pub fn redeem(
     Ok(())
 }
 
+/// What a restricted fetch's token is bound to besides the lane and request:
+/// the exact file set, as its sorted sha256 list (order 2068-ypgq). Prefixed
+/// so no tier name can collide with it.
+pub fn restricted_subject(shas: &[String]) -> String {
+    let mut s: Vec<String> = shas.iter().map(|x| x.to_ascii_lowercase()).collect();
+    s.sort();
+    s.dedup();
+    let mut h = Sha256::new();
+    h.update(s.join(",").as_bytes());
+    format!("restricted:{:x}", h.finalize())
+}
+
+/// Mint a single-use offer to download a RESTRICTED file set (order
+/// 2068-ypgq). Unlike a tier's, the yes is never kept: every fetch of
+/// restricted weights asks, and redeeming records no host grant.
+pub fn offer_restricted(lane: &str, request: &str, subject: &str, bytes: u64) -> Value {
+    let token = mint_token();
+    if let Ok(mut s) = state().lock() {
+        let now = Instant::now();
+        s.offers
+            .retain(|_, g| now.duration_since(g.minted) < TOKEN_TTL);
+        s.offers.insert(
+            token.clone(),
+            Offered {
+                lane: lane.to_string(),
+                tier: subject.to_string(),
+                request: request.to_string(),
+                minted: now,
+            },
+        );
+    }
+    json!({
+        "subject": subject,
+        "consent_token": token,
+        "ask": ask_download(bytes),
+        "download_bytes": bytes,
+        "how": "Show `ask` to the user exactly as written. Only if they say yes, call the same tool again \
+                with the same arguments and this consent_token. It is good for this one download only. \
+                If they say no, nothing is downloaded.",
+        "expires_in_s": TOKEN_TTL.as_secs(),
+    })
+}
+
+/// Spend a restricted offer's `token`. Single use, like [`redeem`]: the token
+/// is removed whether or not it matches. No grant is recorded.
+pub fn redeem_restricted(
+    token: Option<&str>,
+    lane: &str,
+    subject: &str,
+    request: &str,
+) -> Result<(), Refusal> {
+    let token = token.filter(|t| !t.is_empty()).ok_or(Refusal::Missing)?;
+    let mut s = state().lock().map_err(|_| Refusal::Unknown)?;
+    let offered = s.offers.remove(token).ok_or(Refusal::Unknown)?;
+    if offered.minted.elapsed() >= TOKEN_TTL {
+        return Err(Refusal::Unknown);
+    }
+    if offered.lane != lane || offered.tier != subject || offered.request != request {
+        return Err(Refusal::Mismatch);
+    }
+    Ok(())
+}
+
 /// The `consent_required` result: the download offer, and nothing run.
 pub fn consent_required(offer: Value, refusal: Refusal) -> Value {
     json!({
@@ -255,14 +335,18 @@ pub fn consent_required(offer: Value, refusal: Refusal) -> Value {
     })
 }
 
-/// Fixture override of where download grants persist; `None` (the test
-/// default) persists nothing, so no fixture writes into the real cache.
 #[cfg(test)]
-static GRANTS_PATH_FOR_TEST: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+thread_local! {
+    /// Fixture override of where download grants persist; `None` (the test
+    /// default) persists nothing, so no fixture writes into the real cache.
+    /// Per test thread, like the store (2719-rwu6).
+    static GRANTS_PATH_FOR_TEST: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 #[cfg(test)]
 pub fn set_grants_path_for_test(p: Option<std::path::PathBuf>) {
-    *GRANTS_PATH_FOR_TEST.lock().unwrap() = p;
+    GRANTS_PATH_FOR_TEST.with(|g| *g.borrow_mut() = p);
 }
 
 /// A process restart: in-memory state is gone, the host's files stay.

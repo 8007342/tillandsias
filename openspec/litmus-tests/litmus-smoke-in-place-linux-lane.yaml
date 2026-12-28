@@ -1,0 +1,29 @@
+# @trace order:2788-ruqk
+name: litmus:smoke-in-place-linux-lane
+spec: ci-release
+phase: pre-build
+description: the curl-install smoke skill has a Linux in-place lane beside Windows and macOS, its step 3 runs tillandsias --status-check and needs exit 0 and the completion line, it writes the shared evidence names, and its bash blocks parse
+severity: medium
+size: quick
+
+preconditions:
+  - workspace contains skills/smoke-curl-install-and-test-e2e/SKILL.md and scripts/lua/test-smoke-in-place-linux-lane.lua
+
+critical_path:
+  - step: "five arms: lanes present, step 3 status-check, evidence names, bash -n, a mutant"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/test-smoke-in-place-linux-lane.lua"
+    timeout_ms: 120000
+    expected_behavior: "ok:smoke-in-place-linux-lane:5 arms"
+
+observability:
+  traces:
+    - "@trace order:2788-ruqk"
+  expected_log: "ok:smoke-in-place-linux-lane:5 arms"
+  log_fields:
+    spec: "ci-release"
+    test: "smoke-in-place-linux-lane"
+    artifact: "skills/smoke-curl-install-and-test-e2e/SKILL.md + scripts/lua/test-smoke-in-place-linux-lane.lua"
+
+rollback:
+  on_failure: "read the arm named in the FAIL line; the lane is the section headed In-place (non-destructive): Linux"
+  command: "grep -n 'In-place (non-destructive)' skills/smoke-curl-install-and-test-e2e/SKILL.md"

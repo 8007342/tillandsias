@@ -1,0 +1,90 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-05 at macuahuitl-fedora's request, before the release cut.
+packets:
+  - packet_id: eight-pre-build-litmus-tests-are-red-on-clean-trunk-before-the-release-cut
+    order: 2589-tp7a
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: linux
+    capability_tags: [litmus, release, triage]
+    title: "Eight litmus tests fail on a clean origin/linux-next worktree (lenovinha, 2026-12-05); build-cache-sweep-trigger also times out on a 564 GB target/"
+    context: |
+      Measured on lenovinha (Fedora Silverblue) 2026-12-05 ~07:55Z: a fresh detached worktree of
+      origin/linux-next (just after land(1861) 7a46ae95a), each test run alone with
+      scripts/run-litmus-test.sh <spec> --test litmus:<name> --compact. Found while gating the
+      #1150 refresh (2106-dk7q), whose diff touches none of them. The release tier runs the
+      pre-build litmus, so these matter for today's cut. FAILING LINES ARE VERBATIM.
+
+      SCOPE KEY: CODE = the failure comes from the tree, so it should reproduce on any host.
+      HOST = depends on what this host has (an image, a running container, a service), so it
+      may be lenovinha-only. Not yet checked on a second host (macuahuitl is checking).
+
+      1. default-image:default-image-containerfile-shape — CODE
+         [STEP 8/14] Req Direct assets: NO build-time archive-extraction chains remain ... [FAIL] rc=1
+         output=    && echo "${_sha}  /tmp/lemonade.tar.gz" | sha256sum -c - \
+         FAIL: build-time sha256sum site found (expected 0)
+         (A Lemonade tarball verify step in a Containerfile trips the no-build-time-extraction rule.)
+
+      2. default-image:forge-lua-tooling — HOST
+         [STEP 2/2] interpreter, startup context, lua-edit and lua-conflict behave inside the forge ... [FAIL] rc=3
+         output=could-not-run:forge-lua:no-forge-image:localhost/tillandsias-forge:v56.12.3.1
+         (No forge image at that tag on this host. A could-not-run is scored FAIL; the runner may need to
+         treat it as a skip.)
+
+      3. default-image:forge-opencode-is-pinned — CODE (stale expectation)
+         expected=ok:forge-opencode-is-pinned:13 arms
+         the fixture now prints: ok:forge-opencode-is-pinned:15 arms   (arms 14 FRESHV2 and 15 NOLIST added)
+         (Every arm passes; the litmus expected_behavior still pins 13.)
+
+      4. inference-policy-router:local-models-role-map — HOST (probably)
+         [STEP 1/1] role map data, NPU router, busy back-off, residency bound, forecast hook, subagents, wiring ... [FAIL] rc=0
+         expected=ok:local-models-role-map:9 arms
+         got: ok:local-models-role-map:3 arms (skipped: 2 PROFILE, 3 NO-FLM, 4 BUSY, 5 BUSY-CAP, 6 RESIDENT, 7 FORECAST, 10 POOL-FULL, 11 POOL-FREE, 12 UNLIMITED, 13 EMPTIED)
+         (Ten arms skip here. Either the host lacks what they need, or the expectation should admit skips.
+         Not determined which.)
+
+      5. init-command:init-command-shape — CODE
+         [STEP 3/5] verify the eleven images are defined in the canonical order (vault: order 253; forge-base: order 76; web-wrangler last: order 1625-un54) ... [FAIL] rc=1
+         output=   (empty; strict-exit mode)
+         Cause: the step's second grep wants `let images = INIT_IMAGES;`. b5d4c96bc (2580-wnol, 2026-12-04)
+         changed main.rs to `let images = init_images(INIT_IMAGES, local_inference_disabled());`. The
+         array itself is unchanged and still correct.
+
+      6. meta-orchestration:mcp-expert-health-probe-shape — CODE (unverified)
+         [STEP 19/20] a STALE surface attestation cannot label this cycle (an earlier cycle's marker is not evidence) ... [FAIL] rc=0
+         expected=ok: stale-claim-does-not-label
+         output=observed=
+         fail: a stale surface claim must not label this cycle
+
+      7. podman-idiomatic-patterns:forge-secret-capability-contract — CODE
+         [STEP 6/8] raw provider-key env injection does not spread beyond the known deviation ... [FAIL] rc=1
+         output=FAIL: credential-free lanes no longer opt out of provider API-key injection (Pi)
+         (Likely the Pi lane removal, 2572-lmpa: the step still looks for a Pi opt-out.)
+
+      8. reverse-proxy-internal:router-key-home-absent — HOST
+         [STEP 1/1] Req: the real router's mounts and /run/host/tillandsias show no key home, and its control socket is present ... [FAIL] rc=3
+         output=could-not-run:router-key-home-absent
+         no running tillandsias-router on this host
+
+      SEPARATE HOST FINDING: meta-orchestration:build-cache-sweep-trigger times out on lenovinha's main
+      checkout (rc=124, step "Req: the gate exists, is executable, and emits its pinned verdict grammar",
+      stderr empty) because target/ is 564 GB and scripts/check-build-cache-sweep.sh cannot walk it inside
+      the 60 s budget. It passed in the fresh worktree, whose target/ was empty. That inverts the check's
+      purpose: the larger the cache that is due for a sweep, the less likely the gate is to report it.
+      target/ was NOT swept by hand (coordinator's instruction).
+    exit_criteria:
+      - "Each of the eight is green on a clean origin/linux-next, or the test's own yaml records a HOST skip that the runner does not score as FAIL."
+      - "build-cache-sweep-trigger answers due:build-cache-sweep within its budget on a checkout whose target/ is several hundred GB."
+    verifiable_closure: "scripts/run-litmus-test.sh <spec> --test litmus:<name> on a clean trunk worktree, for each of the eight, plus the cache-sweep run on a large target/."
+    notes: |
+      size: M
+      implementer_tier: sonnet
+      Split per test if several hosts take it; items 3 and 5 are one-line expectation fixes.
+    events:
+      - type: filed
+        ts: "2026-12-05T08:12:12Z"
+        host: lenovinha
+        summary: "filed at macuahuitl-fedora's request before today's release cut; eight clean-trunk litmus reds plus the cache-sweep timeout"

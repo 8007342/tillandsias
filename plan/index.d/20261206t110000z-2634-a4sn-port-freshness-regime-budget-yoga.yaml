@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt (hourly fleet pass; claim sent to lenovinha and macbookair).
+packets:
+  - packet_id: port-freshness-regime-budget-sh-to-lua
+    order: 2634-a4sn
+    status: in_progress
+    kind: fix
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts]
+    size: S
+    title: |
+      Port scripts/freshness-regime-budget.sh to scripts/lua/freshness-regime-budget.lua with the same output line, constants and classifier, and repoint litmus:freshness-inventory-shape and test-freshness-regime-budget.lua
+    exit_criteria:
+      - 'scripts/freshness-regime-budget.sh is deleted and off the pipe-site floor; the litmus step and the fixture run the Lua selector through the plan binary.'
+      - 'On Linux the Lua selector prints the same line the .sh printed on the same checkout (findmnt source); MSYS keeps a path-inference arm (cygpath -w, a positive MSYS signal like pwd -W).'
+      - 'test-freshness-regime-budget.lua passes against the Lua subject.'
+    unscoreable: |
+      The MSYS arm needs a Windows run; no Linux gate exercises it. The macOS fs=unknown defect stays 2376-t2gi (macos-owned), unchanged by this port.
+    related: [2376-t2gi, 1038-d7vw, 2373-f26m]
+    next_action: Land the PR from work/2634-a4sn.

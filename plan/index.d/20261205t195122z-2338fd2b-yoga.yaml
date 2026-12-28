@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: proxy-cache-never-hits
+    field: next_action
+    value: |-
+      On a mutable Linux Podman host, check out the implementation commit from linux-next and run the sanctioned `tillandsias --init --debug` boundary so the rebuilt proxy's entrypoint proves `squid -k parse`. From a CA-initialized forge/client container, resolve one small public GitHub release asset once and request that identical final release-assets.githubusercontent.com URL twice through the strict proxy. Record equal checksums plus TCP_MISS then TCP_HIT without recording signed query terms. Separately repeat the public redirect and record whether its final signed key changes; if it does, keep the packet open and file a fixture-backed StoreID decision rather than normalizing here. Confirm github.com, api.github.com, one package registry, and one provider endpoint remain TCP_TUNNEL.
+
+
+      [2026-12-05T04:40:41Z yoga] yoga attempt 2026-12-05 at installed v56.11.30.1 - LIVE half NOT reached. `tillandsias --init --debug` exited 0 but brought up only the vault; the existing tillandsias-proxy container cannot start (getxattr /run/user/1000/tillandsias/secrets/tillandsias-ca-key - no such file), so the CA secret is minted on the forge/proxy launch path, not by --init. The live probe therefore needs a full enclave launch (proxy plus a CA-initialized client), which the next_action's "--init boundary proves squid -k parse" premise does not provide. Squid splice rules untouched.
+
+      [2026-12-05T14:57:38Z yoga] [2026-12-05T14:50Z yoga] LIVE MISS->HIT proven at v56.12.5.1 for one identical final URL (see the yoga progress event). Open: the signed redirect key changes per resolution, so two independent resolutions of one asset still miss. Decide StoreID under 2597-x7gq (options + recommendation in its notes), then re-measure with two independent resolutions of one asset and one large asset for a disk TCP_HIT.
+
+      [2026-12-05T19:51:22Z yoga] Closed on standard caching (operator ruling via macuahuitl-fedora 2026-12-05, see 2597-x7gq). Measured at v56.12.5.1 (yoga 2026-12-05T14:50Z event): the identical final release-assets URL fetched twice gave equal sha256 and TCP_MISS/200 then TCP_MEM_HIT/200 (a memory hit, not a disk TCP_HIT); the signed redirect key changes per resolution (recorded); github.com, api.github.com, registry.npmjs.org and api.anthropic.com stayed TCP_TUNNEL. Cross-resolution hits are out of scope by that ruling. Not measured: a disk TCP_HIT and the 1.44 GiB ceiling live.
+    ts: "2026-12-05T19:51:22Z"
+    host: yoga
+
+events:
+  - packet_id: proxy-cache-never-hits
+    event:
+      type: note
+      ts: "2026-12-05T19:51:22Z"
+      host: yoga
+      summary: |-
+        close on standard caching

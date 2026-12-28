@@ -1,0 +1,421 @@
+# @trace order:2808-zm4k, spec:expert-serve-grounded-pipeline
+#
+# FROZEN retrieval set B (order 2808-zm4k). Harder than set A: every question
+# is answered by ONE chunk of the full spec-index chunk corpus, and lists at
+# least two near-duplicate DECOY chunks a lexical match would favour (the same
+# requirement restated in another spec, a cheatsheet, a sibling scenario in the
+# same file, the implementing code, a project doc).
+#
+# Chunk ids are positions in `tillandsias-plan spec-index --root <tree> --out <dir>`
+# chunks.jsonl for the tree at corpus_commit (CPU chunker only, no embeddings).
+# Each id is pinned with its path and content_hash so a drifted corpus is caught.
+# Its sha256 is in manifest.yaml and in scripts/lua/experts-acceptance-a-retrieval.lua;
+# a changed set needs a new freeze row before anything is scored.
+
+set: B
+corpus_commit: 343f443686850cfa2f6502cc4fbc53b852019ceb
+corpus_chunks: 33401
+questions:
+  - id: b01
+    style: paraphrase
+    question: "Before an agent moves a per-OS integration line forward to match a shared source, which ancestry test must pass, and what is it told to do if that test fails?"
+    answer: {id: 9931, path: "methodology/multi-host-development.yaml", content_hash: "fab15bf7e753810c"}
+    decoys:
+      - {id: 8018, kind: methodology, path: "methodology/between-commits-work-discipline.yaml", content_hash: "ca5f10c56172889f"}
+      - {id: 9827, kind: same-file-sibling, path: "methodology/multi-host-development.yaml", content_hash: "3138f80ab37c9df9"}
+      - {id: 33195, kind: project-doc, path: "AGENTS.md", content_hash: "c500982f624999a4"}
+  - id: b02
+    style: multi-hop
+    question: "For a reference sheet whose upstream material is not shipped in the dev image, which three subsections must its fetch section contain and in what order, and which tools alone may its shell recipe use?"
+    answer: {id: 400, path: "openspec/specs/cheatsheets-license-tiered/spec.md", content_hash: "4ce9b27eca68a0eb"}
+    decoys:
+      - {id: 5110, kind: cheatsheet, path: "cheatsheets/runtime/cheatsheet-pull-on-demand.md", content_hash: "065967f04d309c58"}
+      - {id: 401, kind: same-file-sibling, path: "openspec/specs/cheatsheets-license-tiered/spec.md", content_hash: "274744f3a4707e18"}
+      - {id: 27084, kind: code, path: "crates/tillandsias-policy/src/main.rs", content_hash: "94ba40b758a18188"}
+  - id: b03
+    style: multi-hop
+    question: "In the notes on running the secrets server inside the enclave, how often does a container refresh its access credential while it runs, and what does the tray do with the login secret when the container exits?"
+    answer: {id: 5580, path: "cheatsheets/runtime/hashicorp-vault-tillandsias.md", content_hash: "8ee6bcb39e1a9f4a"}
+    decoys:
+      - {id: 6810, kind: cheatsheet, path: "cheatsheets/utils/podman-secrets.md", content_hash: "908d8c16ccb4ae7e"}
+      - {id: 6926, kind: cheatsheet, path: "cheatsheets/utils/tillandsias-secrets-architecture.md", content_hash: "069c9ae7e87e5bca"}
+      - {id: 3309, kind: other-spec, path: "openspec/specs/tillandsias-vault/spec.md", content_hash: "89a0cf6135d621d6"}
+  - id: b04
+    style: multi-hop
+    question: "How long does the single-use login secret for an ordinary one-shot enclave container stay valid, and what default and ceiling lifetimes apply to the access credentials minted from it?"
+    answer: {id: 3309, path: "openspec/specs/tillandsias-vault/spec.md", content_hash: "89a0cf6135d621d6"}
+    decoys:
+      - {id: 5580, kind: cheatsheet, path: "cheatsheets/runtime/hashicorp-vault-tillandsias.md", content_hash: "8ee6bcb39e1a9f4a"}
+      - {id: 3311, kind: same-file-sibling, path: "openspec/specs/tillandsias-vault/spec.md", content_hash: "7a4abc85394239d0"}
+      - {id: 1463, kind: other-spec, path: "openspec/specs/git-mirror-service/spec.md", content_hash: "241e0248a60e2f6f"}
+      - {id: 7300, kind: cheatsheet, path: "docs/cheatsheets/git-mirror-lifecycle-audit.md", content_hash: "c6fe03961b0fbeb0"}
+  - id: b05
+    style: multi-hop
+    question: "According to the audit of the repository mirror's lifecycle, which two containers never get the per-launch secrets-server credential, and with what file mode is it handed to the mirror?"
+    answer: {id: 7300, path: "docs/cheatsheets/git-mirror-lifecycle-audit.md", content_hash: "c6fe03961b0fbeb0"}
+    decoys:
+      - {id: 5580, kind: cheatsheet, path: "cheatsheets/runtime/hashicorp-vault-tillandsias.md", content_hash: "8ee6bcb39e1a9f4a"}
+      - {id: 6928, kind: cheatsheet, path: "cheatsheets/utils/tillandsias-secrets-architecture.md", content_hash: "5d546b7ed7f216b8"}
+      - {id: 1463, kind: other-spec, path: "openspec/specs/git-mirror-service/spec.md", content_hash: "241e0248a60e2f6f"}
+      - {id: 2659, kind: other-spec, path: "openspec/specs/podman-secrets-integration/spec.md", content_hash: "2e4a10b25adc21e2"}
+  - id: b06
+    style: multi-hop
+    question: "When a coding-agent lane whose provider key is configured starts, what is the one credential-bearing file it may receive, and which per-agent policy names bound it?"
+    answer: {id: 2542, path: "openspec/specs/podman-idiomatic-patterns/spec.md", content_hash: "24d90ca24a69fafc"}
+    decoys:
+      - {id: 3316, kind: other-spec, path: "openspec/specs/tillandsias-vault/spec.md", content_hash: "6d526095493767df"}
+      - {id: 6810, kind: cheatsheet, path: "cheatsheets/utils/podman-secrets.md", content_hash: "908d8c16ccb4ae7e"}
+      - {id: 3352, kind: other-spec, path: "openspec/specs/tillandsias-vault/spec.md", content_hash: "65ed240925c243dd"}
+  - id: b07
+    style: paraphrase
+    question: "Once every agent tool runs only inside the project container, which three responsibilities is the host machine still allowed to keep?"
+    answer: {id: 1123, path: "openspec/specs/forge-as-only-runtime/spec.md", content_hash: "9630aa8aff8d3001"}
+    decoys:
+      - {id: 5205, kind: cheatsheet, path: "cheatsheets/runtime/codex-agent-entrypoints.md", content_hash: "d8d497ca505a1cae"}
+      - {id: 5386, kind: cheatsheet, path: "cheatsheets/runtime/everything-in-forge.md", content_hash: "2a20b62966ab9b6e"}
+      - {id: 2615, kind: other-spec, path: "openspec/specs/podman-orchestration/spec.md", content_hash: "e5553b00916576ec"}
+  - id: b08
+    style: paraphrase
+    question: "Which spec's verification ladder for running the dev container on its own runs the container-spec and container-handle suites right after the default-image check, and ends by launching against a sibling chess project?"
+    answer: {id: 1374, path: "openspec/specs/forge-standalone/spec.md", content_hash: "6a53ad1a88d7d9d3"}
+    decoys:
+      - {id: 5535, kind: cheatsheet, path: "cheatsheets/runtime/forge-standalone.md", content_hash: "ff360b2a05fb3a42"}
+      - {id: 2500, kind: other-spec, path: "openspec/specs/podman-container-handle/spec.md", content_hash: "8b4e8aa5f3848b1a"}
+      - {id: 2517, kind: other-spec, path: "openspec/specs/podman-container-spec/spec.md", content_hash: "aff31273bf058858"}
+  - id: b09
+    style: paraphrase
+    question: "Where is the quick-reference ladder for the standalone dev container that runs the raw-podman-invocation suite third, so that image, runtime and orchestration regressions can be told apart?"
+    answer: {id: 5535, path: "cheatsheets/runtime/forge-standalone.md", content_hash: "ff360b2a05fb3a42"}
+    decoys:
+      - {id: 1374, kind: other-spec, path: "openspec/specs/forge-standalone/spec.md", content_hash: "6a53ad1a88d7d9d3"}
+      - {id: 2627, kind: other-spec, path: "openspec/specs/podman-orchestration/spec.md", content_hash: "79f0c36f8fdc3fc3"}
+      - {id: 2500, kind: other-spec, path: "openspec/specs/podman-container-handle/spec.md", content_hash: "8b4e8aa5f3848b1a"}
+  - id: b10
+    style: paraphrase
+    question: "Which test ladder begins with the pure tests of the running-container wrapper layer, then the argument-builder layer, then orchestration, and finishes with a debug init?"
+    answer: {id: 2500, path: "openspec/specs/podman-container-handle/spec.md", content_hash: "8b4e8aa5f3848b1a"}
+    decoys:
+      - {id: 2517, kind: other-spec, path: "openspec/specs/podman-container-spec/spec.md", content_hash: "aff31273bf058858"}
+      - {id: 1374, kind: other-spec, path: "openspec/specs/forge-standalone/spec.md", content_hash: "6a53ad1a88d7d9d3"}
+      - {id: 2627, kind: other-spec, path: "openspec/specs/podman-orchestration/spec.md", content_hash: "79f0c36f8fdc3fc3"}
+  - id: b11
+    style: paraphrase
+    question: "Which test ladder starts from the pure argument-builder tests and only then widens to the tray and runtime call sites, running the wrapper-layer suite second?"
+    answer: {id: 2517, path: "openspec/specs/podman-container-spec/spec.md", content_hash: "aff31273bf058858"}
+    decoys:
+      - {id: 2500, kind: other-spec, path: "openspec/specs/podman-container-handle/spec.md", content_hash: "8b4e8aa5f3848b1a"}
+      - {id: 2627, kind: other-spec, path: "openspec/specs/podman-orchestration/spec.md", content_hash: "79f0c36f8fdc3fc3"}
+      - {id: 3089, kind: other-spec, path: "openspec/specs/security-privacy-isolation/spec.md", content_hash: "73aacb5ff10e6f68"}
+  - id: b12
+    style: paraphrase
+    question: "Which requirement lists where Playwright browsers and the uv cache must live inside the dev container and says the pre-move tool-home locations must be kept as tombstones?"
+    answer: {id: 1156, path: "openspec/specs/forge-cache-dual/spec.md", content_hash: "8ffa78ae8931b6aa"}
+    decoys:
+      - {id: 5501, kind: cheatsheet, path: "cheatsheets/runtime/forge-paths-ephemeral-vs-persistent.md", content_hash: "78df9f42a7d3b96d"}
+      - {id: 5423, kind: cheatsheet, path: "cheatsheets/runtime/forge-cache-semantics.md", content_hash: "4fdeff1be8beb24f"}
+      - {id: 7177, kind: cheatsheet, path: "docs/cheatsheets/cache-semantics-implementation.md", content_hash: "22b8c9988e1d955a"}
+      - {id: 15247, kind: code, path: "crates/tillandsias-headless/src/job_queue.rs", content_hash: "d258dc34d9199ce6"}
+  - id: b13
+    style: paraphrase
+    question: "In the implementation notes for the per-project package cache, which extra npm global-install prefix is exported and put at the front of PATH?"
+    answer: {id: 7177, path: "docs/cheatsheets/cache-semantics-implementation.md", content_hash: "22b8c9988e1d955a"}
+    decoys:
+      - {id: 5423, kind: cheatsheet, path: "cheatsheets/runtime/forge-cache-semantics.md", content_hash: "4fdeff1be8beb24f"}
+      - {id: 1156, kind: other-spec, path: "openspec/specs/forge-cache-dual/spec.md", content_hash: "8ffa78ae8931b6aa"}
+      - {id: 5501, kind: cheatsheet, path: "cheatsheets/runtime/forge-paths-ephemeral-vs-persistent.md", content_hash: "78df9f42a7d3b96d"}
+  - id: b14
+    style: multi-hop
+    question: "Which single file do both model-server slots read to classify a host, which row adds the 14b general model, and which environment switch opts into the larger downloads?"
+    answer: {id: 5683, path: "cheatsheets/runtime/local-inference.md", content_hash: "ad3ed3e4e201f659"}
+    decoys:
+      - {id: 5799, kind: cheatsheet, path: "cheatsheets/runtime/ollama-model-management.md", content_hash: "f30c46669a3a7952"}
+      - {id: 5547, kind: cheatsheet, path: "cheatsheets/runtime/gpu-tier-detection.md", content_hash: "b127003946dea4df"}
+      - {id: 1779, kind: other-spec, path: "openspec/specs/inference-container/spec.md", content_hash: "7ff319586c3b4853"}
+      - {id: 3940, kind: other-spec, path: "openspec/specs/zen-default-with-ollama-analysis-pool/spec.md", content_hash: "0387bb693bf1ec02"}
+  - id: b15
+    style: paraphrase
+    question: "Which requirement says the two smallest tool-calling models are fetched on the container's first start rather than during the image build, so that the build stays under thirty seconds?"
+    answer: {id: 1779, path: "openspec/specs/inference-container/spec.md", content_hash: "7ff319586c3b4853"}
+    decoys:
+      - {id: 3940, kind: other-spec, path: "openspec/specs/zen-default-with-ollama-analysis-pool/spec.md", content_hash: "0387bb693bf1ec02"}
+      - {id: 5683, kind: cheatsheet, path: "cheatsheets/runtime/local-inference.md", content_hash: "ad3ed3e4e201f659"}
+      - {id: 32468, kind: code, path: "images/inference/entrypoint.sh", content_hash: "ffac550eb4d7adf5"}
+  - id: b16
+    style: paraphrase
+    question: "Which spec says the two smallest tool-calling models are baked into the model-server image at build time, so the first attach needs no network at all?"
+    answer: {id: 3940, path: "openspec/specs/zen-default-with-ollama-analysis-pool/spec.md", content_hash: "0387bb693bf1ec02"}
+    decoys:
+      - {id: 1779, kind: other-spec, path: "openspec/specs/inference-container/spec.md", content_hash: "7ff319586c3b4853"}
+      - {id: 5683, kind: cheatsheet, path: "cheatsheets/runtime/local-inference.md", content_hash: "ad3ed3e4e201f659"}
+      - {id: 5560, kind: cheatsheet, path: "cheatsheets/runtime/gpu-tier-detection.md", content_hash: "7c63ca5bc115aecf"}
+  - id: b17
+    style: paraphrase
+    question: "According to the mirror architecture review, what happens at container start to pushes that were accepted but never forwarded upstream, and what does that path reuse?"
+    answer: {id: 4585, path: "cheatsheets/concurrent-git/git-mirror-architecture-audit.md", content_hash: "94bf403b3e11bbdf"}
+    decoys:
+      - {id: 1453, kind: other-spec, path: "openspec/specs/git-mirror-service/spec.md", content_hash: "2df711b13e2d48cf"}
+      - {id: 32289, kind: code, path: "images/git/pre-receive-hook.sh", content_hash: "ac95fc840390b173"}
+      - {id: 1446, kind: other-spec, path: "openspec/specs/git-mirror-service/spec.md", content_hash: "28354166dd90b552"}
+  - id: b18
+    style: paraphrase
+    question: "Which requirement forbids the bare repository from forwarding with a whole-mirror or all-branches push and says the hook that runs after acceptance can never be the forwarding authority?"
+    answer: {id: 1453, path: "openspec/specs/git-mirror-service/spec.md", content_hash: "2df711b13e2d48cf"}
+    decoys:
+      - {id: 4585, kind: cheatsheet, path: "cheatsheets/concurrent-git/git-mirror-architecture-audit.md", content_hash: "94bf403b3e11bbdf"}
+      - {id: 32289, kind: code, path: "images/git/pre-receive-hook.sh", content_hash: "ac95fc840390b173"}
+      - {id: 1450, kind: same-file-sibling, path: "openspec/specs/git-mirror-service/spec.md", content_hash: "59de8ab470b6b6c1"}
+  - id: b19
+    style: multi-hop
+    question: "When the egress filter stopped storing responses and decrypting traffic, what did the operator say must be left untouched, and how many tunnelled versus missed requests were measured?"
+    answer: {id: 5310, path: "cheatsheets/runtime/enclave-proxy-patterns.md", content_hash: "a33f6af313d77732"}
+    decoys:
+      - {id: 7373, kind: cheatsheet, path: "docs/cheatsheets/mitm-proxy-design.md", content_hash: "c4c71455b82722c2"}
+      - {id: 7389, kind: cheatsheet, path: "docs/cheatsheets/mitm-proxy-design.md", content_hash: "c381f4e4ebc1fb7b"}
+      - {id: 2768, kind: other-spec, path: "openspec/specs/proxy-container/spec.md", content_hash: "4613dd637852cb80"}
+      - {id: 3373, kind: other-spec, path: "openspec/specs/transparent-https-caching/spec.md", content_hash: "a0e7ea9afb4539c4"}
+  - id: b20
+    style: paraphrase
+    question: "Where does a producing container see its curated cross-container log directory, and what do reading containers see at that same path?"
+    answer: {id: 1040, path: "openspec/specs/external-logs-layer/spec.md", content_hash: "47d1ba852d1fc036"}
+    decoys:
+      - {id: 1046, kind: same-file-sibling, path: "openspec/specs/external-logs-layer/spec.md", content_hash: "5b4f3b45b04aa3b9"}
+      - {id: 33352, kind: project-doc, path: "docs/strategy/external-logs-observability-plan.md", content_hash: "1118a0867c01951a"}
+      - {id: 3031, kind: other-spec, path: "openspec/specs/runtime-logging/spec.md", content_hash: "6718090a601c9aed"}
+      - {id: 31866, kind: code, path: "images/default/lib-common.sh", content_hash: "656c60b98f3e0e07"}
+  - id: b21
+    style: multi-hop
+    question: "In the hot/cold storage spec, which RAM-backed view sits on top of a disk cache with least-recently-used spill, and what cap does it get on a host with between 8 and 32 GiB of memory?"
+    answer: {id: 1276, path: "openspec/specs/forge-hot-cold-split/spec.md", content_hash: "13c0e62d7c0fb28b"}
+    decoys:
+      - {id: 5459, kind: cheatsheet, path: "cheatsheets/runtime/forge-hot-cold-split.md", content_hash: "86c35e1adeacf8f4"}
+      - {id: 1277, kind: same-file-sibling, path: "openspec/specs/forge-hot-cold-split/spec.md", content_hash: "ad72dd6d2f392cc3"}
+      - {id: 405, kind: other-spec, path: "openspec/specs/cheatsheets-license-tiered/spec.md", content_hash: "605534ee82cd27d3"}
+  - id: b22
+    style: paraphrase
+    question: "In the quick-reference sheet, when the RAM portion of the pulled-docs cache is full, what happens to the oldest file so that a new write does not run out of space?"
+    answer: {id: 5459, path: "cheatsheets/runtime/forge-hot-cold-split.md", content_hash: "86c35e1adeacf8f4"}
+    decoys:
+      - {id: 1276, kind: other-spec, path: "openspec/specs/forge-hot-cold-split/spec.md", content_hash: "13c0e62d7c0fb28b"}
+      - {id: 1277, kind: other-spec, path: "openspec/specs/forge-hot-cold-split/spec.md", content_hash: "ad72dd6d2f392cc3"}
+      - {id: 32020, kind: code, path: "images/default/lib-common.sh", content_hash: "462b891ce570b45e"}
+  - id: b23
+    style: paraphrase
+    question: "Which spec's list of authoritative files for the French shell prompt names the coverage and syntax checker that the build runs?"
+    answer: {id: 3102, path: "openspec/specs/shell-prompt-localization-fr/spec.md", content_hash: "2e1f867760d3b0fb"}
+    decoys:
+      - {id: 3112, kind: other-spec, path: "openspec/specs/shell-prompt-localization-ja/spec.md", content_hash: "1da31a63445059dd"}
+      - {id: 5469, kind: cheatsheet, path: "cheatsheets/runtime/forge-localization.md", content_hash: "08f74191bfbf50b0"}
+      - {id: 3097, kind: same-file-sibling, path: "openspec/specs/shell-prompt-localization-fr/spec.md", content_hash: "e47e39f37efd7d8f"}
+  - id: b24
+    style: paraphrase
+    question: "Which spec's list of authoritative files for the Japanese shell prompt names the welcome script's language-variable detection order and the English fallback?"
+    answer: {id: 3112, path: "openspec/specs/shell-prompt-localization-ja/spec.md", content_hash: "1da31a63445059dd"}
+    decoys:
+      - {id: 3102, kind: other-spec, path: "openspec/specs/shell-prompt-localization-fr/spec.md", content_hash: "2e1f867760d3b0fb"}
+      - {id: 5469, kind: cheatsheet, path: "cheatsheets/runtime/forge-localization.md", content_hash: "08f74191bfbf50b0"}
+      - {id: 5471, kind: cheatsheet, path: "cheatsheets/runtime/forge-localization.md", content_hash: "da7f3cd5a3dd9581"}
+  - id: b25
+    style: multi-hop
+    question: "Over the VM socket transport, what length prefix and serialisation does each message use, and which three size and version constants must keep their values?"
+    answer: {id: 3734, path: "openspec/specs/vsock-transport/spec.md", content_hash: "8f2f98c3469aa87b"}
+    decoys:
+      - {id: 6150, kind: cheatsheet, path: "cheatsheets/runtime/vsock-transport.md", content_hash: "8c6752a1a7f54237"}
+      - {id: 1673, kind: other-spec, path: "openspec/specs/host-guest-transport/spec.md", content_hash: "2dad9619ad2f8e66"}
+      - {id: 3724, kind: same-file-sibling, path: "openspec/specs/vsock-transport/spec.md", content_hash: "652e8955c65a6974"}
+  - id: b26
+    style: paraphrase
+    question: "What does the quick-reference sheet say happens when the peer answers the first greeting frame with accepted set to false?"
+    answer: {id: 6150, path: "cheatsheets/runtime/vsock-transport.md", content_hash: "8c6752a1a7f54237"}
+    decoys:
+      - {id: 3734, kind: other-spec, path: "openspec/specs/vsock-transport/spec.md", content_hash: "8f2f98c3469aa87b"}
+      - {id: 1673, kind: other-spec, path: "openspec/specs/host-guest-transport/spec.md", content_hash: "2dad9619ad2f8e66"}
+      - {id: 20734, kind: code, path: "crates/tillandsias-host-shell/src/vsock_client.rs", content_hash: "354256817956c81e"}
+  - id: b27
+    style: multi-hop
+    question: "When the user quits the menu-bar app, in what order does the in-VM orchestrator stop the secrets store and the mirror, egress and model containers, and what forces the Windows guest down if the wall is breached?"
+    answer: {id: 3686, path: "openspec/specs/vm-provisioning-lifecycle/spec.md", content_hash: "23c93318cc0cd988"}
+    decoys:
+      - {id: 1696, kind: other-spec, path: "openspec/specs/host-shell-architecture/spec.md", content_hash: "3d1a48f87372b7db"}
+      - {id: 3710, kind: same-file-sibling, path: "openspec/specs/vm-provisioning-lifecycle/spec.md", content_hash: "d34b6d832910f3d0"}
+      - {id: 20356, kind: code, path: "crates/tillandsias-host-shell/src/lifecycle.rs", content_hash: "fbd405b9425218ce"}
+      - {id: 6165, kind: cheatsheet, path: "cheatsheets/runtime/vz-framework-provisioning.md", content_hash: "c79633e71d723614"}
+  - id: b28
+    style: paraphrase
+    question: "What measurable expression bounds how long a single dev container may take between being asked to terminate and being killed or exiting?"
+    answer: {id: 3710, path: "openspec/specs/vm-provisioning-lifecycle/spec.md", content_hash: "d34b6d832910f3d0"}
+    decoys:
+      - {id: 3686, kind: same-file-sibling, path: "openspec/specs/vm-provisioning-lifecycle/spec.md", content_hash: "23c93318cc0cd988"}
+      - {id: 3711, kind: same-file-sibling, path: "openspec/specs/vm-provisioning-lifecycle/spec.md", content_hash: "156f0b861f52db64"}
+      - {id: 3687, kind: same-file-sibling, path: "openspec/specs/vm-provisioning-lifecycle/spec.md", content_hash: "30d00646264f5951"}
+  - id: b29
+    style: multi-hop
+    question: "Which jobs are explicitly kept off GitHub-hosted runners because they consume cloud minutes, and what does the local release preflight check before it runs the local CI script?"
+    answer: {id: 4462, path: "cheatsheets/build/validation-ci.md", content_hash: "68c4ea6835dab8fa"}
+    decoys:
+      - {id: 4162, kind: cheatsheet, path: "cheatsheets/build/build-strategy.md", content_hash: "12417cdea5060361"}
+      - {id: 33267, kind: project-doc, path: "docs/RELEASING.md", content_hash: "ad70602209cc5406"}
+      - {id: 531, kind: other-spec, path: "openspec/specs/ci-release/spec.md", content_hash: "21f70330241503d3"}
+      - {id: 33331, kind: project-doc, path: "docs/cross-platform-builds.md", content_hash: "13e441018a75298a"}
+  - id: b30
+    style: multi-hop
+    question: "In the retired TLS-interception design, which curve and maximum validity were used for the per-launch signing certificate, and where was the chain mounted inside the dev container?"
+    answer: {id: 7382, path: "docs/cheatsheets/mitm-proxy-design.md", content_hash: "679e7f9cc286453e"}
+    decoys:
+      - {id: 2778, kind: other-spec, path: "openspec/specs/proxy-container/spec.md", content_hash: "8d0d7a038d5ed44e"}
+      - {id: 7421, kind: same-file-sibling, path: "docs/cheatsheets/mitm-proxy-design.md", content_hash: "d4c58dfb54eb6a70"}
+      - {id: 7259, kind: cheatsheet, path: "docs/cheatsheets/forge-launch-critical-path.md", content_hash: "dfc9f05fcaa26d40"}
+      - {id: 6798, kind: cheatsheet, path: "cheatsheets/utils/podman-secrets.md", content_hash: "b6e142c4b57e3a55"}
+  - id: b31
+    style: paraphrase
+    question: "If a reference sheet does not declare its distribution class and the host of its first source is missing from the licence list, which class is inferred and what does the validator emit?"
+    answer: {id: 388, path: "openspec/specs/cheatsheets-license-tiered/spec.md", content_hash: "cc07f0fac9396f34"}
+    decoys:
+      - {id: 387, kind: same-file-sibling, path: "openspec/specs/cheatsheets-license-tiered/spec.md", content_hash: "ddb73ec5721392a8"}
+      - {id: 5143, kind: cheatsheet, path: "cheatsheets/runtime/cheatsheet-tier-system.md", content_hash: "9dc987485a9c45ef"}
+      - {id: 424, kind: same-file-sibling, path: "openspec/specs/cheatsheets-license-tiered/spec.md", content_hash: "108500020972bd6f"}
+  - id: b32
+    style: multi-hop
+    question: "Which frontmatter field is forbidden for docs fetched on demand because their cache path is per-project and ephemeral, and which field must instead carry a literal value?"
+    answer: {id: 5091, path: "cheatsheets/runtime/cheatsheet-frontmatter-spec.md", content_hash: "c8d9387d6a654dbd"}
+    decoys:
+      - {id: 5090, kind: same-file-sibling, path: "cheatsheets/runtime/cheatsheet-frontmatter-spec.md", content_hash: "4e0eae35df4ca287"}
+      - {id: 433, kind: other-spec, path: "openspec/specs/cheatsheets-license-tiered/spec.md", content_hash: "1fd679b589f40541"}
+      - {id: 5143, kind: cheatsheet, path: "cheatsheets/runtime/cheatsheet-tier-system.md", content_hash: "9dc987485a9c45ef"}
+  - id: b33
+    style: multi-hop
+    question: "Why does an agent in the dev container get a connection reset instead of a 403 when it reaches for a domain that is not allowed, and what should it check before filing a defect?"
+    answer: {id: 5794, path: "cheatsheets/runtime/networking.md", content_hash: "adf01ef808104d4d"}
+    decoys:
+      - {id: 5319, kind: cheatsheet, path: "cheatsheets/runtime/enclave-proxy-patterns.md", content_hash: "a6e0d99247e536d5"}
+      - {id: 2783, kind: other-spec, path: "openspec/specs/proxy-container/spec.md", content_hash: "b2f0943c63e0e769"}
+      - {id: 20175, kind: code, path: "crates/tillandsias-headless/tests/cache_peer_routing.rs", content_hash: "f6e64f2f327fc5be"}
+  - id: b34
+    style: paraphrase
+    question: "How do agents reach enclave-local web services by name through the egress filter without any client configuration, and which directives route those names to the sibling container?"
+    answer: {id: 2815, path: "openspec/specs/proxy-container/spec.md", content_hash: "eef8b6e4604b9122"}
+    decoys:
+      - {id: 5794, kind: cheatsheet, path: "cheatsheets/runtime/networking.md", content_hash: "adf01ef808104d4d"}
+      - {id: 3256, kind: other-spec, path: "openspec/specs/subdomain-routing-via-reverse-proxy/spec.md", content_hash: "8d77b831216b22f8"}
+      - {id: 2783, kind: same-file-sibling, path: "openspec/specs/proxy-container/spec.md", content_hash: "b2f0943c63e0e769"}
+  - id: b35
+    style: multi-hop
+    question: "In the macOS tray, what does the operator's terminal window run for a live PTY session, which older approach did it supersede, and what message does it send on each window resize?"
+    answer: {id: 2106, path: "openspec/specs/macos-native-tray/spec.md", content_hash: "17220da6165beacf"}
+    decoys:
+      - {id: 5741, kind: cheatsheet, path: "cheatsheets/runtime/macos-pty-attach.md", content_hash: "13a4fe184d3f4ff5"}
+      - {id: 22354, kind: code, path: "crates/tillandsias-macos-tray/src/terminal_attach.rs", content_hash: "a82d21a73fcb5ffe"}
+      - {id: 20502, kind: code, path: "crates/tillandsias-host-shell/src/pty/attach_client.rs", content_hash: "6461189beab24bb4"}
+  - id: b36
+    style: multi-hop
+    question: "In the Windows isolation notes, which per-distro keys does the tray actually write today, and which ones, such as resolver and hosts generation, are only intended targets?"
+    answer: {id: 6339, path: "cheatsheets/runtime/wsl2-isolation-boundary.md", content_hash: "dc362ecf2c384a22"}
+    decoys:
+      - {id: 6267, kind: cheatsheet, path: "cheatsheets/runtime/wsl-browser-isolation.md", content_hash: "dff4debee2281b7c"}
+      - {id: 7575, kind: cheatsheet, path: "docs/cheatsheets/runtime/wsl/wslconfig-tunables.md", content_hash: "3a98972f8232588e"}
+      - {id: 6338, kind: same-file-sibling, path: "cheatsheets/runtime/wsl2-isolation-boundary.md", content_hash: "68e7b52d09f7b394"}
+  - id: b37
+    style: multi-hop
+    question: "Where does Tillandsias keep its canonical swap and memory-reclaim settings for the Windows Linux subsystem, and how are they merged into the user's single global config file?"
+    answer: {id: 3919, path: "openspec/specs/wsl-runtime/spec.md", content_hash: "d354ba3c43ba39b7"}
+    decoys:
+      - {id: 29647, kind: code, path: "crates/tillandsias-windows-tray/src/wslconfig_ensure.rs", content_hash: "73700838108011f6"}
+      - {id: 5491, kind: cheatsheet, path: "cheatsheets/runtime/forge-memory-tmpfs-swap.md", content_hash: "ecae6e86cf388f24"}
+      - {id: 6339, kind: cheatsheet, path: "cheatsheets/runtime/wsl2-isolation-boundary.md", content_hash: "dc362ecf2c384a22"}
+  - id: b38
+    style: multi-hop
+    question: "How does the coding agent receive its Gemini key inside the container without any credentials file on disk, and what must the launcher prove before it starts the agent?"
+    answer: {id: 764, path: "openspec/specs/default-image/spec.md", content_hash: "b606dae00b1b3e3d"}
+    decoys:
+      - {id: 767, kind: same-file-sibling, path: "openspec/specs/default-image/spec.md", content_hash: "1da111439f08af4b"}
+      - {id: 31941, kind: code, path: "images/default/lib-common.sh", content_hash: "3216eedab320cb5a"}
+      - {id: 2660, kind: other-spec, path: "openspec/specs/podman-secrets-integration/spec.md", content_hash: "376719d7c08c25da"}
+  - id: b39
+    style: multi-hop
+    question: "Into which tmpfs path does the official agent write the mirror's current client token, and what server-side lifetime does the mirror's reusable login secret have?"
+    answer: {id: 1463, path: "openspec/specs/git-mirror-service/spec.md", content_hash: "241e0248a60e2f6f"}
+    decoys:
+      - {id: 7300, kind: cheatsheet, path: "docs/cheatsheets/git-mirror-lifecycle-audit.md", content_hash: "c6fe03961b0fbeb0"}
+      - {id: 3310, kind: other-spec, path: "openspec/specs/tillandsias-vault/spec.md", content_hash: "1ca6059674d867c4"}
+      - {id: 2659, kind: other-spec, path: "openspec/specs/podman-secrets-integration/spec.md", content_hash: "2e4a10b25adc21e2"}
+      - {id: 3309, kind: other-spec, path: "openspec/specs/tillandsias-vault/spec.md", content_hash: "89a0cf6135d621d6"}
+  - id: b40
+    style: multi-hop
+    question: "Which single run-argument builder may be dual-homed onto the outward network, and why must the socket forwarder never share the model alias with the model container?"
+    answer: {id: 913, path: "openspec/specs/enclave-network/spec.md", content_hash: "68dfb65f1eb5224c"}
+    decoys:
+      - {id: 2279, kind: other-spec, path: "openspec/specs/network-scenarios/spec.md", content_hash: "e3c585248c31411e"}
+      - {id: 16219, kind: code, path: "crates/tillandsias-headless/src/main.rs", content_hash: "a751920931427e7c"}
+      - {id: 17150, kind: code, path: "crates/tillandsias-headless/src/main.rs", content_hash: "1e859e1d899c3b8e"}
+  - id: b41
+    style: multi-hop
+    question: "Why were large model downloads moved out of the container to the host's native CLI, and which models does the top GPU class fetch?"
+    answer: {id: 5806, path: "cheatsheets/runtime/ollama-model-management.md", content_hash: "e6618f8d375a5ad0"}
+    decoys:
+      - {id: 1779, kind: other-spec, path: "openspec/specs/inference-container/spec.md", content_hash: "7ff319586c3b4853"}
+      - {id: 5799, kind: same-file-sibling, path: "cheatsheets/runtime/ollama-model-management.md", content_hash: "f30c46669a3a7952"}
+      - {id: 5807, kind: same-file-sibling, path: "cheatsheets/runtime/ollama-model-management.md", content_hash: "97c9b1d710db9b91"}
+  - id: b42
+    style: multi-hop
+    question: "What process-creation flag value does the shared Rust helper set so that spawning the Linux-subsystem CLI from the tray never flashes a console, and which crate does the sheet say holds it?"
+    answer: {id: 6211, path: "cheatsheets/runtime/windows-process-creation.md", content_hash: "24bb38283a312f3d"}
+    decoys:
+      - {id: 12299, kind: code, path: "crates/tillandsias-core/src/wsl.rs", content_hash: "6ba42578243d3277"}
+      - {id: 7834, kind: cheatsheet, path: "docs/cheatsheets/windows-process-creation.md", content_hash: "fc23567d1893c3a6"}
+      - {id: 6219, kind: same-file-sibling, path: "cheatsheets/runtime/windows-process-creation.md", content_hash: "078da8e0e467ce7a"}
+  - id: b43
+    style: paraphrase
+    question: "Which four run flags does the idiomatic-container sheet call non-negotiable, and what does mapping container root to the invoking user achieve?"
+    answer: {id: 5834, path: "cheatsheets/runtime/podman-idiomatic-patterns.md", content_hash: "19937bb5c36da130"}
+    decoys:
+      - {id: 2510, kind: other-spec, path: "openspec/specs/podman-container-spec/spec.md", content_hash: "b094997c695418d2"}
+      - {id: 2567, kind: other-spec, path: "openspec/specs/podman-idiomatic-patterns/spec.md", content_hash: "5c806715abdd3416"}
+      - {id: 7234, kind: cheatsheet, path: "docs/cheatsheets/enclave-architecture.md", content_hash: "27598a92a095d8d7"}
+      - {id: 2592, kind: other-spec, path: "openspec/specs/podman-orchestration/spec.md", content_hash: "7c3c091c815c9cd2"}
+  - id: b44
+    style: multi-hop
+    question: "In the older docs, which native credential store held the GitHub OAuth token on each desktop OS, and from which secret file did the mirror read it?"
+    answer: {id: 7532, path: "docs/cheatsheets/os-vault-credentials.md", content_hash: "af3775e23d09dd51"}
+    decoys:
+      - {id: 7817, kind: cheatsheet, path: "docs/cheatsheets/windows-credential-manager.md", content_hash: "ff6a7d6169d54108"}
+      - {id: 7612, kind: cheatsheet, path: "docs/cheatsheets/secrets-management.md", content_hash: "03076d0e85928156"}
+      - {id: 7326, kind: cheatsheet, path: "docs/cheatsheets/github-credential-tools.md", content_hash: "7d2eb14e759b41c7"}
+  - id: b45
+    style: multi-hop
+    question: "What distinguishes the soft from the hard state wipe on the guest-based platforms, and why must that code path never grow a repair-instead branch?"
+    answer: {id: 1725, path: "openspec/specs/host-state-lifecycle/spec.md", content_hash: "9b6ec2abfaeed644"}
+    decoys:
+      - {id: 1726, kind: same-file-sibling, path: "openspec/specs/host-state-lifecycle/spec.md", content_hash: "e8da689eda5854a5"}
+      - {id: 3291, kind: other-spec, path: "openspec/specs/tillandsias-vault/spec.md", content_hash: "68f9992f6a9bb184"}
+      - {id: 1734, kind: same-file-sibling, path: "openspec/specs/host-state-lifecycle/spec.md", content_hash: "9cdc44bbee9f5492"}
+  - id: b46
+    style: multi-hop
+    question: "What hostname does a successful dev-server preview of a project named DEVxSD_gameJam get, and why can a bare wildcard certificate not cover it?"
+    answer: {id: 2061, path: "openspec/specs/local-web-preview/spec.md", content_hash: "ff1bc7e3840eba08"}
+    decoys:
+      - {id: 15859, kind: code, path: "crates/tillandsias-headless/src/local_web_preview.rs", content_hash: "b8b27a1a0dfd7847"}
+      - {id: 3256, kind: other-spec, path: "openspec/specs/subdomain-routing-via-reverse-proxy/spec.md", content_hash: "8d77b831216b22f8"}
+      - {id: 10675, kind: code, path: "crates/tillandsias-browser-mcp/src/allowlist.rs", content_hash: "13ae36512aec3691"}
+  - id: b47
+    style: multi-hop
+    question: "Why does the pluggable model-server design put NPU acceleration in a host-side sidecar instead of the container, and which implementation language does it ban?"
+    answer: {id: 1803, path: "openspec/specs/inference-engine-slots/spec.md", content_hash: "a5ee91a7a183ee8d"}
+    decoys:
+      - {id: 1811, kind: same-file-sibling, path: "openspec/specs/inference-engine-slots/spec.md", content_hash: "220f8f586ba836d5"}
+      - {id: 5690, kind: cheatsheet, path: "cheatsheets/runtime/local-inference.md", content_hash: "9cd2f2e68422b5f5"}
+      - {id: 1793, kind: other-spec, path: "openspec/specs/inference-container/spec.md", content_hash: "6c731c8351fab9f4"}
+  - id: b48
+    style: multi-hop
+    question: "When Local Experts embeds on the AMD backend with no operator choice, which model is the default, how do query and document prefixes differ, and why may an index built with another model not be queried?"
+    answer: {id: 1898, path: "openspec/specs/inference-policy-router/spec.md", content_hash: "adbced3e5c987c3d"}
+    decoys:
+      - {id: 5659, kind: cheatsheet, path: "cheatsheets/runtime/lemonade-role-model-benchmark.md", content_hash: "41a23ad08da7ea86"}
+      - {id: 25820, kind: code, path: "crates/tillandsias-plan/src/spec_index.rs", content_hash: "45419e01ae15813a"}
+      - {id: 1899, kind: same-file-sibling, path: "openspec/specs/inference-policy-router/spec.md", content_hash: "9917a3a545de076b"}
+  - id: b49
+    style: multi-hop
+    question: "On the Radeon 890M host, what MRR and recall at 5 did the 0.6B embedding model score, and how much slower was the 4B model on memo?"
+    answer: {id: 5659, path: "cheatsheets/runtime/lemonade-role-model-benchmark.md", content_hash: "41a23ad08da7ea86"}
+    decoys:
+      - {id: 1898, kind: other-spec, path: "openspec/specs/inference-policy-router/spec.md", content_hash: "adbced3e5c987c3d"}
+      - {id: 1034, kind: other-spec, path: "openspec/specs/expert-serve-grounded-pipeline/spec.md", content_hash: "f9f2df227e227242"}
+      - {id: 32059, kind: code, path: "images/default/lib-embed-endpoint.sh", content_hash: "2f81f4b26350c4e1"}

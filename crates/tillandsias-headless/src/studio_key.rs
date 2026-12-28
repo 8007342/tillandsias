@@ -253,7 +253,7 @@ pub fn artefacts(rows: &[ModelFile]) -> Vec<RestrictedArtefact> {
 
 /// The weights the cache lacks (by presence and size; the sha256 was checked
 /// at fetch time by the gate and is recorded in the provenance).
-fn missing_weights(models_dir: &Path, rows: &[ModelFile]) -> Vec<String> {
+pub(crate) fn missing_weights(models_dir: &Path, rows: &[ModelFile]) -> Vec<String> {
     rows.iter()
         .filter(|m| {
             let p = models_dir.join(CACHE_SUBDIR).join(&m.file);
@@ -458,7 +458,7 @@ pub fn provenance_record(
         workflow: None,
         models: weights(),
         inputs: inputs.to_vec(),
-        seed: 0,
+        seed: None,
         prompt: String::new(),
         negative_prompt: String::new(),
         tier: None,
@@ -542,7 +542,9 @@ pub fn call(
 
     let t0 = Instant::now();
     // D3: one GPU queue per host; the turn covers the container's life.
-    let turn = gpu_queue::wait_for_gpu(&mut |position| progress(Progress::Queued { position }));
+    let turn = gpu_queue::wait_for_gpu(None, &mut |position| {
+        progress(Progress::Queued { position })
+    });
     // 1971-3erz: a studio job takes the device; the resident image engine yields.
     #[cfg(feature = "host-services")]
     crate::imagegen_warm::release("a studio job takes the GPU");
@@ -628,6 +630,10 @@ impl KeyEngine for PodmanKey {
             .map_err(|e| format!("engine_failed: podman run: {e}"))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
+            if let Some(refusal) = crate::gpu_fallback::corridorkey_refusal(out.status.code(), &err)
+            {
+                return Err(refusal);
+            }
             let tail: Vec<&str> = err
                 .lines()
                 .rev()

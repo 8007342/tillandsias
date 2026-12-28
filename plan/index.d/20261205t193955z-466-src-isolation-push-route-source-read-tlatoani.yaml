@@ -1,0 +1,5 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air: a source read of row 466 on the hourly pass (no live run).
+events:
+  - packet_id: macos-forge-no-push-route-lane-decision
+    event: {type: note, ts: "2026-12-05T19:39:55Z", host: tlatoanis-macbook-air, summary: 'SOURCE READ at linux-next 86a1580a9, not a measurement. The defect this row names looks fixed in code: the TILLANDSIAS_FORGE_SRC_ISOLATION=clone branch in crates/tillandsias-headless/src/main.rs (forge_src_isolation_requested, about line 11908) now also exports TILLANDSIAS_GIT_SERVICE=git_mirror_service_identity(..) next to TILLANDSIAS_GIT_MIRROR_PATH (comment: "macOS push route (2026-07-23)"). The diagnose.rs:1191 override the row says to remove no longer exists: nothing in crates/ or scripts/ sets the variable, and only main.rs reads it. Still UNMEASURED: the row''s attended macOS e2e (clone, commit, push, relay, GitHub), which needs the VM. Suggest the coordinator re-scope this row to that live check, or close it as superseded.'}

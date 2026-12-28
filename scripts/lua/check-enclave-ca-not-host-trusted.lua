@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1762-bano, order:1761-bvyn
 -- @env TILLANDSIAS_HOST_TRUST_SCAN
 --
@@ -36,6 +37,14 @@ local PATTERNS = {
     "update%-ca%-trust", "trust anchor", "certutil[^\n]-%-A[%s\"']", "ca%-trust/source/anchors",
     "share/ca%-certificates", "add%-trusted%-cert", "Import%-Certificate",
 }
+-- 2910-k2ny: a file holding none of these has no site on any line. Each is a
+-- PATTERNS entry with its escapes undone; an entry that is a real pattern (only
+-- certutil's today) cannot be one, and needs a word of its own here.
+local scan = require "common.line_scan"
+local NEEDS = { "certutil" }
+for _, p in ipairs(PATTERNS) do
+    if not p:find("^certutil") then NEEDS[#NEEDS + 1] = (p:gsub("%%(%p)", "%1")) end
+end
 -- 1761-bvyn: an NSS add built as an argument list (Rust's
 -- `vec!["-A", "-t", ...]`, a shell array) puts `-A` on a line without the word
 -- certutil. In a file that runs certutil, a quoted "-A" token is a site too.
@@ -51,16 +60,23 @@ local files, allowed, sites = 0, 0, {}
 for _, root in ipairs(roots) do
     local ok, list = pcall(fs.walk, root)
     if ok and list then
+        local keep = {}
         for _, f in ipairs(list) do
             local ext = f:match("%.(%w+)$")
             local base = f:match("([^/]+)$") or f
-            if ext and SUFFIX[ext] and base ~= SELF and base ~= TEST and not f:find("/target/", 1, true) then
-                local okr, src = pcall(fs.read, f)
-                if okr and src then
+            if ext and SUFFIX[ext] and base ~= SELF and base ~= TEST and not f:find("/target/", 1, true) then keep[#keep + 1] = f end
+        end
+        -- 2417-jzhh: every scanned source is read, or the check blocks naming it
+        local SRC = require("common.listed_read").read_all(NAME, keep)
+        for _, f in ipairs(keep) do
+            do
+                local src = SRC[f]
+                if src then
                     files = files + 1
                     local prev = ""
                     local runs_certutil = src:find("certutil", 1, true) ~= nil
-                    for i, l in ipairs(text.lines(src)) do
+                    local may = scan.may_contain(src, NEEDS)
+                    for i, l in ipairs(may and text.lines(src) or {}) do
                         local code = not (l:match("^%s*#") or l:match("^%s*//") or l:match("^%s*%-%-"))
                         if code and is_site(l, runs_certutil) then
                             if l:find("host-trust-ok:", 1, true) or prev:find("host-trust-ok:", 1, true) then

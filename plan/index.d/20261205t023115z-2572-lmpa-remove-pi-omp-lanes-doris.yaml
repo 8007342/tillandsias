@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge: operator direction 2026-12-04 (local lane launchers).
+packets:
+  - packet_id: remove-pi-and-omp-lanes-completely
+    order: 2572-lmpa
+    status: ready
+    kind: refactor
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [tray, forge, local-models, windows, linux, macos]
+    size: L
+    estimated_hours: 6
+    related: [2480-pilr, 2573-lmlb]
+    title: |
+      The Pi and OhMyPi lanes are gone: no tray menu entry, launch arm, image file, test, cheatsheet or spec names them
+    context: |
+      Operator direction 2026-12-04: "Remove Pi and OhMyPi lanes completely" and replace them with a
+      "Local Models" OpenCode launcher (2573-lmlb). The Local Experts tab stays. Supersedes 2480-pilr
+      (crash-restore fix for the Pi/omp harnesses) and its draft PR #1836: the harnesses it fixes are removed.
+      Draft PR; the coordinator confirms the removal with the operator before landing.
+    exit_criteria:
+      - 'Windows, Linux and macOS tray menus carry no Pi or OhMyPi entry; headless has no pi/omp launch arm.'
+      - 'entrypoint-forge-pi.sh, entrypoint-forge-omp.sh, local-models-pi.lua and their tests and litmus are removed.'
+      - 'A red-first litmus asserts no Pi or Omp lane or menu entry exists.'
+    verifiable_closure: 'litmus:no-pi-omp-lanes green (scripts/lua/test-no-pi-omp-lanes.lua), cargo test for host-shell, headless and windows-tray green.'
+    next_action: Red litmus first, then remove the menu entries, launch arms and image files.

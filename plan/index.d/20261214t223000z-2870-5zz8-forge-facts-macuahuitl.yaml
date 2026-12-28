@@ -1,0 +1,29 @@
+packets:
+  - packet_id: forge-facts-a-local-model-agent-lost-turns-on
+    order: 2870-5zz8
+    status: implemented
+    kind: fix
+    priority: p2
+    size: S
+    desired_release: v0.5
+    release_target: forge-local-experts-milestone
+    owner_host: macuahuitl
+    pickup_role: linux
+    capability_tags: [opencode, local-models, forge]
+    title: "Forge facts a local-model agent lost turns on: no gh by design, READY then stop, tillandsias-plan --help, non-interactive shell, hostname absent"
+    context: |
+      Operator 2026-12-14: "learn from its logs where our affordances should be enhanced", after the Local Models
+      lane worked 1542-qkc8 on macuahuitl. Its OpenCode transcript (511 tool calls, 8 expert queries) showed:
+      `gh auth status` probed 5 times plus reading land-queue.sh to learn PRs need gh; `tillandsias-plan --help`
+      and `append-event --help` answered "unknown" with rc 2; most git commands prefixed with CI=true
+      GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat PAGER=cat GIT_EDITOR=: ...; `hostname: command not found`; a Lua
+      script run directly (Permission denied, fixed by 2865-vqbj); and the session ending by polling for a
+      RULING after its READY event was on trunk.
+    next_action: "Land after #2424 (stacked on work/2865-tcvx); relaunch the local lane and confirm one task with no gh probes."
+    exit_criteria:
+      - "forge-quick-intro.md states each fact; the OpenCode entrypoint exports the non-interactive defaults; tillandsias-plan --help exits 0 listing commands (litmus:forge-facts-affordances, red on the parent tree)"
+    verifiable_closure: "litmus:forge-facts-affordances"
+    events:
+    - {type: filed, ts: "2026-12-14T22:30:00Z", host: macuahuitl, summary: "operator 2026-12-14: learn from the local lane's forge transcript"}
+    - {type: claim, ts: "2026-12-14T22:30:00Z", host: macuahuitl, summary: "claimed by macuahuitl at filing"}
+    - {type: implemented, ts: "2026-12-14T22:30:00Z", host: macuahuitl, summary: "quick-intro forge facts; entrypoint non-interactive defaults; plan --help rc 0; fixture 3 arms"}

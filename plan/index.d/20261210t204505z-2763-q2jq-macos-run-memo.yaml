@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: local-experts-reachable-in-every-forge-lane
+    event: {type: note, ts: "2026-12-10T20:45:05Z", host: memo, summary: "macOS run recorded by macbookair (darwin, tlatoanis-macbook-air) at work/2763-q2jq 5f2ad0683, clean detached checkout: FRESH binary (build-id 0.1.0+6213523690e02d11) rc=0 ok:local-experts-every-lane:30 arms; STALE binary (0.1.0+03047ec649ab9a31) rc=3 could-not-run:local-experts-every-lane:stale-plan-binary with why/remedy, no arm ran. Stub embedder; no VM. The Windows run is pending (doris and yolanda offline) before the gate-steps.d step."}

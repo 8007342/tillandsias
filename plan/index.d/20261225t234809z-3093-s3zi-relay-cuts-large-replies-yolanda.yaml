@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: relay-cuts-large-replies-and-index-publishes-no-vectors
+    order: 3093-s3zi
+    title: "The Windows Lemonade relay cuts the end off large replies, and the forge's Local Experts index is then published with no vectors"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: any
+    pickup_role: windows
+    depends_on: []
+    unscoreable: false
+    verifiable_closure: "test-forge-expert-index-retry-and-role-embed 8 arms and the relay test a_served_connection_waits_for_the_caller_to_close_first pass, and in a Local Models forge on yolanda experts_retrieve answers from the built index."
+    context: >-
+      Found live on v56.12.25.1 (yolanda, tlatoani.net forge). experts_retrieve answered
+      unsupported, no usable index, although the log said ok:expert-corpus:built:3250. Two causes.
+      (1) The tray relay drops the hvsocket right after its last write, and what the guest has not
+      read yet is lost: 6 of 25 embedding replies of 348 KB arrived 16-100 KB short. Replies of
+      87 KB were never cut. (2) The embedder in forge-expert-corpus.sh handles neither the end nor
+      an error of a cut reply, so node ends with exit 0 and no output, and the script publishes an
+      entry without vectors.jsonl as built. Every large reply through the relay is exposed, not
+      only embeddings.
+    exit_criteria:
+      - "The relay keeps the guest connection until the caller closes, bounded, holding no lane or model permit."
+      - "A cut embedding reply is asked again, and an entry whose vector count differs from its chunk count is never published."
+      - "In a forge on Windows the index builds whole and experts_retrieve answers from it."
+    events:
+      - type: filed
+        ts: "2026-12-25T23:48:09Z"
+        host: yolanda
+        summary: "Filed from the v56.12.25.1 in-place smoke with live measurements; the fix is written."

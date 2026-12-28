@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-06 at macuahuitl-fedora's request (found while fixing #1202's live sites, 2626-xaci).
+packets:
+  - packet_id: tool-materialize-litmus-arm-4-can-never-run-on-glibc-because-its-locale-probe-matches-fr-ch-utf-8-exactly
+    order: 2626-yzqe
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: linux
+    capability_tags: [fixture-hygiene, litmus, locale]
+    title: "test-tool-materialize-litmus-surfaces-arm.sh arm 4 can never run on glibc: it matches fr_CH.UTF-8 exactly, and that locale may not be comma-decimal anyway"
+    context: |
+      Arm 4 of scripts/test-tool-materialize-litmus-surfaces-arm.sh (around line 277) induces a
+      comma-decimal locale defect. It gates itself on an exact grep -Fqx for fr_CH.UTF-8
+      against the output of locale -a, and otherwise prints a skip.
+
+      MEASURED on lenovinha 2026-12-06:
+      - glibc's locale -a lists fr_CH, fr_CH.iso88591 and fr_CH.utf8, never fr_CH.UTF-8.
+        The exact match can therefore never succeed on glibc, and the arm always skips.
+        The fixture still reports ok:tool-materialize-litmus:arm-surfaced:5/5 with
+        "1 skipped: no comma-decimal locale", which reads as a host limitation when it is
+        actually the probe's own defect.
+      - With LC_ALL=fr_CH.UTF-8, printf of 1.5 with format %.1f prints 1.5 here, so fr_CH
+        may not be a comma-decimal locale at all. de_DE is the safer choice (coordinator).
+
+      Coordinator ruling: an arm that can never run is a silent hole.
+    exit_criteria:
+      - "On a glibc host with a comma-decimal locale installed, arm 4 RUNS. The locale-name match is normalised (UTF-8, utf8 and case variants), and the chosen locale is verified to be comma-decimal (printing 1.5 with %.1f gives 1,5) before the arm relies on it. de_DE is preferred over fr_CH."
+      - "Where no verified comma-decimal locale exists, the arm prints a NAMED not-run skip line that says which locales were tried and why each was rejected, never a silent pass."
+      - "A control shows the arm is not vacuous: with the induced defect present, arm 4 goes red on a host that has the locale."
+    verifiable_closure: "scripts/test-tool-materialize-litmus-surfaces-arm.sh runs arm 4 on a glibc host with de_DE (or names its not-run skip)"
+    notes: |
+      Filed 2026-12-06T03:51:25Z by lenovinha. Found while fixing #1202's live SIGPIPE site on the same
+      line (2626-xaci, PR #1958). Queued after #1195 at the coordinator's request.

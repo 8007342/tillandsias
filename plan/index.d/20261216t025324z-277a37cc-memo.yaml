@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: linux-cuda-per-model-ctx-and-opencode-per-sequence-limit
+    field: status
+    value: completed
+    ts: "2026-12-16T02:53:24Z"
+    host: memo
+
+events:
+  - packet_id: linux-cuda-per-model-ctx-and-opencode-per-sequence-limit
+    event:
+      type: completed
+      ts: "2026-12-16T02:53:24Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2450 merged 4d1145f47: linux-cuda Qwen4 131072 / 4B 32768 / Embed 8192 durable (roles, lane, preload+relay per-model ctx); opencode limit.context per sequence; first_turn_tokens 46530 guard routes agents off sub-floor models; litmus router-seq-limit 6 + router-first-turn-guard 6. Live verify pending on macuahuitl.

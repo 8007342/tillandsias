@@ -1,0 +1,20 @@
+packets:
+  - packet_id: field-builtins-genus-arm-judges-against-pinned-values
+    order: 2739-6x83
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [fixture, darwin]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "a fixture correction; the closure is litmus:forge-seed-branch-resolution-shape step 2 green on darwin with arm 3 still red under a planted raw-line value"
+    owned_files: [scripts/lua/test-lib-common-field-builtins.lua]
+    title: |
+      test-lib-common-field-builtins arm 3 GENUS compared export_project_env to the pre-port grep|sed run on the host, which under BSD sed (darwin) never strips the key and quotes (8 of 12 cases), so litmus:forge-seed-branch-resolution-shape step 2 was red on darwin trunk while the port was right: judge the port against pinned values, and note a pre-port mismatch
+    context: |
+      macbookair-macos 2026-12-09: on darwin, old=[genus = "aeranthos"] new=[aeranthos] for cases 1 4 5 7 8 9 11 12. The pinned values are the
+      ones old and port agreed on under GNU sed (yoga). Same shape as 2735-82jh (startup-context-render arm 5).
+    exit_criteria:
+      - arm 3 judges only the port against GENUS_WANT, and goes red when a case's pinned value is the raw TOML line (checked)

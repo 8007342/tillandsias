@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: plan-crate-tests-red-on-windows
+    order: 2969-76pb
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, plan, spec-index, testing]
+    related: [2819-zayw, 2705-anpk, 1153-j2nm]
+    title: "five tillandsias-plan tests fail on Windows on trunk; one is a real bug: a killed spec-index build is reported as live for ever"
+    context: |
+      Measured on doris at trunk 33c004461. spec_index: pid_alive answers unknown off unix and build_in_progress read unknown as live,
+      so leftover progress kept every spec answer at not-ready. disk_preflight (3 tests): the fixture's canonical path carries \\?\,
+      which git refuses. lua_std: a bare "bash" is System32's, which runs in WSL. test-claims-fleet-visible.lua stops in setup on a /tmp cwd.
+    next_action: "decide unknown liveness by the age rule off unix; give the fixtures paths and a bash that native Windows resolves"
+    exit_criteria:
+      - "cargo test -p tillandsias-plan passes on native Windows"
+      - "test-claims-fleet-visible.lua reaches its arms on native Windows"
+    verifiable_closure: "cargo test -p tillandsias-plan on doris, and the fixture's verdict line"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-19T09:39:21Z", host: doris, summary: "five reds and one fixture measured on doris while closing 2525-prow and 2509-qibr"}

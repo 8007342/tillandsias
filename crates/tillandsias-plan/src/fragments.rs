@@ -89,7 +89,7 @@ pub(crate) const LWW_CHANNELS: &[&str] = &["fields", "status"];
 /// the one that looks for an omission, which reported a missing next_action on
 /// a packet whose next_action had been set. The canonical list existed and was
 /// not canonical, because nothing forced a consumer to use it.
-/// `scripts/test-lww-channel-consumers.sh` now refuses a fragment-channel read
+/// `scripts/lua/test-lww-channel-consumers.lua` now refuses a fragment-channel read
 /// written anywhere but here, so a fourth consumer cannot reintroduce it.
 ///
 /// The const above and this `pub` are two halves of one guarantee and arrived
@@ -261,6 +261,48 @@ pub fn load_all(index: &Path) -> Vec<Fragment> {
     // UTC stamp first precisely so a lexical sort is a chronological one.
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// ORDER 2971-4pq2. The folded ledger of `rev` as one YAML document, read out
+/// of git. Extracting it instead costs a first read of every fragment, over a
+/// minute on a Windows host. A file git cannot hand over is an error: a fold
+/// that silently misses one reads as "that line was never there".
+pub fn fold_at(root: &Path, rev: &str) -> Result<String, String> {
+    let view = crate::gitref::GitView::new(root);
+    let sha = view
+        .resolve_commit(rev)
+        .ok_or_else(|| format!("{rev} is not a commit here"))?;
+    let list = |path: &str| {
+        view.entries_at(&sha, path)
+            .ok_or_else(|| format!("git cannot list {path} at {rev}"))
+    };
+    let mut entries = list("plan/index.yaml")?;
+    if entries.is_empty() {
+        return Err(format!("no plan/index.yaml at {rev}"));
+    }
+    let mut listed = list("plan/index.d/")?;
+    listed.retain(|(_, p)| p.ends_with(".yaml"));
+    listed.sort_by(|a, b| a.1.cmp(&b.1));
+    entries.extend(listed);
+    let (ids, paths): (Vec<String>, Vec<String>) = entries.into_iter().unzip();
+    let mut base = Value::Null;
+    let mut fragments = Vec::new();
+    for (path, raw) in paths.iter().zip(view.blobs(&ids)) {
+        let raw = raw.ok_or_else(|| format!("git cannot read {path} at {rev}"))?;
+        // A malformed fragment is skipped, as load_all skips it.
+        match serde_yaml::from_str(&raw) {
+            Ok(doc) if path == "plan/index.yaml" => base = doc,
+            Err(e) if path == "plan/index.yaml" => return Err(format!("{path}: parse: {e}")),
+            Ok(doc) => fragments.push(Fragment {
+                name: path.rsplit('/').next().unwrap_or(path).to_string(),
+                path: PathBuf::from(path),
+                doc,
+                raw,
+            }),
+            Err(_) => {}
+        }
+    }
+    serde_yaml::to_string(&fold(&base, &fragments)).map_err(|e| e.to_string())
 }
 
 /// Fragment paths that exist but could not be parsed.
@@ -1006,9 +1048,30 @@ pub fn with_claim_story(body: &str, story: &str) -> String {
     out
 }
 
+/// ORDER 2525-prow — name the writing agent after each entry's `host:` line. The
+/// fold ignores the key on a status entry; an event carries it as append-event's does.
+pub fn with_agent(body: &str, agent: Option<&str>) -> String {
+    let Some(agent) = agent else {
+        return body.to_string();
+    };
+    let mut out = String::with_capacity(body.len() + 120);
+    // A value's own lines sit deeper than its entry's keys, so the indent decides.
+    let mut key = "    host: ";
+    for line in body.split_inclusive('\n') {
+        out.push_str(line);
+        if line.starts_with("events:") {
+            key = "      host: ";
+        } else if line.starts_with(key) {
+            let indent = &key[..key.len() - "host: ".len()];
+            out.push_str(&format!("{indent}agent_id: {agent}\n"));
+        }
+    }
+    out
+}
+
 /// ORDER 1458-8y85 — insert `replaces_sha256: "<hex>"` into the FIRST status
 /// entry of a set-field body (the one row set-field writes), right after its
-/// `host:` line. The fold ignores the key; check-append-vs-origin-fold.sh reads it.
+/// `host:` line. The fold ignores the key; check-append-vs-origin-fold.lua reads it.
 pub fn with_replace_acknowledgement(body: &str, sha256: &str) -> String {
     if sha256.is_empty() {
         return body.to_string();
@@ -1306,13 +1369,22 @@ fn fragment_coverage_gaps_in(
                 );
             } else if !present.contains(&(host_id.to_string(), locus.to_string())) {
                 gaps.push(format!(
-                    "a `capabilities:` row for {host_id}/{locus} — the compacted base carries no row for that host and locus, so consuming this fragment would lose it"
+                    "a `capabilities:` row for {host_id}/{locus} — {PENDING_CAPABILITY}, so consuming this fragment would lose it"
                 ));
             }
         }
     }
 
     gaps
+}
+
+const PENDING_CAPABILITY: &str = "the compacted base carries no row for that host and locus";
+
+/// ORDER 2509-qibr. A gap that is not a loss: a well-formed capability row whose
+/// host the compacted base does not carry yet. The fragment stays in the overlay
+/// until a compaction takes it, so a ledger holding one is whole (1128-4ffr).
+pub fn gap_is_pending(gap: &str) -> bool {
+    gap.starts_with("a `capabilities:` row for ") && gap.contains(PENDING_CAPABILITY)
 }
 
 /// ORDER 866-pvsx. The same coverage question [`compact`] asks, asked at READ
@@ -3449,7 +3521,7 @@ packets:
         // It must delete BY NAME, never by glob: a fragment written by another
         // host mid-compaction has not been folded, and globbing it away would
         // silently destroy filed work.
-        let dir = std::env::temp_dir().join(format!("tilland-frag-{}", std::process::id()));
+        let dir = crate::test_scratch::path(format!("tilland-frag-{}", std::process::id()));
         let d = dir.join("plan");
         std::fs::create_dir_all(d.join("index.d")).expect("mkdir");
         let index = d.join("index.yaml");
@@ -3480,7 +3552,7 @@ packets:
     /// got `ok:` twice and a ledger that had ignored them.
     #[test]
     fn compaction_refuses_a_rung_lowering_status_write_and_says_so() {
-        let dir = std::env::temp_dir().join(format!("tilland-k3mq-{}", std::process::id()));
+        let dir = crate::test_scratch::path(format!("tilland-k3mq-{}", std::process::id()));
         let d = dir.join("plan");
         std::fs::create_dir_all(d.join("index.d")).expect("mkdir");
         let index = d.join("index.yaml");
@@ -3542,7 +3614,7 @@ packets:
     /// (650-dq6u). So the ladder must keep its teeth in BOTH directions.
     #[test]
     fn compaction_keeps_the_ladder_teeth_an_older_higher_rung_still_wins() {
-        let dir = std::env::temp_dir().join(format!("tilland-k3mq-neg-{}", std::process::id()));
+        let dir = crate::test_scratch::path(format!("tilland-k3mq-neg-{}", std::process::id()));
         let d = dir.join("plan");
         std::fs::create_dir_all(d.join("index.d")).expect("mkdir");
         let index = d.join("index.yaml");
@@ -3587,7 +3659,7 @@ packets:
     /// the warning that matters.
     #[test]
     fn compaction_does_not_report_a_status_write_that_changes_nothing() {
-        let dir = std::env::temp_dir().join(format!("tilland-k3mq-noop-{}", std::process::id()));
+        let dir = crate::test_scratch::path(format!("tilland-k3mq-noop-{}", std::process::id()));
         let d = dir.join("plan");
         std::fs::create_dir_all(d.join("index.d")).expect("mkdir");
         let index = d.join("index.yaml");
@@ -3624,7 +3696,7 @@ packets:
 
     #[test]
     fn a_malformed_fragment_is_skipped_but_reported_never_silently_dropped() {
-        let dir = std::env::temp_dir().join(format!("tilland-bad-{}", std::process::id()));
+        let dir = crate::test_scratch::path(format!("tilland-bad-{}", std::process::id()));
         let d = dir.join("plan");
         std::fs::create_dir_all(d.join("index.d")).expect("mkdir");
         let index = d.join("index.yaml");
@@ -3828,7 +3900,7 @@ plan_index:
 ";
 
     fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tilland-overlay-{tag}-{}", std::process::id()));
+        let d = crate::test_scratch::path(format!("tilland-overlay-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("plan/index.d")).expect("mkdir");
         std::fs::write(d.join("plan/index.yaml"), BASE_FILE).expect("write base");
@@ -4428,7 +4500,7 @@ plan_index:
 ";
 
     fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tilland-ctext-{tag}-{}", std::process::id()));
+        let d = crate::test_scratch::path(format!("tilland-ctext-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("plan/index.d")).expect("mkdir");
         std::fs::write(d.join("plan/index.yaml"), COMMITTED).expect("write base");
@@ -5886,7 +5958,7 @@ plan_index:
 ";
 
     fn scratch(tag: &str, fragment: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tilland-ocg-{tag}-{}", std::process::id()));
+        let d = crate::test_scratch::path(format!("tilland-ocg-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("plan/index.d")).expect("mkdir");
         std::fs::write(d.join("plan/index.yaml"), BASE).expect("write base");
@@ -6056,7 +6128,7 @@ events:
 ";
 
     fn scratch(tag: &str, fragment: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tilland-ladder-{tag}-{}", std::process::id()));
+        let d = crate::test_scratch::path(format!("tilland-ladder-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("plan/index.d")).expect("mkdir");
         std::fs::write(d.join("plan/index.yaml"), BASE).expect("base");
@@ -6150,7 +6222,7 @@ mod list_replace_tests {
     }
 
     fn scratch(tag: &str, frags: &[(&str, String)]) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("tilland-398e-{tag}-{}", std::process::id()));
+        let d = crate::test_scratch::path(format!("tilland-398e-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("plan/index.d")).expect("mkdir");
         std::fs::write(d.join("plan/index.yaml"), BASE).expect("base");

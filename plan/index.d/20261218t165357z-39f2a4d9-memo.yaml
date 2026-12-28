@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-model-resources-are-monitored-and-forecast-by-the-tray
+    field: status
+    value: in_progress
+    ts: "2026-12-18T16:53:57Z"
+    host: memo
+
+events:
+  - packet_id: local-model-resources-are-monitored-and-forecast-by-the-tray
+    event:
+      type: progress
+      ts: "2026-12-18T16:53:57Z"
+      host: memo
+      summary: |-
+        status 'in_progress' (not terminal) with evidence_refs: claimed by memo
+  - packet_id: local-model-resources-are-monitored-and-forecast-by-the-tray
+    event:
+      type: note
+      ts: "2026-12-18T16:53:57Z"
+      host: memo
+      summary: |-
+        wip-override by memo: coordinator-assigned design row — admitted past: refused:set-field:wip-limit:6/5 — memo already holds 6 in_progress packet(s) outside a story: 2557-9tjn, 2696-sz78, 2711-iykj, 2772-mp9f, 2778-2fby, 2937-xdxy (1367-2sbc; the limit is 5, from methodology/distributed-work.yaml packet_discipline.wip_limit).

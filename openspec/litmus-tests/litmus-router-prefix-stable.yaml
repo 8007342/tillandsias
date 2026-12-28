@@ -1,0 +1,36 @@
+# @trace spec:inference-policy-router
+# @trace order:2938-qxq6
+#
+# Coordinator 2026-12-17 (p1 speed): on macuahuitl the llama-server slot
+# select logged f_sim_best 0.50-0.64 and f_keep 0.53-0.71 every turn. The
+# router itself was already append-only (arms APPEND, AUTO, DEFER and CONTROL
+# pass on the router before this change); DECISION (no prefix fields) and ECHO
+# (no model declared interleaved, so OpenCode 1.19.6 dropped every earlier
+# turn's reasoning the slot had cached) fail there (2 of 6).
+name: litmus:router-prefix-stable
+spec: inference-policy-router
+phase: pre-build
+description: "A growing OpenCode-shaped local session reaches Lemonade append-only: each upstream body sent to a model starts with the previous body's whole serial (tools, then messages), with or without the AGENTS.md pointer of first-turn-defer.json and with the linux-cuda turn knobs on; a rewritten earlier message is detected. router.decision carries prefix_stable and prefix_common_bytes (curated). Every local model declares interleaved.field reasoning_content so OpenCode re-sends earlier reasoning instead of dropping it."
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH (build.sh runs the live arms through the tillandsias-builder toolbox when the host has none); the plan binary (resolve_plan_binary); a stub Lemonade on localhost, no network
+
+critical_path:
+  - step: "append-only upstream bodies per model, defer pointer stable, control divergence, decision prefix fields, reasoning echo declared"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-prefix-stable.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:router-prefix-stable:6 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "arms APPEND, AUTO, DEFER, CONTROL, DECISION, ECHO"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-prefix-stable"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is prefixTrack()/deferProjectFile()/decisionEvent() in images/default/opencode-router.mjs, the lemonade-router models in images/default/config-overlay/opencode/config.json and mlist in images/default/lua/local-models.lua"
+  command: "grep -nE 'function prefixTrack|function deferProjectFile|interleaved' images/default/opencode-router.mjs images/default/config-overlay/opencode/config.json images/default/lua/local-models.lua"

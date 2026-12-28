@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt pass (coordinator macuahuitl-fedora queue item 5).
+packets:
+  - packet_id: port-test-host-slug-resolution-sh-to-lua
+    order: 2600-jatc
+    status: in_progress
+    kind: chore
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts]
+    size: S
+    related: [1337-3tk6, 1247-hun3]
+    title: |
+      Port scripts/test-host-slug-resolution.sh to scripts/lua/test-host-slug-resolution.lua, dropping the self-testing probe-copy arm
+    exit_criteria:
+      - 'scripts/test-host-slug-resolution.sh is deleted and off the floors; litmus:unreferenced-guard-fixtures-run runs the Lua fixture.'
+      - 'Arms 0-3 and 5-7 run against the REAL salvage-dirty-worktree.sh and push-plan-fragments-to-trunk.sh in scratch repos (14 checks). The old arm 4 tested a copy of the resolution line and is dropped (arm 6 is its behavioural form).'
+      - 'Mutants killed: a non-"unknown" placeholder in either subject, and a remedy that no longer names agent-identity.sh node-name.'
+    verifiable_closure: 'litmus:unreferenced-guard-fixtures-run step running scripts/lua/test-host-slug-resolution.lua prints ok:host-slug-resolution:14 arms on the landed sha.'
+    next_action: Land the PR from work/2600-jatc.

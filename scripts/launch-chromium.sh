@@ -102,7 +102,7 @@ PODMAN_ARGS=(
     # other flag in this array is a confinement (cap-drop=ALL, no-new-privileges,
     # read-only, tmpfs everything) and the network line undid them by default.
     # The fallback chain honours TILLANDSIAS_ENCLAVE_NET so this agrees with
-    # check-enclave-network-internal.sh rather than hardcoding a second spelling
+    # scripts/lua/check-enclave-network-internal.lua rather than hardcoding a second spelling
     # of the same network; an operator who has renamed the enclave renames it
     # once. TILLANDSIAS_BROWSER_NETWORK still wins for a deliberate override.
     "--network=${TILLANDSIAS_BROWSER_NETWORK:-${TILLANDSIAS_ENCLAVE_NET:-tillandsias-enclave}}"

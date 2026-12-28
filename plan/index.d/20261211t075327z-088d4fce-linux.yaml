@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lemonade-backend-launcher-arm-follows-forge-lemonade-env
+    field: status
+    value: completed
+    ts: "2026-12-11T07:53:27Z"
+    host: linux
+
+events:
+  - packet_id: lemonade-backend-launcher-arm-follows-forge-lemonade-env
+    event:
+      type: completed
+      ts: "2026-12-11T07:53:27Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2303 merged (9eb474471): litmus local-experts-lemonade-backend arm 17 pins the forge_lemonade_env() chain (both builders, relay_env_live, lemonade_relay_forge_env(true)) with a negative control; 17 arms green; gate rc 0. Unblocks the v56.12.11.1 re-gate.

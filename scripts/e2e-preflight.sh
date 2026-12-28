@@ -85,7 +85,7 @@ podman_is_reachable() {
 
 # Detect a live Tillandsias runtime (forge + shared stack) that THIS smoke run
 # did not itself launch. A destructive e2e gate's first step is
-# `podman system reset --force`, which would wipe a live operator/agent forge
+# the scoped substrate wipe (scripts/lua/tillandsias-substrate-reset.lua), which would wipe a live operator/agent forge
 # and any in-flight cycles inside it. The smoke-lock probe only sees competing
 # SMOKE runs, not a human- or agent-launched forge, so we must look for the
 # stack containers directly. Returns 0 (present) / 1 (absent).

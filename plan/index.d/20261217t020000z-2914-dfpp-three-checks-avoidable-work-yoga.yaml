@@ -1,0 +1,24 @@
+packets:
+  - packet_id: three-checks-avoidable-work
+    order: 2914-dfpp
+    title: "Three gate checks do work whose answer is already known"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/check-own-licence-declarations.lua
+      - scripts/lua/check-approved-ux-strings.lua
+      - scripts/lua/check-groundtruth-mutable-status-pins.lua
+    unscoreable: "fixture-scored"
+    context: >-
+      Measured on yoga 2026-12-17, warm. own-licence-declarations (0.77 s) runs a pattern over
+      17000 files for a tag nearly none has. approved-ux-strings (0.58 s) walks every ledger line
+      for operator notes most files lack. groundtruth-mutable-status-pins (0.79 s) asks for each
+      pinned packet in turn.
+    exit_criteria:
+      - "stdout, stderr and exit code of the three checks are unchanged on the real tree."
+      - "Each shortcut has a control that goes red when it is wrong."
+      - "The PR states the time before and after."

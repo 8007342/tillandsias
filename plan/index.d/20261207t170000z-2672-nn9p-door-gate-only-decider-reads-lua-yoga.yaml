@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga on the coordinator's ruling (macuahuitl-fedora, 2026-12-07): widen the door
+# token before porting check-groundtruth-regime-invariance on top.
+packets:
+  - packet_id: door-gate-only-decider-reads-lua-deciders
+    order: 2672-nn9p
+    status: in_progress
+    kind: cleanup
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, preflight]
+    size: S
+    title: |
+      The door's gate-only-decider token (1518-8p5k) reads a `--` comment on scripts/lua/check-*, so a ported host-floor decider keeps its declaration
+    context: |
+      _pf_predecide in build.sh honoured `# preflight: gate-only-decider` only on scripts/check-*. The one declared
+      decider, check-groundtruth-regime-invariance.sh, could not be ported: as a .lua its declaration would be
+      unread and the door would deadline-skip it in silence. test-deciders-within-door-deadline.lua read only the .sh.
+    exit_criteria:
+      - '_pf_predecide reads `# ` or `-- ` gate-only-decider on scripts/check-* and scripts/lua/check-*, with the same hook and reason rules; test-preflight-declarations-host-sed.lua plants .lua deciders and pins the declared skip, the reasonless note and the hook-run note.'
+      - 'test-deciders-within-door-deadline.lua reads a declared decider from scripts/lua/<d>.lua when present, and carries a NEGATIVE arm: a planted .lua decider over the deadline is reported as a FAIL by name, never skipped in silence.'
+    unscoreable: 'a door change; its fixtures are the proof'
+    related: [1518-8p5k, 1630-dwab, 2181-dlcp, 2670-qba2]
+    next_action: Land the work ref, then port check-groundtruth-regime-invariance on top.

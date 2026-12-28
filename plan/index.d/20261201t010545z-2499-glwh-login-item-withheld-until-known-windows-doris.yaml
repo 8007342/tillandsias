@@ -1,0 +1,38 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-12-01, at the operator's request.
+packets:
+- packet_id: the-tray-withholds-github-login-until-the-guest-confirms-signed-out
+  order: 2499-glwh
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: any
+  capability_tags: [tray, github-login, control-wire, windows, linux, macos]
+  size: M
+  implementer_tier: sonnet
+  estimated_hours: 5
+  title: 'GitHub Login is shown only after the guest confirms signed-out. Until then the tray shows a disabled "Checking GitHub sign-in…" item, and an unknown probe never downgrades a confirmed login'
+  context: >-
+    MEASURED 2026-12-01 on the v56.11.30.1 install, Windows. The tray showed GitHub Login and the operator thought the credentials were lost.
+    - The vault had unsealed with "provisioning persisted from a prior boot".
+    - github-app-user.tsv still held the account.
+    - Only the vault and proxy containers were up while the images were being recreated.
+    Minutes later the Cloud menu came back with no action.
+    Cause: GithubLoginStatusReply carries only logged_in: bool, and github_login_state_from_reply (windows-tray notify_icon.rs) maps false to LoggedOut. A guest that cannot yet tell is therefore indistinguishable from one with no token.
+    Fix:
+    - A trailing control-wire variant or field carries signed-in, signed-out or unknown. An older guest's reply maps to unknown, never to signed-out.
+    - The tray renders unknown as one disabled "Checking GitHub sign-in…" item.
+    - A state confirmed in this tray process is not downgraded by an unknown.
+    The operator asks that the same withholding apply to any situation where the tray cannot yet tell the Cloud menu from the login menu.
+  exit_criteria:
+  - 'RED today: github_login_state_from_reply cannot represent unknown, and a not-ready guest yields LoggedOut. A unit test asserts that a not-ready reply renders no GitHub Login item.'
+  - 'GREEN: signed-out shows GitHub Login, unknown shows the disabled checking item, and signed-in shows the Cloud menu. An unknown after a confirmed signed-in keeps the Cloud menu.'
+  - 'The guest answers unknown while the vault is sealed or unreachable, or while the git service is not ready.'
+  - 'Live, on Windows: an upgrade install never shows GitHub Login to a signed-in user.'
+  - 'Linux and macOS trays follow the same tri-state, per spec simplified-tray-ux req 38e238e7.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is the tri-state login-reply unit test named above.'
+  next_action: 'Add the control-wire tri-state, then the guest answer, then the three trays, red-first.'
+  provenance: 'doris-windows 2026-12-01, measured live. Requested by the operator.'
+  events:
+  - {type: filed, ts: '2026-12-01T01:05:45Z', host: doris-windows, summary: 'filed after GitHub Login showed to a signed-in user during the v56.11.30.1 upgrade'}

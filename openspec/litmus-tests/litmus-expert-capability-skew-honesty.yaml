@@ -185,12 +185,33 @@ critical_path:
     timeout_ms: 30000
     expected_behavior: "ok: no-manifest-no-phantom-regression"
 
-  - step: "the skew vocabulary is CLOSED — exactly four values can ever be assigned"
+  - step: "D3.6 PIPELINE-FREE: with only bash, cat, test and the expert on PATH, binary and checkout in sync still read skew=none"
+    # ORDER 2396-x2x9. The awk | sort, tr | sed and sed | head chains are the
+    # helper's now; the shell body could not run them on this PATH (red before the
+    # port, measured). The fixture-visible half of the execve drop (21 -> see D3.6).
+    command: "F=/tmp/.litmus-569; cp crates/tillandsias-plan/capabilities.txt $F/checkout/crates/tillandsias-plan/capabilities.txt && B=$F/bare; rm -rf \"$B\" $F/state/state $F/state/started_at && mkdir -p \"$B\" && for t in bash cat test; do ln -s \"$(command -v $t)\" \"$B/$t\" || exit 1; done && ln -s $F/bin/plan \"$B/tillandsias-plan\" && O=$(env -i PATH=\"$B\" FORGE_EXPERTS_STATE_DIR=$F/state /bin/sh images/default/lib-expert-capability.sh $F/bin/plan $F/checkout) && case \"$O\" in 'expert_capability: now='[a-z]*' skew=none blocked_capabilities=- lost_on_relaunch=- '*) echo 'ok: pipeline-free-skew-none' ;; *) echo \"got: $O\"; exit 1 ;; esac"
+    timeout_ms: 30000
+    expected_behavior: "ok: pipeline-free-skew-none"
+
+  - step: "D3.6 NO-RUNNER: with no binary to run the helper, currency is unknown and the line says why, never skew=none"
+    command: "F=/tmp/.litmus-569; B=$F/bare-norun; rm -rf \"$B\" && mkdir -p \"$B\" && for t in bash cat test; do ln -s \"$(command -v $t)\" \"$B/$t\" || exit 1; done && O=$(env -i PATH=\"$B\" FORGE_EXPERTS_STATE_DIR=$F/state /bin/sh images/default/lib-expert-capability.sh '' $F/checkout) && case \"$O\" in 'expert_capability: now=none after_relaunch=none skew=unknown-currency blocked_capabilities=- lost_on_relaunch=- '*' probe=no-plan-binary'*'CURRENCY UNKNOWN'*) echo 'ok: no-runner-unknown-currency' ;; *) echo \"got: $O\"; exit 1 ;; esac"
+    timeout_ms: 30000
+    expected_behavior: "ok: no-runner-unknown-currency"
+
+  - step: "the skew vocabulary is CLOSED — exactly six values can ever be reported, each non-default one with advice"
     # An open-ended verdict string is an unfalsifiable state, and this project
     # forbids the indeterminate 'may still be...' branch by construction. The
     # assignment count is asserted EXACTLY so a fifth verdict cannot be added
     # without an action being written for it in the advice function.
-    command: "n=$(grep -c 'TILLANDSIAS_EXPERT_CAP_SKEW=\"' images/default/lib-expert-capability.sh); test $n = 4 && for v in pending-build relaunch-required relaunch-regresses; do grep -q \"TILLANDSIAS_EXPERT_CAP_SKEW=\\\"$v\\\"\" images/default/lib-expert-capability.sh || exit 1; grep -q \"^        $v)\" images/default/lib-expert-capability.sh || exit 1; done; echo \"ok: closed-skew-vocabulary n=$n\""
+    # ORDER 2396-x2x9: this step was UNFALSIFIABLE (`... done; echo ok` printed its ok
+    # whatever the count was) and had been FALSE since rebuild-required and
+    # unknown-currency joined the vocabulary: the count was 6, the test said 4, the
+    # step said ok. The vocabulary now lives in lua/expert-capability.lua, and the
+    # shim accepts exactly these six from it (anything else is
+    # probe=helper-out-of-grammar), so the pin is that one case line, the six
+    # literals in the helper, and the advice label for every non-default value —
+    # one && chain.
+    command: "L=images/default/lua/expert-capability.lua S=images/default/lib-expert-capability.sh; grep -qx '[[:space:]]*none|pending-build|relaunch-required|relaunch-regresses|rebuild-required|unknown-currency)' \"$S\" && for v in none pending-build relaunch-required relaunch-regresses rebuild-required unknown-currency; do grep -qF \"\\\"$v\\\"\" \"$L\" || exit 1; done && for v in pending-build relaunch-required relaunch-regresses rebuild-required unknown-currency; do grep -q \"^        $v)\" \"$S\" || exit 1; done && echo 'ok: closed-skew-vocabulary n=6'"
     timeout_ms: 10000
     expected_behavior: "ok: closed-skew-vocabulary"
 
@@ -228,7 +249,7 @@ critical_path:
     # vendor CA bundle), so the CA initializer call — and ONLY that call — is
     # stripped from a copy. Everything else, including the function under test,
     # is the shipped code.
-    command: "F=/tmp/.litmus-569; mkdir -p $F/libtest && sed 's/^init_runtime_ca_trust$/true/' images/default/lib-common.sh > $F/libtest/lib-common.sh && cp images/default/lib-inference-state.sh images/default/lib-expert-capability.sh $F/libtest/ && mkdir -p $F/proj/crates/tillandsias-plan && cp crates/tillandsias-plan/capabilities.txt $F/proj/crates/tillandsias-plan/ && mkdir -p $F/binonly && cp $F/bin/plan $F/binonly/tillandsias-plan && bash -c \"set +e; export FORGE_EXPERTS_BIN_DIR=$F/binonly FORGE_EXPERTS_STATE_DIR=$F/state; source $F/libtest/lib-common.sh >/dev/null 2>&1; inject_startup_context $F/proj >/dev/null 2>&1\" ; grep -q 'expert_capability: now=' $F/proj/.forge-startup-context.md && grep -q 'blocked_capabilities=' $F/proj/.forge-startup-context.md && grep -q 'lost_on_relaunch=' $F/proj/.forge-startup-context.md && echo 'ok: startup-context-carries-capability-line'"
+    command: "F=/tmp/.litmus-569; mkdir -p $F/libtest && sed 's/^init_runtime_ca_trust$/true/' images/default/lib-common.sh > $F/libtest/lib-common.sh && cp images/default/lib-inference-state.sh images/default/lib-expert-capability.sh $F/libtest/ && rm -rf $F/libtest/lua && cp -r images/default/lua $F/libtest/ && mkdir -p $F/proj/crates/tillandsias-plan && cp crates/tillandsias-plan/capabilities.txt $F/proj/crates/tillandsias-plan/ && mkdir -p $F/binonly && cp $F/bin/plan $F/binonly/tillandsias-plan && bash -c \"set +e; export FORGE_EXPERTS_BIN_DIR=$F/binonly FORGE_EXPERTS_STATE_DIR=$F/state; source $F/libtest/lib-common.sh >/dev/null 2>&1; inject_startup_context $F/proj >/dev/null 2>&1\" ; grep -q 'expert_capability: now=' $F/proj/.forge-startup-context.md && grep -q 'blocked_capabilities=' $F/proj/.forge-startup-context.md && grep -q 'lost_on_relaunch=' $F/proj/.forge-startup-context.md && echo 'ok: startup-context-carries-capability-line'"
     timeout_ms: 60000
     expected_behavior: "ok: startup-context-carries-capability-line"
 
@@ -283,21 +304,23 @@ critical_path:
     timeout_ms: 60000
     expected_behavior: "ok: probe-fail-soft"
 
-  - step: "712-r5x8: the embed-endpoint degradation is DISCOVERABLE — unset advertises unset, a dead endpoint advertises unreachable, and neither can stall the probe"
+  - step: "712-r5x8 + 2749-mune: the embed-endpoint degradation is DISCOVERABLE and PROBED — nothing wired and a dead endpoint both advertise unreachable with a remedy, never unset, and neither can stall the probe"
     # The 2026-08-13 in-forge finding: spec_answer refused correctly in a
     # fresh forge (embedding endpoint unprovisioned) but nothing SAID so, and
-    # the delegate debugged the expert instead of the endpoint. The field is
-    # the fix; this step is what keeps it truthful. Port 9 (discard) refuses
-    # fast, so the unreachable arm also proves the probe's bound is real.
-    command: "a=$(env -u TILLANDSIAS_EMBED_ENDPOINT bash -c 'set -euo pipefail; . images/default/lib-expert-capability.sh; tillandsias_expert_capability \"\" \"\"; printf %s \"$TILLANDSIAS_EXPERT_CAPABILITY_LINE\"'); b=$(TILLANDSIAS_EMBED_ENDPOINT=http://127.0.0.1:9 bash -c 'set -euo pipefail; . images/default/lib-expert-capability.sh; tillandsias_expert_capability \"\" \"\"; printf %s \"$TILLANDSIAS_EXPERT_CAPABILITY_LINE\"'); case \" $a \" in *' embed_endpoint=unset '*) :;; *) echo \"unset arm: $a\"; exit 1;; esac; case \" $b \" in *' embed_endpoint=unreachable '*) :;; *) echo \"unreachable arm: $b\"; exit 1;; esac; echo 'ok: embed-endpoint-discoverable'"
+    # the delegate debugged the expert instead of the endpoint. 2749-mune
+    # (macuahuitl v56.12.9.1): the line then printed `unset` while expert-serve
+    # WAS serving, because it read an env value nothing had derived. It now
+    # probes through resolve_embed_pair, so `unset` would be a lie in both arms.
+    # Names under .invalid fail DNS at once, which also proves the bound.
+    command: "a=$(env -u TILLANDSIAS_EMBED_ENDPOINT -u TILLANDSIAS_LEMONADE_URL -u OLLAMA_HOST TILLANDSIAS_INFERENCE_ENDPOINT=http://embed-down.invalid TILLANDSIAS_SPEC_INDEX_NO_PODMAN=1 bash -c 'set -euo pipefail; . images/default/lib-expert-capability.sh; tillandsias_expert_capability \"\" \"\"; printf %s \"$TILLANDSIAS_EXPERT_CAPABILITY_LINE\"'); b=$(env -u TILLANDSIAS_LEMONADE_URL -u OLLAMA_HOST TILLANDSIAS_EMBED_ENDPOINT=http://embed-down.invalid/v1 TILLANDSIAS_INFERENCE_ENDPOINT=http://embed-down.invalid TILLANDSIAS_SPEC_INDEX_NO_PODMAN=1 bash -c 'set -euo pipefail; . images/default/lib-expert-capability.sh; tillandsias_expert_capability \"\" \"\"; printf %s \"$TILLANDSIAS_EXPERT_CAPABILITY_LINE\"'); case \" $a \" in *' embed_endpoint=unreachable '*' embed_remedy='*) :;; *) echo \"nothing-wired arm: $a\"; exit 1;; esac; case \" $b \" in *' embed_endpoint=unreachable '*' embed_remedy='*) :;; *) echo \"unreachable arm: $b\"; exit 1;; esac; case \" $a $b \" in *'embed_endpoint=unset'*) echo \"unset is never reported after a probe: $a / $b\"; exit 1;; esac; echo 'ok: embed-endpoint-discoverable'"
     timeout_ms: 30000
     expected_behavior: "ok: embed-endpoint-discoverable"
 
-  - step: "NO-PYTHON: the capability probe is POSIX shell + awk only"
+  - step: "NO-PYTHON: the capability probe is POSIX shell and its Lua helper only"
     # Comments are stripped before the check: the file's own header says it uses
     # no python, and a guard that cannot tell a PROHIBITION from a VIOLATION is
     # not a guard.
-    command: "mf_stage prod 0 OUT -- sed 's/#.*//' images/default/lib-expert-capability.sh && mf_holds_i_ere OUT '(^|[^a-z])python' && exit 1; grep -q 'awk' images/default/lib-expert-capability.sh && sh -n images/default/lib-expert-capability.sh && bash -n images/default/config-overlay/mcp/forge-plan.sh && echo 'ok: no-python-posix-only'"
+    command: "mf_stage prod 0 OUT -- sed 's/#.*//' images/default/lib-expert-capability.sh && mf_holds_i_ere OUT '(^|[^a-z])python' && exit 1; mf_stage prod 0 LOUT -- sed 's/--.*//' images/default/lua/expert-capability.lua && mf_holds_i_ere LOUT '(^|[^a-z])python' && exit 1; sh -n images/default/lib-expert-capability.sh && bash -n images/default/config-overlay/mcp/forge-plan.sh && echo 'ok: no-python-posix-only'"
     timeout_ms: 10000
     expected_behavior: "ok: no-python-posix-only"
 

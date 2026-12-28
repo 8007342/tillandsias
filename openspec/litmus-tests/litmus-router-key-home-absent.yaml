@@ -13,6 +13,8 @@ severity: high
 size: small
 preconditions:
   - a tillandsias-router container is running, started by this build
+  - "a tray serves the control socket ($XDG_RUNTIME_DIR/tillandsias/control/control.sock): it exists only while a tray runs, and the router container outlives the tray (2707-whr2)"
+  - "absent either precondition the step answers a NAMED SKIP (skip:router-key-home-absent:no-running-router, or :no-tray-serving-control-socket), never a FAIL"
 critical_path:
   - step: "Req: the real router's mounts and /run/host/tillandsias show no key home, and its control socket is present"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-key-home-absent.lua 2>&1"

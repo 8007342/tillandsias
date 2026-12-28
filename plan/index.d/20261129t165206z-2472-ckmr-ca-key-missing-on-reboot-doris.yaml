@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows at the coordinator's request (2026-11-29), non-blocking.
+packets:
+  - packet_id: ca-key-missing-on-full-reboot
+    order: 2472-ckmr
+    status: pending
+    kind: investigation
+    priority: p2
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [vault, ca, wsl, headless]
+    estimated_hours: 2
+    owned_files: []
+    related: [2444-ckrb, 2468-ckin]
+    title: |
+      After a full Windows reboot the guest re-minted the CA as key-missing, so 2444-ckrb's prior-boot path never ran live
+    context: |
+      Evidence (doris, v56.11.28.2, 2026-11-29): after the operator's full reboot, headless pid 212 logged
+      `warn:ca-reminted:key-missing` at 16:22:53Z, and there was no `warn:ca-key-prior-boot`. The new key's .boot stamp
+      matched boot_id 58af7162…. Before that reboot, a key had been present from the post-unregister run at 00:22 local.
+      So something removed intermediate.key across the reboot, and #1733's discard of a prior-boot key has never been
+      observed live. A tray quit and relaunch on the same boot then wedged (2468-ckin, fixed in #1757), and the
+      operator recovered with wsl --unregister. Non-blocking: the reboot reached Ready.
+    verifiable_closure: |
+      A guest journal from a full reboot on an RC carrying #1757 that names which path ran (`ca-key-prior-boot`,
+      `key-missing`, or the instance-token stale path), with the step that removed the key identified in code.
+    unscoreable: "investigation: closed by a named journal line and a code citation, not a litmus"
+    next_action: On the next RC's full-reboot check, capture the guest journal from boot and find what removes intermediate.key.

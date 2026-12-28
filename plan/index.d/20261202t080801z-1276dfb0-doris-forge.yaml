@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-cloud-menu-never-sticks-on-loading-repos
+    field: status
+    value: in_progress
+    ts: "2026-12-02T08:08:01Z"
+    host: doris-forge
+
+events:
+  - packet_id: the-cloud-menu-never-sticks-on-loading-repos
+    event:
+      type: note
+      ts: "2026-12-02T08:08:01Z"
+      host: doris-forge
+      summary: |-
+        claimed by claude-opus-agent, work/2505-lrep
+  - packet_id: the-cloud-menu-never-sticks-on-loading-repos
+    event:
+      type: note
+      ts: "2026-12-02T08:08:01Z"
+      host: doris-forge
+      summary: |-
+        wip-override by doris-forge: operator-dispatched p1; 2492-tdev and 2560-erpl already landed (1832, 1830) awaiting close by their owners — admitted past: refused:set-field:wip-limit:5/5 — doris-forge already holds 5 in_progress packet(s) outside a story: 2492-tdev, 2551-rclc, 2553-lxbn, 2554-acgr, 2560-erpl (1367-2sbc; the limit is 5, from methodology/distributed-work.yaml packet_discipline.wip_limit).

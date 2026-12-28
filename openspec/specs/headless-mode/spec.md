@@ -103,6 +103,40 @@ The `--status-check` flag MUST enable a lightweight initialization verification 
 - **AND** exit code MUST reflect the combined result (success only if both steps succeed)
 
 
+### Requirement: Container resource-limit pressure is detected from cgroup events and named in failures
+<!-- req-id: 4e7a91c2 -->
+
+The headless daemon MUST watch each enclave container's cgroup v2 `pids.events`
+and `memory.events` files (directory from `podman inspect .State.CgroupPath`)
+with inotify. The kernel raises a file-modified event when a value in these files
+changes (Documentation/admin-guide/cgroup-v2.rst, "Interface Files" and the
+`pids.events` / `memory.events` entries), so the watch adds no timer. `pids.current`
+does not raise events. It MUST be sampled only when an existing event fires: a podman
+`start`, `exec`, `exec_died` or `health_status` event for the container, or a
+`pids.events` change. A refused clone(2) or fork(2) (`EAGAIN`, including a Go
+or tokio runtime failing to start an OS thread) increments `pids.events` `max`.
+Podman events do not report it. The daemon MUST NOT add a periodic poll for this.
+
+#### Scenario: Limit hit is published on the shared event stream
+- **WHEN** a container's `pids.events` `max` counter increases
+- **THEN** the daemon MUST emit `{"event":"container.pids_limit_hit","container":"<name>","current":N,"max":M,"hits":K,"timestamp":"<RFC3339>"}` on the headless event stream that the tray and observatorium read
+- **AND** a `memory.events` `oom_kill` increase MUST emit `container.oom_kill` in the same shape
+
+#### Scenario: Pressure warns before the limit
+- **WHEN** a sample triggered by an event shows `pids.current` at 80% or more of a finite `pids.max`
+- **THEN** the daemon MUST emit `container.pids_pressure` once per crossing, and emit it again only after the value has fallen below 70%
+
+#### Scenario: Router failure names the cause
+- **WHEN** a router step fails (`router_not_ready`, including the Caddy reload) and the router's cgroup recorded a pids limit hit since the container started
+- **THEN** the error MUST read `router_not_ready: pids limit reached (N/M) in tillandsias-router`, not the generic reload text
+- **AND** a generic container launch or exec failure MUST name the same cause the same way, when the container's cgroup recorded the hit
+
+#### Scenario: Recovery is offered, never silent
+- **WHEN** a pids-limit or OOM cause is named to the tray
+- **THEN** the tray MUST offer a named action (e.g. "Restart router") that the user starts
+- **AND** the daemon MUST NOT restart the container silently because of this signal. The 690-xeda liveness re-ensure of a container that died is unchanged.
+
+
 ### Requirement: Per-operation image ensure lists, and the Build-context vault
 <!-- req-id: fc3923e5 -->
 

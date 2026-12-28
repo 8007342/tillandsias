@@ -157,7 +157,7 @@ Each criterion is assigned a code so agents can reference it precisely.
 
 | Code | Criterion | Checked by |
 |------|-----------|------------|
-| SC-01 | No `tokio::time::sleep` in any async fn that handles socket I/O | grep + manual |
+| SC-01 | No `tokio::time::sleep` in any async fn that handles socket I/O. **Relaxed 2026-12-05 (see below):** the headless login-state probe may keep its timed tick, because it parks with zero wakeups while no LoginState subscriber exists or the VM is not Ready (690-xeda) | grep + manual |
 | SC-02 | No `loop { ... sleep ... }` within 20 lines of a socket read/write | grep + manual |
 | SC-03 | No `std::io::Read` or `std::io::Write` implemented on types used in async context without `spawn_blocking` wrapping | grep + clippy |
 | SC-04 | All `mpsc` and `broadcast` channels have a documented finite capacity | grep `unbounded` must be zero |
@@ -170,9 +170,18 @@ Each criterion is assigned a code so agents can reference it precisely.
 | SC-11 | CPU usage of a tray with a healthy idle VM is <0.1% **of one core** over a 5-minute window | perf test |
 | SC-12 | No `podman exec` in the data path for PTY or exec operations | grep + code review |
 | SC-13 | No `std::process::Command::output()` called from an `async fn` without `spawn_blocking` | grep |
-| SC-14 | Vault token changes are observed via blocking-watch HTTP, not via periodic GET | code review |
+| SC-14 | ~~Vault token changes are observed via blocking-watch HTTP, not via periodic GET~~ **Relaxed 2026-12-05 (see below):** no consumer polls Vault for token changes; the tray waits on the headless LoginState event (679-rp9m) and the headless probe is the single, presence-gated Vault reader (995-srbf) | code review |
 | SC-15 | All stream error paths propagate backpressure signals to the source | code review |
 | SC-16 | No `AtomicBool` + `sleep` used as a signaling primitive; use `tokio::sync::Notify` or `watch::channel` | grep `AtomicBool.*sleep` |
+
+> **SC-01 and SC-14 relaxed, 2026-12-05 (operator ruling relayed by macuahuitl-fedora;
+> audit c15a9fd1c; row 151 socket-audit-master `outcome`).** Community Vault 1.18 KV v2
+> has no blocking `GET ?wait=`, so SC-14 as first written cannot be met, and 158
+> vault-blocking-watch is obsolete. Both criteria are now outputs that closed rows
+> already deliver: the login probe parks with zero wakeups when nothing subscribes and
+> takes a sentinel fast path (690-xeda); the tray no longer runs its 120x@1s Vault GET
+> loop (679-rp9m); the probe gates on token presence, never validity, and re-validates on
+> its 60 s heavy check (995-srbf). Verifiers check these statements, not the struck text.
 
 > **SC-11's unit, pinned 2026-08-30 (order 154).** The threshold shipped without
 > a unit and the first live measurement straddled it: a Windows tray with a

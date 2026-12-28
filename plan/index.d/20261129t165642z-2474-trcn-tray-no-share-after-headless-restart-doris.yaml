@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows at the coordinator's request (2026-11-29).
+packets:
+  - packet_id: tray-redeliver-share-after-headless-restart
+    order: 2474-trcn
+    status: pending
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [tray, vault, wsl, control-wire]
+    estimated_hours: 3
+    owned_files: []
+    related: [2468-ckin, 2094-53uw]
+    title: |
+      After the guest's tillandsias-headless restarts, the Windows tray never re-delivers the vault share, so Ready never returns
+    context: |
+      Evidence (doris, v56.11.28.2, 2026-11-29): `systemctl restart tillandsias-headless` at 16:39:29Z. The new headless
+      (pid 1114) logged `wait:ready-gate:vault ... the host has not delivered vault-shamir-share-v1` at 5 s and 10 s
+      backoff. The tray logged `keepalive died; respawning after backoff` at 16:40:21Z, then nothing else: no handshake,
+      no share delivery, no push resubscription. The tray delivers the share only on its first connect, so a
+      headless restart (a crash, an update, or a manual restart) leaves the guest locked until the tray is quit, and
+      on builds without #1757 that quit then wedges the CA key. Recovery was wsl --unregister.
+    verifiable_closure: |
+      A windows-tray test where the guest control wire drops and a new headless answers: the tray re-handshakes,
+      re-subscribes to status push, and delivers vault-shamir-share-v1 again. It fails red against the current
+      first-connect-only delivery.
+    unscoreable: "unpinnable-until-the-guard-exists: closure is the named windows-tray test"
+    next_action: Find where the tray delivers the share (first connect only) and make the keepalive respawn path run the same handover.

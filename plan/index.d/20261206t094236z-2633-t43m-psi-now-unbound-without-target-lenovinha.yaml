@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-06 at macuahuitl-fedora's request (p1: breaks the documented second-regime path).
+packets:
+  - packet_id: build-sh-phase-start-dies-on-unbound-psi-now-when-target-is-missing
+    order: 2633-t43m
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: linux
+    capability_tags: [build, gate]
+    title: "build.sh dies with _PSI_NOW unbound at phase start when target/ is missing (fresh worktree), killing ./build.sh --gate-steps . --gate-step N"
+    context: |
+      MEASURED on lenovinha 2026-12-06 in a fresh worktree of #1976:
+      ./build.sh --gate-steps . --gate-step 416 died before the step with
+      "build.sh: line 1546: _PSI_NOW: unbound variable".
+
+      Cause: _cpu_children_now writes its CPU sample to
+      $SCRIPT_DIR/target/.gate-phase-cpu. With no target/ that write fails, and
+      the function returns early, after _CPU_NOW=-1 but BEFORE _PSI_NOW=-1.
+      The phase start then reads _PSI_NOW under set -u.
+
+      It is not a platform difference. macbookair's darwin run of the same step
+      exited 0 because it ran in its usual checkout, where target/ exists. Any
+      host gating a fresh worktree or clone hits it, and that is the setting a
+      second-regime record is usually taken in.
+    exit_criteria:
+      - "_cpu_children_now leaves _PSI_NOW defined (-1 when unreadable) on every return path, so a phase starts under set -u with no target/."
+      - "test-gate-phase-rows-carry-run-id (bound to litmus:build-test-timing-telemetry-shape) gains an arm: the tracker run with its CPU file under a missing directory starts and closes a phase with rc 0 and no unbound-variable error. The arm goes red against the pre-fix build.sh (mutant control)."
+    verifiable_closure: "litmus:build-test-timing-telemetry-shape"
+    notes: |
+      Filed 2026-12-06T09:42:36Z by lenovinha, taken in the same pass. The coordinator
+      suggested defaulting at the read; setting -1 before the early return
+      fixes the source instead.

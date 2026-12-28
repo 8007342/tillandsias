@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: build-sh-phase-start-dies-on-unbound-psi-now-when-target-is-missing
+    field: status
+    value: completed
+    ts: "2026-12-06T15:33:24Z"
+    host: lenovinha
+
+events:
+  - packet_id: build-sh-phase-start-dies-on-unbound-psi-now-when-target-is-missing
+    event:
+      type: completed
+      ts: "2026-12-06T15:33:24Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: d3c78d093 (#1978 merged) + litmus:build-test-timing-telemetry-shape fixture test-gate-phase-rows-carry-run-id 6/6 (arm 6 red on pre-fix build.sh with _PSI_NOW unbound); fresh-worktree ./build.sh --gate-steps . --gate-step 416 rc 0
+  - packet_id: build-sh-phase-start-dies-on-unbound-psi-now-when-target-is-missing
+    event:
+      type: note
+      ts: "2026-12-06T15:33:24Z"
+      host: lenovinha
+      summary: |-
+        closed: _PSI_NOW defined before the CPU sampler's early return, so --gate-step works from a worktree without target/

@@ -1,0 +1,55 @@
+-- Table test of lean-setup.lua (order 2959-c7x8, doris review of #2570).
+-- Run INSIDE the tillandsias-lean image (it needs lfs):
+--   lua test-lean-setup.lua <path-to-lean-setup.lua>
+-- Each row runs the setup in a fresh fake ~/src and checks: is .lake a link
+-- into the project cache, and did the disk check run (NEED is set beyond any
+-- disk, so a run check refuses with exit 69 and refused:lean:disk:).
+local lfs = require "lfs"
+local SETUP = arg[1]
+local T = os.tmpname(); os.remove(T); lfs.mkdir(T)
+local function q(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
+local fails, n = 0, 0
+local function run(name, cwd_rel, argv, prep, want_link_at, want_check)
+    n = n + 1
+    local root = T .. "/" .. n
+    local src, cache = root .. "/src", root .. "/cache"
+    os.execute("mkdir -p " .. q(src .. "/p") .. " " .. q(cache .. "/lake") .. " " .. q(cache .. "/mathlib"))
+    if prep then prep(src .. "/p", cache) end
+    local cmd = "cd " .. q(src .. "/" .. cwd_rel) .. " && TILLANDSIAS_LEAN_SRC_ROOT=" .. q(src)
+        .. " TILLANDSIAS_LEAN_LAKE_DIR=" .. q(cache .. "/lake") .. " MATHLIB_CACHE_DIR=" .. q(cache .. "/mathlib")
+        .. " ELAN_HOME=/opt/elan TILLANDSIAS_LEAN_PROJECT_NEED_MIB=999999999 lua " .. q(SETUP)
+    for _, a in ipairs(argv) do cmd = cmd .. " " .. q(a) end
+    local h = io.popen(cmd .. " 2>&1; echo rc=$?")
+    local out = h:read("a"); h:close()
+    local rc = tonumber(out:match("rc=(%d+)%s*$"))
+    local link = lfs.symlinkattributes(src .. "/" .. want_link_at .. "/.lake", "mode") == "link"
+    local checked = rc == 69 and out:find("refused:lean:disk:", 1, true) ~= nil
+    local ok = link and (checked == want_check)
+    if not ok then fails = fails + 1 end
+    print(string.format("%s %-55s link=%s disk-check=%s (want %s)", ok and "ok:  " or "FAIL:",
+        name, tostring(link), tostring(checked), tostring(want_check)))
+end
+local function math_project(d)
+    local f = io.open(d .. "/lean-toolchain", "w"); f:write("leanprover/lean4:v4.37.1\n"); f:close()
+    f = io.open(d .. "/lakefile.toml", "w"); f:write('[[require]]\nname = "mathlib"\nscope = "leanprover-community"\n'); f:close()
+end
+local function plain_project(d)
+    local f = io.open(d .. "/lean-toolchain", "w"); f:write("leanprover/lean4:v4.37.1\n"); f:close()
+    f = io.open(d .. "/lakefile.toml", "w"); f:write('name = "p"\n'); f:close()
+end
+run("lake new proofs math", "p", {"lake", "new", "proofs", "math"}, nil, "p/proofs", true)
+run("lake +leanprover/lean4:v4.36.0 new proofs math", "p", {"lake", "+leanprover/lean4:v4.36.0", "new", "proofs", "math"}, nil, "p/proofs", true)
+run("lake +v4.24.0 new my_project math", "p", {"lake", "+v4.24.0", "new", "my_project", "math"}, nil, "p/my_project", true)
+run("lake new proofs math-lax", "p", {"lake", "new", "proofs", "math-lax"}, nil, "p/proofs", true)
+run("lake new proofs math.toml", "p", {"lake", "new", "proofs", "math.toml"}, nil, "p/proofs", true)
+run("lake new plain (no Mathlib)", "p", {"lake", "new", "plain"}, nil, "p/plain", false)
+run("lake -d p exe cache get (from ~/src)", "", {"lake", "-d", "p", "exe", "cache", "get"}, math_project, "p", true)
+run("lake --dir p update (from ~/src)", "", {"lake", "--dir", "p", "update"}, math_project, "p", true)
+run("lake --dir=p update (from ~/src)", "", {"lake", "--dir=p", "update"}, math_project, "p", true)
+run("lake exe cache get! (Mathlib project)", "p", {"lake", "exe", "cache", "get!"}, math_project, "p", true)
+run("lake exe cache get (Mathlib already unpacked)", "p", {"lake", "exe", "cache", "get"},
+    function(d, cache) math_project(d); os.execute("mkdir -p " .. q(cache .. "/lake/p/packages/mathlib/.lake/build") .. " && ln -s " .. q(cache .. "/lake/p") .. " " .. q(d .. "/.lake")) end, "p", false)
+run("lake update (project without Mathlib)", "p", {"lake", "update"}, plain_project, "p", false)
+print(string.format("%d/%d rows ok", n - fails, n))
+os.execute("rm -rf " .. q(T))
+os.exit(fails == 0 and 0 or 1)

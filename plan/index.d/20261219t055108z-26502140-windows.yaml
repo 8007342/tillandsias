@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: router-queue-empty-for-command-line-lanes
+    field: status
+    value: completed
+    ts: "2026-12-19T05:51:08Z"
+    host: windows
+
+events:
+  - packet_id: router-queue-empty-for-command-line-lanes
+    event:
+      type: completed
+      ts: "2026-12-19T05:51:08Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 6351c7586 gpu_status_shows_the_reports_another_process_collected ok; the_router_queue_depth_is_the_last_one_told_and_ages_out ok
+  - packet_id: router-queue-empty-for-command-line-lanes
+    event:
+      type: note
+      ts: "2026-12-19T05:51:08Z"
+      host: windows
+      summary: |-
+        landed in #2563; on doris a command-line lane's gpu.status went from null to the model's waiting count, and the second test pins null with a reason when no report exists

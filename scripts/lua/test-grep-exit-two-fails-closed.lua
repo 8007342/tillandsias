@@ -1,5 +1,6 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2007-vy3p, order:2006-wahn
--- @env PATH
+-- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-grep-exit-two-fails-closed.lua — a push or credential gate whose grep
 -- FAILS (exit 2: a pattern this grep rejects, or a file it cannot read) must
@@ -14,13 +15,13 @@
 --   2 HELPER    the hook's _grep_refuses refuses on a match AND on exit 2, and
 --               passes only on a clean miss
 --   3 WIRED     the hook's attestation-grammar check goes through _grep_refuses
---   4 PURGE     check-purge-clears-vault-credentials.sh reports an unreadable
+--   4 PURGE     check-purge-clears-vault-credentials.lua reports an unreadable
 --               purge script as a violation; the pre-fix form skipped it and
 --               answered ok
 --   5 COMPILE   check-grep-patterns-compile.lua refuses a script holding the
 --               old empty-alternative ERE and accepts the optional-group form
---   6 README    check-mo-full-attestations.sh refuses an unreadable exempt
---               README; the pre-fix form (HEAD) skipped its marker check
+--   6 README    check-mo-full-attestations.lua refuses an unreadable exempt
+--               README (the .sh-era pre-fix control retired with the .sh)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-grep-exit-two-fails-closed.lua
 
@@ -33,7 +34,7 @@ local REL = "target/plan-scratch/g2" .. tostring(math.random(1000, 9999))
 fs.mkdir(REL)
 local DIR = ROOT .. "/" .. REL
 local HOOK = ROOT .. "/scripts/hooks/pre-push-local-gate.sh"
-local PURGE = "scripts/check-purge-clears-vault-credentials.sh"
+local PURGE = "scripts/lua/check-purge-clears-vault-credentials.lua"
 
 local failed, passed = {}, 0
 local function arm(name, cond, got)
@@ -54,6 +55,11 @@ local function bash(script, cwd)
     fs.write(rel, script .. "\n")
     return proc.run({ argv = { "bash", ROOT .. "/" .. rel }, cwd = cwd or ROOT, timeout_ms = 60000 })
 end
+
+-- Mode 000 stops neither root nor native Windows. There the two unreadable-file
+-- arms have no subject, and each says so.
+local blocked = bash("f='" .. DIR .. "/no-read'; echo x > \"$f\"; chmod 000 \"$f\"; cat \"$f\"").code ~= 0
+local function skip(name) out.line("skip: " .. name .. " — mode 000 does not stop this reader") end
 
 fs.write(REL .. "/bad-line", "prose that breaks the grammar\n")
 
@@ -86,13 +92,24 @@ arm("3 WIRED the attestation-grammar check goes through _grep_refuses",
         and hook:find("grep %-qvE '%^%(|") == nil,
     "the hook's grammar line")
 
--- 4: the purge gate on a scratch repo with one unreadable purge script.
+-- 4: the purge gate on a scratch repo with one unreadable purge script. The
+-- guard is Lua; its door is confined to the repository it runs in, and the
+-- scratch repo (cwd) is that repository, so the copied guard reads it.
+local PLAN = require("common.fixture").named_plan_binary() or ""
+if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
+if PLAN == "" then
+    PLAN = ROOT .. "/target/release/tillandsias-plan"
+    if not fs.exists("target/release/tillandsias-plan") then PLAN = require("common.fixture").plan_binary() end
+end
+if PLAN == "" then verdict.could_not_run("grep-exit-two-fixture", "no plan binary: set TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 local repo = DIR .. "/repo"
+local GUARD_NAME = PURGE:match("[^/]+$")
 local setup = table.concat({
     "set -e",
     "mkdir -p '" .. repo .. "/scripts'",
-    "cp '" .. ROOT .. "/" .. PURGE .. "' '" .. repo .. "/scripts/'",
+    "cp '" .. ROOT .. "/" .. PURGE .. "' '" .. repo .. "/" .. GUARD_NAME .. "'",
     "printf 'pub fn reset_state_once() -> i32 {\\n    keep();\\n}\\npub fn reset_guest_once() {}\\n' > '" .. repo .. "/soft.rs'",
+    -- store-wide-podman: written to a scratch file for a grep to find; nothing runs it
     "printf '#!/bin/sh\\npodman system reset --force\\n' > '" .. repo .. "/scripts/wipe.sh'",
     "cd '" .. repo .. "' && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm fixture",
     "chmod 000 '" .. repo .. "/scripts/wipe.sh'",
@@ -100,27 +117,31 @@ local setup = table.concat({
 local s = bash(setup)
 if s.code ~= 0 then
     arm("4 PURGE fixture", false, s.stderr)
+elseif not blocked then
+    skip("4 PURGE")
 else
     local function run_purge(script)
         local r = proc.run({
-            argv = { "bash", script },
+            argv = { PLAN, "script", "run", repo .. "/" .. script },
             cwd = repo,
-            env = { PATH = env.get("PATH") or "/usr/bin:/bin", TILLANDSIAS_PURGE_GUARD_SOFT_SRC = repo .. "/soft.rs" },
+            -- The runtime roots at TILLANDSIAS_REPO_ROOT when the caller set it
+            -- (it passes to children): pin it to the scratch repo.
+            env = { PATH = env.get("PATH") or "/usr/bin:/bin", TILLANDSIAS_REPO_ROOT = repo, TILLANDSIAS_PURGE_GUARD_SOFT_SRC = repo .. "/soft.rs" },
             timeout_ms = 60000,
         })
         return text.trim(r.stdout or ""), r.code
     end
-    local now, now_rc = run_purge("scripts/" .. PURGE:match("[^/]+$"))
-    -- The pre-fix form, rebuilt from this file by undoing the fix, must answer ok.
-    local pre = bash("sed -e 's/^    _rc=0; grep -qF -- \"\\$DESTROYS\" \"\\$f\" || _rc=\\$?$/    grep -qF -- \"$DESTROYS\" \"$f\" || continue/' " ..
-        "-e 's/^    _rc=0; grep -qE \"^\\[^#\\]\\*\\${LINUX_DESTROYS}\" \"\\$f\" || _rc=\\$?$/    grep -qE \"^[^#]*${LINUX_DESTROYS}\" \"$f\" || continue/' " ..
-        "-e '/^    case \"\\$_rc\" in 0) ;; 1) continue ;; \\*) violations+=/d' '" .. repo .. "/scripts/" .. PURGE:match("[^/]+$") .. "' > '" .. repo .. "/pre-fix.sh'")
-    local before, before_rc = run_purge("pre-fix.sh")
+    local now, now_rc = run_purge(GUARD_NAME)
+    -- The pre-fix form, rebuilt from the guard by undoing the fix (an
+    -- unreadable file skipped instead of reported), must answer ok.
+    local src = fs.read(repo .. "/" .. GUARD_NAME)
+    local pre_src, n = src:gsub('violations%[#violations %+ 1%] = f %.%. ":unreadable%-grep%-exit%-2"', "-- pre-fix: skipped")
+    fs.write(repo .. "/pre-fix.lua", pre_src)
+    local before, before_rc = run_purge("pre-fix.lua")
     arm("4 PURGE an unreadable purge script is a violation now, and the pre-fix form answered ok",
-        now_rc == 1 and now:find("scripts/wipe.sh:unreadable-grep-exit-2", 1, true) ~= nil
+        n == 2 and now_rc == 1 and now:find("scripts/wipe.sh:unreadable-grep-exit-2", 1, true) ~= nil
             and before_rc == 0 and before:find("^ok:purge%-clears%-vault%-credentials") ~= nil,
-        "now rc=" .. tostring(now_rc) .. " [" .. now .. "]; pre-fix rc=" .. tostring(before_rc) .. " [" .. before .. "]" ..
-            (pre.code ~= 0 and (" (pre-fix rebuild failed: " .. tostring(pre.stderr) .. ")") or ""))
+        "now rc=" .. tostring(now_rc) .. " [" .. now .. "]; pre-fix (" .. n .. " edits) rc=" .. tostring(before_rc) .. " [" .. before .. "]")
 end
 
 -- 5: the pattern-compile decider, on a scratch tree, with a negative control.
@@ -144,47 +165,41 @@ arm("5 COMPILE the decider refuses the '^(|' ERE on EVERY host (by its text: GNU
     "empty-alt rc=" .. tostring(bad_rc) .. " [" .. bad_out .. "]; uncompilable rc=" .. tostring(unc_rc) ..
         " [" .. unc_out .. "]; good rc=" .. tostring(good_rc) .. " [" .. good_out .. "]")
 
--- 6: the attestation checker's exempt README, unreadable.
+-- 6: the attestation checker's exempt README, unreadable. The checker is now
+-- scripts/lua/check-mo-full-attestations.lua (2764-sbrf). The .sh-era arm also
+-- rebuilt the PRE-FIX .sh (a bare `grep -q` that read grep's exit 2 as "no
+-- marker") and showed it passing; that control proved the .sh fix and retired
+-- with the .sh. The property it guarded is unchanged: an unreadable README is
+-- REFUSED, never skipped. In Lua the read raises, so this also proves the
+-- checker catches it as a named refusal rather than a script error.
 local att = DIR .. "/att"
-local function att_verdict(script_src)
-    local r = bash(table.concat({
-        "set -e",
-        "rm -rf '" .. att .. "'; mkdir -p '" .. att .. "/scripts' '" .. att .. "/plan/mo-full-attestations.d'",
-        script_src .. " > '" .. att .. "/scripts/check-mo-full-attestations.sh'",
-        "cp '" .. ROOT .. "/scripts/plan-binary-probe.sh' '" .. att .. "/scripts/'",
-        "printf '#!/bin/sh\\necho fixture-nonledger-host\\n' > '" .. att .. "/scripts/mo-full-attest.sh'; chmod +x '" .. att .. "/scripts/mo-full-attest.sh'",
-        "printf '# grammar\\n    MO-FULL: COMPLETE <sha> <branch> <sha>\\n' > '" .. att .. "/plan/mo-full-attestations.d/README.md'",
-        "cd '" .. att .. "' && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm f",
-        "chmod 000 '" .. att .. "/plan/mo-full-attestations.d/README.md'",
-        "set +e",
-        "out=$(bash scripts/check-mo-full-attestations.sh 2>/dev/null); rc=$?",
-        "chmod 644 '" .. att .. "/plan/mo-full-attestations.d/README.md'",
-        "echo \"rc=$rc $out\"",
-    }, "\n"))
-    return text.trim(r.stdout or "")
+bash(table.concat({
+    "set -e",
+    "rm -rf '" .. att .. "'; mkdir -p '" .. att .. "/scripts/lua' '" .. att .. "/plan/mo-full-attestations.d'",
+    "cp '" .. ROOT .. "/scripts/lua/check-mo-full-attestations.lua' '" .. att .. "/scripts/lua/'",
+    -- 2779-h9hn: the checker requires common.mofull_host (and git, proc); the label is MO_FULL_HOST
+    "mkdir -p '" .. att .. "/lib/lua/common' && cp '" .. ROOT .. "/lib/lua/common/mofull_host.lua' '" .. ROOT .. "/lib/lua/common/git.lua' '" .. ROOT .. "/lib/lua/common/proc.lua' '" .. ROOT .. "/lib/lua/common/shell.lua' '" .. att .. "/lib/lua/common/'",
+    "printf '# grammar\\n    MO-FULL: COMPLETE <sha> <branch> <sha>\\n' > '" .. att .. "/plan/mo-full-attestations.d/README.md'",
+    "cd '" .. att .. "' && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm f",
+}, "\n"))
+local function att_run()
+    local r = proc.run({ argv = { PLAN, "script", "run", att .. "/scripts/lua/check-mo-full-attestations.lua" },
+        cwd = att, env = { PATH = env.get("PATH") or "/usr/bin:/bin", TILLANDSIAS_REPO_ROOT = att, MO_FULL_HOST = "fixture-nonledger-host" }, timeout_ms = 60000 })
+    return r.code, text.trim(r.stdout or "")
 end
--- The pre-fix form, rebuilt from the current file by undoing the fix (a git
--- revision would carry the fix once it lands).
-local fixed_block = [[
-                _rc=0; grep -qE '^MO-FULL: ' "$f" 2>/dev/null || _rc=$?
-                if [ "$_rc" -ge 2 ]; then
-                    printf 'REFUSED: %s\n' "$f" >&2
-                    printf '   exempt file could not be read (grep exit %s), so no marker check ran on it\n' "$_rc" >&2
-                    violations=$((violations + 1))
-                elif [ "$_rc" -eq 0 ]; then
-]]
-local old_block = [[
-                if grep -qE '^MO-FULL: ' "$f" 2>/dev/null; then
-]]
-local cur = fs.read(ROOT .. "/scripts/check-mo-full-attestations.sh")
-local s_, e_ = cur:find(fixed_block, 1, true)
-local pre_src = s_ and (cur:sub(1, s_ - 1) .. old_block .. cur:sub(e_ + 1)) or nil
-fs.write(REL .. "/pre-fix-attest.sh", pre_src or "echo 'rc=? the fix block was not found' ; exit 9\n")
-local now6 = att_verdict("cp '" .. ROOT .. "/scripts/check-mo-full-attestations.sh' /dev/stdout")
-local pre6 = att_verdict("cat '" .. DIR .. "/pre-fix-attest.sh'")
-arm("6 README an unreadable exempt README is refused now; the pre-fix form passed it unchecked",
-    now6:find("^rc=1 violation:mo%-full%-attestations") ~= nil and pre6:find("^rc=0 ok:mo%-full%-attestations") ~= nil,
-    "now [" .. now6 .. "]; pre-fix [" .. pre6 .. "]")
+local ok_rc, ok_out = att_run()
+bash("chmod 000 '" .. att .. "/plan/mo-full-attestations.d/README.md'")
+local ur_rc, ur_out = att_run()
+bash("chmod 644 '" .. att .. "/plan/mo-full-attestations.d/README.md'")
+local readable = ok_rc == 0 and ok_out:find("^ok:mo%-full%-attestations") ~= nil
+if not blocked then
+    skip("6 README, the unreadable half")
+    arm("6 README the same README, readable, passes", readable, "rc=" .. tostring(ok_rc) .. " [" .. ok_out .. "]")
+else
+arm("6 README an unreadable exempt README is refused (and the same README, readable, passes)",
+    readable and ur_rc == 1 and ur_out == "violation:mo-full-attestations:1",
+    "readable rc=" .. tostring(ok_rc) .. " [" .. ok_out .. "]; unreadable rc=" .. tostring(ur_rc) .. " [" .. ur_out .. "]")
+end
 
 bash("chmod -R u+rwx '" .. DIR .. "' 2>/dev/null; rm -rf '" .. DIR .. "'")
 if #failed > 0 then

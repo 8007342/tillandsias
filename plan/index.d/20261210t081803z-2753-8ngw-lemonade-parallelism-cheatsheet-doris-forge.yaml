@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-lemonade-parallelism-benchmark-is-a-dated-cheatsheet
+    order: 2753-8ngw
+    status: in_progress
+    kind: docs
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [local-models, lemonade, router, benchmark]
+    size: S
+    related: [2657-2i7f, 2683-g4e6]
+    title: |
+      The doris Lemonade parallelism measurements are a cheatsheet with provenance and a refresh date
+    context: |
+      The router runtime-hints design needs the measured parallelism data. Qwen3-4B was re-measured on 2026-12-10
+      at --parallel 1/2/4 with and without --kv-unified: -np 4 gives about 2.5x aggregate, --kv-unified is
+      throughput-neutral. The embedder and NPU rows are from 2026-12-08.
+    exit_criteria:
+      - 'cheatsheets/runtime/lemonade-parallelism-benchmark.md carries sources, versions, method, limits and refresh_after'
+    verifiable_closure: 'tillandsias-plan script run scripts/lua/check-cheatsheet-provenance.lua passes.'
+    unscoreable: 'a measurement document; pinned by the cheatsheet provenance and frontmatter checks, not a litmus'
+    next_action: Land, then re-measure by 2026-12-17.
+events:
+  - packet_id: the-lemonade-parallelism-benchmark-is-a-dated-cheatsheet
+    event: {type: note, ts: "2026-12-10T08:18:03Z", host: doris-forge, summary: "claimed at filing by doris-forge"}

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: yoga-converts-the-a-m-sigpipe-verdict-pipelines-batch-7-last-four-gate-run-files
+    field: status
+    value: obsoleted
+    ts: "2026-12-05T22:39:25Z"
+    host: tlatoanis-macbook-air
+
+events:
+  - packet_id: yoga-converts-the-a-m-sigpipe-verdict-pipelines-batch-7-last-four-gate-run-files
+    event:
+      type: note
+      ts: "2026-12-05T22:39:25Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        #1215 superseded: its 3 still-live sites landed in #1933 (land 4281bed87); its 34 other removed lines were moot (files ported or rewritten), PR closed with a tombstone. Obsoleted by macbookair at macuahuitl's ruling (the 11-21 holder is long idle).

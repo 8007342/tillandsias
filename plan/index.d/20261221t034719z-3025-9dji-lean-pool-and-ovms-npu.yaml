@@ -1,0 +1,54 @@
+packets:
+  - packet_id: one-long-lived-lean-container-per-forge
+    order: 3025-9dji
+    title: "one long-lived Lean container per forge: started by the first lake/lean call, takes later checks, stops with the forge"
+    status: ready
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3022-5sq8, 3023-hik5]
+    owned_files:
+      - crates/tillandsias-headless/src/toolchain_exec.rs
+    verifiable_closure: "litmus:lean-session-container-reused (two lean calls from one forge run in one container; red on today's code, which creates two)"
+    context: |
+      Step 2 of 3022-5sq8, relayed by macuahuitl-fedora 2026-12-21. Every lake/lean call starts a fresh
+      tillandsias-lean-lean-<pid>-<n> container: Mathlib is reloaded each time, and two starts timed out under
+      load on macuahuitl ("runtime_unavailable: podman failed at step source (timeout)", exit 69).
+      Wanted: the first call starts one container per forge; later checks reach it over the lane socket or exec;
+      it stops when the forge stops. A call's memory class (3023-hik5, heavy = 3/4 of host RAM) must still hold,
+      so a heavy call either runs in a container sized for it or the per-forge container is sized for the
+      largest class it serves: a design choice to record before coding. 3022-5sq8's caller-death rule must hold
+      per call: a killed caller stops its own check, not the shared container.
+    exit_criteria:
+      - "on today's code two lake calls from one forge create two containers (the test is red)"
+      - "after the change they run in one container, which stops when the forge stops"
+      - "a killed caller still stops its own check (3022-5sq8 test stays green), and a heavy call still gets 3/4 of host RAM"
+    events:
+    - {type: filed, ts: "2026-12-21T03:47:19Z", host: yoga, summary: "filed for macuahuitl-fedora; step 2 of 3022-5sq8"}
+  - packet_id: ovms-npu-embeddings-answer-from-the-intel-npu
+    order: 3025-zw2d
+    title: "OVMS on the Intel NPU: Qwen3-Embedding-0.6B-int8-ov is AVAILABLE but every request fails a RET_CHECK at embeddings_calculator_ov.cc:432"
+    status: ready
+    priority: p2
+    owner_host: macuahuitl
+    pickup_role: linux
+    depends_on: []
+    related: [3006-k77j]
+    verifiable_closure: "litmus:ovms-npu-embedding-answers (one /v3/embeddings request answered with the model on the NPU device, measured on macuahuitl)"
+    context: |
+      Operator direction: "remember you have a fat NPU". Relayed by macuahuitl-fedora 2026-12-21. On macuahuitl
+      (Intel NPU, /dev/accel/accel0), openvino/model_server:2026.5.1, stopped container tillandsias-ovms-npu,
+      volume tillandsias-ovms-models: the embedder loads to AVAILABLE on NPU, but every request fails at
+      embeddings_calculator_ov.cc:432 RET_CHECK; likely needs static shapes / a fixed sequence length.
+      The reranker fails the NPU compile (ZE_RESULT_ERROR_INVALID_ARGUMENT) and the server segfaults (exit 139);
+      on CPU the reranker needs the seq-cls variant (no token_type_ids port). Goal: embeddings on the NPU so the
+      GPU stays for chat and provers. Permissive models only (Gemma terms are still the operator's ruling, 3006-k77j).
+      Host fit: yoga's NPU is AMD XDNA2 (FLM/Lemonade), not Intel, so OVMS-on-NPU can only be measured on
+      macuahuitl; owner_host is macuahuitl for that reason. It may also fall in the Local Models lane (memo/doris):
+      the coordinator should confirm who takes it.
+    exit_criteria:
+      - "one /v3/embeddings request answers from the NPU on macuahuitl, with the device recorded"
+      - "the reranker either compiles on the NPU or is recorded as CPU-only with the seq-cls variant"
+    events:
+    - {type: filed, ts: "2026-12-21T03:47:19Z", host: yoga, summary: "filed for macuahuitl-fedora; needs Intel NPU hardware, so owner_host macuahuitl"}

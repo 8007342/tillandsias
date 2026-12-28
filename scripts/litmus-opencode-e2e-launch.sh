@@ -7,9 +7,9 @@
 # downgrades to the cheap verify-only smoke prompt so provider tokens are
 # not burned on repeated full cycles that then get killed at budget).
 #
-#   FULL  — allowed by scripts/forge-e2e-rate-limit.sh check full-meta.
+#   FULL  — allowed by e2e_rate_limit check full-meta (scripts/lua/forge-e2e-rate-limit.lua).
 #           Prompt: "Use the /meta-orchestration skill". 600s soft budget
-#           extended by scripts/forge-liveness-probe.sh (order 265), 1500s
+#           extended by scripts/lua/forge-liveness-probe.lua (order 265), 1500s
 #           hard cap. Steps 4-6 of the litmus then assert commit+push deltas.
 #   SMOKE — rate-limited path. Prompt invokes the skill's Smoke Mode
 #           (skills/meta-orchestration/SKILL.md): verify-only, no plan
@@ -43,6 +43,11 @@ PRINT_MODE=0
 . "$(dirname "${BASH_SOURCE[0]}")/lib-e2e-mode.sh"
 e2e_resolve_mode
 
+# The liveness probe is a Lua door script (2621-4ktd); resolve its runner once.
+# An unresolvable runner makes the probe answer probe_error, which ends a full
+# run past its soft budget exactly as a dead forge does.
+PLAN_BIN="$( . "$(dirname "${BASH_SOURCE[0]}")/plan-binary-probe.sh" 2>/dev/null && resolve_plan_binary 2>/dev/null || true)"
+
 if [ "$PRINT_MODE" = 1 ]; then
     echo "mode=$MODE"
     exit 0
@@ -51,7 +56,7 @@ fi
 echo "$MODE" > "$MODE_FILE"
 
 if [ "$MODE" = full ]; then
-    scripts/forge-e2e-rate-limit.sh record full-meta >/dev/null
+    e2e_rate_limit record full-meta >/dev/null
     PROMPT="Use the /meta-orchestration skill"
     SOFT=600
     HARD=1500
@@ -72,7 +77,7 @@ while kill -0 "$RPID" 2>/dev/null; do
         exit 1
     fi
     if [ "$MODE" = full ] && [ "$E" -ge "$SOFT" ]; then
-        st="$(scripts/forge-liveness-probe.sh status --start-time "$S" --budget "$HARD" --before-head "$BH" 2>/dev/null || echo probe_error)"
+        st="$("$PLAN_BIN" script run scripts/lua/forge-liveness-probe.lua -- status --start-time "$S" --budget "$HARD" --before-head "$BH" 2>/dev/null || echo probe_error)"
         case "$st" in
             alive_*) ;;
             *)
@@ -103,12 +108,17 @@ fi
 # local work as success. The remote-head check polls the async git-mirror
 # relay with the same bounded window as the litmus delta steps below.
 if [ "$MODE" = full ] && [ "$rc" -eq 0 ]; then
-    ATT_OUT="$(scripts/mo-full-attest.sh check "$LOG" 2>&1)"
+    # 2779-h9hn: the Lua port, through the one launcher. It prints the same
+    # `MO-FULL: FAIL <sentence>` line (on stderr, captured here) at the same
+    # rc 1|2; could-not-run is rc 3, which lands on code 128 like a
+    # non-convergence, its reason taken from the last line.
+    ATT_OUT="$( . scripts/plan-binary-probe.sh && plan_lua_run scripts/lua/mo-full-attest.lua -- check "$LOG" 2>&1)"
     att_rc=$?
     printf '%s\n' "$ATT_OUT"
     if [ "$att_rc" -ne 0 ]; then
         reason="$(printf '%s\n' "$ATT_OUT" | grep -E '^MO-FULL: FAIL' | tail -1)"
         reason="${reason#MO-FULL: FAIL }"
+        [ -n "$reason" ] || reason="$(tail -1 <<<"$ATT_OUT")"
         code=127
         [ "$att_rc" -ne 1 ] && code=128
         echo "FORGE_EXIT=$code (full run exited 0 without valid MO-FULL terminal attestation: $reason)"

@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: router-runtime-hints-from-measured-resources
+    event: {type: claim, ts: "2026-12-08T20:21:49Z", host: yolanda, agent_id: windows-yolanda-opus5-20261208t202149z, summary: 'claimed at WIP 3 (#1160, 2686-m2v7, this) after 2520-vwip completed; waiting on doris measured parallelism numbers via macuahuitl-fedora'}

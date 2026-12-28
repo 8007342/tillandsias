@@ -1,0 +1,46 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo from an operator ruling in session, 2026-12-05. Change: openspec/changes/retire-proxy-cache.
+packets:
+- packet_id: retire-the-proxy-cache-and-its-tls-interception
+  order: 2609-gt7x
+  status: in_progress
+  kind: refactor
+  priority: p1
+  desired_release: v0.5
+  pickup_role: linux
+  capability_tags: [proxy, squid, cache, tls, security, inference, linux]
+  size: M
+  implementer_tier: opus
+  related: [594-b4qq, 2597-x7gq, 2586-kty9, 2555-xx2m]
+  title: 'Retire the squid cache and its one TLS bump; the proxy holds no enclave CA material; the rest of the local certificate chain is untouched'
+  context: >-
+    OPERATOR RULING (2026-12-05, verbatim): "We do want our local certificate chain for the local web servers to use
+    HTTPS, and every local connection to our sockets should be secured, so only remove the squid and its cache
+    certificates, and leave the rest of the certificate chain untouched."
+    WHY, measured on memo 2026-12-05: 1346 TCP_TUNNEL, 9 TCP_MISS, 0 hits in about 62 minutes. GitHub's signed
+    release-asset URLs rotate about every 120 s and the query is part of the cache key, so independently resolved
+    downloads of one asset never share a key; StoreID normalisation was rejected the same day ("standard HTTP caching
+    only", 594-b4qq closed, 2597-x7gq obsoleted). The cache had no mount, so it was not persistent, although
+    proxy-container/spec.md claimed a persistent volume. The bump broke lemond's downloader in the inference container
+    (curl 60, recorded on 2555-xx2m). Bump and CA-key cost history: the 2026-06/07 bump-all fixes; Node and Go trust
+    (orders 486, 525, 627-k4mz); the CA key world-readable (755-qcxh, 772-shi9, 791-swxt); 2586-kty9 (the proxy
+    cannot restart after the CA-key secret is lost). The squid SIGSEGVs (767-es4w, 782-9jfg) are NOT attributable to
+    caching and are not claimed as fixed here.
+    REMOVED: the ssl_bump bump of release-assets.githubusercontent.com (everything is spliced after the SNI peek);
+    the cache store (cache_dir, refresh_pattern, squid -z, sslcrtd and ssl_db), with cache deny all; delivery of the
+    enclave CA cert and key to the proxy. The ssl-bump listeners (needed for the SNI peek and the tier terminate) use
+    a throwaway self-signed pair generated inside the proxy at each start.
+    KEPT UNTOUCHED: the enclave CA and its rotation, Vault's TLS leaf, VAULT_CACERT, the git mirror ca-trust, the
+    preview CA, the forge system-trust composition, the inference image's CA injection, the allowlist and tier gating,
+    TCP_RESET denies, and the *.localhost cache_peer forwarding to the router.
+  exit_criteria:
+  - 'squid -k parse exits 0 on the built proxy image, with no CA certificate, key or secret mounted into the container.'
+  - 'images/proxy/squid.conf and images/proxy/tier-ports.conf carry no ssl_bump bump, cache_dir, refresh_pattern, sslcrtd_program or tls_outgoing_options line, and cache deny all is present.'
+  - 'On memo, Lemonade in the inference container downloads and loads a model through the proxy with no curl 60.'
+  - 'The proxy litmuses and the kept-chain litmuses are green: proxy-container-shape, proxy-tier-ports-live, proxy-allowlist-from-tiers, forge-runtime-ca-trust.'
+  - 'Specs, cheatsheets and docs state the retired design as retired and pin the kept certificate chain as a requirement (transparent-https-caching req 51b6ce6d).'
+  verifiable_closure: 'scripts/run-litmus-test.sh proxy-container --phase pre-build --size instant --compact'
+  next_action: 'Land the config, entrypoint, launcher and litmus changes with the spec delta; build the proxy image on memo and run the Lemonade model load through it.'
+  provenance: 'memo 2026-12-05, operator ruling in session; audit of the live proxy on memo the same day.'
+  events:
+  - {type: filed, ts: '2026-12-05T21:00:00Z', host: memo, summary: 'filed in_progress from the operator ruling; change openspec/changes/retire-proxy-cache'}

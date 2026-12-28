@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-record-expert-accuracy-to-lua
+    order: 2888-8r8n
+    title: "Port record-expert-accuracy.sh to Lua without jq, and retire the .sh"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/record-expert-accuracy.lua
+      - scripts/lua/test-expert-accuracy-record-shape.lua
+      - scripts/lua/test-expert-accuracy-provenance.lua
+      - scripts/record-expert-accuracy.sh
+    unscoreable: "fixture-scored"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). Both fixtures are already Lua and run as gate steps 917-6iwv and
+      1257-jxu9. The .sh composes its record twice, once with jq and once by hand, and skips its provenance fixture on a
+      host with no jq. Found on the way: nothing but the fixtures calls the recorder, and plan/metrics/expert-accuracy.d
+      has no committed record. Wiring it into a cycle is not this row.
+    exit_criteria:
+      - "the record is the same JSON line as the .sh writes for the same grade line, host and endpoint answer"
+      - "neither the script nor its fixtures need jq"
+      - "the append and refusal paths are covered, which had no test"
+      - "the .sh is deleted and both gate steps name the Lua"

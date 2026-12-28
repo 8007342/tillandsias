@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: sigpipe-verdict-pipelines-n-z-batch-2-seven-fixtures
+    field: status
+    value: obsoleted
+    ts: "2026-12-05T22:39:25Z"
+    host: tlatoanis-macbook-air
+
+events:
+  - packet_id: sigpipe-verdict-pipelines-n-z-batch-2-seven-fixtures
+    event:
+      type: note
+      ts: "2026-12-05T22:39:25Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        #1196 superseded: its 3 still-live sites (plus 2 of the same shape) landed in #1934 (land 22deca96b); its 38 other removed lines were moot (five of seven fixtures are Lua now), PR closed with a tombstone. Obsoleted by macbookair at macuahuitl's ruling (the 11-21 holder is long idle).

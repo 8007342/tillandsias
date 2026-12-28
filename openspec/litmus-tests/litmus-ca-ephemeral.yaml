@@ -1,3 +1,6 @@
+# @tombstone superseded:tillandsias-vault-ca-lifetime — the CA's lifetime is now specified by openspec/specs/tillandsias-vault/spec.md (1118-fqfk: the CA certificate rests on durable disk under images/default/ca-path.txt's root, the CA key only in the 0700 tmpfs $XDG_RUNTIME_DIR/tillandsias/keys with a keyring copy sealed to the certificate) and proxy-container/spec.md requirement "The proxy holds no enclave CA material" (2609-gt7x, operator ruling 2026-12-05). So "CA files in the proxy's /tmp, deleted on shutdown" is not the contract: measured on yoga 2026-12-10 with the enclave up, 0 such files in the proxy and 0 on the host. reverse-proxy-internal/spec.md still carries the old ephemeral-CA text; that spec drift is row 2753-2wq9. The live guard moved to litmus:ca-bind-current (2752-8ci7).
+phase: retired
+status: retired
 name: litmus:ca-ephemeral
 spec: certificate-authority
 description: Verify CA certs deleted on tray shutdown, no persistence
@@ -77,21 +80,6 @@ gating_points:
     timeout_ms: 60000
     expected_behavior: "ok:ca-bind-current:<n>, or an explicit skip: when podman has nothing to inspect"
     assert_output_matches: "(ok:ca-bind-current:[0-9]+|skip:)"
-
-  # MEASURED RED ON yoga 2026-09-04 AND FILED, not wired-and-hoped: this host
-  # returns `desync:enclave-ca-key-secret` rc=1 because the CA bundle was
-  # regenerated at 06:37 while the `tillandsias-ca-key` secret is 21 hours old,
-  # so the proxy's cert and key do not match. That is the guard being RIGHT —
-  # squid would start and die with X509_check_private_key() naming neither
-  # file, which is the misreading this guard exists to prevent. It is host
-  # state, cleared by the launch path's ensure_proxy_ca_key_secret --replace,
-  # not a trunk defect; filed separately so a red here is diagnosed rather than
-  # absorbed.
-  - step: "the proxy's key secret matches the CA bundle it is bound to (998-3z6g)"
-    command: "bash scripts/check-enclave-ca-consistency.sh"
-    timeout_ms: 60000
-    assert_output_matches: "(ok:enclave-ca-consistent|skip:)"
-    expected_behavior: "ok:enclave-ca-consistent, or an explicit skip: when the secret or cert is absent"
 
 observability:
   traces:

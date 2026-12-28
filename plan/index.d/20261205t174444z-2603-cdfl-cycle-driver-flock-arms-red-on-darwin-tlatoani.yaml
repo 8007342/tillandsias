@@ -1,0 +1,40 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air, 2026-12-05, at macuahuitl's request (cycle-driver flock arms red on darwin).
+packets:
+- packet_id: cycle-driver-fixture-flock-arms-red-on-a-host-without-flock
+  order: 2603-cdfl
+  status: ready
+  kind: fix
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: macos
+  capability_tags: [lua, fixtures, macos, portability, litmus]
+  related: [2471-kdkr, 2306-y8sg]
+  title: "test-cycle-driver.lua arms 3, 3b and 10 are red on darwin, where there is no flock(1)"
+  context: |
+    litmus:unreferenced-guard-fixtures-run (ci-release, pre-build, quick) step 4 runs
+    scripts/lua/test-cycle-driver.lua and fails on tlatoanis-macbook-air (stock macOS, `command -v flock`
+    prints nothing), 2026-12-05T17:42:52Z, so the litmus stops there. Failing lines, verbatim:
+      FAIL: 3 a live holder makes the fire a skip — got: rc=0 [skip:overlap-lock-held] {"ts_start":"2026-12-05T17:42:52Z","ts_end":"2026-12-05T17:42:52Z","duration_s":0,"rc":0,"skipped":true,"host":"Tlatoanis-MacBook-Air"} lock=held
+      FAIL: 3b the skip names the live holder's pid (holders=<pid>/<comm>) — got: holder= rc=0 [skip:overlap-lock-held] {"ts_start":"2026-12-05T17:42:52Z","ts_end":"2026-12-05T17:42:52Z","duration_s":0,"rc":0,"skipped":true,"host":"Tlatoanis-MacBook-Air"} lock=held
+      FAIL: 10 CONTROL without `9>&-` the outliving child holds the lock: the next fire skips, naming it — got: second=[ok:cycle-fired:rc=0] sleeper=alive
+      violation:cycle-driver:3-failed
+    Arms 1, 2, 4-9 pass, including the no-flock arms 5-7. Source read (not yet measured): the fixture's `live`
+    holder takes flock only when `command -v flock` answers and otherwise falls back to the lock DIRECTORY, so
+    on darwin arms 3/3b/10 exercise the directory path. There the driver prints a bare
+    `skip:overlap-lock-held` with no `:holders=` suffix (arm 3 requires `skip:overlap-lock-held:`, arm 3b
+    requires holders=), and the fd-inheritance premise of arm 10 (`9>&-`) does not exist without flock.
+  next_action: >-
+    Decide per arm: either the arms are flock-only and must be a NAMED skip on a host without flock(1) (never a
+    silent pass), or the directory lock should name its holder too (the lock dir already stores the pid), which
+    would make arm 3/3b hold on darwin. Arm 10 is flock-only by construction.
+  exit_criteria:
+    - "test-cycle-driver.lua answers ok (or ok with named flock-only skips) on a darwin host with no flock(1), and still 12 arms on Linux."
+    - "litmus:unreferenced-guard-fixtures-run runs past step 4 on darwin."
+  verifiable_closure: "litmus:unreferenced-guard-fixtures-run step 4 (scripts/lua/test-cycle-driver.lua) passes on tlatoanis-macbook-air (no flock) and on a Linux host with flock; paste both verdicts."
+  notes: |
+    size: S
+    implementer_tier: sonnet
+  events:
+  - {type: filed, ts: "2026-12-05T17:44:44Z", host: tlatoanis-macbook-air, summary: 'filed at macuahuitl request; failing lines from the #1910 litmus run on darwin'}

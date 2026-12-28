@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: plan-policy-host-kind-subcommand-prints-detected-kind-and-evidence
+    field: status
+    value: completed
+    ts: "2026-12-20T06:35:46Z"
+    host: doris
+
+events:
+  - packet_id: plan-policy-host-kind-subcommand-prints-detected-kind-and-evidence
+    event:
+      type: completed
+      ts: "2026-12-20T06:35:46Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: ffe2656fa
+  - packet_id: plan-policy-host-kind-subcommand-prints-detected-kind-and-evidence
+    event:
+      type: note
+      ts: "2026-12-20T06:35:46Z"
+      host: doris
+      summary: |-
+        policy host-kind exists, exits 0 and prints kind, source, marker, record and env as key=value; the code path only reads. host_kind_report_names_the_decision_and_its_evidence covers the four cases and is in the plan suite that ran green for it on Linux

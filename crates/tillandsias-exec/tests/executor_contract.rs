@@ -445,6 +445,41 @@ async fn a_newline_argument_arrives_whole_at_an_msys_child() {
     }
 }
 
+/// ORDER 2415-fbyd: an MSYS child started by a native parent GLOBS its own
+/// unquoted argv against its cwd, so `find -name *.rs` beside a decoy.rs
+/// received `-name decoy.rs` and searched the wrong set. A glob-character
+/// argument must arrive literally. Pre-fix: FAILS ("decoy.rs" printed).
+#[cfg(windows)]
+#[tokio::test]
+async fn a_glob_argument_arrives_literally_at_an_msys_child() {
+    let probe = Command::new(["printf", "%s", "x"]).run().await;
+    match &probe {
+        Ok(out) if out.stdout_lossy() == "x" => {}
+        _ => {
+            eprintln!("skip:glob-argv-msys:no MSYS printf on PATH");
+            return;
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("exec-glob-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    std::fs::write(dir.join("decoy.rs"), b"x").expect("decoy");
+    std::fs::write(dir.join("decoy.yaml"), b"x").expect("decoy");
+    for arg in ["*.rs", "?ecoy.rs", "[d]ecoy.yaml", "*"] {
+        let out = Command::new(["printf", "%s", arg])
+            .current_dir(&dir)
+            .run()
+            .await
+            .expect("spawn");
+        assert_eq!(
+            out.stdout,
+            arg.as_bytes(),
+            "MSYS printf must receive {arg:?} literally, not globbed; got {:?}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A native (MSVC CRT rules) child receives the same arguments, plus the
 /// CRITERION 4 hostile literal, as one byte-identical entry each.
 #[cfg(windows)]
@@ -495,4 +530,92 @@ async fn arguments_without_newlines_arrive_exactly_as_std_delivers_them() {
         ours, theirs,
         "no-CR/LF arguments must be delivered exactly as std does"
     );
+}
+
+/// 2860-2xge: an MSYS child re-reads the command line: it drops a bare quote,
+/// expands `~` and `{a,b}`, and reads `@file` as a list of arguments. So
+/// `grep -F '"digest":"'` matched nothing on Windows.
+#[tokio::test]
+async fn quotes_and_expansion_characters_arrive_intact() {
+    let file = std::env::temp_dir().join(format!("exec-at-{}", std::process::id()));
+    std::fs::write(&file, "one two").unwrap();
+    let at = format!("@{}", file.display());
+    let args = [
+        "\"q\":\"",
+        "it's",
+        "'s'",
+        "{a,b}",
+        "~",
+        "~/x",
+        "a\\\"b",
+        at.as_str(),
+    ];
+    for arg in args {
+        let out = Command::new(["printf", "<%s>", arg, "end"])
+            .run()
+            .await
+            .expect("spawn");
+        assert_eq!(out.stdout_lossy(), format!("<{arg}><end>"));
+    }
+    let _ = std::fs::remove_file(&file);
+}
+
+/// 2967-unt4: cmd.exe runs a batch file and reads its arguments again, so every
+/// one must go through std's batch escaping. A raw `*"&echo ...` would run the
+/// command after the `&`. std refuses CR and LF, which cannot be escaped.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_batch_file_gets_hostile_arguments_whole_or_not_at_all() {
+    let dir = std::env::temp_dir().join(format!("exec-batch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let body = format!(
+        "@\"{}\" %*\r\n",
+        env!("CARGO_BIN_EXE_tillandsias-exec-argv-hex")
+    );
+    for name in ["a.bat", "b.CMD"] {
+        std::fs::write(dir.join(name), &body).expect("batch file");
+    }
+    // Windows drops trailing dots and spaces, so the last two are a.bat too;
+    // cmd.exe does not find them today, and then nothing must run.
+    let programs = ["a.bat", "b.CMD", "x\\..\\a.bat", "a.bat. .", "a.bat\\."];
+    let hostile = [
+        "*\"&echo x>pwned&\"",
+        "?\" & echo x>pwned & rem \"",
+        "[\"|echo x>pwned",
+        "\"&echo x>pwned&\"",
+        "'&echo x>pwned",
+        "*&echo x>pwned",
+        "*%CMDCMDLINE:~-1%&echo x>pwned",
+        "*%PATH%",
+        "*^&!x!",
+        "*.rs",
+        "{a,b}~@f",
+        "*\\",
+    ];
+    for program in programs {
+        let path = dir.join(program).display().to_string();
+        for arg in hostile {
+            let out = Command::new([path.as_str(), arg, "end"])
+                .current_dir(&dir)
+                .run()
+                .await;
+            assert!(!dir.join("pwned").exists(), "{program} ran part of {arg:?}");
+            let out = out.expect("spawn the batch file");
+            let dotted = program.ends_with('.');
+            if dotted && !out.completion.is_success() && out.stdout.is_empty() {
+                continue;
+            }
+            let got: Vec<String> = out.stdout_lossy().lines().map(str::to_string).collect();
+            assert_eq!(got, [hex(arg), hex("end")], "{program} {arg:?}");
+        }
+        for arg in ["a\nb", "a\r\nb", "*\r\"&echo x>pwned&\""] {
+            let out = Command::new([path.as_str(), arg])
+                .current_dir(&dir)
+                .run()
+                .await;
+            assert!(out.is_err(), "{program} must refuse {arg:?}");
+        }
+    }
+    assert!(!dir.join("pwned").exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }

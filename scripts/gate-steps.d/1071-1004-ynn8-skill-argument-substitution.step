@@ -1,0 +1,11 @@
+# Gate step 1004-ynn8 — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. The skill runtime replaces a dollar sign and digit in a skill
+# body with the skill's arguments. The smoke runbook's awk lost its fields that
+# way and reported that a release had no ledger row.
+STEP_DESC="Checking no skill body holds text the skill runtime would replace (1004-ynn8)"
+STEP_LUA="scripts/lua/test-skill-argument-substitution.lua"
+STEP_ERROR="a skill body holds a dollar sign and digit, or the smoke runbook's ledger blocks broke (1004-ynn8); see above"
+STEP_OK="skill bodies survive argument substitution"
+STEP_READS="scripts/lua/check-skill-argument-substitution.lua scripts/lua/release-ledger-row.lua scripts/lua/test-skill-argument-substitution.lua skills/** .claude/commands/** README.md"
+STEP_SECOND_REGIME="doris 2026-12-19 msys ok:skill-argument-substitution-fixture:16 arms"

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-tray-build-rs-placeholder-warning-still-loops-both-arches-so-every-correct-windows-release-build-prints-a-warning-citing-a-refusal-that-no-longer-happens
+    field: status
+    value: completed
+    ts: "2026-12-19T16:37:03Z"
+    host: doris
+
+events:
+  - packet_id: the-tray-build-rs-placeholder-warning-still-loops-both-arches-so-every-correct-windows-release-build-prints-a-warning-citing-a-refusal-that-no-longer-happens
+    event:
+      type: completed
+      ts: "2026-12-19T16:37:03Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: e357f3f87 cargo build -p tillandsias-windows-tray ok
+  - packet_id: the-tray-build-rs-placeholder-warning-still-loops-both-arches-so-every-correct-windows-release-build-prints-a-warning-citing-a-refusal-that-no-longer-happens
+    event:
+      type: note
+      ts: "2026-12-19T16:37:03Z"
+      host: doris
+      summary: |-
+        Fixed there; the row was never closed. build.rs warns only for the arch it embeds and still creates both placeholders.

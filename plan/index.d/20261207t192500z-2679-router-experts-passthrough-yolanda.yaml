@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yolanda on the coordinator's ask, 2026-12-07: lane W2 of
+# openspec/changes/hybrid-cloud-frontier-local-experts (operator direction 2026-12-07).
+packets:
+- packet_id: router-lists-and-forwards-tillandsias-experts-to-expert-serve
+  order: 2679-ssp7
+  status: ready
+  kind: feature
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: windows
+  capability_tags: [forge, router, local-experts, inference]
+  related: [2657-393q, 2550-lrtr, 920-pxg6]
+  title: "router lists and forwards tillandsias-experts/* to expert-serve"
+  context: |
+    Lane W2 of hybrid-cloud-frontier-local-experts. opencode-router.mjs (the forge's
+    OpenAI-compatible router) offers only auto and the pinned roles, and sends every
+    chat completion to Lemonade. The Local Experts are served by expert-serve on
+    localhost:11436 with the domain as the model id, so no OpenCode agent on the
+    router provider can reach them.
+  next_action: >-
+    List tillandsias-experts/{all,spec,code,methodology,cheatsheet,retrieve} in /v1/models
+    and forward their completions to localhost:11436 with the model renamed to the bare
+    domain, passing status, content type and body through untouched; a 502 naming
+    expert-serve when it is down; never Lemonade or the cloud pick. Rebase onto
+    work/2657-393q when it lands (it changes opencode-router.mjs).
+  exit_criteria:
+    - "litmus:router-experts-passthrough fails on linux-next b4662475e (6 of 6 arms) and passes with the change."
+    - "An experts turn never touches Lemonade (arm 6, with a positive checkpoint that expert-serve saw the turns)."
+  verifiable_closure: "litmus:router-experts-passthrough (scripts/lua/test-router-experts-passthrough.lua) ok on trunk."
+  notes: |
+    size: S
+  events:
+  - {type: filed, ts: "2026-12-07T19:25:00Z", host: yolanda, summary: 'lane W2 of hybrid-cloud-frontier-local-experts, minted on the coordinator ask'}

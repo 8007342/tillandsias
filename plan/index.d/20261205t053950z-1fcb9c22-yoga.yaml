@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: headless-podman-unix-streams
+    field: next_action
+    value: 'yoga audit 2026-12-05 at trunk 6e2faa3d5 - criteria 1-2 PASS (SC-12: podman exec only in exec_allowlist.rs, not the PTY data path; SC-13: no blocking .output() in async fn - see 156''s 2026-12-05 slice). Criterion 6 names a MECHANISM that trunk did not take: login/vault state is now event-driven over the control socket (CloudflareLoginStored notify, tray/mod.rs ~1228/3651; 679-rp9m completed) with one Vault read, not a wait=version blocking GET - the output (no periodic poll) is met, the named mechanism is not. Criteria 3-5 (UnixStream for ALL headless-container comms, a container agent binary, PTY open/close via Unix socket) describe the 2026-08 design; the PTY now runs guest-side in pty_handler.rs spawning podman attach/exec, and tillandsias-secure-channel names an in-container agent channel. PROPOSED (needs coordinator/operator ruling before any code): restate criteria 3-6 as outputs, or retire them as superseded by the secure-channel + guest pty_handler design and close 157 on criteria 1-2 plus the poll-free output of 6.'
+    ts: "2026-12-05T05:39:50Z"
+    host: yoga
+
+events:
+  - packet_id: headless-podman-unix-streams
+    event:
+      type: note
+      ts: "2026-12-05T05:39:50Z"
+      host: yoga
+      summary: |-
+        audit pass, criteria need ruling

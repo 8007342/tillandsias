@@ -1,4 +1,7 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1592-idmu, spec:ci-release
+-- @env TILLANDSIAS_PLAN_BIN
+-- @env TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-gate-diff-base-frozen.lua — the diff-scoped guards read a base frozen at
 -- gate start, so a fetch during the gate cannot flip their verdict.
@@ -35,8 +38,21 @@
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-gate-diff-base-frozen.lua
 
-local GUARD = "scripts/check-sigpipe-verdict-pipelines-added.sh"
+local GUARD = "scripts/lua/check-sigpipe-verdict-pipelines-added.lua" -- the .sh until 2701-gr4c
 local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" } }).stdout or "")
+-- ORDER 2813-xihx: the fallback was ROOT/target/release/tillandsias-plan, which a
+-- fresh worktree never has, so ./build.sh --check there red on "spawn failed: No
+-- such file or directory" (memo, #2354 and #2360). Resolve through the shared
+-- probe the gate uses, and name the miss instead of spawning a path that is absent.
+local fixture = require("common.fixture")
+-- build.sh's _run_lua_decider hands its resolved runner as
+-- TILLANDSIAS_SCRIPT_RUNNER_BIN (1570-mxcg), not TILLANDSIAS_PLAN_BIN: the
+-- shared resolver reads both, then the probe (2815-heta).
+local PLANB = fixture.plan_binary()
+if PLANB == "" then
+    return verdict.refused("gate-diff-base-frozen-fixture:no-plan-binary",
+        "neither TILLANDSIAS_PLAN_BIN nor TILLANDSIAS_SCRIPT_RUNNER_BIN runs, and scripts/plan-binary-probe.sh resolved nothing: build tillandsias-plan or set TILLANDSIAS_PLAN_BIN")
+end
 local REL = "target/plan-scratch/gate-diff-base-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 local S = ROOT .. "/" .. REL
 fs.mkdir(REL .. "/repo/scripts")
@@ -79,17 +95,18 @@ git({ "update-ref", "refs/remotes/origin/linux-next", B })
 
 -- The pre-fix guard: this tree's guard with the frozen fallback stripped.
 local cur = fs.read(GUARD)
-local pre = cur:gsub("%${TILLANDSIAS_GATE_DIFF_BASE:%-origin/linux%-next}", "origin/linux-next")
-fs.write(REL .. "/tools/pre-fix.sh", pre)
+-- the Lua form of the frozen fallback (the .sh spelled it ${TILLANDSIAS_GATE_DIFF_BASE:-origin/linux-next})
+local pre = cur:gsub('if BASE == "" then BASE = env%.get%("TILLANDSIAS_GATE_DIFF_BASE"%) or "" end', "", 1)
+fs.write(REL .. "/tools/pre-fix.lua", pre)
 local function run_guard(path)
-    local r = proc.run({ argv = { "bash", path }, env = { TILLANDSIAS_SIGPIPE_ROOT = REPO, TILLANDSIAS_GATE_DIFF_BASE = FROZEN, TILLANDSIAS_SIGPIPE_BASE = "" }, timeout_ms = 60000 })
+    local r = proc.run({ argv = { PLANB, "script", "run", path }, env = { TILLANDSIAS_SIGPIPE_ROOT = REPO, TILLANDSIAS_GATE_DIFF_BASE = FROZEN, TILLANDSIAS_SIGPIPE_BASE = "" }, timeout_ms = 60000 })
     return (r.status == "exited" and r.code or -1), text.trim((r.stdout or "") .. "\n" .. (r.stderr or ""))
 end
 
 if pre == cur or FROZEN ~= A then
     bad("premise: the fallback was not found to strip, or the frozen base is not A (frozen=" .. FROZEN .. ")")
 else
-    local rc, o = run_guard(S .. "/tools/pre-fix.sh")
+    local rc, o = run_guard(S .. "/tools/pre-fix.lua")
     if rc ~= 0 and has(o, "victim.sh") then ok("pre-fix guard, live ref moved to B: refuses falsely on victim.sh (rc=" .. rc .. ")")
     else bad("pre-fix guard did not show the false refusal (rc=" .. rc .. "): " .. o:sub(1, 200)) end
     rc, o = run_guard(ROOT .. "/" .. GUARD)
@@ -142,15 +159,22 @@ else
 end
 
 -- 5: the population of live-ref diff bases, and each one's fallback.
--- check-landing-provenance reads trunk's own history (REF), not a diff base.
-local EXEMPT = { ["scripts/lua/check-landing-provenance.lua"] = true }
+-- These read trunk's own history (REF via git log), not a diff base
+-- (check-landed-but-open and check-ready-rows-with-landed-work surfaced
+-- when 2080-8i25 taught the census the Lua `x = "origin/linux-next"` shape).
+local EXEMPT = {
+    ["scripts/lua/check-landing-provenance.lua"] = true,
+    ["scripts/lua/check-landed-but-open.lua"] = true,
+    ["scripts/lua/check-ready-rows-with-landed-work.lua"] = true,
+}
+local R = require("common.listed_read").reader("gate-diff-base-frozen-census")
 local sites, unfrozen, searched = {}, {}, 0
 local function scan(dir, suffix)
     for _, f in ipairs(fs.walk(dir)) do
         local name = f:match("[^/]+$") or f
         if f:sub(-#suffix) == suffix and not name:match("^test%-") and not EXEMPT[f] then
             searched = searched + 1
-            local okr, body = pcall(fs.read, f)
+            local body = R:read(f); local okr = body ~= nil
             if okr and body then
                 local n = 0
                 for line in body:gmatch("[^\n]+") do
@@ -158,6 +182,9 @@ local function scan(dir, suffix)
                     if not code:match("^#") and not code:match("^%-%-") then
                         local live = code:find(":-origin/linux-next}", 1, true) or code:find('BASE = "origin/linux-next"', 1, true)
                             or code:find("origin/linux-next...HEAD", 1, true) or code:find("origin/linux-next}\"...HEAD", 1, true)
+                            -- a Lua port's fallback assignment (2080-8i25: check-packet-tier-declared.lua
+                            -- spells it base_ref = "origin/linux-next"; the census missed it)
+                            or (suffix == ".lua" and code:find('[%w_]+ = "origin/linux%-next"') ~= nil)
                         if live then
                             n = n + 1
                             local frozen = has(code, "TILLANDSIAS_GATE_DIFF_BASE")
@@ -173,6 +200,7 @@ local function scan(dir, suffix)
 end
 scan("scripts", ".sh")
 scan("scripts/lua", ".lua")
+R:done()
 table.sort(sites)
 for _, s in ipairs(sites) do out.line("  diff-base: " .. s) end
 if #sites >= 20 and #unfrozen == 0 then

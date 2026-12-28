@@ -1,4 +1,5 @@
--- @trace order:1087-h2z9, order:1630-dwab
+#!/usr/bin/env -S tillandsias-plan script run
+-- @trace order:1087-h2z9, order:1630-dwab, order:2775-rq38
 -- @env CARGO_TARGET_DIR
 -- preflight: serial — cargo-builds the tillandsias-policy binary into the shared target/ that other guards execute
 --
@@ -23,11 +24,13 @@
 -- GRAMMAR (the binary's own lines are relayed above the verdict)
 --   ok:no-python-scripts                                                 exit 0
 --   violation:no-python-scripts:<rc>                                     exit <rc>
---   could-not-run:no-python-scripts:build-failed                         exit 3
+--   could-not-run:no-python-scripts:build-failed|<spawn status>          exit 3
+--   could-not-run:no-python-scripts:shell:<why>   the probe shell did not run (2775-rq38)  exit 3
 --   refused:no-runnable-tillandsias-policy                               exit 1
 --
 -- Usage: tillandsias-plan script run scripts/lua/check-no-python-scripts.lua
 
+local fixture = require "common.fixture"
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
 local ROOT = text.trim(top.stdout or "")
 if top.status ~= "exited" or top.code ~= 0 or ROOT == "" then
@@ -51,19 +54,34 @@ end
 
 local penv = {}
 if target_dir ~= "" then penv.CARGO_TARGET_DIR = target_dir end
-local probe = proc.run({ argv = { "bash", "-s" }, cwd = ROOT, env = penv, timeout_ms = 60000,
-    stdin = '. scripts/plan-binary-probe.sh\nresolve_target_binary tillandsias-policy debug "$PWD"\n' })
+-- 2775-rq38 (common.shell pilot): the probe runs as a FILE with empty stdin,
+-- and its outcome is typed. A shell that could not run is could-not-run, named;
+-- before, it read as "no runnable tillandsias-policy" and blamed the binary.
+local sh = require "common.shell"
+local probe = sh.run("resolve-policy-binary", '. scripts/plan-binary-probe.sh\nresolve_target_binary tillandsias-policy debug "$PWD"\n',
+    { cwd = ROOT, env = penv, timeout_ms = 60000 })
+if probe.outcome == "could-not-run" then
+    verdict.emit("could-not-run:no-python-scripts:shell:" .. tostring(probe.why), 3,
+        "the binary probe's shell could not run, so nothing was judged")
+end
 local bin = text.trim(probe.stdout or "")
-if probe.status ~= "exited" or probe.code ~= 0 or bin == "" then
+if probe.outcome ~= "ran" or bin == "" then
     verdict.emit("refused:no-runnable-tillandsias-policy", 1,
         "probed target/debug and CARGO_TARGET_DIR by execution and nothing ran")
 end
 
+-- 2363-nyjf: the probe answers in its shell's spelling; a native spawn needs its own.
+bin = fixture.native_path(bin)
+if not fixture.is_abs(bin) then bin = ROOT .. "/" .. (bin:gsub("^%./", "")) end
 local r = proc.run({ argv = { bin, "check-no-python-scripts" }, cwd = ROOT, timeout_ms = 300000 })
 for _, l in ipairs(text.lines(r.stdout or "")) do if l ~= "" then out.line(l) end end
 for _, l in ipairs(text.lines(r.stderr or "")) do if l ~= "" then log.raw(l) end end
 if r.status == "exited" and r.code == 0 then
     verdict.emit("ok:no-python-scripts", 0)
 end
-local rc = (r.status == "exited" and r.code ~= 0) and r.code or 1
+if r.status ~= "exited" then
+    verdict.emit("could-not-run:no-python-scripts:" .. tostring(r.status), 3,
+        bin .. " did not run to an exit, so the question was never asked: " .. tostring(r.why))
+end
+local rc = r.code
 verdict.emit("violation:no-python-scripts:" .. tostring(rc), rc)

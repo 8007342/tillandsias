@@ -1,0 +1,28 @@
+# @trace order:2808-zm4k, spec:expert-serve-grounded-pipeline
+#
+# Named embedder configs for the retrieval scorer
+# (scripts/lua/experts-acceptance-a-retrieval.lua --config <name>), run one at a
+# time by scripts/lua/experts-retrieval-b-run.lua under the bench lock.
+# query_prefix goes on queries only, doc_prefix on documents only. The scorer
+# records the config name and the sha256 of each prefix with every reading.
+# The endpoint is the router by NAME (never a numeric address); the router owns
+# loading and pulling, so the model must already be served there.
+# This file is NOT part of the frozen set (set_sha256 covers set.yaml only).
+#
+# qwen3-embed-instruct's prefix is byte-equal to QWEN3_EMBED_QUERY_PREFIX in
+# crates/tillandsias-plan/src/spec_index.rs (order 2557-qemb); the scorer's
+# config-control mode refuses drift.
+
+configs:
+  qwen3-embed-raw:
+    model: qwen3-embedding-0.6b
+    endpoint: http://localhost:13306/v1
+    device: cpu
+    query_prefix: ""
+    doc_prefix: ""
+  qwen3-embed-instruct:
+    model: qwen3-embedding-0.6b
+    endpoint: http://localhost:13306/v1
+    device: cpu
+    query_prefix: "Instruct: Given a question about this project, retrieve the relevant spec, code or documentation passage\nQuery: "
+    doc_prefix: ""

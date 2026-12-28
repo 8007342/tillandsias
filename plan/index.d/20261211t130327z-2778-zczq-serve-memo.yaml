@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: one-local-router-main-lane-and-experts
+    event: {type: note, ts: "2026-12-11T13:03:27Z", host: memo, summary: "continuing 2778-zczq on work/2778-zczq-serve (slice 3, lands with or after #2318): expert-serve's own embedder and explainer calls go through the Local Router on localhost:13306 (GroundedConfig.router=Auto, resolved per request by GET /health; direct-no-router typed note otherwise), tagged lane=expert plus X-Tillandsias-Hop: expert-serve; router refusals (503 would_evict_main | busy) map to rung down or excerpts with the reason in answered_by.skipped; the router refuses 508 an expert-serve call naming tillandsias-experts/* (no loop); router gains POST /v1/embeddings behind the residency bound; litmus:forge-start-router 11 arms"}

@@ -31,7 +31,12 @@ vault {
 }
 
 auto_auth {
+  # ORDER 2568-k3yk: one failed login ends the Agent, so a dead SecretID is
+  # never retried inside the process. vault-agent-bootstrap counts the
+  # restarts and stops below Vault's AppRole lockout threshold (5 in 15m).
+  # Renewal failures still retry in-process; only logins exit.
   method "approle" {
+    exit_on_err = true
     mount_path = "auth/approle"
     config = {
       role_id_file_path = "/tmp/tillandsias-vault-signer-role-id"

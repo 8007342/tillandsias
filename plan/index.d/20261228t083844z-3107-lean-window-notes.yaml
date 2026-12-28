@@ -1,0 +1,14 @@
+events:
+  - packet_id: studio-runtime-busy-names-what-is-reserved
+    event:
+      type: note
+      ts: "2026-12-28T08:38:44Z"
+      host: macuahuitl
+      summary: >-
+        lean-forge, paint window ending 08:37Z. Waiting jobs gave runtime_busy with "needs about
+        24.7 GiB of host RAM, and 46.8 GiB is available": more is free than needed, so the text names
+        the wrong reason (probably the lane or one-shot slot was busy). Also, ticket
+        tk-1798442285641-132941-166 failed after 7 s with "runtime_unavailable: podman failed at step
+        inspect (timeout)" while many jobs were being queued, and a manual retry worked. A bounded
+        retry of a podman inspect timeout inside the queue would have saved about an hour; that
+        belongs in the same studio_jobs admission path.

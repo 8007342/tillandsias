@@ -76,6 +76,16 @@ if [[ "${1:-}" == "--print-target" ]]; then
     echo "$TARGET"
     exit 0
 fi
+# ORDER 2118-ywk7 (priority:build-speed): BOUND THE BUILD AT THIS ROOT. A
+# (Below --print-target: that seam is a pure query and needs no crate.)
+# scratch project that copies only scripts/ (every litmus-runner fixture) has
+# no sidecar crate; cargo then walked UP to the enclosing checkout's workspace
+# and spent ~20 s there (measured under target/plan-scratch; 0.5 s under /tmp,
+# where nothing encloses it). Refuse at once, by name, instead.
+if [ ! -f "$ROOT/crates/tillandsias-router-sidecar/Cargo.toml" ]; then
+    echo "could-not-run:build-sidecar:no-sidecar-crate:$ROOT — this tree has no crates/tillandsias-router-sidecar, so there is nothing to build here (2118-ywk7)" >&2
+    exit 3
+fi
 # 1750-a4re: the forge image's Bash command-policy decider is staged here too,
 # so every lane that stages the sidecar before compiling stages it as well.
 # It skips an unchanged tree on its own stamp, and stages nothing (with a named
@@ -134,7 +144,7 @@ _sha256() {
 # rebuilds, never fewer, so it cannot introduce a stale artifact.
 #
 # Manifest shape (path, type, mode, content) then sort-then-hash mirrors
-# scripts/hash-image-sources.sh, the repo's existing source-digest idiom, so a
+# lib/lua/common/image_sources.lua, the repo's existing source-digest idiom, so a
 # rename, a mode flip, or an added/removed file all move the digest.
 sidecar_input_digest() {
     local manifest=() f rel mode content musl_installed

@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: populate-hot-paths-fixture-cannot-remove-its-opt-folders
+    order: 2981-v67b
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [testing, lua, linux]
+    related: [2375-psb9, 2392-2gm8]
+    title: "test-populate-hot-paths-negative-control.lua, run as root, leaves /opt/cheatsheets and /opt/cheatsheets-image behind, and every later run then skips"
+    context: |
+      Seen on doris's Linux VM (root, no lua installed), 2026-12-19. The fixture makes both folders in /opt, and its cleanup is
+      `rm -rf` on them. The runner refuses that (policy_consent_required, workspace-destroy: outside the workspace), so the run
+      ends refused:...:door-refused with the folders still there. The next run answers
+      skip:...:pre-existing-opt-cheatsheets with exit 0, so a root host tests nothing from its second run on.
+      Arms 4-6 also need a `lua` on PATH and fail with "exec: lua: not found" where there is none.
+    next_action: "remove the files it made one by one and then the folders with rmdir, or run it in a private mount namespace so /opt is never touched; name a skip for arms 4-6 without lua"
+    exit_criteria:
+      - "two runs in a row as root on a clean host give the same verdict, and neither /opt folder is left"
+      - "a host without lua names the skipped arms"
+    verifiable_closure: "scripts/lua/test-populate-hot-paths-negative-control.lua twice as root: not a skip the second time, and no /opt/cheatsheets afterwards"
+    unscoreable: "needs root; the gate's users skip it as not-root"
+    notes: |
+      size: S

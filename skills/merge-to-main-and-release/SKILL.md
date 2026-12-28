@@ -3,6 +3,13 @@ name: merge-to-main-and-release
 description: Refresh linux-next, open/update the PR to main, merge once green, bump VERSION, tag, and trigger the workflow_dispatch release. Runs on a daily cadence so the latest linux-next work reaches a downloadable Linux release operators can smoke-test on a Fedora Silverblue host.
 ---
 
+> **Disk preflight (order 1878-2cwt, D5).** Before creating a worktree or
+> starting a build, run
+> `tillandsias-plan disk-preflight --repo <checkout> --target <where it writes>`
+> (add `--l0` for the forge's source tmpfs). It removes only clean, pushed
+> worktrees, oldest first. On `refused:disk-low:...` stop and report it;
+> do not delete anything by hand.
+
 # Merge to Main and Release
 
 This skill closes the loop between the work-loop (`/advance-work-from-plan`) and downloadable releases. It promotes the current `linux-next` HEAD to `main` via PR, bumps the version, tags, and triggers the `workflow_dispatch`-only release workflow that publishes the Linux musl binaries (and the macOS / Windows artifacts) on a GitHub Release.
@@ -160,7 +167,8 @@ field is ≥56 and ≤65535.
 GitHub has at most one open PR `linux-next → main` at a time. Reuse it if present; open a new one otherwise.
 
 ```bash
-if pr="$(scripts/resolve-open-pr.sh main linux-next)"; then
+plan_bin="$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" || { echo "refused:no-plan-binary"; exit 1; }
+if pr="$("$plan_bin" script run scripts/lua/resolve-open-pr.lua -- main linux-next)"; then
     existing_pr="${pr#ok:open-pr:}"
 else
     case "$pr" in
@@ -169,7 +177,7 @@ else
     gh pr create --base main --head linux-next \
         --title "release: ${new_tag} — daily linux-next promotion" \
         --body "Automated daily promotion of linux-next → main by the \`merge-to-main-and-release\` skill. The follow-on tag + workflow_dispatch trigger publishes ${new_tag} for Linux Silverblue smoke-test."
-    pr="$(scripts/resolve-open-pr.sh main linux-next)" || { echo "$pr"; exit 1; }
+    pr="$("$plan_bin" script run scripts/lua/resolve-open-pr.lua -- main linux-next)" || { echo "$pr"; exit 1; }
     existing_pr="${pr#ok:open-pr:}"
 fi
 echo "PR #${existing_pr}"
@@ -189,8 +197,8 @@ echo "PR #${existing_pr}"
 > pull request that does not exist. The re-query after creation had the same
 > shape, so a creation that silently failed produced `PR #null` too.
 >
-> `scripts/resolve-open-pr.sh` asserts a positive fact and, like its sibling
-> `resolve-release-run.sh`, keeps "gh failed" distinct from "gh has nothing to
+> `scripts/lua/resolve-open-pr.lua` asserts a positive fact and, like its sibling
+> `scripts/lua/resolve-release-run.lua`, keeps "gh failed" distinct from "gh has nothing to
 > say" — here that distinction decides between retrying and creating a PR.
 
 Update the PR body with today's `${new_tag}` even if reusing — the human reviewer should see which version is being shipped.
@@ -574,7 +582,8 @@ gh run list --workflow=release.yml --branch=main --limit 1
 ## 7 — Wait for the release build + surface artifacts
 
 ```bash
-run_id="$(scripts/resolve-release-run.sh "${new_tag}")" || { echo "$run_id"; exit 1; }
+plan_bin="$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" || { echo "refused:no-plan-binary"; exit 1; }
+run_id="$("$plan_bin" script run scripts/lua/resolve-release-run.lua -- "${new_tag}")" || { echo "$run_id"; exit 1; }
 run_id="${run_id#ok:release-run:}"
 gh run watch "${run_id}"                     # blocks until green or red
 assets="$(gh release view "${new_tag}" --json assets --jq '.assets[].name')"
@@ -620,9 +629,9 @@ platform asset.
 > result set `--jq '.[0].databaseId'` prints the literal `null`, so a bare
 > emptiness test is not enough either.
 >
-> `scripts/resolve-release-run.sh` asserts a positive fact and separates "gh
+> `scripts/lua/resolve-release-run.lua` asserts a positive fact and separates "gh
 > failed" from "gh had nothing to say" — they are different faults.
-> Pinned by `scripts/test-resolve-release-run.sh` (6/6, fake `gh`, no network).
+> Pinned by `scripts/lua/test-resolve-release-run.lua` (7 arms, fake `gh`, no network).
 > Found by the 601-462g audit, in this runbook.
 
 The Linux Silverblue smoke-test artifact is the `tillandsias-linux-x86_64` musl binary. Surface its URL to the user.
@@ -694,8 +703,8 @@ line per the semantic-distillation policy.
 
 **You are TOLD when that threshold is crossed — you no longer have to notice it
 here** (order 914-nkc4). `scripts/release-preflight.sh` runs
-`scripts/check-ledger-distillation.sh`, which reports
-`due:ledger-distillation:<n>-rows:threshold=<t>` and names the destination line.
+`scripts/lua/check-ledger-distillation.lua` (ported from the .sh by 1879-5jkt), which reports
+`due:ledger-distillation:<n>-rows:threshold=<t> (advisory)` and names the destination line.
 It is ADVISORY and cannot refuse a cut: an over-long table costs a long README,
 never a false verdict. The threshold lives in that script rather than in this
 sentence, so the number cannot drift between the two. This paragraph used to be
@@ -757,7 +766,7 @@ branch is not ahead of upstream.
   withhold guard runs whenever the signing account is absent). Step 7's asset
   check should therefore expect the HONEST WITHHOLD on unsigned builds, not
   flag the MSIX missing. The Store channel is unaffected: Microsoft re-signs
-  submitted MSIX at $0 (776-g6r3), and Store submission uses a locally built
+  submitted MSIX free of charge (776-g6r3), and Store submission uses a locally built
   manifest-legal package, not the release asset.
 - **NEVER cancel an in-flight release** — let it complete or fail, then handle in the next cycle.
 - **NEVER end a cut without the step-5 back-merge pushed to the source branch.**

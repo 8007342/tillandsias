@@ -1,0 +1,20 @@
+packets:
+  - packet_id: stack-ledger-refuses-a-crate-or-image-diff-without-a-regen
+    order: 2702-id3t
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [gate, credits]
+    estimated_hours: 2
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:stack-ledger-scoped-ratchet"
+    owned_files: [scripts/lua/check-stack-ledger-scoped.lua, scripts/lua/test-stack-ledger-scoped.lua, openspec/litmus-tests/litmus-stack-ledger-scoped-ratchet.yaml, build.sh, docs/credits/stack.v1.json]
+    title: |
+      The stale stack ledger is only an advisory, so #2065 (2677-abfu) added crates/tillandsias-lemonade-relay without regenerating docs/credits/stack.v1.json and every gate since prints violation:stack-ledger:stale. The gate refuses a stale ledger when the candidate's own diff adds or removes a crate or an image; any other diff keeps the advisory
+    context: |
+      Coordinator ruling 2026-12-08 (macuahuitl-fedora): a ratchet scoped to the diff, so trunk-wide staleness blocks nobody. Bundled with the regeneration at e1675a15d.
+    exit_criteria:
+      - a diff that adds a crates/*/Cargo.toml (or an images/*/Containerfile) without regenerating the ledger is refused; the same diff with the regenerated ledger passes
+      - an unrelated diff over a stale ledger is not refused (the advisory stays)

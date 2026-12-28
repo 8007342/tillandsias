@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with the reverse-proxy-internal rewrite of 2753-2wq9.
+events:
+  - packet_id: reverse-proxy-internal-spec-still-says-ephemeral-ca
+    event:
+      type: note
+      ts: "2026-12-10T17:40:53Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        reverse-proxy-internal/spec.md rewritten: the Purpose, "SSL termination with the enclave CA" (req-id bfdac36e kept), and the restart scenario (now "Proxy restart keeps the enclave CA": no regenerate or delete on restart) cite tillandsias-vault (1118-fqfk) for CA lifetime and proxy-container (2609-gt7x) for who holds CA material; test text and related-specs updated. Code agrees: ca_key_store.rs seals ca-key:<file> in the keyring; no proxy-certs path exists in crates. The exit criterion ("no live spec says the CA is regenerated") is NOT yet met, so the row stays open: proxy-container/spec.md "Ephemeral CA chain (per-launch generation)" (req-id 14883356) and podman-secrets-integration/spec.md's "ephemeral CA ... valid for 24 hours" scenario still say per-launch generation, and certificate-authority/spec.md's tombstone note says the code "still generates ephemeral CA material". Those are requirement changes in specs this packet does not own; the next slice should take them with the coordinator's OK.

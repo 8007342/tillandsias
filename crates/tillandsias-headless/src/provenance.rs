@@ -41,6 +41,14 @@ pub enum Engine {
         upstream: &'static str,
         commit: &'static str,
     },
+    /// 2055-grzz: the audio studio appliance. `versions` is what audio-tool
+    /// reports for itself and every tool it ran (ffmpeg, sox, rubberband and
+    /// the Python stack); `op` and `params` are the call's.
+    AudioStudio {
+        versions: Value,
+        op: String,
+        params: Value,
+    },
 }
 
 impl Engine {
@@ -55,6 +63,14 @@ impl Engine {
             }),
             Engine::CorridorKey { upstream, commit } => json!({
                 "name": "corridorkey", "ref": upstream, "sha": commit, "nodes": [],
+            }),
+            Engine::AudioStudio {
+                versions,
+                op,
+                params,
+            } => json!({
+                "name": "audio-studio", "ref": versions["audio_tool"], "sha": null, "nodes": [],
+                "versions": versions, "op": op, "params": params,
             }),
         }
     }
@@ -81,7 +97,9 @@ pub struct Record {
     pub workflow: Option<(String, String)>,
     pub models: Vec<ModelFile>,
     pub inputs: Vec<Input>,
-    pub seed: u64,
+    /// The seed a sampler actually received; `None` when no node took one (3034-i563:
+    /// a record never names a seed nothing used).
+    pub seed: Option<u64>,
     pub prompt: String,
     pub negative_prompt: String,
     pub tier: Option<String>,
@@ -230,7 +248,7 @@ mod tests {
             workflow: None,
             models: vec![],
             inputs: vec![],
-            seed: 7,
+            seed: Some(7),
             prompt: "a fox".into(),
             negative_prompt: String::new(),
             tier: Some("I0".into()),

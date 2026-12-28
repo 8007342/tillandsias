@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1958-yfib
 --
 -- check-own-licence-declarations.lua — Tillandsias is GPL-3.0-or-later
@@ -52,6 +53,7 @@ local VENDORED = {
     { "images/imagegen/tiers.tsv", "the tier table, same licences" },
     { "cheatsheets/license-allowlist.toml", "publisher licence classification" },
     { "docs/credits/stack.v1.json", "the generated ledger of upstream licences" },
+    { "tests/fixtures/audio/kumbia/LICENSE.md", "2078-kmbx: the provenance note for the kumbia music excerpts (the Kumbia Kombat project's own renders), asked for by the operator ruling of 2026-11-10; it claims no licence of its own" },
 }
 local function vendored(path)
     for _, v in ipairs(VENDORED) do
@@ -175,7 +177,10 @@ for _, p in ipairs(tracked) do
             local src = read(p)
             if src then
                 checked = checked + 1
-                local v = src:match("SPDX%-License%-Identifier:%s*([%w%.%-%+ ]+)")
+                -- 2914-dfpp: the plain search first. Nearly every file lacks the tag, and the
+                -- pattern is retried at each of its bytes.
+                local v = src:find("SPDX-License-Identifier:", 1, true)
+                    and src:match("SPDX%-License%-Identifier:%s*([%w%.%-%+ ]+)")
                 if v then
                     v = text.trim(v)
                     if v:sub(1, 7) ~= "GPL-3.0" then refuse(p, "spdx-header-not-gpl:" .. v) end

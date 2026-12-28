@@ -1,0 +1,21 @@
+packets:
+  - packet_id: test-tool-dispatch-lib-stops-listing-diagnose-proxy-as-an-openssl-caller-after-2609-gt7x
+    order: 2654-vh6k
+    status: ready
+    kind: defect
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [litmus, release-gate]
+    estimated_hours: 1
+    observed_by: lenovinha
+    title: |
+      litmus:tool-dispatch-lib is red on trunk: 2609-gt7x (#1931, 14fe8ade5) removed diagnose-proxy.sh's openssl calls and CERTS_DIR, and the fixture still lists it as a converted openssl caller
+    verifiable_closure: |
+      litmus:tool-dispatch-lib passes by its spec ci-release; a new arm (every listed openssl caller actually invokes it) fails on the pre-fix list that still names diagnose-proxy.sh.
+    context: |
+      FAIL: every converted openssl caller writes under a MEASURED shared root (/tmp or the CA dir) — got: scripts/diagnose-proxy.sh:
+      Not a gate step: the ci-release release gate reds on it. Coordinator 2026-12-06: take it this pass.
+    exit_criteria:
+      - 'diagnose-proxy.sh dropped from both openssl lists in scripts/lua/test-tool-dispatch-lib.lua'
+      - 'a population arm refuses a listed file that never invokes $OPENSSL'

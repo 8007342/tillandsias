@@ -1,0 +1,22 @@
+packets:
+  - packet_id: lib-common-case-forks-to-bash-builtins
+    order: 2751-de95
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge-helper-shell, debt]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the forge-helper-shell counter falling by the ported items, with a side-by-side parity fixture and a mutant arm on the branch"
+    owned_files: [images/default/lib-common.sh, scripts/lua/test-lib-common-case-builtins.lua, scripts/lua/test-lib-common-auth-builtins.lua, openspec/litmus-tests/litmus-forge-seed-branch-resolution-shape.yaml]
+    title: |
+      Replace eight grep/sed/tr forks in images/default/lib-common.sh (init_runtime_ca_trust, probe_mirror_reachable, harness_contract_ok, harness_release_asset, opencode_actual_auth_ok) with bash-3.2 builtins
+    context: |
+      Follows 2748-zf5g (#2216). Greedy bundle per coordinator; read loop + case, [[ =~ ]] under nocasematch (restored),
+      case *"$f"*, $(<f). Inlined because fixtures cut these functions by name. Release harness, hooks, git calls and the
+      experts/spec-index readers are left alone.
+    exit_criteria:
+      - the forge-helper-shell counter falls by eight
+      - a fixture runs each old form beside its port on the same inputs, and a case-sensitive mutant arm is caught

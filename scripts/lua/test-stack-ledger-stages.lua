@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1958-yfib
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
@@ -24,9 +25,10 @@
 local GEN_REL = "scripts/lua/build-stack-ledger.lua"
 local PLAN
 for i = 1, #arg do if arg[i] == "--plan" then PLAN = arg[i + 1] end end
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
-if not PLAN or PLAN == "" then PLAN = "tillandsias-plan" end
+if not PLAN or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
+if PLAN == "" then verdict.could_not_run("test-stack-ledger-stages", "no plan binary: pass --plan, or set TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 
 local function run(argv, opts)
     local spec = { argv = argv, timeout_ms = 120000 }

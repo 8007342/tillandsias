@@ -1,5 +1,6 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1577-g96z, order:1570-k5yt, order:1577-57u3, spec:ci-release
--- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+-- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN PATH
 --
 -- test-carried-obligations.lua — scripts/lua/check-carried-obligations.lua on
 -- CONSTRUCTED diffs in a scratch git repo (methodology carried_obligations,
@@ -27,6 +28,12 @@
 --   9 TAKEN      an open origin/work/* ref that deletes the smallest item makes
 --                the guard skip it (`taken-by:work/<ref>` on stderr) and offer
 --                another; two hosts ported the same offered item on 2026-10-10.
+--   9b BLOCKED   (2470-jqnv) scripts/portability/shell-to-lua-blocked.txt names an
+--                item and the order of the row that blocks its port. OPEN row: the
+--                item is skipped (`blocked-by:<order>:<status>`) and another is
+--                offered. CLOSED (implemented): offered again, `blocked-closed:`.
+--                UNKNOWN order: nothing is hidden, `blocked-unknown:`. CONTROL: an
+--                open row with no list line blocks nothing.
 --  10 WRAPPER    a tiny exec shim is never offered as small: onto a population
 --                script it is no item of its own; onto any other script it is
 --                sized as the callee and named `wrapper-of:<callee>`.
@@ -42,10 +49,21 @@
 --                REMOTE after the clone's last fetch: the pre-snapshot guard (from
 --                git) offers it; the fixed guard fetches first and reports it
 --                taken-by with snapshot=<iso>; offline it says snapshot=stale:<age>.
+--  19-21 FORGE-HELPER-SHELL (2049-74tx) the second backlog: its counter
+--                counts helper shell-outs, a port pays it, and an advisory due
+--                change still lands.
+--  RETIRED   (2219-crmv) deleting an uncounted top-level scripts/*.sh pays
+--  RENAMED   (2219-crmv) renaming one pays nothing: silent at landing
 --  17 PAID-BUT-TAKEN (1589-hm2r, measured by yoga) a port duplicating another
 --                open work ref: pre-snapshot prints paid; the fixed guard refuses
 --                refused:carried:paid-but-taken-by:work/<ref>:<item> on every push
 --                and at landing; a conflict: waiver trailer clears it.
+--  MODULE    (2524-mbnd) with a `module_table`, a change is offered only scripts of
+--            the modules it touches, owes nothing when it touches none or when its
+--            module has nothing small left, and retiring an offered script pays.
+--  MODULE EDITED editing a listed script itself owes THAT script's port or a waiver,
+--            outside the area and over the ceiling too; a KEEP-SHELL one owes nothing.
+--  MODULE WAIVER a trailer on a commit that is not HEAD counts.
 --
 -- PRE-GUARD CODE FAILS IT: with no check-carried-obligations.lua the first arm
 -- refuses the whole fixture, never a skip.
@@ -62,15 +80,20 @@ end
 
 local PLAN
 for i = 1, #arg do if arg[i] == "--plan" then PLAN = arg[i + 1] end end
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("carried-obligations-fixture", "no plan binary named (--plan, TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")
 end
 
+-- 2754-h4s3: every guard run asks a STUB gh for a ref's PR state, never the
+-- real one (hermetic; it answers the state the arm wrote, and exits 1 — no
+-- PR — when there is none). Set once the scratch repo exists (GH_STUB below).
+local GH_STUB
 local function run(argv, opts)
     local spec = { argv = argv, timeout_ms = 120000 }
     for k, v in pairs(opts or {}) do spec[k] = v end
+    if GH_STUB and spec.env and spec.env.TILLANDSIAS_REPO_ROOT then spec.env.TILLANDSIAS_CARRIED_GH = GH_STUB end
     return proc.run(spec)
 end
 local top = run({ "git", "rev-parse", "--show-toplevel" })
@@ -127,9 +150,20 @@ write("scripts/audit-x.sh", n_lines("a", 160))
 write("crates/a.rs", "fn main() {}\n")
 -- proc.run's command-policy audit writes .cache/metrics/ under a repo root
 -- (1443-w9hf); gitignored in the real checkout, so ignored here too.
-write(".gitignore", ".cache/\n")
+-- 2044-kx7e: the arms' own scratch (the bare remote, the late clone, the
+-- pre-fix guard copies) lives inside this repo, so an arm's `git add -A`
+-- swallowed it and the next `checkout base` deleted the remote from under the
+-- arms after it. Ignored from the start.
+write(".gitignore", ".cache/\n/remote.git/\n/late/\n/pre-*-guard.lua\n")
 G({ "init", "-q", "-b", "base" })
 G({ "add", "-A" }); G({ "commit", "-qm", "base" })
+fs.mkdir(REL .. "/.cache")
+-- The stub answers the guard's one GraphQL query: for the alias the query
+-- gives work/9999-take it prints `<alias> <STATE>`; no state file = no PR
+-- (`<alias> `, exit 0); gh-hang = a locked keyring (sleeps past the timeout).
+fs.write(REL .. "/.cache/gh-stub", '#!/bin/sh\nd=$(dirname "$0")\n[ -f "$d/gh-hang" ] && exec sleep 60\na=$(printf "%s" "$*" | sed -n \'s/.*[{ ]\\(r[0-9]*\\):pullRequests(headRefName:"work\\/9999-take".*/\\1/p\')\n[ -n "$a" ] || exit 0\nprintf "%s %s\\n" "$a" "$(cat "$d/gh-state" 2>/dev/null)"\nexit 0\n')
+proc.run({ argv = { "chmod", "+x", R .. "/.cache/gh-stub" }, timeout_ms = 10000 })
+GH_STUB = R .. "/.cache/gh-stub"
 
 local function change(ref) G({ "checkout", "-q", "base" }); G({ "checkout", "-q", "-B", ref, "base" }) end
 local function judge(landing, base_ref, mode)
@@ -166,6 +200,33 @@ G({ "commit", "-q", "--allow-empty", "-m", "carry nothing this time", "-m", "Car
 rc, o = judge(true)
 check("WAIVED: the trailer is read and printed, and landing passes",
     rc == 0 and has_line(o, "carried:shell-to-lua:waived:too-big:scripts/check-y.sh:200"), "rc=" .. rc .. " out=[" .. o .. "]")
+
+-- 3b. (2720-4w7t) A FREE-TEXT reason is accepted at the same strength as a conventional
+-- one: the same change waived each way lands with the same rc and the same verdict
+-- shape. The preferred blocked-by form must never be the only way through, or a guard
+-- pulls agents into naming a row that blocks nothing.
+local function waived_with(ref, reason)
+    change(ref)
+    write("scripts/check-x.sh", n_lines("x", 10) .. "echo edited " .. ref .. "\n")
+    G({ "commit", "-qam", "edit a shell decider" })
+    G({ "commit", "-q", "--allow-empty", "-m", "waive", "-m", "Carried-Waiver: shell-to-lua " .. reason })
+    return judge(true)
+end
+local FREE = "macOS pool exhausted; remaining items ported or allowlisted"
+local rcf, of = waived_with("work/1239-free", FREE)
+local rcb, ob = waived_with("work/1240-blkd", "blocked-by:9999-blkd")
+check("WAIVED-FREE: a free-text reason lands exactly as blocked-by does (same rc, waived:<reason>)",
+    rcf == 0 and rcb == 0 and has_line(of, "carried:shell-to-lua:waived:" .. FREE)
+        and has_line(ob, "carried:shell-to-lua:waived:blocked-by:9999-blkd"),
+    "free rc=" .. rcf .. " [" .. of .. "] / blocked-by rc=" .. rcb .. " [" .. ob .. "]")
+-- 3c. The remedy never offers blocked-by without saying it must be true.
+change("work/1241-hint")
+write("scripts/check-x.sh", n_lines("x", 10) .. "echo edited hint\n")
+G({ "commit", "-qam", "edit a shell decider" })
+local _, _, eh = judge(false)
+check("HINT: the remedy names blocked-by only with 'ONLY if that row really blocks this work' and offers free text",
+    eh:find("ONLY if that row really blocks this work", 1, true) ~= nil and eh:find("free-text reason", 1, true) ~= nil,
+    "err=[" .. eh:sub(1, 600) .. "]")
 
 -- 4. PAID
 change("work/1235-efgh")
@@ -231,7 +292,99 @@ check("TAKEN: the item another open work ref deletes is skipped with taken-by on
         and e:find("taken-by:work/9999-take scripts/check-y.sh", 1, true) ~= nil
         and not e:find("    scripts/check-y.sh (", 1, true),
     "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+
+-- 9c-9e. PR STATE (2754-h4s3): the same taking ref, judged by its PR's state
+-- through the stub gh. CLOSED frees the item; an OPEN draft still takes it; no
+-- PR at all (the stub exits 1, as gh does) keeps today's behaviour.
+local function pr_state_is(st)
+    if st then fs.write(REL .. "/.cache/gh-state", st .. "\n")
+    else proc.run({ argv = { "rm", "-f", R .. "/.cache/gh-state" }, timeout_ms = 10000 }) end
+end
+pr_state_is("CLOSED")
+rc, o, e = judge(false)
+offered = o:match("due:(%S+)")
+check("PR CLOSED: a ref whose PR is closed takes nothing; its item is offered and the skip is named (2754-h4s3)",
+    rc == 0 and offered == "scripts/check-y.sh" and e:find("taken-by-skipped:work/9999-take:pr-closed", 1, true) ~= nil
+        and not e:find("taken-by:work/9999-take scripts/check-y.sh", 1, true),
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+pr_state_is("OPEN")
+rc, o, e = judge(false)
+offered = o:match("due:(%S+)")
+check("PR OPEN DRAFT: a ref whose PR is open (a draft included) still takes its item (2754-h4s3)",
+    rc == 0 and offered ~= nil and offered ~= "scripts/check-y.sh"
+        and e:find("taken-by:work/9999-take scripts/check-y.sh", 1, true) ~= nil,
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+pr_state_is(nil)
+rc, o, e = judge(false)
+offered = o:match("due:(%S+)")
+check("PR NONE: a ref with no PR (absent from the list) keeps today's behaviour and takes it (2754-h4s3)",
+    rc == 0 and offered ~= nil and offered ~= "scripts/check-y.sh"
+        and e:find("taken-by:work/9999-take scripts/check-y.sh", 1, true) ~= nil
+        and not e:find("taken-by-skipped", 1, true),
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+-- 9f. GH HANGS (a locked login keyring): the PR says CLOSED, but gh never
+-- answers; the guard gives up at its 10 s limit, names the skip, and every
+-- ref takes as before. Bounded: the run must end well before the stub's 60 s.
+pr_state_is("CLOSED")
+fs.write(REL .. "/.cache/gh-hang", "1\n")
+local t0 = time.now_ms()
+rc, o, e = judge(false)
+local took = time.now_ms() - t0
+proc.run({ argv = { "rm", "-f", R .. "/.cache/gh-hang" }, timeout_ms = 10000 })
+pr_state_is(nil)
+offered = o:match("due:(%S+)")
+check("PR GH TIMEOUT: a hanging gh is cut off, named (taken-by-pr-state-unknown), and the ref still takes (2754-h4s3)",
+    rc == 0 and offered ~= nil and offered ~= "scripts/check-y.sh"
+        and e:find("taken-by-pr-state-unknown:gh-", 1, true) ~= nil
+        and e:find("taken-by:work/9999-take scripts/check-y.sh", 1, true) ~= nil
+        and took < 45000,
+    "rc=" .. rc .. " took=" .. took .. "ms offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
 G({ "update-ref", "-d", "refs/remotes/origin/work/9999-take" })
+
+-- 9b. BLOCKED (2470-jqnv): an item an OPEN plan row blocks is skipped, and is
+-- offered again once the row closes. The scratch repo carries a one-row plan the
+-- plan binary answers `status` from, and the list names check-y.sh (the smallest,
+-- which order 1000 is offered when nothing skips it).
+local function judge_plan()
+    local e = { TILLANDSIAS_REPO_ROOT = R, TILLANDSIAS_CARRIED_BASE = "base" }
+    e.TILLANDSIAS_PLAN_BIN = PLAN
+    local r = run({ PLAN, "script", "run", GUARD }, { cwd = R, env = e })
+    return (r.status == "exited" and r.code or -1), (r.stdout or ""), (r.stderr or "")
+end
+local function blocked_change(ref, status, list, order)
+    change(ref)
+    fs.mkdir(REL .. "/plan")
+    write("plan/index.yaml", "packets:\n  - packet_id: the-blocking-row\n    order: \"9001-aaaa\"\n    status: " .. status .. "\n    title: \"blocks check-y's port\"\n")
+    if list then write("scripts/portability/shell-to-lua-blocked.txt", "# blocked items\nscripts/check-y.sh " .. (order or "9001-aaaa") .. "\n") end
+    write("scripts/check-x.sh", n_lines("x", 10) .. "echo b\n")
+    G({ "add", "-A" }); G({ "commit", "-qm", "edit while check-y is blocked (" .. status .. ")" })
+end
+blocked_change("work/1000-blk0", "ready", true)
+rc, o, e = judge_plan()
+offered = o:match("due:(%S+)")
+check("BLOCKED OPEN: an item an open row blocks is skipped with blocked-by:<order>:<status>, and another is offered",
+    rc == 0 and offered ~= nil and offered ~= "scripts/check-y.sh"
+        and e:find("blocked-by:9001-aaaa:ready scripts/check-y.sh", 1, true) ~= nil
+        and not e:find("    scripts/check-y.sh (", 1, true),
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+blocked_change("work/1000-blk1", "implemented", true)
+rc, o, e = judge_plan()
+offered = o:match("due:(%S+)")
+check("BLOCKED CLOSED: once the row is implemented the item is offered again, and the closed block is named",
+    rc == 0 and offered == "scripts/check-y.sh" and e:find("blocked-closed:9001-aaaa scripts/check-y.sh", 1, true) ~= nil,
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+blocked_change("work/1000-blk2", "ready", true, "9002-zzzz")
+rc, o, e = judge_plan()
+offered = o:match("due:(%S+)")
+check("BLOCKED UNKNOWN: a listed order the plan cannot answer hides nothing: the item is offered and blocked-unknown is named",
+    rc == 0 and offered == "scripts/check-y.sh" and e:find("blocked-unknown:9002-zzzz scripts/check-y.sh", 1, true) ~= nil,
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+blocked_change("work/1000-blk3", "ready", false)
+rc, o, e = judge_plan()
+offered = o:match("due:(%S+)")
+check("BLOCKED CONTROL: an open row with NO list line blocks nothing: the smallest item is offered first",
+    rc == 0 and offered == "scripts/check-y.sh" and not e:find("  blocked-by:9001", 1, true) and not e:find("  blocked-unknown:", 1, true) and not e:find("  blocked-closed:", 1, true),
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
 
 -- 10. WRAPPER: a tiny exec shim is never offered as small. Onto a POPULATION
 -- script (check-big.sh) it is not an item of its own (counted with its callee,
@@ -432,14 +585,324 @@ local rl = run({ PLAN, "script", "run", GUARD, "--", "--landing" }, { cwd = R, e
 check("PAID-BUT-TAKEN at landing: refused, exit 1",
     rl.status == "exited" and rl.code == 1 and text.contains(rl.stdout or "", "paid-but-taken-by:work/9996-dup:scripts/check-w.sh"),
     "rc=" .. tostring(rl.code) .. " out=[" .. (rl.stdout or "") .. "]")
--- The remedy: a conflict: waiver trailer turns the refusal into waived, exit 0.
-G({ "commit", "-q", "--allow-empty", "-m", "duplicate of 9996-dup", "-m", "Carried-Waiver: shell-to-lua conflict:scripts/check-w.sh (#9996)" })
+-- The remedy, COPIED (2152-t5p9): land-queue's eviction hint is the guard's first
+-- column-0 `Carried-Waiver:` line. It must name the BACKLOG, and pasting it
+-- verbatim as a trailer must be admitted. Before 2152-t5p9 there was no such line,
+-- and the queue told people to write `Carried-Waiver: paid-but-taken-by ...`.
+local hint = nil
+for l in (rl.stderr or ""):gmatch("[^\n]+") do
+    if l:match("^Carried%-Waiver: ") then hint = l; break end
+end
+check("PAID-BUT-TAKEN hint: the guard prints a column-0 waiver line keyed by the backlog",
+    hint ~= nil and text.starts_with(hint, "Carried-Waiver: shell-to-lua conflict:scripts/check-w.sh"),
+    "hint=[" .. tostring(hint) .. "] err=[" .. (rl.stderr or "") .. "]")
+G({ "commit", "-q", "--allow-empty", "-m", "duplicate of 9996-dup", "-m", hint or "Carried-Waiver: paid-but-taken-by <reason>" })
 rc, o, e = judge_with(GUARD)
-check("PAID-BUT-TAKEN remedy: a Carried-Waiver conflict: trailer clears the refusal (waived, exit 0)",
-    rc == 0 and has_line(o, "carried:shell-to-lua:waived:conflict:scripts/check-w.sh (#9996)"),
+check("PAID-BUT-TAKEN remedy: the copied hint, pasted verbatim as a trailer, is admitted (waived, exit 0)",
+    rc == 0 and has_line(o, "carried:shell-to-lua:waived:conflict:scripts/check-w.sh (#<pr>)"),
     "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+
+-- 18. STACKED (2044-kx7e, measured: #1002 evicted 2026-11-08). A change ports
+-- check-x.sh and pushes its ref; a second work ref is STACKED ON it (contains
+-- it, adds one unrelated commit) and is pushed too. The stacked ref deletes
+-- check-x.sh only because it inherits our deletion, so it must not "take" our
+-- payment. The pre-fix guard listed every deletion since merge-base(BASE,
+-- ref) and refused paid-but-taken-by the stacked ref. Arm 17 is the control:
+-- an INDEPENDENT ref deleting the same item is still refused.
+change("work/1004-own")
+G({ "rm", "-q", "scripts/check-x.sh" })
+fs.mkdir(REL .. "/scripts/lua")
+write("scripts/lua/check-x.lua", "verdict.emit('ok:x', 0)\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "our port of check-x" })
+G({ "push", "-q", "origin", "work/1004-own" })
+G({ "checkout", "-q", "-b", "work/1005-stack" })
+write("crates/b.rs", "fn b() {}\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "unrelated work stacked on 1004-own" })
+G({ "push", "-q", "origin", "work/1005-stack" })
+G({ "checkout", "-q", "work/1004-own" })
+rc, o, e = judge_with(GUARD)
+check("STACKED: a work ref stacked ON the change does not take the change's own paid item",
+    rc == 0 and has_line(o, "carried:shell-to-lua:paid:scripts/check-x.sh")
+        and not text.contains(o, "paid-but-taken-by:work/1005-stack"),
+    "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+
+-- 18b. STACKED AFTER A TRUNK MERGE (2122-hv95, measured: #1149/#1150/#1152
+-- evicted 2026-11-19 by #1156, stacked on #1149). Both the change and the ref
+-- stacked on it later merge a NEWER trunk commit, so merge-base --all(HEAD,
+-- stack) is {our port, the trunk commit}, and git picks the trunk one: the
+-- 2044-kx7e diff from it shows our own inherited deletion as the stacked ref's.
+-- The same payment is one payment when the deleting commit is already in HEAD.
+local base_before = text.trim(G({ "rev-parse", "base" }).stdout or "")
+-- Arm 18's refs also delete check-x.sh, independently of this arm: gone first,
+-- so a refusal here can only name this arm's stacked ref.
+G({ "push", "-q", "origin", "--delete", "work/1004-own", "work/1005-stack" })
+G({ "fetch", "-q", "--prune", "origin" })
+change("work/1006-own")
+G({ "rm", "-q", "scripts/check-x.sh" })
+fs.mkdir(REL .. "/scripts/lua")
+write("scripts/lua/check-x.lua", "verdict.emit('ok:x', 0)\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "our port of check-x (18b)" })
+G({ "push", "-q", "origin", "work/1006-own" })
+G({ "checkout", "-q", "-b", "work/1007-stack" })
+write("crates/s.rs", "fn s() {}\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "work stacked on 1006-own" })
+G({ "checkout", "-q", "base" })
+write("crates/t.rs", "fn t() {}\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "a newer trunk commit" })
+G({ "checkout", "-q", "work/1007-stack" }); G({ "merge", "-q", "--no-edit", "base" })
+G({ "push", "-q", "origin", "work/1007-stack" })
+G({ "checkout", "-q", "work/1006-own" }); G({ "merge", "-q", "--no-edit", "base" })
+local bases = G({ "merge-base", "--all", "HEAD", "work/1007-stack" }).stdout or ""
+check("STACKED-AFTER-MERGE premise: the change and the stacked ref have two merge bases",
+    #text.lines(text.trim(bases)) == 2, "merge-base --all=[" .. bases .. "]")
+rc, o, e = judge_with(GUARD)
+check("STACKED-AFTER-MERGE: a ref stacked on the change, both merged with newer trunk, does not take the change's own paid item",
+    rc == 0 and has_line(o, "carried:shell-to-lua:paid:scripts/check-x.sh")
+        and not text.contains(o, "paid-but-taken-by:work/1007-stack"),
+    "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+G({ "push", "-q", "origin", "--delete", "work/1006-own", "work/1007-stack" })
+
+-- 18c. SECOND ITEM TAKEN (2240-bkdb, measured: #1379 deleted three .sh files,
+-- the first free, and printed paid while a later one duplicated #1376). The
+-- guard judged only the FIRST removed item. Another ref deletes test-z.sh; our
+-- change ports check-x.sh (free, first in population order) AND test-z.sh.
+GL({ "checkout", "-q", "base" }); GL({ "checkout", "-q", "-b", "work/9995-scnd" })
+GL({ "rm", "-q", "scripts/test-z.sh" }); GL({ "commit", "-qm", "another host ports test-z" })
+GL({ "push", "-q", "origin", "work/9995-scnd" })
+change("work/1010-two")
+G({ "rm", "-q", "scripts/check-x.sh", "scripts/test-z.sh" })
+fs.mkdir(REL .. "/scripts/lua")
+write("scripts/lua/check-x.lua", "verdict.emit('ok:x', 0)\n")
+write("scripts/lua/test-z.lua", "verdict.emit('ok:z', 0)\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "port check-x and test-z; test-z duplicates 9995-scnd" })
+rc, o, e = judge_with(GUARD)
+local hint2 = nil
+for l in (e or ""):gmatch("[^\n]+") do if l:match("^Carried%-Waiver: ") then hint2 = l; break end end
+check("SECOND-TAKEN: a change whose SECOND removed item another open ref deletes is refused, naming that item",
+    rc == 1 and has_line(o, "refused:carried:paid-but-taken-by:work/9995-scnd:scripts/test-z.sh")
+        and hint2 ~= nil and text.starts_with(hint2, "Carried-Waiver: shell-to-lua conflict:scripts/test-z.sh"),
+    "rc=" .. rc .. " out=[" .. o .. "] hint=[" .. tostring(hint2) .. "]")
+-- 18d. ONE QUERY (2911-fmid: 72 s on yoga over 807 work refs, a git process or two
+-- for each). A git in front of the real one logs every call; told to, it refuses
+-- --no-merged, as a git that cannot answer does. The state is 18c's: refused.
+local TOOK = "refused:carried:paid-but-taken-by:work/9995-scnd:scripts/test-z.sh"
+local real_git = require("common.fixture").which("git")
+fs.mkdir(REL .. "/.cache/shim")
+fs.write(REL .. "/.cache/shim/git", '#!/bin/sh\nd=$(dirname "$0")\necho "$*" >> "$d/log"\n'
+    .. 'if [ -f "$d/refuse" ]; then case "$*" in *--no-merged*) exit 129;; esac; fi\nexec "' .. tostring(real_git) .. '" "$@"\n')
+proc.run({ argv = { "chmod", "+x", R .. "/.cache/shim/git" }, timeout_ms = 10000 })
+local function judge_shimmed()
+    fs.write(REL .. "/.cache/shim/log", "")
+    local r = run({ PLAN, "script", "run", GUARD }, { cwd = R, env = { TILLANDSIAS_REPO_ROOT = R, TILLANDSIAS_CARRIED_BASE = "base",
+        PATH = R .. "/.cache/shim:" .. (env.get("PATH") or "/usr/bin:/bin") } })
+    return r.stdout or "", fs.read(REL .. "/.cache/shim/log")
+end
+local so, slog = judge_shimmed()
+check("ONE QUERY: the refs are asked about in one call, with no merge-base test per ref, and the verdict stands",
+    has_line(so, TOOK) and text.contains(slog, "--no-merged=base") and not text.contains(slog, "--is-ancestor"),
+    "out=[" .. so .. "] git calls=[" .. slog .. "]")
+fs.write(REL .. "/.cache/shim/refuse", "")
+so, slog = judge_shimmed()
+check("ONE QUERY (fallback): when git refuses the query each ref is asked, and the taken item is still refused",
+    has_line(so, TOOK) and text.contains(slog, "--is-ancestor"), "out=[" .. so .. "] git calls=[" .. slog .. "]")
+-- The ref has landed in BASE and our change is behind it: BASE holds the
+-- deletion, so no OPEN ref takes the item.
+local base_was = text.trim(G({ "rev-parse", "base" }).stdout or "")
+G({ "checkout", "-q", "base" }); G({ "merge", "-q", "--no-edit", "origin/work/9995-scnd" }); G({ "checkout", "-q", "work/1010-two" })
+rc, o, e = judge_with(GUARD)
+check("ONE QUERY: a ref BASE already contains takes nothing, though our change is behind it",
+    not text.contains(o .. e, "taken-by:work/9995-scnd"), "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+G({ "branch", "-q", "-f", "base", base_was })
+
+GL({ "push", "-q", "origin", "--delete", "work/9995-scnd" })
+rc, o, e = judge_with(GUARD)
+check("SECOND-TAKEN (control): with neither removed item taken, the same change is paid",
+    rc == 0 and grep(o, [[^carried:shell-to-lua:paid:scripts/(check-x|test-z)\.sh$]]) ~= nil and not text.contains(o, "paid-but-taken-by"),
+    "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+-- AMENDED (2911-fmid): our pushed ref holds the commit we have since amended, so
+-- it has a deletion HEAD lacks. It is ours by name, and takes nothing from us.
+G({ "push", "-q", "origin", "work/1010-two" }); G({ "commit", "-q", "--amend", "-m", "the same port, amended after the push" })
+rc, o, e = judge_with(GUARD)
+check("AMENDED: our own pushed ref, rewritten since, does not take the item we pay",
+    rc == 0 and grep(o, [[^carried:shell-to-lua:paid:]]) ~= nil and not text.contains(o .. e, "taken-by:work/1010-two"),
+    "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+G({ "checkout", "-q", "base" }); G({ "reset", "-q", "--hard", base_before })
 G({ "checkout", "-q", "base" })
 G({ "remote", "remove", "origin" })
+
+-- 19-21. FORGE-HELPER-SHELL (2049-74tx, openspec forge-lua-helpers D4): a
+-- second backlog counted by the same guard. Items are the external commands at
+-- command positions in images/default/lib-*.sh; a comment and an `echo grep`
+-- argument are not items.
+-- RETIRED / RENAMED (2219-crmv): deleting a top-level scripts/*.sh OUTSIDE
+-- the population (a wrapper or tombstone) pays; a rename does not.
+G({ "checkout", "-q", "base" }); G({ "checkout", "-q", "-B", "retirebase", "base" })
+write("scripts/tool-old.sh", "#!/usr/bin/env bash\necho retired >&2\nexit 0\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "an uncounted script" })
+G({ "checkout", "-q", "-B", "work/1008-rtrd", "retirebase" })
+G({ "rm", "-q", "scripts/tool-old.sh" })
+write("scripts/check-x.sh", n_lines("x", 10) .. "echo r\n") -- its caller, in the area: the change is due
+G({ "add", "-A" }); G({ "commit", "-qm", "retire an uncounted script" })
+rc, o = judge(true, "retirebase")
+check("RETIRED: deleting an uncounted scripts/*.sh pays at landing with no waiver (2219-crmv)",
+    rc == 0 and has_line(o, "carried:shell-to-lua:paid:retired-uncounted:scripts/tool-old.sh"),
+    "rc=" .. rc .. " out=[" .. o .. "]")
+G({ "checkout", "-q", "-B", "work/1009-rnmd", "retirebase" })
+G({ "mv", "scripts/tool-old.sh", "scripts/tool-new.sh" })
+write("scripts/check-x.sh", n_lines("x", 10) .. "echo r\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "rename an uncounted script" })
+rc, o = judge(true, "retirebase")
+check("RENAMED: a rename of an uncounted scripts/*.sh pays nothing and is refused at landing as silent",
+    rc == 1 and has_line(o, "violation:carried:shell-to-lua:silent") and not o:find(":paid:", 1, true),
+    "rc=" .. rc .. " out=[" .. o .. "]")
+
+G({ "checkout", "-q", "base" }); G({ "checkout", "-q", "-B", "helperbase", "base" })
+fs.mkdir(REL .. "/images"); fs.mkdir(REL .. "/images/default")
+write("methodology/convergence.yaml", fs.read(REL .. "/methodology/convergence.yaml") .. table.concat({
+    "    - name: forge-helper-shell",
+    "      stage: advisory",
+    "      area:",
+    "        - images/default/lib-*.sh",
+    "      population:",
+    "        - images/default/lib-*.sh", "" }, "\n"))
+write("images/default/lib-a.sh", "v=$(sed -n p f | tr a b)\ngit log -1\n# grep in a comment\necho grep\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "helper base" })
+rc, o = judge(false, "helperbase")
+check("HELPER COUNTER: three shell-outs (sed, tr, git) count; a comment and an echo argument do not",
+    rc == 0 and text.contains(o, "forge-helper-shell:3") and has_line(o, "carried:forge-helper-shell:not-due"),
+    "rc=" .. rc .. " out=[" .. o .. "]")
+G({ "checkout", "-q", "-B", "work/1006-hlpr", "helperbase" })
+write("images/default/lib-a.sh", "v=$(tillandsias-plan script run --helper lua/a.lua)\ngit log -1\n# grep in a comment\necho grep\n")
+G({ "commit", "-qam", "port the sed|tr pipe of lib-a to Lua" })
+rc, o = judge(true, "helperbase")
+check("HELPER PAID: removing a helper's sed|tr pipe pays forge-helper-shell and lowers its counter",
+    rc == 0 and grep(o, [[^carried:forge-helper-shell:paid:images/default/lib-a\.sh:(sed|tr):1$]]) ~= nil
+        and text.contains(o, "forge-helper-shell:1"),
+    "rc=" .. rc .. " out=[" .. o .. "]")
+G({ "checkout", "-q", "-B", "work/1007-hlpd", "helperbase" })
+write("images/default/lib-a.sh", "v=$(sed -n p f | tr a b)\ngit log -1 | cut -c1-7\n")
+G({ "commit", "-qam", "a helper edit that adds a cut" })
+rc, o = judge(true, "helperbase")
+check("HELPER ADVISORY: a helper edit that pays nothing is due but, advisory, still lands (exit 0)",
+    rc == 0 and grep(o, [[^carried:forge-helper-shell:due:]]) ~= nil and not text.contains(o, "violation:"),
+    "rc=" .. rc .. " out=[" .. o .. "]")
+-- 2748-zf5g: a command after a reserved word is still a fork. Before the fix
+-- every line below read as zero (the segment's first word was the keyword),
+-- so `if ! grep` hid a grep and a port that moved a fork behind one booked a
+-- drain that never happened. Eight forks, one per form, plus an echo argument
+-- that must stay uncounted: 3 (lib-a) + 8 = 11.
+G({ "checkout", "-q", "-B", "work/1010-rsvd", "helperbase" })
+write("images/default/lib-b.sh", table.concat({
+    "if ! grep -q x <<<\"$y\"; then cat f; fi",
+    "elif tail -n1 f; then :",
+    "while sort f; do cut -f1 f; done",
+    "until uniq f; do :; done",
+    "else wc -l f",
+    "time head -1 f",
+    "if echo grep; then :; fi", "" }, "\n"))
+G({ "add", "-A" }); G({ "commit", "-qm", "helper forks behind reserved words" })
+rc, o = judge(false, "work/1010-rsvd")
+check("HELPER RESERVED: a fork after if/!/elif/while/until/then/do/else/time counts (8), an echo argument does not (2748-zf5g)",
+    rc == 0 and text.contains(o, "forge-helper-shell:11"),
+    "rc=" .. rc .. " out=[" .. o .. "]")
+G({ "checkout", "-q", "base" })
+
+-- 2524-mbnd. A base whose backlog names a module table: module A holds check-x
+-- and the uncounted tool-a, module B the smaller check-y, module C one script
+-- over the ceiling. check-w and test-z are in no module.
+G({ "checkout", "-q", "-B", "modbase", "base" })
+local conv = fs.read(REL .. "/methodology/convergence.yaml"):gsub("\r", "") -- autocrlf checkout
+write("methodology/convergence.yaml", (conv:gsub("    %- name: shell%-to%-lua\n", "%0      module_table: plan/modules.md\n", 1)))
+fs.mkdir(REL .. "/plan"); fs.mkdir(REL .. "/scripts/lua")
+write("plan/modules.md", table.concat({
+    "## Per-module table", "",
+    "### a (4): MODULE-BOUND=3, KEEP-SHELL=1", "",
+    "| script | lines | churn | refs | class |", "|---|---|---|---|---|",
+    "| scripts/check-x.sh | 10 | 1 | 1 | MODULE-BOUND |",
+    "| scripts/tool-a.sh | 5 | 1 | 1 | MODULE-BOUND |",
+    "| scripts/check-ported.sh | 5 | 1 | 1 | MODULE-BOUND |",
+    "| scripts/keep-a.sh | 1 | 1 | 1 | KEEP-SHELL |", "",
+    "### b (1): MODULE-BOUND=1", "",
+    "| scripts/check-y.sh | 4 | 1 | 1 | MODULE-BOUND |", "",
+    "### c (1): MODULE-BOUND=1", "",
+    "| scripts/audit-x.sh | 160 | 1 | 1 | MODULE-BOUND |", "",
+    "### d (2): MIGRATE-NOW=1, MODULE-BOUND=1", "",
+    "| scripts/big-queue.sh | 200 | 1 | 1 | MIGRATE-NOW |",
+    "| scripts/hooks/nested.sh | 5 | 1 | 1 | MODULE-BOUND |", "" }, "\n"))
+fs.mkdir(REL .. "/scripts/hooks")
+write("scripts/big-queue.sh", n_lines("q", 200))
+write("scripts/hooks/nested.sh", n_lines("h", 5))
+write("scripts/tool-a.sh", n_lines("t", 5))
+write("scripts/keep-a.sh", n_lines("k", 1))
+write("scripts/lua/check-ported.lua", 'verdict.ok("ported")\n')
+G({ "add", "-A" }); G({ "commit", "-qm", "a module table" })
+local function module_change(ref, path, body)
+    G({ "checkout", "-q", "-B", ref, "modbase" })
+    write(path, body)
+    G({ "add", "-A" }); G({ "commit", "-qm", "touch " .. path })
+end
+-- Every order modulo five, so no pick is missed.
+local offered, stray = {}, ""
+for i = 2000, 2004 do
+    module_change("work/" .. i .. "-moda", "scripts/lua/test-check-x.lua", 'verdict.ok("x")\n')
+    rc, o, e = judge(false, "modbase")
+    offered[o:match("carried:shell%-to%-lua:due:(%S+)") or "none"] = true
+    for _, f in ipairs({ "check-y.sh", "check-w.sh", "test-z.sh", "keep-a.sh" }) do
+        if (o .. e):find(f, 1, true) then stray = stray .. " " .. f end
+    end
+end
+check("MODULE: a change to module A is offered A's scripts and never one of another module",
+    offered["scripts/check-x.sh"] and offered["scripts/tool-a.sh"] and not offered["none"] and stray == "",
+    "strays:" .. stray .. " last out=[" .. o .. "] err=[" .. e .. "]")
+rc, o = judge(true, "modbase")
+check("MODULE SILENT: a change to module A that pays nothing is still refused at landing",
+    rc == 1 and has_line(o, "violation:carried:shell-to-lua:silent"), "rc=" .. rc .. " out=[" .. o .. "]")
+module_change("work/2010-port", "scripts/lua/check-ported.lua", 'verdict.ok("ported", 1)\n')
+rc, o = judge(true, "modbase")
+check("MODULE PORT: the Lua port of a listed script is in its module",
+    rc == 1 and has_line(o, "violation:carried:shell-to-lua:silent"), "rc=" .. rc .. " out=[" .. o .. "]")
+for _, c in ipairs({ { "no module", "scripts/check-w.sh", n_lines("w", 7) },
+    { "a module with nothing small left", "scripts/lua/test-audit-x.lua", 'verdict.ok("a")\n' },
+    { "a KEEP-SHELL script", "scripts/keep-a.sh", n_lines("k", 2) } }) do
+    module_change("work/2011-none", c[2], c[3])
+    rc, o, e = judge(true, "modbase")
+    check("MODULE NOTHING: a change to " .. c[1] .. " owes nothing at landing",
+        rc == 0 and has_line(o, "carried:shell-to-lua:not-due") and not e:find("Carried-Waiver", 1, true),
+        "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+end
+for _, c in ipairs({ { "outside the area and over the ceiling", "scripts/big-queue.sh", 201 },
+    { "in the area and over the ceiling", "scripts/audit-x.sh", 161 }, { "small", "scripts/check-x.sh", 11 },
+    { "below scripts/", "scripts/hooks/nested.sh", 6 } }) do
+    module_change("work/2014-edit", c[2], n_lines("e", c[3]))
+    rc, o, e = judge(true, "modbase")
+    local due = has_line(o, "carried:shell-to-lua:due:" .. c[2] .. " (" .. c[3] .. " lines)")
+        and has_line(o, "violation:carried:shell-to-lua:silent") and has_line(e, "Carried-Waiver: shell-to-lua <reason>")
+    G({ "commit", "-q", "--allow-empty", "-m", "waive", "-m", "Carried-Waiver: shell-to-lua too-big:" .. c[2] })
+    local wrc = judge(true, "modbase")
+    check("MODULE EDITED: a listed script " .. c[1] .. " owes its own port, and a waiver clears it",
+        rc == 1 and due and wrc == 0, "rc=" .. rc .. " waived rc=" .. wrc .. " out=[" .. o .. "] err=[" .. e .. "]")
+end
+module_change("work/2015-nest", "scripts/lua/nested.lua", 'verdict.ok("n")\n')
+G({ "rm", "-q", "scripts/hooks/nested.sh" }); G({ "commit", "-qm", "port nested" })
+rc, o = judge(true, "modbase")
+check("MODULE EDITED PAID: porting a listed script below scripts/ pays",
+    rc == 0 and has_line(o, "carried:shell-to-lua:paid:retired-listed:scripts/hooks/nested.sh"), "rc=" .. rc .. " out=[" .. o .. "]")
+module_change("work/2016-ren", "scripts/hooks/renamed.sh", n_lines("h", 5))
+G({ "rm", "-q", "scripts/hooks/nested.sh" }); G({ "commit", "-qm", "rename nested" })
+rc, o = judge(true, "modbase")
+check("MODULE EDITED RENAMED: renaming one does not pay", not o:find(":paid:", 1, true), "rc=" .. rc .. " out=[" .. o .. "]")
+module_change("work/2012-paid", "scripts/lua/tool-a.lua", 'verdict.ok("a")\n')
+G({ "rm", "-q", "scripts/tool-a.sh" }); G({ "commit", "-qm", "retire tool-a" })
+rc, o = judge(true, "modbase")
+check("MODULE PAID: porting an offered script the counter does not count pays",
+    rc == 0 and has_line(o, "carried:shell-to-lua:paid:retired-uncounted:scripts/tool-a.sh"), "rc=" .. rc .. " out=[" .. o .. "]")
+module_change("work/2013-wvr", "scripts/check-x.sh", n_lines("x", 11))
+G({ "commit", "-q", "--allow-empty", "-m", "waive", "-m", "Carried-Waiver: shell-to-lua too-big:scripts/tool-a.sh:5" })
+write("crates/a.rs", "fn main() { let _ = 1; }\n"); G({ "commit", "-qam", "a later commit with no trailer" })
+rc, o = judge(true, "modbase")
+check("MODULE WAIVER: a trailer on a commit that is not HEAD counts",
+    rc == 0 and has_line(o, "carried:shell-to-lua:waived:too-big:scripts/tool-a.sh:5"), "rc=" .. rc .. " out=[" .. o .. "]")
+G({ "checkout", "-q", "base" })
 
 run({ "rm", "-rf", R })
 

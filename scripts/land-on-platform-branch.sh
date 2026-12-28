@@ -273,7 +273,7 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     # before the gate — the only window that cannot race. A .step file's
     # numeric prefix is chosen at authoring time; the integrate above can
     # bring in another host's step with the same prefix, and the gate's own
-    # fixture (test-gate-step-append-no-conflict.sh, arm 7) then refuses the
+    # fixture (test-gate-step-append-no-conflict.lua, arm 7) then refuses the
     # tree after the full gate has run. MEASURED 2026-09-13 (lenovinha): 215,
     # 255 and 280 collided, the last one after following the "pick it after
     # the integrate" advice exactly; each cost a full re-gate. The allocator
@@ -294,7 +294,7 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
             *) printf '%s\n' "$_alloc_out" | sed "s/^/land: attempt $attempt — /" ;;
         esac
         if [ "$_alloc_rc" -ne 0 ]; then
-            echo "refused:land:gate-step-prefix — $(printf '%s\n' "$_alloc_out" | grep -m1 '^refused:' || printf '%s\n' "$_alloc_out" | tail -1)" >&2
+            echo "refused:land:gate-step-prefix — $(grep -m1 '^refused:' <<<"$_alloc_out" || tail -1 <<<"$_alloc_out")" >&2
             _afford "scripts/allocate-gate-step-prefix.sh could not keep this push's new gate step at a free prefix" \
                 "renumber the step by hand into a free prefix (scripts/gate-steps.d/README.md), commit, then re-run"
             exit 8
@@ -305,17 +305,24 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     # gate compiles the macOS tray as STUBS and cannot lint it (measured: a
     # Linux clippy for aarch64-apple-darwin dies in ring's build script), so a
     # relayed useless_format reddened trunk for every Mac. The check requires
-    # an attestation from scripts/attest-native-lint.sh for the exact content
+    # an attestation from scripts/lua/attest-native-lint.lua for the exact content
     # being landed, and its verdict says it was attested, not re-run here.
-    if [ -f scripts/check-native-lint-attested.sh ]; then
+    if [ -f scripts/lua/check-native-lint-attested.lua ]; then
         _nl_rc=0
-        _nl_out="$(bash scripts/check-native-lint-attested.sh --base "origin/$BRANCH" 2>&1)" || _nl_rc=$?
+        # Lua since 2710-7mu4: no plan binary is a refusal (rc 3), never a pass.
+        _nl_plan="$(cd "$ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _nl_plan=""
+        case "$_nl_plan" in ""|/*) ;; *) _nl_plan="$ROOT/${_nl_plan#./}" ;; esac
+        if [ -z "$_nl_plan" ]; then
+            _nl_out="could-not-run:native-lint:no-plan-binary"; _nl_rc=3
+        else
+            _nl_out="$("$_nl_plan" script run scripts/lua/check-native-lint-attested.lua -- --base "origin/$BRANCH" 2>&1)" || _nl_rc=$?
+        fi
         printf '%s\n' "$_nl_out" | sed "s/^/land: attempt $attempt — /"
         if [ "$_nl_rc" -ne 0 ]; then
-            _nl_verdict="$(grep -m1 '^refused:' <<<"$_nl_out")" || _nl_verdict="$_nl_out"
+            _nl_verdict="$(grep -m1 -E '^(refused|could-not-run):' <<<"$_nl_out")" || _nl_verdict="$_nl_out"
             echo "refused:land:native-lint — ${_nl_verdict%%$'\n'*}" >&2
             _afford "this change touches a cfg-gated platform crate that this gate cannot lint, and no host attested a native lint of this content (1235-rfub)" \
-                "on the crate's platform, run scripts/attest-native-lint.sh on this ref, push it, then re-run; with no such host awake the land waits, or re-run with TILLANDSIAS_NATIVE_LINT_UNATTESTED=\"<reason>\" to land it as debt recorded on the landed history"
+                "on the crate's platform, run tillandsias-plan script run scripts/lua/attest-native-lint.lua on this ref, push it, then re-run; with no such host awake the land waits, or re-run with TILLANDSIAS_NATIVE_LINT_UNATTESTED=\"<reason>\" to land it as debt recorded on the landed history"
             exit 9
         fi
         # The named override: land, but write the debt into the landed history.
@@ -587,7 +594,14 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     # above). An advisory inside the gate is silent on exactly those lands, and
     # adoption is the common case for a plan-only or re-attempted land. Before
     # the push is the one point every land passes through.
-    bash "$ROOT/scripts/check-unrunnable-platform-arms.sh" --base "origin/$BRANCH" || true
+    # ORDER 2118-9mk4: the advisory is scripts/lua/check-unrunnable-platform-arms.lua.
+    _ura_bin="$(cd "$ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _ura_bin=""
+    case "$_ura_bin" in ./*) _ura_bin="$ROOT/${_ura_bin#./}" ;; esac
+    if [ -n "$_ura_bin" ]; then
+        (cd "$ROOT" && "$_ura_bin" script run scripts/lua/check-unrunnable-platform-arms.lua -- --base "origin/$BRANCH") || true
+    else
+        echo "skipped:unrunnable-platform-arms:no-plan-binary" >&2
+    fi
 
     # ORDER 1201-9it2 — and this is the SIBLING of the block above, not a
     # duplicate of it. They answer different questions and a change can trip
@@ -611,15 +625,16 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     # problem, which is unmeasurable once it starts because the evidence of a
     # bypass is the absence of a run.
     #
-    # NO NEW MACHINERY: scripts/litmus-covering-specs.sh is 748-tkjx's own
+    # NO NEW MACHINERY: scripts/lua/litmus-covering-specs.lua is 748-tkjx's own
     # reverse map, built for exactly this question. Only the asking was missing.
     # Counterfactual against real history rather than a chosen input: for
     # 4fc7be930's changed paths it names litmus:guest-container-metrics-wire-shape,
     # the arm that was actually red.
-    if [ -x "$ROOT/scripts/litmus-covering-specs.sh" ]; then
+    _lcs_bin="$(cd "$ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _lcs_bin=""
+    if [ -n "$_lcs_bin" ] && [ -f "$ROOT/scripts/lua/litmus-covering-specs.lua" ]; then
         _lcs_changed="$(git diff --name-only "origin/$BRANCH...HEAD" 2>/dev/null)"
         if [ -n "$_lcs_changed" ]; then
-            _lcs_out="$(printf '%s\n' "$_lcs_changed" | xargs -r bash "$ROOT/scripts/litmus-covering-specs.sh" 2>/dev/null)" || true
+            _lcs_out="$(printf '%s\n' "$_lcs_changed" | xargs -r "$_lcs_bin" script run "$ROOT/scripts/lua/litmus-covering-specs.lua" -- 2>/dev/null)" || true
             _lcs_specs="$(printf '%s\n' "$_lcs_out" | awk -F'\t' '$2 ~ /^spec:/ {print $2}' | sort -u | grep -c . || true)"
             if [ "${_lcs_specs:-0}" -gt 0 ]; then
                 echo "land: NOTICE — ${_lcs_specs} litmus spec(s) assert on the files you are pushing, and ./build.sh --check ran NONE of them (748-tkjx, 1201-9it2):"
@@ -722,11 +737,13 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     # moment that cleared seconds later — a whole gated cycle for a blip. A
     # real expiry fails twice and refuses exactly as before; the retry never
     # runs a gh auth command (1025-a896). The delay is overridable so the
-    # fixture (scripts/test-land-auth-retry.sh) does not wait.
+    # fixture (scripts/lua/test-land-auth-retry.lua) does not wait.
     _auth_retried=0
+    # LANGUAGE=en (2281-amjg): the verdicts below match git's English. Not LC_ALL=C:
+    # the push runs the hooks, and their character handling must not change.
     while :; do
     if [ -n "$_bounder" ]; then
-        "$_bounder" "$_push_timeout" git push origin "HEAD:refs/heads/$BRANCH" > "$_plog" 2>&1
+        LANGUAGE=en "$_bounder" "$_push_timeout" git push origin "HEAD:refs/heads/$BRANCH" > "$_plog" 2>&1
         rc=$?
     else
         # No coreutils timeout (some macOS hosts without gnu-coreutils): do not
@@ -739,7 +756,7 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
         # better than silence, but it is not a fix, and the packet says so.
         echo "land: warn — no 'timeout' or 'gtimeout' found; push is UNBOUNDED on this host (1131-iax2)" >&2
         echo "land:        install GNU coreutils to bound it: brew install coreutils" >&2
-        git push origin "HEAD:refs/heads/$BRANCH" > "$_plog" 2>&1
+        LANGUAGE=en git push origin "HEAD:refs/heads/$BRANCH" > "$_plog" 2>&1
         rc=$?
     fi
     if [ "$rc" -ne 0 ] && [ "$_auth_retried" -eq 0 ] \
@@ -802,7 +819,7 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
         rm -f "$_plog"; exit 7
     fi
     # END ORDER 1131-iax2 push bound — this marker is load-bearing: the mutation
-    # control in test-land-push-bounded.sh strips from the ORDER banner to here
+    # control in test-land-push-bounded.lua strips from the ORDER banner to here
     # to rebuild the pre-fix (unbounded) push. If it moves, that arm refuses to
     # prove anything rather than passing vacuously.
     if [ "$rc" -ne 0 ]; then

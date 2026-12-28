@@ -177,12 +177,12 @@ pub(crate) fn mcp_socket_base_dir_from(xdg: Option<String>) -> PathBuf {
             if run_user.is_dir() && std::fs::create_dir_all(run_user.join("tillandsias")).is_ok() {
                 run_user
             } else {
-                std::env::temp_dir().join("tillandsias-embedded")
+                crate::embedded_fallback_base()
             }
         }
         #[cfg(not(unix))]
         {
-            std::env::temp_dir().join("tillandsias-embedded")
+            crate::embedded_fallback_base()
         }
     };
     runtime_dir.join("tillandsias/mcp")
@@ -364,6 +364,16 @@ pub(crate) fn handle_mcp_jsonrpc(
     handle_mcp_jsonrpc_streaming(project_label, instance, req, browser, rt, &mut |_| {})
 }
 
+/// Launch this project's studio container (building its image on first use).
+fn studio_launch(rt: &tokio::runtime::Handle, project: &str, debug: bool) -> Result<(), String> {
+    let client = tillandsias_podman::PodmanClient::new();
+    let plan = crate::imagegen_studio::plan_explicit(&tillandsias_core::cache_root::cache_root());
+    let version = crate::VERSION.trim();
+    rt.block_on(crate::imagegen_studio::start(
+        &client, &plan, project, version, debug,
+    ))
+}
+
 /// [`handle_mcp_jsonrpc`] with a sink for lines sent BEFORE the response on
 /// the same stream: the MCP `notifications/progress` of a long tool
 /// (image.generate, 1874-kkrc). Events, not polling.
@@ -386,7 +396,8 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
         "initialize" => serde_json::json!({
             "result": {
                 "protocolVersion": "2024-11-05",
-                "capabilities": { "tools": {} },
+                // 2693-zfgk: CAP is served as a subscribable resource.
+                "capabilities": { "tools": {}, "resources": { "subscribe": true } },
                 "serverInfo": {
                     "name": "tillandsias-host-services",
                     // 1993-cver: the release version, from VERSION.
@@ -464,14 +475,54 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                 // forge's `flutter` shim polls it and shows the progress.
                 serde_json::json!({
                     "name": "toolchain.prepare",
-                    "description": "Prepare an opt-in toolchain for this lane. STARTS a one-time build of the shared toolchain image (flutter) beside the forge. Never blocks: returns state ready, preparing (with retry_after_s, and while it builds the step and elapsed seconds) or failed. Preparing is not an error: call again after retry_after_s. force: true rebuilds an image whose last build failed now. The forge's `flutter` command calls this for you.",
+                    "description": "Prepare an opt-in toolchain for this lane. STARTS a one-time build of the shared toolchain image beside the forge: flutter, lean (Lean 4 with lake and lean-lsp-mcp) or blender (Blender 5.3 as the bpy module). Never blocks: returns state ready, preparing (with retry_after_s, and while it builds the step and elapsed seconds) or failed. Preparing is not an error: call again after retry_after_s. force: true rebuilds an image whose last build failed now. The forge's `flutter`, `lean`, `lake`, `lean-mcp` and `blender-python` commands call this for you.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "toolchain": { "type": "string", "enum": ["flutter"] },
+                            "toolchain": { "type": "string", "enum": ["flutter", "lean", "blender"] },
                             "force": { "type": "boolean", "default": false }
                         },
                         "required": ["toolchain"]
+                    }
+                }),
+                // 3040-3hhg: project-declared long-lived services.
+                serde_json::json!({
+                    "name": "services.ensure",
+                    "description": "Start a long-lived service this project declares in its committed .tillandsias/config.toml ([[services]]: name, toolchain, command, port, memory_mib), unless it already runs, and wait (at most 120 s) until its port accepts. It runs beside this forge in the toolchain image, on THIS forge's loopback only, with its own memory budget, and is restarted when it exits and removed when the forge exits. Returns state running with endpoint 127.0.0.1:<port>, or not-ready with the log tail; a service that exits first is reported at once with first_error, its first stderr line. Build a service binary static (Rust: RUSTFLAGS=\"-C target-feature=+crt-static\" cargo build --target x86_64-unknown-linux-gnu) or inside the toolchain image: a dynamic one built in this forge needs a newer glibc than the toolchain image has (GLIBC_2.39 not found). A static binary cannot resolve host names, so bind and connect by IP (127.0.0.1); the service gets TILLANDSIAS_INFERENCE_URL and TILLANDSIAS_PROXY_URL, IP URLs the host resolved at start, for the enclave endpoints. runtime_busy with retry_after_s means the host lacks the memory now.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": { "name": { "type": "string" } },
+                        "required": ["name"]
+                    }
+                }),
+                serde_json::json!({
+                    "name": "services.status",
+                    "description": "The state of a declared service (running, not-ready, restarting or stopped), its endpoint and budget. Starts nothing.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": { "name": { "type": "string" } },
+                        "required": ["name"]
+                    }
+                }),
+                serde_json::json!({
+                    "name": "services.stop",
+                    "description": "Stop a declared service and release its memory budget. services.ensure starts it again.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": { "name": { "type": "string" } },
+                        "required": ["name"]
+                    }
+                }),
+                serde_json::json!({
+                    "name": "services.logs",
+                    "description": "The last lines of a declared service's output (stdout and stderr). Starts nothing.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "lines": { "type": "integer", "minimum": 1, "maximum": 500, "default": 100 }
+                        },
+                        "required": ["name"]
                     }
                 }),
             ];
@@ -487,10 +538,15 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
             tools.push(crate::studio_tool::models_descriptor());
             // 1969-cfyt: the studio appliance, started on demand.
             tools.extend(crate::imagegen_studio::tool_descriptors());
+            // 2055-grzz: the audio studio appliance's tools, beside it.
+            tools.extend(crate::audio_studio::tool_descriptors());
             // 1956-26qh: the GPU-free family contract checker, beside it.
             tools.push(validate_family_descriptor());
             // 1957-emar: the GPU arbiter's status and unload, beside them.
             tools.extend(crate::gpu_queue::tool_descriptors());
+            // 2094-ay52 / 2095-kgdj: the admission queue and watch.wait, with
+            // this host's class figures in their schemas.
+            tools.extend(crate::job_queue::live::descriptors());
             // 1959-xsy5 (D12): the GPU-free pixel finish, beside it.
             tools.push(crate::pixel_finish::descriptor());
             // 1959-xsy5 (D13): the review contact sheet, beside it.
@@ -539,6 +595,30 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                         lane_freshness(build_identity(), installed_build_identity().as_deref())
                     )
                 });
+                if let Some(id) = req.get("id") {
+                    resp["id"] = id.clone();
+                }
+                return Some(resp);
+            }
+            // 2094-ay52 / 2095-kgdj: the lane is the socket's identity, never an
+            // argument. A refusal is a tool result with isError, in one shape.
+            if crate::job_queue::is_tool(tool_name) {
+                let empty = serde_json::json!({});
+                let arguments = req["params"].get("arguments").unwrap_or(&empty);
+                let result = match crate::job_queue::live::call(
+                    project_label,
+                    instance,
+                    tool_name,
+                    arguments,
+                ) {
+                    Ok(v) => tillandsias_browser_mcp::framing::tool_result_content(v),
+                    Err(refusal) => {
+                        let mut r = tillandsias_browser_mcp::framing::tool_result_content(refusal);
+                        r["isError"] = serde_json::json!(true);
+                        r
+                    }
+                };
+                let mut resp = serde_json::json!({ "jsonrpc": "2.0", "result": result });
                 if let Some(id) = req.get("id") {
                     resp["id"] = id.clone();
                 }
@@ -711,6 +791,22 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                         }),
                     }
                 }
+                // 2055-grzz: one audio studio call, one appliance container;
+                // 2068-eeti: audio.separate goes through the licence gate first.
+                "audio.transform" | "audio.detect_glitches" | "audio.separate" => {
+                    let empty = serde_json::json!({});
+                    let arguments = req["params"].get("arguments").unwrap_or(&empty);
+                    match crate::audio_studio::call(tool_name, project_label, instance, arguments)
+                        .unwrap_or_else(|| Err(format!("unknown tool {tool_name}")))
+                    {
+                        Ok(result) => serde_json::json!({
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(result)
+                        }),
+                        Err(e) => serde_json::json!({
+                            "error": { "code": -32000, "message": e }
+                        }),
+                    }
+                }
                 // 2002-stjb: queue a run as a job; read its ticket.
                 "studio.queue_workflow" | "studio.job_status" => {
                     let empty = serde_json::json!({});
@@ -731,35 +827,29 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                 }
                 // 1969-cfyt: the forge agent starts the studio on demand.
                 "studio.start" => {
-                    let version = crate::VERSION.trim();
-                    match crate::imagegen_studio::start_on_demand(
+                    let (project, handle) = (project_label.to_string(), rt.handle().clone());
+                    match crate::imagegen_studio::start_or_preparing(
+                        &crate::imagegen_studio::STARTS,
                         project_label,
-                        &|| crate::imagegen_studio::is_running(project_label),
-                        &mut || {
-                            let client = tillandsias_podman::PodmanClient::new();
-                            let plan = crate::imagegen_studio::plan_explicit(
-                                &tillandsias_core::cache_root::cache_root(),
-                            );
-                            rt.block_on(crate::imagegen_studio::start(
-                                &client,
-                                &plan,
-                                project_label,
-                                version,
-                                debug,
-                            ))
+                        crate::imagegen_studio::START_HOLD,
+                        move || {
+                            let mut result = crate::imagegen_studio::start_on_demand(
+                                &project,
+                                &|| crate::imagegen_studio::is_running(&project),
+                                &mut || studio_launch(&handle, &project, debug),
+                                &|| crate::imagegen_studio::probe_listening(&project),
+                            )?;
+                            // 1985-stdu: already running: connect this forge
+                            // and refresh the window route.
+                            if result["started"] == false {
+                                crate::imagegen_studio::reattach(&project, debug)?;
+                            }
+                            result["window_url"] =
+                                serde_json::json!(crate::imagegen_studio::window_url(&project));
+                            Ok(result)
                         },
-                        &|| crate::imagegen_studio::probe_listening(project_label),
-                    )
-                    .and_then(|mut result| {
-                        // 1985-stdu: already running: connect this forge
-                        // and refresh the window route.
-                        if result["started"] == false {
-                            crate::imagegen_studio::reattach(project_label, debug)?;
-                        }
-                        result["window_url"] =
-                            serde_json::json!(crate::imagegen_studio::window_url(project_label));
-                        Ok(result)
-                    }) {
+                        &|| crate::imagegen_studio::start_doing(project_label),
+                    ) {
                         Ok(result) => serde_json::json!({
                             "result": tillandsias_browser_mcp::framing::tool_result_content(result)
                         }),
@@ -782,42 +872,38 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                 }
                 // 1987-smnt: a fresh container reads the tray's current folder map.
                 "studio.restart" => {
-                    crate::imagegen_studio::stop(project_label);
-                    let version = crate::VERSION.trim();
-                    let client = tillandsias_podman::PodmanClient::new();
-                    let plan = crate::imagegen_studio::plan_explicit(
-                        &tillandsias_core::cache_root::cache_root(),
-                    );
-                    match rt
-                        .block_on(crate::imagegen_studio::start(
-                            &client,
-                            &plan,
-                            project_label,
-                            version,
-                            debug,
-                        ))
-                        .and_then(|()| {
-                            // 1990-stry: answer once ComfyUI listens again.
-                            crate::imagegen_studio::wait_until_listening(
-                                project_label,
-                                &|| crate::imagegen_studio::probe_listening(project_label),
-                                crate::imagegen_studio::LISTEN_BUDGET,
-                                crate::imagegen_studio::LISTEN_POLL,
-                            )
-                        })
-                        .map(|_| {
+                    let (project, handle) = (project_label.to_string(), rt.handle().clone());
+                    match crate::imagegen_studio::start_or_preparing(
+                        &crate::imagegen_studio::STARTS,
+                        project_label,
+                        crate::imagegen_studio::START_HOLD,
+                        move || {
+                            crate::imagegen_studio::stop(&project);
+                            studio_launch(&handle, &project, debug)
+                                // 1990-stry: answer once ComfyUI listens again.
+                                .and_then(|()| {
+                                    crate::imagegen_studio::wait_until_listening(
+                                        &project,
+                                        &|| crate::imagegen_studio::probe_listening(&project),
+                                        crate::imagegen_studio::LISTEN_BUDGET,
+                                        crate::imagegen_studio::LISTEN_POLL,
+                                    )
+                                })
+                                .map_err(|e| format!("studio_restart_failed: {e}"))?;
                             let mut v = crate::imagegen_studio::status_json(
-                                project_label,
-                                crate::imagegen_studio::is_running(project_label),
+                                &project,
+                                crate::imagegen_studio::is_running(&project),
                             );
                             v["restarted"] = serde_json::json!(true);
-                            v
-                        }) {
+                            Ok(v)
+                        },
+                        &|| crate::imagegen_studio::start_doing(project_label),
+                    ) {
                         Ok(result) => serde_json::json!({
                             "result": tillandsias_browser_mcp::framing::tool_result_content(result)
                         }),
                         Err(e) => serde_json::json!({
-                            "error": { "code": -32000, "message": format!("studio_restart_failed: {e}") }
+                            "error": { "code": -32000, "message": e }
                         }),
                     }
                 }
@@ -828,6 +914,25 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                             crate::imagegen_studio::status_json(project_label, running)
                         )
                     })
+                }
+                // 2568-ghcn: load advice, per lane (the back-off is the lane's);
+                // 2568-tyqn: the forecast, a dry run of it.
+                "gpu.load_advice" | "gpu.forecast" => {
+                    let empty = serde_json::json!({});
+                    let arguments = req["params"].get("arguments").unwrap_or(&empty);
+                    let answer = if tool_name == "gpu.forecast" {
+                        crate::gpu_queue::forecast(project_label, arguments)
+                    } else {
+                        crate::gpu_queue::load_advice(project_label, arguments)
+                    };
+                    match answer {
+                        Ok(result) => serde_json::json!({
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(result)
+                        }),
+                        Err(e) => serde_json::json!({
+                            "error": { "code": -32000, "message": e }
+                        }),
+                    }
                 }
                 // 1957-emar: GPU status and an unload routed through the arbiter.
                 "gpu.status" | "gpu.unload_model" => {
@@ -915,6 +1020,32 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                         crate::toolchain_exec::prepare(&req["params"]["arguments"], debug)
                     )
                 }),
+                "services.ensure" | "services.status" | "services.stop" | "services.logs" => {
+                    let name = args
+                        .and_then(|a| a.get("name"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    let lines = args
+                        .and_then(|a| a.get("lines"))
+                        .and_then(serde_json::Value::as_u64)
+                        .map_or(100, |n| u32::try_from(n).unwrap_or(500));
+                    let out = match tool_name {
+                        "services.ensure" => {
+                            crate::services::ensure(project_label, instance, name, debug)
+                        }
+                        "services.status" => crate::services::status(project_label, instance, name),
+                        "services.stop" => crate::services::stop(project_label, instance, name),
+                        _ => crate::services::service_logs(project_label, instance, name, lines),
+                    };
+                    match out {
+                        Ok(result) => serde_json::json!({
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(result)
+                        }),
+                        Err(e) => serde_json::json!({
+                            "error": { "code": -32000, "message": e }
+                        }),
+                    }
+                }
                 "preview.status" => {
                     match rt.block_on(crate::local_web_preview::status(project_label, instance)) {
                         Ok(result) => serde_json::json!({
@@ -1008,6 +1139,18 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                 }),
             }
         }
+        // 2693-zfgk (A2): the capability record as `forge-plan://capability`.
+        "resources/list" => serde_json::json!({ "result": { "resources": lane_resources() } }),
+        "resources/templates/list" => serde_json::json!({ "result": { "resourceTemplates": [] } }),
+        "resources/read" => read_lane_resource(req["params"]["uri"].as_str().unwrap_or("")),
+        // The subscription itself is held by the connection loop; a
+        // dispatcher without a connection just acknowledges.
+        "resources/subscribe" | "resources/unsubscribe" => match req["params"]["uri"].as_str() {
+            Some(uri) if lane_resource_known(uri) => serde_json::json!({ "result": {} }),
+            uri => serde_json::json!({
+                "error": { "code": -32002, "message": format!("Unknown resource: {}", uri.unwrap_or("")) }
+            }),
+        },
         other => serde_json::json!({
             "error": { "code": -32601, "message": format!("Method not found: {other}") }
         }),
@@ -1019,6 +1162,35 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
         resp["id"] = id.clone();
     }
     Some(resp)
+}
+
+/// 2693-zfgk: the resources this lane serves. Only the capability record,
+/// and only where it is built (a Linux host).
+fn lane_resources() -> Vec<serde_json::Value> {
+    #[cfg(target_os = "linux")]
+    {
+        vec![crate::capability::resource_descriptor()]
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
+fn lane_resource_known(uri: &str) -> bool {
+    lane_resources().iter().any(|r| r["uri"] == uri)
+}
+
+/// `resources/read`: the host CAP from the tray's cache, served unchanged to
+/// every forge (no per-forge adjustment yet), never residency or warmth.
+fn read_lane_resource(uri: &str) -> serde_json::Value {
+    #[cfg(target_os = "linux")]
+    if uri == crate::capability::RESOURCE_URI {
+        return crate::capability::read_resource(&crate::capability::cache_path(
+            std::env::var("XDG_RUNTIME_DIR").ok(),
+        ));
+    }
+    serde_json::json!({ "error": { "code": -32002, "message": format!("Unknown resource: {uri}") } })
 }
 
 /// Validate WEB-category calls before invoking the host lifecycle. This keeps
@@ -1276,6 +1448,8 @@ pub fn serve_mcp_connection(stream: UnixStream, identity: Option<LaneIdentity>) 
         &lane_instance,
         shared.clone(),
     ));
+    #[cfg(target_os = "linux")]
+    let mut cap_subscription: Option<crate::capability::Subscription> = None;
     let write_line = |line: &str| -> bool {
         let mut w = shared.lock().unwrap_or_else(|p| p.into_inner());
         w.write_all(format!("{line}\n").as_bytes()).is_ok()
@@ -1405,6 +1579,8 @@ pub fn serve_mcp_connection(stream: UnixStream, identity: Option<LaneIdentity>) 
                 // The exec session owns the stream from here: no notification
                 // may land between its frames.
                 drop(push_events.take());
+                #[cfg(target_os = "linux")]
+                drop(cap_subscription.take());
                 crate::toolchain_exec::serve_exec(
                     &project_label,
                     &identity.instance,
@@ -1414,6 +1590,23 @@ pub fn serve_mcp_connection(stream: UnixStream, identity: Option<LaneIdentity>) 
                     writer,
                 );
                 return;
+            }
+            // 2693-zfgk: cap_changed reaches this connection once it
+            // subscribes to forge-plan://capability; dropped on close.
+            #[cfg(target_os = "linux")]
+            Ok(req)
+                if (req["method"] == "resources/subscribe"
+                    || req["method"] == "resources/unsubscribe")
+                    && req["params"]["uri"] == crate::capability::RESOURCE_URI =>
+            {
+                if req["method"] == "resources/subscribe" {
+                    cap_subscription
+                        .get_or_insert_with(|| crate::capability::subscribe(shared.clone()));
+                } else {
+                    cap_subscription = None;
+                }
+                req.get("id")
+                    .map(|id| serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": {} }))
             }
             // 1971-mcpu: a panic inside one tool answers that call with a
             // typed error; it never closes the lane's connection.
@@ -1560,8 +1753,48 @@ type LaneWindows = (
 static LANE_WINDOWS: OnceLock<Mutex<std::collections::HashMap<LaneListenerKey, LaneWindows>>> =
     OnceLock::new();
 
+/// Order 1911-3gqy: how often the idle sweeper looks. A minute is noise next
+/// to the hour-scale idle limit.
+const WINDOW_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Order 1911-3gqy (spec:browser-window-timeout): close every lane's windows
+/// that passed their idle or absolute limit. Returns how many it closed.
+pub(crate) fn sweep_lane_windows() -> usize {
+    let lanes: Vec<LaneWindows> = match LANE_WINDOWS.get() {
+        Some(map) => map
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .cloned()
+            .collect(),
+        None => return 0,
+    };
+    lanes
+        .iter()
+        .map(|(windows, debounce)| {
+            tillandsias_browser_mcp::window_registry::sweep_timed_out(windows, debounce).len()
+        })
+        .sum()
+}
+
+/// Start the idle sweeper once, the first time any lane has a registry.
+fn start_window_sweeper() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("browser-window-sweeper".into())
+            .spawn(|| {
+                loop {
+                    std::thread::sleep(WINDOW_SWEEP_EVERY);
+                    sweep_lane_windows();
+                }
+            });
+    });
+}
+
 /// The window registry of lane `(project, instance)`, created on first use.
 pub(crate) fn lane_windows(project: &str, instance: &str) -> LaneWindows {
+    start_window_sweeper();
     let mut map = LANE_WINDOWS
         .get_or_init(|| Mutex::new(std::collections::HashMap::new()))
         .lock()
@@ -1629,9 +1862,86 @@ pub(crate) fn reserved_lane_from(value: Option<&str>) -> Option<LaneListenerKey>
 /// adoption tick binds the lane and rebinds it after any owner dies.
 pub(crate) const LANE_TRAY_MARKER: &str = "tray-owned";
 
-/// How often the tray's adoption tick looks for an unserved marked lane.
+/// How often the tray's adoption tick looked for an unserved marked lane, and
+/// still does when no file watcher can be set (2834-hr7z: the fallback only).
 #[cfg(feature = "tray")]
 pub(crate) const LANE_ADOPT_TICK: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// 2834-hr7z: with a watcher, the adoption pass also runs this often, for the
+/// one case no file event announces: a marked lane's OWNER dying (its socket
+/// stays and refuses). A minute, never faster, under the polling-cadence
+/// ruling; it was the 500 ms tick, the idle tray's second CPU cost.
+#[cfg(feature = "tray")]
+pub(crate) const LANE_ADOPT_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// 2834-hr7z: the adoption loop. Runs `adopt` when a lane's
+/// [`LANE_TRAY_MARKER`] is written under `base` (a launcher handing a lane to
+/// the tray), and every [`LANE_ADOPT_BACKSTOP`] for a dead owner. With no
+/// watcher it falls back to [`LANE_ADOPT_TICK`] and says so. Returns how many
+/// passes ran, for the test.
+///
+/// `stop` is read on each wake; a caller that must stop promptly sends on
+/// `wake_tx` after setting it. The tray's thread runs it with `|| false`.
+#[cfg(feature = "tray")]
+pub(crate) fn serve_lane_adoption(
+    base: &std::path::Path,
+    wake_tx: std::sync::mpsc::Sender<()>,
+    wake_rx: std::sync::mpsc::Receiver<()>,
+    stop: impl Fn() -> bool,
+    mut adopt: impl FnMut(),
+) -> u64 {
+    use notify::{EventKind, RecursiveMode, Watcher};
+    let _ = fs::create_dir_all(base);
+    let tx = wake_tx.clone();
+    let top = base.to_path_buf();
+    let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(ev) = res {
+            // A CHANGE to a marker, or a lane dir appearing. Not the socket a
+            // bind creates beside the marker, so a pass does not wake the next.
+            //
+            // The lane dir counts too because a recursive inotify watch on a
+            // NEW subdirectory is added only after its create event arrives:
+            // a launcher that makes the dir and writes the marker at once
+            // writes before the watch exists, and that event is lost (the
+            // first run of the arm below). The dir's own create is never
+            // lost, and the pass it wakes reads whatever marker is there.
+            let change = matches!(
+                ev.kind,
+                EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)
+            );
+            if change
+                && ev.paths.iter().any(|p| {
+                    p.file_name().is_some_and(|n| n == LANE_TRAY_MARKER)
+                        || p.parent() == Some(top.as_path())
+                })
+            {
+                let _ = tx.send(());
+            }
+        }
+    })
+    .and_then(|mut w| w.watch(base, RecursiveMode::Recursive).map(|()| w));
+    let wait = match &watcher {
+        Ok(_) => LANE_ADOPT_BACKSTOP,
+        Err(e) => {
+            warn!(error = %e, base = %base.display(),
+                "2834-hr7z: no lane-marker watcher; lane adoption falls back to the 500 ms tick");
+            LANE_ADOPT_TICK
+        }
+    };
+    let mut passes = 0;
+    loop {
+        let _ = wake_rx.recv_timeout(wait);
+        while wake_rx.try_recv().is_ok() {}
+        if stop() {
+            break;
+        }
+        adopt();
+        passes += 1;
+    }
+    drop(watcher);
+    drop(wake_tx);
+    passes
+}
 
 /// Hand lane `(project, instance)` to the tray (see [`LANE_TRAY_MARKER`]).
 #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
@@ -1738,8 +2048,56 @@ pub(crate) fn parse_version_line(out: &str) -> Option<String> {
 /// prints. `None` when either cannot be read.
 pub(crate) fn installed_build_identity() -> Option<String> {
     let path = crate::self_exe::for_other_process().ok()?;
-    let bytes = fs::read(&path).ok()?;
-    let out = std::process::Command::new(&path)
+    // 2834-hr7z: the lane-freshness tick asks this every minute, and the
+    // answer changes only when the binary does. Reading and hashing the whole
+    // binary and running its --version each minute was most of the idle
+    // tray's remaining CPU (21 of 31 ticks in 300 s), so it is cached on the
+    // file's size, mtime and inode: one stat a minute while nothing changes.
+    static CACHE: BuildIdCache = BuildIdCache::new();
+    CACHE.get(&path, compute_build_identity)
+}
+
+/// 2834-hr7z: one cached answer of an expensive function of a file, kept
+/// while the file's size, mtime and inode are unchanged. Unreadable
+/// metadata is never cached: it computes every time, as before.
+pub(crate) struct BuildIdCache {
+    last: Mutex<Option<(BuildIdKey, Option<String>)>>,
+}
+
+type BuildIdKey = (u64, Option<std::time::SystemTime>, u64);
+
+impl BuildIdCache {
+    pub(crate) const fn new() -> Self {
+        Self {
+            last: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn get(
+        &self,
+        path: &std::path::Path,
+        compute: impl FnOnce(&std::path::Path) -> Option<String>,
+    ) -> Option<String> {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(meta) = fs::metadata(path) else {
+            return compute(path);
+        };
+        let key = (meta.len(), meta.modified().ok(), meta.ino());
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((k, v)) = last.as_ref()
+            && *k == key
+        {
+            return v.clone();
+        }
+        let v = compute(path);
+        *last = Some((key, v.clone()));
+        v
+    }
+}
+
+fn compute_build_identity(path: &std::path::Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let out = std::process::Command::new(path)
         .arg("--version")
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -1839,6 +2197,52 @@ pub(crate) fn lane_server_build(socket: &std::path::Path) -> Result<String, Stri
         .as_str()
         .ok_or_else(|| format!("initialize reply carries no serverInfo: {}", line.trim()))?;
     Ok(format!("{version}+unknown"))
+}
+
+/// 2070-mtf9: the pid of the process listening on `socket`, from the
+/// kernel's peer credentials (captured at listen time). `None` when nothing
+/// accepts there. Linux reads SO_PEERCRED; darwin reads LOCAL_PEERPID
+/// (2107-pcrd: PeerCredentials is Linux-only, so trunk did not compile here).
+/// Any other unix answers `None`: the lane is reported without a pid.
+pub(crate) fn lane_listener_pid(socket: &std::path::Path) -> Option<i32> {
+    let stream = UnixStream::connect(socket).ok()?;
+    peer_pid(&stream)
+}
+
+#[cfg(target_os = "linux")]
+fn peer_pid(stream: &UnixStream) -> Option<i32> {
+    let creds =
+        nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::PeerCredentials).ok()?;
+    Some(creds.pid())
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn peer_pid(stream: &UnixStream) -> Option<i32> {
+    nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::LocalPeerPid).ok()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
+fn peer_pid(_stream: &UnixStream) -> Option<i32> {
+    None
+}
+
+/// `" (exe deleted)"` when a `/proc/<pid>/exe` link names a replaced binary.
+pub(crate) fn exe_note(exe_link: &str) -> &'static str {
+    if exe_link.ends_with(" (deleted)") {
+        " (exe deleted)"
+    } else {
+        ""
+    }
+}
+
+/// 2070-mtf9: who serves a lane, for an operator report: `pid N`, plus
+/// `(exe deleted)` when that process runs a binary an upgrade replaced.
+pub(crate) fn describe_lane_server(socket: &std::path::Path) -> Option<String> {
+    let pid = lane_listener_pid(socket)?;
+    let exe = fs::read_link(format!("/proc/{pid}/exe"))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Some(format!("pid {pid}{}", exe_note(&exe)))
 }
 
 /// 1961-8ats: the named refusal when a tray-marked lane is answered by a
@@ -2201,7 +2605,7 @@ esac
 
     /// Holds the podman seam and the env lock, and restores what it changed.
     struct Seams {
-        _podman: std::sync::MutexGuard<'static, ()>,
+        _podman: crate::runtime_assets::PodmanSeamLock,
         _env: std::sync::MutexGuard<'static, ()>,
         _dir: tempfile::TempDir,
         saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
@@ -2362,6 +2766,99 @@ esac
 
 #[cfg(test)]
 mod lane_adoption_tests {
+    /// 2834-hr7z, THE ARM. Lane adoption waits for a marker instead of
+    /// ticking: idle for 1 s it runs NO pass (the 500 ms tick ran one or two), and a
+    /// marker written under the base wakes it within 2 s. Red by mutation:
+    /// with the watcher's wait set back to LANE_ADOPT_TICK the idle count is 1.
+    #[cfg(feature = "tray")]
+    #[test]
+    fn lane_adoption_waits_for_a_marker_instead_of_ticking() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        use std::time::{Duration, Instant};
+        let t = tempfile::tempdir().unwrap();
+        let base = t.path().join("mcp");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waker = tx.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let adopted = Arc::new(AtomicU64::new(0));
+        let h = {
+            let (base, stop, adopted) = (base.clone(), Arc::clone(&stop), Arc::clone(&adopted));
+            std::thread::spawn(move || {
+                super::serve_lane_adoption(
+                    &base,
+                    tx,
+                    rx,
+                    move || stop.load(Ordering::SeqCst),
+                    move || {
+                        adopted.fetch_add(1, Ordering::SeqCst);
+                    },
+                )
+            })
+        };
+        std::thread::sleep(Duration::from_secs(1));
+        let idle = adopted.load(Ordering::SeqCst);
+
+        let lane = base.join("p-default");
+        std::fs::create_dir_all(&lane).unwrap();
+        std::fs::write(lane.join(super::LANE_TRAY_MARKER), "p\ndefault\n").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while adopted.load(Ordering::SeqCst) == idle && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let after_marker = adopted.load(Ordering::SeqCst);
+
+        stop.store(true, Ordering::SeqCst);
+        waker.send(()).unwrap();
+        h.join().unwrap();
+        assert_eq!(
+            idle, 0,
+            "lane adoption ran {idle} passes in 1 s idle; it should wait for a marker (2834-hr7z)"
+        );
+        assert!(
+            after_marker > idle,
+            "a written lane marker did not wake lane adoption within 2 s"
+        );
+    }
+
+    /// 2834-hr7z: the installed build identity is computed once per binary,
+    /// not once per lane-freshness tick. The expensive step (read, hash,
+    /// --version) runs again only when the file changes. Red by mutation:
+    /// a cache that never hits has run it twice by the first count, not once.
+    #[test]
+    fn the_build_identity_is_recomputed_only_when_the_binary_changes() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let t = tempfile::tempdir().unwrap();
+        let bin = t.path().join("tillandsias");
+        std::fs::write(&bin, b"build one").unwrap();
+        let cache = super::BuildIdCache::new();
+        let runs = AtomicU32::new(0);
+        let compute = |p: &std::path::Path| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            Some(String::from_utf8_lossy(&std::fs::read(p).unwrap()).into_owned())
+        };
+        assert_eq!(cache.get(&bin, compute).as_deref(), Some("build one"));
+        assert_eq!(cache.get(&bin, compute).as_deref(), Some("build one"));
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            1,
+            "an unchanged binary was hashed again"
+        );
+        // A reinstall: a new file in its place (new inode, size, mtime).
+        let next = t.path().join("next");
+        std::fs::write(&next, b"build number two").unwrap();
+        std::fs::rename(&next, &bin).unwrap();
+        assert_eq!(
+            cache.get(&bin, compute).as_deref(),
+            Some("build number two")
+        );
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            2,
+            "a changed binary must be re-read"
+        );
+    }
+
     use super::*;
 
     /// ORDER 1901-8keq: each test runs under a SHORT `XDG_RUNTIME_DIR`, held
@@ -2621,6 +3118,42 @@ mod lane_adoption_tests {
         let req = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" });
         let reply = handle_mcp_jsonrpc("p", "default", &req, &browser, &rt).unwrap();
         assert_eq!(reply["result"]["serverInfo"]["buildId"], build_identity());
+    }
+
+    /// 2693-zfgk (A2): the lane advertises subscribable resources and lists
+    /// forge-plan://capability; an unknown URI is a typed error.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lane_lists_the_capability_resource() {
+        let browser = lane_browser_server("p", "default", None, true);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let call = |method: &str, params: serde_json::Value| {
+            let req = serde_json::json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
+            handle_mcp_jsonrpc("p", "default", &req, &browser, &rt).unwrap()
+        };
+        let init = call("initialize", serde_json::json!({}));
+        assert_eq!(
+            init["result"]["capabilities"]["resources"]["subscribe"],
+            true
+        );
+        let list = call("resources/list", serde_json::json!({}));
+        let uris: Vec<&str> = list["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r["uri"].as_str())
+            .collect();
+        assert_eq!(uris, vec!["forge-plan://capability"]);
+        let sub = call(
+            "resources/subscribe",
+            serde_json::json!({"uri": "forge-plan://capability"}),
+        );
+        assert!(sub["result"].is_object(), "{sub}");
+        let bad = call(
+            "resources/read",
+            serde_json::json!({"uri": "forge-plan://nope"}),
+        );
+        assert_eq!(bad["error"]["code"], -32002);
     }
 }
 
@@ -3088,6 +3621,79 @@ mod host_tool_discovery_fixtures {
         }
     }
 
+    /// ORDER 2067-uc3k: browser.open in CONTAINER mode (the tray's real mode)
+    /// admits the studio's window_url and starts a window on it, and refuses
+    /// the retired plain form. Pre-fix: webstudio.open answered the plain
+    /// form, refused here as URL_NOT_ALLOWED (https only).
+    #[test]
+    fn browser_open_in_container_mode_admits_the_studio_window_url() {
+        use std::sync::Mutex;
+        use tillandsias_browser_mcp::launcher::{
+            BrowserContainers, ContainerHandle, ContainerLaunchRequest, LaunchError,
+        };
+        #[derive(Default)]
+        struct Recording {
+            starts: Mutex<Vec<String>>,
+        }
+        impl BrowserContainers for Recording {
+            fn preview_tls_port(&self) -> Option<u16> {
+                Some(18443)
+            }
+            fn routed_hosts(&self) -> Vec<String> {
+                vec![format!(
+                    "studio.{}.localhost:18443",
+                    crate::local_web_preview::host_label("uc3k-site")
+                )]
+            }
+            fn start(
+                &self,
+                request: &ContainerLaunchRequest<'_>,
+            ) -> Result<ContainerHandle, LaunchError> {
+                self.starts.lock().unwrap().push(request.url.to_string());
+                Ok(ContainerHandle {
+                    container_name: "tillandsias-browser-uc3k-1".to_string(),
+                    network_name: "tillandsias-browser-net-uc3k".to_string(),
+                    profile_dir: std::path::PathBuf::new(),
+                    cdp_socket: None,
+                    notice: None,
+                })
+            }
+            fn stop(&self, _handle: &ContainerHandle) {}
+        }
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let host = std::sync::Arc::new(Recording::default());
+        let project = "uc3k-site";
+        let browser = lane_browser_server(project, "uc3k-lane", Some(host.clone()), false);
+        let open = |url: &str| {
+            let reply = handle_mcp_jsonrpc(
+                project,
+                "uc3k-lane",
+                &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                    "params":{"name":"browser.open","arguments":{"url": url, "dev": true}}}),
+                &browser,
+                &rt,
+            )
+            .unwrap();
+            reply.to_string()
+        };
+        let url = crate::local_web_preview::studio_url_on(project, 18443);
+        assert_eq!(url, "https://studio.uc3k-site.localhost:18443/");
+        let admitted = open(&url);
+        assert!(!admitted.contains("URL_NOT_ALLOWED"), "{admitted}");
+        assert_eq!(
+            *host.starts.lock().unwrap(),
+            std::slice::from_ref(&url),
+            "{admitted}"
+        );
+        let plain = open("http://studio.uc3k-site.localhost:8080/");
+        assert!(plain.contains("URL_NOT_ALLOWED"), "{plain}");
+        assert_eq!(
+            host.starts.lock().unwrap().len(),
+            1,
+            "the plain form started nothing"
+        );
+    }
+
     /// Order 2025-e6mi: "open in a studio" from a forge launches the studio
     /// through the tray and hands the agent its URLs, for any project. RED
     /// before: webstudio.open answered an error naming `tillandsias --studio`
@@ -3100,6 +3706,7 @@ mod host_tool_discovery_fixtures {
         #[derive(Default)]
         struct Stub {
             launches: Mutex<Vec<(String, String, String)>>,
+            windows: Mutex<Vec<(String, String, String, String)>>,
         }
         impl LaneLauncher for Stub {
             fn project_remote(&self, project: &str) -> Result<String, String> {
@@ -3114,8 +3721,16 @@ mod host_tool_discovery_fixtures {
                 l.push(key);
                 Ok(true)
             }
-            fn router_port(&self) -> Option<u16> {
-                Some(8080)
+            fn tls_port(&self, _: &str) -> Result<u16, String> {
+                Ok(18443)
+            }
+            fn open_window(&self, project: &str, instance: &str, studio: &str, url: &str) {
+                self.windows.lock().unwrap().push((
+                    project.to_string(),
+                    instance.to_string(),
+                    studio.to_string(),
+                    url.to_string(),
+                ));
             }
         }
 
@@ -3149,10 +3764,26 @@ mod host_tool_discovery_fixtures {
             "\\\"started\\\":true",
             "window_url",
             "preview_url",
-            "studio.e6mi-site.localhost:8080",
+            // 2067-uc3k: https on the preview TLS listener; pre-fix this was
+            // http://studio.e6mi-site.localhost:8080, which browser.open
+            // refuses in container mode.
+            "https://studio.e6mi-site.localhost:18443/",
         ] {
             assert!(text(&first).contains(needle), "{needle}: {first}");
         }
+        assert!(!text(&first).contains(":8080"), "{first}");
+        // 2067-uc3k: the window opens with no user action: the tray opens it
+        // in THIS lane's registry, once, for the launch that started.
+        assert_eq!(
+            *stub.windows.lock().unwrap(),
+            [(
+                project.to_string(),
+                "default".to_string(),
+                "grapesjs".to_string(),
+                "https://studio.e6mi-site.localhost:18443/".to_string()
+            )],
+            "one window, opened by the tray for the lane that asked"
+        );
         assert!(!text(&first).contains("tillandsias --studio"), "{first}");
         assert!(text(&second).contains("\\\"started\\\":false"), "{second}");
         assert_eq!(
@@ -3186,6 +3817,51 @@ mod host_tool_discovery_fixtures {
             !guidance.contains("`webstudio.open` starts nothing from the lane"),
             "forge-agent-guidance.md still says webstudio.open starts nothing"
         );
+    }
+
+    /// ORDER 2106-gj2w: with no TLS listener the answer was started:true and
+    /// window_url:null, for a studio nothing could show.
+    #[test]
+    fn webstudio_open_without_a_tls_listener_refuses_and_launches_nothing() {
+        use crate::studio::{LaneLauncher, with_test_launcher};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Default)]
+        struct NoListener(AtomicUsize);
+        impl LaneLauncher for NoListener {
+            fn project_remote(&self, project: &str) -> Result<String, String> {
+                Ok(format!("https://github.com/someone/{project}.git"))
+            }
+            fn launch(&self, _: &str, _: &str, _: &str) -> Result<bool, String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(true)
+            }
+            fn tls_port(&self, _: &str) -> Result<u16, String> {
+                Err("router_not_ready: TLS listener unavailable".to_string())
+            }
+            fn open_window(&self, _: &str, _: &str, _: &str, _: &str) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let browser = lane_browser_server("gj2w-site", "default", None, true);
+        let stub = std::sync::Arc::new(NoListener::default());
+        let answer = with_test_launcher(stub.clone(), || {
+            handle_mcp_jsonrpc(
+                "gj2w-site",
+                "default",
+                &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                    "params":{"name":"webstudio.open","arguments":{"studio":"grapesjs"}}}),
+                &browser,
+                &rt,
+            )
+            .unwrap()
+        });
+        assert!(answer.get("error").is_some(), "{answer}");
+        assert!(answer.to_string().contains("router_not_ready"), "{answer}");
+        assert!(!answer.to_string().contains("window_url"), "{answer}");
+        assert_eq!(stub.0.load(Ordering::SeqCst), 0, "nothing launched");
     }
 
     #[test]
@@ -3287,5 +3963,288 @@ mod lane_freshness_tests {
         );
         assert_eq!(parse_version_line("something else"), None);
         assert_eq!(parse_version_line("Tillandsias v$(rm -rf)"), None);
+    }
+}
+
+#[cfg(test)]
+mod lane_server_who_tests {
+    /// 2070-mtf9: a lane socket names the process listening on it, so a
+    /// tray upgrade can say WHICH old launcher still serves a lane (on
+    /// macuahuitl, pid 1020477 with its exe deleted).
+    #[test]
+    fn a_lane_socket_names_the_process_listening_on_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("mcp.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        assert_eq!(
+            super::lane_listener_pid(&sock),
+            Some(std::process::id() as i32)
+        );
+        let who = super::describe_lane_server(&sock).unwrap();
+        assert_eq!(who, format!("pid {}", std::process::id()));
+        assert!(super::describe_lane_server(&dir.path().join("none.sock")).is_none());
+    }
+
+    #[test]
+    fn a_deleted_exe_is_named() {
+        assert_eq!(
+            super::exe_note("/usr/bin/tillandsias (deleted)"),
+            " (exe deleted)"
+        );
+        assert_eq!(super::exe_note("/usr/bin/tillandsias"), "");
+    }
+}
+
+/// Orders 2094-ay52 and 2095-kgdj, through the lane dispatcher: the queue
+/// tools are listed, every restriction is in their descriptions and schemas,
+/// every refusal has one shape, and a lane sees only its own tickets.
+///
+/// Under test the queue starts nothing and sees a host with no free memory,
+/// so every accepted job stays queued and positions are deterministic.
+/// Each test uses its own project label: lanes never share tickets.
+#[cfg(test)]
+mod job_queue_lane_fixtures {
+    use super::*;
+
+    fn rpc(project: &str, method: &str, params: serde_json::Value) -> serde_json::Value {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let browser = lane_browser_server(project, "default", None, true);
+        handle_mcp_jsonrpc(
+            project,
+            "default",
+            &serde_json::json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}),
+            &browser,
+            &rt,
+        )
+        .unwrap()
+    }
+
+    /// The structured payload of a tool call, refusal or not.
+    fn call(project: &str, tool: &str, args: serde_json::Value) -> serde_json::Value {
+        let reply = rpc(
+            project,
+            "tools/call",
+            serde_json::json!({"name": tool, "arguments": args}),
+        );
+        assert!(
+            reply.get("error").is_none(),
+            "{tool} answers as a tool result, not a JSON-RPC error: {reply}"
+        );
+        reply["result"]["structuredContent"].clone()
+    }
+
+    fn tools(project: &str) -> Vec<serde_json::Value> {
+        rpc(project, "tools/list", serde_json::json!({}))["result"]["tools"]
+            .as_array()
+            .cloned()
+            .unwrap()
+    }
+
+    fn job(name: &str) -> serde_json::Value {
+        serde_json::json!({
+            "name": name,
+            "command": ["cargo", "test", "-j", "4", "--", name],
+            "class": "build",
+            "idempotent": true
+        })
+    }
+
+    #[test]
+    fn the_queue_tools_and_their_index_row_are_listed() {
+        let names: Vec<String> = tools("jq-list")
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
+        for t in [
+            "queue.submit",
+            "queue.status",
+            "queue.cancel",
+            "queue.list",
+            "watch.wait",
+        ] {
+            assert!(names.iter().any(|n| n == t), "{t} listed: {names:?}");
+        }
+        let init = rpc("jq-list", "initialize", serde_json::json!({}));
+        let text = init["result"]["instructions"].as_str().unwrap();
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("- queue.*"))
+            .unwrap_or_else(|| panic!("a queue.* index line: {text}"));
+        for needle in ["no cloud tokens", "not protected", "compile", "test suite"] {
+            assert!(line.contains(needle), "{needle:?} in {line}");
+        }
+    }
+
+    /// 2095-kgdj: deleting any one restriction from a description or schema
+    /// fails this test, naming the restriction.
+    #[test]
+    fn every_restriction_is_stated_in_the_affordances() {
+        let tools = tools("jq-afford");
+        let tool = |name: &str| -> serde_json::Value {
+            tools
+                .iter()
+                .find(|t| t["name"] == name)
+                .cloned()
+                .unwrap_or_else(|| panic!("{name} is listed"))
+        };
+        let text = |name: &str| -> String { tool(name).to_string() };
+        let submit = text("queue.submit");
+        let wait = tool("watch.wait");
+        let checks: &[(&str, bool)] = &[
+            (
+                "stop-and-requeue",
+                submit.contains("may be stopped and started again later"),
+            ),
+            (
+                "last-resort freeze",
+                submit.contains("frozen until the user resumes it")
+                    && submit.contains("never kills your forge"),
+            ),
+            (
+                "three classes in the schema",
+                tool("queue.submit")["inputSchema"]["properties"]["class"]["enum"]
+                    == serde_json::json!(["light", "build", "heavy"]),
+            ),
+            (
+                "class reserve, ceiling and running limit on this host",
+                ["light", "build", "heavy"].iter().all(|c| {
+                    let d = tool("queue.submit")["inputSchema"]["properties"]["class"]
+                        ["x-class-limits"][c]
+                        .to_string();
+                    d.contains("reserve_gib")
+                        && d.contains("ceiling_gib")
+                        && d.contains("running_limit")
+                }),
+            ),
+            (
+                "idempotent is required, with no default",
+                tool("queue.submit")["inputSchema"]["required"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|f| f == "idempotent"))
+                    && tool("queue.submit")["inputSchema"]["properties"]["idempotent"]
+                        .get("default")
+                        .is_none(),
+            ),
+            (
+                "run once when not idempotent",
+                submit.contains("idempotent: false") && submit.contains("run once"),
+            ),
+            ("bundle size named", submit.contains("about 30 minutes")),
+            (
+                "restart budget",
+                submit.contains("at most 3 restarts in 30 minutes"),
+            ),
+            (
+                "a full disk is never retried",
+                submit.contains("full disk") && submit.contains("never retried"),
+            ),
+            (
+                "the 9 minute wait bound is a schema maximum",
+                wait["inputSchema"]["properties"]["timeout_minutes"]["maximum"] == 9,
+            ),
+            (
+                "a return at the bound is not an event",
+                wait["description"]
+                    .as_str()
+                    .is_some_and(|d| d.contains("not an event")),
+            ),
+            (
+                "own-lane visibility",
+                ["queue.status", "queue.list", "queue.cancel", "watch.wait"]
+                    .iter()
+                    .all(|t| text(t).contains("only this lane's")),
+            ),
+            (
+                "wait with watch.wait, not a sleep loop",
+                submit.contains("watch.wait") && submit.contains("do not sleep"),
+            ),
+            (
+                "the command is an argv, no shell",
+                tool("queue.submit")["inputSchema"]["properties"]["command"]["type"] == "array",
+            ),
+        ];
+        let missing: Vec<&str> = checks
+            .iter()
+            .filter(|(_, ok)| !ok)
+            .map(|(name, _)| *name)
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "restrictions missing from the affordances: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn every_refusal_has_one_shape_and_creates_no_ticket() {
+        let p = "jq-refuse";
+        let mut string_cmd = job("s");
+        string_cmd["command"] = serde_json::json!("cargo test && notify");
+        let mut no_idem = job("i");
+        no_idem.as_object_mut().unwrap().remove("idempotent");
+        let mut bad_class = job("c");
+        bad_class["class"] = serde_json::json!("huge");
+        for (args, reason, retry, limits) in [
+            (string_cmd, "command-not-argv", false, false),
+            (no_idem, "idempotent-required", false, false),
+            (bad_class, "unknown-class", false, true),
+        ] {
+            let r = call(p, "queue.submit", args);
+            assert_eq!(r["refused"], true, "{r}");
+            assert_eq!(r["reason"], reason, "{r}");
+            assert!(r["message"].as_str().is_some_and(|m| !m.is_empty()), "{r}");
+            assert_eq!(r.get("retry_after_seconds").is_some(), retry, "{r}");
+            assert_eq!(r.get("class_limits").is_some(), limits, "{r}");
+            assert!(r.get("ticket").is_none(), "{r}");
+        }
+        assert_eq!(
+            call(p, "queue.list", serde_json::json!({}))["tickets"],
+            serde_json::json!([])
+        );
+
+        for i in 0..16 {
+            let r = call(p, "queue.submit", job(&format!("bundle-{i}")));
+            assert_eq!(r["state"], "queued", "job {i}: {r}");
+        }
+        let r = call(p, "queue.submit", job("bundle-16"));
+        assert_eq!(r["reason"], "lane-queue-full", "{r}");
+        assert!(r["retry_after_seconds"].as_u64().is_some(), "{r}");
+        assert!(
+            r["class_limits"]["build"]["running_limit"]
+                .as_u64()
+                .is_some(),
+            "{r}"
+        );
+        assert_eq!(
+            call(p, "queue.list", serde_json::json!({}))["tickets"]
+                .as_array()
+                .unwrap()
+                .len(),
+            16
+        );
+    }
+
+    #[test]
+    fn a_lane_sees_only_its_own_tickets() {
+        // Two lanes of one tray: the lane is the socket's project label.
+        let (a, b) = ("jq-vis-a", "jq-vis-b");
+        let a1 = call(a, "queue.submit", job("secret-alpha"));
+        let _a2 = call(a, "queue.submit", job("secret-beta"));
+        let b1 = call(b, "queue.submit", job("mine"));
+        let a_id = a1["ticket"].as_str().unwrap();
+        let other = call(b, "queue.status", serde_json::json!({"ticket": a_id}));
+        assert_eq!(other["reason"], "unknown-ticket", "{other}");
+        let cancel = call(b, "queue.cancel", serde_json::json!({"ticket": a_id}));
+        assert_eq!(cancel["reason"], "unknown-ticket", "{cancel}");
+        let mine = call(
+            b,
+            "queue.status",
+            serde_json::json!({"ticket": b1["ticket"]}),
+        );
+        assert_eq!(mine["position"], 3, "{mine}");
+        assert!(mine["holding"].as_str().is_some(), "{mine}");
+        let all = format!("{mine}{}", call(b, "queue.list", serde_json::json!({})));
+        for leak in ["secret-alpha", "secret-beta", a, a_id] {
+            assert!(!all.contains(leak), "{leak} leaked to lane B: {all}");
+        }
     }
 }

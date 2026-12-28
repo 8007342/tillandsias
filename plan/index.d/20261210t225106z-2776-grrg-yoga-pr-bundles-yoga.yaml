@@ -1,0 +1,39 @@
+packets:
+  - packet_id: yoga-bundle-ports-and-fixes-2026-12-10
+    order: 2776-grrg
+    status: in_progress
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt, landing]
+    estimated_hours: 2
+    observed_by: yoga
+    unscoreable: "a landing bundle; the closure is one gate on the union landing every member, each member's own row closing on the landed sha"
+    owned_files: [build.sh]
+    title: |
+      Bundle of yoga's ready ports and fixes into one PR on trunk, one gate instead of seven: 2761-h4fg, 2763-gz9t, 1081-gynk, 990-u3xy, 922-hm3n, 2764-phiz+sbrf, 2765-38p7+2766-sk43
+    context: |
+      Coordinator ruling 2026-12-10 (operator wants greedy PRs; 11 separate gates were the bigger cost). Members merged onto
+      origin/linux-next with --no-ff; conflicts were additive (allowlist entries, build.sh step blocks, one litmus path list)
+      and resolved as unions. The original PRs close with tombstones naming this row.
+    exit_criteria:
+      - the bundle PR lands and every member's change is on trunk
+  - packet_id: yoga-bundle-common-libraries-2026-12-10
+    order: 2776-hxry
+    status: in_progress
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [lua, debt, landing]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "a landing bundle; the closure is one gate on the union landing every member"
+    owned_files: [build.sh]
+    title: |
+      Bundle of yoga's shared Lua base into one PR on trunk: common.proc (2768-ys8s), plan_lua_run (2770-4fk6), common.shell (2775-rq38)
+    context: |
+      Coordinator ruling 2026-12-10. The common.shell stack (on common.proc) is flattened in. The original PRs close with tombstones naming this row.
+    exit_criteria:
+      - the bundle PR lands and every member's change is on trunk

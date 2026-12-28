@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: browser-monitor-waits-not-polls
+    order: 2816-m2nk
+    title: "monitor_and_cleanup_browser blocks on podman wait instead of polling inspect (child of 156)"
+    status: ready
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    release_target: socket-audit-master
+    unscoreable: "a Rust unit test in tillandsias-headless pins the waiter; no litmus binds it"
+    context: |
+      Found by yoga's SC-01 per-site read for 156 (linux-native-stream-audit) at trunk 9497289d6, 2026-12-12.
+      main.rs monitor_and_cleanup_browser polls `podman inspect --format=.State.Running` every 100ms..1s for up to an
+      hour while the browser container runs, and its own comment names the fix it lacks ("would use podman events").
+      156's criterion 2 forbids polling loops. browser_open.rs watch_window_exit already blocks on `podman wait` and
+      treats a wait that returns while the window still runs as a podman error, not an exit.
+    exit_criteria:
+      - "monitor_and_cleanup_browser blocks on `podman wait`; no timer runs while the container runs"
+      - "a podman wait that returns while the container still runs is not taken as an exit (the browser_open rule)"
+      - "the one-hour ceiling stays, as the wait's budget"

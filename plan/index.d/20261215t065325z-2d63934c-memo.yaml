@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: linux-forge-gets-host-lemonade-without-a-hand-set-opt-in
+    field: status
+    value: completed
+    ts: "2026-12-15T06:53:25Z"
+    host: memo
+
+events:
+  - packet_id: linux-forge-gets-host-lemonade-without-a-hand-set-opt-in
+    event:
+      type: completed
+      ts: "2026-12-15T06:53:25Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2437 merged 84de8d127: forge lib-common/lib-embed-endpoint prefer Lemonade (inference:13305) when it answers; litmus lemonade-backend 23 arms, embed-endpoint-derivation 14

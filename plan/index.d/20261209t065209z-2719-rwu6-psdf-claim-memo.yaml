@@ -1,0 +1,17 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: imagegen-consent-global-state-reset-races-unlocked-tests
+    field: status
+    value: in_progress
+    ts: "2026-12-09T06:52:09Z"
+    host: memo
+  - packet_id: inference-image-retires-ollama-serve-lemonade-is-the-main-process
+    field: status
+    value: in_progress
+    ts: "2026-12-09T06:52:09Z"
+    host: memo
+events:
+  - packet_id: imagegen-consent-global-state-reset-races-unlocked-tests
+    event: {type: note, ts: "2026-12-09T06:52:09Z", host: memo, summary: "in_progress, claimed by memo on work/2719-rwu6 (one PR with 2719-psdf): per-test imagegen_consent state under cfg(test) instead of widening SEAM_TEST_LOCK."}
+  - packet_id: inference-image-retires-ollama-serve-lemonade-is-the-main-process
+    event: {type: note, ts: "2026-12-09T06:52:09Z", host: memo, summary: "in_progress, claimed by memo on work/2719-rwu6 (one PR with 2719-rwu6): Lemonade becomes the inference image's only supervised server; ollama readers migrated or removed."}

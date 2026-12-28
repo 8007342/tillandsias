@@ -1,0 +1,37 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge: memo-silverblue finding on Lemonade 2026.48.3 (lemond never answers busy).
+packets:
+  - packet_id: the-forge-router-answers-busy-per-pool-before-lemond-would-evict
+    order: 2587-rbsy
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [forge, local-models, opencode, lemonade, windows, relay]
+    size: M
+    estimated_hours: 4
+    related: [2574-lmrc, 2456-lrly]
+    title: |
+      The forge router answers busy per Lemonade pool before a request would make lemond load and evict
+    context: |
+      Measured on Lemonade 2026.48.3 by memo-silverblue: lemond never answers busy (no 503, no
+      Retry-After); it serialises loads and evicts the pool's least-recently-used model; max_models
+      counts per pool (llm, embedding, reranking, classification, transcription, image, tts) and -1
+      means unlimited; a failed load can empty all_models_loaded. Operator ruling: loads are rate-limited with backoff, never evict, never fall
+      back to cloud. The 2574-lmrc router compared a global max_resident to all loaded models, and on
+      Windows the relay denied /health, so it sent evicting requests.
+    exit_criteria:
+      - 'opencode-router.mjs reads /health all_models_loaded and max_models per pool; a model that is not loaded, in a full pool, is never sent (judge, chat or media): a loaded fitting model serves, else the busy back-off, then the approved busy answer.'
+      - 'max_models -1 falls back to the role map max_resident; a free slot in another pool does not count.'
+      - 'The Windows relay serves GET /api/v1/health read-only, built from upstream with residency fields only (never backend_url); /load, /unload, /pull, /delete stay 403.'
+    verifiable_closure: 'litmus:local-models-role-map green with arms 10 POOL-FULL, 11 POOL-FREE, 12 UNLIMITED, 13 EMPTIED (scripts/lua/test-local-models-role-map.lua; arm 10 red on the 2574-lmrc router) and check-lemonade-relay-policy.lua green with get_health_is_forwarded_read_only.'
+    next_action: Review and land work/2587-rbsy.
+events:
+  - packet_id: the-forge-router-answers-busy-per-pool-before-lemond-would-evict
+    event:
+      type: note
+      ts: "2026-12-05T05:11:44Z"
+      host: doris-forge
+      summary: |-
+        claimed by doris-forge; router per-pool busy and relay read-only /health projection implemented on work/2587-rbsy.

@@ -1,0 +1,16 @@
+# Gate step — data, not code (order 1072-b7eq). Wired by 448
+# (cheatsheet-image-copy-drift-prevention).
+#
+# The tracked forge-image copy images/default/cheatsheets/ must equal the
+# authored cheatsheets/. The pre-commit re-sync (a9c728740) covers hosts that
+# installed hooks; this step covers the ones that did not, where every host
+# lands. It is READ-ONLY: a comparison, never a regeneration, so it cannot
+# dirty the worktree mid-gate (the hazard that kept 448 open).
+#
+# STEP_LUA is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking the forge-image cheatsheet copy matches cheatsheets/"
+STEP_LUA="scripts/lua/check-cheatsheet-image-copy.lua"
+STEP_ERROR="images/default/cheatsheets differs from cheatsheets/ (448): scripts/stage-image-cheatsheets.sh --stage"
+STEP_OK="Forge-image cheatsheet copy passed"
+STEP_SECOND_REGIME="macbookair 2026-12-05 darwin ok:cheatsheet-image-copy:271 files"
+STEP_READS="cheatsheets/** images/default/cheatsheets/** scripts/lua/check-cheatsheet-image-copy.lua"

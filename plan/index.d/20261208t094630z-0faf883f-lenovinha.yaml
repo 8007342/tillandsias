@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: land-queue-trains-re-form-per-trunk-move-and-tiny-prs-land-by-train-only
+    field: status
+    value: completed
+    ts: "2026-12-08T09:46:30Z"
+    host: lenovinha
+
+events:
+  - packet_id: land-queue-trains-re-form-per-trunk-move-and-tiny-prs-land-by-train-only
+    event:
+      type: completed
+      ts: "2026-12-08T09:46:30Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: PR #2082 merged 7c90c74af; landing gate green in queue
+  - packet_id: land-queue-trains-re-form-per-trunk-move-and-tiny-prs-land-by-train-only
+    event:
+      type: note
+      ts: "2026-12-08T09:46:30Z"
+      host: lenovinha
+      summary: |-
+        closed after merge 7c90c74af (#2082)

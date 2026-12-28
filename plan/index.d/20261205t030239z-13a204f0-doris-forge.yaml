@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-models-launcher-opencode-yolo-router-default
+    field: status
+    value: in_progress
+    ts: "2026-12-05T03:02:39Z"
+    host: doris-forge
+
+events:
+  - packet_id: local-models-launcher-opencode-yolo-router-default
+    event:
+      type: note
+      ts: "2026-12-05T03:02:39Z"
+      host: doris-forge
+      summary: |-
+        claimed by doris-forge
+  - packet_id: local-models-launcher-opencode-yolo-router-default
+    event:
+      type: note
+      ts: "2026-12-05T03:02:39Z"
+      host: doris-forge
+      summary: |-
+        wip-override by doris-forge: coordinator-directed operator work, slice B of 2572-2575 — admitted past: refused:set-field:wip-limit:6/5 — doris-forge already holds 6 in_progress packet(s) outside a story: 2492-tdev, 2505-lrep, 2515-wprv, 2551-rclc, 2560-erpl, 2572-lmpa (1367-2sbc; the limit is 5, from methodology/distributed-work.yaml packet_discipline.wip_limit).

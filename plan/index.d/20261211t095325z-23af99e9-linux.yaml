@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-runtime-measurement-and-rung-ladder
+    field: status
+    value: completed
+    ts: "2026-12-11T09:53:25Z"
+    host: linux
+
+events:
+  - packet_id: experts-runtime-measurement-and-rung-ladder
+    event:
+      type: completed
+      ts: "2026-12-11T09:53:25Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2301 merged (cc4e681ae): pure derive(measurement, catalog) in tillandsias-core experts_rungs.rs; main first and never displaced; swap floor of max(10% RAM, 1 GiB) plus 90% VRAM; in-VM measurements refused; host adapter experts_measure.rs; tillandsias --experts-plan reports the rung; litmus experts-rungs-no-host-names with a negative control; table tests across 8 host-class fixtures. Live --experts-plan per host is still owed under 2773-wubi.

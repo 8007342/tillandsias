@@ -13,7 +13,7 @@
 #
 #   "producer LATENCY decides it"   INCOMPLETE — latency is one route. A FAST
 #     producer with an early match and a large unwritten remainder races the
-#     same way with no I/O slowness at all (macneo, litmus-covering-specs.sh).
+#     same way with no I/O slowness at all (macneo, litmus-covering-specs.lua).
 #   "MSYS never delivers SIGPIPE"   FALSE — it does, above ~168,894 B.
 #   "the pipe buffers differ"       FALSE — capacity is exactly 65,536 B on
 #     every locus measured: Fedora 20-core, two WSL2 distros, and MSYS.
@@ -34,7 +34,7 @@
 #
 # ── WHY THIS REPLACES A PRODUCER-NAME LIST ──────────────────────────────────
 #
-# check-sigpipe-verdict-pipelines-added.sh recognises producers by NAME. The
+# check-sigpipe-verdict-pipelines-added (Lua since 2701-gr4c) recognises producers by NAME. The
 # live instance on 2026-09-05 was `sed 's/#.*//' "$lane" | grep -qE ...`, which
 # met its verdict-context and early-exit-consumer tests and escaped solely
 # because `sed` is absent from UNBOUNDED_PRODUCER_RE. That list had already
@@ -69,10 +69,12 @@ set -uo pipefail
 # zero-byte, zero-exit `check-*.sh` is the strongest possible green and
 # the weakest possible evidence; macuahuitl's --ci-full orphan sweep
 # found it. Renamed out of the check- namespace (lib-, per lib-ca-path.sh
-# and lib-cargo-sites.sh), AND made to refuse, because a rename stops it
+# and the cargo-site registry), AND made to refuse, because a rename stops it
 # being wired by mistake while the refusal stops it passing if it is.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-    echo "refused:not-a-check:lib-sigpipe-verdict.sh is a library, not a guard — source it, or run scripts/test-sigpipe-verdict-measured.sh" >&2
+    echo "refused:not-a-check:lib-sigpipe-verdict.sh is a library, not a guard" >&2
+    echo "  why: run directly it measures nothing; its functions only mean something inside a caller" >&2
+    echo "  remedy: source it (. scripts/lib-sigpipe-verdict.sh), or run tillandsias-plan script run scripts/lua/test-sigpipe-verdict-measured.lua" >&2
     exit 2
 fi
 

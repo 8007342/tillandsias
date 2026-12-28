@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yolanda, 2026-12-07: operator direction relayed by macuahuitl and confirmed by the operator directly on yolanda.
+packets:
+- packet_id: small-model-capability-benchmark-yolanda
+  order: 2686-m2v7
+  status: ready
+  kind: research
+  priority: p1
+  desired_release: v0.5
+  owner_host: yolanda
+  pickup_role: windows
+  capability_tags: [local-models, lemonade, npu, benchmark, local-experts]
+  related: [2679-ssp7]
+  title: "measure tiny Bonsai vs small Qwen on yolanda's host Lemonade (NPU first) for small coding tasks"
+  context: |
+    Operator direction 2026-12-07: weaker hosts (yoga, yolanda) measure tiny Bonsai models against the
+    smaller Qwen models for small coding tasks, fully on NPU where possible; fat hosts run Qwen4. The
+    results set what AGENTS.md, the forge and tellme claim each local model can do. The operator
+    confirmed the Lemonade/NPU runs and ungated pulls for this row directly on yolanda (2026-12-07).
+  next_action: >-
+    Same task set as yoga (edit one function, write a unit test, explain a diff, an OpenCode-format
+    tool call, a retrieve-grounded answer). Candidates: Bonsai-8B (Q1_0), Ternary-Bonsai, Qwen3-4B,
+    Qwen3-1.7B or 0.6B. Check licences (no gated models, no licence acceptance) and list sizes before
+    any pull; nothing big in the checkout. Measure pass rate, tok/s, TTFT, resident memory per pool,
+    the context each fits, and tool-call validity, per device (NPU/iGPU/CPU).
+  exit_criteria:
+    - "One row per model x device in cheatsheets local-small-models-capability.md, with provenance (host, Lemonade version, date, raw log digest)."
+    - "Each candidate not run is named with the reason (licence, size, no NPU build)."
+  verifiable_closure: "the cheatsheet rows with provenance on trunk"
+  unscoreable: "measurement row; its deliverable is cheatsheet data, not a guard"
+  notes: |
+    size: M. Destructive steps and any sign-in still need the operator.
+  events:
+  - {type: filed, ts: "2026-12-07T22:30:00Z", host: yolanda, summary: 'operator direction 2026-12-07, confirmed directly on yolanda'}

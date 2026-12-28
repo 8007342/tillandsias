@@ -1,0 +1,36 @@
+# @trace spec:observability-convergence, order:1469-vhuk
+#
+# The CentiColon graders over-credited in four executed counterexamples
+# (plan/issues/centicolon-transient-work-scope-research-2026-09-27.md): a pass
+# credited every sibling scenario under its req-id, a pass with no spec
+# provenance was credited, a pass on another spec was credited, and a later
+# Windows pass masked a Linux fail. Red before 1469-vhuk: all four arms FAIL
+# (satisfied=2/2, R=0); the negative control stays green.
+name: litmus:centicolon-grader-attribution
+spec: observability-convergence
+phase: pre-build
+description: a CentiColon pass credits only the scenarios its step names, only with spec provenance, only on its own subject, and a fail on any regime stands
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/test-centicolon-grader-attribution.lua
+  - a runnable tillandsias-plan is resolvable, or the fixture skips by name
+
+critical_path:
+  - step: "sibling, provenance, subject and regime counterexamples credit nothing they did not witness; a fully attributed pass still credits"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-centicolon-grader-attribution.lua 2>&1"
+    timeout_ms: 300000
+    assert_output_contains: "ok:centicolon-grader-attribution:"
+
+observability:
+  traces:
+    - "@trace spec:observability-convergence"
+  expected_log: "ok:centicolon-grader-attribution:6 arms"
+  log_fields:
+    spec: "observability-convergence"
+    test: "centicolon-grader-attribution"
+
+rollback:
+  on_failure: "read the FAIL arm; the rules live in covers() in scripts/lua/centicolon-grade-static.lua and judge() in scripts/lua/centicolon-grade-observed.lua"
+  command: "grep -n '1469-vhuk' scripts/lua/centicolon-grade-static.lua scripts/lua/centicolon-grade-observed.lua"

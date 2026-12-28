@@ -1,0 +1,29 @@
+packets:
+  - packet_id: port-freshness-inventory-to-lua
+    order: 2899-pgj3
+    title: "Port scripts/freshness-inventory.sh to Lua"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/freshness-inventory.sh
+      - scripts/lua/freshness-inventory.lua
+      - scripts/lua/test-freshness-inventory.lua
+      - scripts/lua/test-awk-float-lc-numeric.lua
+      - scripts/lua/test-awk-float-lc-numeric-signal.lua
+      - openspec/litmus-tests/litmus-freshness-inventory-shape.yaml
+    verifiable_closure: "litmus:freshness-inventory-shape"
+    context: >-
+      Lua migration debt. The script is read-only apart from its target/ cache, is
+      called by local-ci as an advisory, and its grammar is pinned by one litmus.
+      The comma-locale fixture uses it as its only live awk producer, so that
+      fixture needs a new live subject: the two pinned awk calls in
+      scripts/hooks/pre-commit-openspec.sh, which it only checks statically today.
+    exit_criteria:
+      - "The Lua report equals the shell report on the same tree as a set of lines; any intended difference is named in the PR."
+      - "The classification fixture (fresh, boundary, stale, malformed, future, unstamped) passes and goes red under mutants."
+      - "The comma-locale fixture and its signal fixture still have a live producer and a mutation arm that goes red."
+      - "scripts/freshness-inventory.sh is gone and no live caller names it."

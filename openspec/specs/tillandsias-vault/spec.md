@@ -501,7 +501,7 @@ thing that removed the share.
 - **THEN** the outcome SHALL be identical to the scenario above, because the
   store is a host directory and the share is in the keychain
 - **AND** this is already true on Linux today (positive control:
-  `scripts/probe-credential-cold-state.sh` names it CREDENTIAL-WARM).
+  `scripts/lua/probe-credential-cold-state.lua` names it CREDENTIAL-WARM).
 
 #### Scenario: Uninstall and HARD reset are the only paths that clear
 - **WHEN** `--uninstall` runs, or `--reset-guest` runs on a guest regime
@@ -670,7 +670,7 @@ Codex's own device flow usable without inventing a destination. Non-TTY and
 
 ### Invariant: Policies are defined
 - **ID**: tillandsias-vault.invariant.policies-defined
-- **Expression**: `vault.policies HAS_KEYS {git-mirror-policy, forge-policy, tray-policy, inference-policy, github-login-policy, claude-login-policy, codex-login-policy, antigravity-login-policy, claude-forge-policy, codex-forge-policy, antigravity-forge-policy, opencode-forge-policy}`
+- **Expression**: `vault.policies HAS_KEYS {git-mirror-policy, forge-policy, tray-policy, inference-policy, github-login-policy, claude-login-policy, codex-login-policy, antigravity-login-policy, claude-forge-policy, codex-forge-policy, antigravity-forge-policy, copilot-login-policy, copilot-forge-policy, opencode-forge-policy}`
 - **Measurable**: true
 
 ### Invariant: forge-policy has no token read capability
@@ -711,7 +711,7 @@ Codex's own device flow usable without inventing a destination. Non-TTY and
 ## Litmus Tests
 
 Bind to tests in `openspec/litmus-bindings.yaml`:
-- `litmus:vault-auto-unseal-no-prompt` - asserts the no-prompt property.
+- `litmus:vault-auto-unseal-no-prompt` - RETIRED and unbound (2357-5quw): its commands no longer exist, so no test asserts the no-prompt property today.
 - `litmus:vault-policy-forge-cannot-read-github-token` - asserts
   forge-policy 403s on token path.
 - `litmus:git-mirror-safe-refspec-push` - transitively checks the git mirror
@@ -736,8 +736,8 @@ Bind to tests in `openspec/litmus-bindings.yaml`:
 ## Litmus Chain
 
 Smallest actionable boundaries:
-`scripts/test-opencode-vault-auth-content.sh`,
-`scripts/test-git-mirror-vault-agent-auto-auth.sh`, and
+`scripts/lua/test-opencode-vault-auth-content.lua`,
+`scripts/lua/test-git-mirror-vault-agent-auto-auth.lua`, and
 `cargo test -p tillandsias-vault-client`. Linux
 default-flow boundary: `cargo test -p tillandsias-headless --features vault`
 for the argument/mount shape tests, then a local `tillandsias --init --debug`

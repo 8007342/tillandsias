@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1459-b5fh, order:1585-hb8w, spec:cheatsheet-tooling
 --
 -- test-cheatsheet-index-byte-order.lua — PORTED from
@@ -21,10 +22,14 @@
 -- Verdicts (last line), unchanged:
 --   ok:cheatsheet-index-byte-order:<pass>
 --   violation:cheatsheet-index-byte-order:<pass>/<total>        exit 1
---   skip:cheatsheet-index-byte-order:absent | no-cargo
+--   skip:cheatsheet-index-byte-order:absent | no-plan-binary | no-cargo | no-cc
 
-local REGEN = "scripts/regenerate-cheatsheet-index.sh"
+-- 2679-uemx: the regenerator is a Lua driver run through the plan binary; it
+-- forwards the caller's LC_ALL to the policy binary as a call literal.
+local REGEN = "scripts/lua/regenerate-cheatsheet-index.lua"
+local PLAN = require("common.fixture").plan_binary()
 local IDX = "cheatsheets/INDEX.md"
+if PLAN == "" then verdict.emit("skip:cheatsheet-index-byte-order:no-plan-binary", 0) end
 if not fs.exists(REGEN) or not fs.exists(IDX) then
     verdict.emit("skip:cheatsheet-index-byte-order:absent", 0)
 end
@@ -32,13 +37,19 @@ local cargo = proc.run({ argv = { "cargo", "--version" } })
 if cargo.status ~= "exited" or cargo.code ~= 0 then
     verdict.emit("skip:cheatsheet-index-byte-order:no-cargo", 0)
 end
+-- 2074-mfk5: the regenerator compiles libc/nix, so a host without a C
+-- compiler cannot answer arms 1-2; name that instead of a violation.
+local cc = proc.run({ argv = { "cc", "--version" } })
+if cc.status ~= "exited" or cc.code ~= 0 then
+    verdict.emit("skip:cheatsheet-index-byte-order:no-cc", 0)
+end
 
 local pass, fail = 0, 0
 local function ok(m) out.line("ok:   " .. m); pass = pass + 1 end
 local function bad(m) out.line("FAIL: " .. m); fail = fail + 1 end
 
 for _, loc in ipairs({ "C", "en_US.UTF-8" }) do
-    local r = proc.run({ argv = { "bash", REGEN, "--check" }, env = { LC_ALL = loc }, timeout_ms = 600000 })
+    local r = proc.run({ argv = { PLAN, "script", "run", REGEN, "--", "--check" }, env = { LC_ALL = loc }, timeout_ms = 600000 })
     local rc = (r.status == "exited") and r.code or -1
     if rc == 0 then
         ok("the committed INDEX is current under LC_ALL=" .. loc)

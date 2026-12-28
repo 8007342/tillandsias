@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_FRAGMENT_DIR
 -- @read-env TILLANDSIAS_FRAGMENT_DIR
 -- @trace spec:methodology-accountability
@@ -63,7 +64,7 @@
 -- Order 793-qr4t, measured on lenovinha 2026-09-02: this guard failed
 -- `./build.sh --check` on a capability row that the Start-Of-Day gate had just
 -- told the host to publish, using the generator the skill names
--- (`host-capability-probe.sh --fragment`). Every host that publishes a row —
+-- (`host-capability-probe.lua --fragment`). Every host that publishes a row —
 -- which 850-bif2 requires before it drains work — would hit the same refusal.
 --
 -- THE GUARD'S PREMISE IS TRUE OF `steps:` AND THIS LIST IS WHERE AN EXCEPTION GOES.
@@ -115,12 +116,13 @@ table.sort(files)
 local READ_KEYS = " packets events fields status capabilities "
 local NON_FOLD_CHANNELS = " "
 
+local SRC = require("common.listed_read").read_all("fragment-keys-are-read", files, function(name) return DIR .. "/" .. name end)
 local violations, checked = 0, 0
 for _, name in ipairs(files) do
     local f = DIR .. "/" .. name
     checked = checked + 1
-    local okr, body = pcall(fs.read, f)
-    if okr and type(body) == "string" then
+    local body = SRC[f]
+    if type(body) == "string" then
         for _, line in ipairs(text.lines(body)) do
             local key = line:match("^([%a_][%w_]*):")
             if key and not READ_KEYS:find(" " .. key .. " ", 1, true)

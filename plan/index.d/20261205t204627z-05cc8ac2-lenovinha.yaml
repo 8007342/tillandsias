@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: test-reopen-is-history-not-loss-moves-onto-the-lua-fixture-kit
+    field: status
+    value: completed
+    ts: "2026-12-05T20:46:27Z"
+    host: lenovinha
+
+events:
+  - packet_id: test-reopen-is-history-not-loss-moves-onto-the-lua-fixture-kit
+    event:
+      type: completed
+      ts: "2026-12-05T20:46:27Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: fcdb5e4d9 land(1920) on linux-next; gate step 245 runs the Lua port; darwin second regime tlatoanis-macbook-air ok:3 arms
+  - packet_id: test-reopen-is-history-not-loss-moves-onto-the-lua-fixture-kit
+    event:
+      type: note
+      ts: "2026-12-05T20:46:27Z"
+      host: lenovinha
+      summary: |-
+        landed: test-reopen-is-history-not-loss ported to Lua with darwin record

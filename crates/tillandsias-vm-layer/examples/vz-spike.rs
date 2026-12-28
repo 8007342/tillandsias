@@ -119,10 +119,12 @@ mod macos_main {
             cidata_iso: None,
             swap_disk: None,
             identity_disk: None,
+            containers_disk: None,
             shares: Vec::new(),
             nvram: args.nvram.clone(),
             serial_writer_fd: None,
             entropy: true,
+            balloon: true,
             identity: None,
         };
         let cfg = match build_vm_configuration(&spec) {

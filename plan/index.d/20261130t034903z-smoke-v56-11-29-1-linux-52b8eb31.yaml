@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: smoke-record.lua, from refs/attest/smoke/linux/2553e85c35e85f9af322e4b96e102f09ed84b785 52b8eb319155c1349fdf3ce41d877b2cd69695c7
+packets:
+  - packet_id: smoke-v56-11-29-1
+    order: "2252-0cac"
+    status: pending
+    kind: research
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [release, smoke]
+    estimated_hours: 1
+    title: "Smoke records of v56.11.29.1, one per platform (the promote gate reads this row)"
+    context: "The hosts that smoke v56.11.29.1 append smoke-record events here. Not work to claim."
+    exit_criteria:
+      - "linux, darwin and windows each have a smoke-record for v56.11.29.1."
+    unscoreable: "a record row: check-promote-gate.lua is what reads it"
+events:
+  - packet_id: smoke-v56-11-29-1
+    event:
+      type: smoke-record
+      ts: "2026-11-30T03:49:03Z"
+      host: yoga
+      summary: "smoke linux v56.11.29.1 fail:forge-lane-eproto regime=linux:linux"
+  - packet_id: smoke-v56-11-29-1
+    event:
+      type: note
+      ts: "2026-11-30T03:49:03Z"
+      host: yoga
+      summary: "evidence for linux v56.11.29.1 is refs/attest/smoke/linux/2553e85c35e85f9af322e4b96e102f09ed84b785 at 52b8eb319155c1349fdf3ce41d877b2cd69695c7"

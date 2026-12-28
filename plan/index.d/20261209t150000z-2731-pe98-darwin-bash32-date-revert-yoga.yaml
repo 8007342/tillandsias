@@ -1,0 +1,21 @@
+packets:
+  - packet_id: lib-common-epoch-reads-back-to-date-for-bash32-fixtures
+    order: 2731-pe98
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge-helper-shell, darwin, fixture]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "a portability revert; the closure is test-agy-install-cached green on darwin and the darwin preflight no longer refused"
+    owned_files: [images/default/lib-common.sh, scripts/lua/test-lib-common-clock-builtins.lua, openspec/litmus-tests/litmus-forge-seed-branch-resolution-shape.yaml, scripts/lua/test-startup-context-render.lua]
+    title: |
+      2726-g4dr's printf '%(%s)T' epoch reads in images/default/lib-common.sh broke every darwin preflight: fixtures run the cut functions under the host's bash 3.2, where %(..)T is unsupported, so require_antigravity's stamp was empty and test-agy-install-cached arm 3 STALE failed. Revert the thirteen date sites (forge-helper-shell 179 -> 192), keep ${h:0:12}, retire the clock fixture
+    context: |
+      Reported by macbookair-macos 2026-12-09 via macuahuitl-fedora. Eleven fixtures reach the ported functions, so a per-site fallback would
+      add the date forks back anyway. The branch also carries a diagnostic for litmus:startup-context-render arm 5: on darwin it now names
+      the part that differs. That showed the PRE-PORT shell (BSD awk/sed) never inserts the callout, while the port matches want1.
+    exit_criteria:
+      - no printf '%(..)T' remains in images/default/lib-common.sh and test-agy-install-cached passes under bash 3.2 (darwin)

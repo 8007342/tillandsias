@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga 2026-12-06 from the stale-OpenSpec triage of audio-studio-node-graph (coordinator direction: file a row if live).
+packets:
+  - packet_id: audio-studio-node-graph-batches-2-and-3-appliance-families-bridge-audition-and-voices
+    order: 2649-f6tv
+    status: ready
+    kind: feature
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [audio, studio, rust, images]
+    size: L
+    title: |
+      Audio studio node graph batches 2 and 3 (openspec change audio-studio-node-graph tasks 2.1-2.7, 3.1-3.3) have no plan row: appliance families, the studio.run_workflow bridge, audition and voices
+    context: |
+      Found 2026-12-06 while triaging the change, which the stale notice never lists (quoted created:, 2643-7t5a).
+      Batch 1 belongs to 2090-ausx (landed 81f04f3c6; 1.8 and 1.9 still wait on a GPU host). The tasks for
+      batches 2 and 3 cite no row, and the measured tree has none of their code: images/audio-studio/audio-tool.py
+      has loudness via pyloudnorm but no render_midi, amp, master, dsp.py, sprite assembly or MIDI write. The
+      cc-by-4.0 ruling the change asks for in 2.6 was given in d8e19506c (Audiobox Aesthetics, CLAP registered).
+      The SFZ fetcher (3.1) is named in 2090-ausx's next_action, but it is not in that row's criteria.
+    exit_criteria:
+      - 'Each of tasks 2.1-2.7 and 3.1-3.3 in openspec/changes/audio-studio-node-graph/tasks.md is either ticked against a landed commit and its fixture, or split into its own row that the task cites.'
+    unscoreable: 'an umbrella for unrowed change tasks; the per-task fixtures are named in the change design'
+    related: [2090-ausx, 2080-zq6u, 2643-7t5a]
+    next_action: Split per batch (2.x appliance and bridge, 3.x audition and voices) before claiming; read design D2, D5 and D7 first.

@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: three-more-fixtures-pass-on-native-windows
+    order: 2979-g33e
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, lua, testing]
+    related: [2974-q53a]
+    title: "Three Lua fixtures assume git in /usr/bin, one path spelling, or a working mode 000"
+    context: |
+      From 2974-q53a, on doris, 2026-12-19. test-git-mirror-ready-before-retry-push ran with PATH=/usr/bin:/bin, where Git for
+      Windows has no git. test-bare-mktemp compared /c/x with C:/x. test-grep-exit-two-fails-closed made a file unreadable with
+      mode 000, which stops neither native Windows nor root, so it also failed in a root Linux VM.
+    next_action: "fix the first two; let the third say which arms have no subject on that host"
+    exit_criteria:
+      - "the three fixtures pass on native Windows and on Linux, and both unreadable-file arms still run for an ordinary Linux user"
+    verifiable_closure: "the three fixtures on native Windows and Linux, the third also as a non-root user"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-19T15:39:36Z", host: doris, summary: "split from 2974-q53a"}

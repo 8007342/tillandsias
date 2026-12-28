@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga at the coordinator's request (macuahuitl-fedora, side finding of 2628-5u4f / PR #1963).
+packets:
+  - packet_id: smoke-curl-install-step2-smoke-tag-never-set
+    order: 2629-ckw5
+    status: ready
+    kind: fix
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [smoke, runbook, ci-release]
+    size: S
+    title: |
+      smoke-curl-install step 2 reads $SMOKE_TAG and $SMOKE_BASE but nothing sets them, so a smoke can install the wrong release and its version check passes anyway
+    notes: |
+      66d615e3f (order 380, 2026-09-03) replaced step 2's resolve block, which included
+      `read -r RES < <(scripts/resolve-smoke-release.sh "$CHANNEL")`, with the README
+      ledger-row awk. Since then nothing in skills/smoke-curl-install-and-test-e2e sets
+      SMOKE_TAG or SMOKE_BASE.
+      RED-FIRST, measured on yoga 2026-12-06 by running step 2's own block from SKILL.md
+      with SMOKE_TAG unset: it prints `NO LEDGER ROW for ` (empty tag) and exits 0. Worse,
+      the step-3 version check (SKILL.md:464, `grep -qE "(^|[^0-9.])${SMOKE_TAG#v}([^0-9.]|$)"`)
+      gives rc=0 against `tillandsias 0.4.260101.1` with SMOKE_TAG unset (rc=1 with a
+      mismatching tag set). So an unset tag makes the check pass for ANY installed version,
+      and the Linux install line runs `curl -fsSL '/install.sh'`.
+      The resolver was deleted as uncalled in 2628-5u4f (#1963). Resolving the tag is now
+      this row's design choice: a `gh api` line in the step, or a Lua resolver run by a
+      checkout-built plan binary (resolve_plan_binary). Either way, step 2 must refuse when
+      the tag is empty.
+    exit_criteria:
+      - 'Step 2 of skills/smoke-curl-install-and-test-e2e sets SMOKE_TAG and SMOKE_BASE for the chosen channel, and stops with a named refusal when either is empty.'
+      - 'A fixture runs the RUNBOOK''S OWN blocks (extracted from SKILL.md, not a copy, as 2598-5zid does). With the tag unset, the version check now fails where it used to pass; with the real resolution it passes.'
+    unscoreable: |
+      The fixture this row adds will be gate-run, but it does not exist yet, so no litmus can be named until it lands.
+    next_action: yoga takes it right after #1963 lands (coordinator 2026-12-06).

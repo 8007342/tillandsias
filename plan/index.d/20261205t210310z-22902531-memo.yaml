@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: stopped-proxy-cannot-restart-after-runtime-secret-loss
+    event:
+      type: progress
+      ts: "2026-12-05T21:03:10Z"
+      agent_id: linux-memo-claude-20261205t210306z
+      host: memo
+      summary: |
+        LIKELY DISSOLVED for the proxy by order 2609-gt7x (operator ruling 2026-12-05), not yet measured, so this row stays open. Under that change the proxy container no longer mounts the enclave CA key or certificate: its ssl-bump listeners use a throwaway self-signed pair generated inside the container at each start. A stopped proxy therefore has no dangling tillandsias-ca-key secret mount to fail on after the runtime dir is cleared. To close this row, measure it: on a host carrying 2609-gt7x, clear the runtime secrets dir, then start the stopped proxy and confirm it runs (openspec/changes/retire-proxy-cache task 3.2; spec proxy-container req bcc07437, scenario "Loss of the CA key does not stop the proxy"). Still open regardless: a proxy container CREATED before 2609-gt7x keeps its old mount until it is recreated, and any other container that mounts a runtime secret file has the same shape of defect.

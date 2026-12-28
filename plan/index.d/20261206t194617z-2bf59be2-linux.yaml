@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: retire-the-root-run-safe-browser-sh-compat-wrapper-and-mark-in-image-scripts-stays-shell
+    field: status
+    value: completed
+    ts: "2026-12-06T19:46:17Z"
+    host: linux
+
+events:
+  - packet_id: retire-the-root-run-safe-browser-sh-compat-wrapper-and-mark-in-image-scripts-stays-shell
+    event:
+      type: completed
+      ts: "2026-12-06T19:46:17Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 4825effec (#1998 merged) + litmus:browser-ephemeral repointed to scripts/run-safe-browser.sh, floor ok
+  - packet_id: retire-the-root-run-safe-browser-sh-compat-wrapper-and-mark-in-image-scripts-stays-shell
+    event:
+      type: note
+      ts: "2026-12-06T19:46:17Z"
+      host: linux
+      summary: |-
+        root run-safe-browser.sh retired; census images rows stays-shell

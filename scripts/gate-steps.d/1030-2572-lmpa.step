@@ -1,0 +1,11 @@
+# Gate step 2572-lmpa — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. The Pi and Oh My Pi lanes stay removed (operator direction
+# 2026-12-04): no tray menu entry, launch arm, image file or test names them.
+# Red on linux-next 7160b02db: all four arms (measured 2026-12-05 on doris).
+STEP_DESC="Checking no Pi or Oh My Pi lane remains (2572-lmpa)"
+STEP_LUA="scripts/lua/test-no-pi-omp-lanes.lua"
+STEP_ERROR="a Pi or Oh My Pi lane, menu entry or image file came back (2572-lmpa); see which arm failed above"
+STEP_OK="no Pi or Oh My Pi lane remains"
+STEP_READS="crates/tillandsias-host-shell/src/menu_state.rs crates/tillandsias-host-shell/src/menu_action.rs crates/tillandsias-headless/src/tray/mod.rs crates/tillandsias-headless/src/main.rs crates/tillandsias-host-shell/src/pty/mod.rs crates/tillandsias-windows-tray/src/notify_icon.rs crates/tillandsias-macos-tray/src/menu_disabled_v2.rs images/default/Containerfile images/default/lib-common.sh images/default/lib-local-models.sh openspec/litmus-bindings.yaml scripts/lua/test-no-pi-omp-lanes.lua"
+STEP_SECOND_REGIME="doris 2026-12-05 msys ok:no-pi-omp-lanes:4 arms"

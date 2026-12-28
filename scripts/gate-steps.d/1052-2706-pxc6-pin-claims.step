@@ -1,0 +1,9 @@
+# Gate step 2706-pxc6 — the litmus pin-claim guard (Lua port of
+# check-litmus-pin-claims.sh): a claim on an undeclared name and one on an
+# unbound test are refused by name; a wrapped name is not a claim. Hermetic.
+STEP_DESC="Checking the litmus pin-claim guard (2706-pxc6)"
+STEP_LUA="scripts/lua/test-check-litmus-pin-claims.lua"
+STEP_ERROR="scripts/lua/check-litmus-pin-claims.lua no longer refuses unresolvable or unbound pin claims (2706-pxc6) — see the FAIL lines above"
+STEP_OK="litmus pin-claim guard fixture passed"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-08 darwin ok:check-litmus-pin-claims:7 arms"
+STEP_READS="scripts/lua/test-check-litmus-pin-claims.lua scripts/lua/check-litmus-pin-claims.lua"

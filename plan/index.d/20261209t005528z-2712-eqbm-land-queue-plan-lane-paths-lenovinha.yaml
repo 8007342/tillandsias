@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha at the coordinator's direction (macuahuitl-fedora 2026-12-09T00:55:28Z).
+packets:
+  - packet_id: land-queue-and-pre-push-hook-share-one-plan-lane-path-set
+    order: "2712-eqbm"
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, gate, plan-ledger]
+    estimated_hours: 3
+    title: "The land queue and the pre-push hook read one plan-only path set, so a plan/benchmarks PR takes the full gate instead of requeueing forever"
+    context: |
+      land-queue classifies every path under plan/ as lane=plan-only (plan-lane checks, no build-check), but the
+      pre-push hook's plan-only lane admits only plan/index.d/, loop_status.d/, issues/, deslop-sweeps.d/, inbox/
+      and mo-full-attestations.d/. #2062 and #2098 carry plan/benchmarks/* files: the hook answers "not applicable,
+      full gate required", there is no stamp, the push is refused, and the queue requeues with
+      push-did-not-land:rc=1 every run, for days. Repro: merge origin/work/2686-j5zh onto origin/linux-next,
+      then git push --dry-run.
+    exit_criteria:
+      - "One source of truth for the plan-lane path set (a shared file or Lua module) is read by both land-queue's classifier and the pre-push hook."
+      - "A fixture arm: plan/benchmarks/x.yaml classifies tier=full with build-check; plan/index.d/x.yaml classifies plan-only."
+      - "A requeue on push-did-not-land puts the hook's first refusal line in the PR comment, not only rc=1."
+    unscoreable: "unpinnable-until-the-guard-exists: the fixture arm (plan/benchmarks -> full, plan/index.d -> plan-only) is written in the same PR as the shared path set, as a land-queue classifier test."
+    next_action: "Claimed by lenovinha."
+    provenance: "macuahuitl-fedora 2026-12-09T00:55:28Z, found live on #2062/#2098; 2710-7mu4's land-queue.sh hold released (#2144 merged)."
+    events:
+      - type: filed
+        ts: "2026-12-09T00:55:28Z"
+        host: lenovinha
+        summary: "filed ready"

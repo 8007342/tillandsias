@@ -275,7 +275,7 @@ pub fn forge_opencode_profile() -> ContainerProfile {
         tmpfs_mounts: vec![
             "/tmp:size=256m,mode=1777",
             "/run/user/1000:size=64m,mode=0700",
-            "/opt/cheatsheets:size=8m,mode=0755",
+            "/opt/cheatsheets:size=8m,mode=0755,U",
         ],
     }
 }
@@ -305,7 +305,7 @@ pub fn forge_claude_profile() -> ContainerProfile {
         tmpfs_mounts: vec![
             "/tmp:size=256m,mode=1777",
             "/run/user/1000:size=64m,mode=0700",
-            "/opt/cheatsheets:size=8m,mode=0755",
+            "/opt/cheatsheets:size=8m,mode=0755,U",
         ],
     }
 }
@@ -337,7 +337,7 @@ pub fn forge_opencode_web_profile() -> ContainerProfile {
         tmpfs_mounts: vec![
             "/tmp:size=256m,mode=1777",
             "/run/user/1000:size=64m,mode=0700",
-            "/opt/cheatsheets:size=8m,mode=0755",
+            "/opt/cheatsheets:size=8m,mode=0755,U",
         ],
     }
 }
@@ -364,7 +364,7 @@ pub fn terminal_profile() -> ContainerProfile {
         tmpfs_mounts: vec![
             "/tmp:size=256m,mode=1777",
             "/run/user/1000:size=64m,mode=0700",
-            "/opt/cheatsheets:size=8m,mode=0755",
+            "/opt/cheatsheets:size=8m,mode=0755,U",
         ],
         env_vars: vec![
             ProfileEnvVar {
@@ -400,7 +400,7 @@ pub fn terminal_profile() -> ContainerProfile {
                 name: "OLLAMA_HOST",
                 value: EnvValue::Literal("http://inference:11434"),
             },
-            // @trace spec:proxy-container, spec:enclave-network
+            // @trace spec:proxy-container, spec:enclave-network, spec:squid-proxy-integration
             ProfileEnvVar {
                 name: "HTTP_PROXY",
                 value: EnvValue::Literal("http://proxy:3128"),
@@ -487,12 +487,9 @@ pub fn proxy_profile() -> ContainerProfile {
     ContainerProfile {
         entrypoint: "/usr/local/bin/entrypoint.sh",
         working_dir: None,
+        // Order 2609-gt7x: no cache mount. The proxy stores nothing; it is
+        // the egress allowlist gate and the *.localhost forwarder.
         mounts: vec![
-            ProfileMount {
-                host_key: MountSource::CacheDir,
-                container_path: "/var/spool/squid",
-                mode: MountMode::Rw,
-            },
             // @trace spec:podman-orchestration
             ProfileMount {
                 host_key: MountSource::ContainerLogs,
@@ -504,8 +501,8 @@ pub fn proxy_profile() -> ContainerProfile {
         secrets: vec![],
         image_override: None,
         pids_limit: 32, // Only squid + helpers
-        // NOT read-only: squid needs writable /var/spool/squid (cache),
-        // /var/run/squid (PID), /var/log/squid (logs), /var/lib/squid (SSL DB).
+        // NOT read-only: squid needs writable /var/run/squid (PID and the
+        // throwaway listener certificate) and /var/log/squid (logs).
         // With --read-only + --tmpfs, the tmpfs dirs are root-owned but squid
         // runs as UID 1000 (proxy) via --userns=keep-id → permission denied.
         // Security comes from cap-drop, pids-limit, and enclave isolation.
@@ -682,7 +679,7 @@ fn common_forge_env() -> Vec<ProfileEnvVar> {
             name: "OLLAMA_HOST",
             value: EnvValue::Literal("http://inference:11434"),
         },
-        // @trace spec:proxy-container, spec:enclave-network
+        // @trace spec:proxy-container, spec:enclave-network, spec:squid-proxy-integration
         // Uppercase — standard for curl, wget, apt, pip, npm, cargo, etc.
         ProfileEnvVar {
             name: "HTTP_PROXY",
@@ -982,19 +979,21 @@ mod tests {
             profile.env_vars.is_empty(),
             "Proxy is a passive service — no env vars"
         );
-        assert_eq!(
-            profile.mounts.len(),
-            2,
-            "Proxy has cache mount + container logs"
-        );
-        assert_eq!(profile.mounts[0].container_path, "/var/spool/squid");
-        assert_eq!(profile.mounts[0].mode, MountMode::Rw);
+        // 2609-gt7x: the proxy caches nothing, so it has no cache mount.
+        assert_eq!(profile.mounts.len(), 1, "Proxy has container logs only");
         assert!(matches!(
-            profile.mounts[1].host_key,
+            profile.mounts[0].host_key,
             MountSource::ContainerLogs
         ));
-        assert_eq!(profile.mounts[1].container_path, "/var/log/tillandsias");
-        assert_eq!(profile.mounts[1].mode, MountMode::Rw);
+        assert!(
+            !profile
+                .mounts
+                .iter()
+                .any(|m| m.container_path.contains("/var/spool/squid")),
+            "the proxy cache mount is retired"
+        );
+        assert_eq!(profile.mounts[0].container_path, "/var/log/tillandsias");
+        assert_eq!(profile.mounts[0].mode, MountMode::Rw);
         assert!(
             profile.image_override.is_none(),
             "Proxy image tag comes from LaunchContext"
@@ -1148,8 +1147,7 @@ mod tests {
     // @trace spec:proxy-container
     #[test]
     fn proxy_is_not_read_only() {
-        // Proxy needs writable /var/spool/squid, /var/run/squid, /var/log/squid,
-        // /var/lib/squid. With --read-only + --tmpfs, dirs are root-owned but
+        // Proxy needs writable /var/run/squid and /var/log/squid. With --read-only + --tmpfs, dirs are root-owned but
         // squid runs as UID 1000 via --userns=keep-id → permission denied.
         let profile = proxy_profile();
         assert!(

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: shell-debt-batch-1-delete-unreferenced-top-level-scripts-in-the-lenovinha-slice
+    field: status
+    value: obsoleted
+    ts: "2026-12-10T18:01:00Z"
+    host: lenovinha
+
+events:
+  - packet_id: shell-debt-batch-1-delete-unreferenced-top-level-scripts-in-the-lenovinha-slice
+    event:
+      type: completed
+      ts: "2026-12-10T18:01:00Z"
+      host: lenovinha
+      summary: |-
+        status 'obsoleted' with evidence_refs: 56c2ce427 + with-tillandsias-process-cleanup.sh absent on origin/linux-next
+  - packet_id: shell-debt-batch-1-delete-unreferenced-top-level-scripts-in-the-lenovinha-slice
+    event:
+      type: note
+      ts: "2026-12-10T18:01:00Z"
+      host: lenovinha
+      summary: |-
+        superseded: 2383-j7bp deleted the orphan wrapper (56c2ce427). Draft #1172 tombstoned.

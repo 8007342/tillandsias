@@ -1,0 +1,19 @@
+packets:
+  - packet_id: pickup-role-grammar-fixture-readonly-arm-flakes-under-preflight
+    order: 2707-xsar
+    status: in_progress
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [fixture, preflight, flake]
+    estimated_hours: 1
+    observed_by: lenovinha-silverblue
+    verifiable_closure: "litmus:pickup-role-grammar-shape"
+    owned_files: [scripts/lua/test-check-pickup-role-grammar.lua]
+    title: |
+      test-check-pickup-role-grammar arm 9 (READONLY) compared the CHECKOUT's git status before and after a run, so any sibling preflight guard writing into the checkout failed it; it now runs the checker in a fresh scratch repo and compares that
+    context: |
+      Seen once on Linux in lenovinha's preflight (failed, then passed alone). Reproduced 2026-12-08T16:38:14Z on tlatoanis-macbook-air: 10/10 green alone, red with one concurrent writer outside target/. After the fix: 10/10 alone and 3/3 with the same concurrent writer. Fixed in #2131 at the coordinator's direction.
+    exit_criteria:
+      - arm 9 is independent of other writers in the checkout, and still asserts the checker writes nothing (isolated repo status, plus no write call in its source)

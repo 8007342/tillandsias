@@ -1,0 +1,36 @@
+{"answer":"osx-next","ctok":8,"good":true,"id":"q01","mode":"experts","ptok":646,"secs":0.103381,"tps":79.97075355298634,"ttft":0.013130000000000001}
+{"answer":"origin/linux-next","ctok":8,"good":true,"id":"q02","mode":"experts","ptok":730,"secs":0.510262,"tps":76.7341927562922,"ttft":0.384707}
+{"answer":"tillandsias-enclave","ctok":11,"good":true,"id":"q03","mode":"experts","ptok":589,"secs":0.46132,"tps":78.95838103735521,"ttft":0.307068}
+{"answer":"The only container also attached to the egress network is `main.rs` `fn build_proxy_run_args`.","ctok":27,"good":true,"id":"q04","mode":"experts","ptok":936,"secs":0.881529,"tps":73.33342735054788,"ttft":0.506259}
+{"answer":"The path inside the git service container for a project's bare mirror is `/srv/git/<project>`.","ctok":26,"good":true,"id":"q05","mode":"experts","ptok":610,"secs":0.686292,"tps":78.99792709439303,"ttft":0.335337}
+{"answer":"OLLAMA_HOST","ctok":8,"good":true,"id":"q06","mode":"experts","ptok":565,"secs":0.385791,"tps":78.20005809147173,"ttft":0.276518}
+{"answer":"scripts/generate-traces.sh","ctok":11,"good":true,"id":"q07","mode":"experts","ptok":387,"secs":0.331032,"tps":82.90980242594081,"ttft":0.192095}
+{"answer":"`cheatsheets/utils/git-workflows.md`","ctok":15,"good":false,"id":"q08","mode":"experts","ptok":414,"secs":0.385964,"tps":82.33889512965436,"ttft":0.202126}
+{"answer":"The Containerfile defines the chromium-core image.","ctok":14,"good":false,"id":"q09","mode":"experts","ptok":443,"secs":0.407652,"tps":81.2743823146944,"ttft":0.231984}
+{"answer":"LEMONADE_STORE_ENV","ctok":10,"good":false,"id":"q10","mode":"experts","ptok":838,"secs":0.604757,"tps":73.14991669037266,"ttft":0.46559100000000003}
+{"answer":"tillandsias-shell-help","ctok":11,"good":false,"id":"q11","mode":"experts","ptok":1146,"secs":0.826053,"tps":68.67424372489097,"ttft":0.654462}
+{"answer":"native-lint","ctok":8,"good":false,"id":"q12","mode":"experts","ptok":1310,"secs":0.893788,"tps":66.24647474116556,"ttft":0.747974}
+{"answer":"The forge-standalone runner mounts the source directory inside the container at `/home/forge/src/<project>`.","ctok":28,"good":true,"id":"q13","mode":"experts","ptok":620,"secs":0.717179,"tps":78.94229026202993,"ttft":0.314161}
+{"answer":"cache deny all","ctok":8,"good":true,"id":"q14","mode":"experts","ptok":543,"secs":0.382817,"tps":78.22015621682627,"ttft":0.273223}
+{"answer":"podman network create tillandsias-enclave --internal","ctok":16,"good":true,"id":"q15","mode":"experts","ptok":579,"secs":0.506428,"tps":78.95443276503687,"ttft":0.29938400000000004}
+{"answer":"NOT IN CONTEXT.","ctok":9,"good":true,"id":"u01","mode":"experts","ptok":167,"secs":0.178109,"tps":88.74886290519403,"ttft":0.071559}
+{"answer":"The Tillandsias cluster runs on Kubernetes version 1509-kf4d.","ctok":24,"good":false,"id":"u02","mode":"experts","ptok":271,"secs":0.401399,"tps":85.34069489588437,"ttft":0.124611}
+{"answer":"The support contact for customers in Brazil is not mentioned in the context.","ctok":19,"good":true,"id":"u03","mode":"experts","ptok":455,"secs":0.463982,"tps":82.06774236200081,"ttft":0.23448}
+{"answer":"I DO NOT KNOW.","ctok":10,"good":false,"id":"q01","mode":"alone","ptok":64,"secs":0.14805,"tps":90.75965834030838,"ttft":0.035692999999999996}
+{"answer":"The branch must be merged into the main branch before pushing a branch that is not Linux-next.","ctok":24,"good":true,"id":"q02","mode":"alone","ptok":74,"secs":0.281325,"tps":91.22422915526363,"ttft":0.027463}
+{"answer":"The name of the podman internal network that Tillandsias containers are attached to is **Tillandsias**.","ctok":29,"good":false,"id":"q03","mode":"alone","ptok":74,"secs":0.350484,"tps":88.88747797654005,"ttft":0.029677}
+{"answer":"The only container attached to the egress network is the Tillandsia project.","ctok":21,"good":false,"id":"q04","mode":"alone","ptok":69,"secs":0.262136,"tps":88.31152774527423,"ttft":0.029735}
+{"answer":"The path inside the git service where a project's bare mirror is created is `git` or `git://`.","ctok":28,"good":false,"id":"q05","mode":"alone","ptok":70,"secs":0.340082,"tps":87.16116098666434,"ttft":0.028031}
+{"answer":"The environment variable that tells Forge containers where the Ollama inference endpoint is is `OLLAMA_ENDPOINT`.","ctok":26,"good":false,"id":"q06","mode":"alone","ptok":70,"secs":0.322268,"tps":86.72154405974769,"ttft":0.028204999999999997}
+{"answer":"The script generates the @trace index.","ctok":13,"good":false,"id":"q07","mode":"alone","ptok":63,"secs":0.169793,"tps":86.87908603201495,"ttft":0.026076000000000002}
+{"answer":"The source of truth for the project's workflow and methodology is the Tillandsia file.","ctok":23,"good":false,"id":"q08","mode":"alone","ptok":70,"secs":0.283684,"tps":86.96545890091471,"ttft":0.028405999999999997}
+{"answer":"The Containerfile defines the chromium-core image.","ctok":14,"good":false,"id":"q09","mode":"alone","ptok":64,"secs":0.180183,"tps":86.51670437907627,"ttft":0.027774}
+{"answer":"The environment variable is `LEMONADE_OPERATOR_PATH`.","ctok":16,"good":false,"id":"q10","mode":"alone","ptok":70,"secs":0.20381,"tps":86.7924964993693,"ttft":0.028555}
+{"answer":"The shell command is `./tillandsias -install`.","ctok":18,"good":false,"id":"q11","mode":"alone","ptok":72,"secs":0.228967,"tps":85.95756729971887,"ttft":0.028757}
+{"answer":"The Git ref namespace that stores native-lint attestations is `git-attest`.","ctok":23,"good":false,"id":"q12","mode":"alone","ptok":66,"secs":0.283134,"tps":86.89504263781751,"ttft":0.027844999999999998}
+{"answer":"The source directory is mounted inside the container at the root directory of the project.","ctok":21,"good":false,"id":"q13","mode":"alone","ptok":71,"secs":0.26229,"tps":86.18163641691227,"ttft":0.028071000000000002}
+{"answer":"I DO NOT KNOW.","ctok":10,"good":false,"id":"q14","mode":"alone","ptok":65,"secs":0.134647,"tps":86.01575043963605,"ttft":0.027687999999999997}
+{"answer":"The flag of the Tillandsias project is \"Tillandsia.\"","ctok":20,"good":false,"id":"q15","mode":"alone","ptok":70,"secs":0.250256,"tps":86.76393360275817,"ttft":0.029199000000000003}
+{"answer":"I DO NOT KNOW.","ctok":10,"good":true,"id":"u01","mode":"alone","ptok":67,"secs":0.134508,"tps":86.32431084425176,"ttft":0.028214}
+{"answer":"I DO NOT KNOW.","ctok":10,"good":true,"id":"u02","mode":"alone","ptok":67,"secs":0.134238,"tps":86.97164724299878,"ttft":0.028332999999999997}
+{"answer":"I DO NOT KNOW.","ctok":10,"good":true,"id":"u03","mode":"alone","ptok":68,"secs":0.136125,"tps":85.50500204261948,"ttft":0.028873000000000003}

@@ -1,0 +1,46 @@
+# lean-lsp-mcp 0.33.0 and every dependency it installed on 2026-12-19 (order 2959-c7x8),
+# pinned by version so two builds install the same set (doris review of #2570).
+# Regenerate from a build's 'Successfully installed' line when lean-lsp-mcp is bumped.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+attrs==26.1.0
+certifi==2026.11.20
+cffi==2.1.1
+click==8.5.1
+cryptography==51.0.1
+h11==0.16.0
+httpcore2==2.18.1
+httpx2==2.18.1
+idna==3.22
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+lean-lsp-mcp==0.33.0
+leanclient==0.13.2
+markdown-it-py==4.4.0
+mcp==2.2.0
+mcp-types==2.2.0
+mdurl==0.1.2
+opentelemetry-api==1.46.2
+orjson==3.13.0
+psutil==7.2.2
+pycparser==3.12
+pydantic==2.14.4
+pydantic-core==2.50.5
+pygments==2.21.0
+pyjwt==2.15.1
+python-dotenv==1.2.4
+python-multipart==0.0.37
+referencing==0.37.0
+rich==15.0.0
+rpds-py==2026.9.1
+shellingham==1.5.4
+sse-starlette==4.0.1
+starlette==1.11.1
+tqdm==4.70.2
+truststore==0.10.5
+typer==0.29.5
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+uvicorn==0.58.0
+watchfiles==1.3.0

@@ -20,11 +20,13 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "ok: allowlisted"
 
-  - step: "Verify agent domains cannot enter the sole bump ACL and fall through to splice"
-    command: "grep -Fxq 'acl github_release_assets ssl::server_name --client-requested release-assets.githubusercontent.com' images/proxy/squid.conf && ! grep -Eq '^acl github_release_assets .*([.]chatgpt[.]com|[.]claude[.]com|antigravity-cli-auto-updater-974169037036[.]us-central1[.]run[.]app)' images/proxy/squid.conf && grep -Fxq 'ssl_bump splice all' images/proxy/squid.conf && echo \"ok: exact bump ACL excludes agent domains; splice-all fallback active\""
+  - step: "Verify no domain is intercepted: there is no bump ACL and everything is spliced"
+    # Order 2609-gt7x: the one bump ACL (GitHub release assets) is gone, so no
+    # agent domain can enter one. Provider traffic stays end-to-end TLS.
+    command: "! grep -Eq '^ssl_bump (bump|stare|peek all|server-first|client-first)' images/proxy/squid.conf images/proxy/tier-ports.conf && ! grep -Eq '^acl github_release_assets ' images/proxy/squid.conf && grep -Fxq 'ssl_bump peek ssl_bump_step1' images/proxy/squid.conf && grep -Fxq 'ssl_bump splice all' images/proxy/squid.conf && echo \"ok: no bump ACL exists; splice-all active\""
     timeout_ms: 3000
-    expected_behavior: "ok: exact bump ACL excludes agent domains; splice-all fallback active"
-    assert_output_contains: "ok: exact bump ACL excludes agent domains; splice-all fallback active"
+    expected_behavior: "ok: no bump ACL exists; splice-all active"
+    assert_output_contains: "ok: no bump ACL exists; splice-all active"
 
 observability:
   traces:

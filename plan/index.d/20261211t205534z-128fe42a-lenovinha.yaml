@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: cycle-metrics-to-lua-slice-4-compose-repoint-callers-and-home-the-emit-modes
+    event:
+      type: progress
+      ts: "2026-12-11T20:55:34Z"
+      agent_id: linux-lenovinha-claude-20261211t205532z
+      host: lenovinha
+      summary: |
+        checkpoint: work/2798-sws2 at 663587036 (stacked on #2341, work/2803-4h9j). Done: the timing-log split guard in the Lua driver (missed by slice 2), with a TILLANDSIAS_METRICS_SPLIT_TMP seam on both sides; flow-parity 14/14 (arms 12-14), experts-parity 11/11, litmus PASS, floor ok. Next: compose slice 3 once #2339 (2797-6bei, macbookair) lands; repoint the report callers to the Lua; home the --emit-* writers (27 call sites, timing-log.sh on the hot path); delete the .sh. No PR yet.

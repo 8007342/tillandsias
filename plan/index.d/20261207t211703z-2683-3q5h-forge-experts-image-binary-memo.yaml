@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-experts-image-binary-unless-newer
+    order: 2683-3q5h
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [local-experts, forge-startup]
+    size: S
+    title: |
+      A tillandsias forge serves Local Experts from the image's tillandsias-plan; it compiles the crate (in the background) only when the checkout's crate is newer than the image's commit
+    context: |
+      A forge launched on the tillandsias project compiled tillandsias-plan from source (~224 s) before
+      expert-serve started. The image already ships the binary (1788-qlwq). Builds on work/2657-393q (#2077),
+      which made non-tillandsias forges fall back to the image binary.
+    exit_criteria:
+      - 'The image records the commit its tillandsias-plan was built from (policy-bin/source-commit, written by scripts/build-forge-plan-bin.sh and flake.nix stagePlanBin).'
+      - 'Newer = the checkout''s last commit under crates/tillandsias-plan is not an ancestor of that commit, or the crate has uncommitted changes, or no commit is recorded; a newer crate builds in the background and expert-serve starts on the image binary meanwhile.'
+      - 'litmus:forge-experts-image-binary: on an unchanged checkout expert-serve starts with no cargo invocation; two negative controls invoke cargo.'
+    unscoreable: 'feature; the litmus is the proof'
+    related: [2657-2i7f, 2657-393q, 1788-qlwq, 781-6gys]
+    next_action: Land after #2077; close on land with set-field status completed --evidence.

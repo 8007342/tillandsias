@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris at macuahuitl-fedora's direction (2026-12-18).
+packets:
+  - packet_id: llamacpp-prompt-cache-has-an-explicit-limit
+    order: "2962-xts7"
+    status: ready
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [lemonade, local-models, inference]
+    related: [2918-ciqi, 2708-mmnv]
+    title: "Every llama.cpp model Tillandsias loads names its prompt cache limit, instead of llama.cpp's 8 GB each"
+    context: |
+      llama.cpp keeps old prompts in RAM, up to 8192 MiB per model. Measured on doris, 2026-12-18: Qwen4-35B-A3B keeps
+      about 524 MB per 9019-token prompt and returns to one in 0.5 s instead of 33 s; Qwen3-4B keeps about 197 MB per
+      1410-token prompt. With Qwen4 and the NPU 4B loaded, about 10 GB of RAM is free on doris, and two llama.cpp chat
+      models may together keep 16 GB.
+      The Windows profile is limited in the first PR. linux-cuda already says 8192 for Qwen4. The linux,
+      linux-small-npu, macos and macos-large profiles name no limit, and the relay policy their hosts use does not
+      read llamacpp_args from the role map.
+    exit_criteria:
+      - "Each llama.cpp chat model the Windows tray preloads is loaded with a --cache-ram the role map names."
+      - "The linux, linux-small-npu, macos and macos-large profiles name a limit for their chat models, and their hosts load with it."
+    unscoreable: "pinned-elsewhere: every_preloaded_llamacpp_chat_model_limits_its_prompt_cache in tillandsias-windows-tray, in the first PR."
+    next_action: "Land the Windows limits, then measure and set the Linux and Mac ones with their hosts."
+    provenance: "doris measurements 2026-12-18, rowed at macuahuitl-fedora's direction."
+    events:
+      - type: filed
+        ts: "2026-12-19T05:25:18Z"
+        host: doris
+        summary: "filed and taken by doris at the coordinator's direction"

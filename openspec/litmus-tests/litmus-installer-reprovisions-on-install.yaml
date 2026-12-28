@@ -39,7 +39,7 @@ critical_path:
     # zero READS, not zero mentions: the first draft asserted zero OCCURRENCES and failed against 2 doc comments recording the rejection, which are exactly what stops reintroduction.
 
     # A FIXTURE THAT GUARDS THE NAME IS NOT A READ OF IT. macneo's
-    # scripts/test-reset-state-contract.sh both greps for this variable and PLANTS
+    # scripts/test-reset-state-contract.sh (now scripts/lua/test-reset-state-contract.lua, which composes the name) both greps for this variable and PLANTS
     # it in fixture text, so this step counted its guard as the violation — a false
     # RED on trunk from the moment 66f952eed landed, on the arm whose own note warns
     # that asserting the MENTION would force deleting the warnings that prevent the

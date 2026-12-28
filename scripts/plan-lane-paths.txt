@@ -1,0 +1,13 @@
+# @trace order:2712-eqbm, order:2143-z5uj
+# The ONE set of paths the plan-only lane admits: <directory> <suffix> <subdirectories allowed>.
+# A path matches an arm when it starts with <directory>, ends with <suffix>, has a non-empty
+# name before the suffix, and lies at most <subdirectories allowed> levels below <directory>.
+# Read by scripts/land-queue.sh (its lane=plan-only classifier). The pre-push hook's
+# attempt_plan_only_lane case arms are pinned equal to it, in order, by
+# scripts/lua/test-plan-lane-paths-shared.lua. A path outside this set takes the full gate.
+plan/mo-full-attestations.d/ .md 0
+plan/index.d/ .yaml 0
+plan/loop_status.d/ .md 0
+plan/deslop-sweeps.d/ .md 0
+plan/inbox/ .md 0
+plan/issues/ .md 1

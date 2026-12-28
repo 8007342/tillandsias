@@ -1,0 +1,11 @@
+# Gate step 2573-lmlb — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. The "Local Models" launcher: the label, --local-models, its
+# entrypoint, --auto and the router default; the Lemonade URL per platform and
+# the fail-soft reasons. Red before 2573-lmlb: 7 of 7 arms (doris 2026-12-05).
+STEP_DESC="Checking the Local Models launcher (2573-lmlb)"
+STEP_LUA="scripts/lua/test-local-models-launcher.lua"
+STEP_ERROR="the Local Models launcher lost its label, flag, entrypoint, router default or fail-soft reason (2573-lmlb); see which arm failed above"
+STEP_OK="the Local Models launcher opens OpenCode on the local router with --auto"
+STEP_READS="crates/tillandsias-host-shell/src/menu_state.rs crates/tillandsias-host-shell/src/menu_action.rs crates/tillandsias-host-shell/src/pty/mod.rs crates/tillandsias-headless/src/tray/mod.rs crates/tillandsias-headless/src/main.rs crates/tillandsias-windows-tray/src/notify_icon.rs images/default/entrypoint-forge-local-models.sh images/default/entrypoint-forge-opencode.sh images/default/Containerfile images/default/lib-local-models.sh images/default/lua/local-models.lua scripts/lua/test-local-models-launcher.lua"
+STEP_SECOND_REGIME="doris 2026-12-05 msys ok:local-models-launcher:7 arms"

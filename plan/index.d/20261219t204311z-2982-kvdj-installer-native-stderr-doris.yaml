@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: windows-installer-calls-wsl-in-a-form-powershell-5-1-aborts-on-any-stderr-line
+    order: 2982-kvdj
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, installer, powershell]
+    related: [1178-eg49, 1043-c73v]
+    title: "install-windows.ps1 calls wsl directly in five places, and under Windows PowerShell 5.1 any stderr line from it aborts the call"
+    context: |
+      Measured on doris, 2026-12-19, with a stub that writes one stderr line and exits 0, under ErrorActionPreference Stop.
+      In 5.1 the forms `& x 2>$null`, `(& x 2>$null) | ...`, `@(& x 2>$null | ...)` and `& x 2>&1 | ForEach-Object` all
+      raise NativeCommandError. In pwsh 7.7.1 all complete. `cmd /c "x 2>&1"` completes in both, and the installer already
+      uses that form for its other calls. Direct calls in scripts/install-windows.ps1 on trunk: --list (line 200),
+      --unregister (202), --install (292), --list --running (645), --shutdown (648). The --install one is in a try, so the
+      install carries on after it stopped reading wsl. NOT measured: whether wsl itself writes to stderr in these cases.
+      The smoke runbook has a related fault: its Invoke-Expression of the installer reads install_exit=1 in 5.1 when a
+      program inside writes to stderr and exits 0.
+    next_action: "send the five calls through cmd /c as the installer's other calls do, or through one helper that relaxes the preference; keep each exit code"
+    exit_criteria:
+      - "no direct wsl call in install-windows.ps1 can be aborted by a stderr line under Windows PowerShell 5.1"
+      - "a fixture runs the form the installer uses against a stub under powershell.exe, and fails on the old form"
+    verifiable_closure: "the fixture passes on native Windows; no real wsl --install, --unregister or --shutdown is run to prove it"
+    unscoreable: "needs Windows PowerShell 5.1, so it is scored on a Windows host"
+    notes: |
+      size: S

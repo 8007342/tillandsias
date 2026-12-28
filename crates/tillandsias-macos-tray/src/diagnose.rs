@@ -416,8 +416,45 @@ pub(crate) fn headless_service_line(
     }
 }
 
+/// The guest kernel as provisioning left it (order 2352-pvcm).
+///
+/// PENDING IS EXPECTED, AND SAID. Provisioning upgrades the guest OS (1925-gupg),
+/// which installs a newer kernel-core, but the guest keeps the kernel it booted
+/// until its next COLD boot; provisioning runs once, on the first. The VM boots
+/// through EFI and GRUB picks the newest entry, and the tray's quit is a cold
+/// stop, so the next launch runs the new kernel. Before this line the mismatch was
+/// visible only to someone who asked the guest for both versions (v56.11.24.1
+/// macOS smoke, finding 3). A guest provisioned before the record existed says
+/// nothing: absent, never read as "no reboot pending".
+pub(crate) fn kernel_reboot_line(text: &str) -> Option<String> {
+    let field = |k: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(k).and_then(|v| v.strip_prefix(' ')))
+            .map(|v| v.trim().to_string())
+    };
+    let running = field("kernel_running").unwrap_or_else(|| "unknown".into());
+    let installed = field("kernel_installed").unwrap_or_else(|| "unknown".into());
+    match field("kernel_reboot_pending")?.as_str() {
+        "yes" => Some(format!(
+            "Guest kernel: {installed} installed, {running} running. Provisioning reboots \
+             once into an upgraded kernel before building anything (2449-kxrb), and this \
+             guest is still on the old one. Quit the tray and launch it again to boot the \
+             new kernel."
+        )),
+        "no" => Some(format!(
+            "Guest kernel: {running}, the newest installed; no reboot pending."
+        )),
+        _ => Some(format!(
+            "Guest kernel: could not compare installed ({installed}) with running ({running})."
+        )),
+    }
+}
+
 pub(crate) fn provision_report_line() -> String {
     let text = std::fs::read_to_string(provision_state_path()).unwrap_or_default();
+    let kernel = kernel_reboot_line(&text)
+        .map(|l| format!("\n{l}"))
+        .unwrap_or_default();
     match provision_record_from(&text) {
         ProvisionRecord::Complete {
             written_at,
@@ -425,18 +462,20 @@ pub(crate) fn provision_report_line() -> String {
             headless_service_state,
             headless_start_timestamp,
             headless_result,
-        } => format!(
-            "Provisioning: COMPLETE — the guest script recorded its own completion{}\n{}\n{}",
-            written_at
-                .map(|t| format!(" at {}", format_utc(t)))
-                .unwrap_or_default(),
-            guest_binary_skew_line(guest_binary_sha256.as_deref()),
-            headless_service_line(
-                headless_service_state.as_deref(),
-                headless_start_timestamp.as_deref(),
-                headless_result.as_deref(),
-            )
-        ),
+        } => {
+            format!(
+                "Provisioning: COMPLETE — the guest script recorded its own completion{}\n{}\n{}",
+                written_at
+                    .map(|t| format!(" at {}", format_utc(t)))
+                    .unwrap_or_default(),
+                guest_binary_skew_line(guest_binary_sha256.as_deref()),
+                headless_service_line(
+                    headless_service_state.as_deref(),
+                    headless_start_timestamp.as_deref(),
+                    headless_result.as_deref(),
+                )
+            ) + &kernel
+        }
         ProvisionRecord::Failed {
             written_at,
             line,
@@ -947,6 +986,50 @@ async fn cli_credential_exchange(
     }
 }
 
+/// Order 2094-53uw: a fetch just wrote a fresh rootfs, so the Keychain's Vault
+/// share and root token belong to a store that no longer exists. A failure to
+/// forget them is loud but not fatal: the guest's wrong-key heal still recovers.
+pub(crate) fn forget_stale_vault_credentials() {
+    if let Err(e) = crate::installation_uuid::forget_vault_credentials_for_fresh_guest() {
+        eprintln!("[tillandsias-tray] {e}; the first boot will heal it (1118-fqfk)");
+    }
+}
+
+/// Order 2094-53uw: how long a CLI session waits, before it stops the VM, for
+/// Vault to unseal so the share a fresh init or a wrong-key heal created can be
+/// collected. Measured 2026-11-17: delivery of a stale share -> wrong key ->
+/// wipe (1118-fqfk) -> init -> unsealed took ~15 s from the first answer.
+const VAULT_SETTLE_BEFORE_STOP: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Order 2094-53uw: the CLI session's last exchange, after Vault has settled.
+///
+/// Measured on the v56.11.17.2 macOS smoke (2026-11-17), every `--exec-guest`
+/// boot: the stale Keychain share is delivered -> "FATAL: unseal request
+/// returned HTTP 400: wrong key" -> "sign-in-again: ... store was wiped" ->
+/// "first boot: running vault operator init" -> "vault unsealed" -> the CLI
+/// session ran its "before stop" exchange while that heal was still in flight,
+/// found no handover, and stopped the VM. The new share was never collected, so
+/// every later boot repeated the loop. Ready is held until Vault is unsealed
+/// (1751-ipuw), so waiting for it (bounded) means the handover exists to
+/// collect. A Vault that never unseals still stops after the bound, loudly.
+async fn credentials_before_stop(
+    vz: &tillandsias_vm_layer::vz::VzRuntime,
+    session: &crate::installation_uuid::CliCredentialExchange,
+) -> bool {
+    if let Err(e) = vz
+        .wait_phase_ready(VAULT_SETTLE_BEFORE_STOP, |t| {
+            probe_phase_secure_or_plain(vz, t)
+        })
+        .await
+    {
+        eprintln!(
+            "[tillandsias-tray] credential exchange (before stop): Vault did not unseal within \
+             {VAULT_SETTLE_BEFORE_STOP:?} ({e}); collecting whatever is pending"
+        );
+    }
+    cli_credential_exchange(vz, session, "before stop").await
+}
+
 async fn open_control_wire_stream(
     vz: &tillandsias_vm_layer::vz::VzRuntime,
     port: u32,
@@ -1149,6 +1232,58 @@ pub struct DiagnoseReport {
     /// A status is mandatory precisely because absence is ambiguous: "no
     /// metrics" must never be readable as "no containers".
     pub metrics_status: String,
+
+    /// 2066-fxbh: the guest filesystem stall check (`--fs-stall-check` run in
+    /// the guest). Grammar, pinned by test:
+    ///   `unchecked:plain-diagnose-is-guest-free` — standalone --diagnose
+    ///   `none`                                   — no wedged btrfs transaction
+    ///   `wedged:<detail>`                        — the guest is stalled; reboot it
+    ///   `unsupported:guest-lacks-fs-stall-check` — an older guest binary
+    ///   `error:<slug>`                           — the check could not run
+    pub fs_stall: String,
+}
+
+/// 2066-fxbh: plain `--diagnose` never reaches the guest.
+pub(crate) const FS_STALL_UNCHECKED: &str = "unchecked:plain-diagnose-is-guest-free";
+
+/// The guest-side command. A `/bin/bash -lc` argv is what the exec allowlist admits.
+pub(crate) const FS_STALL_ARGV: [&str; 3] =
+    ["/bin/bash", "-lc", "tillandsias-headless --fs-stall-check"];
+
+/// Map the guest's `--fs-stall-check` answer to the `fs_stall` grammar.
+pub(crate) fn fs_stall_status(
+    res: &Result<tillandsias_vm_layer::vsock_exec::ExecOutput, String>,
+) -> String {
+    let out = match res {
+        Ok(o) => o,
+        Err(_) => return "error:exec".to_string(),
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("fs-stall: "));
+    match (out.exit.code, line) {
+        (0, Some("fs-stall: none")) => "none".to_string(),
+        (1, Some(l)) if l.starts_with("fs-stall: btrfs-transaction-wedged") => {
+            format!("wedged:{}", l.trim_start_matches("fs-stall: "))
+        }
+        _ => "unsupported:guest-lacks-fs-stall-check".to_string(),
+    }
+}
+
+/// The human row for `fs_stall`.
+pub(crate) fn fs_stall_report_line(status: &str) -> String {
+    if let Some(detail) = status.strip_prefix("wedged:") {
+        format!(
+            "Guest filesystem: STALLED — {detail}. The guest disk is deadlocked; podman, \
+             journald and the tray's own guest calls hang until the guest reboots (2066-fxbh)."
+        )
+    } else if status == "none" {
+        "Guest filesystem: ok (no wedged btrfs transaction)".to_string()
+    } else {
+        format!("Guest filesystem: NOT CHECKED — {status}")
+    }
 }
 
 /// Status constant for the default standalone path — no VM handle, so the
@@ -1222,6 +1357,7 @@ fn collect_report() -> DiagnoseReport {
         // tray's handle. The opt-in verb below is the only reader.
         metrics: None,
         metrics_status: METRICS_STATUS_NO_HANDLE.to_string(),
+        fs_stall: FS_STALL_UNCHECKED.to_string(),
     }
 }
 
@@ -1294,6 +1430,7 @@ fn print_human(r: &DiagnoseReport) {
     println!("{}", provision_report_line());
     println!("{}", guest_state_report_line_at(unix_now_secs()));
     println!("{}", guest_health_report_line());
+    println!("{}", fs_stall_report_line(&r.fs_stall));
     println!("{}", unclean_rebuild_report_line(&image_root()));
     println!("No live probe was made; this report cannot contact the guest.");
     println!();
@@ -1369,10 +1506,10 @@ fn print_human(r: &DiagnoseReport) {
             "Status: CONVERGING (exit {DIAGNOSE_EXIT_CONVERGING}) — boot artifacts are absent \
              and a tray process is running."
         );
-        println!(
-            "        Not an error. Re-run --diagnose in a few moments; the tray's \
-             menubar chip shows live progress."
-        );
+        // 2760-ehdr: say HOW long, not "a few moments" (2755-8jmx).
+        let advice = converging_wait_advice(r).unwrap_or_default();
+        println!("        Not an error. The tray's menubar chip shows live progress.");
+        println!("        {advice}.");
     } else {
         println!(
             "Status: NOT PROVISIONED — launch the tray once (or `open \
@@ -1390,8 +1527,36 @@ fn print_artifact(label: &str, present: bool, bytes: Option<u64>) {
     }
 }
 
+/// Seconds a caller should wait before re-running `--diagnose` on a
+/// converging VM: the first step of the 2755-8jmx backoff (10, 20, 40, 60 s).
+pub(crate) const CONVERGING_RETRY_AFTER_S: u64 = 10;
+
+/// 2760-ehdr: the wait advice a converging verdict carries, in both the
+/// human text and `--json` (`retry_after_s`, `wait_advice`). Exit 3 alone
+/// told a script to wait but not for how long, so agents re-ran it every
+/// few seconds. `None` for every other verdict.
+pub(crate) fn converging_wait_advice(r: &DiagnoseReport) -> Option<String> {
+    (exit_code_from(r) == DIAGNOSE_EXIT_CONVERGING).then(|| {
+        debug_assert_eq!(
+            tillandsias_browser_mcp::server::preparing_retry_after_s(0),
+            CONVERGING_RETRY_AFTER_S
+        );
+        tillandsias_browser_mcp::server::wait_advice(CONVERGING_RETRY_AFTER_S, "--diagnose")
+    })
+}
+
+/// The `--json` value: the report, plus the wait advice when converging.
+fn report_json(r: &DiagnoseReport) -> serde_json::Result<serde_json::Value> {
+    let mut v = serde_json::to_value(r)?;
+    if let (Some(advice), Some(obj)) = (converging_wait_advice(r), v.as_object_mut()) {
+        obj.insert("retry_after_s".into(), CONVERGING_RETRY_AFTER_S.into());
+        obj.insert("wait_advice".into(), advice.into());
+    }
+    Ok(v)
+}
+
 fn print_json(r: &DiagnoseReport) {
-    match serde_json::to_string_pretty(r) {
+    match report_json(r).and_then(|v| serde_json::to_string_pretty(&v)) {
         Ok(s) => println!("{s}"),
         Err(e) => {
             // Best-effort: emit a single-line fallback object so the
@@ -1463,6 +1628,14 @@ fn exit_code_from(r: &DiagnoseReport) -> i32 {
 /// never wipes the disk out from under a running tray's VM.
 ///
 /// @trace plan/issues/guest-crashloop-detection-and-ephemeral-reset-2026-07-17.md
+/// ORDER 1315-d4qd: the HARD reset needs BOTH roots without a fallback.
+pub(crate) fn hard_reset_roots(
+    image: Result<PathBuf, String>,
+    cache: Result<PathBuf, String>,
+) -> Result<(PathBuf, PathBuf), String> {
+    Ok((image?, cache?))
+}
+
 pub fn reset_guest_main() -> i32 {
     // ORDER 1574-mrst: HARD needs a per-run approval and a reachable Keychain,
     // and clears the vault Keychain items, fallbacks and vault-data after the
@@ -1470,8 +1643,20 @@ pub fn reset_guest_main() -> i32 {
     use tillandsias_core::reset_state as rs;
     let approve_arg = std::env::args().any(|a| a == rs::HARD_APPROVAL_ARG);
     let env = std::env::var(rs::HARD_APPROVAL_ENV).ok();
-    let cache_root = tillandsias_core::cache_root::cache_root();
-    let vz = tillandsias_vm_layer::vz::VzRuntime::new(3, image_root());
+    // ORDER 1315-d4qd: both roots resolve with NO silent default, before the
+    // gate and the announcement — a HARD reset announced from /tmp or the temp
+    // dir is a false report even if nothing is removed.
+    let (root, cache_root) = match hard_reset_roots(
+        crate::diagnose::image_root_for_destruction(),
+        tillandsias_core::cache_root::cache_root_for_destruction(),
+    ) {
+        Ok(r) => r,
+        Err(err) => {
+            eprintln!("[reset-guest] RESULT: REFUSED \u{2014} {err}");
+            return 1;
+        }
+    };
+    let vz = tillandsias_vm_layer::vz::VzRuntime::new(3, root);
     if let Err(err) = crate::reset_state::run_hard_reset_in(
         approve_arg,
         env.as_deref(),
@@ -1608,6 +1793,7 @@ pub fn provision_main() -> i32 {
 
     match rt.block_on(vz.fetch_fedora_cloud_image(&manifest, &on_phase, &on_event)) {
         Ok(()) => {
+            forget_stale_vault_credentials();
             println!(
                 "{{\"status\":\"provisioned\",\"path\":\"{}\"}}",
                 vz.rootfs_image_path().display()
@@ -1665,6 +1851,7 @@ fn provision_rendered(
     };
     match result {
         Ok(()) => {
+            forget_stale_vault_credentials();
             let _ = sink.finish();
             if drew_bars {
                 eprintln!();
@@ -1874,7 +2061,9 @@ pub fn exec_guest_main(argv: Vec<String>, required_cap: Option<&'static str>) ->
                 }
             }
         };
-        cli_credential_exchange(&vz, &credentials, "before stop").await;
+        // 2450-gkop: name a dead guest before stop() appends to its console.
+        let result = result.map_err(|e| vz.explain_exec_error(e));
+        credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(10)).await;
         report_exec(result)
     })
@@ -1900,6 +2089,25 @@ fn report_exec(result: Result<tillandsias_vm_layer::vsock_exec::ExecOutput, Stri
             1
         }
     }
+}
+
+/// 2760-ehdr: the error line for a relayed `--exec-guest` whose relay closed
+/// before the guest sent a byte. The tray drops the connection when it cannot
+/// open a guest stream, which is what a still-booting VM looks like from
+/// here, so the line carries the 2755-8jmx wait advice instead of a bare
+/// error an agent retries every few seconds. After any output it is an
+/// ordinary failure, with no advice.
+pub(crate) fn relay_exec_error_line(e: &str, got_output: bool) -> String {
+    let error = serde_json::Value::String(format!("exec: {e}"));
+    if got_output {
+        return format!("{{\"error\":{error}}}");
+    }
+    let wait_s = CONVERGING_RETRY_AFTER_S;
+    let advice = serde_json::Value::String(format!(
+        "the tray closed the relay before the guest answered; the VM may still be starting. {}",
+        tillandsias_browser_mcp::server::wait_advice(wait_s, "--exec-guest")
+    ));
+    format!("{{\"error\":{error},\"retry_after_s\":{wait_s},\"wait_advice\":{advice}}}")
 }
 
 /// Order 1897-y7j2: `--exec-guest` while a tray owns the VM. The command goes
@@ -1931,7 +2139,9 @@ pub fn exec_guest_via_tray(argv: Vec<String>, required_cap: Option<&'static str>
         };
         let argv_ref: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
         eprintln!("[exec-guest] running through the tray: {argv_ref:?}");
+        let got_output = std::cell::Cell::new(false);
         let on_chunk = |chunk: &[u8]| {
+            got_output.set(true);
             use std::io::Write;
             let mut out = std::io::stdout().lock();
             let _ = out.write_all(chunk);
@@ -1958,7 +2168,13 @@ pub fn exec_guest_via_tray(argv: Vec<String>, required_cap: Option<&'static str>
                 .await
             }
         };
-        Some(report_exec(result))
+        match result {
+            Err(e) => {
+                eprintln!("{}", relay_exec_error_line(&e, got_output.get()));
+                Some(1)
+            }
+            ok => Some(report_exec(ok)),
+        }
     })
 }
 
@@ -2152,7 +2368,7 @@ pub fn transport_conformance_main() -> i32 {
     };
 
     print!("{}", render_report(&results));
-    rt.block_on(cli_credential_exchange(&vz, &credentials, "before stop"));
+    rt.block_on(credentials_before_stop(&vz, &credentials));
     let _ = rt.block_on(vz.stop(Duration::from_secs(10)));
     if all_passed(&results) { 0 } else { 1 }
 }
@@ -2311,12 +2527,12 @@ pub fn github_login_main() -> i32 {
                 //   2. Clamp the ephemeral CA key to 0o600 and heal an existing
                 //      widened key DOWN (772-shi9).
                 //      This block used to chmod 644 "so Squid (uid 1000) can read
-                //      it". That reason is FALSE since 755-qcxh: the key reaches
-                //      the proxy as the `tillandsias-ca-key` podman secret
-                //      (uid=1000,gid=1000,mode=0400 — main.rs
-                //      PROXY_CA_KEY_SECRET_OPTS), and images/proxy/entrypoint.sh
-                //      reads ONLY /run/secrets/tillandsias-ca-key, exiting 1 when
-                //      it is absent. Nothing in the guest reads this file's mode:
+                //      it". That reason is FALSE: since order 2609-gt7x the proxy
+                //      receives no CA material at all (it no longer intercepts
+                //      TLS; images/proxy/entrypoint.sh generates a throwaway
+                //      listener pair in the container), and before that the key
+                //      reached it as a secret (755-qcxh), never through this
+                //      file's mode. Nothing in the guest reads this file's mode:
                 //      the headless that writes and re-reads it runs as root
                 //      (vz.rs writes the unit with no User=).
                 //      The heal is UNCONDITIONAL, outside the `test -s` guard,
@@ -2492,6 +2708,10 @@ pub fn metrics_snapshot_main(format: DiagnoseFormat) -> i32 {
         eprintln!("[diagnose] stage guest binary: {err}");
         return finish_metrics_report(report, format);
     }
+    // 2066-fxbh: a running tray owns the live guest; ask it through the relay.
+    if report.tray_process_running {
+        report.fs_stall = fs_stall_via_tray_relay();
+    }
     let vz = tillandsias_vm_layer::vz::VzRuntime::new(3, image_root());
     vz.set_serial_to_log(true);
     if !vz.is_provisioned() {
@@ -2512,6 +2732,8 @@ pub fn metrics_snapshot_main(format: DiagnoseFormat) -> i32 {
         }
     };
 
+    let tray_running = report.tray_process_running;
+    let fs_stall_out: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
     let outcome: Result<Option<tillandsias_control_wire::MetricsSnapshotWire>, String> = rt
         .block_on(async {
             use std::time::Duration;
@@ -2542,15 +2764,37 @@ pub fn metrics_snapshot_main(format: DiagnoseFormat) -> i32 {
                     open_control_wire_stream(&vz, CONTROL_WIRE_VSOCK_PORT, Duration::from_secs(30))
                         .await
                         .map_err(|e| format!("vsock connect: {e}"))?;
-                tillandsias_vm_layer::vsock_exec::fetch_metrics_snapshot(stream).await
+                let snapshot =
+                    tillandsias_vm_layer::vsock_exec::fetch_metrics_snapshot(stream).await;
+                // 2066-fxbh: the guest this verb booted, when no tray owns one.
+                if !tray_running {
+                    let res = match open_control_wire_stream(
+                        &vz,
+                        CONTROL_WIRE_VSOCK_PORT,
+                        Duration::from_secs(30),
+                    )
+                    .await
+                    {
+                        Ok(s) => {
+                            tillandsias_vm_layer::vsock_exec::exec_over_stream(s, &FS_STALL_ARGV)
+                                .await
+                        }
+                        Err(e) => Err(format!("vsock connect: {e}")),
+                    };
+                    *fs_stall_out.lock().unwrap() = Some(fs_stall_status(&res));
+                }
+                snapshot
             }
             .await;
             // Stop the VM whatever happened: this verb owns the VM it booted.
-            cli_credential_exchange(&vz, &credentials, "before stop").await;
+            credentials_before_stop(&vz, &credentials).await;
             let _ = vz.stop(Duration::from_secs(10)).await;
             result
         });
 
+    if let Some(st) = fs_stall_out.into_inner().unwrap() {
+        report.fs_stall = st;
+    }
     match outcome {
         Ok(Some(snapshot)) => {
             report.metrics = Some(snapshot);
@@ -2566,6 +2810,38 @@ pub fn metrics_snapshot_main(format: DiagnoseFormat) -> i32 {
         }
     }
     finish_metrics_report(report, format)
+}
+
+/// 2066-fxbh: run the stall check on the live tray's guest through its relay.
+fn fs_stall_via_tray_relay() -> String {
+    let path = crate::guest_exec_relay::socket_path_in(&crate::guest_exec_relay::socket_dir());
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return "error:tokio-runtime".to_string();
+    };
+    rt.block_on(async move {
+        let stream = match tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            tokio::net::UnixStream::connect(&path),
+        )
+        .await
+        {
+            Ok(Ok(s)) => s,
+            _ => return "error:relay-unreachable".to_string(),
+        };
+        // A wedged guest can hang the exec itself; that is the stall, named.
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            tillandsias_vm_layer::vsock_exec::exec_over_stream(stream, &FS_STALL_ARGV),
+        )
+        .await
+        {
+            Ok(res) => fs_stall_status(&res),
+            Err(_) => "error:exec-timeout".to_string(),
+        }
+    })
 }
 
 /// Print a metrics-bearing report and return the ordinary diagnose exit code.
@@ -2672,7 +2948,9 @@ pub fn list_cloud_projects_main() -> i32 {
             },
         )
         .await;
-        cli_credential_exchange(&vz, &credentials, "before stop").await;
+        // 2450-gkop: name a dead guest before stop() appends to its console.
+        let result = result.map_err(|e| vz.explain_exec_error(e));
+        credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(10)).await;
 
         match result {
@@ -2728,6 +3006,22 @@ pub fn opencode_cloud_target(args: &[String]) -> Result<String, String> {
     tillandsias_host_shell::pty::validate_project_name(cloud)
         .map_err(|e| format!("--cloud {owner}/{repo} refused: {e}"))?;
     Ok(cloud.clone())
+}
+
+/// 2521-kpan, MEASUREMENT ONLY: the headless lane reads this in the guest, which
+/// does not inherit the host env, so the tray forwards it, and only the exact
+/// value "1". The lane then stops before the agent container (no provider turn).
+pub const LANE_STOP_AT_FORGE_LAUNCH: &str = "TILLANDSIAS_LANE_STOP_AT_FORGE_LAUNCH_FOR_MEASUREMENT";
+
+pub fn with_measurement_lane_stop(cmd: String, get: &dyn Fn(&str) -> Option<String>) -> String {
+    if get(LANE_STOP_AT_FORGE_LAUNCH).as_deref() == Some("1") {
+        eprintln!(
+            "[opencode] measurement: {LANE_STOP_AT_FORGE_LAUNCH}=1, stopping at the forge launch"
+        );
+        format!("export {LANE_STOP_AT_FORGE_LAUNCH}=1; {cmd}")
+    } else {
+        cmd
+    }
 }
 
 /// The guest shell command for a cloud forge launch. Pure, so a test pins
@@ -2848,8 +3142,23 @@ pub fn opencode_main(cloud: String, prompt: Option<String>) -> i32 {
                 }
             };
         eprintln!("[opencode] control wire ready; launching forge in guest…");
+        // 2714-v64k: announce the host Lemonade relay to this boot BEFORE the
+        // forge launches, so the forge is created with TILLANDSIAS_LEMONADE_URL.
+        // The GUI announces on its status stream's Ready transition; this CLI
+        // lane never runs that stream, so without this call its forge got an
+        // empty URL (v56.12.10.1 darwin smoke). A no-op unless opted in.
+        if let Err(e) = crate::lemonade_relay::vz::announce(vz.clone()).await {
+            eprintln!("[opencode] lemonade relay announce: {e}");
+        }
 
-        let headless_cmd = opencode_guest_command(&cloud, prompt.as_deref());
+        // 2869-gbh4: the forge learns which Mac it runs on.
+        let headless_cmd = format!(
+            "{}{}",
+            crate::host_identity::shell_exports(&crate::host_identity::env_pairs()),
+            with_measurement_lane_stop(opencode_guest_command(&cloud, prompt.as_deref()), &|k| {
+                std::env::var(k).ok()
+            })
+        );
         let argv: &[&str] = &["/bin/bash", "-lc", &headless_cmd];
         let result = exec_over_stream_with_input_streaming(stream, argv, &[], |chunk| {
             use std::io::Write;
@@ -2857,7 +3166,9 @@ pub fn opencode_main(cloud: String, prompt: Option<String>) -> i32 {
             let _ = std::io::stdout().flush();
         })
         .await;
-        cli_credential_exchange(&vz, &credentials, "before stop").await;
+        // 2450-gkop: name a dead guest before stop() appends to its console.
+        let result = result.map_err(|e| vz.explain_exec_error(e));
+        credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(10)).await;
 
         match result {
@@ -3021,7 +3332,7 @@ pub fn measure_save_restore_main() -> i32 {
             cold_ms.map_or("none".to_string(), |v| v.to_string()),
             restore_ms.map_or("none".to_string(), |v| v.to_string()),
         );
-        cli_credential_exchange(&vz, &credentials, "before stop").await;
+        credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(30)).await;
         if restore_ms.is_some() { 0 } else { 1 }
     });
@@ -3046,6 +3357,30 @@ where
 
 #[cfg(test)]
 mod tests {
+    /// 2714-v64k: the CLI --opencode lane announces the Lemonade relay
+    /// after Ready and before it launches the forge (the GUI path does it on
+    /// its status stream, which this lane never runs).
+    #[test]
+    fn opencode_main_announces_the_lemonade_relay_before_the_forge_launch() {
+        let src = include_str!("diagnose.rs");
+        let body = src
+            .split("pub fn opencode_main(")
+            .nth(1)
+            .and_then(|b| b.split("\npub fn ").next())
+            .expect("opencode_main body");
+        let ready = body.find(".wait_phase_ready(").expect("waits for Ready");
+        let announce = body
+            .find("lemonade_relay::vz::announce(")
+            .expect("opencode_main must announce the lemonade relay");
+        let launch = body
+            .find("opencode_guest_command(")
+            .expect("launches the forge");
+        assert!(
+            ready < announce && announce < launch,
+            "announce must sit between Ready and the forge launch"
+        );
+    }
+
     use tillandsias_control_wire::secure_wire_mode::{SecureWireMode, parse_secure_wire_mode};
 
     use super::headless_service_line;
@@ -3535,6 +3870,34 @@ mod tests {
     }
 
     #[test]
+    fn every_fetch_site_forgets_the_stale_vault_credentials_2094_53uw() {
+        // Production code only: the text before each file's test module.
+        let full = include_str!("diagnose.rs");
+        let diag = &full[..full.find("#[cfg(test)]\nmod tests {").unwrap()];
+        let host = include_str!("action_host.rs");
+        let host = &host[..host.find("#[cfg(test)]\nmod tests").unwrap_or(host.len())];
+        let sites = diag.matches("fetch_fedora_cloud_image(&manifest").count()
+            + host.matches("vz.fetch_fedora_cloud_image(").count();
+        let forgets = diag
+            .matches("    forget_stale_vault_credentials();")
+            .count()
+            + host
+                .matches("crate::diagnose::forget_stale_vault_credentials();")
+                .count();
+        assert_eq!(sites, 3, "population: the three fetch sites");
+        assert_eq!(
+            forgets, sites,
+            "a fetch site writes a fresh rootfs without forgetting the share"
+        );
+        let body = &diag[diag.find("async fn credentials_before_stop(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(
+            body.find("wait_phase_ready").unwrap() < body.find("cli_credential_exchange").unwrap(),
+            "the before-stop collect must wait for Vault to settle first"
+        );
+    }
+
+    #[test]
     fn probe_phase_secure_or_plain_uses_the_secure_or_plain_opener() {
         let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/diagnose.rs"));
         let start = source
@@ -3765,6 +4128,7 @@ mod tests {
     // ────────────────────────────────────────────────────────────────
 
     use super::{DIAGNOSE_EXIT_CONVERGING, DiagnoseReport, exit_code_from};
+    use super::{FS_STALL_UNCHECKED, collect_report, fs_stall_report_line, fs_stall_status};
 
     fn baseline_diagnose_report() -> DiagnoseReport {
         DiagnoseReport {
@@ -3794,7 +4158,73 @@ mod tests {
             tray_process_running: false,
             metrics: None,
             metrics_status: METRICS_STATUS_NO_HANDLE.to_string(),
+            fs_stall: FS_STALL_UNCHECKED.to_string(),
         }
+    }
+
+    fn exec_out(
+        code: i32,
+        out: &str,
+    ) -> Result<tillandsias_vm_layer::vsock_exec::ExecOutput, String> {
+        Ok(tillandsias_vm_layer::vsock_exec::ExecOutput {
+            exit: tillandsias_control_wire::PtyExit { code, signal: None },
+            stdout: out.as_bytes().to_vec(),
+        })
+    }
+
+    /// 2066-fxbh: every answer the guest can give maps into the pinned grammar,
+    /// and a stalled guest is NAMED in the human row.
+    #[test]
+    fn fs_stall_status_maps_every_guest_answer() {
+        assert_eq!(fs_stall_status(&exec_out(0, "fs-stall: none\n")), "none");
+        let w = fs_stall_status(&exec_out(
+            1,
+            "fs-stall: btrfs-transaction-wedged tid=527 wchan=btrfs_run_delayed_items waiters=9 examples=dnf5,systemd (D tasks cannot be killed; reboot the guest)\n",
+        ));
+        assert!(
+            w.starts_with("wedged:btrfs-transaction-wedged tid=527 "),
+            "{w}"
+        );
+        assert!(
+            fs_stall_report_line(&w)
+                .starts_with("Guest filesystem: STALLED — btrfs-transaction-wedged tid=527")
+        );
+        assert_eq!(
+            fs_stall_status(&exec_out(2, "Unsupported option: --fs-stall-check\n")),
+            "unsupported:guest-lacks-fs-stall-check"
+        );
+        assert_eq!(fs_stall_status(&Err("boom".into())), "error:exec");
+        assert_eq!(
+            fs_stall_report_line("none"),
+            "Guest filesystem: ok (no wedged btrfs transaction)"
+        );
+        assert_eq!(
+            fs_stall_report_line(FS_STALL_UNCHECKED),
+            "Guest filesystem: NOT CHECKED — unchecked:plain-diagnose-is-guest-free"
+        );
+    }
+
+    /// 1315-d4qd: --reset-guest refuses when EITHER root would be a fallback.
+    #[test]
+    fn hard_reset_refuses_a_fallback_image_or_cache_root() {
+        use std::path::PathBuf;
+        let ok = || Ok::<PathBuf, String>(PathBuf::from("/r"));
+        let no = |m: &str| Err::<PathBuf, String>(m.to_string());
+        assert_eq!(
+            super::hard_reset_roots(no("refused:reset-state:no-home"), ok()).unwrap_err(),
+            "refused:reset-state:no-home"
+        );
+        assert_eq!(
+            super::hard_reset_roots(ok(), no("refused:reset-state:no-cache-root")).unwrap_err(),
+            "refused:reset-state:no-cache-root"
+        );
+        assert!(super::hard_reset_roots(ok(), ok()).is_ok());
+    }
+
+    /// Plain --diagnose stays guest-free: the collector never runs the check.
+    #[test]
+    fn plain_diagnose_does_not_check_the_guest_filesystem() {
+        assert_eq!(collect_report().fs_stall, FS_STALL_UNCHECKED);
     }
 
     /// Top-level JSON keys are the support-tooling contract.
@@ -3870,6 +4300,53 @@ mod tests {
     /// because the two-state name had become a lie: converging is now its own
     /// verdict. `litmus:exit-code-provisioned-zero-degraded-two-symmetric`
     /// accepts either name on either side precisely so this rename is legal.
+    /// 2760-ehdr: a relayed --exec-guest whose relay closed before any guest
+    /// output says how long to wait; a failure after output does not.
+    #[test]
+    fn a_relay_closed_before_the_guest_answered_advises_a_wait() {
+        let line = super::relay_exec_error_line("early eof \"x\"", false);
+        let v: serde_json::Value = serde_json::from_str(&line).expect(&line);
+        assert_eq!(v["error"], "exec: early eof \"x\"");
+        assert_eq!(v["retry_after_s"], 10);
+        assert!(
+            v["wait_advice"]
+                .as_str()
+                .unwrap()
+                .contains("wait at least 10 s before calling --exec-guest again"),
+            "{line}"
+        );
+        let after: serde_json::Value =
+            serde_json::from_str(&super::relay_exec_error_line("broken pipe", true)).unwrap();
+        assert!(
+            after.get("wait_advice").is_none() && after.get("retry_after_s").is_none(),
+            "{after}"
+        );
+    }
+
+    /// 2760-ehdr: a converging verdict says how long to wait, in --json
+    /// too; healthy and degraded verdicts carry no advice.
+    #[test]
+    fn a_converging_report_advises_how_long_to_wait() {
+        let mut report = baseline_diagnose_report();
+        report.provisioned = false;
+        report.tray_process_running = true;
+        let v = super::report_json(&report).unwrap();
+        assert_eq!(v["retry_after_s"], 10);
+        let advice = v["wait_advice"].as_str().unwrap();
+        assert!(
+            advice.contains("wait at least 10 s before calling --diagnose again"),
+            "{advice}"
+        );
+        assert!(advice.contains("double the wait"), "{advice}");
+        // Negative controls: no advice on a degraded or a healthy host,
+        // where waiting would never help.
+        report.tray_process_running = false;
+        let v = super::report_json(&report).unwrap();
+        assert!(v.get("wait_advice").is_none() && v.get("retry_after_s").is_none());
+        report.provisioned = true;
+        assert!(super::converging_wait_advice(&report).is_none());
+    }
+
     #[test]
     fn exit_code_separates_healthy_converging_and_degraded() {
         let mut report = baseline_diagnose_report();
@@ -4005,7 +4482,7 @@ mod tests {
                 );
             } else {
                 assert!(
-                    func.contains("cli_credential_exchange(&vz, &credentials, \"before stop\")"),
+                    func.contains("credentials_before_stop(&vz, &credentials)"),
                     "{name} stops the VM without collecting the Vault handover"
                 );
             }
@@ -4014,6 +4491,27 @@ mod tests {
             checked, 7,
             "the seven VM-booting CLI modes (1918-vzsr added --measure-save-restore) were found and checked"
         );
+    }
+
+    /// 2521-kpan: the measurement-only lane stop reaches the guest only for "1".
+    #[test]
+    fn the_measurement_lane_stop_is_forwarded_only_for_exactly_1() {
+        use super::{LANE_STOP_AT_FORGE_LAUNCH, with_measurement_lane_stop};
+        let base = opencode_guest_command("o/r", None);
+        assert_eq!(with_measurement_lane_stop(base.clone(), &|_| None), base);
+        for v in ["0", "", "true", "1 "] {
+            let v = v.to_string();
+            assert_eq!(
+                with_measurement_lane_stop(base.clone(), &|_| Some(v.clone())),
+                base,
+                "{v:?}"
+            );
+        }
+        let on = with_measurement_lane_stop(base.clone(), &|k| {
+            (k == LANE_STOP_AT_FORGE_LAUNCH).then(|| "1".to_string())
+        });
+        assert!(on.starts_with(&format!("export {LANE_STOP_AT_FORGE_LAUNCH}=1; ")));
+        assert!(on.ends_with(&base), "the lane command itself is unchanged");
     }
 
     /// Order 1925-mcld: a CLI cloud launch passes validation and reaches the
@@ -4099,6 +4597,29 @@ mod tests {
     /// line and nothing else. A fixture that only proved failure-is-detected
     /// would pass on that broken marker, because the broken marker detects
     /// failure too. What it could not do is tell success from silence.
+    /// 2352-pvcm: the pending kernel reboot is SAID, as expected, with both
+    /// versions; a matching kernel says none is pending; an old record says nothing.
+    #[test]
+    fn a_pending_guest_kernel_reboot_is_reported_as_expected() {
+        let pending = "phase complete\nkernel_running 6.19.10-300.fc44.aarch64\n\
+                       kernel_installed 7.3.4-200.fc44.aarch64\nkernel_reboot_pending yes\n";
+        let l = super::kernel_reboot_line(pending).expect("a line");
+        assert!(
+            l.contains("7.3.4-200.fc44.aarch64 installed")
+                && l.contains("6.19.10-300.fc44.aarch64 running")
+                && l.contains("2449-kxrb")
+                && l.contains("launch it again"),
+            "{l}"
+        );
+        let current = "phase complete\nkernel_running 7.3.4\nkernel_installed 7.3.4\nkernel_reboot_pending no\n";
+        assert!(
+            super::kernel_reboot_line(current)
+                .unwrap()
+                .contains("no reboot pending")
+        );
+        assert_eq!(super::kernel_reboot_line("phase complete\n"), None);
+    }
+
     #[test]
     fn provision_record_distinguishes_complete_aborted_and_failed() {
         let complete = "tillandsias-provision-state v1\nwritten_at 1800000000\nphase complete\n";

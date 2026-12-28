@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1759-6z2m, order:1705-bgen, spec:git-mirror-service
 --
 -- test-forge-empty-project-starts.lua — a forge launched on an EMPTY project
@@ -22,7 +23,7 @@
 --
 -- REGIME. Hermetic and offline, with REAL git. The implementation is
 -- awk-extracted from images/default/lib-common.sh, as
--- test-forge-clone-wait-is-bounded.sh does, but git is NOT stubbed: a wrapper
+-- test-forge-clone-wait-is-bounded.lua does, but git is NOT stubbed: a wrapper
 -- rewrites the git://test-mirror-host/testproj URL to a local bare mirror and
 -- calls the real binary, so clone, ls-remote and HEAD resolution are git's own
 -- behaviour on a mirror shaped like images/git/entrypoint.sh leaves it.

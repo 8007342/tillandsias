@@ -53,7 +53,7 @@ fi
 echo "$MODE" > "$MODE_FILE"
 
 if [ "$MODE" = full ]; then
-    scripts/forge-e2e-rate-limit.sh record full-meta >/dev/null
+    e2e_rate_limit record full-meta >/dev/null
     PROMPT="Use the /meta-orchestration skill"
     HARD=1500
 else

@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: merge-orchestration-skills-and-end-skills-duplication
+    field: next_action
+    value: |-
+      The operator APPROVED this on 2026-12-01: merge advance-work-from-plan, coordinate-multihost-work, multihost-orchestration and meta-orchestration into ONE skill in ./skills. Retire the stale skills or record why they stay.
+      Size L (measured 2026-12-19): the four skills total 4,651 lines and meta-orchestration is named in 197 files outside plan/, so the merge needs a quiet window the coordinator schedules. The dead-script-path check is separate, in PR 2597.
+    ts: "2026-12-19T10:38:28Z"
+    host: doris
+
+events:
+  - packet_id: merge-orchestration-skills-and-end-skills-duplication
+    event:
+      type: note
+      ts: "2026-12-19T10:38:28Z"
+      host: doris
+      summary: |-
+        coordinator asked for the re-size on 2026-12-19

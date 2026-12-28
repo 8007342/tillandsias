@@ -1,0 +1,20 @@
+packets:
+  - packet_id: experts-exact-verbatim-span-not-ambiguous
+    order: 2966-kgdw
+    status: ready
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [experts, local-models]
+    related: [2948-3spn, 2953-a6cq]
+    title: "yoga 2026-12-19: synthesis answers ambiguous though rank-1 span states the answer verbatim"
+    verifiable_closure: "cargo test -p tillandsias-plan exact_verbatim arms: a pointer-tier span stating the answer verbatim is answered with its path, lines and authority; two spans stating different answers stay ambiguous"
+    context: |
+      Live on yoga (forge, relayed by the coordinator): experts_retrieve "which branch do Linux hosts checkpoint to" ranks
+      AGENTS.md:122-134 first, which says "Linux checkpoints to linux-next" verbatim, yet the answer was "ambiguous".
+    next_action: "On work/2966-kgdw: make the exact-mode pick prefer a span that states the answer verbatim and name its authority."
+    events:
+    - {type: filed, ts: "2026-12-19T06:48:30Z", host: memo, summary: "p2 bug: exact/synthesis ambiguous over a verbatim rank-1 span"}

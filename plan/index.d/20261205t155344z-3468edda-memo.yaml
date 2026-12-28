@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: experts-tier-backends
+    event:
+      type: progress
+      ts: "2026-12-05T15:53:44Z"
+      agent_id: linux-memo-claude-20261205t155343z
+      host: memo
+      summary: |-
+        Linux retrieval half, memo 780M via the enclave Lemonade (2555-xx2m): one query set (745 requirement headings + 3 spec-rung1 ground-truth cases, 9,300 chunks) on CPU vs GPU tiers. Default embedder Qwen3-Embedding-0.6B: cpu R@5 .888 gt 3/3, vulkan .892 3/3, rocm .885 3/3. Tier switch is the lane's llamacpp backend pin; agents keep inference:13305 unchanged. Caveat: nomic-embed-text-v1 drops one ground-truth case on GPU (2/3) that CPU finds (3/3), so tier parity is model-dependent. Synthesis half not yet measured. Source: cheatsheets/runtime/lemonade-linux-igpu-benchmark.md.

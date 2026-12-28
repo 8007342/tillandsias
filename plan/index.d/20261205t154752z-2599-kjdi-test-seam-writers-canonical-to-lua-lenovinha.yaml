@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-05: one .sh-to-Lua migration per pass (coordinator lane).
+packets:
+  - packet_id: test-seam-writers-canonical-moves-onto-the-lua-fixture-kit
+    order: 2599-kjdi
+    status: ready
+    kind: chore
+    priority: p2
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [lua, shell-to-lua, fixture-hygiene]
+    title: "Port scripts/test-seam-writers-canonical.sh to scripts/lua/test-seam-writers-canonical.lua and repoint litmus:seam-writer-canonical-lock-shape"
+    context: |
+      Fixture for scripts/lua/check-seam-writers-canonical.lua (order 1251-54p3, 1384-ddua): 7 arms
+      over hermetic trees. Covers: uncanonical writer named; the pre-fix private-mutex shape named;
+      a code reference passes; a comment-only one does not; no writers refuses; cardinality of 3
+      with one large writer; no SIGPIPE-prone grep pipeline in the checker. Only caller:
+      litmus-seam-writer-canonical-lock-shape, which pins ok:seam-writers-canonical-fixture:7.
+      Not ported on any origin/work/* ref (checked 2026-12-05); not in yoga's 2590-2598.
+    exit_criteria:
+      - "scripts/lua/test-seam-writers-canonical.lua prints ok:seam-writers-canonical-fixture:7 on trunk and goes red with the checker's comment-stripping or writer-counting broken."
+      - "The litmus step runs the Lua port; the .sh and its floor entries are deleted."
+    verifiable_closure: "scripts/run-litmus-test.sh <spec> --test litmus:seam-writer-canonical-lock-shape"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+      - type: filed
+        ts: "2026-12-05T15:47:52Z"
+        host: lenovinha
+        summary: "filed by lenovinha for the hourly sh-to-Lua pass"

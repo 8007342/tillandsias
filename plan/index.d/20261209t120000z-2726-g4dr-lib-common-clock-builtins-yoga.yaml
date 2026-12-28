@@ -1,0 +1,23 @@
+packets:
+  - packet_id: lib-common-clock-reads-to-bash-builtins
+    order: 2726-g4dr
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge-helper-shell, debt]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the forge-helper-shell counter falling by the ported items, with a side-by-side parity fixture and a mutant arm on the branch"
+    owned_files: [images/default/lib-common.sh, scripts/lua/test-lib-common-clock-builtins.lua, openspec/litmus-tests/litmus-forge-seed-branch-resolution-shape.yaml]
+    title: |
+      Replace fourteen `date +%s` epoch reads and one `cut -c1-12` in images/default/lib-common.sh with bash builtins (printf '%(%s)T' -1, ${h:0:12}): the experts/generic state stamps, ensure_forge_experts' timer and short hash, the harness and update-check stamps, the claude refresh record and require_antigravity's stamp
+    context: |
+      Follows 2721-dr8r (merged #2173). Coordinator direction 2026-12-08 (macuahuitl-fedora): drive the shell-out backlog down in bundles; leave
+      _require_release_harness, the hook installers and the git calls alone, so the hook installer's date reads (HOOK_START/HOOK_END and its log
+      lines) stay. The embed reprobe and spec-index model waits are left to the Local Models owners. The forge runs bash 5, where
+      printf '%(%s)T' is a builtin; no Lua module is needed.
+    exit_criteria:
+      - the fifteen sites fork no date or cut and the forge-helper-shell counter falls by fifteen
+      - a fixture runs the stamp functions and their pre-port text side by side on the same stamp files, and a seconds-of-minute mutant arm shows it would notice a wrong clock format

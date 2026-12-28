@@ -1,0 +1,55 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-06 at macuahuitl-fedora's request, after #1214's vacuous grep -qv (2613-xz8c).
+packets:
+  - packet_id: census-of-grep-qv-used-as-an-assertion-each-site-judged-by-hand
+    order: 2631-uqfr
+    status: ready
+    kind: audit
+    priority: p2
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: linux
+    capability_tags: [fixture-hygiene, litmus, shell]
+    title: "Census of grep -qv / grep -v -q used as an assertion across scripts/, lib/ and openspec/litmus-tests: each site judged by hand"
+    context: |
+      grep -qv P succeeds when ANY line fails to match P. As an assertion that is
+      either the intended existential ("some line is not P"), or, when it is
+      read as "no line is P", vacuous on multi-line input. #1214's
+      freshness-inventory self-test was the second kind (fixed in #1939,
+      2613-xz8c). Coordinator ruling: run a census, judge each site by hand, and
+      add a guard only if the census shows the defect recurs.
+
+      CENSUS, 2026-12-06, trunk. git grep for -qv / -vq / -v -q / -q -v and their
+      E/x variants, across scripts lib build.sh openspec/litmus-tests, plus
+      Lua argv strings:
+      - select-work-batch.sh:914, :954 grep -qv UNGROUPED: CORRECT existential.
+      - lua/test-metrics-log-path-agreement.lua:268, :276
+        (! grep -qv host-fixture): CORRECT universal; every line is a fixture
+        line, so the file is safe to delete.
+      - test-groundtruth-corpus-declaration.sh:431 on a one-line value
+        (tail -1, empty guard): SAFE (macbookair, with a demonstration).
+      - litmus-expert-capability-skew-honesty:83 (! grep -qvE token-shape):
+        CORRECT universal.
+      - litmus-project-engine-capability-verdict-grammar:68
+        (! ... | grep -qvE token-shape): CORRECT universal. The step has no
+        pipefail, so no SIGPIPE inversion.
+      - litmus-host-browser-mcp-lane-socket-shape:116 (match that is not a
+        comment, then FAIL): CORRECT existential.
+      - litmus-inference-engine-payload-and-tuning:63 (an extraction without
+        lib/ollama, then FAIL): CORRECT existential.
+      - litmus-vm-shutdown-drains-forges:50: wsl --list --running piped to
+        grep -qv tillandsias, then "VM stopped". WRONG. True if ANY running
+        distro is not tillandsias, so with Ubuntu and tillandsias both running
+        it reports the VM stopped. Intended: tillandsias is not among the
+        running distros.
+      - Comments and one deliberate test input (check-grep-patterns-compile,
+        test-grep-exit-two-fails-closed, litmus-stdlib's count table): n/a.
+      Result: 1 defect in about 12 live sites. Below the "guard if it recurs"
+      bar, so no guard; this census records the existential-versus-vacuous
+      distinction instead.
+    exit_criteria:
+      - "litmus-vm-shutdown-drains-forges reports VM stopped only when tillandsias is NOT among the running WSL distros (exact-line match on captured, NUL/CR-stripped output), and still falls through to the vm-status check on hosts without wsl. Demonstrated with stub wsl/cargo: tillandsias running alongside another distro is NOT stopped; no tillandsias is stopped; no wsl falls through."
+      - "The census above is recorded on this row, with each site's verdict."
+    unscoreable: "unpinnable-until-the-guard-exists: the litmus step is Windows-only and its stub harness lands in the same PR; no guard is filed because the census found one defect (1136-n8sh)"
+    notes: |
+      Filed 2026-12-06T07:47:09Z by lenovinha. Census and fix in the same pass.

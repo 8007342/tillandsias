@@ -3,6 +3,13 @@ name: initialize-bare-metal-host
 description: Bring up, rebuild and troubleshoot THIS bare-metal host's own tillandsias enclave and per-project git mirror, idempotently. Does not seed, prompt for, or copy a GitHub token. Referenced by join-the-fleet as its substrate step.
 ---
 
+> **Disk preflight (order 1878-2cwt, D5).** Before creating a worktree or
+> starting a build, run
+> `tillandsias-plan disk-preflight --repo <checkout> --target <where it writes>`
+> (add `--l0` for the forge's source tmpfs). It removes only clean, pushed
+> worktrees, oldest first. On `refused:disk-low:...` stop and report it;
+> do not delete anything by hand.
+
 # Initialize Bare Metal Host
 
 Brings up — and rebuilds, and troubleshoots — **this host's own** enclave and
@@ -60,7 +67,7 @@ relays `fatal:` for a work ref" is the same benign sweep noise §5 describes.
 ## 2 — Verify, without repairing
 
 ```bash
-scripts/check-bare-metal-host-initialized.sh
+tillandsias-plan script run scripts/lua/check-bare-metal-host-initialized.lua
 ```
 
 Non-mutating: it starts nothing and writes nothing.
@@ -323,7 +330,7 @@ container log's are the git daemon's healthcheck, every 2 seconds).
 ### 6.2 — Mint this host's push certificate
 
 ```bash
-scripts/tillandsias-host-push-cert.sh
+tillandsias-plan script run scripts/lua/host-push-cert.lua
 ```
 
 **Done when** it prints one line:
@@ -357,7 +364,7 @@ fault.
 ```bash
 KH=~/.config/tillandsias/host-push/known_hosts
 K=~/.config/tillandsias/host-push/$(hostname -s).ed25519
-ALIAS=$(awk '/^@cert-authority/{print $2; exit}' "$KH")
+ALIAS=$(awk '/^@cert-authority/{print $(2); exit}' "$KH")
 
 GIT_SSH_COMMAND="ssh -o UserKnownHostsFile=$KH -o StrictHostKeyChecking=yes \
   -o HostKeyAlias=$ALIAS -o BatchMode=yes -o IdentitiesOnly=yes -i $K -p 2223" \
@@ -396,7 +403,7 @@ scripts/salvage-dirty-worktree.sh <slug>          # a tree you cannot gate
 #    or: git switch -c work/<order> && git commit … # work in progress
 # 2. make the mirror current, then push the ref THROUGH THIS LANE (6.2 + 6.3)
 tillandsias --sync <project>                       # ok:sync:<project>:linux-next:heads-current
-scripts/tillandsias-host-push-cert.sh              # a fresh 30-minute cert
+tillandsias-plan script run scripts/lua/host-push-cert.lua   # a fresh 30-minute cert
 GIT_SSH_COMMAND="ssh -o UserKnownHostsFile=$KH -o StrictHostKeyChecking=yes \
   -o HostKeyAlias=$ALIAS -o BatchMode=yes -o IdentitiesOnly=yes -i $K -p 2223" \
   git push "ssh://git@127.0.0.1/srv/git/<project>" <ref>:refs/heads/<ref>
@@ -501,7 +508,7 @@ unbracketed pattern appears anywhere else in the same command line, it
 self-matches again, which is exactly what happened when this was tested. `-x`
 matches the executable name only and never the pattern, so it cannot self-match.
 
-**Instrument B — a file store** (e.g. `store --file=.git/.gh-credentials`):
+**Instrument B — a file store** (e.g. `store --file=.git/.gh-credentials`; 2222-xjgu: such a store is itself refused as plaintext at rest, `blocked:plaintext-credential-store`, so this instrument exists only to measure a host before its operator removes one):
 
 ```bash
 mv <store-file> <store-file>.acceptance-aside      # before the three legs
@@ -645,7 +652,7 @@ git rev-list --count HEAD..origin/linux-next     # 0, or merge first
 ## Repairs
 
 Append an entry for every repair actually performed on a real host. Each entry
-carries all five fields; `scripts/check-bare-metal-host-initialized.sh`'s
+carries all five fields; `scripts/lua/check-bare-metal-host-initialized.lua`'s
 fixture refuses an entry missing any of them. This section is how the skill
 evolves — it is a log of what actually broke, not of what might.
 

@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: socket-audit-master
+    field: outcome
+    value: |-
+      SC-01 AND SC-14 RELAXED (operator ruling relayed by macuahuitl-fedora 2026-12-05, after 158 vault-blocking-watch was obsoleted; audit c15a9fd1c). Community Vault 1.18 KV v2 has no blocking GET ?wait=, so SC-14 as first written cannot be met. Both are restated as outputs that already-closed rows deliver:
+      - SC-01 (restated): no tokio::time::sleep in an async fn that handles socket I/O. The one remaining timed loop is the headless login-state probe, and it is allowed in this form: it parks with zero wakeups while no LoginState subscriber exists or the VM is not Ready (690-xeda, completed), takes a sentinel fast path when it does run, and ticks only while a subscriber waits.
+      - SC-14 (restated): no consumer polls Vault for token changes. The tray waits on the headless LoginState event instead of its old 120x@1s Vault GET loop (679-rp9m, completed). The headless probe is the single Vault reader, gated on token presence and never on validity, and re-validates on its 60s heavy check (995-srbf, verified). A blocking-watch HTTP watch is not required.
+      Verifiers check SC-01 and SC-14 against these statements, not the 2026-06-30 contract table rows.
+    ts: "2026-12-05T06:02:49Z"
+    host: lenovinha
+
+events:
+  - packet_id: socket-audit-master
+    event:
+      type: note
+      ts: "2026-12-05T06:02:49Z"
+      host: lenovinha
+      summary: |-
+        relax SC-01/SC-14 per operator ruling via macuahuitl-fedora 2026-12-05; cites audit c15a9fd1c

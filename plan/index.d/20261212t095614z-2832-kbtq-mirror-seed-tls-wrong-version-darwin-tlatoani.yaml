@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: mirror-seed-tls-wrong-version-darwin
+    order: 2832-kbtq
+    title: "v56.12.12.1 darwin: git mirror fetch through the proxy failed TLS 'wrong version number' for 18 min; forge refused"
+    status: ready
+    priority: p1
+    owner_host: macos
+    pickup_role: macos
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    unscoreable: "an intermittent bring-up failure; closure is a named cause with a reproduction, or a guard that turns it into a typed verdict"
+    context: |
+      Measured on tlatoanis-macbook-air 2026-12-12, in-place install of v56.12.12.1 (tray 3eb3b2c7b), CLI
+      `tillandsias-tray --cloud 8007342/tillandsias --opencode`. Guest boot 09:26:29Z. The proxy started 09:27:12
+      with the usual config (strict :3128 ssl-bump peek+splice, tier ports 3130-3135). From 09:31:17 to 09:48:48
+      every fetch by tillandsias-git-tillandsias to https://github.com/8007342/tillandsias.git failed with
+      "TLS connect error: error:0A00010B:SSL routines::wrong version number". The mirror had no heads, the readiness
+      gate gave up at 1205 s (mirror-seed ms=1205018) and the forge did not start (rc 1). The mirror also logged
+      upstream-auth:no-credential (no secret/github/token), which a fetch of a public repo does not need.
+      NOT REPRODUCED on a later boot of the same images (09:5xZ): curl -x http://proxy:3128 https://github.com gave
+      CONNECT 200 then HTTP 200, and `git ls-remote` from localhost/tillandsias-git:v56.12.12.1 on
+      tillandsias-enclave with HTTPS_PROXY=http://proxy:3128 returned HEAD 3eb3b2c7b.
+      NOT A NAMED REGRESSION YET: between v56.12.10.1 and v56.12.12.1 images/proxy and images/git are unchanged;
+      container_profile.rs changed only @trace comments; 0a20aeca7 (1193-e6kv, egress dual-home) touches the shell
+      launcher, not the Rust path the Mac uses. What the failing mirror's env/proxy URL was is unknown: the container
+      was removed when the lane stopped, before it could be inspected.
+      Evidence (macbookair): ~/tillandsias-evidence/v56.12.12.1-inplace/ forge.log, git-mirror-journal-forgeboot.log,
+      proxy-window.log, curl-repro.log, git-repro.log.
+    exit_criteria:
+      - "The failing state is reproduced or bounded: the mirror container's proxy env and the first failing request are captured while it fails (keep the container, or log the env at mirror start)"
+      - "The cause is named in this row, or the mirror's readiness verdict names TLS-to-proxy failure as its own typed cause instead of a 1205 s timeout"

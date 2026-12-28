@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: carried-obligations-skips-a-candidate-blocked-by-an-open-row
+    order: "2470-jqnv"
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, gate, ratchet]
+    estimated_hours: 3
+    owned_files: [scripts/lua/check-carried-obligations.lua, scripts/lua/test-carried-obligations.lua]
+    title: "check-carried-obligations keeps offering a shell-to-lua candidate that an open row blocks, so every change in its area needs the same waiver"
+    context: |
+      Since 2469-qigv (the Lua door refuses test-reset-flags-are-accepted.sh's inert --reset-guest probe as a soft reset),
+      the obligation offered that same .sh (99 lines, the smallest candidate) to #1753, #1754 and work/2447-ywye in a row;
+      each needed `Carried-Waiver: shell-to-lua blocked-by:2469-qigv`, and the coordinator made it a standing approval
+      (2026-11-29) until the operator rules. The repeat is the defect: an item whose port an OPEN row blocks is not "in
+      reach", and the next candidate (test-silverblue-update-skew-probe.sh, 110 lines) is.
+    exit_criteria:
+      - "A candidate .sh that an open (not done/obsoleted) row lists as blocked (e.g. in owned_files with a blocked-by/kind debt naming it, or a declared field) is skipped, and the next smallest candidate is offered; the skip is printed with the blocking row's order."
+      - "When the blocking row closes, the item is offered again (no permanent exemption)."
+      - "Fixture: arms for skip-while-open, offered-again-when-closed, and NEGATIVE CONTROL an unblocked smallest candidate is still offered first."
+    unscoreable: "fixture-scored"
+    provenance: "coordinator 2026-11-29; yoga"
+    related: [2469-qigv, 2447-ywye]
+    events:
+      - {type: filed, ts: "2026-11-29T09:23:19Z", host: yoga, summary: "filed at the coordinator's request"}

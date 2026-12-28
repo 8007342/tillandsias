@@ -493,8 +493,11 @@ mod tests {
             assert(not pcall(proc.chain, {[1]={argv={'true'}},[3]={argv={'true'}}}))
             for _, later in ipairs({
                 {argv={}}, {argv={'true'},env={BAD={}}},
+                {argv={'true'},env_unset='X'}, {argv={'true'},env_unset={'*'}},
+                {argv={'true'},env_unset={X=1}},
                 {argv={'true'},cwd='relative'}, {argv={'true'},timeout_ms=-1},
                 {argv={'true'},group=false}, {argv={'true'},capture_bytes=0},
+                {argv={'true'},detach='yes'}, {argv={'true'},group=false,detach=true},
                 {argv={'true'},stdin=''}, {argv={'true'},unexpected=true},
                 {argv={[1]='true',[3]='hole'}},
             }) do
@@ -1261,6 +1264,7 @@ impl Host {
             "run",
             lua.create_function(move |lua, spec: LuaTable| {
                 host.outside_callback()?;
+                let allow = super::proc_allow_truncated(&spec)?;
                 let snapshot = validate_proc(spec, "proc.run", false)?;
                 host.outside_callback()?;
                 match authorize_proc(lua, snapshot, "proc.run")? {
@@ -1273,7 +1277,10 @@ impl Host {
                         if let Ok(output) = &result {
                             host.record_terminal(output, wall_ms);
                         }
-                        proc_result_to_lua(lua, &argv, result, wall_ms)
+                        super::refuse_truncated(
+                            proc_result_to_lua(lua, &argv, result, wall_ms)?,
+                            allow,
+                        )
                     }
                 }
             })?,

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:1247-amcu, spec:ci-release
 --
@@ -46,7 +47,10 @@ local function run(args)
     local argv = { "bash", SUBJECT }
     for _, a in ipairs(args) do argv[#argv + 1] = a end
     local r = proc.run{ argv = argv, timeout_ms = 60000,
-        env = { HOME = scratch, GH_CONFIG_DIR = scratch, GH_TOKEN = "", GITHUB_TOKEN = "" } }
+        -- No GH_TOKEN / GITHUB_TOKEN literal: a child starts from the base set, so
+        -- they are absent already, and a credential-shaped per-call literal is
+        -- refused (2031-dwwy, design 2029-39bt §4.2), even an empty one.
+        env = { HOME = scratch, GH_CONFIG_DIR = scratch } }
     return r.code, text.trim(r.stdout or ""), r.stderr or ""
 end
 
@@ -54,6 +58,8 @@ end
 local cases = {
     { "an unknown flag", { "v1.0.261102.1", "--bogus" }, "refused:bad-tag:--bogus" },
     { "a malformed tag", { "not-a-tag" }, "refused:bad-tag:" },
+    -- 2625-uxxf: a valid first line must not carry a second one past _valid_tag.
+    { "a tag with an embedded newline", { "v1.0.261102.1\nx" }, "refused:bad-tag:" },
     { "demote without --to", { "demote", "v1.0.261102.1" }, "refused:missing-target:" },
 }
 for _, c in ipairs(cases) do

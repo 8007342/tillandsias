@@ -1,0 +1,42 @@
+# @trace spec:expert-serve-grounded-pipeline, order:2681-apqb
+name: litmus:forge-mcp-embed-endpoint-lazy
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  Order 2681-apqb, hybrid lane Y1 (MCP half). The forge-plan MCP derives its
+  embedding endpoint per call (mcp_embed_endpoint over lib-embed-endpoint.sh's
+  resolve_embed_endpoint) instead of only at launch: a success is cached for
+  the life of the server, a failure is re-derived at most every 30 s, and a
+  configured TILLANDSIAS_EMBED_ENDPOINT is used as is. The embed model comes
+  from the index's own .model, because a query embedded by a different model
+  than the one that built the index degrades without any error. Before this, a
+  server that a bare-host session started before the inference container
+  answered ran without semantic retrieval for the whole session.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/test-forge-mcp-embed-endpoint-lazy.lua
+  - workspace contains images/default/config-overlay/mcp/forge-plan.sh
+
+critical_path:
+  - step: "a real forge-plan MCP, fed JSON-RPC, derives lazily, caches, re-derives after the window, and hands the index's model"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-mcp-embed-endpoint-lazy.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:forge-mcp-embed-endpoint-lazy:"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "ok:forge-mcp-embed-endpoint-lazy:8 arms"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "forge-mcp-embed-endpoint-lazy"
+    artifact: "images/default/config-overlay/mcp/forge-plan.sh (mcp_embed_endpoint, resolve_embed_model)"
+
+rollback:
+  on_failure: >
+    The failing arm names the property: launch-only derivation (2), the default
+    model winning over the index's (3), a lost cache (4), a missing re-probe
+    window (6) or no re-probe after it (7).
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-mcp-embed-endpoint-lazy.lua 2>&1"

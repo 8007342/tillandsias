@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# yoga: the measurement the coordinator asked for before any StoreID ruling.
+events:
+  - packet_id: proxy-release-asset-storeid-decision
+    event:
+      type: progress
+      ts: "2026-12-05T15:03:19Z"
+      host: yoga
+      summary: |
+        MEASURED from the yoga host, no credential, public asset github.com/8007342/tillandsias/releases/download/v56.12.5.1/SHA256SUMS. Signed URLs were never printed; the scripts are bash, run directly with curl. (1) release-assets answers a conditional GET with 304, both If-None-Match (etag "0x8DF52D4BA88966D") and If-Modified-Since. (2) D's premise HOLDS: a SECOND, freshly signed URL (it took 120 s for the signature to rotate; within that window resolutions return the SAME URL) answers 304 to the first URL's ETag. (3) UNEXPECTED, and it changes the trust analysis: for this public asset the edge does NOT enforce the signature. The URL answers 200 with sig and jwt replaced by garbage, 200 with both removed, and 200 with the whole query removed (the same paths with If-None-Match answer 304). So for PUBLIC assets the signature authorises nothing, and caching on path (B) serves nothing a client could not fetch unsigned anyway; D's revalidation adds no authorisation there either. (4) NOT measured, and agents must not sign in to measure it: whether PRIVATE-repo assets on this host enforce the signature, and whether a conditional GET with a bad signature on a private asset is refused rather than answered 304. That is the only case where B or D could serve a client something it is not entitled to.

@@ -10,6 +10,15 @@
 # without this filter every answer would ship plausible-looking spans the
 # prose never leaned on, and verify-answer would certify decoration.
 #
+# ORDER 2778-rds6 (R10) CHANGED THE MECHANISM, NOT THE CONTRACT. The model is
+# no longer asked to cite (no "Sources:" instruction, no key list in the
+# prompt): code attaches each sentence's citation from token overlap with the
+# excerpts (crates/tillandsias-plan/src/explain_verify.rs). The stub's
+# "Sources: fixture-key-a" line below is now just prose; the one citation
+# survives because only fixture-key-a's excerpt shares the sentence's tokens.
+# The keyless negative control is rejected by the verifier (no sentence
+# attaches to any excerpt), retried once, and the cited digest serves.
+#
 # WHAT IS EXECUTED. The real release binary's `pipeline` arm against a
 # two-chunk fixture entry where BOTH chunks retrieve at cosine 1 (the stub
 # embeds every query identically), and a scripted synthesis stub whose prose
@@ -80,7 +89,7 @@ observability:
   log_fields:
     spec: "expert-serve-grounded-pipeline"
     test: "expert-serve-citations-only-if-used"
-    engine: "tillandsias-plan pipeline (run_grounded via spec::build_envelope_scored_with_freshness)"
+    engine: "tillandsias-plan pipeline (run_grounded: explain_verify code-attached citations; digest via spec::build_envelope_scored_with_freshness)"
     stub: "crates/tillandsias-plan/examples/openai-stub.rs"
     verifier: "tillandsias-plan verify-answer"
 

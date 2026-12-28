@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: relay-lane-refresh-hangs-on-a-fragmented-guest
+    field: status
+    value: completed
+    ts: "2026-12-19T05:50:55Z"
+    host: windows
+
+events:
+  - packet_id: relay-lane-refresh-hangs-on-a-fragmented-guest
+    event:
+      type: completed
+      ts: "2026-12-19T05:50:55Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: e85701d13 a_hanging_lane_refresh_holds_no_request_for_long ok; a_kept_connection_is_reused_and_replaced_only_when_it_fails ok
+  - packet_id: relay-lane-refresh-hangs-on-a-fragmented-guest
+    event:
+      type: note
+      ts: "2026-12-19T05:50:55Z"
+      host: windows
+      summary: |-
+        landed in #2562; both criteria are pinned by the named tests

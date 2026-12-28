@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: experts-qwen3-query-instruction-and-floor-recalibration
+    event: {type: note, ts: "2026-12-10T11:14:07Z", host: memo, summary: "0.6b floor moved 0.48 -> 0.55 on #2241 (coordinator ruling b) after memo's n=52 CPU set (Qwen3-Embedding-0.6B Q8_0, with instruction; qr-project-docs + 6 tillandsias specs; 26 on, 26 off incl. near misses). n=52 table: 0.48 on accepted 24/26, off refused 18/26; 0.55 23/26, 25/26; 0.58 22/26, 26/26. n=16 at 0.55: on 10/12, off 9/9; doris's 0.46 refused. PROVISIONAL: chosen on the scored set, needs a held-out set. Data: openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl."}

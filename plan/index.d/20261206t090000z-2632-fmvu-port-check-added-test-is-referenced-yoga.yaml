@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt (coordinator macuahuitl-fedora approved the multi-caller port; claim acked by lenovinha and macbookair).
+packets:
+  - packet_id: port-check-added-test-is-referenced-sh-to-lua
+    order: 2632-fmvu
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, pre-push]
+    size: M
+    title: |
+      Port scripts/check-added-test-is-referenced.sh to scripts/lua/check-added-test-is-referenced.lua using only runner APIs v56.11.30.1 stable carries, and repoint the pre-push hook, relay-preflight and test-relay-preflight in one PR
+    exit_criteria:
+      - 'scripts/check-added-test-is-referenced.sh is deleted and off the floors; pre-push-local-gate.sh, relay-preflight.sh and test-relay-preflight.sh run the Lua decider through the resolved plan binary.'
+      - 'test-added-test-is-referenced.lua passes 10 arms under the trunk binary AND under a v56.11.30.1-built binary (TILLANDSIAS_ADDED_TEST_RUNNER); a bogus runner reds all 10, and a neutered reference match reds arms 1, 3, 5 and 7.'
+      - 'A real git push of work/2632-fmvu runs the hook block and prints its verdict.'
+    unscoreable: |
+      The stable-binary run needs a plan binary built at the v56.11.30.1 tag, which no gate builds; it is recorded as evidence on the PR, not re-run by a gate.
+    next_action: Land the PR from work/2632-fmvu.

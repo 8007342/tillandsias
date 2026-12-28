@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1570-k4fx, spec:cheatsheet-tooling
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
@@ -28,7 +29,7 @@ if not fs.exists(GUARD_REL) then
 end
 local PLAN
 for i = 1, #arg do if arg[i] == "--plan" then PLAN = arg[i + 1] end end
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("cheatsheet-refs-fixture", "no plan binary named (--plan, TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")
@@ -59,6 +60,8 @@ end
 local function scratch(name) -- three cheatsheets citing each other
     local rel = REL .. "/" .. name
     for _, sub in ipairs({ "", "/cheatsheets", "/cheatsheets/runtime", "/cheatsheets/agents" }) do fs.mkdir(rel .. sub) end
+    -- 2417-jzhh: require resolves lib/lua from TILLANDSIAS_REPO_ROOT, so a re-rooted tree carries the checker's module
+    fs.mkdir(rel .. "/lib/lua/common"); fs.write(rel .. "/lib/lua/common/listed_read.lua", fs.read("lib/lua/common/listed_read.lua"))
     fs.write(rel .. "/cheatsheets/runtime/a.md", table.concat({
         "# a", "", "@cheatsheet runtime/b.md, agents/c.md", "", "## See also", "",
         "- runtime/b.md — bare", "- `agents/c.md` — backticked", "", "## Next", "",

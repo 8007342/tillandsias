@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo from the operator's direction relayed by macuahuitl-fedora, 2026-12-05.
+packets:
+- packet_id: linux-forges-reach-the-host-lemonade-through-the-tray-relay
+  order: 2609-kncz
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: linux
+  capability_tags: [inference, lemonade, linux, relay, security]
+  size: L
+  implementer_tier: opus
+  related: [2456-lrly, 2555-xx2m, 2568-ghcn, 2574-lmrc, 2585-lmpl]
+  title: 'On Linux, forges reach a host Lemonade (macuahuitl bare-metal lemond) through the tray relay, the Windows lane shape, with ruling (b) and a busy/try-again answer'
+  context: >-
+    Operator direction 2026-12-05 (via the coordinator): on Linux Lemonade App Server replaces the
+    plain ollama container; for now the bare-metal lemond on macuahuitl (2026.50.5, host loopback
+    13305; models_dir on raid0, ctx_size 32768, max_loaded_models 4) makes Local Models work, all of
+    the host's GPU, NPU, CPU and RAM offered to the harness as a suite of simultaneous models. Same
+    shape as macOS/Windows; the relay refuses /load, /unload, /pull and /delete. Design:
+    openspec/changes/linux-host-lemonade-relay (shared relay core, in-process Linux host end, opt-in
+    host mode, no inference container in host mode, load_admission behind a 503 Retry-After,
+    HostLemonade for the gpu.* tools, host-side preload). Also sidesteps the measured enclave-lane
+    blocker on 2555-xx2m (lemond cannot fetch llama-server through the proxy, CURL 60).
+  exit_criteria:
+  - 'On macuahuitl with host mode on, two forges use two different local models at once through the relay; /load from a forge is refused 403; gpu.status lists both with their devices; a model past the floor gets 503 with Retry-After and is admitted after it.'
+  unscoreable: 'unpinnable-until-the-guard-exists: the litmus arms are listed in the change design.'
+  next_action: 'Design review by the coordinator and doris-windows (the relay core move touches the Windows tray); then task 1.1.'
+  provenance: 'memo 2026-12-05, operator direction relayed by macuahuitl-fedora.'
+  events:
+  - {type: filed, ts: '2026-12-05T20:30:00Z', host: memo, summary: 'filed with the design (openspec change linux-host-lemonade-relay)'}

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: sigpipe-verdict-pipelines-n-z-half-converted-to-here-strings
+    field: status
+    value: obsoleted
+    ts: "2026-12-05T18:01:11Z"
+    host: lenovinha
+
+events:
+  - packet_id: sigpipe-verdict-pipelines-n-z-half-converted-to-here-strings
+    event:
+      type: note
+      ts: "2026-12-05T18:01:11Z"
+      host: lenovinha
+      summary: |-
+        obsoleted by lenovinha (coordinator ruling 2026-12-05). PR #1193 is closed with a tombstone: 38 of its 39 SIGPIPE sites were already gone from trunk, fixed differently or in deleted files. The last live site (run-litmus-test.sh --diff-scope self-check) is carved out as 2605-dc5q, PR #1913.

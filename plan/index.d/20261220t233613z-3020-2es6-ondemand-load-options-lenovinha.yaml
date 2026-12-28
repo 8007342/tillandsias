@@ -1,0 +1,34 @@
+packets:
+  - packet_id: ondemand-loads-get-fitting-saved-options
+    order: 3020-2es6
+    status: in_progress
+    kind: enhancement
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [local-models, inference, cuda, lemonade]
+    related: [3019-w9zn, 3012-zenj, 2940-tey7, 2950-sviz]
+    title: "3019-w9zn part B: at preload the lane saves options for every downloaded chat model it does not keep resident: -ngl 99 only when the fit is known with headroom, ctx at least 32768, only missing fields filled"
+    context: |
+      Part B of 3019-w9zn, split into its own row so A (#2708) and B land and are reviewed apart.
+      Agreed with doris 2026-12-20 under 3012-zenj (managed loads), on four conditions:
+      (1) the fit rule lives in ONE function the future relay guard can reuse: _tll_need_mib, factored out of the
+      lane's existing fit guard (_tll_fit_filter, 2950-sviz: catalogue GB * 1024 * 1.1 + ctx/1024 * the shared KV table);
+      (2) a spec delta, because spec ruling b of inference-policy-router covers saved options for RESIDENT models only;
+      (3) never lower a value and never change a saved value someone else set: fill only missing fields; no -ngl when the
+      fit is unknown (a failed -ngl 99 load makes lemond evict every model, the small chat model included), and headroom
+      when it is known; (4) no polling timer: saved once, at preload.
+      Measured on lenovinha 2026-12-20 (RTX 3070 Laptop 8 GB): a direct on-demand load of Qwen3-14B-GGUF and Qwen3.5-4B
+      used the lane's global defaults (ctx 32768, -b 2048 -ub 2048, no -ngl) and spilled to RAM.
+    next_action: "Factor _tll_need_mib out of _tll_fit_filter; add tillandsias_lemonade_ondemand_options after the CUDA residency at preload; spec delta; fixture arms."
+    exit_criteria:
+      - "on today's code a downloaded non-resident chat model has no saved options (fails); after B it has ctx_size >= 32768, and -ngl 99 exactly when need + headroom fits the measured free VRAM"
+      - "a model of unknown size, or with free VRAM unknown, gets no -ngl (negative control)"
+      - "a model with saved options from someone else keeps them byte-identical; a resident model's param_set options are untouched"
+      - "the fit guard (_tll_fit_filter) gives the same answers as before the factoring (existing arms 17 WONT-FIT and 18 FITS stay green)"
+    unscoreable: "the fixture arms land with the change"
+    events:
+    - {type: filed, ts: "2026-12-20T23:36:13Z", host: lenovinha, summary: "part B of 3019-w9zn, agreed with doris under 3012-zenj"}
+    - {type: claim, ts: "2026-12-20T23:36:13Z", host: lenovinha, summary: "claimed at filing"}

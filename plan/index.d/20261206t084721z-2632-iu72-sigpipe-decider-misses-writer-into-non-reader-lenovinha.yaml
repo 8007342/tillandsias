@@ -1,0 +1,44 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-06 per macuahuitl-fedora's #1225 ruling: answer with a trunk fixture first; if the decider still misclassifies, file the failing arm and fix it here.
+packets:
+  - packet_id: sigpipe-decider-misses-a-writer-piped-into-a-consumer-that-may-not-read-stdin
+    order: 2632-iu72
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: linux
+    capability_tags: [gate, sigpipe, shell]
+    title: "check-sigpipe-verdict-pipelines-added misses a writer piped into a consumer that may exit without reading (the line that evicted #1187)"
+    context: |
+      #1225 (2141-2m3f) proposed a second decider class for this. The coordinator
+      ruled: first answer on a trunk fixture whether the decider still
+      misclassifies the writer/reader case.
+
+      ANSWERED on lenovinha 2026-12-06 against trunk's
+      scripts/check-sigpipe-verdict-pipelines-added.sh, using a scratch repo
+      selected with TILLANDSIAS_SIGPIPE_ROOT and TILLANDSIAS_SIGPIPE_BASE (the
+      script cds to its own repo and ignores a positional base; without both
+      variables it measures the real checkout, giving "0 checked"). A pipefail
+      .sh gains one line:
+      - W: the #1187 bytes, printf protocol=https into the HELPER erase command,
+        redirected, with a fail on the || branch. Result: ok, 1 checked. NOT SEEN.
+      - C control: printf of a variable into grep -q inside an if. Result:
+        violation, refused, correctly.
+      - N: printf into sort, a full reader. Result: ok, correctly.
+      Runtime, in a pipefail script with a helper that exits 0 WITHOUT reading
+      stdin, false failures out of 200: 0 with the small #1187 payload (a race
+      this host rarely loses; #1187's eviction shows it does happen) and 200
+      with a 200 kB payload. The class is real and the trunk decider is blind
+      to it.
+    exit_criteria:
+      - "The decider refuses arm W, a writer (printf/echo) piped into a consumer that is not a known full reader, where the line's exit status decides something (if/while/until/elif, !, or && / || after the consumer), in a pipefail file. It still passes arm N (a full reader such as sort, cat or awk) and the here-string rewrite of W."
+      - "C, the existing early-exit class, is still refused."
+      - "Its fixture carries W, N, the here-string rewrite and C, and W goes red against the pre-fix decider (a mutant control)."
+      - "#1225 is closed with a tombstone pointing at this row's PR. Its census numbers (21 new-class sites) are re-measured on trunk, not copied."
+    verifiable_closure: "scripts/test-sigpipe-verdict-pipelines.sh"
+    notes: |
+      Filed 2026-12-06T08:47:21Z by lenovinha. #1225's decider approach (a known-full-reader
+      list, a verdict-position test, quote masking) is the starting point.
+      Re-derive it against trunk rather than applying #1225 as is.

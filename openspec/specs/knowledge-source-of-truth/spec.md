@@ -73,10 +73,10 @@ Knowledge cheatsheets MUST NOT contain references to Tillandsias, its codebase, 
 
 ### Requirement: External debug source fetching
 <!-- req-id: f5b3139a -->
-The project MUST provide `scripts/fetch-debug-source.sh` for on-demand fetching of external dependency source code into a gitignored `vendor/debug/` directory.
+The project MUST provide `scripts/lua/fetch-debug-source.lua` for on-demand fetching of external dependency source code into a gitignored `vendor/debug/` directory.
 
 #### Scenario: Fetch external source
-- **WHEN** a developer runs `scripts/fetch-debug-source.sh crun v1.19`
+- **WHEN** a developer runs `tillandsias-plan script run scripts/lua/fetch-debug-source.lua -- crun v1.19`
 - **THEN** the script MUST clone or download the specified version to `vendor/debug/crun/`
 - **AND** the directory MUST be gitignored
 
@@ -220,7 +220,7 @@ Specs, cheatsheets, and methodology files SHALL each declare provenance: at leas
 This spec SHALL be the upstream input for every observability surface that reports on convergence. Downstream surfaces (dashboards, litmus reports, evidence bundles, trace indexes) SHALL cite this spec by name and SHALL respect the authority hierarchy, CRDT semantics, and divergence-resolution rules defined here.
 
 #### Scenario: Dashboard cites this spec
-- **WHEN** `docs/convergence/centicolon-dashboard.md` is regenerated
+- **WHEN** the CentiColon dashboard (`target/convergence/centicolon-dashboard.md`, rendered locally and not committed since order 2066-obsv) is regenerated
 - **THEN** it SHALL include a pointer back to `openspec/specs/knowledge-source-of-truth/spec.md`
 - **AND** the dashboard SHALL describe itself as a read-only projection of this spec's evidence semantics
 

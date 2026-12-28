@@ -23,6 +23,9 @@
 //!   7 a token-shaped literal on the command line                  deny
 //!   8 a whole-command-line kill (pkill -f, killall -r), directly or
 //!     inside a shell string: it kills its own shell (1724-kcj4)   deny
+//!   9 an agent merge: `gh pr merge` naming a licences/ head, or the
+//!     merge (gh pr merge N, REST pulls/N/merge, GraphQL) whose head
+//!     the hook resolves to licences/ or cannot resolve (2094-h3rq) deny
 //! ANYTHING ELSE IS ALLOWED: a bridge that refuses what it does not understand
 //! stops the fleet.
 
@@ -501,6 +504,284 @@ fn self_matching_kill(argv: &[String], depth: u8) -> Option<String> {
         .find_map(|stage| self_matching_kill(&argv_of(stage), depth + 1))
 }
 
+/// SHAPE 9 (order 2094-h3rq, coordinator ruling 2026-11-17): an agent merging
+/// a licence pull request. The human merge of a `licences/<id>` PR in the
+/// GitHub web UI IS the licence approval, so no agent may perform it.
+/// - `gh pr merge` whose selector names a `licences/` head: refused here, from
+///   the words alone ([`agent_merge`]).
+/// - every other merge — `gh pr merge <n|url|branch|nothing>`, the REST
+///   `pulls/<n>/merge` endpoint (any method or flags, through `gh api` or a
+///   raw HTTP client) and GraphQL `mergePullRequest` /
+///   `enablePullRequestAutoMerge` — is a [`MergeTarget`] whose head the HOOK
+///   resolves through `gh` ([`merge_lookup_argv`]) before allowing it
+///   ([`judge_merge`]). A lookup that fails or times out REFUSES (fail
+///   closed); a head starting `licences/` refuses.
+fn agent_merge(argv: &[String]) -> Option<String> {
+    let i = argv.iter().position(|a| cp::program_name(a) == "gh")?;
+    let rest = &argv[i + 1..];
+    if rest.len() >= 2
+        && rest[0] == "pr"
+        && rest[1] == "merge"
+        && let Some(head) = rest[2..].iter().find(|a| a.contains("licences/"))
+    {
+        return Some(format!("gh pr merge {head}"));
+    }
+    None
+}
+
+/// A merge whose head the hook must resolve before it can allow it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeTarget {
+    /// `gh pr merge <selector>` (`""` = the current branch's PR).
+    PrCli {
+        selector: String,
+        repo: Option<String>,
+    },
+    /// REST `repos/<owner>/<name>/pulls/<n>/merge` (repo `None` when the path
+    /// is the `{owner}/{repo}` placeholder form or relative).
+    Rest {
+        repo: Option<String>,
+        number: String,
+    },
+    /// GraphQL merge; `node_id` is the pull request's node id when the
+    /// command spells it literally.
+    Graphql { node_id: Option<String> },
+}
+
+impl MergeTarget {
+    fn label(&self) -> String {
+        match self {
+            MergeTarget::PrCli { selector, .. } if selector.is_empty() => {
+                "gh pr merge (current branch)".into()
+            }
+            MergeTarget::PrCli { selector, .. } => format!("gh pr merge {selector}"),
+            MergeTarget::Rest { number, .. } => format!("the merge API for pull {number}"),
+            MergeTarget::Graphql { .. } => "GraphQL mergePullRequest".into(),
+        }
+    }
+}
+
+/// Every merge in `cmd` the hook must resolve (see [`agent_merge`]).
+pub fn merge_targets(cmd: &str) -> Vec<MergeTarget> {
+    let rest_path =
+        Regex::new(r"(?:repos/([^/\s]+/[^/\s]+)/)?pulls/(\d+)/merge/?(?:\?.*)?$").expect("static");
+    let node = Regex::new(r#"pullRequestId\s*:\s*\\?"([A-Za-z0-9_=-]+)\\?""#).expect("static");
+    let mut out = Vec::new();
+    for p in &lex(cmd).pipelines {
+        for stage in p {
+            let argv = argv_of(stage);
+            if let Some(g) = argv.iter().find(|a| {
+                a.contains("mergePullRequest") || a.contains("enablePullRequestAutoMerge")
+            }) {
+                out.push(MergeTarget::Graphql {
+                    node_id: node.captures(g).map(|c| c[1].to_string()),
+                });
+                continue;
+            }
+            if let Some(c) = argv.iter().find_map(|a| rest_path.captures(a)) {
+                let repo = c
+                    .get(1)
+                    .map(|m| m.as_str().to_string())
+                    .filter(|r| !r.contains('{'));
+                out.push(MergeTarget::Rest {
+                    repo,
+                    number: c[2].to_string(),
+                });
+                continue;
+            }
+            let Some(i) = argv.iter().position(|a| cp::program_name(a) == "gh") else {
+                continue;
+            };
+            let rest = &argv[i + 1..];
+            if rest.len() < 2 || rest[0] != "pr" || rest[1] != "merge" {
+                continue;
+            }
+            let mut selector = String::new();
+            let mut repo = None;
+            let mut j = 2;
+            while j < rest.len() {
+                let a = rest[j].as_str();
+                match a {
+                    "-R" | "--repo" => {
+                        repo = rest.get(j + 1).cloned();
+                        j += 2;
+                        continue;
+                    }
+                    "-b"
+                    | "--body"
+                    | "-F"
+                    | "--body-file"
+                    | "-t"
+                    | "--subject"
+                    | "--match-head-commit"
+                    | "-A"
+                    | "--author-email" => {
+                        j += 2;
+                        continue;
+                    }
+                    _ => {}
+                }
+                if let Some(r) = a.strip_prefix("--repo=") {
+                    repo = Some(r.to_string());
+                } else if !a.starts_with('-') && selector.is_empty() {
+                    selector = a.to_string();
+                }
+                j += 1;
+            }
+            if selector.contains("licences/") {
+                continue; // agent_merge refuses it from the words alone
+            }
+            out.push(MergeTarget::PrCli { selector, repo });
+        }
+    }
+    out
+}
+
+/// The `gh` argv whose stdout is the target's head ref name, or `None` when
+/// the command does not say enough to look it up (which refuses).
+pub fn merge_lookup_argv(t: &MergeTarget) -> Option<Vec<String>> {
+    let s = |x: &str| x.to_string();
+    match t {
+        MergeTarget::PrCli { selector, repo } => {
+            let mut v = vec![s("pr"), s("view")];
+            if !selector.is_empty() {
+                v.push(selector.clone());
+            }
+            if let Some(r) = repo {
+                v.extend([s("-R"), r.clone()]);
+            }
+            v.extend([s("--json"), s("headRefName"), s("--jq"), s(".headRefName")]);
+            Some(v)
+        }
+        MergeTarget::Rest { repo, number } => {
+            let mut v = vec![s("pr"), s("view"), number.clone()];
+            if let Some(r) = repo {
+                v.extend([s("-R"), r.clone()]);
+            }
+            v.extend([s("--json"), s("headRefName"), s("--jq"), s(".headRefName")]);
+            Some(v)
+        }
+        MergeTarget::Graphql { node_id } => {
+            let id = node_id.as_ref()?;
+            Some(vec![
+                s("api"),
+                s("graphql"),
+                s("-f"),
+                format!("query={{node(id:\"{id}\"){{... on PullRequest{{headRefName}}}}}}"),
+                s("--jq"),
+                s(".data.node.headRefName"),
+            ])
+        }
+    }
+}
+
+/// Judge a merge from its head lookup. `Err` (failed, timed out, or no
+/// lookup possible) REFUSES: fail closed. An empty head refuses too.
+pub fn judge_merge(t: &MergeTarget, lookup: Result<String, String>) -> Option<Classification> {
+    let what = t.label();
+    match lookup {
+        Err(e) => Some(Classification::deny(
+            "no-agent-merge",
+            &format!(
+                "`{what}`: the hook could not resolve the pull request's head to rule out a licence PR ({e}); it fails closed (2094-h3rq)"
+            ),
+            "retry when GitHub is reachable; and never merge a licences/ PR: give the user its URL and let them press Merge in the GitHub web UI",
+        )),
+        Ok(out) => {
+            let head = out.lines().next().unwrap_or("").trim().to_string();
+            if head.is_empty() {
+                return judge_merge(t, Err("empty head ref".into()));
+            }
+            head.starts_with("licences/").then(|| {
+                Classification::deny(
+                    "no-agent-merge",
+                    &format!(
+                        "`{what}` merges head `{head}`, a licence PR: the human merge in the GitHub web UI is the approval (2094-h3rq)"
+                    ),
+                    "never merge a licence PR: give the user its URL and let them press Merge in the GitHub web UI",
+                )
+            })
+        }
+    }
+}
+
+/// How long the hook waits for `gh` to resolve a pull request's head.
+pub const MERGE_LOOKUP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Run `cmd` with stdin closed and return its stdout, or an error when it cannot
+/// start, exits non-zero, or is still running at `deadline` (then it is killed).
+/// The deadline is kept here, not by an external `timeout`: on Windows that name
+/// resolves to System32's TIMEOUT.EXE, a pause command that rejects the
+/// arguments, so every lookup failed and every merge was refused (3061-kvuj).
+pub fn run_bounded(
+    mut cmd: std::process::Command,
+    deadline: std::time::Duration,
+) -> Result<String, String> {
+    use std::io::Read;
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut out = child.stdout.take().expect("piped stdout");
+    let mut err = child.stderr.take().expect("piped stderr");
+    let out_t = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = out.read_to_end(&mut b);
+        b
+    });
+    let err_t = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = err.read_to_end(&mut b);
+        b
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(st) => break st,
+            None if start.elapsed() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "no answer within {} s; stopped",
+                    deadline.as_secs()
+                ));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    };
+    let stdout = out_t.join().unwrap_or_default();
+    let stderr = err_t.join().unwrap_or_default();
+    if !status.success() {
+        return Err(format!(
+            "exited {} {}",
+            status.code().map_or("by signal".into(), |c| c.to_string()),
+            String::from_utf8_lossy(&stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
+/// The hook's resolution: run `gh` (bounded by MERGE_LOOKUP_DEADLINE) for each merge
+/// target and judge it. `gh_program` is `gh` in production.
+pub fn resolve_merges(cmd: &str, gh_program: &str) -> Option<Classification> {
+    for t in merge_targets(cmd) {
+        let lookup = match merge_lookup_argv(&t) {
+            None => Err("the command does not name the pull request literally".to_string()),
+            Some(argv) => {
+                let mut c = std::process::Command::new(gh_program);
+                c.args(&argv);
+                run_bounded(c, MERGE_LOOKUP_DEADLINE).map_err(|e| format!("gh: {e}"))
+            }
+        };
+        if let Some(c) = judge_merge(&t, lookup) {
+            return Some(c);
+        }
+    }
+    None
+}
+
 /// Expand a leading `~` and `$VAR` / `${VAR}` / `${VAR:-default}` from the
 /// environment. `None` when the word depends on something the hook cannot know
 /// before the shell runs: an unset variable, `$(…)`, a backtick, or `$` followed
@@ -589,6 +870,7 @@ fn floor_on(argv: &[String], ctx: &Context, workspace: &Path) -> Option<cp::Deci
         regime: "hook".into(),
         caller: "pretooluse".into(),
         env: Vec::new(),
+        script: None,
     };
     cp::floor_decide(&req, &ctx.protected)
 }
@@ -636,6 +918,60 @@ fn stage_env_preauthorises(
 }
 
 /// Classify one raw Bash-tool command.
+/// ORDER 3073-2eep: in a FORGE, reading the plan, specs or docs with grep, rg
+/// or cat is steered to the expert tools, which answer with citations. Returns
+/// the path that matched. Never fires under a dependency tree (.lake/,
+/// node_modules/, target/, vendor/, .git/), where no tool covers the files.
+/// Words after a `#` are a comment, not arguments.
+fn expert_tool_first(argv: &[String]) -> Option<String> {
+    let prog = cp::program_name(argv.first()?);
+    if !matches!(prog.as_str(), "grep" | "egrep" | "fgrep" | "rg" | "cat") {
+        return None;
+    }
+    const DEPS: [&str; 5] = [".lake/", "node_modules/", "target/", "vendor/", ".git/"];
+    const STEERED: [&str; 4] = ["plan/", "openspec/", "cheatsheets/", "research/"];
+    let mut hit = None;
+    for w in argv.iter().skip(1) {
+        if w.starts_with('#') {
+            break;
+        }
+        if w.starts_with('-') {
+            continue;
+        }
+        // Only project-relative paths: an absolute or ~ path (a skill.s SKILL.md,
+        // a file outside the checkout) is nothing the expert tools index.
+        if w.starts_with('/') || w.starts_with('~') || w.starts_with('$') {
+            continue;
+        }
+        let p = w.trim_start_matches("./");
+        if DEPS
+            .iter()
+            .any(|d| p.starts_with(d) || p.contains(&format!("/{d}")))
+        {
+            return None;
+        }
+        let dir = format!("{}/", p.trim_end_matches('/'));
+        if hit.is_none()
+            && (STEERED
+                .iter()
+                .any(|s| dir.starts_with(s) || p.contains(&format!("/{s}")))
+                || p.ends_with(".md"))
+        {
+            hit = Some(w.clone());
+        }
+    }
+    hit
+}
+
+/// The `# no-tool: <reason>` escape for [`expert_tool_first`]: the reason, when
+/// the command's last line ends with one that is not empty.
+fn no_tool_reason(cmd: &str) -> Option<String> {
+    let last = cmd.trim_end().lines().last()?;
+    let at = last.rfind("# no-tool:")?;
+    let reason = last[at + "# no-tool:".len()..].trim();
+    (!reason.is_empty()).then(|| reason.to_string())
+}
+
 pub fn classify(cmd: &str, ctx: &Context) -> Classification {
     if let Some(t) = token_literal(cmd) {
         return Classification::deny(
@@ -688,6 +1024,7 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
 
     // Per stage: shell strings, then the policy floor's classes.
     let mut ask: Option<Classification> = None;
+    let mut no_tool: Option<String> = None;
     for p in &lexed.pipelines {
         for stage in p {
             if let Some(how) = string_crosses_boundary(stage) {
@@ -711,6 +1048,33 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
                     ),
                     "find the process first, then kill it by PID, skipping your own shell: `pgrep -f PATTERN` lists candidates, `kill <pid>` ends the one you mean ($$ is your own shell)",
                 );
+            }
+            if let Some(how) = agent_merge(&argv) {
+                return Classification::deny(
+                    "no-agent-merge",
+                    &format!(
+                        "`{how}` merges a licences/ pull request as an agent; the human merge in the GitHub web UI is the licence approval (2094-h3rq)"
+                    ),
+                    "never merge: give the user the PR URL and let them press Merge in the GitHub web UI",
+                );
+            }
+            if ctx.host_kind == cp::HostKind::Forge
+                && let Some(path) = expert_tool_first(&argv)
+            {
+                // 3073-2eep: agent-facing wording approved by the operator 2026-12-24.
+                match no_tool_reason(cmd) {
+                    Some(reason) => no_tool = Some(reason),
+                    None => {
+                        return Classification::deny(
+                            "expert-tool-first",
+                            &format!(
+                                "`{}` reads {path} by hand; the forge's expert tools answer that with citations and a freshness check",
+                                cp::program_name(&argv[0])
+                            ),
+                            "ask instead: plan_answer or plan_query for the plan, spec_answer for openspec specs, experts_retrieve for code, docs and cheatsheets. If no tool covers this, end the command with `# no-tool: <reason>` and it runs (the reason is logged)",
+                        );
+                    }
+                }
             }
             // A plain shell string is the bridge's business only in shape 6.
             if cp::is_shell_string_call(&argv) {
@@ -808,7 +1172,17 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
             }
         }
     }
-    ask.unwrap_or_else(Classification::allow)
+    if let Some(a) = ask {
+        return a;
+    }
+    match no_tool {
+        // Logged under its reason, so the escape stays visible (3073-2eep).
+        Some(reason) => Classification {
+            rule: format!("no-tool:{reason}"),
+            ..Classification::allow()
+        },
+        None => Classification::allow(),
+    }
 }
 
 /// The context the hook runs in: cwd from the hook input, host kind from the
@@ -951,6 +1325,56 @@ pub fn status_counts(workspace: &Path) -> (usize, usize, usize, usize) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    fn shell(script: &str) -> std::process::Command {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", script]);
+        c
+    }
+    #[cfg(not(windows))]
+    fn shell(script: &str) -> std::process::Command {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", script]);
+        c
+    }
+
+    #[test]
+    fn run_bounded_returns_stdout_without_an_external_timeout() {
+        let out = super::run_bounded(shell("echo headref"), std::time::Duration::from_secs(10))
+            .expect("a fast command answers");
+        assert_eq!(out.trim(), "headref");
+    }
+
+    #[test]
+    fn run_bounded_reports_a_non_zero_exit() {
+        let e =
+            super::run_bounded(shell("exit 3"), std::time::Duration::from_secs(10)).unwrap_err();
+        assert!(e.starts_with("exited 3"), "{e}");
+    }
+
+    #[test]
+    fn run_bounded_stops_a_command_past_its_deadline() {
+        #[cfg(windows)]
+        let slow = shell("ping -n 30 127.0.0.1 >NUL");
+        #[cfg(not(windows))]
+        let slow = shell("sleep 30");
+        let t = std::time::Instant::now();
+        let e = super::run_bounded(slow, std::time::Duration::from_secs(1)).unwrap_err();
+        assert!(e.contains("no answer within 1 s"), "{e}");
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_missing_gh_still_fails_closed() {
+        let c = super::resolve_merges("gh pr merge 4", "gh-that-does-not-exist-3061")
+            .expect("an unresolvable lookup must classify");
+        assert_eq!(c.token, "refused:bash-policy:no-agent-merge");
+    }
+
     use super::*;
 
     fn ctx() -> Context {
@@ -962,6 +1386,72 @@ mod tests {
         }
     }
 
+    // ── order 3073-2eep: plan/spec/docs reads go through the expert tools ──
+    fn forge() -> Context {
+        Context {
+            host_kind: cp::HostKind::Forge,
+            ..ctx()
+        }
+    }
+
+    #[test]
+    fn a_forge_grep_over_the_plan_is_steered_to_the_expert_tools() {
+        for cmd in [
+            "grep -rn foo plan/",
+            "rg 'Direction' plan/index.yaml",
+            "cat openspec/specs/x/spec.md",
+            "grep -n bar cheatsheets/a.md research/b.txt",
+            "cat README.md",
+            "git log -1 && grep -c x docs/notes.md",
+        ] {
+            let c = classify(cmd, &forge());
+            assert_eq!(c.rule, "expert-tool-first", "{cmd}");
+            assert_eq!(c.verdict, Verdict::Deny, "{cmd}");
+            let r = c.remedy.unwrap_or_default();
+            assert!(
+                r.contains("plan_answer")
+                    && r.contains("spec_answer")
+                    && r.contains("experts_retrieve"),
+                "{r}"
+            );
+            assert!(r.contains("# no-tool:"), "{r}");
+        }
+    }
+
+    #[test]
+    fn the_no_tool_comment_lets_it_through_and_names_its_reason() {
+        let c = classify(
+            "grep -rn foo plan/  # no-tool: counting lines for a report",
+            &forge(),
+        );
+        assert_eq!(c.verdict, Verdict::Allow);
+        assert_eq!(c.rule, "no-tool:counting lines for a report");
+        // An empty reason is not an escape.
+        assert_eq!(
+            classify("grep -rn foo plan/ # no-tool:", &forge()).rule,
+            "expert-tool-first"
+        );
+    }
+
+    #[test]
+    fn dependency_trees_other_tools_and_bare_metal_are_never_steered() {
+        for cmd in [
+            "grep -rn Gronwall .lake/packages/mathlib/",
+            "rg foo node_modules/x/README.md",
+            "grep -rn foo target/doc/x.md",
+            "grep -rn foo src/",
+            "sed -n 1,5p plan/index.yaml",
+            "ls plan/",
+            "cat ~/.claude/skills/x/SKILL.md",
+            "cat /home/forge/.config-overlay/notes.md",
+        ] {
+            assert_eq!(classify(cmd, &forge()).verdict, Verdict::Allow, "{cmd}");
+        }
+        assert_eq!(
+            classify("grep -rn foo plan/", &ctx()).verdict,
+            Verdict::Allow
+        );
+    }
     #[test]
     fn heredoc_quoting_decides() {
         let bad = "cat > f <<EOF\nrun `openspec init` now\nEOF\n";
@@ -1017,6 +1507,130 @@ mod tests {
         );
         assert_eq!(classify("rm -rf /etc/x", &c).verdict, Verdict::Ask);
         assert_eq!(classify("git status", &c).verdict, Verdict::Allow);
+    }
+
+    /// ORDER 2028-j4a7. The Bash-tool hook refuses an agent-run sign-in flow, in
+    /// the shapes the incident used (backgrounded, with its log redirected), and
+    /// the refusal names the rule; read-only gh still runs.
+    #[test]
+    fn the_hook_refuses_agent_run_sign_in_flows() {
+        let c = ctx();
+        for cmd in [
+            "tillandsias-tray --github-login > /tmp/login.log 2>&1 &",
+            "nohup tillandsias --github-login &",
+            "./target/release/tillandsias --codex-login",
+            "tillandsias --claude-login",
+            "tillandsias --cloudflare-login",
+            "gh auth login --web",
+            "gh auth refresh -s repo",
+            "cd /x && tillandsias-tray --github-login",
+            // 2063-nfag: the copilot lane's sign-in, both shapes.
+            "tillandsias --copilot-login",
+            "copilot login --device-code > /tmp/c.log 2>&1 &",
+        ] {
+            let k = classify(cmd, &c);
+            assert_eq!(k.verdict, Verdict::Deny, "{cmd}");
+            assert_eq!(
+                k.token, "refused:bash-policy:no-credential-mutation",
+                "{cmd}"
+            );
+            assert!(
+                k.remedy
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("OPERATOR signs in from the tray"),
+                "{cmd}: {:?}",
+                k.remedy
+            );
+        }
+        for cmd in ["gh auth status", "gh pr view 999", "tillandsias --version"] {
+            assert_eq!(classify(cmd, &c).verdict, Verdict::Allow, "{cmd}");
+        }
+    }
+
+    /// ORDER 2094-h3rq: the human merge of a licences/ PR is the gate.
+    #[test]
+    fn a_licences_head_named_in_gh_pr_merge_is_refused_from_its_words() {
+        let c = ctx();
+        for cmd in [
+            "gh pr merge licences/fish-audio-research-license --merge",
+            "gh pr merge --squash licences/llama3",
+            "cd /x && gh pr merge https://github.com/o/r/tree/licences/x",
+        ] {
+            let k = classify(cmd, &c);
+            assert_eq!(k.verdict, Verdict::Deny, "{cmd}");
+            assert_eq!(k.token, "refused:bash-policy:no-agent-merge", "{cmd}");
+            assert!(merge_targets(cmd).is_empty(), "{cmd}");
+        }
+        for cmd in [
+            "gh pr create --head licences/x --base main --title t --body-file b.md",
+            "gh pr view 12 --json mergedBy,mergeCommit",
+            "gh pr merge 12 --merge",
+        ] {
+            assert_eq!(classify(cmd, &c).verdict, Verdict::Allow, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn every_other_merge_form_is_a_target_the_hook_resolves() {
+        let pr = |s: &str, r: Option<&str>| MergeTarget::PrCli {
+            selector: s.into(),
+            repo: r.map(String::from),
+        };
+        let rest = |r: Option<&str>, n: &str| MergeTarget::Rest {
+            repo: r.map(String::from),
+            number: n.into(),
+        };
+        for (cmd, want) in [
+            ("gh pr merge 12 --merge", pr("12", None)),
+            ("gh pr merge --squash -R o/r 12", pr("12", Some("o/r"))),
+            ("gh pr merge --auto", pr("", None)),
+            (
+                "gh api -X PUT repos/o/r/pulls/12/merge",
+                rest(Some("o/r"), "12"),
+            ),
+            ("gh api repos/o/r/pulls/12/merge", rest(Some("o/r"), "12")),
+            (
+                "gh api repos/{owner}/{repo}/pulls/9/merge -f x=y",
+                rest(None, "9"),
+            ),
+            (
+                "curl -X PUT https://api.github.com/repos/o/r/pulls/3/merge",
+                rest(Some("o/r"), "3"),
+            ),
+            (
+                "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"PR_kw1\"}){clientMutationId}}'",
+                MergeTarget::Graphql {
+                    node_id: Some("PR_kw1".into()),
+                },
+            ),
+            (
+                "gh api graphql -F query=@merge.graphql -f x=mergePullRequest",
+                MergeTarget::Graphql { node_id: None },
+            ),
+        ] {
+            assert_eq!(merge_targets(cmd), vec![want], "{cmd}");
+        }
+        assert!(merge_targets("gh pr view 12").is_empty());
+        assert!(merge_targets("gh api repos/o/r/pulls/12").is_empty());
+    }
+
+    #[test]
+    fn a_merge_is_judged_by_its_resolved_head_and_fails_closed() {
+        let t = MergeTarget::Rest {
+            repo: Some("o/r".into()),
+            number: "12".into(),
+        };
+        // Forced error branch first: the guard is reached and refuses.
+        let k = judge_merge(&t, Err("timed out".into())).expect("fail closed");
+        assert_eq!(k.token, "refused:bash-policy:no-agent-merge");
+        assert!(k.remedy.unwrap().contains("retry when GitHub is reachable"));
+        assert!(judge_merge(&t, Ok(String::new())).is_some(), "empty head");
+        let k = judge_merge(&t, Ok("licences/llama3\n".into())).expect("licence head");
+        assert_eq!(k.token, "refused:bash-policy:no-agent-merge");
+        assert!(judge_merge(&t, Ok("release/version-bump-1\n".into())).is_none());
+        // A GraphQL merge that does not spell its node id cannot be looked up.
+        assert!(merge_lookup_argv(&MergeTarget::Graphql { node_id: None }).is_none());
     }
 
     /// ORDER 1621-bvb2, with the roots named rather than inherited: beneath the

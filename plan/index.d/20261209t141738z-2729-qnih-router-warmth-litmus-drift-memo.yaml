@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: router-warmth-release-litmus-drift-v56-12-9-1
+    order: 2729-qnih
+    status: ready
+    kind: bug
+    priority: p0
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, litmus, local-models]
+    size: S
+    related: [2722-eyvg, 2727-w6xp, 2699-thhe, 2689-b2tf]
+    title: |
+      v56.12.9.1 release-tier pre-build: router-curated-emit counted router.decision as ctx.first_turn, and lemonade-warmth-linux-shape pinned .advise( after warmth moved to advise_param_set
+    context: |
+      litmus:router-curated-emit step 1 read events=4: 0dcda7167 (2722-eyvg) added router.decision on the same curated
+      socket, one per local turn, and the fixture counted every line. litmus:lemonade-warmth-linux-shape step 2 found no
+      advice before the one admin.load: fe046c5ce (2727-w6xp) routed warmth through load_admission::advise_param_set.
+      Both are fixture/pin drift; the emit path and the single /load site are correct.
+    exit_criteria:
+      - 'the fixture counts ctx.first_turn by kind (still exactly one) and asserts three router.decision for three local turns'
+      - 'the warmth guard accepts advise or advise_param_set, keeps n==1 and advice-before-load, and the negative control still refuses'
+    verifiable_closure: 'scripts/run-litmus-test.sh --test litmus:router-curated-emit --phase pre-build --compact (and litmus:lemonade-warmth-linux-shape)'
+    next_action: memo lands both on work/2729-qnih into linux-next before the cut.
+status:
+  - packet_id: router-warmth-release-litmus-drift-v56-12-9-1
+    field: status
+    value: in_progress
+    ts: "2026-12-09T14:17:38Z"
+    host: memo
+events:
+  - packet_id: router-warmth-release-litmus-drift-v56-12-9-1
+    event: {type: note, ts: "2026-12-09T14:17:38Z", host: memo, summary: "filed and claimed by memo on work/2729-qnih; release-cut blocker"}

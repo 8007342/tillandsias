@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: tray-rewrites-the-capability-record-only-on-real-changes
+    field: status
+    value: completed
+    ts: "2026-12-09T03:41:21Z"
+    host: memo
+
+events:
+  - packet_id: tray-rewrites-the-capability-record-only-on-real-changes
+    event:
+      type: completed
+      ts: "2026-12-09T03:41:21Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: da0bd9e37 (feat 2694-wkz5, on linux-next): request_refresh from lemonade_host::decide_host_mode_cached on host-mode change and from linux_relay on arming; REFRESH_TICK 300 s. Exit 1 (Lemonade down bumps once, local_chat false; up bumps again): capability::tests::lemonade_down_then_up_bumps_once_each_and_down_is_retrieve_only (da0bd9e37). Exit 2 (unchanged tick bumps nothing; role-map change bumps): same test's unchanged-tick arm, capability::tests::role_map_change_bumps_the_epoch (da0bd9e37), capability::tests::epoch_starts_at_one_holds_when_unchanged_and_bumps_on_change (afd5a60da), capability::tests::unchanged_rewrite_sends_no_notification (7f351a547). cargo test -p tillandsias-headless --features host-services capability: 24 passed.

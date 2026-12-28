@@ -1,0 +1,15 @@
+# Gate step 792-7bt5 — data, not code (order 1072-b7eq).
+#
+# Every translated help file the forge dispatches to is staged by BOTH image
+# paths (Containerfile COPY and flake.nix), help.sh dispatches where both stage,
+# and flake.nix stages every locale bundle by glob. Pure file reads. It was an
+# orphan .sh (never bound) until this Lua port bound it; adding an unstaged
+# help-zz.sh turns arm 1 red.
+#
+# STEP_LUA is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking every forge translation is staged by both image paths (792-7bt5)"
+STEP_LUA="scripts/lua/test-forge-localization-staged.lua"
+STEP_ERROR="a translated help file or locale bundle the forge dispatches to is no longer staged by the Containerfile and flake.nix both, so a new translation can ship unstaged (792-7bt5)"
+STEP_OK="Forge localization staging check passed"
+STEP_SECOND_REGIME="macbookair 2026-12-05 darwin ok:forge-localization-staged:4 arms"
+STEP_READS="scripts/lua/test-forge-localization-staged.lua images/default/Containerfile flake.nix images/default/help.sh"

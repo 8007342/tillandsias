@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: slim-first-turn-opencode-prompt-small-tiers
+    field: status
+    value: completed
+    ts: "2026-12-17T06:58:51Z"
+    host: memo
+
+events:
+  - packet_id: slim-first-turn-opencode-prompt-small-tiers
+    event:
+      type: completed
+      ts: "2026-12-17T06:58:51Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2467 merged f5b6c331e: slim first-turn profiles slim-8k/slim-32k; per-profile first_turn_tokens; AGENTS.md counted at launch; guard 12 arms

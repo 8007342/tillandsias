@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga at the coordinator's request (macuahuitl-fedora 2026-12-06, on #2018): studio-asset-pipeline task 3.2 had no row.
+packets:
+  - packet_id: studio-bpm-flipbook-review-ui-onion-skin-accept-reject-pivot-edit-manifest-export
+    order: 2652-8hhh
+    status: ready
+    kind: feature
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [studio, web-studio, ui]
+    size: M
+    title: |
+      A BPM flipbook review UI for studio sprite output: onion skin, accept/reject, pivot edit and manifest export (studio-asset-pipeline task 3.2, design D10)
+    context: |
+      openspec/changes/studio-asset-pipeline design D10 says the flipbook "belongs to the web-studio-lanes work
+      and is filed after the P0 set lands". The P0 set has landed (1956-26qh, 1956-bh6j and 1956-x7xp completed;
+      integration b83866431), but no row was filed, so the task would be lost when the change archives. Until it
+      exists, review happens in the stock ComfyUI frontend through browser.open. Accept and reject stay with the
+      project's targets (requireHumanAcceptance), as the contact-sheet design (D13) states.
+    exit_criteria:
+      - 'A studio lane serves a flipbook that plays a sprite sequence at a stated BPM with onion skin; accept/reject and pivot edits are written back to the project manifest and committed, and a fixture asserts both writes.'
+      - 'studio-asset-pipeline tasks.md 3.2 cites this order.'
+    unscoreable: 'a UI feature; the fixture is part of the work'
+    related: [1956-x7xp, 1860-auhm, 2651-cbni]
+    next_action: Read design D10 and D13 and the web-studio-lanes studio lane contract (1860-auhm), then decide whether this is a new lane or a view in an existing one.

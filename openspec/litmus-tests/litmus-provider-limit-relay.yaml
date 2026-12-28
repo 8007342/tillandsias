@@ -20,7 +20,7 @@ preconditions:
 
 critical_path:
   - step: "host A's recorded limit reaches host B, which refuses naming A; expired holds nothing"
-    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-provider-limit-relay.lua 2>&1"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-provider-limit-relay.lua 2>&1"
     timeout_ms: 120000
     expected_behavior: "ok:provider-limit-relay:18 arms"
 
@@ -34,4 +34,4 @@ observability:
 
 rollback:
   on_failure: "read the FAIL lines; publish/seed live in scripts/provider-limit-relay.sh, the refusal in images/default/lib-provider-limit.sh, the tray hooks in crates/tillandsias-headless/src/provider_limit_relay.rs"
-  command: "grep -n 'provider_limit_relay\\|provider-limit-relay' crates/tillandsias-headless/src/main.rs scripts/check-fleet-membership.sh"
+  command: "grep -n 'provider_limit_relay\\|provider-limit-relay' crates/tillandsias-headless/src/main.rs scripts/lua/check-fleet-membership.lua"

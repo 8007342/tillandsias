@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: re-push-the-2118-u5b7-nix-deps-drv-paths-delete-as-one-commit-on-trunk
+    field: status
+    value: completed
+    ts: "2026-12-07T15:46:21Z"
+    host: lenovinha
+
+events:
+  - packet_id: re-push-the-2118-u5b7-nix-deps-drv-paths-delete-as-one-commit-on-trunk
+    event:
+      type: completed
+      ts: "2026-12-07T15:46:21Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: d5323bf1683fcb5f723089799dff6d76062e14db (PR #2031 merge on linux-next; landing-queue gate green)
+  - packet_id: re-push-the-2118-u5b7-nix-deps-drv-paths-delete-as-one-commit-on-trunk
+    event:
+      type: note
+      ts: "2026-12-07T15:46:21Z"
+      host: lenovinha
+      summary: |-
+        closed on merge of #2031

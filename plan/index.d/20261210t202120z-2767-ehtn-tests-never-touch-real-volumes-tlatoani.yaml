@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air on the coordinator's ruling (step 4 of the 2764-gub9 podman finding: the dangerous part first, as its own PR).
+packets:
+  - packet_id: headless-tests-never-run-fixed-name-volume-ops-against-a-real-podman-store
+    order: 2767-ehtn
+    status: in_progress
+    kind: fix
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [testing, podman, safety]
+    related: [2764-gub9, 880-tdwn, 1329-ud87]
+    title: "the headless unit tests ran volume create / volume rm of fixed tillandsias-{audio,imagegen}-* names against the REAL podman store on any host with podman"
+    context: |
+      Measured on tlatoanis-macbook-air 2026-12-10 with a recording fake podman first on PATH (no real podman reached): the headless suite alone issued 328 podman calls. Every rm was a plain 'volume rm' (no -f, no prune) of these names, each paired with a create --ignore:
+        tillandsias-audio-alpha-default, tillandsias-imagegen-alpha-default,
+        tillandsias-audio-alpha-web-scope-gate, tillandsias-imagegen-alpha-web-scope-gate,
+        tillandsias-audio-proj-default, tillandsias-imagegen-proj-default,
+        tillandsias-audio-testproj-default, tillandsias-imagegen-testproj-default,
+        tillandsias-audio-probe-project-default, tillandsias-imagegen-probe-project-default,
+        tillandsias-audio-guestopencode-default, tillandsias-imagegen-guestopencode-default,
+        tillandsias-audio-guestagent-default, tillandsias-imagegen-guestagent-default.
+      Real installs use exactly this shape (audio_studio::lane_volume, imagegen_tool::lane_volume) for per-forge scratch output, which a real forge launch already removes (forge_scratch_volume) and teardown removes with -f. Exposure on a host that ran the suite with podman: the audio/image scratch output of a STOPPED forge for a project named alpha, proj, testproj, probe-project, guestopencode or guestagent; a plain rm refuses a volume a running forge mounts. Also reached unseamed, read-only or reload: inspect tillandsias-vault, container exists tillandsias-(dev-)inference, exec tillandsias-router router-reload.sh (4x), exec tillandsias-git-* git rev-parse.
+    next_action: >-
+      This PR: audio_studio and imagegen_tool podman_ok refuse in tests when TILLANDSIAS_PODMAN_BIN is unset, before anything is spawned. Then 2764-gub9 carries the general fix (coordinator ruling 2026-12-10): a recording stub mode the gate arms, a shrink-only list of the tests that hit it, red on any new one, and an opt-in real-podman test using only names it creates.
+    exit_criteria:
+      - "Under a recording fake podman, the headless suite issues no volume create/rm/inspect of a tillandsias-* name."
+      - "A unit test pins the refusal and fails under a mutant that removes the guard."
+    verifiable_closure: "cargo test -p tillandsias-headless --features tray,listen-vsock unseamed_lane_volume_ops_are_refused_before_any_spawn"
+    notes: |
+      size: S
+      work ref: work/2767-ehtn.
+    events:
+    - {type: filed, ts: "2026-12-10T20:21:20Z", host: tlatoanis-macbook-air, summary: "filed on the coordinator's ruling: the dangerous part first"}
+    - {type: claimed, ts: "2026-12-10T20:21:20Z", host: tlatoanis-macbook-air, agent_id: macos-tlatoanis-macbook-air-claude-20261210t202120z, summary: "claimed; work ref work/2767-ehtn"}
+    - {type: note, ts: "2026-12-10T20:21:20Z", host: tlatoanis-macbook-air, summary: "guard in: rerun under the recording fake shows 0 volume calls (35 left, none a volume op); suite 1703/1703 unstubbed; unseamed_lane_volume_ops_are_refused_before_any_spawn red under the mutant without the imagegen guard"}

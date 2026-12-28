@@ -21,7 +21,7 @@ handled — things you never need to configure, debug, or even think about.
 ## Design Principle
 
 The forge is a **credential-free, zero-config workspace**. Everything behind
-the scenes (git mirror, proxy cache, inference endpoint, Vault secrets) is
+the scenes (git mirror, egress proxy, inference endpoint, Vault secrets) is
 wired up before the agent sees the prompt. If it works for your project, it
 works for **any** GitHub project the host user has cloned.
 
@@ -56,9 +56,12 @@ What NOT to do:
 
 ### HTTPS Proxy (Squid on `proxy:3128`)
 
-Outbound HTTPS from the forge routes through the enclave proxy cache. The
+Outbound HTTPS from the forge routes through the enclave proxy, which is an
+allowlist gate only: it tunnels TLS end to end, and neither decrypts nor caches
+it (cache and interception retired 2026-12-05, order 2609-gt7x). The enclave
 CA chain is combined at startup so `curl`, `pip`, `cargo`, `npm`, etc. all
-trust the proxy certificate transparently:
+trust enclave-local HTTPS services (Vault, for one) transparently; public
+origins present their own certificates:
 ```
 SSL_CERT_FILE=/tmp/tillandsias-combined-ca.crt
 REQUESTS_CA_BUNDLE=/tmp/tillandsias-combined-ca.crt
@@ -67,7 +70,8 @@ NODE_EXTRA_CA_CERTS=<podman-env-injected>
 
 What to do:
 - `curl https://...`, `npm install`, `pip install` work normally.
-- Package downloads are cached by the proxy — second+ installs are faster.
+- Package downloads are NOT cached by the proxy. Repeat installs are fast only
+  through the per-project package caches.
 
 What NOT to do:
 - Do NOT configure `HTTP_PROXY`/`HTTPS_PROXY` yourself (already set).

@@ -60,23 +60,54 @@ start_vault_agent() {
         return 1
     }
     rm -f "$VAULT_TOKEN_FILE"
+    # 1978-n8c6: wake on the sink being written, not on a one-second tick. The
+    # agent wrote its token ~0.1 s after start and the old `sleep 1` held every
+    # mirror start ~0.9 s longer (measured on yoga 2026-11-03). inotifyd starts
+    # BEFORE the agent, so the write cannot fall between a check and the wait.
+    # The 1 s read timeout is only the bound for noticing an agent that died;
+    # no new cadence. Without inotifyd, the read is a plain `sleep 1`.
+    _sink_events=""
+    _sink_watch_pid=""
+    if command -v inotifyd >/dev/null 2>&1; then
+        _sink_events="/tmp/.vault-sink-events.$$"
+        rm -f "$_sink_events"
+        if mkfifo "$_sink_events" 2>/dev/null; then
+            inotifyd - "$(dirname "$VAULT_TOKEN_FILE")":wy > "$_sink_events" 2>/dev/null &
+            _sink_watch_pid=$!
+            exec 8<>"$_sink_events"
+        else
+            _sink_events=""
+        fi
+    fi
     "$VAULT_AGENT_BOOTSTRAP" &
     VAULT_AGENT_PID=$!
 
-    waited=0
-    while [ "$waited" -lt "$VAULT_AGENT_START_TIMEOUT" ]; do
+    _deadline=$(( $(date +%s) + VAULT_AGENT_START_TIMEOUT ))
+    _rc=2
+    while [ "$(date +%s)" -lt "$_deadline" ]; do
         if [ -s "$VAULT_TOKEN_FILE" ]; then
             echo "[git-service] Vault Agent auto-auth ready (pid=$VAULT_AGENT_PID; renewable sink=$VAULT_TOKEN_FILE)"
-            return 0
+            _rc=0
+            break
         fi
         if ! kill -0 "$VAULT_AGENT_PID" 2>/dev/null; then
             wait "$VAULT_AGENT_PID" || true
             echo "[vault-agent] exited before writing a client-token sink" >&2
-            return 1
+            _rc=1
+            break
         fi
-        sleep 1
-        waited=$((waited + 1))
+        if [ -n "$_sink_events" ]; then
+            read -r -t 1 _sink_event <&8 || true
+        else
+            sleep 1
+        fi
     done
+    if [ -n "$_sink_watch_pid" ]; then
+        kill "$_sink_watch_pid" 2>/dev/null || true
+        exec 8<&-
+        rm -f "$_sink_events"
+    fi
+    [ "$_rc" -eq 2 ] || return "$_rc"
 
     echo "[vault-agent] timed out after ${VAULT_AGENT_START_TIMEOUT}s waiting for auto-auth" >&2
     kill -TERM "$VAULT_AGENT_PID" 2>/dev/null || true
@@ -810,10 +841,17 @@ for mirror in "$GIT_SERVICE_ROOT"/*; do
                 *"could not read Username"*|*"terminal prompts disabled"*|*"Authentication failed"*|*"Invalid username or password"*|*"error: 401"*|*"error: 403"*)
                     retry_msg "[git-mirror] Seed fetch failed: UPSTREAM AUTH REFUSED — the upstream demands credentials (private repository?) and none were accepted. This is NOT an empty upstream. Check the [vault-agent] log and the Vault GitHub token (GitHub Login). $FETCH_OUTPUT"
                     ;;
+                *"wrong version number"*|*"TLS connect error"*|*"SSL routines"*)
+                    # 2832-kbtq: TLS to the proxy failed; measured on v56.12.12.1 darwin
+                    # as 18 min of "wrong version number" behind a 1205 s silent gate.
+                    SEED_NOT_READY="seed-failed:tls-to-proxy:$(basename "$mirror")"
+                    retry_msg "[git-mirror] Seed fetch failed: TLS TO THE PROXY FAILED — the proxy answered something that is not TLS. Check tillandsias-proxy and this container's HTTPS_PROXY. $FETCH_OUTPUT"
+                    ;;
                 *)
                     retry_msg "[git-mirror] Seed fetch failed: $FETCH_OUTPUT"
                     ;;
             esac
+            [ -n "${SEED_NOT_READY:-}" ] || SEED_NOT_READY="seed-failed:$(basename "$mirror")"
         fi
         # The seed just wrote refs/heads/* into a repo whose HEAD may still
         # point at a branch upstream never had (unborn-HEAD defect). Repoint
@@ -889,8 +927,10 @@ for mirror in "$GIT_SERVICE_ROOT"/*; do
     # publish that runs on a LOCAL-ONLY mirror, where the honest answer is
     # heads-unknown/no-tracking-data rather than silence.
     run_sync_state "$mirror"
-    # Order 1443-uit6: and the first discipline ref, for the same reason.
-    run_publish_discipline "$mirror"
+    # Order 1443-uit6: the first discipline ref is published AFTER READY
+    # (1978-n8c6): no forge reads the mirror's refs/tillandsias/discipline/* at
+    # start (install-hooks reads the clone's own git dir, which never fetches
+    # them), and it cost 0.3 s ahead of READY.
 done
 
 echo "$(date -Is) [git-service] startup sweep complete" >> "$SLOG"
@@ -903,6 +943,14 @@ notify_ready() {
     [ -n "$TILLANDSIAS_NOTIFY_SOCKET" ] || return 0
     printf 'READY=1\nSTATUS=%s' "$1" | socat -t1 - "UNIX-SENDTO:$TILLANDSIAS_NOTIFY_SOCKET" 2>/dev/null \
         || echo "[tillandsias] READY=1 not delivered to $TILLANDSIAS_NOTIFY_SOCKET" >&2
+}
+
+# 2832-kbtq: the one other datagram: `STATUS=not-ready:<reason>` ends the
+# launcher's wait now (tillandsias-podman readiness NOT_READY_PREFIX).
+notify_not_ready() {
+    [ -n "$TILLANDSIAS_NOTIFY_SOCKET" ] || return 0
+    printf 'STATUS=not-ready:%s' "$1" | socat -t1 - "UNIX-SENDTO:$TILLANDSIAS_NOTIFY_SOCKET" 2>/dev/null \
+        || echo "[tillandsias] not-ready not delivered to $TILLANDSIAS_NOTIFY_SOCKET" >&2
 }
 
 # Ready means seeded: every mirror resolves HEAD and holds a concrete branch.
@@ -921,7 +969,17 @@ for mirror in "$GIT_SERVICE_ROOT"/*; do
 done
 if [ "$_mirrors_seeded" -eq 1 ] && [ "$_mirror_count" -gt 0 ]; then
     notify_ready "mirror seeded ($_mirror_count)"
+elif [ -n "${SEED_NOT_READY:-}" ]; then
+    # 2832-kbtq: the seed gave up, so say so now; the launcher fails at once with
+    # this reason instead of waiting out its deadline in silence.
+    notify_not_ready "$SEED_NOT_READY"
 fi
+
+# 1978-n8c6: the first discipline ref, now that READY is out (see the sweep).
+for mirror in "$GIT_SERVICE_ROOT"/*; do
+    [ -d "$mirror" ] || continue
+    run_publish_discipline "$mirror"
+done
 
 # 1968-psy9: the queued startup retry-pushes, after READY, in the background so
 # the daemon (waited on below) keeps serving and READY was never held by them.

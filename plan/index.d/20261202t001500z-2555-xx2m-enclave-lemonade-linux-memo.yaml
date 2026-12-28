@@ -1,0 +1,76 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo (Linux, Radeon 780M iGPU), 2026-12-02, from the operator's
+# 2026-12-01 direction: Lemonade on Linux in the inference container, routers auto-wired.
+packets:
+- packet_id: inference-container-runs-lemonade-on-the-enclave
+  order: 2555-xx2m
+  status: in_progress
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: linux
+  capability_tags: [inference, lemonade, linux, enclave]
+  size: M
+  implementer_tier: opus
+  title: 'The inference container runs Lemonade beside ollama on the enclave, at inference:13305, and forges are pointed at it'
+  context: >-
+    Change openspec/changes/enclave-lemonade-linux. Operator rulings (2026-12-01): addresses are names, never 127.0.0.1;
+    local model servers are enclave-only, and the host reaches them only over socket channels; Pi and OhMyPi stay local-only,
+    and only OpenCode has the hybrid router (2550-lrtr). This supersedes 2490-dalc's host.containers.internal idea for Linux.
+  exit_criteria:
+  - 'A Linux forge reaches http://inference:13305/api/v1/models (200) and its env carries TILLANDSIAS_LEMONADE_URL with that value.'
+  - 'podman port on the inference container is empty.'
+  - 'Windows forges with the relay armed are unchanged.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is inference-lemonade-enclave-only (pin + no-publish + forge env); task 1.5.'
+  next_action: 'Build the inference image and smoke-test it from a forge.'
+  provenance: 'memo 2026-12-01, operator direction in session.'
+  events:
+  - {type: filed, ts: '2026-12-02T00:15:00Z', host: memo, summary: 'filed with the lane, launcher env and spec delta'}
+- packet_id: local-experts-embedding-model-by-measured-recall
+  order: 2556-3w7t
+  status: in_progress
+  kind: research
+  priority: p1
+  desired_release: v0.5
+  pickup_role: linux
+  capability_tags: [inference, local-experts, embeddings, benchmark]
+  size: M
+  implementer_tier: opus
+  title: 'Pick the Local Experts embedding model by recall on our own spec corpus, per backend'
+  context: >-
+    The corpus is the 3,859 openspec chunks plus every chunk from the three files cited by the
+    spec-rung1 retrieval cases, plus 4,000 random distractor chunks (seed 7), 9,300 chunks in all.
+    The queries are 745 requirement headings, stripped from their chunks, plus the 3 retrieval cases
+    from spec-rung1.yaml. Candidates: nomic-embed-text v1 and v2-moe, Qwen3-Embedding 0.6B and 4B
+    (operator approved the downloads 2026-12-01). Each runs on CPU, Vulkan and ROCm. Shared with
+    doris-windows, in the table format of her 2553-lxbn.
+  exit_criteria:
+  - 'The table is in cheatsheets/runtime/lemonade-role-model-benchmark.md with provenance, and the Linux default is the measured winner.'
+  unscoreable: 'a measurement packet; its evidence is the benchmark table in cheatsheets/runtime/lemonade-linux-igpu-benchmark.md, not a pass/fail guard.'
+  next_action: 'Finish the benchmark runs.'
+  provenance: 'memo 2026-12-01.'
+  events:
+  - {type: filed, ts: '2026-12-02T00:15:00Z', host: memo, summary: filed}
+- packet_id: lemonade-model-churn-must-not-hang-a-shared-gpu
+  order: 2557-9tjn
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: linux
+  capability_tags: [inference, lemonade, linux, gpu, safety]
+  size: S
+  implementer_tier: opus
+  title: 'Alternating model loads on the Radeon 780M froze the desktop; serialise and rate-limit loads'
+  context: >-
+    Measured 2026-12-01 15:40-15:41 PST on memo. Two benchmark clients took turns on Lemonade's single embedding
+    slot. That forced a load and an eviction every 3-6 s, alternating between the ROCm and Vulkan runtimes on the
+    one iGPU that also drives the display. The host hard-froze, and the journal ends at 15:41:41 with no kernel
+    message. The same churn is possible in production when several forges ask for different models at once.
+  exit_criteria:
+  - 'A two-client alternating-model run on the shared iGPU completes without a hang. Loads are serialised, at most one per N s per slot, and one GPU runtime per container.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is lemonade-load-churn-rate-floor; task 3.2.'
+  next_action: 'Pin one llamacpp backend per container in the lemonade lane config, and add a load-rate floor.'
+  provenance: 'memo 2026-12-01, own incident (bench runner error: a stale loop was left running).'
+  events:
+  - {type: filed, ts: '2026-12-02T00:15:00Z', host: memo, summary: 'filed from the host freeze'}

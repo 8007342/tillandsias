@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt pass (coordinator macuahuitl-fedora queue item 5; claim announced to lenovinha).
+packets:
+  - packet_id: port-check-salvage-refs-ledger-sh-to-lua
+    order: 2588-bw3x
+    status: in_progress
+    kind: chore
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, gate]
+    size: S
+    related: [1148-3439, 1173-a5ng, 2380-psba]
+    title: |
+      Port scripts/check-salvage-refs-ledger.sh to scripts/lua/check-salvage-refs-ledger.lua with byte-identical verdicts, and repoint build.sh, gate step 325, the Lua fixture and test-salvage-net.sh
+    exit_criteria:
+      - 'scripts/check-salvage-refs-ledger.sh is deleted and removed from shell-decider-floor.txt and pipe-site-floor.txt; the Lua checker prints the same verdict as the shell one on the real tree.'
+      - 'scripts/lua/test-salvage-refs-ledger.lua (7 arms) and scripts/test-salvage-net.sh drive the Lua checker and pass; mutants on the trunk-marker match, the unreadable-trunk state and the reachability half are each killed.'
+    verifiable_closure: 'litmus:salvage-net-roundtrip green on the landed sha (test-salvage-net.sh drives the Lua checker), plus scripts/lua/test-salvage-refs-ledger.lua via gate step 325-1173-a5ng'
+    next_action: Land the PR from work/2588-bw3x.
