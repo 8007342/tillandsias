@@ -1,0 +1,99 @@
+diff --git a/crates/tillandsias-plan/src/fragments.rs b/crates/tillandsias-plan/src/fragments.rs
+index 3a54d1cbc..b78a510d7 100644
+--- a/crates/tillandsias-plan/src/fragments.rs
++++ b/crates/tillandsias-plan/src/fragments.rs
+@@ -51,7 +51,7 @@
+ 
+ use crate::Ledger;
+ use serde_yaml::{Mapping, Value};
+-use std::collections::BTreeSet;
++use std::collections::{BTreeSet, HashMap};
+ use std::path::{Path, PathBuf};
+ 
+ /// ORDER 642-fedr — the LWW channel is `fields:`, and `status:` is its alias.
+@@ -1464,12 +1464,17 @@ pub fn compact_text(index: &Path) -> Result<CompactionText, String> {
+     // can never disagree with the CRDT state every other host computes.
+     let mut base_packets: BTreeSet<String> = BTreeSet::new();
+     let mut base_events: BTreeSet<String> = BTreeSet::new();
++    let mut base_ps = Vec::new();
++    crate::collect_packets(&base, &mut base_ps);
++    // 2285-cbtf: one index of the base. `base_value` used to clone every packet
++    // out of the base again for each status write and each LWW win.
++    let mut base_by_id: HashMap<&str, &Value> = HashMap::new();
+     {
+-        let mut ps = Vec::new();
+-        crate::collect_packets(&base, &mut ps);
+-        for p in &ps {
++        for p in &base_ps {
+             if let Some(id) = p.get("packet_id").and_then(Value::as_str) {
+                 base_packets.insert(id.to_string());
++                // FIRST wins, as the `find` it replaces did.
++                base_by_id.entry(id).or_insert(p);
+                 if let Some(evs) = p.get("events").and_then(Value::as_sequence) {
+                     for e in evs {
+                         base_events.insert(event_identity(id, e));
+@@ -1565,7 +1570,7 @@ pub fn compact_text(index: &Path) -> Result<CompactionText, String> {
+             // the base and removed the fragment.
+             let better = match lww.get(&key) {
+                 None if field == "status" => {
+-                    let base_status = base_value(&base, pid, field);
++                    let base_status = base_value(&base_by_id, pid, field);
+                     let base_status = base_status.as_ref().and_then(Value::as_str);
+                     match base_status {
+                         None => true,
+@@ -1610,7 +1615,7 @@ pub fn compact_text(index: &Path) -> Result<CompactionText, String> {
+                     .get(&key)
+                     .map(|(_, _, v)| v.as_str().unwrap_or("").to_string())
+                     .or_else(|| {
+-                        base_value(&base, pid, field)
++                        base_value(&base_by_id, pid, field)
+                             .as_ref()
+                             .and_then(Value::as_str)
+                             .map(str::to_string)
+@@ -1637,6 +1642,10 @@ pub fn compact_text(index: &Path) -> Result<CompactionText, String> {
+             }
+         }
+     }
++    let merged_ids: BTreeSet<&str> = merged_packets
++        .iter()
++        .filter_map(|p| p.get("packet_id").and_then(Value::as_str))
++        .collect();
+     let lww_wins: Vec<(String, String, Value, String)> = lww
+         .into_iter()
+         .filter(|(key, (_, _, value))| {
+@@ -1644,9 +1653,7 @@ pub fn compact_text(index: &Path) -> Result<CompactionText, String> {
+             let (Some(pid), Some(field)) = (parts.next(), parts.next()) else {
+                 return false;
+             };
+-            let in_merged = merged_packets
+-                .iter()
+-                .any(|p| p.get("packet_id").and_then(Value::as_str) == Some(pid));
++            let in_merged = merged_ids.contains(pid);
+             // A fragment-born packet is rendered from the already-folded
+             // `merged_packets` value above, so its winning LWW fields are
+             // already present in the appended item. Re-applying them as a
+@@ -1654,7 +1661,7 @@ pub fn compact_text(index: &Path) -> Result<CompactionText, String> {
+             // in the compacted base need an in-place LWW edit.
+             in_merged
+                 && base_packets.contains(pid)
+-                && base_value(&base, pid, field) != Some(value.clone())
++                && base_value(&base_by_id, pid, field) != Some(value.clone())
+         })
+         .map(|(key, (ts, _, value))| {
+             let mut parts = key.split('\u{1}');
+@@ -1895,13 +1902,8 @@ pub fn compact_text(index: &Path) -> Result<CompactionText, String> {
+ 
+ /// The value a packet carries for a whole field, for deciding whether an LWW
+ /// win changes the base text. `None` means the field is absent.
+-fn base_value(doc: &Value, pid: &str, field: &str) -> Option<Value> {
+-    let mut ps = Vec::new();
+-    crate::collect_packets(doc, &mut ps);
+-    ps.iter()
+-        .find(|p| p.get("packet_id").and_then(Value::as_str) == Some(pid))
+-        .and_then(|p| p.get(field))
+-        .cloned()
++fn base_value(base_by_id: &HashMap<&str, &Value>, pid: &str, field: &str) -> Option<Value> {
++    base_by_id.get(pid).and_then(|p| p.get(field)).cloned()
+ }
+ 
+ /// Render a packet value as one canonical `    - ` list item.

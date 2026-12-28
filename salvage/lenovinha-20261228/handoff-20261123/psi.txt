@@ -1,0 +1,6 @@
+idle1 busy=0 load-start=0.30 load-end=2.27 cpu-some=1% io-some=0% skipped-by-deadline=40 wall=151s 
+idle2 busy=0 load-start=1.43 load-end=2.85 cpu-some=0% io-some=0% skipped-by-deadline=40 wall=149s 
+busy8 busy=8 load-start=3.32 load-end=11.56 cpu-some=2% io-some=0% skipped-by-deadline=50 wall=176s 
+busy16 busy=16 load-start=5.57 load-end=20.59 cpu-some=29% io-some=0% skipped-by-deadline=72 wall=223s 
+busy32 busy=32 load-start=10.48 load-end=35.95 cpu-some=91% io-some=0% skipped-by-deadline=86 wall=247s 
+idle3 busy=0 load-start=1.45 load-end=2.36 cpu-some=0% io-some=0% skipped-by-deadline=40 wall=149s 

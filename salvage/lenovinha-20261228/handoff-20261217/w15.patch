@@ -1,0 +1,240 @@
+diff --git a/scripts/lua/test-all-fragments-intact.lua b/scripts/lua/test-all-fragments-intact.lua
+index d37ef4581..1178caa81 100644
+--- a/scripts/lua/test-all-fragments-intact.lua
++++ b/scripts/lua/test-all-fragments-intact.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:846-idhn, order:746-htj9, order:2183-mfbn
++-- inputs: .cargo/config.toml Cargo.lock Cargo.toml crates/tillandsias-browser-mcp/Cargo.toml crates/tillandsias-control-wire/Cargo.toml crates/tillandsias-core/Cargo.toml crates/tillandsias-embed/Cargo.toml crates/tillandsias-enclave-fetch/Cargo.toml crates/tillandsias-exec/Cargo.toml crates/tillandsias-fleet-core/Cargo.toml crates/tillandsias-headless/Cargo.toml crates/tillandsias-host-shell/Cargo.toml crates/tillandsias-litmus-rust/Cargo.toml crates/tillandsias-logging/Cargo.toml crates/tillandsias-macos-tray/Cargo.toml crates/tillandsias-metrics/Cargo.toml crates/tillandsias-msg/Cargo.toml crates/tillandsias-otp/Cargo.toml crates/tillandsias-podman/Cargo.toml crates/tillandsias-podman-cli/Cargo.toml crates/tillandsias-policy/Cargo.toml crates/tillandsias-policy/src/main.rs crates/tillandsias-progress-tty/Cargo.toml crates/tillandsias-repeat-graph/Cargo.toml crates/tillandsias-router-sidecar/Cargo.toml crates/tillandsias-scanner/Cargo.toml crates/tillandsias-secure-channel/Cargo.toml crates/tillandsias-static-server/Cargo.toml crates/tillandsias-vault-client/Cargo.toml crates/tillandsias-vm-layer/Cargo.toml crates/tillandsias-windows-tray/Cargo.toml images/default/lib-common.sh README.md rust-toolchain.toml scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/check-stranded-in-progress.sh scripts/cycle-preflight.sh scripts/lua/check-all-fragments-intact.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/plan-binary-probe.sh scripts/regenerate-cheatsheet-index.sh scripts/select-work-batch.sh scripts/tillandsias-policy scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
+ -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+ --
+ -- test-all-fragments-intact.lua — negative controls for
+diff --git a/scripts/lua/test-approved-ux-strings.lua b/scripts/lua/test-approved-ux-strings.lua
+index 14cd49bc5..e03b1f489 100644
+--- a/scripts/lua/test-approved-ux-strings.lua
++++ b/scripts/lua/test-approved-ux-strings.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:1642-cc54
++-- inputs: crates/tillandsias-headless/src/bringup_progress.rs crates/tillandsias-macos-tray/src/reset_state.rs plan/index.yaml scripts/lua/check-approved-ux-strings.lua lib/lua/common/ crates/tillandsias-plan/
+ -- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+ --
+ -- test-approved-ux-strings.lua — scripts/lua/check-approved-ux-strings.lua finds an
+diff --git a/scripts/lua/test-archiver-ruby-could-not-run.lua b/scripts/lua/test-archiver-ruby-could-not-run.lua
+index a82510330..f6afeb8ab 100644
+--- a/scripts/lua/test-archiver-ruby-could-not-run.lua
++++ b/scripts/lua/test-archiver-ruby-could-not-run.lua
+@@ -1,4 +1,5 @@
+ -- @env PATH HOME XDG_RUNTIME_DIR TOOLBOX_PATH container
++-- inputs: .gitignore plan/index.yaml rust-toolchain.toml scripts/archive-plan-packets.lua scripts/archive-plan-packets.rb scripts/archive-plan-packets.sh scripts/check-archive-answerability.sh scripts/ensure_toolbox.sh scripts/native-scratch-dir.sh scripts/plan-binary-probe.sh scripts/podman-neutralize-proxy.sh scripts/with-tillandsias-builder.sh scripts/with-wsl2-builder.sh lib/lua/common/ crates/tillandsias-plan/
+ -- @trace order:965-sxec, order:2186-niam, order:2367-wtse
+ --
+ -- test-archiver-ruby-could-not-run.lua — an absent or unusable ruby makes archive-plan-packets.sh
+diff --git a/scripts/lua/test-claims-across-branches.lua b/scripts/lua/test-claims-across-branches.lua
+index 7173cd19e..7df68da23 100644
+--- a/scripts/lua/test-claims-across-branches.lua
++++ b/scripts/lua/test-claims-across-branches.lua
+@@ -1,4 +1,5 @@
+ -- @env PATH HOME
++-- inputs: plan/index.d/README.md images/default/lib-common.sh methodology/convergence.yaml methodology/distributed-work.yaml plan/index.yaml README.md scripts/agent-identity.sh scripts/build-image.sh scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/check-stranded-in-progress.sh scripts/cycle-preflight.sh scripts/derive-host-identity.sh scripts/lib/tool-dispatch.sh scripts/lua/check-claim-confirmed.lua scripts/lua/check-claims-across-branches.lua scripts/lua/test-capability-routing.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/nix-toolbox.sh scripts/plan-binary-probe.sh scripts/regenerate-cheatsheet-index.sh scripts/select-work-batch.sh scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
+ -- @trace order:1034-whsp, order:1948-xbaf, order:2372-snfs, order:2392-9zcp
+ --
+ -- test-claims-across-branches.lua — check-claims-across-branches.lua reports a packet a sibling
+diff --git a/scripts/lua/test-closure-evidence-survives-landing.lua b/scripts/lua/test-closure-evidence-survives-landing.lua
+index 7bf1b7ee0..7ab30f72f 100644
+--- a/scripts/lua/test-closure-evidence-survives-landing.lua
++++ b/scripts/lua/test-closure-evidence-survives-landing.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:1024-c3h3, order:2208-vxb6
++-- inputs: build.sh images/default/lib-common.sh README.md scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/check-stranded-in-progress.sh scripts/cycle-preflight.sh scripts/lua/check-fragment-closure-evidence-added.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/plan-binary-probe.sh scripts/regenerate-cheatsheet-index.sh scripts/select-work-batch.sh scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
+ --
+ -- test-closure-evidence-survives-landing.lua — PORTED from
+ -- test-closure-evidence-survives-landing.sh (2208-vxb6), same arms, same lines.
+diff --git a/scripts/lua/test-gate-stamp-does-not-memoize-guard-owned-paths.lua b/scripts/lua/test-gate-stamp-does-not-memoize-guard-owned-paths.lua
+index 7a5159c4e..2aff367ff 100644
+--- a/scripts/lua/test-gate-stamp-does-not-memoize-guard-owned-paths.lua
++++ b/scripts/lua/test-gate-stamp-does-not-memoize-guard-owned-paths.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:1127-waxf, order:930-i6x4, order:1036-e5w9, order:1142-85zx, order:1276-mugq, order:2373-f26m
++-- inputs: build.sh .cargo/config.toml Cargo.toml methodology.yaml plan/index.yaml README.md rust-toolchain.toml scripts/build-sidecar.sh scripts/check-credential-channel.sh scripts/check-issue-citation-convention.sh scripts/check-litmus-pin-claims.sh scripts/check-script-exec-bits.sh scripts/gate-stamp.sh scripts/hooks/pre-push-local-gate.sh scripts/lua/check-base-ledger-status-loss.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/test-gate-stamp.lua scripts/lua/test-gate-stamp-portable-digest.lua scripts/lua/test-mode-only-regression-887-bz88.lua scripts/plan-binary-probe.sh scripts/test-gate-stamp-memoization.sh lib/lua/common/ crates/tillandsias-plan/
+ --
+ -- test-gate-stamp-does-not-memoize-guard-owned-paths.lua — the gate memo tells "nothing
+ -- moved" from "only the plan ledger moved", so a plan-only commit cannot memoize away the
+diff --git a/scripts/lua/test-land-adopts-valid-stamp.lua b/scripts/lua/test-land-adopts-valid-stamp.lua
+index 440c96995..31c52ac81 100644
+--- a/scripts/lua/test-land-adopts-valid-stamp.lua
++++ b/scripts/lua/test-land-adopts-valid-stamp.lua
+@@ -1,4 +1,5 @@
+ -- @env PATH HOME
++-- inputs: Cargo.toml images/default/lib-common.sh methodology.yaml plan/index.yaml README.md scripts/allocate-gate-step-prefix.sh scripts/attest-native-lint.sh scripts/build-sidecar.sh scripts/check-credential-channel.sh scripts/check-host-tools.sh scripts/check-litmus-pin-claims.sh scripts/check-native-lint-attested.sh scripts/check-script-exec-bits.sh scripts/gate-stamp.sh scripts/gate-steps.d/README.md scripts/hooks/pre-push-linux-next-merged.sh scripts/hooks/pre-push-local-gate.sh scripts/land-on-platform-branch.sh scripts/litmus-covering-specs.sh scripts/lua/check-fragment-status-loss.lua scripts/lua/check-oom-postmortem.lua scripts/lua/check-unrunnable-platform-arms.lua scripts/lua/test-gate-stamp.lua scripts/lua/test-gate-stamp-portable-digest.lua scripts/lua/test-gate-step-append-no-conflict.lua scripts/lua/test-land-auth-retry.lua scripts/lua/test-land-push-bounded.lua scripts/lua/test-mode-only-regression-887-bz88.lua scripts/plan-binary-probe.sh scripts/run-litmus-test.sh scripts/salvage-dirty-worktree.sh scripts/test-gate-stamp-memoization.sh VERSION lib/lua/common/ crates/tillandsias-plan/
+ -- @trace order:1174-u5wp, order:1056-5344, order:1524-jnby, order:2331-8emp
+ --
+ -- test-land-adopts-valid-stamp.lua — land-on-platform-branch.sh adopts a gate stamp only when
+diff --git a/scripts/lua/test-land-queue-eviction.lua b/scripts/lua/test-land-queue-eviction.lua
+index c22861d1d..28e60e041 100644
+--- a/scripts/lua/test-land-queue-eviction.lua
++++ b/scripts/lua/test-land-queue-eviction.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:1316-bnzt, order:1765-q7rg, order:1839-fuvg, order:2398-zvug, spec:ci-release
++-- inputs: methodology/convergence.yaml methodology/multi-host-development.yaml scripts/allocate-gate-step-prefix.sh scripts/attest-native-lint.sh scripts/build-sidecar.sh scripts/change-class.sh scripts/check-native-lint-attested.sh scripts/check-plan-binary-current.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/land-on-platform-branch.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-carried-obligations.lua scripts/lua/land-queue-host-door.lua scripts/lua/shadow-intake.lua scripts/lua/test-land-queue-eviction-comment.lua scripts/plan-binary-probe.sh scripts/release-freeze.sh lib/lua/common/ crates/tillandsias-plan/
+ -- @env PATH HOME TMPDIR
+ --
+ -- test-land-queue-eviction.lua — scripts/land-queue.sh, arms 14-35 of the
+diff --git a/scripts/lua/test-land-queue-landing.lua b/scripts/lua/test-land-queue-landing.lua
+index aee9e4308..b17f57de5 100644
+--- a/scripts/lua/test-land-queue-landing.lua
++++ b/scripts/lua/test-land-queue-landing.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:1316-bnzt, order:2398-zvug, spec:ci-release
++-- inputs: build.sh .gitignore methodology/convergence.yaml methodology/multi-host-development.yaml scripts/allocate-gate-step-prefix.sh scripts/attest-native-lint.sh scripts/build-sidecar.sh scripts/change-class.sh scripts/check-native-lint-attested.sh scripts/check-plan-binary-current.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/land-on-platform-branch.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-carried-obligations.lua scripts/lua/land-queue-host-door.lua scripts/lua/shadow-intake.lua scripts/lua/test-land-queue-eviction-comment.lua scripts/plan-binary-probe.sh scripts/release-freeze.sh lib/lua/common/ crates/tillandsias-plan/
+ -- @env PATH HOME TMPDIR
+ --
+ -- test-land-queue-landing.lua — scripts/land-queue.sh, arms 1-13 of the former
+diff --git a/scripts/lua/test-ledger-write-reaches-its-reader.lua b/scripts/lua/test-ledger-write-reaches-its-reader.lua
+index 201e44c8f..03a11d846 100644
+--- a/scripts/lua/test-ledger-write-reaches-its-reader.lua
++++ b/scripts/lua/test-ledger-write-reaches-its-reader.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:1080-4deb, order:2387-lrg2
++-- inputs: Cargo.toml methodology/cheatsheets.yaml methodology/convergence.yaml plan/inbox/codex.md plan/index.yaml plan/mo-full-attestations.d/README.md README.md scripts/archive-plan-packets.sh scripts/attest-native-lint.sh scripts/check-added-test-is-referenced.sh scripts/check-append-vs-origin-fold.sh scripts/check-deslop-due.sh scripts/check-issue-citation-convention.sh scripts/check-mo-full-attestations.sh scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/check-scorable-obligation-added.sh scripts/cycle-preflight.sh scripts/gate-stamp.sh scripts/hooks/pre-push-local-gate.sh scripts/hooks/pre-push-version-guard.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-added-fragments-parse.lua scripts/lua/check-carried-obligations.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-portability-idioms.lua scripts/lua/check-windows-tray-clippy.lua scripts/lua/probe-remote-reachable.lua scripts/lua/test-gate-stamp-scope.lua scripts/lua/test-scorable-obligation-gate.lua scripts/mo-full-attest.sh scripts/plan-binary-probe.sh scripts/promote-stable.sh scripts/release-freeze.sh scripts/release-preflight.sh scripts/remote-probe-judge.sh scripts/salvage-dirty-worktree.sh scripts/stage-image-cheatsheets.sh scripts/sweep-salvage-refs.sh scripts/test-plan-only-lane-structural.sh scripts/test-pre-push-empty-ref-list.sh scripts/unreferenced-grandfathered.txt scripts/with-wsl2-builder.sh lib/lua/common/ crates/tillandsias-plan/
+ -- @env PATH HOME LIVE_LANE LIVE_LANE_TRUNK
+ --
+ -- test-ledger-write-reaches-its-reader.lua — 1080-4deb, A WRITE THAT LANDED SOMEWHERE NO
+diff --git a/scripts/lua/test-litmus-mutation-arm-guard.lua b/scripts/lua/test-litmus-mutation-arm-guard.lua
+index 5d517132d..ddad72ff6 100644
+--- a/scripts/lua/test-litmus-mutation-arm-guard.lua
++++ b/scripts/lua/test-litmus-mutation-arm-guard.lua
+@@ -1,4 +1,5 @@
+ -- @env PATH HOME
++-- inputs: openspec/litmus-tests/litmus-lww-channel-fields-alias.yaml plan/index.yaml scripts/lua/check-fragment-status-loss.lua scripts/lua/check-litmus-mutation-arms-mutate.lua scripts/lua/test-litmus-item-opener-refused.lua scripts/plan-binary-probe.sh scripts/run-litmus-test.sh scripts/test-fragment-status-loss.sh lib/lua/common/ crates/tillandsias-plan/
+ -- @trace order:1059-pb2j, order:2310-eji3
+ --
+ -- test-litmus-mutation-arm-guard.lua — check-litmus-mutation-arms-mutate.lua flags an arm
+diff --git a/scripts/lua/test-local-delegate.lua b/scripts/lua/test-local-delegate.lua
+index e87854a10..896691280 100644
+--- a/scripts/lua/test-local-delegate.lua
++++ b/scripts/lua/test-local-delegate.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:1833-ytbe, spec:local-coding-delegation, order:2386-lrg1
++-- inputs: plan/index.yaml scripts/claude-delegate.sh scripts/local-delegate.sh scripts/lua/local-delegate.lua scripts/plan-binary-probe.sh lib/lua/common/ crates/tillandsias-plan/
+ -- @env PATH HOME
+ --
+ -- test-local-delegate.lua — hermetic fixture for scripts/local-delegate.sh. Ported from
+diff --git a/scripts/lua/test-next-order-skips-trunk.lua b/scripts/lua/test-next-order-skips-trunk.lua
+index 888ef1692..326a89b2a 100644
+--- a/scripts/lua/test-next-order-skips-trunk.lua
++++ b/scripts/lua/test-next-order-skips-trunk.lua
+@@ -1,4 +1,5 @@
+ -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
++-- inputs: plan/index.d/20260928t130215z-33163463-yoga-silverblue.yaml Cargo.lock plan/index.yaml lib/lua/common/ crates/tillandsias-plan/
+ -- @trace order:2152-u7s4
+ --
+ -- test-next-order-skips-trunk.lua — `next-order` never mints a prefix trunk
+diff --git a/scripts/lua/test-packet-tier-fields.lua b/scripts/lua/test-packet-tier-fields.lua
+index 1791c191c..e26575d51 100644
+--- a/scripts/lua/test-packet-tier-fields.lua
++++ b/scripts/lua/test-packet-tier-fields.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:1437-khnx, order:1832-5a9z, spec:meta-orchestration, order:2385-psbb
++-- inputs: methodology/convergence.yaml methodology/distributed-work.yaml plan/index.yaml scripts/agent-identity.sh scripts/build-image.sh scripts/derive-host-identity.sh scripts/lib/tool-dispatch.sh scripts/lua/check-claims-across-branches.lua scripts/lua/test-capability-routing.lua scripts/lua/test-claims-across-branches.lua scripts/nix-toolbox.sh scripts/plan-binary-probe.sh scripts/select-work-batch.sh lib/lua/common/ crates/tillandsias-plan/
+ -- @env PATH HOME TMPDIR
+ --
+ -- test-packet-tier-fields.lua — fixture for the tier-routing scalars `size` and
+diff --git a/scripts/lua/test-plan-fragments-lane-carries-status.lua b/scripts/lua/test-plan-fragments-lane-carries-status.lua
+index 4df50d3f4..9fbb9e814 100644
+--- a/scripts/lua/test-plan-fragments-lane-carries-status.lua
++++ b/scripts/lua/test-plan-fragments-lane-carries-status.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:1266-dh2d, order:2375-psb9
++-- inputs: Cargo.toml images/default/lib-common.sh methodology/distributed-work.yaml methodology.yaml openspec/litmus-tests/litmus-agent-identity-canonical-source-shape.yaml plan/index.yaml plan/schema.yaml README.md scripts/agent-identity.sh scripts/build-sidecar.sh scripts/check-credential-channel.sh scripts/check-litmus-pin-claims.sh scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/check-script-exec-bits.sh scripts/check-stranded-in-progress.sh scripts/common.sh scripts/cycle-preflight.sh scripts/ensure-hooks.sh scripts/gate-stamp.sh scripts/hooks/pre-push-local-gate.sh scripts/land-on-platform-branch.sh scripts/launch-chromium.sh scripts/lua/check-bash-dialect.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/test-agent-identity.lua scripts/lua/test-gate-stamp.lua scripts/lua/test-gate-stamp-portable-digest.lua scripts/lua/test-mode-only-regression-887-bz88.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/lua/test-pre-push-plan-lane-after-merge.lua scripts/mo-full-attest.sh scripts/plan-binary-probe.sh scripts/push-plan-fragments-to-trunk.sh scripts/regenerate-cheatsheet-index.sh scripts/run-litmus-test.sh scripts/select-work-batch.sh scripts/test-claims-fleet-visible.sh scripts/test-gate-stamp-memoization.sh scripts/tillandsias-podman scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
+ -- @env PATH HOME
+ --
+ -- test-plan-fragments-lane-carries-status.lua — the plan-only lane
+diff --git a/scripts/lua/test-preflight-front-door.lua b/scripts/lua/test-preflight-front-door.lua
+index d330f7e5d..c38e8dd79 100644
+--- a/scripts/lua/test-preflight-front-door.lua
++++ b/scripts/lua/test-preflight-front-door.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:1305-udgs, order:2272-cuxh, order:2404-grd6
++-- inputs: build.sh Cargo.toml plan/index.yaml scripts/build-macos-tray.sh scripts/check-plan-binary-current.sh scripts/cycle-preflight.sh scripts/hooks/pre-push-local-gate.sh scripts/install.sh scripts/lua/check-bash-dialect.lua scripts/lua/test-expire-claims-write-is-opt-in.lua scripts/lua/test-macos-model-share-writable.lua scripts/plan-binary-probe.sh scripts/run-litmus-test.sh scripts/test-macos-vsock-inference-closure.sh scripts/test-plan-only-lane-structural.sh scripts/timing-log.sh scripts/with-wsl2-builder.sh lib/lua/common/ crates/tillandsias-plan/
+ -- @env PATH HOME USER LOGNAME TOOLBOX_PATH container TILLANDSIAS_SKIP_TOOLBOX TILLANDSIAS_SHARED_TARGET_HELD TILLANDSIAS_SHARED_TARGET CARGO_TARGET_DIR TILLANDSIAS_FRONT_DOOR_LIVE TILLANDSIAS_PREFLIGHT_BUDGET_S
+ --
+ -- test-preflight-front-door.lua — the preflight front door (`./build.sh --preflight`) cannot lie.
+diff --git a/scripts/lua/test-scorable-obligation-gate.lua b/scripts/lua/test-scorable-obligation-gate.lua
+index 8546f050f..16f5b7bee 100644
+--- a/scripts/lua/test-scorable-obligation-gate.lua
++++ b/scripts/lua/test-scorable-obligation-gate.lua
+@@ -1,4 +1,5 @@
+ -- @env PATH HOME
++-- inputs: Cargo.toml methodology/cheatsheets.yaml methodology/convergence.yaml plan/inbox/codex.md plan/index.yaml plan/mo-full-attestations.d/README.md README.md scripts/archive-plan-packets.sh scripts/attest-native-lint.sh scripts/check-added-test-is-referenced.sh scripts/check-append-vs-origin-fold.sh scripts/check-deslop-due.sh scripts/check-issue-citation-convention.sh scripts/check-mo-full-attestations.sh scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/check-scorable-obligation-added.sh scripts/cycle-preflight.sh scripts/gate-stamp.sh scripts/hooks/pre-push-local-gate.sh scripts/hooks/pre-push-version-guard.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-added-fragments-parse.lua scripts/lua/check-carried-obligations.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-portability-idioms.lua scripts/lua/check-windows-tray-clippy.lua scripts/lua/probe-remote-reachable.lua scripts/lua/test-gate-stamp-scope.lua scripts/mo-full-attest.sh scripts/plan-binary-probe.sh scripts/promote-stable.sh scripts/release-freeze.sh scripts/release-preflight.sh scripts/remote-probe-judge.sh scripts/salvage-dirty-worktree.sh scripts/stage-image-cheatsheets.sh scripts/sweep-salvage-refs.sh scripts/test-plan-only-lane-structural.sh scripts/test-pre-push-empty-ref-list.sh scripts/unreferenced-grandfathered.txt scripts/with-wsl2-builder.sh lib/lua/common/ crates/tillandsias-plan/
+ -- @trace order:977-448j, order:1069-5sp4, order:1071-adhj, order:1101-b5rc, order:1093-hzhi, order:2386-zxgc
+ --
+ -- test-scorable-obligation-gate.lua — check-scorable-obligation-added.sh refuses a new packet that
+diff --git a/scripts/lua/test-selector-flags-host-scoped-criteria.lua b/scripts/lua/test-selector-flags-host-scoped-criteria.lua
+index 94f754647..1fbf765e7 100644
+--- a/scripts/lua/test-selector-flags-host-scoped-criteria.lua
++++ b/scripts/lua/test-selector-flags-host-scoped-criteria.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:1199-aw6m, spec:ci-release, order:2380-psba
++-- inputs: methodology/convergence.yaml methodology/distributed-work.yaml plan/index.yaml scripts/agent-identity.sh scripts/build-image.sh scripts/derive-host-identity.sh scripts/lib/tool-dispatch.sh scripts/lua/check-claims-across-branches.lua scripts/lua/test-capability-routing.lua scripts/lua/test-claims-across-branches.lua scripts/nix-toolbox.sh scripts/plan-binary-probe.sh scripts/select-work-batch.sh lib/lua/common/ crates/tillandsias-plan/
+ -- @env PATH HOME
+ --
+ -- test-selector-flags-host-scoped-criteria.lua — an offer must carry the constraint the
+diff --git a/scripts/lua/test-set-field-prose-guard.lua b/scripts/lua/test-set-field-prose-guard.lua
+index 9aa519ded..ea041624b 100644
+--- a/scripts/lua/test-set-field-prose-guard.lua
++++ b/scripts/lua/test-set-field-prose-guard.lua
+@@ -1,4 +1,5 @@
+ -- @trace order:1151-td46, order:642-fedr, order:2380-psba
++-- inputs: plan/index.yaml scripts/plan-binary-probe.sh lib/lua/common/ crates/tillandsias-plan/
+ -- @env PATH HOME
+ --
+ -- test-set-field-prose-guard.lua — `plan set-field` on long-form prose must not silently
+diff --git a/scripts/test-forge-findings-persisted.sh b/scripts/test-forge-findings-persisted.sh
+index 73f981476..63a8356fc 100755
+--- a/scripts/test-forge-findings-persisted.sh
++++ b/scripts/test-forge-findings-persisted.sh
+@@ -1,4 +1,5 @@
+ #!/usr/bin/env bash
++# inputs: scripts/check-forge-findings-persisted.sh scripts/check-mcp-expert-health.sh lib/lua/common/ crates/tillandsias-plan/
+ # @trace order:741-3y48, spec:meta-orchestration
+ set -uo pipefail
+ 
+diff --git a/scripts/test-reclaim-stranded-claims.sh b/scripts/test-reclaim-stranded-claims.sh
+index 3874bc911..8a4ce593e 100755
+--- a/scripts/test-reclaim-stranded-claims.sh
++++ b/scripts/test-reclaim-stranded-claims.sh
+@@ -1,4 +1,5 @@
+ #!/usr/bin/env bash
++# inputs: images/default/lib-common.sh plan/index.yaml scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/check-stranded-in-progress.sh scripts/cycle-preflight.sh scripts/lib/tool-dispatch.sh scripts/lua/check-fragment-status-loss.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/plan-binary-probe.sh scripts/reclaim-stranded-claims.sh scripts/regenerate-cheatsheet-index.sh scripts/select-work-batch.sh scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
+ # @trace order:662-s9z5, spec:ci-release
+ #
+ # Hermetic fixture for scripts/reclaim-stranded-claims.sh after its 662-s9z5
+diff --git a/scripts/test-reopen-is-history-not-loss.sh b/scripts/test-reopen-is-history-not-loss.sh
+index 488a7a16a..75391b8a3 100755
+--- a/scripts/test-reopen-is-history-not-loss.sh
++++ b/scripts/test-reopen-is-history-not-loss.sh
+@@ -1,4 +1,5 @@
+ #!/usr/bin/env bash
++# inputs: images/default/lib-common.sh plan/index.yaml README.md scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/check-stranded-in-progress.sh scripts/cycle-preflight.sh scripts/diagnose-macos-provision.sh scripts/lib/tool-dispatch.sh scripts/lua/check-base-ledger-status-loss.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/plan-binary-probe.sh scripts/regenerate-cheatsheet-index.sh scripts/select-work-batch.sh scripts/tray-diagnose.sh scripts/with-tillandsias-builder.sh scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
+ # ORDER 1085-g52w. A sanctioned reopen must land; an unapplied closure must not.
+ #
+ # `set-field --reopen-evidence` (650-dq6u) is the prescribed way to reopen a
+diff --git a/scripts/test-scorable-closure-quoting.sh b/scripts/test-scorable-closure-quoting.sh
+index 35f4b5e85..5a455a3b2 100755
+--- a/scripts/test-scorable-closure-quoting.sh
++++ b/scripts/test-scorable-closure-quoting.sh
+@@ -1,4 +1,5 @@
+ #!/usr/bin/env bash
++# inputs: plan/index.yaml README.md scripts/check-scorable-obligation-added.sh scripts/gate-steps.d/165-1087-h2z9.step scripts/lua/check-cheatsheet-refs.lua scripts/test-gate-step-skip-exit.sh lib/lua/common/ crates/tillandsias-plan/
+ # ORDER 1139-ipqt. A closure is judged on WHAT IT NAMES, not on how YAML quoted
+ # it.
+ #
+diff --git a/scripts/test-selector-drops-cross-branch-claims.sh b/scripts/test-selector-drops-cross-branch-claims.sh
+index d8fa62e1e..e0bb81e48 100755
+--- a/scripts/test-selector-drops-cross-branch-claims.sh
++++ b/scripts/test-selector-drops-cross-branch-claims.sh
+@@ -1,4 +1,5 @@
+ #!/usr/bin/env bash
++# inputs: images/default/lib-common.sh methodology/convergence.yaml methodology/distributed-work.yaml plan/index.yaml scripts/agent-identity.sh scripts/build-image.sh scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/check-stranded-in-progress.sh scripts/cycle-preflight.sh scripts/derive-host-identity.sh scripts/lib/tool-dispatch.sh scripts/lua/check-claims-across-branches.lua scripts/lua/test-capability-routing.lua scripts/lua/test-claims-across-branches.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/nix-toolbox.sh scripts/plan-binary-probe.sh scripts/regenerate-cheatsheet-index.sh scripts/select-work-batch.sh scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
+ # @trace order:1034-whsp
+ #
+ # Pin: the selector must not OFFER a packet a sibling branch already holds, and

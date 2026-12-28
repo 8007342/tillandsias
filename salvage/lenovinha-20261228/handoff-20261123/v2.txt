@@ -1,0 +1,9 @@
+q1 busy=0 rc=0 over2=0 skipped-by-deadline=44 benched=0 refused=0 contention=cpu-some:1%,foreign:5% wall=158s 
+q2 busy=0 rc=0 over2=44 skipped-by-deadline=44 benched=0 refused=0 contention=cpu-some:0%,foreign:5% wall=158s 
+q3 busy=0 rc=0 over2=44 skipped-by-deadline=0 benched=44 refused=0 contention=cpu-some:0%,foreign:1% wall=80s 
+l1 busy=8 rc=0 over2=0 skipped-by-deadline=56 benched=0 refused=0 contention=cpu-some:3%,foreign:57% wall=184s 
+l2 busy=8 rc=0 over2=0 skipped-by-deadline=56 benched=0 refused=0 contention=cpu-some:2%,foreign:54% wall=182s 
+l3 busy=8 rc=0 over2=0 skipped-by-deadline=55 benched=0 refused=0 contention=cpu-some:2%,foreign:54% wall=182s 
+m1 busy=4 rc=0 over2=0 skipped-by-deadline=48 benched=0 refused=0 contention=cpu-some:0%,foreign:29% wall=163s 
+m2 busy=4 rc=0 over2=0 skipped-by-deadline=48 benched=0 refused=0 contention=cpu-some:0%,foreign:29% wall=163s 
+m3 busy=4 rc=0 over2=0 skipped-by-deadline=48 benched=0 refused=0 contention=cpu-some:0%,foreign:29% wall=163s 

@@ -1,0 +1,95 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index e3082e2ea..33290ad33 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3317,7 +3317,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "tillandsias-core"
+-version = "56.10.20"
++version = "56.10.26"
+ dependencies = [
+  "async-trait",
+  "dirs",
+@@ -3360,7 +3360,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "tillandsias-headless"
+-version = "56.10.20"
++version = "56.10.26"
+ dependencies = [
+  "base64 0.22.1",
+  "bytes",
+@@ -3554,7 +3554,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "tillandsias-podman"
+-version = "56.10.20"
++version = "56.10.26"
+ dependencies = [
+  "async-trait",
+  "chrono",
+@@ -3625,7 +3625,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "tillandsias-scanner"
+-version = "56.10.20"
++version = "56.10.26"
+ dependencies = [
+  "dirs",
+  "notify",
+diff --git a/VERSION b/VERSION
+index 258f908f0..956979883 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-56.10.20.1
++56.10.26.2
+diff --git a/crates/tillandsias-core/Cargo.toml b/crates/tillandsias-core/Cargo.toml
+index e5b3ecfe5..15c26bccf 100644
+--- a/crates/tillandsias-core/Cargo.toml
++++ b/crates/tillandsias-core/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "tillandsias-core"
+-version = "56.10.20"
++version = "56.10.26"
+ edition.workspace = true
+ license.workspace = true
+ authors.workspace = true
+diff --git a/crates/tillandsias-headless/Cargo.toml b/crates/tillandsias-headless/Cargo.toml
+index bf72dc70f..a559eee13 100644
+--- a/crates/tillandsias-headless/Cargo.toml
++++ b/crates/tillandsias-headless/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "tillandsias-headless"
+-version = "56.10.20"
++version = "56.10.26"
+ edition = "2024"
+ license = "GPL-3.0-or-later"
+ authors = ["Tlatoani"]
+diff --git a/crates/tillandsias-podman/Cargo.toml b/crates/tillandsias-podman/Cargo.toml
+index 1abf62aa0..c6b5ef375 100644
+--- a/crates/tillandsias-podman/Cargo.toml
++++ b/crates/tillandsias-podman/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "tillandsias-podman"
+-version = "56.10.20"
++version = "56.10.26"
+ edition.workspace = true
+ license.workspace = true
+ authors.workspace = true
+diff --git a/crates/tillandsias-scanner/Cargo.toml b/crates/tillandsias-scanner/Cargo.toml
+index 083f2be62..18d662000 100644
+--- a/crates/tillandsias-scanner/Cargo.toml
++++ b/crates/tillandsias-scanner/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "tillandsias-scanner"
+-version = "56.10.20"
++version = "56.10.26"
+ edition.workspace = true
+ license.workspace = true
+ authors.workspace = true

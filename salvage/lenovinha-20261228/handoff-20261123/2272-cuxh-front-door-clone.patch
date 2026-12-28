@@ -1,0 +1,53 @@
+diff --git a/scripts/test-preflight-front-door.sh b/scripts/test-preflight-front-door.sh
+index 0805d3842..ac77cc209 100755
+--- a/scripts/test-preflight-front-door.sh
++++ b/scripts/test-preflight-front-door.sh
+@@ -9,7 +9,7 @@ ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"; cd "$ROOT" || exit 1
+ # ORDER 1516-wru4: NEVER PLANT IN THE LIVE CHECKOUT. The arms below plant
+ # guards and gate steps and append to build.sh; run in place, a concurrent gate
+ # or boundary snapshot in this checkout saw them. So the fixture re-execs itself
+-# inside a detached scratch worktree under $TMPDIR (outside the checkout, so the
++# inside a detached scratch checkout (a --shared clone, 2272-cuxh) under $TMPDIR (outside the checkout, so the
+ # live status does not move; 1600-nn5b moved it out of target/plan-scratch so
+ # the preflight door's per-guard TMPDIR sweep can remove it after a KILL),
+ # overlaid with the live tracked files so uncommitted edits are
+@@ -22,11 +22,28 @@ if [ -z "${FRONT_DOOR_SCRATCH:-}" ]; then
+     # return. A signal exits, which runs this. A KILL is the door's sweep's job.
+     outer_cleanup() {
+         [ -z "$sampler" ] || kill "$sampler" 2>/dev/null
+-        git worktree remove --force "$SCR" >/dev/null 2>&1; rm -rf "$SCR" "$SCR.moved"
++        rm -rf "$SCR" "$SCR.moved"
+     }
+     trap outer_cleanup EXIT
+     trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+-    git worktree add -q --detach "$SCR" HEAD >/dev/null 2>&1 || { echo "FAIL: cannot create scratch worktree"; exit 1; }
++    # 2272-cuxh: a SHARED CLONE, not a worktree. A worktree registers in this
++    # checkout's worktree list and locks under its .git, and on the landing
++    # host (a detached-HEAD checkout among the queue's own worktrees) the add
++    # failed, with its reason thrown away: "FAIL: cannot create scratch
++    # worktree" was the whole message. A --shared clone borrows objects
++    # read-only and appears in no worktree list; the remote-tracking refs the
++    # guards diff against (origin/linux-next) are copied in. An inherited
++    # GIT_DIR (a hook-launched gate exports one) would redirect the clone, so
++    # the git-location variables are cleared for it. Any failure prints git's
++    # own words.
++    _head="$(git -C "$ROOT" rev-parse HEAD)" || { echo "FAIL: cannot read HEAD of $ROOT"; exit 1; }
++    _scr_err="$(
++        unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
++        git clone -q --shared --no-checkout "$ROOT" "$SCR/x" 2>&1 \
++            && mv "$SCR/x/.git" "$SCR/.git" && rmdir "$SCR/x" \
++            && git -C "$SCR" fetch -q "$ROOT" '+refs/remotes/origin/*:refs/remotes/origin/*' 2>&1 \
++            && git -C "$SCR" checkout -q --detach "$_head" 2>&1
++    )" || { echo "FAIL: cannot create the scratch clone: $_scr_err"; exit 1; }
+     git diff --name-only -z HEAD | while IFS= read -r -d '' f; do
+         if [ -e "$f" ]; then mkdir -p "$SCR/$(dirname "$f")"; cp -p "$f" "$SCR/$f"; else rm -f "$SCR/$f"; fi
+     done
+@@ -37,7 +54,7 @@ if [ -z "${FRONT_DOOR_SCRATCH:-}" ]; then
+     kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
+     moved=0; [ "$(_live)" = "$before" ] || moved=1
+     [ -e "$SCR.moved" ] && { moved=1; sed 's/^/        /' "$SCR.moved"; }
+-    git worktree remove --force "$SCR" >/dev/null 2>&1; rm -rf "$SCR" "$SCR.moved"
++    rm -rf "$SCR" "$SCR.moved"
+     if [ "$moved" -ne 0 ]; then
+         echo "  [FAIL] the live checkout moved while the door ran (status or build.sh changed) — 1516-wru4"; exit 1
+     fi

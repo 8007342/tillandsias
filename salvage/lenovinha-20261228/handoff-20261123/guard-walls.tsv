@@ -1,0 +1,34 @@
+scripts/lua/test-door-serial-lua-declaration.lua		6.047 0.181 0.396	ok:door-serial-lua-declaration:8 arms
+scripts/test-build-image-installed-version-alias.sh		9.774 5.082 10.147	ok: build-image.sh keeps the installed binary's launch tag resolvable under vers
+scripts/test-metrics-log-path-agreement.sh		10.867 4.850 1.968	ok:metrics-log-path-agreement:19
+scripts/lua/test-fleet-run.lua		13.971 3.264 2.462	ok:fleet-run-shape:17
+scripts/lua/test-gate-step-private-metrics-fallback.lua		133.266 34.330 8.787	ok:gate-step-private-metrics-fallback:9 arms
+scripts/lua/test-litmus-self-match.lua		19.157 27.827 1.178	ok:litmus-self-match:3 arms
+scripts/test-keyring-fixtures-use-a-private-bus.sh		46.176 2.929 7.723	ok:keyring-fixtures-use-a-private-bus:26
+scripts/lua/test-release-preflight-affordances.lua		5.109 1.734 3.614	ok:release-preflight-affordances:3 arms
+scripts/check-append-vs-origin-fold.sh		158.975 78.631 80.611	ok:append-vs-origin:checked:609
+scripts/lua/check-fragment-events-land.lua		11.794 11.445 0.348	ok:fragment-events-land:7325 fragment(s) checked
+scripts/lua/test-preflight-wall-clock-deadline.lua		12.380 0.064 0.221	ok:preflight-wall-clock-deadline:4 arms; arms 4-5 not run: no taskpolicy on this
+scripts/test-claims-across-branches.sh		6.562 3.864 4.893	claims-across-branches: 16 passed, 0 failed
+scripts/test-gate-step-host-state-retry.sh		0.002 0.001 0.001	bash: scripts/test-gate-step-host-state-retry.sh: No such file or directory
+scripts/test-mirror-healthcheck-quiet.sh		0.002 0.001 0.001	bash: scripts/test-mirror-healthcheck-quiet.sh: No such file or directory
+scripts/test-must-ship-rows.sh		19.780 4.804 2.935	must-ship-rows: 13 passed, 0 failed
+scripts/lua/test-door-declared-artifact-sweep.lua		9.852 0.081 0.298	ok:door-declared-artifact-sweep:6 arms
+scripts/lua/test-door-index-lock-sweep.lua		24.854 3.464 4.023	ok:door-index-lock-sweep:8 arms
+scripts/lua/test-door-fixture-scratch-sweep.lua		6.593 0.057 0.155	ok:door-fixture-scratch-sweep:4 arms
+scripts/test-project-info-grep-code-recall.sh		8.609 5.532 5.813	ok:grep-code-recall:14
+scripts/lua/test-finalize-cycle-affordances.lua		4.968 1.591 3.593	ok:finalize-cycle-affordances:3 arms
+scripts/lua/test-preflight-door-many-guards.lua		20.323 9.654 17.341	ok:preflight-door-many-guards:2 arms, N=300
+scripts/lua/test-flaky-installs-background.lua		7.147 0.042 0.120	ok:flaky-installs-background:static + hang + budget + fail + control arms
+scripts/lua/test-worktree-add-cleanup.lua		12.806 0.132 0.334	ok:worktree-add-cleanup-fixture:10 arms
+scripts/check-mo-full-attestations.sh		5.774 1.920 4.049	ok:mo-full-attestations:10 files 877 markers verified (lenovinha.md reachability
+scripts/lua/test-provider-limit-relay.lua		5.238 0.083 0.153	ok:provider-limit-relay:18 arms
+scripts/test-dispatch-reap.sh		5.612 2.506 0.552	PASS: dispatch reap 14/14 (1141-vf9w)
+scripts/lua/test-fixtures-ignore-inherited-git-dir.lua		19.031 2.172 5.347	ok:fixtures-ignore-inherited-git-dir:4
+scripts/lua/test-shell-ratchet.lua		14.141 7.889 5.755	ok:shell-ratchet-fixture:10
+scripts/test-append-event-archived-refusal-is-hermetic.sh		15.879 5.742 8.492	ok:append-event-archived-refusal-is-hermetic:3
+scripts/test-script-run-verb.sh		3.234 1.460 2.376	script-run-verb: 7 passed, 0 failed
+scripts/test-pending-capability-row-does-not-wedge.sh		66.931 5.885 4.770	pending-capability-row-does-not-wedge: 9 passed, 0 failed
+scripts/test-awk-float-lc-numeric.sh		13.285 7.999 5.294	ok:awk-float-lc-numeric:7
+scripts/test-litmus-kill-adjudicator.sh		12.877 0.310 0.576	PASS: litmus kill-time adjudicator diffs cpu.pressure 7/7 arms (956-llei)
+scripts/lua/check-archiver-ready-set.lua		266.347 861.420 134.335	ok:archiver-ready-set:checked

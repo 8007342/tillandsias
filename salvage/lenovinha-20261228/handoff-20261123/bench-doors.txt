@@ -1,0 +1,6 @@
+door1 rc=1 load=0.78 rec=57 over2=0 refused:preflight:ran=264 declared-skip=11 skipped-by-deadline=56 benched=0 could-not-run=2 refused=1 sum=334 budget-reached-at=274:test-mirror-healthcheck-quiet.sh tail=26s wall=176s
+door2 rc=1 load=1.19 rec=42 over2=41 refused:preflight:ran=279 declared-skip=11 skipped-by-deadline=41 benched=0 could-not-run=2 refused=1 sum=334 budget-reached-at=325:test-tool-dispatch-rejects-unusable-host-tool.sh tail=4s wall=154s
+door3 rc=1 load=1.25 rec=42 over2=41 refused:preflight:ran=279 declared-skip=11 skipped-by-deadline=0 benched=41 could-not-run=2 refused=1 sum=334 budget-reached-at=never tail=0s wall=76s
+door4 rc=1 load=1.37 rec=42 over2=41 refused:preflight:ran=279 declared-skip=11 skipped-by-deadline=0 benched=41 could-not-run=2 refused=1 sum=334 budget-reached-at=never tail=0s wall=76s
+door5 rc=1 load=1.49 rec=42 over2=41 refused:preflight:ran=279 declared-skip=11 skipped-by-deadline=0 benched=41 could-not-run=2 refused=1 sum=334 budget-reached-at=never tail=0s wall=77s
+door6 rc=1 load=1.30 rec=40 over2=0 refused:preflight:ran=281 declared-skip=11 skipped-by-deadline=39 benched=0 could-not-run=2 refused=1 sum=334 budget-reached-at=never tail=0s wall=150s
