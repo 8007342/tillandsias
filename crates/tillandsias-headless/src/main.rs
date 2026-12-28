@@ -22403,6 +22403,8 @@ fn run_sibling_studio_mode(
     debug: bool,
 ) -> Result<(), String> {
     require_desktop_user_session("tillandsias --studio")?;
+    // 3097-amdi: before the images stage, which may build 9 GB.
+    imagegen_studio::require_gpu()?;
     report_runtime_lane("--studio", debug);
     let (project_name_owned, _canonical_path) =
         resolve_launch_project_identity(project_path, is_cloud, "studio-project")?;

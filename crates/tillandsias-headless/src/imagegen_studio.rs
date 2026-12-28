@@ -295,6 +295,26 @@ impl StudioBudget {
     }
 }
 
+/// 3097-amdi: why the studio does not start on this host, and what does work.
+pub fn no_gpu_refusal() -> String {
+    crate::gpu_fallback::gpu_required(
+        "the ComfyUI studio",
+        "containers on this host cannot reach an NVIDIA GPU (no CDI spec in /etc/cdi or /var/run/cdi)",
+        "With an AMD or Intel GPU, use Lemonade's image models through the relay; \
+         with no GPU, use a computer that has one.",
+    )
+}
+
+/// The first step of every studio start: `Err` before the image build, the
+/// network and the container when this host has no NVIDIA card for containers.
+pub fn require_gpu() -> Result<(), String> {
+    gate(host_has_cdi_gpu())
+}
+
+fn gate(gpu: bool) -> Result<(), String> {
+    if gpu { Ok(()) } else { Err(no_gpu_refusal()) }
+}
+
 /// Whether this host's containers can reach an NVIDIA card through CDI.
 fn host_has_cdi_gpu() -> bool {
     ["/etc/cdi/nvidia.yaml", "/var/run/cdi/nvidia.yaml"]
@@ -403,6 +423,11 @@ fn attach(project: &str, cidr: &str, debug: bool) -> Result<String, String> {
 #[cfg(feature = "host-services")]
 /// `studio.status {}`: what the forge agent needs to use the studio.
 pub fn status_json(project: &str, running: bool) -> serde_json::Value {
+    status_json_on(project, running, host_has_cdi_gpu())
+}
+
+#[cfg(feature = "host-services")]
+fn status_json_on(project: &str, running: bool, gpu: bool) -> serde_json::Value {
     serde_json::json!({
         "running": running,
         "container": container_name(project),
@@ -410,9 +435,11 @@ pub fn status_json(project: &str, running: bool) -> serde_json::Value {
         // 1985-stdu: the shared window: browser.open {url: window_url, dev: true}.
         "window_url": running.then(|| window_url(project)).flatten(),
         "how": if running {
-            "studio.run_workflow queues on it; it stops with the forge."
+            "studio.run_workflow queues on it; it stops with the forge.".to_string()
+        } else if gpu {
+            "Not running. Call studio.start {} (nothing starts it at forge launch).".to_string()
         } else {
-            "Not running. Call studio.start {} (nothing starts it at forge launch)."
+            no_gpu_refusal()
         },
     })
 }
@@ -624,7 +651,7 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
             "name": "studio.start",
-            "description": "Start this project's ComfyUI studio on demand: an appliance on this project's own network (no host port, no egress; another project cannot reach it). Idempotent; builds the image on first use; a call while it runs connects this forge to it. A slow first start answers {state: preparing, retry_after_s}: wait at least that long, do other work, then call it again. It stops with the forge. The result's window_url opens the SAME studio for the operator and you together: browser.open {url: window_url, dev: true}. studio.run_workflow needs it running.",
+            "description": "Start this project's ComfyUI studio on demand: an appliance on this project's own network (no host port, no egress; another project cannot reach it). It needs an NVIDIA GPU and answers gpu_required at once without one. Idempotent; builds the image on first use; a call while it runs connects this forge to it. A slow first start answers {state: preparing, retry_after_s}: wait at least that long, do other work, then call it again. It stops with the forge. The result's window_url opens the SAME studio for the operator and you together: browser.open {url: window_url, dev: true}. studio.run_workflow needs it running.",
             "inputSchema": empty,
         }),
         serde_json::json!({
@@ -649,6 +676,7 @@ pub async fn start(
     version: &str,
     debug: bool,
 ) -> Result<(), String> {
+    require_gpu()?;
     std::fs::create_dir_all(&plan.models_dir)
         .map_err(|e| format!("{}: {e}", plan.models_dir.display()))?;
     let root = crate::resolve_runtime_asset_root(version, debug)?;
@@ -664,10 +692,10 @@ pub async fn start(
     let cidr = ensure_network(project_name)?;
     // 1987-smnt: the tray's folder map, written fresh before every start.
     write_model_paths(&plan.models_dir)?;
-    let mut args = run_args(plan, project_name, &out_volume, host_has_cdi_gpu(), &budget);
+    let mut args = run_args(plan, project_name, &out_volume, true, &budget);
     // 1913-ebv8: in the forge's slice, ranked before it.
     args.extend(crate::oom_slice_args());
-    // 2284-p6is: a card podman cannot attach costs the GPU, not the studio.
+    // 3097-amdi: a card podman cannot attach is an error, never a CPU studio.
     let name = container_name(project_name);
     crate::gpu_fallback::start_studio(args, &tag, |a| {
         let name = &name;
@@ -687,6 +715,44 @@ pub async fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 3097-amdi: with no card the studio refuses by name, and status says so
+    /// before anyone calls studio.start. Pre-fix: FAILS, both said nothing.
+    #[test]
+    fn without_a_gpu_the_studio_refuses_and_its_status_says_so() {
+        assert!(gate(true).is_ok());
+        let e = gate(false).unwrap_err();
+        assert!(
+            e.starts_with("gpu_required:") && e.contains("Lemonade"),
+            "{e}"
+        );
+        #[cfg(feature = "host-services")]
+        {
+            assert_eq!(status_json_on("p", false, false)["how"], e.as_str());
+            let how = |r, g| {
+                status_json_on("p", r, g)["how"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            };
+            assert!(how(false, true).contains("studio.start"));
+            assert!(how(true, true).contains("run_workflow"));
+        }
+    }
+
+    /// The refusal is the FIRST step: nothing is built or created before it.
+    #[test]
+    fn the_gpu_check_comes_before_every_other_step_of_a_start() {
+        let src = include_str!("imagegen_studio.rs");
+        let body = src.split("pub async fn start(").nth(1).unwrap();
+        let at = |s: &str| body.find(s).unwrap_or_else(|| panic!("{s}"));
+        for later in ["create_dir_all", "ensure_image_exists", "ensure_network"] {
+            assert!(at("require_gpu()?") < at(later), "{later}");
+        }
+        let mcp = include_str!("mcp_socket.rs");
+        let restart = mcp.split("\"studio.restart\" => {").nth(1).unwrap();
+        assert!(restart.find("require_gpu()?") < restart.find("imagegen_studio::stop("));
+    }
 
     /// ORDER 2083-stnw: studio.restart killed every forge of the project
     /// (2026-11-14 21:38:55Z) because `network rm -f` removes the containers

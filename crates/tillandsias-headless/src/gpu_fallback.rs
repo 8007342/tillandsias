@@ -4,8 +4,9 @@
 //! MEASURED on lenovinha (driver 620.70.06, 2026-11-24): `--device
 //! nvidia.com/gpu=all` with any keep-id mapping exits 126 (`crun: mount_setattr
 //! ... Operation not permitted`); without the mapping it starts. 2283-u8m6 fixed
-//! inference. Three lanes share the flags and need different answers: the studio
-//! and the sd.cpp engine can run without the card, CorridorKey cannot.
+//! inference. Three lanes share the flags: the studio and CorridorKey need the
+//! NVIDIA card, and the sd.cpp engine can use another GPU. None renders on the
+//! CPU (3097-amdi).
 
 pub const CDI_GPU: &str = "nvidia.com/gpu=all";
 
@@ -13,6 +14,7 @@ pub fn carries_cdi(argv: &[String]) -> bool {
     argv.iter().any(|a| a == CDI_GPU)
 }
 
+#[cfg(any(test, feature = "host-services"))]
 /// `argv` without `--device nvidia.com/gpu=all`, with `--device <instead>` in
 /// its place when given.
 pub fn without_cdi(argv: &[String], instead: Option<&str>) -> Vec<String> {
@@ -41,14 +43,35 @@ pub fn never_started(code: Option<i32>) -> bool {
 }
 
 /// The sd.cpp engine's second device: the render nodes, as `sandbox_args` picks
-/// on a host with no CDI spec; none where there are none (its CPU backend).
+/// on a host with no CDI spec; none where there are none, and then no retry.
 #[cfg(feature = "host-services")]
 pub fn engine_second_device() -> Option<&'static str> {
-    std::path::Path::new("/dev/dri")
-        .exists()
-        .then_some("/dev/dri")
+    has_render_node(std::path::Path::new("/dev/dri")).then_some("/dev/dri")
 }
 
+/// A display-only `/dev/dri` (card0, no renderD*) cannot render an image.
+#[cfg(feature = "host-services")]
+fn has_render_node(dri: &std::path::Path) -> bool {
+    std::fs::read_dir(dri).is_ok_and(|d| {
+        d.flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("renderD"))
+    })
+}
+
+/// The NVIDIA card could not be attached and there is no other GPU.
+#[cfg(feature = "host-services")]
+pub fn engine_no_second_gpu(cause: &str) -> String {
+    gpu_required(
+        "the image engine",
+        &format!(
+            "podman could not attach the NVIDIA GPU ({}) and this host has no other",
+            cause.trim()
+        ),
+        "Repair the GPU access of containers, or use another computer with a GPU.",
+    )
+}
+
+#[cfg(any(test, feature = "host-services"))]
 pub fn notice(what: &str, cause: &str, now: &str) {
     eprintln!(
         "[tillandsias] {what} could not start with the GPU ({}); {now}",
@@ -56,44 +79,40 @@ pub fn notice(what: &str, cause: &str, now: &str) {
     );
 }
 
+#[cfg(any(test, feature = "host-services"))]
 /// A failed retry names both causes.
 pub fn both(second: String, first: &str) -> String {
     format!("{second}\n(first attempt, with the GPU: {})", first.trim())
 }
 
-/// ComfyUI exits at start with no CUDA device unless it is given `--cpu`
-/// (images/imagegen-studio/probe-placement.py, measured on v0.40.0), so the flag
-/// goes after the image whenever the argv carries no card.
-pub fn studio_argv(mut podman_args: Vec<String>, tag: &str) -> Vec<String> {
-    let cpu = !carries_cdi(&podman_args);
-    podman_args.push(tag.to_string());
-    if cpu {
-        podman_args.push("--cpu".to_string());
-    }
-    podman_args
+/// ORDER 3097-amdi (operator ruling 2026-12-27): images are rendered only on a
+/// GPU. A host without a usable one refuses at once, before anything is built,
+/// downloaded or started. `why` says what is missing, `instead` what to do.
+pub fn gpu_required(what: &str, why: &str, instead: &str) -> String {
+    format!(
+        "gpu_required: {what} runs only on a GPU, and {why}. Nothing was started. \
+         Rendering on the CPU takes too long to be useful, so it is refused. {instead}"
+    )
 }
 
-/// One retry without the card, for a lane that can run without it.
-pub async fn start_studio<R, F>(with: Vec<String>, tag: &str, mut run: R) -> Result<(), String>
+/// The studio's one start, with the card. podman failing to attach it is
+/// reported with its cause and never retried on the CPU (3097-amdi).
+pub async fn start_studio<R, F>(with: Vec<String>, tag: &str, run: R) -> Result<(), String>
 where
-    R: FnMut(Vec<String>) -> F,
+    R: FnOnce(Vec<String>) -> F,
     F: std::future::Future<Output = Result<String, String>>,
 {
-    match run(studio_argv(with.clone(), tag)).await {
-        Err(err) if carries_cdi(&with) => {
-            let cause = crate::launch_failure_cause(&err).to_string();
-            notice(
-                "the studio",
-                &cause,
-                "running it on CPU, where images are very slow",
-            );
-            run(studio_argv(without_cdi(&with, None), tag))
-                .await
-                .map(|_| ())
-                .map_err(|e| both(e, &cause))
-        }
-        other => other.map(|_| ()),
+    if !carries_cdi(&with) {
+        return Err(crate::imagegen_studio::no_gpu_refusal());
     }
+    let mut argv = with;
+    argv.push(tag.to_string());
+    run(argv).await.map(|_| ()).map_err(|err| {
+        format!(
+            "the studio could not start with the GPU, and it is not retried on the CPU: {}",
+            err.trim()
+        )
+    })
 }
 
 /// CorridorKey has no CPU path: the same start failure, refused by name.
@@ -138,51 +157,38 @@ mod tests {
 
     async fn drive(
         args: &[&str],
-        answers: Vec<Result<String, String>>,
+        answer: Result<String, String>,
     ) -> (Result<(), String>, Vec<Vec<String>>) {
         let seen = RefCell::new(Vec::new());
-        let answers = RefCell::new(answers);
         let r = start_studio(v(args), "img", |a| {
             seen.borrow_mut().push(a);
-            let next = answers.borrow_mut().remove(0);
-            async move { next }
+            async move { answer }
         })
         .await;
         (r, seen.into_inner())
     }
 
+    /// 3097-amdi. Pre-fix: FAILS, a failed attach ran again with `--cpu`, and a
+    /// start without a card began with `--cpu`.
     #[tokio::test]
-    async fn the_studio_retries_once_on_cpu_and_only_when_the_card_was_attached() {
+    async fn the_studio_never_runs_on_the_cpu() {
         let gpu = ["--device", CDI_GPU];
-        let (r, seen) = drive(
-            &gpu,
-            vec![Err("stderr: crun: mount_setattr".into()), Ok("id".into())],
-        )
-        .await;
+        let (r, seen) = drive(&gpu, Ok("id".into())).await;
         assert!(r.is_ok());
-        assert_eq!(
-            seen,
-            vec![v(&["--device", CDI_GPU, "img"]), v(&["img", "--cpu"])]
-        );
+        assert_eq!(seen, vec![v(&["--device", CDI_GPU, "img"])]);
 
-        let (r, seen) = drive(&gpu, vec![Ok("id".into())]).await;
-        assert!(r.is_ok() && seen.len() == 1);
-
-        // No card: unchanged failure, no retry, and --cpu from the start.
-        let (r, seen) = drive(&["-d"], vec![Err("boom".into())]).await;
-        assert_eq!(r, Err("boom".to_string()));
-        assert_eq!(seen, vec![v(&["-d", "img", "--cpu"])]);
-
-        let (r, seen) = drive(
-            &gpu,
-            vec![Err("stderr: first".into()), Err("second".into())],
-        )
-        .await;
+        let (r, seen) = drive(&gpu, Err("stderr: crun: mount_setattr".into())).await;
         let e = r.unwrap_err();
         assert!(
-            e.contains("second") && e.contains("first") && seen.len() == 2,
+            e.contains("mount_setattr") && e.contains("not retried on the CPU"),
             "{e}"
         );
+        assert_eq!(seen.len(), 1, "one start, no retry");
+
+        let (r, seen) = drive(&["-d"], Ok("id".into())).await;
+        let e = r.unwrap_err();
+        assert!(e.starts_with("gpu_required:"), "{e}");
+        assert!(seen.is_empty(), "podman is never asked: {seen:?}");
     }
 
     #[test]
