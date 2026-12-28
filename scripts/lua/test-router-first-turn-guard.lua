@@ -205,7 +205,8 @@ async function promptRun(name, opts = {}) {
   mkdirSync(proj, { recursive: true });
   if (opts.agentsMd) writeFileSync(`${proj}/AGENTS.md`, opts.agentsMd);
   if (opts.lean != null) { mkdirSync(`${proj}/${opts.lean}`, { recursive: true }); writeFileSync(`${proj}/${opts.lean}/lean-toolchain`, "leanprover/lean4:v4.37.1\n"); }
-  if (opts.leanCmd) cfg.mcp.lean.command = [opts.leanCmd];
+  // The lean server ships off; these arms are about a project that turns it on.
+  if (opts.leanCmd) { cfg.mcp.lean.command = [opts.leanCmd]; cfg.mcp.lean.enabled = true; }
   if (opts.agentRoles) { Object.assign(cfg.agent, opts.agentRoles); writeFileSync(`${dir}/${tag}/agent-roles.json`, JSON.stringify({ agent: opts.agentRoles })); }
   writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
   const before = readFileSync(file, "utf8");

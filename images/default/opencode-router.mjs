@@ -1226,7 +1226,7 @@ async function residency(signal) {
     const b = await r.json();
     if (!Array.isArray(b.all_models_loaded)) return null;
     readGpuJob(b, begun);
-    const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status, ctx: Number(m.recipe_options?.ctx_size) || 0 }))
+    const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status, ctx: Number(m.ctx_size ?? m.recipe_options?.ctx_size) || 0 })) // the tray's relay lists ctx_size flat
       .filter(m => m.id && !isDisplaced(m.id) && !isDead(m.id));
     const unsettled = loaded.some(l => !serving(l)) ||
       (!loaded.length && Date.now() - lastNonEmptyAt < SETTLE_MS);

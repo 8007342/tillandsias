@@ -43870,7 +43870,7 @@ esac
                 .iter()
                 .filter_map(|t| t["name"].as_str())
                 .collect();
-            for wanted in ["publish_local", "browser.open"] {
+            for wanted in ["preview.publish", "browser.open"] {
                 assert!(
                     names.contains(&wanted),
                     "{project}: tools/list lacks {wanted}: {names:?}"
