@@ -10,7 +10,7 @@ name: litmus:macos-tray-build-host
 spec: ci-release
 phase: pre-build
 description: >-
-  scripts/build-macos-tray.sh accepts an Intel or Apple Silicon Mac, refuses any other machine or a missing aarch64-apple-darwin target by name, builds the tray with an explicit arm64 target and pins the aarch64 router sidecar. The release job runs on an Intel host, checks the binary's architecture with lipo and never executes the app.
+  scripts/build-macos-tray.sh accepts an Intel or Apple Silicon Mac, refuses any other machine or a missing aarch64-apple-darwin target by name, builds the tray with an explicit arm64 target and pins the aarch64 router sidecar. The release job runs on an Intel host, checks the binary's architecture with lipo, never executes the app, and installs zig from a sha256-pinned download instead of compiling it through Homebrew.
 severity: high
 size: instant
 
@@ -21,12 +21,12 @@ critical_path:
   - step: "host gate on x86_64, arm64 and another machine; missing target; sidecar pin; build and release job source"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-macos-tray-build-host.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ok:macos-tray-build-host:7 arms"
+    expected_behavior: "ok:macos-tray-build-host:8 arms"
 
 observability:
   traces:
     - "@trace spec:ci-release"
-  expected_log: "seven arms; arm 1 (an x86_64 Mac is accepted and targets arm64) is the litmus"
+  expected_log: "eight arms; arm 1 (an x86_64 Mac is accepted and targets arm64) is the litmus"
   log_fields:
     spec: "ci-release"
     test: "macos-tray-build-host"

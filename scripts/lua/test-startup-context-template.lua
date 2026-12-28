@@ -8,7 +8,7 @@
 -- git: the parent of the commit that added the template).
 --
 --   1 PREMISE  the pre-port heredoc and the new render block were both found
---   2 SET      every one of the 43 values set (with $, `, \ and a newline in
+--   2 SET      every one of the 44 values set (with $, `, \ and a newline in
 --              them): the two renders agree line for line, Generated aside
 --   2b EDITS   each TEMPLATE_EDITS entry (a deliberate post-port template edit)
 --              applies to the old heredoc exactly once per render
@@ -81,12 +81,12 @@ if added ~= "" then
 end
 local old_doc = pre and block(pre, '    cat > "$ctx_file" <<CONTEXT_EOF', "CONTEXT_EOF") or ""
 
-arm("1 PREMISE the new render block (43 values) and wrapper were extracted",
-    new_call:find("_startup_ctx render", 1, true) ~= nil and select(2, new_call:gsub('="%${', "")) == 43
+arm("1 PREMISE the new render block (44 values) and wrapper were extracted",
+    new_call:find("_startup_ctx render", 1, true) ~= nil and select(2, new_call:gsub('="%${', "")) == 44
         and new_wrap:find("startup-context.md.tmpl", 1, true) ~= nil,
     #new_call .. "/" .. #new_wrap)
 
--- the 43 names, read from the template itself
+-- the 44 names, read from the template itself
 local NAMES, seen = {}, {}
 for n in fs.read(TMPL):gmatch("%$%{?([A-Za-z_][A-Za-z0-9_]*)") do
     if n ~= "STARTUP_CTX_GENERATED" and not seen[n] then seen[n] = true; NAMES[#NAMES + 1] = n end
@@ -143,6 +143,13 @@ local TEMPLATE_EDITS = {
       [[is \`ready\` only once \`tillandsias-plan\` is installed and answers; on a project without \`crates/tillandsias-plan\` that is the binary the forge image ships.]] },
     { [[\`no-plan-crate\` (this project has no plan expert — expected off-tillandsias)]],
       [[\`no-plan-crate\` (this project has no plan crate and the image's own binary cannot serve)]] },
+    -- 1747-we43: launch steps that logged FAILED reach the context.
+    { "## Infrastructure (all transparent — zero configuration needed)\n\n",
+      "## Infrastructure (all transparent — zero configuration needed)\n\n" .. [[
+- **Launch failures** — machine-readable (order 1747-we43, branch on this): \`${_launch_failures}\`
+  - Each name is a launch step that logged \`FAILED\` in \`/tmp/forge-lifecycle.log\` before this file was written; read that log's \`[lifecycle] <step> | FAILED:\` line for the cause. \`none\` means no step failed; \`unreadable\` means the log was missing, which is not a clean launch.
+
+]] },
 }
 local edits_applied = {}
 local function apply_template_edits(doc)

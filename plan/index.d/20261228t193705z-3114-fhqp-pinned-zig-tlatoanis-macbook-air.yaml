@@ -1,0 +1,8 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: macos-release-job-compiles-zig-from-source
+    event:
+      type: progress
+      ts: "2026-12-28T19:37:05Z"
+      host: tlatoanis-macbook-air
+      summary: "work/3114-fhqp installs zig 0.17.1 from ziglang.org, sha256-checked, instead of brew; cmake was only rebuilt as zig's brew dependency. Remaining: the next cut measures the step on macos-15-intel (under 10 minutes)."
