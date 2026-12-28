@@ -204,6 +204,18 @@ fn role_map_ctx(profile: &str) -> u64 {
         .unwrap_or_else(|| panic!("{profile} has no chat_ctx_size"))
 }
 
+/// What `model` loads at: its default param_set's ctx_size, else the profile's.
+fn role_map_ctx_for(profile: &str, model: &str) -> u64 {
+    let v: serde_json::Value = serde_json::from_str(ROLE_MAP_JSON).unwrap();
+    v["profiles"][profile]["param_sets"]
+        .as_object()
+        .into_iter()
+        .flat_map(|sets| sets.values())
+        .find(|s| s["model"] == model && s["_treatment"] != true)
+        .and_then(|s| s["ctx_size"].as_u64())
+        .unwrap_or_else(|| role_map_ctx(profile))
+}
+
 #[test]
 fn both_profiles_bound_chat_context() {
     for profile in ["windows", "linux"] {
@@ -231,7 +243,7 @@ async fn a_chat_model_load_body_carries_the_profile_ctx_size() {
     let loads = f.loads.lock().unwrap().clone();
     let v: serde_json::Value = serde_json::from_str(&loads[0]).unwrap();
     assert_eq!(v["model_name"], chat);
-    assert_eq!(v["ctx_size"], role_map_ctx("windows"));
+    assert_eq!(v["ctx_size"], role_map_ctx_for("windows", chat));
     assert_eq!(
         loads[1],
         embed_load_body(EMBED_DEFAULT_MODEL),
@@ -819,13 +831,13 @@ async fn the_windows_4b_preload_carries_its_role_map_llamacpp_args() {
     let loads = f.loads.lock().unwrap().clone();
     let v: serde_json::Value = serde_json::from_str(&loads[0]).unwrap();
     assert_eq!(v["llamacpp_args"], want.as_str());
-    assert_eq!(v["ctx_size"], role_map_ctx("windows"));
+    assert_eq!(v["ctx_size"], role_map_ctx_for("windows", chat));
     assert!(v.get("save_options").is_none());
 }
 
 #[tokio::test]
 async fn a_chat_model_without_an_args_entry_loads_without_llamacpp_args() {
-    let chat = "Qwen3.6-35B-A3B-MTP-GGUF";
+    let chat = "Qwen3.8-27B-ThinkingCoder";
     assert!(role_map_args("windows", chat).is_none());
     let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
     let f = FakeLemonade::new(models_body(&[chat], &[]), &[]);
@@ -845,7 +857,7 @@ fn the_windows_chat_policy_carries_the_role_map_llamacpp_args() {
     let want = role_map_args("windows", chat).expect("windows sets the 4B's llamacpp_args");
     let p = chat_policy(ROLE_MAP_JSON, "windows").unwrap();
     assert_eq!(p.llamacpp_args.get(chat), Some(&want));
-    assert!(!p.llamacpp_args.contains_key("Qwen3.6-35B-A3B-MTP-GGUF"));
+    assert!(!p.llamacpp_args.contains_key("Qwen3.8-27B-ThinkingCoder"));
 }
 
 // ── windows-small: the low-power profile, chosen by RAM ─────────────────────
@@ -880,23 +892,23 @@ fn the_windows_small_policy_starts_on_the_npu_4b_and_offers_no_27b() {
     assert_eq!(s.models, ["Qwen3-Embedding-0.6B-GGUF", "qwen3-it-4b-FLM"]);
 }
 
-/// 2918-evwy (operator 2026-12-17): on a doris-class host the coder and
-/// thinker are Qwen4-35B-A3B (measured there: loads in 44 s on the 890M,
-/// 16 tok/s with MTP drafts), Qwen3.6 behind it; it is a fat model and the
-/// one 35B the profile preloads.
+/// memo 2026-12-27: on a 64 GB host at ctx 131072 Qwen4-35B-A3B left less
+/// than 3 GB free beside the forge VM and Qwen3.6 about 16 GB, so Qwen3.6 is
+/// the coder and thinker, Qwen4 (first since 2918-evwy) behind it; it is a
+/// fat model and the one 35B the profile preloads.
 #[test]
-fn the_windows_coder_is_qwen4_with_qwen36_behind_it() {
+fn the_windows_coder_is_qwen36_with_qwen4_behind_it() {
     let roles: serde_json::Value = serde_json::from_str(ROLE_MAP_JSON).unwrap();
     let w = &roles["profiles"]["windows"];
     for role in ["CODE", "THINK"] {
-        assert_eq!(w["roles"][role][0], "Qwen4-35B-A3B-GGUF", "{role}");
-        assert_eq!(w["roles"][role][1], "Qwen3.6-35B-A3B-MTP-GGUF", "{role}");
+        assert_eq!(w["roles"][role][0], "Qwen3.6-35B-A3B-MTP-GGUF", "{role}");
+        assert_eq!(w["roles"][role][1], "Qwen4-35B-A3B-GGUF", "{role}");
     }
     let p = chat_policy(ROLE_MAP_JSON, "windows").expect("windows profile");
-    assert!(p.fat.contains("Qwen4-35B-A3B-GGUF"), "{:?}", p.fat);
+    assert!(p.fat.contains("Qwen3.6-35B-A3B-MTP-GGUF"), "{:?}", p.fat);
     let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
-    assert!(s.models.iter().any(|m| m == "Qwen4-35B-A3B-GGUF"));
-    assert!(!s.models.iter().any(|m| m == "Qwen3.6-35B-A3B-MTP-GGUF"));
+    assert!(s.models.iter().any(|m| m == "Qwen3.6-35B-A3B-MTP-GGUF"));
+    assert!(!s.models.iter().any(|m| m == "Qwen4-35B-A3B-GGUF"));
 }
 
 /// 2918-evwy: one FastFlowLM model fits on the NPU at a time (loading
@@ -927,7 +939,7 @@ async fn the_windows_npu_4b_is_the_helper_home_and_loads_at_its_own_ctx() {
     assert_eq!(v["ctx_size"], 8192);
     let p = chat_policy(ROLE_MAP_JSON, "windows").unwrap();
     assert_eq!(p.ctx_for(npu), Some(8192));
-    assert_eq!(p.ctx_for("Qwen4-35B-A3B-GGUF"), Some(65536));
+    assert_eq!(p.ctx_for("Qwen4-35B-A3B-GGUF"), Some(131072));
 }
 
 /// 2918-evwy, live on doris: with Qwen4 at its one-request cap the router

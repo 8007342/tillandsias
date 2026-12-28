@@ -86,15 +86,16 @@ All discovery commands MUST support `--help` and provide usage examples.
 ### Requirement: MCP host-services tool surface is organically discoverable
 <!-- req-id: 22a60484 -->
 
-The forge MUST expose host-service tools (publish_local, service_status,
-service_stop) via the MCP tool surface so that an agent can discover and
+The forge MUST expose host-service tools (preview.publish, preview.status,
+preview.stop) via the MCP tool surface so that an agent can discover and
 use them without out-of-band instructions. The config-overlay MCP entry,
 the web-services instruction file, and the tray-side MCP handler MUST
 all reference the same tool family.
 
 #### Scenario: Agent discovers publish tools via tools/list
 - **WHEN** an agent sends `tools/list` through the host-browser MCP server
-- **THEN** the response includes `publish_local`, `service_status`, and `service_stop`
+- **THEN** the response includes `preview.publish`, `preview.status`, and `preview.stop`
+- **AND** the deprecated flat names (`publish_local`, `service_status`, `service_stop`) are not listed but still answer `tools/call`
 - **AND** the server identifies itself as `tillandsias-host-services`
 
 #### Scenario: Config-overlay MCP entry points to the bridge

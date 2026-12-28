@@ -157,10 +157,16 @@ where it can bind, and SHALL pin it with a test that observes a rejection.
 <!-- req-id: 046e350e -->
 
 `tools/list` on this socket SHALL advertise the host-services family
-(`publish_local`, `service_status`, `service_stop`) together with the browser
+(`preview.publish`, `preview.status`, `preview.stop`) together with the browser
 family defined by `host-browser-mcp`, and `tools/call` SHALL dispatch each to
 its owning implementation. The advertised set SHALL be derived from the
 implementations themselves, so that what is advertised is what is dispatched.
+
+Every agent carries the list in its first turn, so by default it SHALL hold
+short descriptions (leading whole sentences, ending in `[more]` when cut), with
+every tool and argument name kept and no deprecated alias. The whole text SHALL
+stay reachable: `tillandsias.index` with `tool` returns one tool's descriptor,
+and `tools/list` with `{"full": true}` returns the whole list and the aliases.
 
 Tool-level denials MAY use either JSON-RPC errors or the MCP
 `result.isError` convention, per the owning family; a denial SHALL always

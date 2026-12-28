@@ -5515,7 +5515,7 @@ mod tests {
             "tillandsias-host-services"
         );
 
-        let list = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
+        let list = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"full": true}});
         let resp = handle_mcp_jsonrpc("demo", "default", &list, &test_browser(), &test_rt())
             .expect("tools/list replies");
         let tools: Vec<&str> = resp["result"]["tools"]
@@ -5721,10 +5721,10 @@ mod tests {
                 // 2002-stjb: + studio.queue_workflow, studio.job_status.
                 // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
                 // 3040-3hhg: + services.ensure, services.status, services.stop, services.logs.
-                if cfg!(feature = "vault") { 63 } else { 62 },
-                "over the transport (beside the 1772-irs3 cloudflare family): 5 preview.*, toolchain.prepare, image.generate, 8 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart), 13 browser.*, 4 webstudio.*, tillandsias.index, audio.transform + audio.detect_glitches (2055-grzz), audio.separate (2068-eeti), the 10 deprecated flat aliases (1969-7qm7), gpu.status + gpu.unload_model (1957-emar), cloud.usage under vault (1966-47vt), the 4 services.* (3040-3hhg), got {tools:?}"
+                if cfg!(feature = "vault") { 53 } else { 52 },
+                "over the transport (beside the 1772-irs3 cloudflare family): 5 preview.*, toolchain.prepare, image.generate, 8 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart), 13 browser.*, 4 webstudio.*, tillandsias.index, audio.transform + audio.detect_glitches (2055-grzz), audio.separate (2068-eeti), not the 10 deprecated flat aliases (they answer but are not listed), gpu.status + gpu.unload_model (1957-emar), cloud.usage under vault (1966-47vt), the 4 services.* (3040-3hhg), got {tools:?}"
             );
-            assert!(tools.contains(&"browser.open") && tools.contains(&"publish_local"));
+            assert!(tools.contains(&"browser.open") && tools.contains(&"preview.publish"));
             assert!(tools.contains(&"image.generate"), "1874-kkrc: {tools:?}");
 
             // A disallowed URL must come back as a typed JSON-RPC error from the
@@ -6317,8 +6317,8 @@ mod tests {
                 // 2002-stjb: + studio.queue_workflow, studio.job_status.
                 // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
                 // 3040-3hhg: + services.ensure, services.status, services.stop, services.logs.
-                if cfg!(feature = "vault") { 63 } else { 62 },
-                "1969-7qm7: + webstudio.* canonical names, tillandsias.index, 10 deprecated aliases; 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate; 1957-emar: + gpu.status, gpu.unload_model; 1966-47vt: + cloud.usage under vault"
+                if cfg!(feature = "vault") { 53 } else { 52 },
+                "1969-7qm7: + webstudio.* canonical names, tillandsias.index (the 10 deprecated aliases are not listed); 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate; 1957-emar: + gpu.status, gpu.unload_model; 1966-47vt: + cloud.usage under vault"
             );
 
             drop(writer);
