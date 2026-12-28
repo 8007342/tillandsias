@@ -613,6 +613,7 @@ specs:
   - litmus:forge-hot-cold-split-shape
   - litmus:forge-hot-cold-split-tmpfs-shape
   - litmus:forge-is-the-last-oomd-candidate
+  - litmus:forge-lifecycle-failures-reach-startup-context
   - litmus:forge-src-room
   - litmus:harness-contract-probe
   coverage_ratio: 92
