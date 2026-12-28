@@ -10,7 +10,7 @@
 
 pub const CDI_GPU: &str = "nvidia.com/gpu=all";
 
-#[cfg(any(test, feature = "host-services"))]
+#[cfg(feature = "host-services")]
 pub fn carries_cdi(argv: &[String]) -> bool {
     argv.iter().any(|a| a == CDI_GPU)
 }
@@ -72,7 +72,7 @@ pub fn engine_no_second_gpu(cause: &str) -> String {
     )
 }
 
-#[cfg(any(test, feature = "host-services"))]
+#[cfg(feature = "host-services")]
 pub fn notice(what: &str, cause: &str, now: &str) {
     eprintln!(
         "[tillandsias] {what} could not start with the GPU ({}); {now}",
@@ -80,13 +80,13 @@ pub fn notice(what: &str, cause: &str, now: &str) {
     );
 }
 
-#[cfg(any(test, feature = "host-services"))]
+#[cfg(feature = "host-services")]
 /// A failed retry names both causes.
 pub fn both(second: String, first: &str) -> String {
     format!("{second}\n(first attempt, with the GPU: {})", first.trim())
 }
 
-#[cfg(any(test, feature = "host-services"))]
+#[cfg(feature = "host-services")]
 /// ORDER 3097-amdi (operator ruling 2026-12-27): images are rendered only on a
 /// GPU. A host without a usable one refuses at once, before anything is built,
 /// downloaded or started. `why` says what is missing, `instead` what to do.

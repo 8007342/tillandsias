@@ -401,7 +401,7 @@ fn write_guard(models_dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", dir.display()))
 }
 
-#[cfg(any(test, feature = "host-services"))]
+#[cfg(feature = "host-services")]
 /// 3097-amdi: why this host's studio makes no pictures, and what does.
 pub fn no_gpu_refusal() -> String {
     crate::gpu_fallback::gpu_required(
