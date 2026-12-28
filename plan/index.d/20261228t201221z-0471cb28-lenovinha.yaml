@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-worktree-under-the-shared-target-dir-makes-cargo-reuse-its-units
+    field: verifiable_closure
+    value: With a worktree under the shared target dir, build.sh --check prints refused:shared-target:nested-worktree:<path> and exits non-zero; the fixture for it is red on trunk a7c2b3c78.
+    ts: "2026-12-28T20:12:21Z"
+    host: lenovinha
+    replaces_sha256: "fd39e767c73ec36411e86c4a4dad9ed17f24c162dafead2b06b136b825e5e67c"
+    agent_id: linux-lenovinha-claude-20261228t201219z
+
+events:
+  - packet_id: a-worktree-under-the-shared-target-dir-makes-cargo-reuse-its-units
+    event:
+      type: progress
+      ts: "2026-12-28T20:12:21Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261228t201219z
+      summary: |-
+        status 'With a worktree under the shared target dir, build.sh --check prints refused:shared-target:nested-worktree:<path> and exits non-zero; the fixture for it is red on trunk a7c2b3c78.' (not terminal) with evidence_refs: message from macuahuitl-fedora 2026-12-28
+  - packet_id: a-worktree-under-the-shared-target-dir-makes-cargo-reuse-its-units
+    event:
+      type: note
+      ts: "2026-12-28T20:12:21Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261228t201219z
+      summary: |-
+        criterion must be an output a gate shows
