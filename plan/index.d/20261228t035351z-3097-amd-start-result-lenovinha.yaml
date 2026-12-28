@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: imagegen-studio-says-why-it-runs-on-cpu-and-routes-amd-to-vulkan
+    event:
+      type: progress
+      ts: "2026-12-28T03:53:51Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261228t035351z
+      summary: |-
+        memo's result on PR 2824 at b79995ad8, relayed by macuahuitl-fedora: imagegen_studio::start chose AMD with a
+        reserve of 20 GiB, ComfyUI showed the Radeon 780M, and Flux-2-Klein-4B 512x512 in 4 steps took 40.1 s cold with
+        a correct picture. Still unproven: the router attach step (router_not_ready: preview-ca-key-unavailable in memo's
+        test setup), studio.run_workflow with its memory check, and the sound-only studio, each through a real lane.
+  - packet_id: a-release-builds-the-rocm-studio-image-for-amd-under-wsl
+    event:
+      type: note
+      ts: "2026-12-28T03:53:51Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261228t035351z
+      summary: |-
+        Only the image's entrypoint must use the ROCm interpreter (memo: /opt/amd/bin/python). The tray's own exec calls
+        (probe_listening, PodmanExecTransport) run python3 with the standard library only, so any python3 on PATH serves.
