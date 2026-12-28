@@ -22415,9 +22415,16 @@ fn run_sibling_studio_mode(
     const TOTAL: usize = 3;
     let label = lane.label.clone();
     let version = VERSION.trim().to_string();
-    let images: Vec<String> = lane.images(launch_images::launch_images(
+    let mut images: Vec<String> = lane.images(launch_images::launch_images(
         launch_images::LaunchSite::SiblingStudio,
     ));
+    // 3097-amdi: the AMD studio has its own image; the CUDA one is not built.
+    if matches!(
+        imagegen_studio::Device::for_this_host(),
+        imagegen_studio::Device::AmdWsl { .. }
+    ) {
+        images.retain(|i| i != imagegen_studio::STUDIO_IMAGE);
+    }
     // The studio image is large (about 9 GB) and may be built on first use.
     let images_stage = Stage {
         index: 1,

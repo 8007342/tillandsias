@@ -148,13 +148,12 @@ pub fn container_name(project: &str) -> String {
 }
 
 /// The podman run argv (without `run` and the image tag). `out_volume` is the
-/// lane's per-forge scratch volume; `gpu` adds the CDI device when the host
-/// has a container-reachable NVIDIA card.
+/// lane's per-forge scratch volume; `device` adds what the studio computes on.
 pub fn run_args(
     plan: &StudioPlan,
     project: &str,
     out_volume: &str,
-    gpu: bool,
+    device: &Device,
     budget: &StudioBudget,
 ) -> Vec<String> {
     let mut args = vec![
@@ -192,9 +191,7 @@ pub fn run_args(
         format!("{out_volume}:/out"),
     ];
     args.extend(budget.podman_args());
-    if gpu {
-        args.extend(["--device".to_string(), "nvidia.com/gpu=all".to_string()]);
-    }
+    args.extend(device.podman_args(plan));
     args
 }
 
@@ -293,6 +290,129 @@ impl StudioBudget {
             None => "uncapped (memory.high/max, swap, pids = max), oom_score_adj=1000".to_string(),
         }
     }
+}
+
+/// 3097-amdi (operator rulings 2026-12-27/28): what the studio computes on.
+/// Pictures need a GPU; sound does not, so a host without one gets a studio
+/// for sound only, never one that renders on the CPU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Device {
+    /// An NVIDIA card, through CDI.
+    Nvidia,
+    /// An AMD GPU under WSL2: `/dev/dxg`, Windows' own driver libraries and
+    /// the ROCm studio image. ComfyUI sees shared RAM as VRAM, so it is told to
+    /// leave `reserve_gib` alone.
+    AmdWsl { reserve_gib: u64 },
+    /// `--cpu`, with [`SOUND_ONLY_GUARD`] mounted.
+    SoundOnly,
+}
+
+/// The studio image with a ROCm PyTorch and librocdxg in /opt/rocm/lib. No
+/// release ships it yet: the host's owner builds it from the recipe in the
+/// 3097-amdi events (memo, Radeon 780M, 2026-12-27). Its presence is the opt-in.
+pub const ROCM_STUDIO_IMAGE: &str = "localhost/tillandsias-imagegen-studio-rocm:local";
+
+const WSL_LIB: &str = "/usr/lib/wsl/lib";
+
+/// The ComfyUI node that refuses workflows with a picture output.
+pub const SOUND_ONLY_GUARD: &str = include_str!("studio_sound_only_guard.py");
+const SOUND_ONLY_GUARD_DIR: &str = "/opt/comfyui/custom_nodes/tillandsias_sound_only";
+
+impl Device {
+    pub fn for_this_host() -> Self {
+        let dxg = Path::new("/dev/dxg").exists() && Path::new(WSL_LIB).is_dir();
+        Self::choose(
+            host_has_cdi_gpu(),
+            // podman is asked only on a host that has the device.
+            dxg && podman_out(&["image", "exists", ROCM_STUDIO_IMAGE]).is_ok(),
+            mem_total_gib(),
+        )
+    }
+
+    fn choose(cdi: bool, amd_wsl: bool, mem_total_gib: u64) -> Self {
+        if cdi {
+            Device::Nvidia
+        } else if amd_wsl {
+            // Measured on memo: 20 GiB for a VM with 32 GiB.
+            let reserve_gib = (mem_total_gib * 5 / 8).max(4);
+            Device::AmdWsl { reserve_gib }
+        } else {
+            Device::SoundOnly
+        }
+    }
+
+    pub fn renders_pictures(self) -> bool {
+        self != Device::SoundOnly
+    }
+
+    fn podman_args(self, plan: &StudioPlan) -> Vec<String> {
+        let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect();
+        match self {
+            Device::Nvidia => s(&["--device", crate::gpu_fallback::CDI_GPU]),
+            Device::AmdWsl { .. } => s(&[
+                "--device",
+                "/dev/dxg",
+                "-v",
+                &format!("{WSL_LIB}:{WSL_LIB}:ro"),
+                "--env",
+                &format!("LD_LIBRARY_PATH={WSL_LIB}:/opt/rocm/lib"),
+            ]),
+            Device::SoundOnly => s(&[
+                "-v",
+                &format!(
+                    "{}:{SOUND_ONLY_GUARD_DIR}:ro",
+                    guard_dir(&plan.models_dir).display()
+                ),
+            ]),
+        }
+    }
+
+    /// ComfyUI's own flags, after the image.
+    pub fn engine_args(self) -> Vec<String> {
+        match self {
+            Device::Nvidia => vec![],
+            Device::AmdWsl { reserve_gib } => vec![
+                "--use-pytorch-cross-attention".to_string(),
+                "--reserve-vram".to_string(),
+                reserve_gib.to_string(),
+            ],
+            Device::SoundOnly => vec!["--cpu".to_string()],
+        }
+    }
+}
+
+fn mem_total_gib() -> u64 {
+    std::fs::read_to_string("/proc/meminfo")
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))
+        .and_then(|r| r.split_whitespace().next()?.parse::<u64>().ok())
+        .map_or(0, |kib| kib.div_ceil(1024 * 1024))
+}
+
+fn guard_dir(models_dir: &Path) -> PathBuf {
+    model_paths_file(models_dir).with_file_name("tillandsias_sound_only")
+}
+
+fn write_guard(models_dir: &Path) -> Result<(), String> {
+    let dir = guard_dir(models_dir);
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(dir.join("__init__.py"), SOUND_ONLY_GUARD))
+        .map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+#[cfg(feature = "host-services")]
+/// 3097-amdi: why this host's studio makes no pictures, and what does.
+pub fn no_gpu_refusal() -> String {
+    crate::gpu_fallback::gpu_required(
+        "making pictures in the ComfyUI studio",
+        &format!(
+            "containers on this host reach neither an NVIDIA GPU (no CDI spec in /etc/cdi or /var/run/cdi) nor an \
+             AMD GPU through ROCm (/dev/dxg and the image {ROCM_STUDIO_IMAGE})"
+        ),
+        "Sound workflows still run. With another AMD or Intel GPU, use Lemonade's image models through the relay; \
+         with no GPU, use a computer that has one.",
+    )
 }
 
 /// Whether this host's containers can reach an NVIDIA card through CDI.
@@ -403,6 +523,15 @@ fn attach(project: &str, cidr: &str, debug: bool) -> Result<String, String> {
 #[cfg(feature = "host-services")]
 /// `studio.status {}`: what the forge agent needs to use the studio.
 pub fn status_json(project: &str, running: bool) -> serde_json::Value {
+    status_json_on(project, running, Device::for_this_host().renders_pictures())
+}
+
+/// 3097-amdi: what a studio without a GPU says of itself.
+const SOUND_ONLY: &str = " This host has no GPU that the studio can use, so it makes sound only: workflows \
+     with a picture or video output are refused with gpu_required.";
+
+#[cfg(feature = "host-services")]
+fn status_json_on(project: &str, running: bool, gpu: bool) -> serde_json::Value {
     serde_json::json!({
         "running": running,
         "container": container_name(project),
@@ -410,10 +539,11 @@ pub fn status_json(project: &str, running: bool) -> serde_json::Value {
         // 1985-stdu: the shared window: browser.open {url: window_url, dev: true}.
         "window_url": running.then(|| window_url(project)).flatten(),
         "how": if running {
-            "studio.run_workflow queues on it; it stops with the forge."
+            "studio.run_workflow queues on it; it stops with the forge.".to_string()
         } else {
-            "Not running. Call studio.start {} (nothing starts it at forge launch)."
-        },
+            "Not running. Call studio.start {} (nothing starts it at forge launch).".to_string()
+        } + if gpu { "" } else { SOUND_ONLY },
+        "renders_pictures": gpu,
     })
 }
 
@@ -624,7 +754,7 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
             "name": "studio.start",
-            "description": "Start this project's ComfyUI studio on demand: an appliance on this project's own network (no host port, no egress; another project cannot reach it). Idempotent; builds the image on first use; a call while it runs connects this forge to it. A slow first start answers {state: preparing, retry_after_s}: wait at least that long, do other work, then call it again. It stops with the forge. The result's window_url opens the SAME studio for the operator and you together: browser.open {url: window_url, dev: true}. studio.run_workflow needs it running.",
+            "description": "Start this project's ComfyUI studio on demand: an appliance on this project's own network (no host port, no egress; another project cannot reach it). Pictures and video need a GPU: without one the studio makes sound only and refuses them with gpu_required (renders_pictures says which). Idempotent; builds the image on first use; a call while it runs connects this forge to it. A slow first start answers {state: preparing, retry_after_s}: wait at least that long, do other work, then call it again. It stops with the forge. The result's window_url opens the SAME studio for the operator and you together: browser.open {url: window_url, dev: true}. studio.run_workflow needs it running.",
             "inputSchema": empty,
         }),
         serde_json::json!({
@@ -649,11 +779,20 @@ pub async fn start(
     version: &str,
     debug: bool,
 ) -> Result<(), String> {
+    let device = Device::for_this_host();
+    if !device.renders_pictures() {
+        eprintln!("[tillandsias] studio for {project_name}:{SOUND_ONLY}");
+    }
     std::fs::create_dir_all(&plan.models_dir)
         .map_err(|e| format!("{}: {e}", plan.models_dir.display()))?;
     let root = crate::resolve_runtime_asset_root(version, debug)?;
-    let tag = crate::versioned_image_tag(STUDIO_IMAGE, version);
-    crate::ensure_image_exists(&root, STUDIO_IMAGE, &tag, debug)?;
+    let tag = if matches!(device, Device::AmdWsl { .. }) {
+        ROCM_STUDIO_IMAGE.to_string() // present: that is how it was chosen
+    } else {
+        let tag = crate::versioned_image_tag(STUDIO_IMAGE, version);
+        crate::ensure_image_exists(&root, STUDIO_IMAGE, &tag, debug)?;
+        tag
+    };
     let out_volume = format!("tillandsias-imagegen-{project_name}-default");
     let budget = StudioBudget::for_this_host();
     eprintln!(
@@ -664,12 +803,13 @@ pub async fn start(
     let cidr = ensure_network(project_name)?;
     // 1987-smnt: the tray's folder map, written fresh before every start.
     write_model_paths(&plan.models_dir)?;
-    let mut args = run_args(plan, project_name, &out_volume, host_has_cdi_gpu(), &budget);
+    write_guard(&plan.models_dir)?;
+    let mut args = run_args(plan, project_name, &out_volume, &device, &budget);
     // 1913-ebv8: in the forge's slice, ranked before it.
     args.extend(crate::oom_slice_args());
-    // 2284-p6is: a card podman cannot attach costs the GPU, not the studio.
+    // 3097-amdi: a card podman cannot attach is an error, never a CPU studio.
     let name = container_name(project_name);
-    crate::gpu_fallback::start_studio(args, &tag, |a| {
+    crate::gpu_fallback::start_studio(args, &tag, device.engine_args(), |a| {
         let name = &name;
         async move {
             client
@@ -687,6 +827,67 @@ pub async fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 3097-amdi: NVIDIA first, then AMD through ROCm under WSL2 (memo's
+    /// recipe), else sound only. Pre-fix: FAILS, every other host got `--cpu`
+    /// with nothing that stopped a picture.
+    #[test]
+    fn the_studio_device_is_nvidia_then_amd_then_sound_only() {
+        assert_eq!(Device::choose(true, true, 32), Device::Nvidia);
+        let amd = Device::choose(false, true, 32);
+        assert_eq!(amd, Device::AmdWsl { reserve_gib: 20 }, "as measured");
+        assert_eq!(
+            Device::choose(false, true, 0),
+            Device::AmdWsl { reserve_gib: 4 }
+        );
+        let none = Device::choose(false, false, 32);
+        assert_eq!(none, Device::SoundOnly);
+        assert!(amd.renders_pictures() && !none.renders_pictures());
+
+        let plan = StudioPlan {
+            image: "i",
+            models_dir: PathBuf::from("/c/models"),
+        };
+        let budget = StudioBudget::for_host(32000, 16000, 8);
+        let argv = |d: &Device| run_args(&plan, "p", "v", d, &budget).join(" ");
+        let a = argv(&amd);
+        for want in [
+            "--device /dev/dxg",
+            "-v /usr/lib/wsl/lib:/usr/lib/wsl/lib:ro",
+            "--env LD_LIBRARY_PATH=/usr/lib/wsl/lib:/opt/rocm/lib",
+        ] {
+            assert!(a.contains(want), "{want}: {a}");
+        }
+        assert!(!a.contains("nvidia") && !a.contains("tillandsias_sound_only"));
+        assert_eq!(
+            amd.engine_args().join(" "),
+            "--use-pytorch-cross-attention --reserve-vram 20"
+        );
+        // `--cpu` never goes without the guard, and the guard never without it.
+        assert_eq!(none.engine_args(), ["--cpu"]);
+        assert!(argv(&none).contains(&format!("tillandsias_sound_only:{SOUND_ONLY_GUARD_DIR}:ro")));
+        assert!(Device::Nvidia.engine_args().is_empty());
+        assert!(!argv(&Device::Nvidia).contains("tillandsias_sound_only"));
+    }
+
+    #[cfg(feature = "host-services")]
+    #[test]
+    fn status_says_whether_this_studio_makes_pictures() {
+        let v = |running, gpu| status_json_on("p", running, gpu);
+        for running in [false, true] {
+            let s = v(running, false);
+            assert_eq!(s["renders_pictures"], false);
+            assert!(s["how"].as_str().unwrap().contains("gpu_required"), "{s}");
+            assert_eq!(v(running, true)["renders_pictures"], true);
+        }
+        assert!(
+            v(false, false)["how"]
+                .as_str()
+                .unwrap()
+                .contains("studio.start")
+        );
+        assert!(no_gpu_refusal().contains("Lemonade"));
+    }
 
     /// ORDER 2083-stnw: studio.restart killed every forge of the project
     /// (2026-11-14 21:38:55Z) because `network rm -f` removes the containers
@@ -734,7 +935,13 @@ mod tests {
 
         // The run argv: shared cache read-only, no egress, below the forge.
         let budget = StudioBudget::for_host(13_811, 9_000, 16);
-        let a = run_args(&p, "proj", "tillandsias-imagegen-proj-a", true, &budget);
+        let a = run_args(
+            &p,
+            "proj",
+            "tillandsias-imagegen-proj-a",
+            &Device::Nvidia,
+            &budget,
+        );
         let mount = format!("{}:/models:ro", p.models_dir.display());
         assert!(a.contains(&mount), "{a:?}");
         // 1985-stdu: its own project network, never the shared enclave.
@@ -757,7 +964,8 @@ mod tests {
             "{a:?}"
         );
         assert!(
-            !run_args(&p, "proj", "v", false, &budget).contains(&"nvidia.com/gpu=all".to_string())
+            !run_args(&p, "proj", "v", &Device::SoundOnly, &budget)
+                .contains(&"nvidia.com/gpu=all".to_string())
         );
         // 1921-2krx: no host listener. The router's OTP route is the only way
         // in, so the argv publishes nothing, and an explicit launch resolves
@@ -781,7 +989,7 @@ mod tests {
             &p,
             "proj",
             "v",
-            false,
+            &Device::SoundOnly,
             &StudioBudget::for_host(13_811, 9_000, 16),
         );
         let host = model_paths_file(&p.models_dir);
@@ -876,17 +1084,22 @@ mod tests {
     #[test]
     fn the_real_studio_launch_argv_passes_the_launch_policy() {
         let p = plan_explicit(Path::new("/c"));
-        for gpu in [false, true] {
+        for device in [
+            Device::SoundOnly,
+            Device::AmdWsl { reserve_gib: 20 },
+            Device::Nvidia,
+        ] {
             let mut argv = vec!["run".to_string()];
             argv.extend(run_args(
                 &p,
                 "proj",
                 "tillandsias-imagegen-proj-default",
-                gpu,
+                &device,
                 &StudioBudget::for_host(13_811, 9_000, 16),
             ));
             argv.extend(crate::oom_slice_args());
             argv.push(crate::versioned_image_tag(STUDIO_IMAGE, "1.2.3"));
+            argv.extend(device.engine_args());
             assert_eq!(
                 tillandsias_podman::policy::validate_launch_argv(&argv),
                 Ok(()),
@@ -1016,7 +1229,7 @@ mod tests {
             &p,
             "proj",
             "v",
-            false,
+            &Device::SoundOnly,
             &StudioBudget::for_host(13_811, 9_000, 16),
         );
         assert!(
@@ -1067,7 +1280,7 @@ mod tests {
         );
         let budget = StudioBudget::for_host(32_000, 20_000, 16);
         let p = plan_explicit(std::path::Path::new("/nonexistent-cache"));
-        let a = run_args(&p, "proj", "v", false, &budget);
+        let a = run_args(&p, "proj", "v", &Device::SoundOnly, &budget);
         for flag in [
             "--oom-score-adj=1000".to_string(),
             "--memory-reservation=0".to_string(),
@@ -1099,7 +1312,7 @@ mod tests {
             Some(13_811 * 3 / 4),
             "red on linux-next before 3042-ramx"
         );
-        let a = run_args(&p, "proj", "v", false, &small);
+        let a = run_args(&p, "proj", "v", &Device::SoundOnly, &small);
         assert!(
             a.contains(&format!("--memory={}m", 13_811 * 3 / 4)),
             "{a:?}"
@@ -1115,7 +1328,7 @@ mod tests {
             StudioBudget::for_host(0, 0, 8),
         ] {
             assert_eq!(big.ceiling_mib, None, "{big:?}");
-            let a = run_args(&p, "proj", "v", false, &big);
+            let a = run_args(&p, "proj", "v", &Device::SoundOnly, &big);
             assert!(!a.iter().any(|s| s.starts_with("--memory=")), "{a:?}");
         }
     }

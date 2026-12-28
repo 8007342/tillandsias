@@ -633,15 +633,19 @@ pub fn run_streamed(args: &[String], on_row: &mut dyn FnMut(&str)) -> Result<(),
 }
 
 /// [`run_streamed`] for an engine job: when the container never started and its
-/// argv carries the CDI GPU, one retry without it (2284-p6is).
+/// argv carries the CDI GPU, one retry on the host's other GPU (2284-p6is), and
+/// none where that would mean the CPU (3097-amdi).
 #[cfg(feature = "host-services")]
 pub fn run_engine_streamed(args: &[String], on_row: &mut dyn FnMut(&str)) -> Result<(), String> {
     use crate::gpu_fallback as gf;
     let mut exit = None;
     match run_streamed_exit(args, None, on_row, &mut exit) {
         Err(err) if gf::never_started(exit) && gf::carries_cdi(args) => {
-            gf::notice("the image engine", &err, "retrying without the NVIDIA card");
-            run_streamed(&gf::without_cdi(args, gf::engine_second_device()), on_row)
+            let Some(second) = gf::engine_second_device() else {
+                return Err(gf::engine_no_second_gpu(&err));
+            };
+            gf::notice("the image engine", &err, "retrying on the other GPU");
+            run_streamed(&gf::without_cdi(args, Some(second)), on_row)
                 .map_err(|e| gf::both(e, &err))
         }
         other => other,
