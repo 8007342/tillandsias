@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace spec:ci-release, order:1307-kic6, order:787-f7dh
 --
@@ -26,7 +27,7 @@ local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout
 local ROOT = text.trim(top.stdout or "")
 if top.code ~= 0 or ROOT == "" then verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer") end
 
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = fixture.named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end
 if not PLAN or PLAN == "" then verdict.could_not_run(NAME, "no plan binary resolved") end

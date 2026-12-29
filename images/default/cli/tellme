@@ -82,7 +82,7 @@ end
 -- `cheatsheet` for howto, `all` for free-form about. Only when the port does
 -- not answer does tellme drop to the keyword-grep fallback, and it labels that
 -- answer UNGROUNDED.
-local EXPERT_URL = (env("TELLME_EXPERT_URL") or ("http://127.0.0.1:" .. (env("TILLANDSIAS_EXPERT_SERVE_PORT") or "11436")))
+local EXPERT_URL = (env("TELLME_EXPERT_URL") or ("http://localhost:" .. (env("TILLANDSIAS_EXPERT_SERVE_PORT") or "11436")))
     :gsub("/$", "")
 
 -- The plan binary reads the reply (`json get`, a jq subset — no new jq call
@@ -179,7 +179,10 @@ local function show_help()
        tellme about "<free-form question>"
        tellme about --list
        tellme howto "<query>"
+       tellme models
        tellme --help
+
+  models    What each local model was measured able to do, with its context
 
 Options:
   --list    Show all categories of cheatsheets
@@ -297,8 +300,120 @@ Context:
     os.exit(0)
 end
 
+-- Order 2836-yxxa: `tellme models` prints what each local model was MEASURED
+-- able to do (models.*.claim in the capability record, 2717-c77j), one line per
+-- claimed model with its context bound, so a small model is told what it can
+-- and cannot be handed. The record comes from $TILLANDSIAS_CAPABILITY_FILE when
+-- set, else from forge-plan://capability through forge-plan-resources.lua. It
+-- is decoded below as DATA in Lua (the call-site ratchet allows no new site); nothing
+-- is evaluated). A model with no claim prints nothing; no record says so.
+local function json_decode(s)
+    local i = 1
+    local function ws() i = s:find("[^ \t\r\n]", i) or #s + 1 end
+    local val
+    local function str()
+        local buf, j = {}, i + 1
+        while true do
+            local c = s:sub(j, j)
+            if c == "" then error("unterminated string") end
+            if c == '"' then i = j + 1; return table.concat(buf) end
+            if c == "\\" then
+                local e = s:sub(j + 1, j + 1)
+                local map = { b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
+                if e == "u" then
+                    local cp = tonumber(s:sub(j + 2, j + 5), 16) or 63
+                    buf[#buf + 1] = utf8.char(cp); j = j + 6
+                else
+                    buf[#buf + 1] = map[e] or e; j = j + 2
+                end
+            else
+                buf[#buf + 1] = c; j = j + 1
+            end
+        end
+    end
+    function val()
+        ws()
+        local c = s:sub(i, i)
+        if c == "{" then
+            local o = {}; i = i + 1; ws()
+            if s:sub(i, i) == "}" then i = i + 1; return o end
+            while true do
+                ws(); local k = str(); ws(); i = i + 1
+                o[k] = val(); ws()
+                local d = s:sub(i, i); i = i + 1
+                if d == "}" then return o end
+            end
+        elseif c == "[" then
+            local a = {}; i = i + 1; ws()
+            if s:sub(i, i) == "]" then i = i + 1; return a end
+            while true do
+                a[#a + 1] = val(); ws()
+                local d = s:sub(i, i); i = i + 1
+                if d == "]" then return a end
+            end
+        elseif c == '"' then return str()
+        elseif s:sub(i, i + 3) == "true" then i = i + 4; return true
+        elseif s:sub(i, i + 4) == "false" then i = i + 5; return false
+        elseif s:sub(i, i + 3) == "null" then i = i + 4; return nil
+        else
+            local n = s:match("^-?[%d%.eE+-]+", i)
+            if not n then error("bad json at " .. i) end
+            i = i + #n; return tonumber(n)
+        end
+    end
+    local ok, v = pcall(val)
+    if ok then return v end
+    return nil
+end
+
+local function models_claims()
+    local file = env("TILLANDSIAS_CAPABILITY_FILE")
+    local body
+    if file then
+        local h = io.popen("cat " .. q(file) .. " 2>/dev/null")
+        body = h and h:read("a") or ""
+        if h then h:close() end
+    else
+        local bin = tellme_plan_bin()
+        local helper = env("TELLME_RESOURCES_HELPER")
+            or ((os.getenv("HOME") or "/home/forge") .. "/.config-overlay/mcp/forge-plan-resources.lua")
+        if not bin then
+            out("no capability record: no tillandsias-plan binary to read forge-plan://capability\n")
+            return 1
+        end
+        local req = '{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"forge-plan://capability"}}'
+        local reply = json_decode((sh(q(bin) .. " script run --helper " .. q(helper) .. " -- " .. q(req) .. " </dev/null 2>/dev/null")))
+        local c = type(reply) == "table" and type(reply.result) == "table" and type(reply.result.contents) == "table"
+            and reply.result.contents[1]
+        body = type(c) == "table" and c.text or ""
+    end
+    local rec = json_decode(body or "")
+    if type(rec) ~= "table" then
+        out("no capability record: forge-plan://capability did not answer (no lane, or not served yet)\n")
+        return 1
+    end
+    local ids = {}
+    for id, m in pairs(type(rec.models) == "table" and rec.models or {}) do
+        if type(m) == "table" and type(m.claim) == "table" then ids[#ids + 1] = id end
+    end
+    table.sort(ids)
+    if #ids == 0 then
+        out("no measured claims for this host's local models\n")
+        return 0
+    end
+    out("Local models, as measured (claims come from benchmark rows; a model not listed has none):\n")
+    for _, id in ipairs(ids) do
+        local m, c = rec.models[id], rec.models[id].claim
+        local roles = (type(c.roles) == "table" and #c.roles > 0) and table.concat(c.roles, ", ") or "no role"
+        out("- " .. id .. " (context " .. tostring(m.ctx) .. "; measured as " .. tostring(c.measured_as)
+            .. "; roles: " .. roles .. "): " .. tostring(c.realistic) .. " [" .. tostring(c.measured) .. "]\n")
+    end
+    return 0
+end
+
 local argv = arg
 if #argv == 0 then show_help(); os.exit(0) end
+if argv[1] == "models" then os.exit(models_claims()) end
 
 local cmd = argv[1] or ""
 if cmd == "-h" or cmd == "--help" then

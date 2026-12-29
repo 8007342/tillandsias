@@ -5,7 +5,7 @@
 #
 # WHY THIS EXISTS. The relay lane hand-typed ~15 commands per pass: fetch,
 # merge, cycle-preflight, ~10 deciders judged by exit code, cargo fmt --check,
-# the touched fixtures and crates, and litmus-covering-specs.sh --run over
+# the touched fixtures and crates, and litmus-covering-specs.lua --run over
 # every covering spec. The hand-typed set omitted
 # check-issue-citation-convention.sh on 2026-09-21 and cost a 20-minute gate.
 # This script is that sequence, once, with ONE stdout verdict line so the
@@ -67,7 +67,7 @@
 #      serial pass when the diff touches crates/tillandsias-headless/src/,
 #      tests/ or Cargo.toml (2065-skdk: the tray tests count tools other
 #      modules register, so src/tray/ alone missed them).
-#   7. Covering litmus: scripts/litmus-covering-specs.sh --relay-scope <base>
+#   7. Covering litmus: scripts/lua/litmus-covering-specs.lua --relay-scope <base>
 #      (--all-covering to lift the cap) for the run/deferred partition, then
 #      scripts/run-litmus-test.sh <spec> --phase pre-build --size <size>
 #      --compact per RUN spec.
@@ -123,7 +123,7 @@ RP_SNAPSHOT="$(mktemp "${TMPDIR:-/tmp}/relay-preflight-self.XXXXXX")" || RP_SNAP
 RP_REEXEC="${TILLANDSIAS_RELAY_PREFLIGHT_REEXEC:-}"
 RP_REEXEC_ORIG_REF="${TILLANDSIAS_RELAY_PREFLIGHT_ORIG_REF:-}"
 # Consumed, never inherited: every fixture and decider below is a child, and
-# a relay-preflight a fixture runs (test-relay-preflight.sh) that inherits the
+# a relay-preflight a fixture runs (test-relay-preflight.lua) that inherits the
 # marker skips its own fetch/merge and judges the bare base. Measured
 # 2026-10-10 relaying 1577-568c: 5 of that fixture's 10 arms red under relay,
 # 10/10 standalone.
@@ -391,7 +391,7 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
         # PROJECT_ROOT for another tree, so pin THIS one.
         check-bash-dialect)
             _lua_runner "$name" || return 3
-            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-bash-dialect.lua" ;;
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_SCRIPT_RUNNER_BIN="$_lb" "$_lb" script run "$SELF_DIR/lua/check-bash-dialect.lua" ;;
         # 1577-568c: the landing switch. A merged change that touches a
         # carried-obligation backlog's area and neither pays an item nor
         # carries a `Carried-Waiver:` trailer refuses here, as the land queue
@@ -418,7 +418,10 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
         check-added-fragments-parse)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_FRAGMENT_PARSE_BASE="$BASE" TILLANDSIAS_SCRIPT_RUNNER_BIN="$_lb" "$_lb" script run "$SELF_DIR/lua/check-added-fragments-parse.lua" ;;
-        check-scorable-obligation-added) _cap bash "$SELF_DIR/check-scorable-obligation-added.sh" "$BASE" ;;
+        check-scorable-obligation-added)
+            # 2790-nnae: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-scorable-obligation-added.lua" -- "$BASE" ;;
         check-gate-step-regimes)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-gate-step-regimes.lua" ;;
@@ -441,7 +444,10 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-jq-callsite-ratchet.lua" -- --root "$ROOT" ;;
         preflight-fixtures-default-target) DEC_OUT="$(TILLANDSIAS_DEFAULT_TARGET_BASE="$BASE" bash "$SELF_DIR/preflight-fixtures-default-target.sh" 2>&1)"; return $? ;;
-        check-issue-citation-convention) DEC_OUT="$(TILLANDSIAS_ISSUE_CITATION_BASE="$BASE" bash "$SELF_DIR/check-issue-citation-convention.sh" 2>&1)"; return $? ;;
+        check-issue-citation-convention)
+            # 2800-fxsm: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_ISSUE_CITATION_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-issue-citation-convention.lua" ;;
         trace-coverage)
             # 2624-tclu: the ghost-trace ratchet is Lua since scripts/trace-coverage.sh's port.
             _lua_runner "$name" || return 3
@@ -777,17 +783,15 @@ fi
 # ── phase 7: covering litmus, scoped (T4, 1437-yfuh) ────────────────────────
 litmus_run=0
 litmus_deferred=0
-if [ "$ALL_COVERING" = 1 ]; then
-    _lcs_out="$(bash "$SELF_DIR/litmus-covering-specs.sh" --relay-scope --all-covering "$BASE" 2>/dev/null || true)"
-else
-    _lcs_out="$(bash "$SELF_DIR/litmus-covering-specs.sh" --relay-scope "$BASE" 2>/dev/null || true)"
-fi
+_lcs_args=(--relay-scope); [ "$ALL_COVERING" != 1 ] || _lcs_args+=(--all-covering)
+_lcs_out="$(plan_lua_run "$SELF_DIR/lua/litmus-covering-specs.lua" -- "${_lcs_args[@]}" "$BASE" 2>/dev/null || true)"
 case "$_lcs_out" in
-    unavailable:*) ;;
-    *)
+    *ok:litmus-relay-scope:*)
         litmus_run="$(printf '%s\n' "$_lcs_out" | grep -c '^run:' || true)"
         litmus_deferred="$(printf '%s\n' "$_lcs_out" | grep -c '^deferred:' || true)"
         ;;
+    # 2908-tjnj: no answer is not "nothing covers it". The count below stays 0/0.
+    *) echo "relay-preflight: NOTICE — no covering litmus was selected or run: ${_lcs_out:-the query printed nothing}" >&2 ;;
 esac
 [ -n "${litmus_run:-}" ] || litmus_run=0
 [ -n "${litmus_deferred:-}" ] || litmus_deferred=0

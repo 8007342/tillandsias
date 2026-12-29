@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: gate-diff-base-frozen-fixture-spawn-enoent
+    order: 2813-xihx
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [gate, flake, build-check]
+    related: [2812-hm9s]
+    title: "test-gate-diff-base-frozen.lua reds ./build.sh --check on memo with 'spawn failed: No such file or directory'"
+    context: |
+      Two ./build.sh --check runs on memo were red only on scripts/lua/test-gate-diff-base-frozen.lua:
+      #2354 (work/2772-mp9f, 2026-12-11; spawn failed: No such file or directory, 3x) and #2360
+      (work/2812-tyme, 2026-12-12; refused:gate-diff-base-frozen-fixture:3). Neither change touches it.
+      It may be host-side. The coordinator asked to check memo's PATH, toolbox and git first, and to
+      take this after 2812-hm9s.
+    next_action: "run the fixture alone on memo (host and inside the tillandsias-builder toolbox) and name the binary it fails to spawn; compare PATH, toolbox and git between them and with another host; fix the fixture to resolve its binary the way the gate does, or fix memo"
+    exit_criteria:
+      - "the fixture passes on memo inside ./build.sh --check, or reds with a typed refusal naming the missing binary"
+    verifiable_closure: "two consecutive green ./build.sh --check runs on memo with the fixture in them; if the fixture changed, a negative control with the binary off PATH gives a typed refusal, not ENOENT"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-12T01:34:43Z", host: memo, summary: "at the coordinator's request; red on #2354 and #2360"}

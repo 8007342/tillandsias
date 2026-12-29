@@ -27,7 +27,7 @@ The marker (`~/.cache/tillandsias-project/openspec-pin`) is how the foreground
 tells it, on the persistent per-project cache.
 
 **The coordinator bumps; nobody else moves the generated sets.**
-`openspec-pin.sh bump` installs the target into a version-keyed cache (never
+`openspec-pin.lua bump` installs the target into a version-keyed cache (never
 the machine's global npm). It runs `openspec update --force` with
 `XDG_CONFIG_HOME` set to a fresh temporary directory and telemetry and update
 checks off, writes the pin, and verifies with `drift`. It never commits: the

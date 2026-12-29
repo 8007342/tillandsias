@@ -1,0 +1,29 @@
+# @trace order:2795-8mav, order:2791-iwvg, order:2135-z6gh
+name: litmus:cycle-metrics-experts-parity
+spec: methodology-accountability
+phase: pre-build
+description: "slice 1 of the cycle-metrics port (R7) — scripts/lua/cycle-metrics.lua prints the experts:, experts_substitution:, mcp:, mcp_outage: and expert_accuracy: lines byte-identical to scripts/cycle-metrics.sh over recorded logs, differs only where named (server and tool order, a malformed row), and carries the bounded expert-usage window of 2135-z6gh"
+severity: medium
+size: quick
+
+preconditions:
+  - workspace contains scripts/cycle-metrics.sh, scripts/lua/cycle-metrics.lua, lib/lua/common/metrics_experts.lua and scripts/lua/test-cycle-metrics-experts-parity.lua
+
+critical_path:
+  - step: "eleven arms: six identical worlds, two named differences, the window, under the cap, a mutant"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/test-cycle-metrics-experts-parity.lua"
+    timeout_ms: 300000
+    expected_behavior: "ok:cycle-metrics-experts-parity:11 arms"
+
+observability:
+  traces:
+    - "@trace order:2795-8mav"
+  expected_log: "ok:cycle-metrics-experts-parity:11 arms"
+  log_fields:
+    spec: "methodology-accountability"
+    test: "cycle-metrics-experts-parity"
+    artifact: "scripts/lua/cycle-metrics.lua + lib/lua/common/metrics_experts.lua"
+
+rollback:
+  on_failure: "run both over the failing world and diff the five lines; a difference not named in the fixture header is a port bug"
+  command: "tillandsias-plan script run scripts/lua/test-cycle-metrics-experts-parity.lua"

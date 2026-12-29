@@ -24,6 +24,14 @@ critical_path:
     timeout_ms: 5000
     expected_behavior: "HTTP_PROXY=http://proxy:3128"
 
+  # 1193-e6kv: the shell launcher started the proxy on the internal network
+  # alone. It must attach the proxy, and ONLY the proxy, to tillandsias-egress,
+  # and must never create that network --internal.
+  - step: "verify the shell launcher dual-homes the proxy and nothing else on tillandsias-egress"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-enclave-proxy-dual-homed.lua 2>&1"
+    timeout_ms: 5000
+    expected_behavior: "ok:enclave-proxy-dual-homed"
+
   # 2093-am6t: 776-jcf3 retired the tray's local launcher, so the old grep of
   # tray/mod.rs for the proxy literal had nothing to find. The property is now
   # tested on the argv the forge launcher builds (a unit test, not a file grep).

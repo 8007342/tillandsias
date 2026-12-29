@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: studio-runtime-busy-names-what-is-reserved
+    order: 3107-rsvd
+    title: "a studio runtime_busy refusal names the RAM other running jobs hold and the cap, so its numbers explain it"
+    status: ready
+    kind: bugfix
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: [3106-umad]
+    unscoreable: false
+    verifiable_closure: "A refusal caused by another job's reservation says so and prints reserved and cap figures; the need, available, reserved and cap numbers in the message add up to the decision."
+    context: >-
+      macuahuitl, 2026-12-28: lean's studio jobs were refused with "runtime_busy: this job needs about 23.3 GiB
+      of host RAM ... and 40.6 GiB is available", which reads as self-contradictory; they ran later unchanged.
+      studio_tool.rs builds the message from ram_need and available only, but toolchain_exec.rs
+      admit_one_shot_at passes ONE_SHOT_RESERVED (RAM held by other in-flight one-shot jobs) and the 3/4-of-total
+      cap to one_shot_fits. The admission span already records reserved_mb and cap_mb; the agent-facing text omits
+      them. Agent-facing wording change needs the operator's OK.
+    exit_criteria:
+      - "With another job holding a reservation, the refusal text names that reservation, and today's text does not."
+    events:
+      - {type: filed, ts: "2026-12-28T00:43:53Z", host: macuahuitl, summary: "Filed from lean-forge's paint-window observation."}

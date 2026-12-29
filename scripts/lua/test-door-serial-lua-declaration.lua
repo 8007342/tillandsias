@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1630-dwab
 -- @env PATH TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 --
@@ -50,7 +51,7 @@ local ROOT = text.trim(top.stdout or "")
 if top.status ~= "exited" or top.code ~= 0 or ROOT == "" then
     verdict.could_not_run("door-serial-lua-declaration", "git rev-parse --show-toplevel did not answer")
 end
-local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").plan_binary()
 if PLAN == "" then
     verdict.could_not_run("door-serial-lua-declaration", "neither TILLANDSIAS_SCRIPT_RUNNER_BIN nor TILLANDSIAS_PLAN_BIN is set, so a .lua guard cannot be launched")
 end

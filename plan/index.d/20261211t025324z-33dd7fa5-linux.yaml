@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: expert-synthesis-timeout-is-cached
+    field: status
+    value: completed
+    ts: "2026-12-11T02:53:24Z"
+    host: linux
+
+events:
+  - packet_id: expert-synthesis-timeout-is-cached
+    event:
+      type: completed
+      ts: "2026-12-11T02:53:24Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2292 merged (33c956ea950bb8e26b3a3dddd8f868fd4383b9d0): answer::Envelope gains a typed degraded field (synthesis_timed_out | synthesis_unavailable | prose_uncited), set by run_grounded; expert_serve's AnswerCache never caches a degraded answer, keyed on the type. The slow-then-fast stub test was red (no re-attempt), then green; a good answer is still served from cache. Tested at the cache layer.

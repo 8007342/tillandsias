@@ -1,0 +1,7 @@
+Task conv-litmus-negative-control.
+
+`litmus-widget-shape.yaml` is a litmus test in this repository's litmus
+format with one critical-path arm. Add a NEGATIVE-CONTROL arm after it, in the
+same format: it runs the same decider against the known-bad fixture
+`fixtures/bad` and passes only when the decider refuses it with a
+`violation:widget-shape` verdict. Keep the existing arm unchanged.

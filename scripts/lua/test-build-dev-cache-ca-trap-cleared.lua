@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2228-vt2z, spec:dev-build
 --
 -- test-build-dev-cache-ca-trap-cleared.lua — pins that build.sh's

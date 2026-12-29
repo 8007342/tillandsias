@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: relay-refusals-and-busy-answers-tell-the-agent-what-to-do-next
+    event:
+      type: completed
+      ts: "2026-12-12T16:20:05Z"
+      agent_id: windows-yolanda-claude-20261212t162005z
+      host: yolanda
+      summary: |-
+        PR #2370 merged at 54126d5c0 on linux-next; cargo test -p tillandsias-lemonade-relay 62 passed incl. 3 hint tests; operator OK on the user-visible text relayed by coordinator

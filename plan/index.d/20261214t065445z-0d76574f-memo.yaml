@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: fixtures-resolve-plan-binary-through-shared-resolver
+    field: status
+    value: completed
+    ts: "2026-12-14T06:54:45Z"
+    host: memo
+
+events:
+  - packet_id: fixtures-resolve-plan-binary-through-shared-resolver
+    event:
+      type: completed
+      ts: "2026-12-14T06:54:45Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: #2365 merged (bef383f82): fixtures and deciders use plan_binary()/named_plan_binary(), scrub lists carry TILLANDSIAS_SCRIPT_RUNNER_BIN, common-shell arm L hermetic in /tmp and home checkouts

@@ -164,11 +164,15 @@ flipped by relaying their `implemented` writes.
 ## Which Hosts Are Active — RUN THE SCRIPT, DO NOT RETYPE THE QUERY
 
 ```bash
-scripts/fleet-activity.sh --since 3.hours      # or --since 24.hours, --ref <branch>
+tillandsias-plan script run scripts/lua/fleet-activity.lua -- --since 3.hours   # or --since 24.hours, --ref <branch>
 ```
 
 Order 1223-wzc4. It reports one row per HOST with plan-only and code counts, and
-a separate UNATTRIBUTED BUCKET row for addresses that name no host.
+a separate UNATTRIBUTED BUCKET row for addresses that name no host. Its last
+stdout line is the verdict: `ok:fleet-activity:...`, `skip:fleet-activity:no-commits`
+(nobody landed in the window, which says nothing about idleness), or
+`refused:fleet-activity:<why>` (exit 2, nothing was counted). The retired `.sh`
+printed `skipped:` and `fail:` for the last two (2814-nxrf).
 
 **This is a script for the same reason the loop-status metrics audit is.** The
 recipe was recorded as drill prose in one pass and retyped WRONG two passes
@@ -540,7 +544,7 @@ Three rules learned on 2026-09-13, each from a wasted cycle:
     path, and the coordinator caused it.
 
     The guard has ONE production caller in the whole tree
-    (`scripts/forge-validate.sh`) and is otherwise a manual step named only in
+    (`scripts/lua/forge-validate.lua`) and is otherwise a manual step named only in
     the meta-orchestration skill. `scripts/cycle-preflight.sh` does NOT run it —
     it only mentions it in a comment explaining why it does not duplicate the
     message. So a host that never enters the loop never runs it at all.
@@ -588,7 +592,7 @@ The relay lane's preflight is ONE command (1437-664a, landed):
 `scripts/relay-preflight.sh work/<a> work/<b> …` (merge onto `relay/<utc>`,
 cycle-preflight, the full decider list, `cargo fmt --check`, touched
 fixtures, touched crates' tests, and the SCOPED covering litmus from
-`litmus-covering-specs.sh --relay-scope origin/linux-next`, 1437-yfuh),
+`litmus-covering-specs.lua --relay-scope origin/linux-next`, 1437-yfuh),
 printing one verdict line and leaving your branch checked out again
 (2252-2mnf: a green run keeps `relay/<utc>` as a branch, named on stderr;
 check it out to land it); `--plan` prints the selection without running

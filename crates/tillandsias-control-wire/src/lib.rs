@@ -866,6 +866,18 @@ pub enum ControlMessage {
         boot_id: String,
         lanes: Vec<LemonadeLane>,
     },
+    /// Host -> in-VM headless, vsock only (order 2764-kezp): why this host's
+    /// Lemonade is NOT relayed to forges. Sent on guest Ready by a tray whose
+    /// relay is off, so a forge's embed refusal names the host's real state
+    /// instead of an inference service the guest does not have. `reason` is
+    /// one of `relay-off`, `lemonade-not-running`, `lemonade-not-installed`;
+    /// the guest ignores any other value. Answered with `IssueAck`.
+    ///
+    /// New trailing variant (additive, no WIRE_VERSION bump), like
+    /// `LemonadeLanesRequest`.
+    ///
+    /// @trace order:2764-kezp, spec:vsock-transport
+    LemonadeHostState { seq: u64, reason: String },
 }
 
 /// One live Lemonade lane: a forge container name and its current credential
@@ -1259,6 +1271,7 @@ impl ControlMessage {
             ControlMessage::CloudflareCallbackForward { .. } => "CloudflareCallbackForward",
             ControlMessage::LemonadeLanesRequest { .. } => "LemonadeLanesRequest",
             ControlMessage::LemonadeLanesReply { .. } => "LemonadeLanesReply",
+            ControlMessage::LemonadeHostState { .. } => "LemonadeHostState",
         }
     }
 }
@@ -3027,6 +3040,13 @@ mod tests {
                 },
                 "LemonadeLanesReply",
             ),
+            (
+                ControlMessage::LemonadeHostState {
+                    seq: 1,
+                    reason: "relay-off".into(),
+                },
+                "LemonadeHostState",
+            ),
         ]
     }
 
@@ -3312,6 +3332,8 @@ mod tests {
             // 2456-lrly: trailing addition.
             ControlMessage::LemonadeLanesRequest { .. } => 41,
             ControlMessage::LemonadeLanesReply { .. } => 42,
+            // 2764-kezp: trailing addition.
+            ControlMessage::LemonadeHostState { .. } => 43,
         }
     }
 
@@ -3346,7 +3368,7 @@ mod tests {
         /// The number of `ControlMessage` variants. An independent literal for
         /// the same reason the discriminants are: anything computed from the
         /// enum agrees with the enum by construction.
-        const DECLARED_VARIANTS: usize = 43;
+        const DECLARED_VARIANTS: usize = 44;
 
         let samples = one_sample_per_variant();
         assert_eq!(

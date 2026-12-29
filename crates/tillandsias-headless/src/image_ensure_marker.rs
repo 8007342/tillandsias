@@ -29,6 +29,10 @@
 //! forge-base failed, the installer's soft reset kept the marker, and every
 //! later macOS launch refused with no retry the user could reach.
 //!
+//! A build whose last failure is name resolution leaves no marker at all
+//! (2106-xvqu): the network was away, not the inputs broken, so the next
+//! ensure builds ([`is_resolver_failure`]).
+//!
 //! Pure file I/O under one directory; no podman. The directory is
 //! `init_cache_dir()/image-ensure-failures`, which survives a reboot on
 //! purpose: a stale lock dies with the session, known-bad inputs do not.
@@ -94,6 +98,20 @@ pub(crate) fn declared_failed_expires_at(m: &FailureMarker, base_ms: u64) -> Opt
         m.last_failed_at
             .saturating_add(retry_delay_ms(RETRY_BUDGET.saturating_add(1), base_ms).div_ceil(1000))
     })
+}
+
+/// ORDER 2106-xvqu: whether a failed build says a name could not be resolved
+/// (curl, dnf, glibc, apt and podman's own pull, in that order).
+pub(crate) fn is_resolver_failure(cause: &str) -> bool {
+    let cause = cause.to_lowercase();
+    [
+        "could not resolve host",
+        "temporary failure in name resolution",
+        "temporary failure resolving",
+        "no such host",
+    ]
+    .iter()
+    .any(|s| cause.contains(s))
 }
 
 /// What an ensure does with the marker it found.
@@ -489,6 +507,27 @@ mod tests {
         std::fs::write(d.join("git.json"), legacy).unwrap();
         assert!(load(&d, "git").is_none(), "a pre-1793 marker never refuses");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_resolver_failure_is_told_from_a_broken_build() {
+        for c in [
+            "curl: (6) Could not resolve host: mirrors.fedoraproject.org",
+            "Curl error (6): Could not resolve hostname for https://x/ [y]",
+            "cp: x\nping: Temporary failure in name resolution",
+            "W: Temporary failure resolving 'deb.debian.org'",
+            "dial tcp: lookup registry.fedoraproject.org: no such host",
+        ] {
+            assert!(is_resolver_failure(c), "{c}");
+        }
+        for c in [
+            "Error: building at STEP \"RUN false\": exit status 1",
+            "curl: (5) Could not resolve proxy: proxy",
+            "curl: (22) The requested URL returned error: 404",
+            "Stat .../overlay/ab/diff: no such file or directory",
+        ] {
+            assert!(!is_resolver_failure(c), "{c}");
+        }
     }
 
     /// 1793-wggq: a reset clears every marker, and clearing nothing is fine.

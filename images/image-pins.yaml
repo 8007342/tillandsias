@@ -3,6 +3,15 @@
 # offline by scripts/lua/check-image-pins.lua: each pin must be a multi-arch
 # index carrying linux/amd64 and linux/arm64. Do not hand-edit; re-run the script.
 pins:
+  - ref: docker.io/library/python:3.13-slim-bookworm
+    digest: sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
+    media_type: application/vnd.oci.image.index.v1+json
+    platforms:
+      - linux/amd64
+      - linux/arm/v7
+      - linux/arm64/v8
+      - linux/386
+      - linux/ppc64le
   - ref: docker.io/library/debian:bookworm-slim
     digest: sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
     media_type: application/vnd.oci.image.index.v1+json

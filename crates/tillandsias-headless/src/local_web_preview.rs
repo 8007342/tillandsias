@@ -95,8 +95,9 @@ async fn ensure_profile_image(profile: &Profile, debug: bool) -> Result<(), Stri
         // The build keeps running under its image lock; a retry finds the image.
         Err(_) => {
             return Err(format!(
-                "runtime_not_ready: image still building on the host after {} s (timeout); retry publish_local",
-                IMAGE_ENSURE_BUDGET.as_secs()
+                "runtime_not_ready: image still building on the host after {} s (timeout); retry publish_local: {}",
+                IMAGE_ENSURE_BUDGET.as_secs(),
+                tillandsias_browser_mcp::server::wait_advice(60, "publish_local")
             ));
         }
     }
@@ -1202,6 +1203,15 @@ pub(crate) fn tls_port() -> Result<u16, String> {
         .ok_or_else(|| "router_not_ready: TLS listener unavailable".into())
 }
 
+/// ORDER 2106-gj2w: the preview TLS port, with the listener brought up when
+/// nothing has published through it yet, or the reason it cannot be.
+pub(crate) fn ensure_tls_port(project: &str) -> Result<u16, String> {
+    tls_port().or_else(|_| {
+        ensure_router(project, false)?;
+        tls_port()
+    })
+}
+
 fn url(project: &str) -> Result<String, String> {
     Ok(format!(
         "https://www.{}.localhost:{}",
@@ -1509,7 +1519,17 @@ pub(crate) fn renew_expiring_preview_leaves(margin_secs: u64) -> Result<Vec<Stri
     Ok(due)
 }
 
+#[cfg(test)]
+pub(crate) fn strict_reload_for_test() -> Result<(), String> {
+    strict_reload()
+}
+
 fn strict_reload() -> Result<(), String> {
+    // 2768-4gjf: never a live router from a test.
+    #[cfg(test)]
+    if let Some(why) = crate::refuse_unseamed_router_reload() {
+        return Err(why);
+    }
     podman_at(
         Step::Router,
         &[
@@ -3878,6 +3898,21 @@ mod tests {
         with_stub("exit 0", |log| {
             let stray = std::thread::spawn(|| inspect("tillandsias-proj-web"));
             assert!(stray.join().unwrap().is_err(), "refused, not absent");
+            // 2745-sgj7: the Vault checks other tests make on the side. Their
+            // `inspect ... tillandsias-vault` landed in this log, rarely, in a
+            // full parallel run.
+            let stray = std::thread::spawn(|| {
+                use crate::vault_bootstrap::{container_running, container_running_answer};
+                (
+                    container_running("tillandsias-vault"),
+                    container_running_answer("tillandsias-vault"),
+                )
+            });
+            assert_eq!(
+                stray.join().unwrap(),
+                (false, None),
+                "not asked, so no answer"
+            );
             assert_eq!(
                 std::fs::read_to_string(log).unwrap_or_default(),
                 "",

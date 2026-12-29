@@ -1,0 +1,26 @@
+packets:
+  - packet_id: experts-retrieve-targeted-exact-mode
+    order: 2886-v3eh
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: tlatoanis-macbook-air
+    pickup_role: any
+    capability_tags: [local-experts, mcp, retrieval]
+    title: "experts_retrieve mode=exact: one section in full or ambiguous: with at most 3 names; max_results and expand=section|chunk"
+    context: |
+      Operator direction 2026-12-16 (Local Experts everywhere), row 3 via macuahuitl. A survey answer is up to 8
+      excerpts in 6000 chars; macuahuitl's trial ("where does the land queue decide a PR is too small for a train")
+      got 8 hits when the first was exact. Embeddings stay on whichever device is free, served concurrently;
+      this changes only the answer's shape.
+    next_action: "work/2886-v3eh: RetrieveOptions + exact_pick/exact_text in pipeline.rs, CLI flags, forge-plan.sh schema and pass-through, capability experts-retrieve-exact."
+    exit_criteria:
+      - "mode=exact returns one above-floor section in full, or ambiguous: with at most 3 names, or a typed unsupported:"
+      - "bad mode/max_results/expand are typed refusals (MCP) and exit 2 (CLI)"
+      - "the fixture and the exact_* unit tests fail on the tree before this change"
+    verifiable_closure: "tillandsias-plan script run scripts/lua/test-experts-retrieve-exact-mode.lua"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus-experts-retrieve-exact-mode.yaml lands with the change on work/2886-v3eh"
+    events:
+    - {type: filed, ts: "2026-12-16T05:48:41Z", host: tlatoanis-macbook-air, summary: "operator row 3 via macuahuitl 2026-12-16"}
+    - {type: claim, ts: "2026-12-16T05:48:41Z", host: tlatoanis-macbook-air, summary: "claimed at filing"}

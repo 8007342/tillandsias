@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: windows-tray-pump-wakes-on-demand-not-every-100-ms
+    field: status
+    value: ready
+    ts: "2026-12-20T07:44:34Z"
+    host: doris
+
+events:
+  - packet_id: windows-tray-pump-wakes-on-demand-not-every-100-ms
+    event:
+      type: note
+      ts: "2026-12-20T07:44:34Z"
+      host: doris
+      summary: |-
+        released on the coordinator's request; #2664 stays a draft until the measurement

@@ -1,5 +1,8 @@
 # Forge Startup Context
 
+**Where you are**: you are in a Tillandsias forge on host ${TILLANDSIAS_HOST_NAME:-unknown} (${TILLANDSIAS_HOST_OS:-unknown}), project ${project_name}, lane ${agent_name}; you push with git, not gh.
+> This is a container, not the host: `HOSTNAME`, `uname` and `/etc/os-release` describe the forge. The host facts above come from the launcher (`host_source=${TILLANDSIAS_HOST_SOURCE:-unset}`); `unknown` means it could not tell, so do not guess. One call re-reads them: `tillandsias-plan script run scripts/lua/probe-forge-host.lua` (order 2863-wyby).
+
 **Project**: ${project_name}
 **Startup branch**: ${branch} — `base_state=${_base_state}`
 > Note: Branch is a startup snapshot; agents may switch branches during orchestration.
@@ -12,6 +15,9 @@
 **Generated**: ${STARTUP_CTX_GENERATED}
 
 ## Infrastructure (all transparent — zero configuration needed)
+
+- **Launch failures** — machine-readable (order 1747-we43, branch on this): `${_launch_failures}`
+  - Each name is a launch step that logged `FAILED` in `/tmp/forge-lifecycle.log` before this file was written; read that log's `[lifecycle] <step> | FAILED:` line for the cause. `none` means no step failed; `unreadable` means the log was missing, which is not a clean launch.
 
 - **Git**: push/fetch route through the enclave git mirror; GitHub token is handled automatically.
   - ${_push_line}${_push_branch_line:+
@@ -29,7 +35,7 @@
 - **Inference**: `http://inference:11434` (Ollama) — ${_inference_status}, tier: ${TILLANDSIAS_INFERENCE_TIER:-unknown}.
   - Machine-readable (branch on this, do not parse the prose): `inference_state=${_inference_state} inference_models=${_inference_count} inference_warm=${_inference_warm} inference_reason=${_inference_reason}`
   - `inference_state` is `ready` only when the endpoint answers AND at least one model is cached. Otherwise `not-ready` with a named `inference_reason`: `no-models` (endpoint up, nothing cached), `endpoint-unreachable`, `endpoint-timeout`, `endpoint-http-error`, `probe-tool-missing`, `probe-helper-missing`, or `probe-error-<n>`. There is no indeterminate "starting up" state.
-  - Local inference is OPTIONAL: a `not-ready` endpoint never blocks this session. Use cloud models, or pull one yourself (`curl http://inference:11434/api/pull -d '{"name":"qwen2.5:0.5b"}'`).
+  - Local inference is OPTIONAL: a `not-ready` endpoint never blocks this session. Use cloud models meanwhile. Never download or load a model from the forge: the host owns load and download. A model the router wants and the host lacks is reported by the router as needs-download (with its size): see `tillandsias --experts-plan` on the host, and `GET /v1/residency` on the router for what is resident. The operator decides whether to download it.
   - Machine-readable MODEL WARM-UP (order 965-hz3f — branch on this, do not parse the prose): `${_model_warm_line}`
   - This is a SEPARATE line from the tier verdicts on purpose. A tier budget is a promise about INFERENCE latency, and a cold model charges a VRAM load against it: measured on an RTX A5000, qwen2.5:7b took 23353ms cold and 938ms warm, 14b 9996ms then 1474ms — both warm figures inside the Quick tier's 3000ms, both cold ones far outside. Folding the load into a tier verdict makes "loading" and "slow" indistinguishable, which is exactly how a cold-start was once read as a model-size floor and nearly answered by raising the budget. `warm_state` is `warm` (loaded, and `load_ms` is what the load cost), `failed` (the request errored — the first real query pays the load), or `skipped` with a named `warm_reason`: `no-curl`, `endpoint-unreachable`, `no-candidate-present`. The budget is NOT raised to accommodate a cold model; `TILLANDSIAS_SYNTH_BUDGET_MS` remains the operator escape hatch for a genuinely slow lane.
 - **Host lane** — machine-readable (order 1863-eckw — branch on this, do not parse the prose): `host_lane=${_lane_state} socket=${TILLANDSIAS_CONTROL_SOCKET:-none}`
@@ -45,7 +51,7 @@
   - `experts_state=ready` only means THE BUILD FINISHED. It has never meant the binary can answer — a forge seeded from a base without the expert sources builds a pre-expert binary and reports `ready` truthfully while every `plan_answer` returns `confidence=unsupported` (order 531). The line above is the honest one. Read it as three answers: `now=` is what you can use in THIS session; `after_relaunch=` is what the MOUNTED CHECKOUT would give you on the next forge run (so it already includes your uncommitted edits to the expert crate); `blocked_capabilities=` is the direct answer to "is my current work blocked pending a relaunch".
   - `skew` is the field to branch on, and two of its values demand OPPOSITE actions: `pending-build` means the build is still running and the capability WILL appear in this session — wait and retry; `relaunch-required` means no build will deliver it here, so retrying is FUTILE and you must relaunch the forge (or rebuild by hand). `relaunch-regresses` means the running binary has MORE than the checkout and a relaunch would REMOVE capability. `none` means nothing is to be gained by waiting or relaunching. `now=stale-binary` means a binary is installed but predates the capability manifest, so its abilities are unknowable — treat everything as blocked.
   - ${_cap_advice}
-  - `experts_state` is `ready` only once `tillandsias-plan` is built and installed on PATH. `building` carries elapsed seconds and is TRANSIENT — retry the MCP tool. `degraded` always names a reason from a closed set: `no-plan-crate` (this project has no plan expert — expected off-tillandsias), `no-checkout`, `no-cargo`, `build-failed`, `build-timeout`, `binary-missing`, `install-failed`, `stale-source` (the binary built + installed but its compiled `capabilities` surface lacks `answer` — the checkout predates the expert crate; order 531), `not-built`. There is no indeterminate "may still be building" state.
+  - `experts_state` is `ready` only once `tillandsias-plan` is installed and answers; on a project without `crates/tillandsias-plan` that is the binary the forge image ships. `building` carries elapsed seconds and is TRANSIENT — retry the MCP tool. `degraded` always names a reason from a closed set: `no-plan-crate` (this project has no plan crate and the image's own binary cannot serve), `no-checkout`, `no-cargo`, `build-failed`, `build-timeout`, `binary-missing`, `install-failed`, `stale-source` (the binary built + installed but its compiled `capabilities` surface lacks `answer` — the checkout predates the expert crate; order 531), `not-built`. There is no indeterminate "may still be building" state.
   - Experts are OPTIONAL: the build is backgrounded right after the project clone and never gates this session. Details: `/tmp/forge-lifecycle.log`.
 - **Generic Project Index** — `project-expert: ${_project_experts_status}`. Query via the `project-info` MCP server (`project_answer`, `project_metadata`, `project_structure`).
   - Machine-readable (branch on this, do not parse the prose): `project_expert_state=${_project_experts_state} project_expert_reason=${_project_experts_reason} project_expert_elapsed=${_project_experts_elapsed}`
@@ -88,7 +94,7 @@ So: **commit and push every finding before you exit.** Git push routes through
 the enclave mirror and needs no configuration. Then prove it:
 
 ```bash
-scripts/check-forge-findings-persisted.sh   # ok:no-findings | ok:findings-persisted | unpersisted:<why>
+tillandsias-plan script run scripts/lua/check-forge-findings-persisted.lua   # ok:no-findings | ok:findings-persisted | unpersisted:<why>
 ```
 
 It is a GATE, not advice — a non-zero exit means work already done is about to be

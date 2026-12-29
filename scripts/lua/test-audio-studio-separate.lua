@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_DEMUCS_WEIGHTS_DIR
 -- @trace order:2068-cqis, order:2055-d9sa, order:2707-3mve
 --

@@ -1,0 +1,7 @@
+id: ctl-rle
+kind: control
+experts_should_help: false
+convention: "none: a plain algorithmic task; Experts should not move it"
+editable: [lib/lua/rle.lua]
+test_timeout_s: 30
+request_timeout_s: 300

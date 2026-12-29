@@ -263,6 +263,48 @@ pub fn load_all(index: &Path) -> Vec<Fragment> {
     out
 }
 
+/// ORDER 2971-4pq2. The folded ledger of `rev` as one YAML document, read out
+/// of git. Extracting it instead costs a first read of every fragment, over a
+/// minute on a Windows host. A file git cannot hand over is an error: a fold
+/// that silently misses one reads as "that line was never there".
+pub fn fold_at(root: &Path, rev: &str) -> Result<String, String> {
+    let view = crate::gitref::GitView::new(root);
+    let sha = view
+        .resolve_commit(rev)
+        .ok_or_else(|| format!("{rev} is not a commit here"))?;
+    let list = |path: &str| {
+        view.entries_at(&sha, path)
+            .ok_or_else(|| format!("git cannot list {path} at {rev}"))
+    };
+    let mut entries = list("plan/index.yaml")?;
+    if entries.is_empty() {
+        return Err(format!("no plan/index.yaml at {rev}"));
+    }
+    let mut listed = list("plan/index.d/")?;
+    listed.retain(|(_, p)| p.ends_with(".yaml"));
+    listed.sort_by(|a, b| a.1.cmp(&b.1));
+    entries.extend(listed);
+    let (ids, paths): (Vec<String>, Vec<String>) = entries.into_iter().unzip();
+    let mut base = Value::Null;
+    let mut fragments = Vec::new();
+    for (path, raw) in paths.iter().zip(view.blobs(&ids)) {
+        let raw = raw.ok_or_else(|| format!("git cannot read {path} at {rev}"))?;
+        // A malformed fragment is skipped, as load_all skips it.
+        match serde_yaml::from_str(&raw) {
+            Ok(doc) if path == "plan/index.yaml" => base = doc,
+            Err(e) if path == "plan/index.yaml" => return Err(format!("{path}: parse: {e}")),
+            Ok(doc) => fragments.push(Fragment {
+                name: path.rsplit('/').next().unwrap_or(path).to_string(),
+                path: PathBuf::from(path),
+                doc,
+                raw,
+            }),
+            Err(_) => {}
+        }
+    }
+    serde_yaml::to_string(&fold(&base, &fragments)).map_err(|e| e.to_string())
+}
+
 /// Fragment paths that exist but could not be parsed.
 ///
 /// Skipping a malformed fragment keeps the ledger readable; skipping it QUIETLY
@@ -1006,6 +1048,27 @@ pub fn with_claim_story(body: &str, story: &str) -> String {
     out
 }
 
+/// ORDER 2525-prow — name the writing agent after each entry's `host:` line. The
+/// fold ignores the key on a status entry; an event carries it as append-event's does.
+pub fn with_agent(body: &str, agent: Option<&str>) -> String {
+    let Some(agent) = agent else {
+        return body.to_string();
+    };
+    let mut out = String::with_capacity(body.len() + 120);
+    // A value's own lines sit deeper than its entry's keys, so the indent decides.
+    let mut key = "    host: ";
+    for line in body.split_inclusive('\n') {
+        out.push_str(line);
+        if line.starts_with("events:") {
+            key = "      host: ";
+        } else if line.starts_with(key) {
+            let indent = &key[..key.len() - "host: ".len()];
+            out.push_str(&format!("{indent}agent_id: {agent}\n"));
+        }
+    }
+    out
+}
+
 /// ORDER 1458-8y85 — insert `replaces_sha256: "<hex>"` into the FIRST status
 /// entry of a set-field body (the one row set-field writes), right after its
 /// `host:` line. The fold ignores the key; check-append-vs-origin-fold.lua reads it.
@@ -1306,13 +1369,22 @@ fn fragment_coverage_gaps_in(
                 );
             } else if !present.contains(&(host_id.to_string(), locus.to_string())) {
                 gaps.push(format!(
-                    "a `capabilities:` row for {host_id}/{locus} — the compacted base carries no row for that host and locus, so consuming this fragment would lose it"
+                    "a `capabilities:` row for {host_id}/{locus} — {PENDING_CAPABILITY}, so consuming this fragment would lose it"
                 ));
             }
         }
     }
 
     gaps
+}
+
+const PENDING_CAPABILITY: &str = "the compacted base carries no row for that host and locus";
+
+/// ORDER 2509-qibr. A gap that is not a loss: a well-formed capability row whose
+/// host the compacted base does not carry yet. The fragment stays in the overlay
+/// until a compaction takes it, so a ledger holding one is whole (1128-4ffr).
+pub fn gap_is_pending(gap: &str) -> bool {
+    gap.starts_with("a `capabilities:` row for ") && gap.contains(PENDING_CAPABILITY)
 }
 
 /// ORDER 866-pvsx. The same coverage question [`compact`] asks, asked at READ

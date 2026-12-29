@@ -20,8 +20,8 @@ preconditions:
   - workspace contains openspec/groundtruth/local-experts/items-qr-project.jsonl
 
 critical_path:
-  - step: "project docs are chunked as project; a project hit ranks before a CLOSER cheatsheet; a covered project answers alone"
-    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok spec::tests::chunk_corpus_indexes_the_projects_own_docs_as_project --require-ok pipeline::tests::project_ranks_before_a_closer_cheatsheet_and_coverage_is_per_domain --require-ok pipeline::tests::a_covered_project_answers_alone"
+  - step: "project docs are chunked as project; an under-floor project hit is still returned, listed after an above-floor cheatsheet (2761-kb3f); a covered project answers alone"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok spec::tests::chunk_corpus_indexes_the_projects_own_docs_as_project --require-ok pipeline::tests::a_below_floor_project_hit_follows_an_above_floor_cheatsheet_and_coverage_is_per_domain --require-ok pipeline::tests::a_covered_project_answers_alone"
     timeout_ms: 600000
     expected_behavior: "ok:"
 

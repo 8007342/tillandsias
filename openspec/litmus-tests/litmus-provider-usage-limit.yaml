@@ -22,7 +22,7 @@ critical_path:
   - step: "the recorded 429 is reported as a usage limit and holds the next launch"
     command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-provider-usage-limit.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ok:provider-usage-limit:static + record + default + control + refuse + supervise + clock + noclock arms"
+    expected_behavior: "ok:provider-usage-limit:static + record + agy + default + control + refuse + supervise + clock + noclock arms"
 
 observability:
   traces:

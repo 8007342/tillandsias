@@ -11,6 +11,12 @@ SHALL reference, bundle or download either toolchain; adding one to the user
 runtime SHALL require a recorded operator decision stating the
 justification.
 
+Recorded decision (2026-12-19, change `lean-forge-toolchain`, order
+2959-c7x8): Lean is admitted to forges as the opt-in `images/lean/` sibling
+only, with the forge's `lean` front, its MCP registration and the proxy
+hosts it needs; the runtime-boundary check admits those paths and keeps
+refusing Lean anywhere else in the runtime.
+
 #### Scenario: a Linux host without a native toolchain checks the theorems
 
 - **WHEN** the formal lane runs on a Linux builder that has podman and no native Lean

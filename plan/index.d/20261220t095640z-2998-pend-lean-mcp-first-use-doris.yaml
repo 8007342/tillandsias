@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-lean-mcp-server-times-out-while-its-image-is-built-on-first-use
+    order: 2998-pend
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, lean, mcp]
+    related: [2959-c7x8]
+    owned_files: [images/default/cli/lean]
+    title: "In a Lean project the first agent session loses the Lean MCP server, because the harness gives up after 30 s while the image is built"
+    context: |
+      Reported by the coordinator on 2026-12-20; the Lean forge relaunch waits on it.
+      images/default/cli/lean answers MCP itself only in a project without Lean. Otherwise it calls the host lane at
+      once, and the host builds the tillandsias-lean image (about 3 GB) before lean-lsp-mcp can read a byte. The
+      harness gets no answer to initialize within 30 s and drops the server for the whole session.
+    next_action: "answer initialize at once; until the image is ready have the tools say it is being prepared; then hand over to lean-lsp-mcp in the same session"
+    exit_criteria:
+      - "initialize is answered within 2 s while the image is not ready"
+      - "a tool call made while the image is being built says so and does not hang"
+      - "once the image is ready the real Lean tools work in the same session, without restarting the agent"
+      - "with the image already built, the tools an agent sees are the same as today"
+    verifiable_closure: "litmus:lean-mcp-answers-while-preparing"
+    notes: |
+      size: M
+      implementer_tier: opus
+      The sentence a tool gives an agent while preparing is agent-facing text and needs the operator's OK.
+    events:
+    - {type: filed, ts: "2026-12-20T09:56:40Z", host: doris, summary: "filed at the coordinator's request"}

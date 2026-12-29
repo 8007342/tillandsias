@@ -1,0 +1,41 @@
+# @trace spec:inference-policy-router
+# @trace order:2778-zczq, order:2773-wubi
+#
+# FORGE-ROUTER-7 (openspec change local-experts-router-pipeline, task 2.1):
+# the one Local Router starts in every forge lane, and Experts calls reach it
+# as lane=expert. Fixture-scored: stub Lemonade and stub expert-serve, no model
+# and no GPU. Red on linux-next b37a249b9 (7 of 7 arms: only the OpenCode
+# lane started the router, and nothing carried or read a lane tag).
+# Slice 3 (arms 8-11): expert-serve's own embedder and explainer calls go
+# through the router. Red on work/2778-zczq-forge 76c48cac5 (arms 8, 9, 10:
+# no embeddings route, no typed refusal, no loop guard).
+# Slice 3 (arms 8-11): expert-serve's own embedder and explainer calls go
+# through the router. Red on work/2778-zczq-forge 76c48cac5 (arms 8, 9, 10:
+# no embeddings route, no typed refusal, no loop guard).
+name: litmus:forge-start-router
+spec: inference-policy-router
+phase: pre-build
+description: every lane entrypoint reaches the Local Router (clone_project_from_mirror -> start_forge_router_fail_soft, or the OpenCode lane's own start), and the start brings it up on localhost per lane with no configuration; an Experts call (X-Tillandsias-Lane header, lane body field, or a tillandsias-experts/* model) is on lane=expert, never waits the busy back-off and sends nothing that could evict, while an untagged main call waits and is served; tillandsias-plan and forge-plan.sh tag their Experts calls; a lib-common.sh without the router start fails every non-OpenCode lane (negative control); expert-serve's own embedding and chat calls go through the router on lane=expert, a would-evict embedding is refused 503 would_evict_main, an expert-serve call naming tillandsias-experts/* is refused 508 (no loop), and a router without the embeddings route fails (negative control).
+severity: high
+size: instant
+
+preconditions:
+  - node and curl on PATH (arms 2-5 and 8-11 are live); the plan binary (resolve_plan_binary) and a POSIX shell; loopback ports only, no network, no model
+
+critical_path:
+  - step: "every lane reaches and starts the router; lane=expert travels and never waits; callers tag; negative control"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-start-router.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:forge-start-router:12 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "twelve arms: EVERY-LANE, LIVE-START, NO-WAIT, FIELD, PASSTHROUGH, CALLERS, NEG-LANE, SERVE-VIA, REFUSE, NO-LOOP, NEG-SERVE, NO-LOAD"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "forge-start-router"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is start_forge_router_fail_soft in images/default/lib-common.sh and callLane/backoffTries in images/default/opencode-router.mjs"
+  command: "grep -nE 'start_forge_router_fail_soft|callLane|backoffTries|refuseExpert|HOP_HEADER|EXPERT_LANE_HEADER|EXPERT_HOP_HEADER|fn routed' images/default/lib-common.sh images/default/opencode-router.mjs crates/tillandsias-plan/src/pipeline.rs"

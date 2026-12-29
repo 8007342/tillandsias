@@ -1,0 +1,43 @@
+# @trace spec:forge-environment-discoverability
+# @trace order:2889-w34i
+#
+# macuahuitl's Local Experts trial (2026-12-16) asked "which file sets opencode
+# limit.context per local model and the first_turn_tokens floor" and never saw
+# images/default/local-models-roles.json, where first_turn_tokens lives: the
+# corpus indexed no json (declined in 810-k8jy). Now json and tsv under images/
+# are chunked by key path / row. Red on linux-next before 2889-w34i: no
+# first_turn_tokens chunk, and the top hit was lib-local-models.sh
+# opencode_router_limits (0.73), the trial's exact miss.
+#
+# RUNTIME phase: it needs a live OpenAI-style embeddings endpoint (host
+# Lemonade with Qwen3-Embedding-0.6B by default). It SKIPS by name elsewhere.
+# The chunker itself is pinned offline by the spec.rs chunk_json / chunk_tsv /
+# config_data_files unit tests.
+name: litmus:experts-config-data-ranks
+spec: forge-environment-discoverability
+phase: runtime
+description: A scratch corpus holding local-models-roles.json and the trial's competitors, chunked by this binary and embedded by a real local embedder, yields a first_turn_tokens chunk and ranks the roles file first and above the floor for the trial's question.
+severity: medium
+size: quick
+
+preconditions:
+  - the plan binary (resolve_plan_binary) built from this tree; curl
+  - an embeddings endpoint (EXPERTS_FIXTURE_EMBED_ENDPOINT, default http://localhost:13305/api/v1, model EXPERTS_FIXTURE_EMBED_MODEL, default Qwen3-Embedding-0.6B-GGUF); absent, the step SKIPS by name
+
+critical_path:
+  - step: "config data is indexed by key path and ranks for the question that names it"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-experts-config-data-ranks.lua 2>&1"
+    timeout_ms: 600000
+    expected_behavior: "ok:experts-config-data-ranks:2 arms"
+
+observability:
+  traces:
+    - "@trace spec:forge-environment-discoverability"
+  expected_log: "two arms: CHUNKED, RANKS"
+  log_fields:
+    spec: "forge-environment-discoverability"
+    test: "experts-config-data-ranks"
+
+rollback:
+  on_failure: "read the FAIL lines; the chunkers are chunk_json / chunk_tsv and the file list is config_data_files in crates/tillandsias-plan/src/spec.rs"
+  command: "grep -n 'fn chunk_json\\|fn chunk_tsv\\|fn config_data_files' crates/tillandsias-plan/src/spec.rs"

@@ -2,7 +2,10 @@
 
 ## Status
 
-deprecated
+obsolete
+
+(Was `deprecated`; the tombstone below already says the contract is intentionally retired.
+No code implements it, so it is obsolete, the word the zero-trace check reads as retired. 2782-rqyr.)
 
 ## Tombstone
 

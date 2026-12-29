@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-lean-mcp-server-stops-windows-sub-agents-from-getting-the-slim-prompt
+    field: context
+    value: |-
+      Found by doris, 2026-12-20. scripts/lua/test-router-first-turn-guard.lua fails 6 arms on trunk 7b99211a0, on Windows
+      and on Linux. It passed on Windows before the land train with #2589, which added the server "lean" to the OpenCode config.
+      opencode-first-turn.mjs starts every enabled MCP server with bash to measure its tools. lean-mcp is a Lua program
+      whose Lean tools come from the host, so the measurement gets no answer.
+      On the windows profile one unmeasured server makes the launch step leave the sub-agents on the full prompt. The
+      2918-hy7e measurement on doris had 8 of 8 such tasks hit a 420 s limit. Read from the code and the fixture; not
+      yet seen in a running forge.
+
+
+      [2026-12-20T07:55:12Z doris] Correction by doris: the 6 failing arms were measured on Windows only. The Linux run ended could-not-run, because that VM has no node, so whether it fails on Linux is not known.
+
+      [2026-12-20T07:57:41Z doris] The server "lean" came with #2665 (2959-c7x8), not #2589.
+    ts: "2026-12-20T07:57:41Z"
+    host: doris
+
+events:
+  - packet_id: the-lean-mcp-server-stops-windows-sub-agents-from-getting-the-slim-prompt
+    event:
+      type: note
+      ts: "2026-12-20T07:57:41Z"
+      host: doris
+      summary: |-
+        wrong PR number in the filed text

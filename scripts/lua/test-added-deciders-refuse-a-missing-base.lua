@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2241-f8jg
 --
 -- test-added-deciders-refuse-a-missing-base.lua — `git rev-parse --verify
@@ -38,8 +39,8 @@ for _, k in ipairs(OVERRIDES) do ENV[k] = "" end
 -- { family, path, marker the named unavailable-base path prints }
 local CASES = {
     { "lua", "scripts/lua/check-added-test-is-referenced.lua",      "unavailable — added-test" },
-    { "sh",  "scripts/check-arrival-routing.sh",                    "no-diff-base" },
-    { "sh",  "scripts/check-issue-citation-convention.sh",          "unavailable — added-citation" },
+    { "lua", "scripts/lua/check-arrival-routing.lua",               "no-diff-base" },
+    { "lua", "scripts/lua/check-issue-citation-convention.lua",     "unavailable — added-citation" },
     { "lua", "scripts/lua/check-sigpipe-verdict-pipelines-added.lua", "base-unavailable" },
     { "sh",  "scripts/preflight-fixtures-default-target.sh",        "base-ref-unavailable" },
     { "lua", "scripts/lua/check-added-fragments-parse.lua",         "unavailable — added-fragment" },

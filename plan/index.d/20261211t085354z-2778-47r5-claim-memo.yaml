@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: experts-placement-by-speed-agreement-probe
+    field: status
+    value: in_progress
+    ts: "2026-12-11T08:53:54Z"
+    host: memo
+events:
+  - packet_id: experts-placement-by-speed-agreement-probe
+    event: {type: claimed, ts: "2026-12-11T08:53:54Z", host: memo, summary: "claimed by memo on work/2778-47r5: probe record per (device, engine, model) keyed by driver+engine version, agreement-gated speed-ranked placement, opt-in probe runner (change local-experts-router-pipeline task 2.3, ZC-3); builds on #2307 and #2301"}

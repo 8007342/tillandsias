@@ -1,0 +1,28 @@
+packets:
+  - packet_id: freshness-inventory-counts-lua
+    order: 2900-88fw
+    title: "The freshness inventory counts .lua files"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: [port-freshness-inventory-to-lua]
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/freshness-inventory.lua
+      - scripts/lua/test-freshness-inventory.lua
+    verifiable_closure: "litmus:freshness-inventory-shape"
+    context: >-
+      The inventory counts .sh and .c under scripts/ but no .lua, so every port of a
+      shell script removes a component, and any stamp it carried, from coverage
+      (stamped/total) with no audit done. Measured 2026-12-16 on linux-next: 1315
+      tracked .lua files under scripts/ and lib/lua/, none carrying a stamp; the
+      record grammar has no `--` leader, so one could not be stamped today.
+      Decided by the coordinator (macuahuitl-fedora, 2026-12-16): count them, in a
+      small PR after the port (PR 2481). Coverage will drop once when this lands;
+      denominator_delta reports that as a change of scope.
+    exit_criteria:
+      - "Tracked .lua files under scripts/ and lib/lua/ are components."
+      - "A record after a Lua comment leader is read as a stamp."
+      - "An arm shows that adding an unstamped .lua lowers coverage."
+      - "An arm shows that a .lua with an old stamp gets a freshness-stale line. It counts as stamped, so it does not lower coverage."

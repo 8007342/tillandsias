@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-answer-age-and-verify-line
+    order: 2870-3339
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, expert-serve, freshness]
+    related: [2871-k7rd, 801-g9nn, 1947-pnst]
+    title: "every expert answer states how old its index is against the forge's HEAD (indexed_at, source_commit, days and commits behind, typed token when unknown) and carries one verify-with-deterministic-tooling line"
+    context: |
+      Operator row of 2026-12-14 (via coordinator macuahuitl-fedora): Local Experts freshness and honesty. Answers carry
+      source_commit and indexed_at but nothing says how far the served index trails HEAD, so an agent cannot tell a
+      fresh answer from one built weeks back. Split agreed with the coordinator and doris: memo takes timestamps (A),
+      the affordance line (B) and the refresh cadence (C, filed separately as 2871-k7rd); doris owns
+      blocked:spec-index:delta-identity-mismatch-at-chunk-1 and this row does not touch it.
+    next_action: "Freshness gains an always-serialized age {head_commit, days_behind, commits_behind} computed against the checkout root (git rev-list --count src..HEAD), typed unknown:* tokens when HEAD or the commit is unknown; the envelope and retrieve JSON gain a verify field from ONE constant"
+    exit_criteria:
+      - "an expert_serve answer and an experts_retrieve answer carry indexed_at, source_commit, age.days_behind, age.commits_behind and the verify line"
+      - "an unknown HEAD or source commit yields a typed unknown:* token, never an omitted field"
+    verifiable_closure: "fixture: a repo with the index two commits behind HEAD reports commits_behind 2; a non-repo root reports unknown:head-unresolved (negative control: an index at HEAD reports 0)"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: M. The affordance wording came from the coordinator and awaits the operator's OK before landing.
+    events:
+    - {type: filed, ts: "2026-12-14T21:55:02Z", host: memo, summary: "split from the coordinator's operator row of 2026-12-14; doris owns delta-identity-mismatch"}

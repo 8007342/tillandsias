@@ -245,6 +245,13 @@ pub fn pick_embed_model(embedding: &[String]) -> Option<String> {
 }
 
 impl EmbedAdmin for HttpAdmin {
+    fn unload(&self, model: &str) -> BoxFuture<'_, io::Result<()>> {
+        let body = serde_json::json!({ "model_name": model }).to_string();
+        Box::pin(async move {
+            self.call("POST", "/api/v1/unload", Some(&body)).await?;
+            Ok(())
+        })
+    }
     fn models_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>> {
         Box::pin(async move { self.call("GET", "/api/v1/models", None).await })
     }

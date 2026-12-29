@@ -1,0 +1,38 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: expert-capability-skew-step-flakes-under-concurrent-gates
+    order: 2762-4w2e
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [gate, build, tillandsias-plan]
+    related: [2755-qxiv, 2757-29dd, 2761-kb3f]
+    title: "the expert-capability behaviour-skew gate step reports rebuild-required when another gate runs concurrently on the host"
+    context: |
+      On memo 2026-12-10, ./build.sh --check failed at test-expert-capability-behaviour-skew.lua
+      (984-i4k2) case 1 "a current binary and its own checkout: none" with "rebuild-required":
+      twice on work/2757-29dd (#2245) and twice on work/2755-qxiv (#2250), each time while the
+      other worktree's gate was running at the same time. In every case the fixture passed 8/8
+      when run alone right after, the probe resolved the worktree's own target/release binary,
+      TILLANDSIAS_PLAN_BIN was unset, and every staged copy (target/release, policy-bin) carried
+      the build-id matching source-revision crates/tillandsias-plan. A watch on
+      crates/tillandsias-plan saw no file change during a gate run. #2245's third run and
+      #2251's first run passed the step with no concurrent gate. The coordinator's serial queue
+      gates were never red on it (run291 landed 15+ PRs through it).
+    next_action: >-
+      Find what two concurrent gates share (a toolbox-side cargo target or CARGO_TARGET_DIR, a
+      cached source-revision, a restaged policy-bin in the main clone, /tmp paths) that makes one
+      gate's probe see the other's binary or checkout; make the step isolate per worktree, or
+      refuse with why/remedy when a concurrent gate is detected.
+    exit_criteria:
+      - "Two ./build.sh --check runs in separate worktrees started together both pass the behaviour-skew step, or the step refuses up front naming the concurrent gate."
+    verifiable_closure: "scripts/lua/test-expert-capability-behaviour-skew.lua passes in two concurrent worktree gates"
+    unscoreable: "fixture-scored: two concurrent ./build.sh --check runs"
+    notes: |
+      size: S
+      evidence: memo 2026-12-10, worktrees wt-2757 and wt-2755-qxiv; PRs #2245, #2250, #2251
+    events:
+    - {type: filed, ts: "2026-12-10T17:24:39Z", host: memo, summary: "filed at the coordinator's request: environmental, concurrent-gate only; queue gates unaffected"}

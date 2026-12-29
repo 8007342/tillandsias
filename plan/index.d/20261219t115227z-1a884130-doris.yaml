@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: append-vs-origin-guard-always-skips-on-windows
+    field: status
+    value: completed
+    ts: "2026-12-19T11:52:27Z"
+    host: doris
+
+events:
+  - packet_id: append-vs-origin-guard-always-skips-on-windows
+    event:
+      type: completed
+      ts: "2026-12-19T11:52:27Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 53a2da46a test-append-vs-origin-fold.lua on native Windows ok, 15 arms
+  - packet_id: append-vs-origin-guard-always-skips-on-windows
+    event:
+      type: note
+      ts: "2026-12-19T11:52:27Z"
+      host: doris
+      summary: |-
+        The guard extracts trunk's plan on Windows and refuses a stale append.

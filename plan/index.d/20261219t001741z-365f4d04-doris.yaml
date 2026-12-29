@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: resources-now-mcp-tool
+    event:
+      type: progress
+      ts: "2026-12-19T00:17:41Z"
+      agent_id: windows-doris-claude-20261219t001741z
+      host: doris
+      summary: |-
+        gpu.status router_queue {waiting, models [{model, waiting, age_s}]}: chat turns waiting for a model slot. A finished turn's router.decision carries queue_depth, the turns still waiting for that model; the host keeps each router's last figure (32 at most), sums them per model, and after 15 minutes without one says null with a reason. No polling. It is the last figure told, not a live one. The full event outgrew the 2048-byte cap by 8 bytes, so class is capped at 20 characters instead of 32 (the longest label, delegate:TRANSCRIBE, has 19). Also adds the np=1, ngl 0 param-set vector for the linux-cuda 4B: test-router-decision-span.lua could not run on trunk since 2950-sviz landed. Red first: model-slots arm 8, two residency tests, two curated tests. Not seen in a live forge. All probe-visible fields of this order are now in gpu.status except a need for studio.key_footage.

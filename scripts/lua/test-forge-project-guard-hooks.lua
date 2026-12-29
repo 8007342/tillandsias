@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:969-nhh7, order:1083-gzqj, order:1446-xqi6, order:2355-ncuh, spec:forge-environment-discoverability
 --
 -- test-forge-project-guard-hooks.lua — the forge installs the project's guard hooks

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1130-i6xj, order:1570-g4rx, order:2118-9awa, order:2400-prg4, spec:ci-release
 --
 -- test-portability-idioms.lua — the closure fixture for 1130-i6xj. Ported from
@@ -84,11 +85,11 @@ end
 -- Subject moved from the retired diagnose-macos-provision.sh:159 (2758-8dkc). The
 -- arm first proves the line still carries the chain, so a drift cannot turn the
 -- control into an absence check that passes on anything.
-local CHAIN_FILE, CHAIN_LINE = "scripts/claim-ledger-node.sh", 168
+local CHAIN_FILE, CHAIN_LINE = "scripts/build-forge-plan-bin.sh", 64
 local chain_src = text.lines(fs.read(CHAIN_FILE))[CHAIN_LINE] or ""
 T:arm("NEGATIVE CONTROL: the control's subject line still carries a same-line stat fallback chain",
     chain_src:find("stat -c", 1, true) and chain_src:find("|| stat -f", 1, true), CHAIN_FILE .. ":" .. CHAIN_LINE .. " moved: " .. chain_src)
-T:arm("NEGATIVE CONTROL: same-line fallback chains not flagged", not has(OUT, "claim-ledger-node.sh:" .. CHAIN_LINE),
+T:arm("NEGATIVE CONTROL: same-line fallback chains not flagged", not has(OUT, "build-forge-plan-bin.sh:" .. CHAIN_LINE),
     "flagged a correct same-line GNU-first fallback chain")
 -- Anchored on file:line, not the bare name: every stat -c hit's ADVICE names litmus-stdlib.sh.
 T:arm("NEGATIVE CONTROL: fallbacks across a line continuation not flagged",
@@ -106,6 +107,21 @@ fs.write(W.rel .. "/dialect/scripts/bare-idiom.sh", '#!/usr/bin/env bash\nsed -'
 local _, o1, e1 = run_guard(W.abs .. "/dialect")
 T:arm("DIALECT BRANCH control: a bare idiom with no nearby probe IS still flagged (constructed tree)",
     matches(o1 .. e1, "bare%-idiom%.sh:%d+"), "the window is swallowing unguarded code")
+
+-- LUA ARGV touch -d (coordinator ruling 2026-12-11): the shell scan never read a Lua
+-- fixture's argv table, so a bare-date touch -d reddened every darwin gate unseen.
+-- Assembled at runtime so this file carries no literal the pass would flag.
+local TD, TT = "-" .. "d", "-" .. "t"
+fs.mkdir(W.rel .. "/luaargv/scripts/lua")
+fs.write(W.rel .. "/luaargv/scripts/lua/dq.lua", 'T:must{ "touch", "' .. TD .. '", "2020-01-01", p }\n')
+fs.write(W.rel .. "/luaargv/scripts/lua/sq.lua", "T:must{ 'touch', '" .. TD .. "', '2020-01-01', p }\n")
+fs.write(W.rel .. "/luaargv/scripts/lua/ok.lua",
+    'if T:run{ "touch", "' .. TD .. '", "-1 hour", p }.code ~= 0 then T:must{ "touch", "' .. TT .. '", "200001010000", p } end\n'
+    .. 'T:must{ "touch", "' .. TD .. '", "2001-01-01T00:00:00Z", p }\n')
+local _, ol, el = run_guard(W.abs .. "/luaargv")
+T:arm("LUA ARGV: a double-quoted bare-date touch -d in a Lua table IS flagged", matches(ol .. el, "scripts/lua/dq%.lua:1:"), el)
+T:arm("LUA ARGV: a single-quoted bare-date touch -d in a Lua table IS flagged", matches(ol .. el, "scripts/lua/sq%.lua:1:"), el)
+T:arm("LUA ARGV control: a same-line -t fallback and a full ISO stamp are not flagged", not matches(ol .. el, "scripts/lua/ok%.lua:"), el)
 
 -- COUNTERPART COMPLETENESS: `date -j` is the BSD parse form; an incomplete counterpart list
 -- accuses working code.

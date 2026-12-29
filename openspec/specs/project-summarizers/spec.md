@@ -2,7 +2,11 @@
 
 ## Status
 
-active
+obsolete
+
+(Withdrawn by order 2114-sdj6: every shipped summarizer and its fixtures were deleted, and the
+change `withdraw-shipped-project-summarizers` REMOVES the three requirements below; it is not yet
+archived. Nothing in code implements this spec any more. 2782-rqyr.)
 
 ## Overview
 
@@ -112,33 +116,6 @@ All summarizers MUST be standalone shell scripts with no external runtime depend
 - **THEN** it can invoke summarizers without spawning external containers
 - **AND** performance is acceptable for real-time regeneration
 
-### Requirement: README dispatcher orchestrates all summarizers
-<!-- req-id: 25267081 -->
-
-A master dispatcher script MUST invoke the appropriate summarizers based on project type detection.
-
-#### Scenario: Auto-detection of project type
-- **WHEN** `scripts/regenerate-readme.sh` runs in a project directory
-- **THEN** it auto-detects the project type by checking for manifest files:
-  - Presence of `Cargo.toml` → Rust
-  - Presence of `go.mod` → Go
-  - Presence of `package.json` → Node.js
-  - Presence of `pom.xml` → Maven
-  - Presence of `build.gradle` or `build.gradle.kts` → Gradle
-  - Presence of `pubspec.yaml` → Flutter
-  - Multiple manifests → multi-language project (e.g., Rust + Node.js)
-
-#### Scenario: Dispatcher runs appropriate summarizers
-- **WHEN** a multi-language project is detected
-- **THEN** the dispatcher runs all applicable summarizers
-- **AND** aggregates the results into a single README
-- **AND** includes a "Technologies" section listing all detected languages
-
-#### Scenario: Dispatcher handles unknown project types
-- **WHEN** no manifest files are detected
-- **THEN** the dispatcher outputs a minimal README template
-- **AND** warns: "No manifest detected; README is a template — please customize manually"
-
 ## Litmus Tests
 
 ### Test: Deterministic JSON output from all summarizers
@@ -155,26 +132,12 @@ A master dispatcher script MUST invoke the appropriate summarizers based on proj
 - **Pass**: Graceful error handling; exit codes correct; error message clear
 - **Fail**: Crash, exit 0 on missing file, or garbled error output
 
-### Test: Multi-language project aggregation
-- **Setup**: Create project with both Cargo.toml AND package.json
-- **Action**: Run `scripts/regenerate-readme.sh`
-- **Signal**: README includes both Rust and Node.js metadata
-- **Pass**: Both summarizers invoked; results aggregated; "Technologies" section lists both; no data loss
-- **Fail**: Only one language detected, or aggregation skips second language
-
 ### Test: Cargo summarizer extracts correct fields
 - **Setup**: Create Rust project with name, version, description, dependencies
 - **Action**: Run summarize-cargo.sh; parse JSON
 - **Signal**: Extract fields: `name`, `version`, `description`, `dependencies_count`, `main_entry`
 - **Pass**: All fields present and correct; dependencies_count matches manifest
 - **Fail**: Fields missing or incorrect values
-
-### Test: Unknown project type fallback
-- **Setup**: Create directory with no manifests (Cargo.toml, package.json, go.mod, etc.)
-- **Action**: Run `scripts/regenerate-readme.sh`
-- **Signal**: Output includes warning and template README
-- **Pass**: Warning message emitted; template README created; user can customize; exit code 0
-- **Fail**: Error exit code, template not created, or warning suppressed
 
 ## Implementation Notes
 

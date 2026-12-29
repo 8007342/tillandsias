@@ -1,0 +1,22 @@
+packets:
+  - packet_id: e2e-step2-linux-sh-ported-to-lua
+    order: 2783-xzrz
+    status: ready
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, smoke, e2e]
+    estimated_hours: 2
+    observed_by: lenovinha
+    unscoreable: "unpinnable-until-the-guard-exists: the future pin is litmus:e2e-step2-linux-shape (openspec/litmus-tests/litmus-e2e-step2-linux-shape.yaml), running scripts/lua/test-e2e-step2-linux.lua; both are written in the closing commit"
+    owned_files: [scripts/e2e-step2-linux.sh, scripts/lua/e2e-step2-linux.lua, scripts/lua/test-e2e-step2-linux.lua, skills/build-install-and-smoke-test-e2e/SKILL.md, run_smoke.sh, scripts/portability/pipe-site-floor.txt]
+    title: |
+      Port scripts/e2e-step2-linux.sh (the Linux smoke's step-2 destroy path) to scripts/lua/e2e-step2-linux.lua with a hermetic stub fixture, repoint the smoke skill, and delete the .sh
+    context: |
+      Debt-drain lane, coordinator macuahuitl-fedora. The .sh has one live caller, skills/build-install-and-smoke-test-e2e/SKILL.md ("Prefer scripts/e2e-step2-linux.sh"), and no fixture. It sequences: substrate reset --apply under the build-install-smoke-e2e lock, reset --verify, clear-vault-host-credentials.sh (best effort), probe-credential-cold-state.lua (best effort), the straggler probe (must pass), and a models-kept line. Its six tee pipes read verdicts through PIPESTATUS.
+    exit_criteria:
+      - the Lua writes the same log files in the log dir and fails on a red reset, a red verify or a red straggler probe, naming which
+      - a red credential clear or cold-state probe is reported and does not fail the run
+      - the fixture runs it against stub plan and clear-credentials binaries, never a real store; each fail-path arm is red with its branch removed
+      - the skill calls the Lua; scripts/e2e-step2-linux.sh is deleted

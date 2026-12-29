@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- preflight: gate-only — runs scripts/cycle-metrics.sh's reporting path ~10 times, each a full ledger fold (the .sh measured 25 s uncapped on yoga 2026-09-29)
 -- @env PATH HOME
 -- @trace order:1119-6wn6, order:2150-vf2v, order:1437-gbwi
@@ -31,6 +32,9 @@ local T = fixture.new("token-instrument")
 local ROOT = fixture.repo_root()
 local CM = "scripts/cycle-metrics.sh"
 local BASH = fixture.which("bash")
+local PLAN_ABS = fixture.plan_binary()
+if PLAN_ABS == "" then T:refuse("no-plan-binary", "metrics-emit needs a tillandsias-plan (2804-rvnj)") end
+if not fixture.is_abs(PLAN_ABS) then PLAN_ABS = fixture.repo_root() .. "/" .. PLAN_ABS:gsub("^%./", "") end
 
 local pass, fail = 0, 0
 local function ok(s) out.line("ok:   " .. s); pass = pass + 1 end
@@ -59,7 +63,7 @@ local function env(extra)
     return e
 end
 local function emit(...)
-    local argv = { BASH, CM, "--emit-tokens", ... }
+    local argv = { PLAN_ABS, "metrics-emit", "tokens", ... }
     argv.cwd, argv.env, argv.timeout_ms = ROOT, env{ TILLANDSIAS_TOKENS_LOG = LOG }, 120000
     return T:run(argv).code
 end
@@ -174,7 +178,7 @@ if has(o, "main_ctx=0", "main_ctx_cumulative=900000") then ok("a cumulative atte
 else bad("main_ctx and main_ctx_cumulative are not distinguishable in the line: " .. o) end
 
 -- 7. The instrument cannot take down the cycle it measures: an unwritable log exits 0.
-local r7 = T:run{ BASH, CM, "--emit-tokens", "host=h", "cycle=x", "subagent_tokens=1", cwd = ROOT, timeout_ms = 60000,
+local r7 = T:run{ PLAN_ABS, "metrics-emit", "tokens", "host=h", "cycle=x", "subagent_tokens=1", cwd = ROOT, timeout_ms = 60000,
     env = env{ TILLANDSIAS_TOKENS_LOG = "/proc/cannot/exist/tokens.jsonl" } }
 if r7.code == 0 then ok("an unwritable log still exits 0 (best-effort; an instrument must not break the cycle)")
 else bad("--emit-tokens failed on an unwritable log — a metrics path can now take down a cycle") end

@@ -109,83 +109,19 @@ podman image exists tillandsias-forge:v0.1.37.25 && echo "Found" || echo "Not fo
 
 ## Staleness Detection and Rebuild
 
-### How Tillandsias Detects Stale Images
+The version tag does not decide whether an image is rebuilt. Its content does.
 
-**Scenario**: Binary updated from v0.1.37.25 → v0.1.37.26
+For each image, Tillandsias computes a digest of the files and build arguments that go into it, and compares that with the `io.tillandsias.image.source-digest` label on the images in the store:
 
-```rust
-// In src-tauri/src/init.rs or handlers.rs
-// @trace spec:init-command, spec:user-runtime-lifecycle
+| The store has | Tillandsias |
+|---|---|
+| An image with that digest and the current tags | Skips it |
+| An image with that digest, but a tag is missing or stale | Only moves the tags |
+| No image with that digest | Builds that image |
 
-fn is_image_stale(image_type: &str) -> bool {
-    let current_version = env!("TILLANDSIAS_FULL_VERSION");
-    let image_tag = format!("tillandsias-{}:v{}", image_type, current_version);
-    
-    // Check if image with CURRENT version exists
-    match podman_image_exists(&image_tag) {
-        Ok(true) => {
-            // Image exists AND matches current binary version → NOT stale
-            false
-        }
-        _ => {
-            // Image missing OR version doesn't match → STALE
-            true
-        }
-    }
-}
+So a new version with unchanged content builds nothing, and images are decided one by one. `forge` also depends on `forge-base`, and `chromium-framework` on `chromium-core`: a change in the base rebuilds both.
 
-// On tray startup:
-if is_image_stale("forge") || is_image_stale("git") || is_image_stale("proxy") {
-    // Rebuild all images
-    run_init_sequence().await?;
-}
-```
-
-### Staleness Check Flow
-```
-Tray startup
-    ↓
-For each image type (proxy, git, forge, inference, chromium-core, chromium-framework):
-    ↓
-    Query: podman image inspect tillandsias-<type>:v<CURRENT_VERSION>
-    ↓
-    If image found AND tag matches:
-        → Image is FRESH, skip rebuild
-    Else:
-        → Image is STALE, mark for rebuild
-    ↓
-If any image marked STALE:
-    → Run full init sequence (rebuilds all images)
-    → Remove old images (optional: to save space)
-Else:
-    → Reuse cached images, startup completes in <3s
-```
-
-### Multi-Image Atomicity
-**Important**: If ANY image is stale, ALL images are rebuilt (not individually). This ensures consistency: all images have the same version tag, no mismatches.
-
-```bash
-# Example: After binary update from v25 to v26
-
-# Check current state
-podman images | grep tillandsias
-# tillandsias-forge:v0.1.37.25
-# tillandsias-git:v0.1.37.25
-# tillandsias-proxy:v0.1.37.25
-# (inference, chromium-* also at v25)
-
-# Tray starts with binary v0.1.37.26
-# Detects: tillandsias-forge:v0.1.37.26 does NOT exist
-
-# Action: Rebuild all
-podman rmi tillandsias-*:v0.1.37.25  (remove old)
-# ... build new images ...
-podman build -t tillandsias-forge:v0.1.37.26 .
-podman build -t tillandsias-git:v0.1.37.26 .
-# ... etc ...
-
-# Result: All images now at v26
-```
+Source: `decide_image_build` in `crates/tillandsias-core/src/image_builder.rs` and `run_init` in `crates/tillandsias-headless/src/main.rs`.
 
 ## Image Build Sources
 

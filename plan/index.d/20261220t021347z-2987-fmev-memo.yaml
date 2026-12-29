@@ -1,0 +1,22 @@
+packets:
+  - packet_id: headless-prompt-exit-code-host-codes-and-json
+    order: 2987-fmev
+    status: ready
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [headless, forge, opencode, harness]
+    verifiable_closure: "litmus:headless-prompt-exit-code-passthrough"
+    related: [2985-5hq4, 2980-spf4]
+    title: "exit passthrough follow-up: podman 125/126/127 map to 1; json delegated runs pass the container code through"
+    context: |
+      Gaps left by #2653 (2985-5hq4), coordinator ruling 2026-12-19: (a) podman's own 125/126/127 are host-side
+      failures and map to exit 1, keeping podman's code visible in the existing error text (no new line); (b) runs
+      with TILLANDSIAS_AGENT_RESULT_FORMAT=json take their own report path and still exit 1; they must exit with the
+      same passthrough code.
+    next_action: "After #2653 lands: extend prompt_lane_exit_code and its litmus arms with 125/126/127 -> 1 and the json path."
+    events:
+    - {type: filed, ts: "2026-12-20T02:13:47Z", host: memo, summary: "exit passthrough follow-up: podman host codes and json path"}

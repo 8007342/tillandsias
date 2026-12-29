@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: proc-run-truncation-is-an-error
+    order: 2800-b8st
+    title: "p1: proc.run captures truncated at 8 MiB pass silently; make truncation an error by default and audit callers"
+    status: ready
+    priority: p1
+    owner_host: any
+    pickup_role: any
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    verifiable_closure: "litmus:proc-run-truncation-refuses"
+    context: |
+      Filed at macuahuitl-fedora's request (2026-12-11). proc.run in the script-run door caps a capture at 8 MiB
+      (8388608 bytes), sets r.truncated = true and nothing else: status exited, code 0. Measured on yoga
+      2026-12-11 (2800-fxsm, #2332): the first draft of check-issue-citation-convention.lua read a 9.6 MB
+      git diff against origin/linux-next~200 and reported 908 violations where the streamed .sh said 979.
+      It was a well-formed, smaller number. A gate or hook decider reading git diff, log or ls-tree over a
+      large range can therefore pass while judging only part of its input.
+    exit_criteria:
+      - "proc.run (and common.proc) treat a capture over the cap as an error by default (a typed refusal, not a truncated string); a caller that wants only a bounded tail opts in by name"
+      - "Every gate and hook decider calling proc.run on git diff, log or ls-tree is audited; each either cannot exceed the cap by construction, splits its read, or opts in with a stated reason"
+      - "A fixture produces output just over the cap and asserts the default refuses, and that the opt-in returns the truncated read with truncated=true"
+    next_action: "yoga takes this next: read the cap in tillandsias_exec and the Lua proc bindings (lua_process.rs, lua_predicate.rs), then grep scripts/lua and lib/lua for proc.run callers"

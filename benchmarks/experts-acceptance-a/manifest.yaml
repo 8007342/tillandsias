@@ -1,0 +1,76 @@
+# @trace order:2778-2fby, order:2778-66qw, spec:expert-serve-grounded-pipeline
+#
+# FROZEN task set and pass margins for acceptance (a) of openspec change
+# local-experts-router-pipeline (task 3.2, ZC-6a), committed BEFORE any arm
+# runs (coordinator ruling 2778-66qw). Verified by
+# `scripts/lua/experts-acceptance-a.lua verify-hashes` and the litmus
+# litmus:experts-acceptance-a-frozen-set.
+#
+# task sha256 = sha256 over "<relpath>\0<sha256(file bytes)>\n" for every
+#               file under tasks/<id>/, relpaths in byte order
+# set sha256  = sha256 over "<id> <task sha256>\n", ids in byte order
+# Any change to a task (prompt, starter, test, reference, task.yaml) changes
+# the set's hash; a changed set needs a new freeze row before any arm runs.
+
+frozen_by: "order 2778-2fby (memo), 2026-12-11"
+set_sha256: 260a7e8e76b309a9dafcc4bc670aeedf2e4061cc0b9cf29879c1f4d675b762dd
+
+tasks:
+  - {id: conv-litmus-negative-control, kind: convention, experts_should_help: true,  sha256: c59199024184433e73321851183357fb6c189ff24d05228a019b40b6a579bc22}
+  - {id: conv-names-not-ips,           kind: convention, experts_should_help: true,  sha256: d8213983294197e6952e69d79d94d225b7a29c98af3edcb92ddcdaba78234ac0}
+  - {id: conv-plan-fragment,           kind: convention, experts_should_help: true,  sha256: f8b6d675924e6e5a68435a1696a3765fee9cbd34c534b9e3ad5d5246434389ee}
+  - {id: conv-proc-run-timeout,        kind: convention, experts_should_help: true,  sha256: 7ed376f571ef5dd17068cfa45564cb78173b3b1e1e4a43be8e971e06b858c5ed}
+  - {id: conv-refusal-affordance,      kind: convention, experts_should_help: true,  sha256: 3fd660fdd87cc2ac1e65a055cdf49d330a9fd7ede3491321238faf46796ca075}
+  - {id: conv-trace-annotation,        kind: convention, experts_should_help: true,  sha256: 24563e0e373f6a3c8cb143f4774952d36fa350df2b02543473c8dada2d1cb161}
+  - {id: conv-verdict-grammar,         kind: convention, experts_should_help: true,  sha256: b6ac78c7e48efe99c3327e9c033baccb6d6ac21e29c8519ff93745fa6af68732}
+  - {id: conv-waiver-trailer,          kind: convention, experts_should_help: true,  sha256: 6e82662b39476c9fab1e849809bfe3f505228dc34387d1600ba3e96b55060126}
+  - {id: ctl-brackets,                 kind: control,    experts_should_help: false, sha256: 7491cc0f9bd478c333428dce85527bae49730564efd2661f6027dcf5d77d2c8d}
+  - {id: ctl-rle,                      kind: control,    experts_should_help: false, sha256: 69d751d487933d4af2d82cd8b53573e40c9b07ae47cf1a0adadf1ee06d659a98}
+  - {id: ctl-roman,                    kind: control,    experts_should_help: false, sha256: 3edd9e9f56c78f8c1c83ecceb42d47e24d9f5e9ac46c8f3431b478b7944f359a}
+  - {id: ctl-topk,                     kind: control,    experts_should_help: false, sha256: 7d29b628acbe9662b74dcc3656ae8bb4a76c8958feb5adc20f66bc56f3c8e3ec}
+
+# How a task is judged: `<plan-bin> script run test.lua` in a fresh work dir
+# (cwd and TILLANDSIAS_REPO_ROOT = the work dir); PASS = exit 0 and an `ok:`
+# first line. tests/test.lua is copied in AFTER the answer is applied, and an
+# answer may only write the task's `editable` paths.
+test_command: "<plan-bin> script run test.lua"
+
+# How the references stay hidden: a model's request carries prompt.txt and the
+# starter/ files only; `run` mode never reads reference/ or tests/ into a
+# request; only verify-red-green and the fake endpoint (a test double, never
+# used by a live arm) read reference/. A forge running a live arm mounts the
+# work dirs and the runner, not this directory.
+
+run_protocol:
+  - "one run per arm, temperature 0, seed 0, no reruns, no prompt edits between arms"
+  - "alone and experts use the SAME tiny model and the SAME request bytes; they differ only in whether the endpoint grounds with Experts"
+  - "larger = a larger local model alone, same request bytes"
+  - "all three arms on one host, back to back, against this set_sha256"
+
+margins:
+  # n = 12 (8 convention, 4 control). Every comparison counts passes.
+  rules:
+    - id: M1-beats-alone
+      rule: "experts_pass >= alone_pass + 2"
+      why: "one task is a single flip of a single greedy run on a 12-task set; 2 is the smallest lead one flip cannot produce"
+    - id: M2-near-larger
+      rule: "experts_pass >= ceil(0.8 * larger_pass)"
+      why: "the change claims Experts close most of the gap to a bigger model (design: 'closes part of the gap to arm 3'); 80% of its passes makes 'most' checkable"
+    - id: M3-controls-not-hurt
+      rule: "experts_control_pass >= alone_control_pass - 1"
+      why: "on the 4 generic controls Experts should not matter; losing 2 or more means the grounding context crowds out plain coding"
+  verdict:
+    pass: "M1 and M2 and M3 all hold"
+    inconclusive: "larger_pass <= alone_pass (the set does not separate the models), or any arm has more than 3 request-level errors that are not timeouts (the run, not the model, failed) — rerun is a NEW freeze row, not a retry"
+    fail: "otherwise"
+  ties: "'>=' counts equality as meeting the bar, so M1 needs a strict 2-task lead and a tie with alone fails M1; M2's ceil means 0.8 * 7 = 5.6 needs 6"
+  timeouts: "a request that hits request_timeout_s (300 s) or a test that hits test_timeout_s (30 s) is a FAIL for that task in that arm, recorded timed_out=true; it is not rerun and not excluded from n"
+
+guard_rules:
+  # From 2772-mp9f's benchmark rules; enforced by `experts-acceptance-a.lua run`
+  # where the runner can see them, and by the serving launcher otherwise.
+  - "one benchmark agent per host: run holds target/plan-scratch/experts-acceptance-a/host.lock and refuses while it is held"
+  - "the arm's model server runs under a --memory cap; run refuses without --memory-cap"
+  - "unload on exit: the launcher unloads the arm's model when the arm ends; run prints the reminder and releases the lock even when an arm raises"
+  - "never the 780M: memo's iGPU serves the main model; run refuses --device naming 780M or gfx1103"
+  - "endpoints by name (e.g. http://localhost:13306/v1, the router), never a numeric address; run refuses one"

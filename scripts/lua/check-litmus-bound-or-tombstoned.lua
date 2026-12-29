@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2736-8vbc, spec:ci-release
 --
 -- check-litmus-bound-or-tombstoned.lua — every litmus file is either BOUND (its
@@ -25,8 +26,6 @@ local MIN_FILES = 650
 -- only SHRINKS: an entry whose file now passes, or no longer exists, is itself
 -- a violation, so a fix must delete its line here.
 local CARRIED = {
-    ["litmus-ca-ephemeral.yaml"] = true,
-    ["litmus-mount-cleanup.yaml"] = true,
     ["litmus-publish-local-e2e.yaml"] = true,
 }
 

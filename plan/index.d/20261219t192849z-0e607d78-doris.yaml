@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lua-fixtures-that-still-fail-on-native-windows-by-cause
+    field: next_action
+    value: |-
+      give each fixture that needs a unix-only feature a named skip, then take the stub and /tmp groups
+
+      PARTIAL SWEEP by doris, 2026-12-19, trunk cf455db58: 69 landed Lua ports on native Windows, 53 pass, 16 fail; the same 69 on Linux, 67 pass. Fixtures naming build.sh, the preflight or WSL were left out. Failing on Windows: litmus-bindings (scratch.declare refuses /tmp), ledger-node-claim-resolution 12b, keyring-fixtures-use-a-private-bus, local-delegate (no-endpoint), loop-status-append-input 4-5 (backslash paths), litmus-fake-podman-hermetic (over 150 s), plan-field-get (fixed in PR 2613), promote-stable-evidence-gate Z arms, release-tier-timer-render 8-10, pre-push-work-ref-lane (over 150 s; code 3840, see 2371-r2v9), repeat-model-flag 1-3, sidecar-arch-derivation 4-6, project-info-grep-code-recall (over 150 s), spec-index-repo-relative-rung, squid-supervisor 3-5, smoke-agent-watch. The timeouts were seen with three fixtures at once and a Linux run alongside, so retime them alone.
+
+      FIXED in the PR for work/2974-q53a, doris, 2026-12-19: 15 of the 16 above now pass on native Windows or name their skip (plan-field-get is PR 2613). The three timeouts were load and pass alone in 106-163 s. Common causes, for the next fixtures: (1) Git's bin/bash.exe is a launcher that puts /usr/bin back in front of PATH and reports a child killed by SIGSEGV as 0; use fixture.direct_shell() when a stub replaces a real tool. (2) Inside a shell, a PATH built from C:/x splits at the colon; use D="$(cd "$1" && pwd)". (3) Links to tools are copies; write wrappers. (4) A killed process reads exited, code 1. LEFT: the same D="$1" pattern in capability-row-check, cloudflare-login, codex-device-auth, codex-oauth-harvest, credential-channel-affordances, harness-rollback, openspec-pin, pre-receive-yaml-gate, smoke-consecutive-lanes and others, which may pass without reaching their stubs; then the sweep over all fixtures.
+
+      SECOND SWEEP, doris, 2026-12-19: 138 more fixtures on native Windows, 21 not passing. Fixed or given a named skip in the second PR: 12 of them, plus ten that put stubs on PATH from C:/x. Two were product faults: metrics-emit wrote the checkout path unescaped, so every timing record with a Windows root was invalid JSON; validate-traces dropped the line number after a drive path. kit which() never searched a C:/x directory, so an absence arm there passed without looking. New kit probes: makes_links(), keeps_modes(). LEFT: ssh-lane-refuses-when-unwired (root from pwd -P; runs cargo), archiver-concurrent-check (over 150 s), cloudflare-login (C:/x on PATH; needs a headless build); harness-byte-cheap (fixed, checked on Linux only) and the two uninstall fixtures, not run natively: check that their stubs are reached BEFORE running them; capability-manifest-guard looks for its binary without .exe; about 700 fixtures not yet swept, 194 of them naming build.sh, preflight, wsl or an installer.
+
+      THIRD SWEEP, doris, 2026-12-19: 135 more, 23 not passing. Sixteen of them now pass or name their skip and four were only slow (over 150 s). Product faults: jq.exe writes CRLF, so plan_status ignored detail=true on Windows and cycle-metrics.sh differed from its Lua port; kit which() found nothing on a native C:\x;C:\y PATH; the cross-branch claim check takes 2.5 minutes (2982-uq5h), which times out blocking-counts-epic and slows both select-work-batch fixtures. studio-tina, tillandsias-cache and -impact say what they lack (podman, python3).
+    ts: "2026-12-19T19:28:49Z"
+    host: doris

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2705-s9pv
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
@@ -20,7 +21,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("plan-rebuild-remedy-fixture")
 local ROOT = fixture.repo_root()
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+local PLAN = fixture.named_plan_binary() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
 if PLAN == nil or PLAN == "" then PLAN = fixture.plan_binary() end
 if PLAN == "" then T:skip("no-plan-binary") end
 local BASH = fixture.which("bash") or "/bin/bash"

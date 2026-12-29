@@ -209,11 +209,15 @@ If your build of Fedora-minimal isn't shipping a SELinux policy at all, run with
 
 ## GPU / WSLg
 
-WSLg ships an `/usr/lib/wsl` library overlay and `/dev/dxg` para-virtualised GPU device. Chromium picks these up automatically. Tested working flags:
+WSLg ships an `/usr/lib/wsl` library overlay and `/dev/dxg` para-virtualised GPU device. The GPU path for a Linux Chromium is Mesa's `d3d12` OpenGL driver, reached through ANGLE's OpenGL backend:
 
 ```bash
---use-gl=egl --use-angle=d3d11
+--use-gl=angle --use-angle=gl
 ```
+
+These flags have not been measured on a Tillandsias host yet; check the renderer in `chrome://gpu`.
+
+ANGLE's Direct3D 11 backend exists only on Windows. On Linux, which includes WSL2, ANGLE has desktop OpenGL and Vulkan backends, so `--use-angle=d3d11` (Windows-only) does not select the GPU there. Source: the platform table in [ANGLE's README](https://chromium.googlesource.com/angle/angle/+/HEAD/README.md), read 2026-12-20.
 
 Headless rendering on a host without WSLg or without a vGPU driver falls back to software rendering (slower, no crash). To force software rendering for reproducibility:
 

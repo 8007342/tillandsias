@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: linux-cuda-turn-knobs-step-0-thinking-ladder
+    field: context
+    value: 'operator via coordinator 2026-12-16; sourced research. Supersedes the first, unsourced 1024/8192 values (cancelled by the operator before any push). Every load flag and request field verified against llama.cpp b12973 and lemond 2026.50.5 (file:line in the PR). Stacked on #2472 (2891-v9mr).'
+    ts: "2026-12-17T07:22:23Z"
+    host: memo
+    replaces_sha256: "60e290d4f03f7d791a6ae0156344d3f1f98fdcbd71884be643bc65f66a3577a2"

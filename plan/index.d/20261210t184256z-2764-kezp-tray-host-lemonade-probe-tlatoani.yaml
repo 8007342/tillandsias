@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with slice 2 of 2764-kezp.
+events:
+  - packet_id: macos-local-experts-out-of-the-box
+    event:
+      type: note
+      ts: "2026-12-10T18:42:56Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        slice 2: with the relay off, the macOS tray no longer stays silent on guest Ready. It probes its Lemonade (a 1 s loopback connect to the relay upstream, no request sent; installed = a lemonade-server/lemonade binary on PATH or /Applications/Lemonade*.app, a file-system look that is a heuristic and says so) and sends the new trailing control-wire variant LemonadeHostState { reason } (index 43, vsock-only, IssueAck). The guest accepts only relay-off / lemonade-not-running / lemonade-not-installed (anything else is ignored and changes nothing) and VM-guest forges launched after it carry that reason instead of the default relay-off. The #1747 dark default is unchanged: no lane, credential or forwarder is armed. Pinned by the_host_reason_names_the_macs_lemonade_state (tray) and the_trays_host_reason_reaches_the_forge_and_free_text_does_not (guest; red under a mutant that accepts any value). Open: (a) as a separate draft PR; the live proof is the next non-destructive darwin smoke.

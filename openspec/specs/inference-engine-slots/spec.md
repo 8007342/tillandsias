@@ -245,8 +245,6 @@ absolute:
 - **WHEN** the registered sidecar stops responding
 - **THEN** the route MUST fail closed with an error
 - **AND** forge launch MUST be unaffected, per `spec:async-inference-launch`
-- **AND** `spec:inference-policy-router` MUST advance to the next candidate in
-  the chain
 
 #### Scenario: Registration is ephemeral
 - **WHEN** the Tillandsias application exits
@@ -291,8 +289,7 @@ be stopped per `spec:inference-container`; host-native sidecars MUST be
 terminated or de-registered such that no listening socket remains.
 
 A slot that fails readiness MUST NOT block forge launch. It MUST log a
-DEGRADED condition and allow `spec:inference-policy-router` to advance the
-fallback chain.
+DEGRADED condition.
 
 @trace spec:inference-engine-slots
 

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-models-role-map-live-arms-hermetic
+    order: 2919-pccf
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, litmus, flake, linux]
+    owned_files:
+      - scripts/lua/test-local-models-role-map.lua
+    verifiable_closure: "litmus:local-models-role-map"
+    title: "test-local-models-role-map live arms (14 DOWNSIZED) are hermetic: no inherited router env, no unchecked random ports, no fake-lemond start race"
+    context: |
+      coordinator 2026-12-17; flake evicted yoga #2491 twice. Arm 14 DOWNSIZED went red twice on macuahuitl's land queue
+      (run 350) on an identical tree; yoga 3/3 green. The live arms start a fake lemond and the router on
+      time-derived random ports (21000+now%14000, overlapping the 32768+ ephemeral range) with no free-port check,
+      curl the router before the fake is known to listen, and inherit the caller's OPENCODE_ROUTER_*,
+      TILLANDSIAS_LEMONADE_TRANSPORT, TILLANDSIAS_ROUTER_TUNINGS_DIR and TMPDIR (shared /tmp/opencode-router-cloud.txt).
+    next_action: "run.sh scrubs env (env -i) and pins every router input to scratch; ports picked free and retried; router started only after the fake answers; control arm: same verdict under a poisoned big-GPU host env and a tiny one."
+    exit_criteria:
+      - "the arm assertions are unchanged; the live arms pass under parallel CPU load and with a poisoned host env"
+      - "control: identical verdict under a fake 24 GB nvidia-smi / leaked router env host and a clean tiny host"
+    events:
+    - {type: filed, ts: "2026-12-17T07:44:27Z", host: memo, summary: "coordinator 2026-12-17; flake evicted yoga #2491 twice"}
+    - {type: claim, ts: "2026-12-17T07:44:27Z", host: memo, summary: "claimed by memo at filing"}

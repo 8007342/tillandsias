@@ -1,0 +1,44 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo on the coordinator's relay of the operator direction 2026-12-10:
+# Local Experts work out of the box in every forge lane.
+packets:
+  - packet_id: local-experts-reachable-in-every-forge-lane
+    order: 2763-q2jq
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, forge, mcp, router]
+    related: [2677-iicq, 2575-lmxd, 2693-masq, 2761-kb3f]
+    title: "every forge lane's agent gets forge-plan's experts_retrieve, proven per lane; the Local Router agents may call it"
+    context: |
+      Operator direction 2026-12-10 (relayed by the coordinator): Local Experts must work out of
+      the box in every forge lane, for agents on cloud models (Claude, Codex, OpenCode,
+      Antigravity, Copilot) and for Local Models. All five config overlays register the
+      forge-plan MCP, but nothing shows per lane that the agent actually gets experts_retrieve.
+      And opencode's lemon-coder and lemon-delegate have forge-plan_spec_answer and
+      forge-plan_methodology_ask on but not forge-plan_experts_retrieve: 2575-lmxd
+      (fcec0bd94, 2026-12-04) wired them three days before experts_retrieve existed
+      (cf6d44424, 2677-iicq, 2026-12-07), so the gap is chronology, not a decision.
+    next_action: >-
+      One litmus that, per lane overlay as the image installs it, resolves the forge-plan
+      command in the image layout, drives the real forge-plan MCP over stdio (tools/list lists
+      experts_retrieve; an on-topic call over a committed fixture index and a stub embed
+      endpoint reached by name returns a cited relevant hit; an off-topic call returns
+      no_relevant_hit with why/remedy), enumerates all five lanes with a floor of 5, and fails a
+      negative-control overlay without forge-plan. Turn experts_retrieve on for lemon-coder and
+      lemon-delegate and assert it. Gate it.
+    exit_criteria:
+      - "litmus:local-experts-every-lane passes on linux-next: 5 lanes, each registered, experts_retrieve listed, on-topic relevant with a cited path, off-topic no_relevant_hit with why/remedy."
+      - "The negative control (an overlay copy without forge-plan) fails the lane check."
+      - "lemon-coder and lemon-delegate have forge-plan_experts_retrieve on, asserted by the litmus."
+    verifiable_closure: "litmus:local-experts-every-lane (scripts/lua/test-local-experts-every-lane.lua) ok in ./build.sh --check"
+    unscoreable: "fixture-scored: litmus local-experts-every-lane"
+    notes: |
+      size: M
+      work ref: work/2763-q2jq. macOS side is macbookair's.
+    events:
+    - {type: filed, ts: "2026-12-10T17:45:39Z", host: memo, summary: "filed on the coordinator's relay of the operator direction: Local Experts out of the box in every lane"}
+    - {type: claimed, ts: "2026-12-10T17:45:39Z", host: memo, agent_id: memo-linux-claude-20261210t174539z, summary: "claimed by memo; work ref work/2763-q2jq"}

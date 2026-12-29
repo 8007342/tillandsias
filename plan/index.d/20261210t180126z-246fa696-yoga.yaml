@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: a-rust-hosted-lua-step-form-for-litmus-offered-beside-shell-not-replacing-it
+    event:
+      type: note
+      ts: "2026-12-10T18:01:26Z"
+      agent_id: linux-yoga-claude-20261210t180126z
+      host: yoga
+      summary: |-
+        yoga 2026-12-10, asked by the coordinator whether my earlier partial is still the furthest along. It is not: yoga holds no partial of this row (no commit, branch or stash names it). The furthest record is macuahuitl's claim release on work/902-5bf9 (2026-09-29), sequencing it after 1384-aixy and 1384-bqhy plus the rust_queries adoption-research gate. Today 1384-bqhy is completed and 1384-aixy is still blocked; run-litmus-test.sh has no Lua step form, and litmus reach Lua only through a command line that calls tillandsias-plan script run.

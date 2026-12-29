@@ -1,0 +1,6 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: forge-hot-paths-cheatsheet-copy-fails-on-preserving-times-and-only-the-lifecycle-log-knows
+    event: {type: note, ts: "2026-12-28T20:07:17Z", host: yoga, summary: "re-landed from salvage/yoga/20261228-local-only-sweep as PR #2832 on work/1747-we43; dispositions in plan/issues/branch-purge-candidates-2026-12-28-yoga-sweep.md"}
+  - packet_id: litmus-stdlib-mf-holds-misses-a-present-match-on-a-large-haystack
+    event: {type: note, ts: "2026-12-28T20:07:17Z", host: yoga, summary: "re-landed as PR #2833 on work/2400-az2b (litmus-stdlib half; host-tools half superseded by 2717-7v6d); see plan/issues/branch-purge-candidates-2026-12-28-yoga-sweep.md"}

@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-guard-activation-auditor-reports-ok-over-a-population-of-12-of-78-gate-steps-because-it-enumerates-only-check-scripts-so-a-test-fixture-is-unwired-and-wired-indistinguishably
+    field: next_action
+    value: |-
+      STALE PATH (triage 2026-11-19): scripts/audit-guard-activation.sh is now scripts/lua/audit-guard-activation.lua (41195b9b2, 1570-25iq). Re-read the criterion against the new path before claiming.
+
+      [2026-12-10T19:14:29Z yoga] STILL REPRODUCES on trunk 2026-12-10, now larger. scripts/lua/audit-guard-activation.lua (the .sh was ported) still picks its population by filename prefix (check, audit, verify) and answers ok with population=228 and orphan=0. The 344 gate-steps.d step files mention about 566 distinct scripts, and about 445 of them fall outside that prefix rule, mostly test fixtures. The count is rough, since comments mention scripts too. Not fixed in PR 2261, because the row says which invocation paths count as activation is a contract decision. Needed first is a ruling on that list (build.sh, a step file, a litmus spec, another fixture, a skill runbook). After that the auditor change is mechanical.
+    ts: "2026-12-10T19:14:29Z"
+    host: yoga
+
+events:
+  - packet_id: the-guard-activation-auditor-reports-ok-over-a-population-of-12-of-78-gate-steps-because-it-enumerates-only-check-scripts-so-a-test-fixture-is-unwired-and-wired-indistinguishably
+    event:
+      type: note
+      ts: "2026-12-10T19:14:29Z"
+      host: yoga
+      summary: |-
+        coordinator queue: confirm on trunk before fixing

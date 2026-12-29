@@ -1,0 +1,25 @@
+packets:
+  - packet_id: opencode-render-probe-refuses-a-good-binary-in-prompted-lanes
+    order: 2921-xsns
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: yolanda
+    pickup_role: any
+    capability_tags: [forge, windows, linux]
+    related: [2764-kjun]
+    title: "Prompted OpenCode lanes fail on a cold harness cache: the render probe inherits TERM=xterm and refuses a good binary"
+    context: |
+      v56.12.17.1 on yolanda, 2026-12-17, fresh guest: --cloud --local-models --prompt ended rc=1 twice with
+      "opencode RENDER CONTRACT BROKEN", while the interactive lane on the same host installed 1.19.6 and ran.
+      Without COLORTERM=truecolor, opencode 1.19.6 draws in 256 colours and the probe's truecolor marker never
+      appears. Fix on salvage/yolanda/20261217-2921-xsns.
+    next_action: "relay the salvage ref; then a prompted lane on a cold cache ends rc=0 on the next release"
+    exit_criteria:
+      - "scripts/lua/test-opencode-render-probe.lua arm 8 passes and its mutation fails"
+      - "a prompted OpenCode lane on a cold harness cache installs opencode"
+    verifiable_closure: "litmus:opencode-render-probe-shape"
+    events:
+    - {type: filed, ts: "2026-12-17T08:51:09Z", host: yolanda, summary: "found while testing the Local Models lane on a recreated guest"}
+    - {type: claim, ts: "2026-12-17T08:51:09Z", host: yolanda, summary: "claimed by yolanda at filing"}

@@ -170,8 +170,7 @@ the safety terminal. Tier-S SHALL be available on every host regardless of
 GPU, NPU, driver, or engine availability, and SHALL NOT be gated on any
 device probe.
 
-`spec:inference-policy-router` terminates every fallback chain here. No
-change to this spec may remove tier-S or make it conditional.
+No change to this spec may remove tier-S or make it conditional.
 
 @trace spec:inference-container
 
@@ -270,8 +269,8 @@ The inference container is one engine slot behind the enclave inference
 endpoint, not the endpoint itself. `spec:inference-engine-slots` governs which
 engine is bound, the descriptor a slot declares, and the host-native sidecar
 lane. `spec:accel-capability-probe` governs what devices exist and whether
-they are usable. `spec:inference-policy-router` governs which slot and tier
-serve a given request.
+they are usable. `spec:inference-policy-router` governs how a model is chosen
+for a given request.
 
 The `OLLAMA_HOST=http://inference:11434` consumer contract stated above
 SHALL remain valid regardless of which slot is bound.

@@ -1,4 +1,4 @@
-# @trace order:890-27mv — rendered by scripts/install-release-tier-timer.sh
+# @trace order:890-27mv — rendered by scripts/lua/install-release-tier-timer.lua
 # Carries placeholder tokens the installer substitutes; do not copy this .in
 # file into systemd directly. The literal placeholder spelling is deliberately
 # NOT written out here: the installer refuses any rendered unit still matching

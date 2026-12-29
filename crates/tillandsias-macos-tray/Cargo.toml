@@ -16,6 +16,7 @@ path = "src/main.rs"
 tillandsias-progress-tty = { path = "../tillandsias-progress-tty" }
 sha2.workspace = true
 tillandsias-control-wire = { path = "../tillandsias-control-wire" }
+tillandsias-browser-mcp = { path = "../tillandsias-browser-mcp" }
 tillandsias-core = { path = "../tillandsias-core" }
 tillandsias-host-shell = { path = "../tillandsias-host-shell" }
 # 2714-v64k: the shared forge -> host Lemonade relay core (with the Windows tray and Linux headless).

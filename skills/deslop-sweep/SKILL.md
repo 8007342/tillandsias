@@ -122,7 +122,7 @@ allowed, then records:
 
 ```bash
 tillandsias-plan script run scripts/lua/check-deslop-due.lua -- record --examined <n> --confirmed <n> --findings <n> --retracted <n> --filed <n> --net-lines <±n>
-scripts/cycle-metrics.sh --emit-tokens host=<h> cycle=<id> main_ctx=<n> subagent_tokens=<n> agents=<n> by_model=<sonnet:11,opus:1> label=deslop-sweep
+tillandsias-plan metrics-emit tokens host=<h> cycle=<id> main_ctx=<n> subagent_tokens=<n> agents=<n> by_model=<sonnet:11,opus:1> label=deslop-sweep
 ```
 
 The record line is what the kill rule and the refutation band read; the

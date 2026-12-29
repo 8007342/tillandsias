@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-smoke-runbooks-authorisation-gate-sits-before-section-2-but-since-1286-4437-every-installer-destroys-inside-section-1-so-the-gate-is-bypassed-by-sequencing-on-all-three-platforms
+    field: status
+    value: completed
+    ts: "2026-12-14T10:22:33Z"
+    host: windows
+
+events:
+  - packet_id: the-smoke-runbooks-authorisation-gate-sits-before-section-2-but-since-1286-4437-every-installer-destroys-inside-section-1-so-the-gate-is-bypassed-by-sequencing-on-all-three-platforms
+    event:
+      type: completed
+      ts: "2026-12-14T10:22:33Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 82357b0d0 on linux-next; SKILL.md:40-47 reads consent before section 1

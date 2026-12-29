@@ -1,0 +1,75 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris: the causes found while measuring 2740-5uyx (2026-12-19).
+packets:
+  - packet_id: symlink-litmus-name-the-missing-precondition
+    order: "2968-wxgq"
+    status: ready
+    kind: bug
+    priority: p3
+    size: S
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [litmus, portability, precondition, windows]
+    related: [2740-5uyx, 2731-sgiu]
+    title: "Two litmus tests that need symbolic links say so on a host whose ln -s makes copies"
+    context: |
+      In Git Bash on doris ln -s copies the file. codex-safe-state-shape and no-credentials-at-rest then FAIL on the tool, not the property.
+    exit_criteria:
+      - "On Git Bash both tests answer a named skip; on Linux every arm still runs."
+    unscoreable: "pinned-elsewhere: litmus:codex-safe-state-shape and litmus:no-credentials-at-rest"
+    next_action: "Land work/2968-wxgq."
+    provenance: "measured by doris for 2740-5uyx, 2026-12-19."
+    events:
+      - type: filed
+        ts: "2026-12-19T07:27:45Z"
+        host: doris
+        summary: "filed and taken by doris"
+  - packet_id: smoke-lock-litmus-runs-the-posix-find-on-windows
+    order: "2968-yhip"
+    status: ready
+    kind: bug
+    priority: p3
+    size: S
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [litmus, portability, precondition, windows]
+    related: [2740-5uyx, 2731-sgiu]
+    title: "The smoke-lock litmus runs the POSIX find on Windows, not System32 find.exe"
+    context: |
+      A native program that starts a bare find gets C:/Windows/System32/find.exe, which answers rc 2. The litmus read that as a leaked lock descriptor.
+    exit_criteria:
+      - "litmus:smoke-lock-fd-isolation-shape passes on Git Bash and on Linux."
+    unscoreable: "pinned-elsewhere: litmus:smoke-lock-fd-isolation-shape"
+    next_action: "Land work/2968-wxgq."
+    provenance: "measured by doris for 2740-5uyx, 2026-12-19."
+    events:
+      - type: filed
+        ts: "2026-12-19T07:27:45Z"
+        host: doris
+        summary: "filed and taken by doris"
+  - packet_id: shared-stack-litmus-names-a-missing-session-bus
+    order: "2968-fpqb"
+    status: ready
+    kind: bug
+    priority: p3
+    size: S
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [litmus, portability, precondition, windows]
+    related: [2740-5uyx, 2731-sgiu]
+    title: "The concurrent-forge litmus names a missing session bus instead of failing"
+    context: |
+      A WSL distro without a D-Bus session cannot read the CA passphrase store, so openssl fails and every lane arm FAILs.
+    exit_criteria:
+      - "Without a session bus the test answers a named skip; a host with one still runs and can fail every arm."
+    unscoreable: "pinned-elsewhere: litmus:concurrent-forge-shared-stack-safety"
+    next_action: "Land work/2968-wxgq."
+    provenance: "measured by doris for 2740-5uyx, 2026-12-19."
+    events:
+      - type: filed
+        ts: "2026-12-19T07:27:45Z"
+        host: doris
+        summary: "filed and taken by doris"

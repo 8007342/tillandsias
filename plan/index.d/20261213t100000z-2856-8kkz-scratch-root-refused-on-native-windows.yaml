@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: scratch-root-refused-on-native-windows
+    order: 2856-8kkz
+    title: "On native Windows the runner refuses the fixture kit's default scratch root target/plan-scratch as not under <repo>/target, so every T:scratch() fixture aborts unless CARGO_TARGET_DIR is set"
+    status: ready
+    priority: p2
+    owner_host: any
+    pickup_role: windows
+    unscoreable: "no litmus covers scratch_root.rs; the closure is a cargo unit test plus a run on a native Windows host"
+    context: |
+      MEASURED by doris-windows 2026-12-13 (Win11, Git bash) running scripts/lua/test-host-tools.lua (2855-d4w3):
+      the default declare of target/plan-scratch was refused with "'target/plan-scratch' is not under $TMPDIR,
+      <repo>/target or $CARGO_TARGET_DIR"; with CARGO_TARGET_DIR=C:/Users/<user>/h2855/target the same run declared it.
+      Refusal is crates/tillandsias-plan/src/scratch_root.rs declare_at: the joined path is compared with allowed_bases()
+      by starts_with after resolve_through_existing. UNMEASURED HYPOTHESIS: the two sides differ in form on Windows
+      (a \\?\ verbatim prefix from canonicalize, or drive-letter case), so a path that IS under <repo>/target does not
+      start with the base. Read the two values on a Windows host before choosing a fix.
+    exit_criteria:
+      - "on a native Windows host with no CARGO_TARGET_DIR, a fixture's T:scratch() under <repo>/target is accepted"
+      - "a path outside every allowed base is still refused on Windows (the negative control)"
+      - "a Rust unit test pins the comparison on the path forms Windows produces"

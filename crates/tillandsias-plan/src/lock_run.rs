@@ -178,6 +178,20 @@ fn try_flock(file: &File) -> bool {
     unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
 }
 
+/// Release the lease NOW. Closing `file` is not enough: a flock(2) lease
+/// belongs to the open file description, and a thread elsewhere in this
+/// process that forks (any `Command::spawn`) between our open and its exec
+/// holds a duplicate of the fd until the exec closes it (O_CLOEXEC acts at
+/// exec, not at fork). LOCK_UN releases the description's lease whoever else
+/// holds a copy (2794-gana: the lock_run test saw the lease outlive drop()
+/// 26 times in 200 full-suite runs at 16 threads).
+#[cfg(unix)]
+fn unlock(file: &File) {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: a valid, open fd owned by `file` for the duration of the call.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+}
+
 /// flock(2) on `<root>/<name>.lock`. The returned File holds the lease.
 #[cfg(unix)]
 fn acquire(run: &LockRun) -> Result<Option<(File, PathBuf)>, i32> {
@@ -229,6 +243,7 @@ pub fn execute(run: &LockRun) -> i32 {
         log_line(run, &format!("acquired path={}", path.display()));
         let rc = run_child(&run.command);
         log_line(run, &format!("released path={} exit={rc}", path.display()));
+        unlock(&file);
         drop(file);
         rc
     }
@@ -336,6 +351,9 @@ mod tests {
             command: s(&["true"]),
         };
         assert_eq!(execute(&run), 75);
+        // Not drop(held) alone: a test on another thread that spawns a child
+        // can hold a forked copy of this fd, and the lease with it, past drop.
+        unlock(&held);
         drop(held);
         assert_eq!(execute(&run), 0);
         let _ = fs::remove_dir_all(&root);

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1233-jqp4, order:2239-crf7
 --
 -- test-litmus-step-timing.lua — the litmus runner's PER-STEP duration records
@@ -20,7 +21,7 @@
 --
 -- Verdict: ok:litmus-step-timing:<n> arms | violation:litmus-step-timing:<n> failed
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local R = root .. "/scripts/run-litmus-test.sh"
 local pass, failn = 0, 0
 local function ok(m) pass = pass + 1; out.line("ok   " .. m) end

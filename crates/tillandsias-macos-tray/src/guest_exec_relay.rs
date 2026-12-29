@@ -24,6 +24,21 @@ use std::path::{Path, PathBuf};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixListener;
 
+/// 2760-ehdr: how long a connection that arrives before the guest can take
+/// it is held for the guest to reach Ready, instead of being dropped.
+pub(crate) const HOLD_FOR_READY: std::time::Duration = std::time::Duration::from_secs(120);
+
+fn ready_tx() -> &'static tokio::sync::watch::Sender<bool> {
+    static TX: std::sync::OnceLock<tokio::sync::watch::Sender<bool>> = std::sync::OnceLock::new();
+    TX.get_or_init(|| tokio::sync::watch::channel(false).0)
+}
+
+/// The tray's status path reports whether the guest is Ready. An event, not
+/// a poll: a held connection wakes on the transition.
+pub(crate) fn note_guest_ready(ready: bool) {
+    ready_tx().send_if_modified(|r| std::mem::replace(r, ready) != ready);
+}
+
 /// The relay socket: `<dir>/guest-exec.sock`, `dir` being [`socket_dir`].
 pub(crate) fn socket_path_in(dir: &Path) -> PathBuf {
     dir.join("guest-exec.sock")
@@ -87,7 +102,14 @@ where
             Ok(listener) => {
                 eprintln!("[guest-exec-relay] listening on {}", path.display());
                 // SAFETY: getuid has no preconditions.
-                serve(listener, unsafe { libc::getuid() }, open).await;
+                serve(
+                    listener,
+                    unsafe { libc::getuid() },
+                    open,
+                    ready_tx().subscribe(),
+                    HOLD_FOR_READY,
+                )
+                .await;
             }
             Err(e) => eprintln!(
                 "[guest-exec-relay] could not listen on {}: {e}; --exec-guest still needs the tray quit",
@@ -105,9 +127,16 @@ pub(crate) fn remove() {
 
 /// Accept connections until the listener fails. A peer whose uid is not
 /// `owner` is closed without opening a guest stream; every other connection
-/// is relayed to its own stream from `open`.
-pub(crate) async fn serve<O, F, S>(listener: UnixListener, owner: u32, open: O)
-where
+/// is relayed to its own stream from `open`. When `open` fails (the guest is
+/// still starting), the connection is held until `ready` turns true, for at
+/// most `hold`, and `open` is tried ONCE more (2760-ehdr) — never a retry loop.
+pub(crate) async fn serve<O, F, S>(
+    listener: UnixListener,
+    owner: u32,
+    open: O,
+    ready: tokio::sync::watch::Receiver<bool>,
+    hold: std::time::Duration,
+) where
     O: Fn() -> F + Clone + Send + 'static,
     F: Future<Output = Result<S, String>> + Send,
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -135,8 +164,22 @@ where
             }
         }
         let open = open.clone();
+        let mut ready = ready.clone();
         tokio::spawn(async move {
-            match open().await {
+            let first = open().await;
+            let opened = match first {
+                Ok(guest) => Ok(guest),
+                Err(e) => {
+                    eprintln!(
+                        "[guest-exec-relay] guest stream unavailable ({e}); holding up to {hold:?} for Ready"
+                    );
+                    let became_ready = tokio::time::timeout(hold, ready.wait_for(|r| *r))
+                        .await
+                        .is_ok_and(|r| r.is_ok());
+                    if became_ready { open().await } else { Err(e) }
+                }
+            };
+            match opened {
                 Ok(mut guest) => {
                     let _ = tokio::io::copy_bidirectional(&mut client, &mut guest).await;
                 }
@@ -220,7 +263,13 @@ mod tests {
         let opened = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         // SAFETY: getuid has no preconditions.
         let me = unsafe { libc::getuid() };
-        tokio::spawn(serve(listener, me, echo_open(opened.clone())));
+        tokio::spawn(serve(
+            listener,
+            me,
+            echo_open(opened.clone()),
+            tokio::sync::watch::channel(true).1,
+            Duration::from_millis(1),
+        ));
         for n in 0..2u8 {
             let mut c = tokio::net::UnixStream::connect(&path).await.unwrap();
             c.write_all(&[b'x', n]).await.unwrap();
@@ -244,7 +293,13 @@ mod tests {
         let opened = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         // SAFETY: getuid has no preconditions.
         let other = unsafe { libc::getuid() } + 1;
-        tokio::spawn(serve(listener, other, echo_open(opened.clone())));
+        tokio::spawn(serve(
+            listener,
+            other,
+            echo_open(opened.clone()),
+            tokio::sync::watch::channel(true).1,
+            Duration::from_millis(1),
+        ));
         let mut c = tokio::net::UnixStream::connect(&path).await.unwrap();
         let _ = c.write_all(b"x").await;
         let mut buf = [0u8; 1];
@@ -265,9 +320,14 @@ mod tests {
         let listener = bind(&path).unwrap();
         // SAFETY: getuid has no preconditions.
         let me = unsafe { libc::getuid() };
-        tokio::spawn(serve(listener, me, || async {
-            Err::<tokio::io::DuplexStream, _>("vsock connect: refused".to_string())
-        }));
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        tokio::spawn(serve(
+            listener,
+            me,
+            || async { Err::<tokio::io::DuplexStream, _>("vsock connect: refused".to_string()) },
+            rx,
+            Duration::from_millis(50),
+        ));
         let mut c = tokio::net::UnixStream::connect(&path).await.unwrap();
         let mut buf = [0u8; 1];
         let n = tokio::time::timeout(Duration::from_secs(5), c.read(&mut buf))
@@ -275,5 +335,55 @@ mod tests {
             .expect("closed in time")
             .unwrap_or(0);
         assert_eq!(n, 0);
+    }
+
+    /// 2760-ehdr: a connection that arrives while the guest is still starting
+    /// is held, not dropped, and relayed once Ready arrives — with exactly
+    /// one more open, no retry loop.
+    #[tokio::test]
+    async fn a_connection_before_ready_is_held_and_relayed_on_ready() {
+        let root = scratch();
+        let path = socket_path_in(root.path());
+        let listener = bind(&path).unwrap();
+        let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let tries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let echo = echo_open(std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let (u, t) = (up.clone(), tries.clone());
+        let open = move || {
+            t.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let ok = u.load(std::sync::atomic::Ordering::SeqCst);
+            let echo = echo.clone();
+            Box::pin(async move {
+                if ok {
+                    echo().await
+                } else {
+                    Err("vsock connect: refused".to_string())
+                }
+            })
+                as std::pin::Pin<
+                    Box<dyn Future<Output = Result<tokio::io::DuplexStream, String>> + Send>,
+                >
+        };
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        // SAFETY: getuid has no preconditions.
+        let me = unsafe { libc::getuid() };
+        tokio::spawn(serve(listener, me, open, rx, Duration::from_secs(30)));
+        let mut c = tokio::net::UnixStream::connect(&path).await.unwrap();
+        c.write_all(b"hi").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            tries.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "held, not retried"
+        );
+        up.store(true, std::sync::atomic::Ordering::SeqCst);
+        tx.send(true).unwrap();
+        let mut back = [0u8; 2];
+        tokio::time::timeout(Duration::from_secs(5), c.read_exact(&mut back))
+            .await
+            .expect("relayed once Ready arrives")
+            .unwrap();
+        assert_eq!(&back, b"hi");
+        assert_eq!(tries.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 }

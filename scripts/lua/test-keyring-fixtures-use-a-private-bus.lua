@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR
 -- @trace order:1903-djsq, order:2118-9kqp, order:2378-hcxg
 --
@@ -21,7 +22,7 @@ local T = fixture.new("keyring-fixtures-use-a-private-bus")
 local SH, PLAN, ROOT = fixture.posix_shell(), fixture.plan_binary(), fixture.repo_root()
 if PLAN == "" then T:refuse("no-plan-binary") end
 local FIXTURES = {
-    "scripts/test-check-credential-channel.sh",
+    "scripts/lua/test-check-credential-channel.lua",  -- the .sh retired in 2794-3bsv
     "scripts/lua/test-credential-channel-survives-a-killed-probe.lua",
     "scripts/lua/test-credential-channel-names-a-locked-keyring.lua",
     "scripts/lua/test-credential-channel-affordances.lua",

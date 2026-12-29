@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2248-zcqh, order:1916-tsel
 -- @env TILLANDSIAS_CRATE_GRAPH_METADATA TILLANDSIAS_CRATE_GRAPH_DERIVED
 --

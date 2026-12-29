@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: merge-floor-driver-stays-bootstrap-shell
+    order: 2872-fusw
+    title: "scripts/merge-floor-driver.sh is bootstrap shell: listed on bootstrap-shell-allowlist.txt instead of ported to Lua"
+    status: in_progress
+    kind: debt
+    priority: p2
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [shell-to-lua, bootstrap, merge-driver]
+    estimated_hours: 0.5
+    observed_by: memo
+    owned_files: [scripts/portability/bootstrap-shell-allowlist.txt]
+    unscoreable: "an allowlist entry with its reason; check-decider-retirement.lua refuses a dangling entry, which is the only mechanical check"
+    context: |
+      coordinator-assigned 2026-12-14 (option 2). scripts/merge-floor-driver.sh is the git merge driver tillandsias-floor
+      (scripts/ensure-hooks.sh). Its only job is the FALLBACK to git merge-file when scripts/lua/merge-floor-min.lua cannot
+      run, chiefly because no plan binary exists. A Lua port is hosted by the plan binary, so it would fail exactly then,
+      and a merge driver that merely exits non-zero leaves OURS in the file with no conflict markers.
+    exit_criteria:
+      - "scripts/merge-floor-driver.sh is listed in scripts/portability/bootstrap-shell-allowlist.txt with that reason and the ruling date"
+    events:
+      - {type: filed, ts: "2026-12-15T01:06:24Z", host: memo, summary: 'filed in_progress with its PR (coordinator-assigned 2026-12-14)'}

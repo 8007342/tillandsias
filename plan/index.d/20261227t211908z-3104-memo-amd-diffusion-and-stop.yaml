@@ -1,0 +1,59 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: imagegen-studio-stops-on-sigterm
+    order: 3104-stop
+    title: "the image studio's ComfyUI exits on SIGTERM, and the launcher's replace survives a container that will not die"
+    status: ready
+    kind: bugfix
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: [3097-amdi]
+    unscoreable: false
+    verifiable_closure: "podman stop on a running studio returns within its timeout with the ComfyUI process gone, and a studio relaunch with --replace succeeds when the old container is slow to die."
+    context: >-
+      memo, 2026-12-27: ComfyUI ignored SIGTERM in both the CPU and the AMD studio containers and needed
+      SIGKILL. For one AMD container podman rm -f -t 2 also failed with "given PID did not die within
+      timeout"; it exited by itself later. The launcher's --replace could hit the same failure.
+    exit_criteria:
+      - "A studio container stops on SIGTERM within its stop timeout, and today's image needs SIGKILL."
+      - "A --replace launch over a container that is still dying waits or refuses with a remedy, never fails silently."
+    events:
+      - {type: filed, ts: "2026-12-27T21:19:08Z", host: macuahuitl, summary: "Filed from memo-windows evidence relayed for 3097-amdi."}
+  - packet_id: wsl-hvsock-ring-allocation-fails-under-fragmentation
+    order: 3105-hvsk
+    title: "host-to-VM vsock connections survive order-7 vmbus ring allocation failures in a memory-fragmented WSL guest"
+    status: ready
+    kind: investigation
+    priority: p3
+    owner_host: memo
+    pickup_role: windows
+    depends_on: []
+    related: [3104-stop]
+    unscoreable: false
+    verifiable_closure: "Either a measured cause and a mitigation that keeps new hv_sock connections working under the same load, or a recorded finding that it does not affect tray operation."
+    context: >-
+      memo, 2026-12-27: during a CPU studio run the WSL VM logged two order-7 page allocation failures in
+      vmbus_alloc_ring (hv_sock). New host-to-VM vsock connections can fail when guest memory is fragmented.
+      Seen once; not yet tied to a user-visible failure.
+    exit_criteria:
+      - "Reproduce or rule out a failed host-to-VM connection while the guest logs vmbus_alloc_ring order-7 failures."
+    events:
+      - {type: filed, ts: "2026-12-27T21:19:08Z", host: macuahuitl, summary: "Filed from memo-windows evidence relayed for 3097-amdi."}
+events:
+  - packet_id: imagegen-studio-says-why-it-runs-on-cpu-and-routes-amd-to-vulkan
+    event:
+      type: progress
+      ts: "2026-12-27T21:19:08Z"
+      host: memo
+      summary: |-
+        Relayed by macuahuitl-fedora. ComfyUI diffusion now works on memo's Radeon 780M under the studio's normal
+        restrictions (uid 1001, cap-drop=ALL, no-new-privileges, keep-id). Additions: --device /dev/dxg,
+        -v /usr/lib/wsl/lib:/usr/lib/wsl/lib:ro, LD_LIBRARY_PATH=/usr/lib/wsl/lib:/opt/rocm/lib, the ROCm venv
+        (earlier event), and --use-pytorch-cross-attention --reserve-vram 20 in place of --cpu; same 1054 nodes.
+        Flux-2-Klein-4B 512x512 4 steps: 106.5 s cold, 54.7 s warm, correct picture; 91.8 s cold in the live studio;
+        the CPU studio had not finished the same job after 200 s. ComfyUI sees 47.7 GB of "VRAM" that is shared RAM;
+        lowest free host memory 8.0 GB without --reserve-vram and 11.5 GB with 20 (one run each, not proof), so a
+        release should size the reserve from host RAM. Local stopgap only (a hand-committed image started by hand);
+        the launcher still passes --cpu, so the durable fix is still needed. Qwen-Image-Edit fp8 untested.

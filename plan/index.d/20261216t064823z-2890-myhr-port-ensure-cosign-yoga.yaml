@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-ensure-cosign-to-lua
+    order: 2890-myhr
+    title: "Port ensure-cosign.sh to Lua with the same checks in the same order, and retire the .sh"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/ensure-cosign.lua
+      - scripts/lua/test-ensure-cosign.lua
+      - scripts/ensure-cosign.sh
+      - openspec/litmus-tests/litmus-cosign-arrives-verified.yaml
+    verifiable_closure: "litmus:cosign-arrives-verified"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). Nothing but the fixture and its litmus calls the script. Two gaps
+      found by reading it: no test makes the script itself report a failed verification (the fixture drives cosign
+      directly), and its "atomic" install is a move from TMPDIR into the cache, which is a copy across filesystems.
+    exit_criteria:
+      - "the pinned sha256 still gates execution and the sigstore check still gates installation"
+      - "the script's own sha256 and sigstore failures are reached by a test, exit 1 and install nothing"
+      - "a host that cannot complete the install still exits 0 and never reports a failed verification"
+      - "the .sh is deleted and the litmus names the Lua"

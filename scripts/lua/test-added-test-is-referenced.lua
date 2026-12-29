@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_ADDED_TEST_RUNNER
 -- @trace spec:ci-release, order:1325-ygq5, order:2306-y8sg, order:2632-fmvu
 --
@@ -27,7 +28,9 @@ local function setup(files)
         fs.write(d.rel .. "/" .. f, body)
     end
     fs.mkdir(d.rel .. "/scripts/hooks"); fs.mkdir(d.rel .. "/scripts/lua"); fs.mkdir(d.rel .. "/scripts/gate-steps.d"); fs.mkdir(d.rel .. "/openspec/litmus-tests")
-    for _, f in ipairs{ "scripts/lua/check-added-test-is-referenced.lua", "scripts/test-reference-surfaces.manifest" } do put(f, fs.read(f)) end
+    for _, f in ipairs{ "scripts/lua/check-added-test-is-referenced.lua", "scripts/test-reference-surfaces.manifest",
+        -- 2768-ys8s: the checker requires common.proc, and a fake tree must carry it
+        "lib/lua/common/proc.lua" } do put(f, fs.read(f)) end
     put("build.sh", ""); put("scripts/local-ci.sh", "")
     put("openspec/litmus-bindings.yaml", "specs:\n- spec_id: ci-release\n  litmus_tests:\n  - " .. L .. ":already-bound\n")
     put("scripts/unreferenced-grandfathered.txt", "# grandfather list\n")

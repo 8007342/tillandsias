@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 699-usxc).
+#
+# the-portable-digest-fixtures-path-farm-carries-no-interpreter-for-shasum.status was ALREADY 'completed', so no field changed — but the caller
+# supplied a note, and discarding it silently is what this packet is about.
+events:
+  - packet_id: the-portable-digest-fixtures-path-farm-carries-no-interpreter-for-shasum
+    event:
+      type: note
+      ts: "2026-12-19T19:44:40Z"
+      host: doris
+      summary: |-
+        PR 2625 landed: the portable digest fixture runs on native Windows

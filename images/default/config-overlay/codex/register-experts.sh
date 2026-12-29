@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# @trace order:605-u9g5, spec:forge-environment-discoverability
+# @trace order:605-u9g5, order:2830-svmj, spec:forge-environment-discoverability
 #
 # register-experts.sh — idempotently register the forge-plan, project-info, and
 # host-browser MCP servers with the Codex CLI.
@@ -19,6 +19,16 @@
 # A server line below may name variables to forward; each one set at
 # registration is written as `--env NAME=VALUE`, which codex stores as a
 # `[mcp_servers.<name>.env]` table and lists under `.transport.env`.
+#
+# forge-plan (order 2830-svmj) needs the spec-index root the launcher chose:
+# lib-common.sh _forge_spec_index_root_for_session repoints
+# FORGE_SPEC_INDEX_ROOT at $TILLANDSIAS_PROJECT_CACHE/spec-index, and without
+# the forward the codex MCP child fell to <checkout>/.cache/spec-index, so the
+# builder wrote where spec_answer never read. FORGE_SPEC_INDEX_DIR (an
+# operator-pinned serving dir) outranks the root and goes with it. Only paths
+# are forwarded, never a credential: the embed pair is re-resolved by the
+# server itself (lib-embed-endpoint.sh), and the plan index is found from the
+# server's cwd, the checkout. Pinned by scripts/lua/test-codex-mcp-spec-index-root.lua.
 #
 # `add` writes a `[mcp_servers.<name>]` table into $CODEX_HOME/config.toml and
 # replaces an existing table of the same name, so a double application leaves
@@ -73,6 +83,11 @@ codex_mcp_add() {
 # CLI already lists with the exact command. Fails loud (non-zero) on any
 # missing executable or CLI failure; the entrypoint wraps the whole call
 # fail-soft so a registration defect can never block a forge launch.
+#
+# 3071-e4yc: forge-plan's msg_* tools read the lane and the spool from
+# TILLANDSIAS_MSG_* (the launcher exports them into the container). Unforwarded,
+# every msg tool in a codex lane refused no-lane while a claude lane's worked
+# (yoga messaging smoke, 2026-12-24). They are labels and paths, not secrets.
 register_codex_experts() {
     local name forward command var env_json
     while read -r name forward; do
@@ -96,7 +111,7 @@ register_codex_experts() {
             printf '%s\n' "[codex-mcp] registered $name -> $command${kvs[*]:+ (forwarding ${kvs[*]%%=*})}"
         fi
     done <<'SERVERS'
-forge-plan
+forge-plan FORGE_SPEC_INDEX_ROOT TILLANDSIAS_PROJECT_CACHE FORGE_SPEC_INDEX_DIR TILLANDSIAS_MSG_LANE TILLANDSIAS_MSG_HOST TILLANDSIAS_MSG_ROOT TILLANDSIAS_MSG_LANE_DIR TILLANDSIAS_MSG_FORGE_MOUNT TILLANDSIAS_MSG_WAKE_SOCK TILLANDSIAS_MSG_FLEET_DIR
 project-info
 host-browser TILLANDSIAS_CONTROL_SOCKET
 SERVERS

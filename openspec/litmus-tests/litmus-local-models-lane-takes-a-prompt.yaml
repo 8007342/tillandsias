@@ -1,0 +1,36 @@
+# @trace spec:default-image, order:2717-swpn
+#
+# yolanda 2026-12-09: `--local-models --prompt` refused ("--local-models does
+# not support --prompt"), so an operator away from the terminal could not start
+# a local-models-only run; the --opencode lane took the prompt but ran on the
+# cloud model. Now the prompt reaches the OpenCode entrypoint (which the
+# local-models entrypoint execs) as TILLANDSIAS_OPENCODE_PROMPT, without a TTY,
+# so it runs `opencode run` with the local router as default agent.
+# Red before 2717-swpn: the CLI seam refused and no prompt env was injected.
+name: litmus:local-models-lane-takes-a-prompt
+spec: default-image
+phase: pre-build
+description: a prompted --local-models launch injects TILLANDSIAS_OPENCODE_PROMPT without --tty/--interactive, an unprompted one stays the TUI, and the refusal for other lanes names --local-models --prompt
+severity: medium
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-headless
+  - cargo is available in PATH
+
+critical_path:
+  - step: "a prompted local-models run is non-interactive and carries the OpenCode prompt env; unprompted stays the TUI; other lanes' refusal names the new lane"
+    command: "cargo test -p tillandsias-headless --bin tillandsias -- tests::local_models_prompt_run_is_non_interactive_and_injects_the_opencode_prompt"
+    timeout_ms: 900000
+
+observability:
+  traces:
+    - "@trace spec:default-image"
+  expected_log: "test result: ok. 1 passed"
+  log_fields:
+    spec: "default-image"
+    test: "local-models-lane-takes-a-prompt"
+
+rollback:
+  on_failure: "inspect the LocalModels arms in run_forge_agent_cli_mode and build_forge_agent_run_args_with_vault in crates/tillandsias-headless/src/main.rs"
+  command: "grep -n '2717-swpn' crates/tillandsias-headless/src/main.rs"

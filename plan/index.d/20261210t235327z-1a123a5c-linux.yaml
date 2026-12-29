@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-experts-reachable-in-every-forge-lane
+    field: status
+    value: completed
+    ts: "2026-12-10T23:53:27Z"
+    host: linux
+
+events:
+  - packet_id: local-experts-reachable-in-every-forge-lane
+    event:
+      type: completed
+      ts: "2026-12-10T23:53:27Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2260 merged (8c2ecc5b505f8b0d5d3b9b62dbf60360b5e5d67f). litmus:local-experts-every-lane drives the real forge-plan.sh per lane (claude, antigravity, copilot, opencode, codex) in a non-Tillandsias fixture; ask runs without plan/; stderr is surfaced with why/remedy; lemon-coder, lemon-delegate and lemon-router get experts_retrieve; a stale binary is refused up front. macOS recorded 30/30 (macbookair). The build.sh gate step waits for a Windows run.

@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: cycle-metrics-to-lua-slice-2-flow-timing-centicolon-and-tokens-lines
+    event:
+      type: note
+      ts: "2026-12-11T20:46:32Z"
+      agent_id: linux-lenovinha-claude-20261211t204631z
+      host: lenovinha
+      summary: |
+        correction: this row was closed at 0b1fd324b without one item its title names, the timing-log split guard (the .sh refuses with violation:metrics-log-split when both <root>/.cache/metrics and /tmp hold a timing log and TILLANDSIAS_TIMING_LOG is unset). The Lua slice reads whichever default log it resolves and does not refuse. Carried into slice 4 (2798-sws2) as its first commit, with a parity arm; noticed by lenovinha on re-reading the row, 2026-12-11.

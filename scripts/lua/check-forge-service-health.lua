@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_HOST_KIND FORGE_SERVICE_HEALTH_CHECK_DIR HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy VAULT_ADDR VAULT_CACERT VAULT_TOKEN_FILE CURL_CA_BUNDLE SSL_CERT_FILE
 -- @trace spec:default-image, order:1561-47a8
 --
@@ -8,7 +9,7 @@
 -- Prints exactly one line:
 --   ^(ok:forge-services|skip:not-forge-host|down:(enclave-services|vault-health|outbound-https))$
 -- Exit 0 on ok/skip, 1 on down. The .sh printed `failed:` for down; the runner
--- admits no `failed:` kind, so scripts/forge-validate.sh reads both spellings.
+-- admits no `failed:` kind, so scripts/lua/forge-validate.lua reads both spellings.
 --
 -- FORGE_SERVICE_HEALTH_CHECK_DIR is the fixture seam (scripts/lua/test-forge-validate.lua):
 -- it holds `services`, `vault` and `outbound` stubs in place of the real

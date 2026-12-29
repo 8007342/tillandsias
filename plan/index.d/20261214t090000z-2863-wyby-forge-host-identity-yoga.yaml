@@ -1,0 +1,49 @@
+# Operator gap (relayed by macuahuitl-fedora 2026-12-14): the local-models lane
+# inside a forge on macuahuitl spent a long time working out which host it ran
+# on. Filed by yoga after an inventory of what exists on trunk 2e7a741aa.
+packets:
+  - packet_id: a-forge-is-told-which-host-it-runs-on
+    order: 2863-wyby
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, launcher, affordance, identity]
+    related: [808-43mw, 2562-lxwr, 1402-t3dp]
+    title: "A forge is told which host it runs on: the launcher sets TILLANDSIAS_HOST_NAME and TILLANDSIAS_HOST_OS, each with its source, and one in-forge call prints host=<name> os=<os>"
+    context: |
+      Inventory (trunk 2e7a741aa, measured on yoga 2026-12-14):
+      - A LIVE forge carries no host fact. `podman exec <forge> env` on yoga's two running
+        forges: TILLANDSIAS_PROJECT, TILLANDSIAS_AGENT, HOSTNAME=forge-tillandsias. No
+        TILLANDSIAS_HOST_OS, no host name.
+      - TILLANDSIAS_HOST_OS is declared only in crates/tillandsias-core/src/container_profile.rs
+        (forge profiles, ContextKey::HostOs), and nothing fills ContextKey::HostOs: the real
+        launcher (tillandsias-headless main.rs forge run-args builders) never reads those profiles
+        for env. lemonade_lane.rs:191 already says "the launcher sets no TILLANDSIAS_HOST_OS".
+      - accel_probe.rs resolves host_id (TILLANDSIAS_HOST_ID input, then hostname / uname -n /
+        /etc/hostname) and host_kind from the COMPILE target. yoga's cached capabilities.json says
+        host_id=toolbx side=container: the probe ran inside the builder toolbox. The cache is
+        therefore not a source for the forge's answer.
+      - On macOS and Windows the launcher runs inside the VM / WSL guest, so its own compile
+        target and node name describe the guest. The trays pass no host identity across today
+        (no TILLANDSIAS_HOST_* in the macos/windows tray env paths).
+    next_action: >-
+      Slice 1 (this row, Linux-buildable): one launcher helper sets TILLANDSIAS_HOST_NAME,
+      TILLANDSIAS_HOST_OS and TILLANDSIAS_HOST_SOURCE on every forge. Inputs first (TILLANDSIAS_HOST_ID
+      / TILLANDSIAS_HOST_OS in the launcher's env, set by a tray), then derivation that refuses to
+      guess: os=linux only on native-linux evidence, windows on WSL2 evidence, otherwise unknown;
+      a toolbox / container node name is not a host name. An in-forge probe prints
+      host=<name> os=<os> source=<source> or refuses naming the missing variable.
+      Slice 2 (follow-up row): the macOS and Windows trays pass their real host name and OS into
+      the guest; forge-plan MCP plan_status and the forge-quick-intro skill surface the same line.
+    exit_criteria:
+      - "a fixture shows a forge env without the variables fails the probe, naming what is missing"
+      - "with them, one call returns host=<name> os=<os>"
+      - "the launcher never states os=linux for a WSL2 guest, and never names a toolbox as the host"
+    verifiable_closure: "scripts/lua/test-forge-host-identity.lua, ok on trunk"
+    unscoreable: "unpinnable-until-the-guard-exists: scripts/lua/test-forge-host-identity.lua is this row's own deliverable and lands with it"
+    notes: "size: M. Slice 2 (tray propagation, MCP, skill) is a follow-up; Local Models rows stay with memo/doris, this is a forge affordance."
+    events:
+    - {type: filed, ts: "2026-12-14T09:00:00Z", host: yoga, summary: "operator gap via macuahuitl-fedora; inventory on trunk 2e7a741aa"}
+    - {type: claimed, ts: "2026-12-14T09:00:00Z", host: yoga, summary: "yoga implements slice 1"}

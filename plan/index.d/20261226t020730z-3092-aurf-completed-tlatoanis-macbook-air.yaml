@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: harness-done-token-with-full-stop
+    field: status
+    value: completed
+    ts: "2026-12-26T02:07:30Z"
+    host: tlatoanis-macbook-air
+
+events:
+  - packet_id: harness-done-token-with-full-stop
+    event:
+      type: completed
+      ts: "2026-12-26T02:07:30Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        Fix landed in PR #2812. Live on tlatoanis-macbook-air, 2026-12-26T02:06Z, a local dev build of work/2764-zeqr at
+        a910a63f1 (trunk v56.12.25.1 merged), whose forge image carries the new matcher: a Local Models forge on
+        Bonsai-8B-gguf ended its text with "DONE." and exited 0 in 85 s with no re-prompt. The prompt asked for that exact
+        ending. Before the fix, an unprompted "DONE." was continued five times and exited 4 after 534 s.

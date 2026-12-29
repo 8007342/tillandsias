@@ -1,0 +1,33 @@
+packets:
+  - packet_id: experts-rungs-respect-card-size-and-profile-args
+    order: 3019-w9zn
+    status: ready
+    kind: bug
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [local-experts, inference, cuda, lemonade]
+    related: [2940-tey7, 3018-eqwt]
+    depends_on: [linux-cuda-small-profile-for-8-gb-discrete-cuda-hosts]
+    title: "Local Experts rungs load inside the card: VRAM-capped rungs, -ngl and the profile's args passed, 32768 a floor not a fixed value; big hosts may only go bigger"
+    context: |
+      Found on lenovinha 2026-12-20 (RTX 3070 Laptop 8 GB, v56.12.18.1, Local Models forge for 8007342/lean): Lemonade held
+      Qwen3-14B-GGUF and Qwen3.5-4B-MTP-GGUF at once, each at ctx 32768 with '-b 2048 -ub 2048 --parallel 1' and no -ngl,
+      so llama.cpp's fit spilled layers of both to RAM (swap rose to 2.7 GB) and a 44.6k first turn failed after ~4 min.
+      Neither model is in the role map: crates/tillandsias-core/src/experts_rungs.rs default_catalog() (~:446) lists
+      Qwen3-14B-GGUF first (largest first) at ctx (32768, 8192), and ~:366 gives any downloaded chat model the Main role at
+      (32768, 8192). No path adds -ngl unless a param_set declares it. The exact /load call for the experts lane was not found
+      (experts_probe_host.rs:393 sends only model_name and llamacpp_backend; check curated_socket.rs).
+      Split from 2940-tey7 by macuahuitl-fedora 2026-12-20: it touches Local Experts on every host and lands separately.
+      Operator rules: never lower a context; big hosts run bigger models (on big hosts the planner may pick larger rungs, never smaller).
+    next_action: "Find the experts-lane /load call; cap rung choice at the card's VRAM (total minus the profile's resident set), pass ngl and the profile's param_set args, and raise ctx to at least the measured first turn plus 16k."
+    exit_criteria:
+      - "on an 8 GB card the rung planner picks no model that does not fit beside the profile's resident set (today: Qwen3-14B beside the 4B, both spilling: fails)"
+      - "every experts-lane load carries -ngl (today none does: fails)"
+      - "no rung's ctx is below 32768 or below the profile's chat_ctx_size where the model allows it; no ctx is lowered"
+      - "on a 24 GB card the chosen rungs are the same or larger than today's (control)"
+    unscoreable: "the fixture lands with the fix; the /load call site is not located yet"
+    events:
+    - {type: filed, ts: "2026-12-20T23:20:48Z", host: lenovinha, summary: "split from 2940-tey7 at macuahuitl-fedora's request 2026-12-20"}

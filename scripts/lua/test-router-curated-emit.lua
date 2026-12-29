@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:2699-thhe, spec:inference-policy-router
 --
@@ -5,7 +6,8 @@
 -- the router PUSHES one ctx.first_turn event per process to the tray's curated
 -- metrics socket, built from its x-context-* values; counts and ids, never text.
 --   1 ONCE      set: an experts turn then three local turns give exactly ONE event
---   1b DECISION the three local turns give exactly three router.decision events (2722-eyvg)
+--   1b DECISION the three local turns give exactly three lane=chat router.decision events
+--               (2722-eyvg), the experts turn one lane=expert (2778-zczq)
 --   2 FIELDS    its keys are exactly the ctx.first_turn allowlist, and its tokens and
 --               chars equal the first local turn's x-context-tokens / -chars
 --   3 NOTEXT    the event line holds no prompt text, and every string is a token
@@ -65,6 +67,15 @@ fs.write(REL .. "/lemonade.mjs", table.concat({
 }, "\n") .. "\n")
 
 local base = 20000 + (time.now_ms() % 15000)
+-- 3079-2ykj: on Windows node's local sockets are named pipes, which need a path
+-- in the pipe namespace; a ./name.sock listen fails there. Elsewhere the short
+-- relative path stays (sun_path, 2793-69kq). Unique per run through `base`.
+local WIN = ((proc.run({ argv = { "uname", "-s" }, timeout_ms = 10000 }).stdout or ""):upper():find("MINGW")
+    or (proc.run({ argv = { "uname", "-s" }, timeout_ms = 10000 }).stdout or ""):upper():find("MSYS")) ~= nil
+local function S(name)
+    if WIN then return "\\\\.\\pipe\\tillandsias-router-fixture-" .. tostring(base) .. "-" .. name end
+    return "./" .. name .. ".sock"
+end
 local P_LEM = tostring(base)
 
 -- One router run per configuration: drive.sh <dir> <router> <rport> <lport> <curl> <name> [ENV=V...]
@@ -89,7 +100,10 @@ local function run(name, port, envs)
     local driver = table.concat({
         'export PATH="/usr/bin:/bin:$PATH"',
         'node "$1/lemonade.mjs" "$2" "$1/lemonade-' .. name .. '.log" 2>/dev/null & l=$!',
-        'node "$1/tray.mjs" "$1/' .. name .. '.sock" "$1/tray-' .. name .. '.log" 2>/dev/null & t=$!',
+        -- relative: sun_path holds 107 bytes and node cuts a longer path silently (2793-69kq)
+        'cd "$1" || exit 1',
+        -- single quotes: inside double quotes a shell turns the pipe path's leading backslash pair into one
+        'node "$1/tray.mjs" ' .. "'" .. S(name) .. "'" .. ' "$1/tray-' .. name .. '.log" 2>/dev/null & t=$!',
         'sleep 0.5',
         'bash "$1/drive.sh" "$1" "$3" "$4" "$2" "$5" ' .. name .. ' "${@:6}"',
         'kill "$l" "$t" 2>/dev/null; wait "$l" "$t" 2>/dev/null; exit 0',
@@ -117,9 +131,9 @@ fs.write(REL .. "/s-4local.req", '{"model":"code","messages":' .. msgs("third tu
 fs.write(REL .. "/u-1local.req", '{"model":"code","messages":' .. msgs("SYNTHETIC-FIRST-TURN") .. '}')
 fs.write(REL .. "/u-2local.req", '{"model":"code","messages":' .. msgs("second turn") .. '}')
 fs.write(REL .. "/a-1local.req", '{"model":"code","messages":' .. msgs("SYNTHETIC-FIRST-TURN") .. '}')
-run("s", base + 1, { "OPENCODE_ROUTER_METRICS_SOCKET=" .. ABS .. "/s.sock" })
+run("s", base + 1, { "OPENCODE_ROUTER_METRICS_SOCKET=" .. S("s") })
 run("u", base + 2, {})
-run("a", base + 3, { "OPENCODE_ROUTER_METRICS_SOCKET=" .. ABS .. "/nobody-listens.sock" })
+run("a", base + 3, { "OPENCODE_ROUTER_METRICS_SOCKET=" .. S("nobody-listens") })
 
 local function rd(n) local ok, s = pcall(fs.read, REL .. "/" .. n); return ok and s or "" end
 local function hdr(n, h) return (rd(n .. ".hdr"):lower():match("\n" .. (h:gsub("%-", "%%-")) .. ": ([^\r\n]*)")) end
@@ -136,8 +150,16 @@ for _, l in ipairs(all) do
 end
 arm("1 ONCE experts + three local turns give exactly one ctx.first_turn event", #sl == 1 and hdr("s-4local", "x-context-chars") ~= nil,
     "first_turn=" .. #sl .. " events=" .. #all .. " s.err=" .. rd("s.err"))
-arm("1b DECISION three local turns give exactly three router.decision events, and no other kind is sent",
-    #dl == 3 and #all == #sl + #dl, "router.decision=" .. #dl .. " events=" .. #all)
+-- 2778-zczq (FORGE-ROUTER-7): the experts turn has its own span, lane=expert.
+local lanes = {}
+for _, l in ipairs(dl) do
+    local ok, v = pcall(json.parse, l)
+    local lane = ok and type(v) == "table" and v.lane or "?"
+    lanes[lane] = (lanes[lane] or 0) + 1
+end
+arm("1b DECISION three local turns give three lane=chat router.decision events, the experts turn one lane=expert, and no other kind is sent",
+    #dl == 4 and lanes.chat == 3 and lanes.expert == 1 and #all == #sl + #dl,
+    "router.decision=" .. #dl .. " chat=" .. tostring(lanes.chat) .. " expert=" .. tostring(lanes.expert) .. " events=" .. #all)
 local ev = {}
 if #sl == 1 then local ok, v = pcall(json.parse, sl[1]); if ok and type(v) == "table" then ev = v end end
 local WANT = { "budget", "chars", "harness", "kind", "model", "over", "profile", "schema_chars", "schema_tokens",

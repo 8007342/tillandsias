@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TOOLBOX_PATH container
 -- @trace order:799-tb7q, order:956-llei, order:2387-b6v2, order:2654-vh6k
 --
@@ -66,8 +67,8 @@ else
 end
 
 local bare_jq = {}
-for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/select-work-batch.sh", "scripts/local-ci.sh",
-                    "scripts/check-mcp-expert-health.sh", "scripts/manage-cache.sh", "scripts/host-capability-probe.sh" } do
+for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/local-ci.sh",
+                    "scripts/manage-cache.sh" } do
     if #hits(f, { "| jq ", "^%s*jq ", "%$%(jq " }) > 0 then bare_jq[#bare_jq + 1] = f end
 end
 T:arm("the converted callers route jq through the dispatch", #bare_jq == 0, table.concat(bare_jq, " ") .. " still call jq bare")
@@ -97,7 +98,8 @@ T:arm("no $JQ inside any heredoc — generated scripts keep bare jq", hd.code ==
 -- CERTS_DIR, so it left this population. The population arm below keeps the list
 -- honest: a listed file that never invokes "$OPENSSL" is a stale entry, and it
 -- read here as a CERTS_DIR outside a measured root.
-local OPENSSL_CALLERS = { "scripts/run-forge-project.sh", "scripts/orchestrate-enclave.sh" }
+-- 2909-c2yp retired run-forge-project.sh.
+local OPENSSL_CALLERS = { "scripts/orchestrate-enclave.sh" }
 local idle = {}
 for _, f in ipairs(OPENSSL_CALLERS) do
     if #hits(f, { '"%$OPENSSL"' }) == 0 then idle[#idle + 1] = f end
@@ -157,7 +159,7 @@ end
 if not text.contains(src("scripts/tray-diagnose.sh"), "toolbox run --container tillandsias-builder jq") then shipped[#shipped + 1] = "scripts/tray-diagnose.sh lost its inline dispatch" end
 T:arm("shipped diagnostics keep self-contained inline dispatch (deliberate, guarded)", #shipped == 0, table.concat(shipped, "; "))
 local fallback = {}
-for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/select-work-batch.sh", "scripts/local-ci.sh" } do
+for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/local-ci.sh" } do
     if not text.contains(src(f), 'JQ="jq"') then fallback[#fallback + 1] = f end
 end
 T:arm("a missing lib degrades callers to the previous behaviour, not to a crash", #fallback == 0, table.concat(fallback, " ") .. " has no literal-jq fallback")

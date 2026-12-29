@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1083-gzqj, order:2302-yqv5
 --
 -- test-gate-thresholds-are-chosen.lua — a number a gate compares against must
@@ -20,7 +21,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("gate-thresholds-are-chosen")
-local CRED = "scripts/test-check-credential-channel.sh"
+local CRED = "scripts/lua/test-check-credential-channel.lua"  -- the .sh retired in 2794-3bsv
 local SELECTOR = "scripts/lua/test-selector-drops-cross-branch-claims.lua"
 local HOOKS = "scripts/lua/test-forge-project-guard-hooks.lua"
 local CONTROL = "scripts/lua/test-precommit-zero-trace-scan-scope.lua"

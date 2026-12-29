@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-find-embedder-already-on-disk
+    order: 2809-hhbn
+    title: "Local Experts finds a permissive embedder already on disk (HF cache, ollama store) instead of reporting not-pulled"
+    status: ready
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    release_target: forge-local-experts-milestone
+    unscoreable: "a zero-config inventory gap; closure is fixtures plus a measured host where the existing file is used"
+    context: |
+      Filed at macuahuitl-fedora's request (2026-12-11), design agreed with memo the same day. On tlatoanis-macbook-air
+      Qwen3-Embedding-0.6B Q8_0 sat in the HF cache since 2026-11-26 and the identical blob (sha256 06507c7b4268...) in
+      ollama's qwen3-embedding:0.6b, yet resolve_embed_pair reported host-lemonade-embedder-not-pulled, because Lemonade's
+      registry does not read those stores. Never download; only admitted licences; the pin is the blob sha256.
+      Slice 1 (this PR): the host inventory (experts_inventory.rs, 2778-dy4p) scans the ollama store then the HF cache
+      for pinned ids, reports present-on-disk:<source>:<path>, and counts them OnDisk. Slice 2: the role preload registers
+      an on-disk embedder with Lemonade through the router; on failure the forge gets
+      model-not-served:embed-pair:host-embedder-on-disk-not-registered:<source>:<model> naming the path, read from the
+      router's residency report; not-pulled stays when nothing is on disk.
+    exit_criteria:
+      - "The host inventory reports a pinned, licence-admitted model found only in the HF cache or ollama store as present-on-disk with its path; a gated id, a sha mismatch and an empty disk are not counted (tests)"
+      - "The role preload registers or loads an on-disk embedder through the router, so the forge's embed pair resolves with no operator step; a failed registration yields the typed on-disk-not-registered verdict naming the file"
+      - "Nothing on disk keeps the host-lemonade-embedder-not-pulled message unchanged, and no path in this order downloads a model"

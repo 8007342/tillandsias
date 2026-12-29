@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: shell-to-lua-obligation-is-diff-local-and-module-bound
+    field: status
+    value: completed
+    ts: "2026-12-19T08:56:09Z"
+    host: doris
+
+events:
+  - packet_id: shell-to-lua-obligation-is-diff-local-and-module-bound
+    event:
+      type: completed
+      ts: "2026-12-19T08:56:09Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 1565a00ee test-carried-obligations.lua MODULE arms ok
+  - packet_id: shell-to-lua-obligation-is-diff-local-and-module-bound
+    event:
+      type: note
+      ts: "2026-12-19T08:56:09Z"
+      host: doris
+      summary: |-
+        The check reads the module table named in convergence.yaml, offers only scripts of the modules a change touches, and owes nothing when none is in reach. Trailers on any commit in the range already counted; an arm now holds that.

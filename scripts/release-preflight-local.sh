@@ -93,7 +93,8 @@ step "Render the CentiColon dashboard (target/convergence, not committed)"
 # checkout clean. It runs after the gate so it includes the signature record
 # the gate just appended. Order 495's rule still holds: nothing generated
 # here dirties the tree the forge gate checks.
-bash scripts/update-convergence-dashboard.sh
+. scripts/plan-binary-probe.sh
+plan_lua_run scripts/lua/update-convergence-dashboard.lua
 
 if [[ "$run_nix_probe" == "1" ]]; then
     step "Probe Linux release Nix targets locally"

@@ -25,7 +25,7 @@ TILLANDSIAS_SMOKE_LOCK_LOG=target/smoke-e2e/00-smoke-lock.log \
 # keychain-volume resync path this smoke exists to exercise does not run — which
 # is what every Linux "clean room" pass silently carried since at least 2026-06.
 #
-# This script is the SECOND destroy path. The first (scripts/e2e-step2-linux.sh)
+# This script is the SECOND destroy path. The first (scripts/lua/e2e-step2-linux.lua, ported from the .sh by 2783-xzrz)
 # was wired in the same commit; this one was found by the guard rather than by
 # enumeration, which is the whole reason 803-49re built a guard instead of
 # making careful edits. Best-effort, like its Windows sibling: absent is the

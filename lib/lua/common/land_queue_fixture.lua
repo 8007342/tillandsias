@@ -185,6 +185,8 @@ function L:run_queue(S, opts, ...)
         { "TILLANDSIAS_LAND_QUEUE_HOST_DOOR", o("HOST_DOOR_CMD", "") },
         -- 2723-zfsa: the bound pre-build litmus run is OFF unless an arm stubs it.
         { "TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS", o("BOUND_LITMUS_CMD", "") },
+        { "TILLANDSIAS_LAND_QUEUE_CITATIONS", o("CITATIONS_CMD", "") },  -- 2767-kiah: empty disables the door
+        { "TILLANDSIAS_LAND_QUEUE_MEMBER_LINT", o("MEMBER_LINT_CMD", "") },  -- 2767-kiah: empty runs the real checker
         { "TILLANDSIAS_LAND_QUEUE_SIDECAR_STAGE", "" },
         { "TILLANDSIAS_LAND_QUEUE_PLAN_LANE_CHECK", o("PLAN_LANE_CMD", "echo plan-lane >> " .. S.GATE_LOG .. ".plan-lane") },
         { "TILLANDSIAS_LAND_QUEUE_REMOTE", "origin" },

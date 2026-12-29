@@ -2360,7 +2360,14 @@ const HOST_RESERVED_MEMORY_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// This lowers the cap from 32 GiB. Under the old value a 128 GiB host was
 /// sized to a 64-GiB-halved, 32-GiB-capped guest; it now gets 8 GiB, as does
 /// every host at or above 16 GiB.
-const GUEST_MAX_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+///
+/// LOWERED 8 GiB -> 4 GiB BY OPERATOR RULING 2026-12-20: local inference moved
+/// out of the guest to the host's Lemonade, so the 7B-in-the-guest argument for
+/// 8 GiB (919-jii2) is gone and the memory belongs to the host's models.
+/// MEASURED on the 16 GiB M5 with a real Local Models forge: at 4 GiB the guest
+/// kept 1.7 GiB available and used no swap; at 2 GiB it fell to 283 MiB
+/// available with 960 MiB swapped, so 2 GiB runs but leaves no room for a build.
+const GUEST_MAX_MEMORY_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 fn host_logical_cores() -> usize {
     std::thread::available_parallelism()
@@ -2393,11 +2400,10 @@ fn host_memory_bytes() -> u64 {
 /// (798-q4m9 / 807-bjjv comparability, preserved without re-pinning the size).
 ///
 /// MEMORY: half the host, less whatever `HOST_RESERVED_MEMORY_BYTES` demands,
-/// capped at `GUEST_MAX_MEMORY_BYTES` and rounded down to a whole GiB. The two
-/// points the 2026-09-16 operator ruling names both fall out of that policy
-/// rather than being special-cased: an 8 GiB host yields 4 GiB (half is 4, the
-/// 4 GiB reserve also allows 4), and every host at or above 16 GiB yields
-/// 8 GiB (the cap binds). The 16 GiB M5 of 919-jii2 is unchanged at 8 GiB. The RESERVE IS AUTHORITATIVE: it
+/// capped at `GUEST_MAX_MEMORY_BYTES` and rounded down to a whole GiB. Every
+/// host at or above 8 GiB yields 4 GiB: on an 8 GiB host half and the reserve
+/// both allow exactly that, and above it the cap binds (operator ruling
+/// 2026-12-20; it was 8 GiB from 16 GiB up). The RESERVE IS AUTHORITATIVE: it
 /// is never overridden upward, which is what 978-juw4 fixed. The result may
 /// therefore come out below `GUEST_MIN_VIABLE_MEMORY_BYTES` on a host that is
 /// simply too small; `start()` refuses loudly in that case rather than booting.
@@ -3976,6 +3982,9 @@ impl VmRuntime for VzRuntime {
         // that needs one. The floor is what keeps a small host working: the
         // policy never hands the guest less than the 4 GiB / 4 vCPU it had.
         //
+        // SUPERSEDED 2026-12-20: inference runs on the host now, and the cap is
+        // 4 GiB, measured (see GUEST_MAX_MEMORY_BYTES). What follows is history.
+        //
         // HONEST LIMIT: the 8 GiB figure comes from model arithmetic (a 7B
         // quantized model plus OS plus the forge stack), not from a loaded
         // measurement of this guest at 8 GiB. 919-jii2's closure asks for that
@@ -4782,6 +4791,38 @@ impl VzRuntime {
                 eprintln!(
                     "[tillandsias-vz] the guest powered off to boot its upgraded kernel \
                      before building anything (2449-kxrb); starting it again"
+                );
+                VmRuntime::stop(self, Duration::from_secs(10)).await?;
+                VmRuntime::start(self).await?;
+                Ok(true)
+            }
+            GuestStopped::Fail(msg) => Err(msg),
+        }
+    }
+
+    /// Order 2641-m7qf: the same 2449-kxrb answer for a caller that is NOT in a
+    /// ready-wait. The tray's status poll watches the VM after "Auto-boot: VM
+    /// is running", and an in-place install's first boot re-runs provisioning,
+    /// finds the upgraded kernel and powers off on purpose (v56.12.10.1 darwin
+    /// smoke, console.log 53.8 s). Before this the poll saw only a dead VM and
+    /// marked it failed, so every new Mac user had to quit and reopen.
+    ///
+    /// Reads the VZ state on the VM's queue (`vz_state`), safe from a tokio
+    /// worker (1429-u2wd). `Ok(true)` booted it again; `Ok(false)` means it is
+    /// not stopped; `Err` names why a stop is not one to answer.
+    pub async fn reboot_if_kernel_reboot_requested(
+        &self,
+        already_rebooted: bool,
+        who: &str,
+    ) -> Result<bool, VmError> {
+        if self.vz_state()? != Some(0) {
+            return Ok(false);
+        }
+        match guest_stopped_verdict(&self.provision_state_text(), already_rebooted, who) {
+            GuestStopped::BootUpgradedKernel => {
+                eprintln!(
+                    "[tillandsias-vz] {who}: the guest powered off to boot its upgraded kernel \
+                     (2449-kxrb); starting it again (2641-m7qf)"
                 );
                 VmRuntime::stop(self, Duration::from_secs(10)).await?;
                 VmRuntime::start(self).await?;
@@ -6501,9 +6542,12 @@ mod tests {
         // 9 GiB: half is 4.5, the reserve allows 5 — half wins, floored to 4.
         let (_, mem) = guest_sizing(6, 9 * gib);
         assert_eq!(mem, 4 * gib);
-        // 10 GiB: half is 5, the reserve allows 6 — half wins.
+        // 7 GiB: half is 3.5, the reserve allows 3 — the reserve wins.
+        let (_, mem) = guest_sizing(8, 7 * gib);
+        assert_eq!(mem, 3 * gib);
+        // 10 GiB: half is 5, the reserve allows 6 — the 4 GiB cap wins.
         let (_, mem) = guest_sizing(8, 10 * gib);
-        assert_eq!(mem, 5 * gib);
+        assert_eq!(mem, 4 * gib);
     }
 
     #[cfg(target_os = "macos")]
@@ -6726,25 +6770,24 @@ mod tests {
     }
 
     /// The host of 919-jii2 — Mac17,3 / M5 / 10 cores / 16 GiB — is the case
-    /// the packet was filed about, so it is pinned here by name: 8 GiB / 8 vCPU.
+    /// the packet was filed about, so it is pinned here by name: 4 GiB / 8 vCPU
+    /// (8 GiB until inference moved to the host, operator ruling 2026-12-20).
     #[test]
-    fn guest_sizing_gives_the_919_jii2_host_8gib_and_8_vcpu() {
+    fn guest_sizing_gives_the_919_jii2_host_4gib_and_8_vcpu() {
         let (cpus, mem) = guest_sizing(10, 16 * 1024 * 1024 * 1024);
         assert_eq!(cpus, 8, "10-core host should yield 8 vCPU (80%)");
         assert_eq!(
             mem,
-            8 * 1024 * 1024 * 1024,
-            "16 GiB host should yield 8 GiB"
+            4 * 1024 * 1024 * 1024,
+            "16 GiB host should yield 4 GiB"
         );
     }
 
     #[test]
     fn guest_sizing_leaves_the_host_its_reserve_and_caps_large_hosts() {
-        // 12 GiB: half is 6, the reserve allows 8 — half wins. Unchanged by
-        // the 2026-09-16 ruling, which is worth one case: the revaluation
-        // does not move every host, only those the reserve or the cap bound.
+        // 12 GiB: half is 6, the reserve allows 8 — the 4 GiB cap wins.
         let (_, mem) = guest_sizing(8, 12 * 1024 * 1024 * 1024);
-        assert_eq!(mem, 6 * 1024 * 1024 * 1024);
+        assert_eq!(mem, 4 * 1024 * 1024 * 1024);
         // 8 GiB: half is 4 and the 4 GiB reserve also allows 4 — they agree.
         // This line has now been written three ways. It pinned the old 4 GiB
         // FLOOR (over-allocation asserted as correct), then 2 GiB when
@@ -6755,53 +6798,23 @@ mod tests {
         let (_, mem) = guest_sizing(8, 8 * 1024 * 1024 * 1024);
         assert_eq!(mem, 4 * 1024 * 1024 * 1024);
         // 128 GiB: half is 64, far past what macOS can afford to lose — the
-        // cap binds, and it is 8 GiB since the ruling.
+        // cap binds, and it is 4 GiB since the 2026-12-20 ruling.
         let (_, mem) = guest_sizing(24, 128 * 1024 * 1024 * 1024);
         assert_eq!(mem, GUEST_MAX_MEMORY_BYTES);
-        assert_eq!(mem, 8 * 1024 * 1024 * 1024);
+        assert_eq!(mem, 4 * 1024 * 1024 * 1024);
     }
 
-    /// OPERATOR RULING 2026-09-16, pinned as STATED rather than as computed.
-    ///
-    /// The ruling has two data points and one universal clause: 4 GiB of guest
-    /// on an 8 GiB host, a MAXIMUM of 8 GiB on hosts of 16 GiB or more, and
-    /// that maximum holds "regardless of the host's RAM size". The tests above
-    /// check the policy's arithmetic at chosen points; this one checks the
-    /// CONTRACT, so that a future re-tuning of the reserve or the fraction
-    /// cannot satisfy them individually while drifting off what was ruled.
-    ///
-    /// The universal clause is swept, not sampled at one large host. A cap is
-    /// exactly the kind of property a single spot-check cannot establish: the
-    /// 32 GiB value it replaced would also have passed a 16 GiB-only check.
+    /// OPERATOR RULING 2026-12-20, pinned as STATED rather than as computed:
+    /// inference runs on the host, so the guest gets 4 GiB and the rest is for
+    /// the host's models, whatever the host's size. It replaces the 2026-09-16
+    /// ruling's 8 GiB maximum and keeps its 4 GiB on an 8 GiB host. Swept, not
+    /// sampled: a cap is the kind of property one spot check cannot establish.
     #[test]
-    fn guest_sizing_obeys_the_2026_09_16_memory_ruling() {
+    fn guest_sizing_obeys_the_2026_12_20_memory_ruling() {
         let gib = 1024 * 1024 * 1024;
-
-        // "4GB of RAM for the GUEST VM in hosts with 8GB of RAM"
-        let (_, mem) = guest_sizing(6, 8 * gib);
-        assert_eq!(mem, 4 * gib, "8 GiB host must yield a 4 GiB guest");
-
-        // "a MAX of 8GB of RAM for hosts with 16GB of RAM or more" —
-        // and "regardless of the HOST'S RAM SIZE". Swept to 1 TiB.
-        for n in 16u64..=1024 {
+        for n in 8u64..=1024 {
             let (_, mem) = guest_sizing(16, n * gib);
-            assert!(
-                mem <= 8 * gib,
-                "{n} GiB host was sized to {mem} bytes — above the 8 GiB cap \
-                 the ruling sets regardless of host size"
-            );
-        }
-
-        // At and above 16 GiB the cap is not merely an upper bound that some
-        // other term happens to keep us under — it is REACHED. Without this a
-        // policy that quietly under-allocated everywhere would pass the sweep.
-        for n in [16u64, 24, 32, 64, 128, 512] {
-            let (_, mem) = guest_sizing(16, n * gib);
-            assert_eq!(
-                mem,
-                8 * gib,
-                "{n} GiB host should reach the 8 GiB maximum exactly"
-            );
+            assert_eq!(mem, 4 * gib, "{n} GiB host must yield a 4 GiB guest");
         }
     }
 

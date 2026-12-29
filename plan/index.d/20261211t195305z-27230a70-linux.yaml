@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: cycle-metrics-to-lua-slice-1-experts-mcp-and-expert-accuracy-lines
+    field: status
+    value: completed
+    ts: "2026-12-11T19:53:05Z"
+    host: linux
+
+events:
+  - packet_id: cycle-metrics-to-lua-slice-1-experts-mcp-and-expert-accuracy-lines
+    event:
+      type: completed
+      ts: "2026-12-11T19:53:05Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 0b1fd324b (land(2334), which carried #2328's head ee2d130c5) + ok:cycle-metrics-experts-parity:11 arms
+  - packet_id: cycle-metrics-to-lua-slice-1-experts-mcp-and-expert-accuracy-lines
+    event:
+      type: note
+      ts: "2026-12-11T19:53:05Z"
+      host: linux
+      summary: |-
+        closed after land: slice 1 Lua (experts/mcp/accuracy lines, bounded usage window) on trunk

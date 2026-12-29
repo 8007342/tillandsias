@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: small-model-capability-claims-match-lemonade-ids
+    event:
+      type: note
+      ts: "2026-12-12T16:26:40Z"
+      agent_id: windows-yolanda-claude-20261212t162640z
+      host: yolanda
+      summary: |-
+        premise check by yolanda 2026-12-12 before claiming: nothing consumes small_model_capability. grep over crates/ and images/ finds it only in images/default/local-models-roles.json; capability.rs builds the record from profiles (max_resident, ctx, fat, roles) and never reads that block, and no AGENTS.md/tellme renderer emits per-model claims. So lemonade_ids has no renderer to key. Re-scope: either first write the renderer (claims to AGENTS.md/tellme from small_model_capability, keyed by Lemonade ids), or drop the row. Not claimed.

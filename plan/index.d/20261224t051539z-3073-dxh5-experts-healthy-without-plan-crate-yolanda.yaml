@@ -1,0 +1,21 @@
+packets:
+  - packet_id: experts-state-healthy-without-plan-crate
+    order: 3073-dxh5
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.6
+    capability_tags: [local-experts, forge, mcp]
+    title: "expert_capability reports a plain healthy state on a project without the plan crate, not degraded(no-plan-crate)"
+    context: |
+      Operator-approved 2026-12-24 (relayed by the coordinator) from lean-forge's tooling survey: on a non-Tillandsias
+      project expert_capability says "experts state: degraded(no-plan-crate)" and "CURRENCY UNKNOWN". Most projects
+      have no crates/tillandsias-plan (lib-common.sh:1626); that is their normal state. The sources are
+      images/default/config-overlay/mcp/forge-plan.sh:512 and :643.
+    next_action: "Report what such a project has as healthy, and state currency from what is known."
+    exit_criteria:
+      - "in a forge on a project without crates/tillandsias-plan, expert_capability shows no degraded state and no CURRENCY UNKNOWN"
+    verifiable_closure: "expert_capability output in a forge on a non-Tillandsias project"
+    unscoreable: "needs a live forge; closure is that output"
+    events:
+    - {type: filed, ts: "2026-12-24T05:15:39Z", host: yolanda, summary: "operator-approved via the coordinator; for yolanda after a WIP slot frees"}

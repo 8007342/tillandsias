@@ -1,0 +1,22 @@
+packets:
+  - packet_id: forge-launch-serves-the-image-plan-binary-and-rebuilds-a-newer-checkout-in-the-background
+    order: 2809-q3yk
+    status: ready
+    kind: fix
+    priority: p1
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-12T00:27:41Z'
+    title: |
+      p1: a forge launch never blocks on rebuilding tillandsias-plan. The image carries a plan binary
+      current for its release; a newer checkout reuses it at once and rebuilds in the background.
+    exit_criteria:
+      - 'The forge image ships a prebuilt tillandsias-plan built from the release commit'
+      - 'When the checkout crate is newer than the image binary, the image binary serves immediately and the rebuild runs in the background, then swaps in; no agent waits on it'
+      - 'A fixture: an image binary older than the checkout still serves immediately (and the swap happens after the background build); measured launch-to-ready time recorded on linux and windows'
+    unscoreable: "the closure is the fixture green in a litmus step and a launch measurement against the 377 s baseline"
+    notes: |
+      Coordinator p1 (macuahuitl-fedora 2026-12-11), from yolanda's Windows measurements on v56.12.10.1:
+      at launch the forge rebuilt tillandsias-plan because the checkout crate was newer than the image,
+      and agents waited 377 s with the index still building. Queued by lenovinha after 2798-sws2's current step.

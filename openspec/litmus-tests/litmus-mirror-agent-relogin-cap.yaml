@@ -1,4 +1,4 @@
-# @trace spec:git-mirror-service, spec:tillandsias-vault, order:2568-k3yk
+# @trace spec:git-mirror-service, spec:tillandsias-vault, order:2568-k3yk, order:2854-k636
 name: litmus:mirror-agent-relogin-cap
 spec: git-mirror-service
 phase: pre-build
@@ -13,22 +13,24 @@ description: >
   bounded exponential backoff. An unrecognised failure counts (fail closed).
   A stub prints the stderr vault 1.18 agent printed in the git image. Arms:
   capped, uncapped negative control, outage-then-token, sealed x8, mixed,
-  reset, unknown, signal, valid, config. POSIX sh, so it also runs under the
-  image's busybox.
+  reset, unknown, redacted, withheld, quiet, signal, valid, config. Lua since
+  2854-k636 (scripts/lua/test-mirror-agent-relogin-cap.lua); the bootstrap and
+  the stub stay POSIX sh.
 severity: critical
 size: instant
 
 preconditions:
   - workspace contains images/git/vault-agent-bootstrap.sh and both Agent configs
-  - workspace contains scripts/test-mirror-agent-relogin-cap.sh
-  - a POSIX sh, jq and standard POSIX utilities are available
+  - workspace contains scripts/lua/test-mirror-agent-relogin-cap.lua
+  - a runnable tillandsias-plan binary
+  - a POSIX sh, jq and standard POSIX utilities are available (the bootstrap uses them)
 
 critical_path:
   - step: "a dead SecretID is retried at most 3 times, then refused with why/remedy"
-    command: "scripts/test-mirror-agent-relogin-cap.sh"
+    command: "PB=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; \"$PB\" script run scripts/lua/test-mirror-agent-relogin-cap.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "PASS: mirror Vault Agent re-login capped below Vault lockout (order 2568-k3yk)"
-    assert_output_contains: "PASS: mirror Vault Agent re-login capped below Vault lockout (order 2568-k3yk)"
+    expected_behavior: "ok:mirror-agent-relogin-cap:"
+    assert_output_contains: "ok:mirror-agent-relogin-cap:"
 
 observability:
   traces:
@@ -43,4 +45,4 @@ rollback:
   on_failure: >
     Do not remove exit_on_err from the Agent configs or raise the default
     cap to 5 or more. Inspect the restart loop in vault-agent-bootstrap.sh.
-  command: "scripts/test-mirror-agent-relogin-cap.sh"
+  command: "grep -n RELOGIN_CAP images/git/vault-agent-bootstrap.sh"

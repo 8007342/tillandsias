@@ -17,7 +17,7 @@
 #
 # The defect is a WRITER and a READER disagreeing about a path. Fixing it in one
 # script and not the others would have re-created it between the health PROBE
-# (`check-mcp-expert-health.sh`, writer) and the health REPORT
+# (`check-mcp-expert-health.lua`, writer) and the health REPORT
 # (`cycle-metrics.sh`, reader) — the same bug, one subsystem over. So the path
 # rule lives in exactly one file and every participant asks it.
 #
@@ -31,7 +31,7 @@
 #
 # NOT `target/`, AND THIS IS LOAD-BEARING (macuahuitl, 2026-08-26). `target/`
 # was the first choice and it is wrong: daily maintenance runs `cargo clean`
-# (`check-build-cache-sweep.sh` fires above 40 GiB or a 14-day-old marker, from
+# (`check-build-cache-sweep.lua` fires above 40 GiB or a 14-day-old marker, from
 # Finalization 9c and Start-Of-Day), and `cargo clean` removes the target
 # directory WHOLESALE — taking `target/metrics/` with it. Measured in a
 # throwaway crate: `target/metrics` 1 -> 0 across a clean, `.cache/metrics`

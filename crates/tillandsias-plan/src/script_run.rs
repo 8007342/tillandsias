@@ -140,6 +140,19 @@ pub(crate) const LEGACY_VERDICT_WORDS: &[(&str, &[i32])] = &[
     // inference-tier-probe (order 392 grammar, ported in 2681-apqb): the tier
     // line IS the answer, always with exit 0; 2681-apqb appends npu=<vendor>:<engine>.
     ("tier:", &[0]),
+    // 2759-ppub: the five words three remaining shell deciders print that no
+    // table had, each with the exits read from every echo site of its .sh
+    // (2026-12-10). check-forge-findings-persisted: unpersisted:<why> (1).
+    // check-mcp-surface: absent:not-registered (2), unattested:<why> (3),
+    // unexposed:handshake-ok (1). check-no-competing-gate: the stray report's
+    // first line `competing-gate: a build.sh is running ...` (1). Their house
+    // pairs (skip: 3, refused: 2, ok: 1, down: 2, could-not-run: 3) already
+    // pass verdict.emit, which takes any house word with 0-3.
+    ("unpersisted:", &[1]),
+    ("absent:", &[2]),
+    ("unattested:", &[3]),
+    ("unexposed:", &[1]),
+    ("competing-gate:", &[1]),
 ];
 
 pub fn classify(rc: i32, status: Option<&str>, text: &str) -> Kind {
@@ -979,7 +992,7 @@ fn install_require(lua: &Lua) -> LuaResult<()> {
         let src = resolve_module_source(&name, &rel, &root, script_root.as_deref())
             .map_err(LuaError::RuntimeError)?;
         let v: LuaValue = lua
-            .load(&src)
+            .load(shebang_as_comment(&src).as_ref())
             .set_name(format!("@{rel}"))
             .set_mode(mlua::ChunkMode::Text)
             .call(())?;
@@ -1016,6 +1029,18 @@ fn install_helper_verdict_trap(lua: &Lua) -> LuaResult<()> {
     )?;
     trap.set_metatable(Some(meta));
     lua.globals().set("verdict", trap)
+}
+
+/// ORDER 2884-shbl. The path of the binary running this script, as a script
+/// sees it in `arg[-1]`: `current_exe()` (on Linux /proc/self/exe), kept only
+/// when absolute and still a file. A binary replaced on disk mid-run reads as
+/// "<path> (deleted)" on Linux and is dropped here, never handed out.
+pub fn runner_self_path() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    if !exe.is_absolute() || !exe.is_file() {
+        return None;
+    }
+    exe.to_str().map(str::to_string)
 }
 
 /// Run one script to its verdict. Returns (stdout line, stderr detail, exit).
@@ -1077,17 +1102,21 @@ fn run_to_verdict(
         );
     }
     if let Ok(t) = lua.create_table() {
+        // ORDER 2884-shbl. arg[-1] is the runner itself, absolute, so a thin
+        // shim (check-shell-ratchet.lua, check-bash-dialect.lua,
+        // check-mo-full-attestations.lua) can exec this very binary's
+        // subcommand with nothing named in its environment. Unset when the
+        // path cannot be resolved; a shim then falls to its named order.
+        if let Some(me) = runner_self_path() {
+            let _ = t.set(-1, me);
+        }
         let _ = t.set(0, path);
         for (i, a) in args.iter().enumerate() {
             let _ = t.set((i + 1) as i64, a.as_str());
         }
         let _ = lua.globals().set("arg", t);
     }
-    // A shebang line becomes a comment, so line numbers in errors stay true.
-    let body = match src.strip_prefix("#!") {
-        Some(rest) => format!("--{rest}"),
-        None => src.to_string(),
-    };
+    let body = shebang_as_comment(src).into_owned();
     // @trace order:1534-puyz
     // A caught verdict/error cannot keep executing or launch a new child. The
     // independent supervisors enforce cancellation even before this hook runs.
@@ -1313,6 +1342,20 @@ fn emit_timing(name: &str, line: &str, code: i32, elapsed: Duration) {
 /// load) before the signal thread reached `exit(128 + signo)`.
 static TERMINATING: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
+/// Send on what the script wrote with `io.write`, which C's stdio still holds.
+/// On Windows `std::process::exit` skips C's own exit-time flush, so that text
+/// was lost (2974-q53a); elsewhere it arrived after the runner's verdict line.
+fn flush_lua_output() {
+    unsafe extern "C" {
+        fn fflush(stream: *mut std::ffi::c_void) -> std::ffi::c_int;
+    }
+    // SAFETY: fflush(NULL) is standard C: it flushes every open output stream
+    // of the one C runtime that the vendored Lua shares with this binary.
+    unsafe {
+        fflush(std::ptr::null_mut());
+    }
+}
+
 /// Every exit of `cli_run` after the handler is installed goes through here.
 /// While a termination is in progress the main thread parks: the signal
 /// thread finishes the cleanup and exits 128+signal, so the caller reads the
@@ -1426,6 +1469,7 @@ pub fn cli_run(args: &[String]) -> ! {
         std::process::exit(2);
     };
     let name = script_name(&path);
+    let path = crate::lua_predicate::host_path_str(&path).into_owned();
     let src = match std::fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) => {
@@ -1578,6 +1622,7 @@ pub fn cli_run(args: &[String]) -> ! {
             t0.elapsed().as_millis()
         );
     }
+    flush_lua_output();
     // ORDER 2049-w2q6: a helper's stdout is the script's alone; the runner's
     // own line (only ever a refusal) goes to stderr.
     if helper {
@@ -1621,11 +1666,35 @@ pub fn cli_classify(args: &[String]) -> ! {
     std::process::exit(0);
 }
 
+/// A leading `#!` line becomes a Lua comment, so a script that carries the
+/// runner shebang also loads as a chunk (predicates, modules, hooks), and line
+/// numbers in errors stay true. Lua's `load()` rejects `#!`; only the standalone
+/// interpreter skips it (2865-vqbj: the shebang sweep broke predicate loads).
+pub fn shebang_as_comment(src: &str) -> std::borrow::Cow<'_, str> {
+    match src.strip_prefix("#!") {
+        Some(rest) => std::borrow::Cow::Owned(format!("--{rest}")),
+        None => std::borrow::Cow::Borrowed(src),
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
     /// ORDER 2451-7wm7. The verdict name is the file stem on every platform;
     /// a backslash separates on Windows only.
+    /// ORDER 2884-shbl. The runner's self-path is this test binary: absolute,
+    /// a file, and exactly current_exe().
+    #[test]
+    fn runner_self_path_is_the_running_binary() {
+        let me = runner_self_path().expect("the test binary resolves its own path");
+        assert!(std::path::Path::new(&me).is_absolute(), "{me}");
+        assert!(std::path::Path::new(&me).is_file(), "{me}");
+        assert_eq!(
+            std::path::PathBuf::from(&me),
+            std::env::current_exe().unwrap()
+        );
+    }
+
     #[test]
     fn the_script_name_is_the_stem_for_either_separator() {
         assert_eq!(super::script_name("scripts/lua/test-x.lua"), "test-x");

@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-smoke-agent-watch-to-lua
+    order: 2883-iwap
+    title: "Port smoke-agent-watch.sh to Lua beside smoke-lane-capture.lua, and retire the .sh"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/smoke-agent-watch.lua
+      - scripts/lua/test-smoke-agent-watch.lua
+      - scripts/smoke-agent-watch.sh
+    verifiable_closure: "litmus:smoke-agent-watch-shape"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). The .sh (1275-ngrc) runs beside the curl-install smoke's forge
+      lane and stops a forge whose agent died while opencode idles. Its fixture is already Lua; its only caller is the
+      smoke skill, section 4, next to smoke-lane-capture.lua.
+    exit_criteria:
+      - "classify and watch decide the same state as the .sh on the same logs, with exit 3 on the dead-agent verdict"
+      - "an agent log larger than the runner's default capture is still classified"
+      - "the fixture covers finding the forge container by name, including two candidates, which had no test"
+      - "the .sh is deleted and the smoke skill runs the Lua"

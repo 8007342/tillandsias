@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1434-vm7g, order:2203-wclp, spec:windows-native-tray
 -- @env PATH HOME USERPROFILE CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN CARGO_TARGET_DIR TMPDIR TEMP TMP TILLANDSIAS_WINDOWS_CLIPPY_UNAME TILLANDSIAS_WINDOWS_CLIPPY_CRATES_DIR TILLANDSIAS_WINDOWS_CLIPPY_MANIFEST TILLANDSIAS_WINDOWS_CLIPPY_BASE TILLANDSIAS_GATE_DIFF_BASE
 --
@@ -53,9 +54,11 @@ if not nonempty(crates_root) then crates_root = "crates" end
 -- cfg(target_os = "windows") or cfg(windows)
 local function has_windows_cfg(d)
     if not fs.exists(d .. "/src") then return false end
-    for _, f in ipairs(fs.walk(d .. "/src", { suffix = ".rs" }) or {}) do
-        local ok, body = pcall(fs.read, f)
-        if ok and body then
+    local listed = fs.walk(d .. "/src", { suffix = ".rs" }) or {}
+    local SRC = require("common.listed_read").read_all("windows-tray-clippy", listed)
+    for _, f in ipairs(listed) do
+        local body = SRC[f]
+        if body then
             for line in (body .. "\n"):gmatch("([^\n]*)\n") do
                 local code = line:gsub("//.*$", "")
                 if code:find('cfg%(target_os *= *"windows"') or code:find("cfg%(windows") then return true end

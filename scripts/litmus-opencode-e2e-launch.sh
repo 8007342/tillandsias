@@ -108,12 +108,17 @@ fi
 # local work as success. The remote-head check polls the async git-mirror
 # relay with the same bounded window as the litmus delta steps below.
 if [ "$MODE" = full ] && [ "$rc" -eq 0 ]; then
-    ATT_OUT="$(scripts/mo-full-attest.sh check "$LOG" 2>&1)"
+    # 2779-h9hn: the Lua port, through the one launcher. It prints the same
+    # `MO-FULL: FAIL <sentence>` line (on stderr, captured here) at the same
+    # rc 1|2; could-not-run is rc 3, which lands on code 128 like a
+    # non-convergence, its reason taken from the last line.
+    ATT_OUT="$( . scripts/plan-binary-probe.sh && plan_lua_run scripts/lua/mo-full-attest.lua -- check "$LOG" 2>&1)"
     att_rc=$?
     printf '%s\n' "$ATT_OUT"
     if [ "$att_rc" -ne 0 ]; then
         reason="$(printf '%s\n' "$ATT_OUT" | grep -E '^MO-FULL: FAIL' | tail -1)"
         reason="${reason#MO-FULL: FAIL }"
+        [ -n "$reason" ] || reason="$(tail -1 <<<"$ATT_OUT")"
         code=127
         [ "$att_rc" -ne 1 ] && code=128
         echo "FORGE_EXIT=$code (full run exited 0 without valid MO-FULL terminal attestation: $reason)"

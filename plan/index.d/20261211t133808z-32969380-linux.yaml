@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: select-work-batch-sh-to-lua-stage-1-the-lua-beside-the-sh-with-a-batch-parity-fixture
+    field: status
+    value: completed
+    ts: "2026-12-11T13:38:08Z"
+    host: linux
+
+events:
+  - packet_id: select-work-batch-sh-to-lua-stage-1-the-lua-beside-the-sh-with-a-batch-parity-fixture
+    event:
+      type: completed
+      ts: "2026-12-11T13:38:08Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 4c1c0676b (land of #2317 into linux-next) + ok:select-work-batch-parity:14 arms
+  - packet_id: select-work-batch-sh-to-lua-stage-1-the-lua-beside-the-sh-with-a-batch-parity-fixture
+    event:
+      type: note
+      ts: "2026-12-11T13:38:08Z"
+      host: linux
+      summary: |-
+        closed after land: select-work-batch.lua beside the .sh, parity over live and twelve recorded worlds, byte order as the named intended difference; stage 2 (repoint callers, delete the .sh) is a separate row

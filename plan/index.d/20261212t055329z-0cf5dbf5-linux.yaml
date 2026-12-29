@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: router-tokenize-refused-by-relay
+    field: status
+    value: completed
+    ts: "2026-12-12T05:53:29Z"
+    host: linux
+
+events:
+  - packet_id: router-tokenize-refused-by-relay
+    event:
+      type: completed
+      ts: "2026-12-12T05:53:29Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: #2367 merged (5b0afe0fb 2026-12-12T05:37:58Z): router never calls /api/v1/tokenize over the relay (local estimate, exact:false); off-relay concurrent turns share one call and cache a refusal; relay allowlist pinned without tokenize. Litmus router-tokenize-relay 7 arms. yolanda to confirm 0 route-not-allowed lines on Windows.

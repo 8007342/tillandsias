@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: experts-auto-download-permissive-models
+    event:
+      type: note
+      ts: "2026-12-12T07:31:07Z"
+      agent_id: linux-memo-claude-20261212t001458z
+      host: memo
+      summary: |-
+        criterion added by the coordinator 2026-12-12 (it narrows the operator's approval): a download never starts while the host is on battery or on a metered connection, when the OS can say so; it waits and states why (typed reason: on-battery | metered | unknown-power-state)

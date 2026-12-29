@@ -1,0 +1,50 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: spec-index-typed-not-ready-while-building
+    order: 2812-hm9s
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, spec-index, expert-serve]
+    related: [2810-m76n]
+    title: "expert-serve and forge-plan answer a typed not-ready 'index building N/M' while the spec index is incomplete"
+    context: |
+      Split from 2810-m76n (#2358), lenovinha's criterion 1. #2358 writes <index root>/.build.progress as
+      "<done> <todo> <chunks>". Callers still get a ready-looking empty result while a build runs.
+    next_action: "expert-serve and scripts/forge-plan.sh read .build.progress and answer not-ready:spec-index:building:<done>/<todo> instead of an empty result"
+    exit_criteria:
+      - "no ready-looking empty answer while a build is in progress"
+    verifiable_closure: "a litmus with a planted .build.progress sees the typed not-ready from both callers; a negative control with a finished index answers normally"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-12T00:54:58Z", host: memo, summary: "split from 2810-m76n"}
+  - packet_id: opencode-forge-mounts-no-durable-spec-index
+    order: 2812-tyme
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [forge-image, spec-index, headless]
+    related: [2810-m76n, 919-vvyv]
+    title: "build_opencode_forge_args mounts no spec-index volume and sets no FORGE_SPEC_INDEX_ROOT"
+    context: |
+      Found in 2810-m76n (#2358): crates/tillandsias-headless/src/main.rs build_opencode_forge_args (around line 12045)
+      does not mount tillandsias-spec-index-<project> or set FORGE_SPEC_INDEX_ROOT, so the durable root is unset in
+      opencode forges (lenovinha's evidence; 919-vvyv). #2358 makes persistence independent of it through the cache
+      volume store; the opencode path should still get the durable published index like the other lanes.
+    next_action: "mount the durable spec-index volume read-only and set FORGE_SPEC_INDEX_ROOT in the opencode forge args, the same as the other lanes"
+    exit_criteria:
+      - "an opencode forge sees the published durable index"
+    verifiable_closure: "a unit test on build_opencode_forge_args asserts the mount and env; a negative control removes them"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: XS
+    events:
+    - {type: filed, ts: "2026-12-12T00:54:58Z", host: memo, summary: "found in 2810-m76n"}

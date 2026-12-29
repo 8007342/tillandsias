@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: fixture-red-outside-gate-wip-check-added
+    event:
+      type: note
+      ts: "2026-12-23T13:33:50Z"
+      agent_id: windows-doris-claude-20261223t133350z
+      host: doris
+      summary: |-
+        Red reproduced on trunk 23f3128e2 in the build VM (4 of 7 arms failed, caller regime). With #2759, 2 failed, in the caller regime and in the default-target regime (PATH=/usr/bin:/bin, no TILLANDSIAS_PLAN_BIN). Those 2 are the pre-push hook refusing that VM's out-of-date plan binary; macuahuitl will re-run with a fresh build.

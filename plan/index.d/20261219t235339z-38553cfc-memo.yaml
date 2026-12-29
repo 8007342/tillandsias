@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: inference-slot-ca-missing-no-silent-cpu
+    field: status
+    value: completed
+    ts: "2026-12-19T23:53:39Z"
+    host: memo
+
+events:
+  - packet_id: inference-slot-ca-missing-no-silent-cpu
+    event:
+      type: completed
+      ts: "2026-12-19T23:53:39Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2641 merged: --internal-inference-slot refuses refused:inference-slot:ca-missing:<path> with a remedy before podman when the CA cert is absent; CPU retry only on GPU/CDI-specific errors and always with note:inference-slot:cpu-fallback:<cause> (also in inference-slot.status); wording operator-approved; litmus inference-slot-no-silent-cpu-fallback 3 arms

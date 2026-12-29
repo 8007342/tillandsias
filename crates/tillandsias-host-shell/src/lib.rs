@@ -46,6 +46,7 @@ const _: () = assert!(
 );
 pub mod menu_action;
 pub mod menu_state;
+pub mod preview_relay;
 pub mod provisioning;
 /// Host-side PTY-over-vsock session multiplexing (control-wire-pty-attach §3),
 /// cross-platform core. OS backends (ConPTY / openpty) layer on top.

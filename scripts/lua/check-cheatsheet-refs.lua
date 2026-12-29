@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1570-k4fx, spec:cheatsheet-tooling, spec:cheatsheet-mcp-server, spec:spec-traceability
 --
 -- check-cheatsheet-refs.lua — every cheatsheet reference resolves. PORTED from

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-swap-orphan-active-swapfiles
+    order: 2866-reqn
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [forge-swap, swap, gc]
+    related: [1376-8zdz]
+    title: "tillandsias-swap gc never collects an ACTIVE swapfile whose tillandsias-swap@ unit is gone: 17 codex-worker forges leaked about 270 GB on /srv/fastbuild/swap"
+    context: |
+      Operator priority 2026-12-14 (coordinator). 17 codex-worker forges left their swapfiles ACTIVE (about 270 GB on
+      /srv/fastbuild/swap) after their tillandsias-swap@ units were gone. scripts/forge-swap/tillandsias-swap gc only stops
+      units that still exist (systemctl list-units), and reap only removes files NOT in /proc/swaps, so an active swapfile
+      with no unit is never collected. The operator cleared them by hand with sudo.
+    next_action: "gc also swapoffs and rms every ACTIVE $SWAP_DIR/tillandsias-<id> swapfile whose instance has no tillandsias-swap@<id> unit AND no held tray lease; never a swapfile with a live unit or a held lease, never a swap that is not tillandsias-*"
+    exit_criteria:
+      - "gc swapoffs and removes an active tillandsias-* swapfile with no unit and no held lease"
+      - "gc keeps an active swapfile with a live unit, one with a held lease, and any non-tillandsias swap"
+    verifiable_closure: "hermetic arm in scripts/lua/test-forge-swap-service.lua (fake /proc/swaps, stub systemctl and swapoff, scratch SWAP_DIR and lease dir): the orphan gets swapoff + rm; negative controls (live unit, held lease, non-tillandsias swap) untouched; the arm fails on the pre-fix helper"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S. Operator priority row, filed by memo.
+    events:
+    - {type: filed, ts: "2026-12-14T19:11:32Z", host: memo, summary: "active swapfiles with no unit are never collected by gc"}

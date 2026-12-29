@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: forge-snapshot-survives-wrapper-kill
+    field: status
+    value: implemented
+    ts: "2026-12-19T17:21:55Z"
+    host: yoga
+
+events:
+  - packet_id: forge-snapshot-survives-wrapper-kill
+    event:
+      type: progress
+      ts: "2026-12-19T17:21:55Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: work/2971-74u4 #2626 (land:hold, stacked on #2599); host podman exec --snapshot-only before every forge stop; arm 17 red on #2599 head

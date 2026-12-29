@@ -1,0 +1,42 @@
+# @trace spec:inference-container
+# @trace order:2874-i4tf, order:2867-9nkg
+#
+# Order 2874-i4tf (operator-reported 2026-12-15): the Linux tray's Lemonade item
+# opened http://inference:13305/, a JSON 404, because lemond serves its web app
+# at / only when resources/web-app sits beside the binary and the embeddable
+# tarball ships none. The lane now provisions it from the sha-pinned release rpm,
+# and the tray offers the item only when / answers 200 text/html.
+name: litmus:inference-lemonade-web-app-provisioned
+spec: inference-container
+phase: pre-build
+description: >
+  The inference lane installs lemond's web app (resources/web-app/index.html)
+  from a sha256-pinned release asset, refusing a wrong digest (negative
+  control); the tray's Lemonade item is offered only when the web-app URL
+  answers 200 text/html, never on a JSON 404.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains images/inference/lemonade-lane.sh
+  - workspace contains crates/tillandsias-headless/src/lemonade_web.rs
+
+critical_path:
+  - step: "the lane installs a sha-pinned web app beside lemond; a wrong digest refuses (behavioural, stubbed curl/rpm2archive)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-inference-lemonade-web-app-provisioned.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:inference-lemonade-web-app-provisioned:6 arms"
+
+  - step: "the tray item's predicate requires 200 text/html at the URL the window opens, with a fake-lemond JSON 404 negative arm"
+    command: "f=crates/tillandsias-headless/src/lemonade_web.rs; grep -q 'is_some_and(|answer| web_app_answer_serves(&answer))' $f && grep -q 'fn the_item_is_offered_only_when_the_web_app_answers_html' $f && ! grep -q 'api/v1/health' $f && echo 'ok: the item needs the web app'"
+    timeout_ms: 3000
+    expected_behavior: "ok: the item needs the web app"
+
+observability:
+  traces:
+    - "@trace spec:inference-container"
+  expected_log: "web app installed from a pinned digest; the item is offered only on 200 text/html"
+  log_fields:
+    spec: "inference-container"
+    test: "litmus-inference-lemonade-web-app-provisioned"
+    artifact: "images/inference/lemonade-lane.sh"

@@ -766,7 +766,7 @@ branch is not ahead of upstream.
   withhold guard runs whenever the signing account is absent). Step 7's asset
   check should therefore expect the HONEST WITHHOLD on unsigned builds, not
   flag the MSIX missing. The Store channel is unaffected: Microsoft re-signs
-  submitted MSIX at $0 (776-g6r3), and Store submission uses a locally built
+  submitted MSIX free of charge (776-g6r3), and Store submission uses a locally built
   manifest-legal package, not the release asset.
 - **NEVER cancel an in-flight release** — let it complete or fail, then handle in the next cycle.
 - **NEVER end a cut without the step-5 back-merge pushed to the source branch.**

@@ -19,4 +19,4 @@ STEP_LANES="cargo"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="crates/tillandsias-plan/** plan/index.d/** scripts/check-scorable-obligation-added.sh scripts/lua/test-closure-guards-name-the-way-out.lua"
+STEP_READS="crates/tillandsias-plan/** plan/index.d/** scripts/lua/check-scorable-obligation-added.lua scripts/lua/test-closure-guards-name-the-way-out.lua"

@@ -17,7 +17,7 @@ phase: pre-build
 description: >
   Pin scripts/lua/check-committable-branch.lua's verdict probe:
   the standalone verdict mode, the falsifiable verdict grammar
-  ^(ok:branch-[A-Za-z0-9._/-]+|blocked:(committable-cycle-on-main|detached-head|not-a-git-repo|no-git-identity))$,
+  ^(ok:branch-[A-Za-z0-9._/-]+|blocked:(committable-cycle-on-main|detached-head|not-a-git-repo|no-git-identity)|could-not-run:committable-branch:git)$,
   the refuse-main and fail-closed detached-HEAD branches, and the
   meta-orchestration + advance-work-from-plan skills' consultation of the
   probe before committable work.
@@ -93,7 +93,7 @@ critical_path:
     expected_behavior: "ok: no-runner-fails-closed"
 
   - step: "the probe emits exactly one well-formed verdict line"
-    command: "PB=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; case \"$PB\" in ./*) PB=\"$PWD/${PB#./}\" ;; esac; L=\"$PWD/scripts/lua/check-committable-branch.lua\";  d=$(mktemp -d); git init -q -b main \"$d/repo\"; git -C \"$d/repo\" config user.name litmus-fixture; git -C \"$d/repo\" config user.email litmus-fixture@invalid; n=$( cd \"$d/repo\" && env -u PROJECT_ROOT -u TILLANDSIAS_REPO_ROOT \"$PB\" script run \"$L\" | grep -cE '^(ok:branch-[A-Za-z0-9._/-]+|blocked:(committable-cycle-on-main|detached-head|not-a-git-repo|no-git-identity))$' ); rm -rf \"$d\"; [ \"$n\" = \"1\" ] && echo \"ok: well-formed verdict ($n line)\" || { echo \"FAIL: $n lines\"; exit 1; }"
+    command: "PB=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; case \"$PB\" in ./*) PB=\"$PWD/${PB#./}\" ;; esac; L=\"$PWD/scripts/lua/check-committable-branch.lua\";  d=$(mktemp -d); git init -q -b main \"$d/repo\"; git -C \"$d/repo\" config user.name litmus-fixture; git -C \"$d/repo\" config user.email litmus-fixture@invalid; n=$( cd \"$d/repo\" && env -u PROJECT_ROOT -u TILLANDSIAS_REPO_ROOT \"$PB\" script run \"$L\" | grep -cE '^(ok:branch-[A-Za-z0-9._/-]+|blocked:(committable-cycle-on-main|detached-head|not-a-git-repo|no-git-identity)|could-not-run:committable-branch:git)$' ); rm -rf \"$d\"; [ \"$n\" = \"1\" ] && echo \"ok: well-formed verdict ($n line)\" || { echo \"FAIL: $n lines\"; exit 1; }"
     timeout_ms: 5000
     expected_behavior: "ok: well-formed verdict"
 
@@ -134,7 +134,7 @@ rollback:
   on_failure: >
     The committable-branch probe drifted. Restore the verdict logic
     in scripts/lua/check-committable-branch.lua emitting exactly one line matching
-    ^(ok:branch-[A-Za-z0-9._/-]+|blocked:(committable-cycle-on-main|detached-head|not-a-git-repo|no-git-identity))$
+    ^(ok:branch-[A-Za-z0-9._/-]+|blocked:(committable-cycle-on-main|detached-head|not-a-git-repo|no-git-identity)|could-not-run:committable-branch:git)$
     with a pass/fail exit code (0 on a non-main branch, 1 on main, detached
     HEAD, or a non-repo — fail closed), and restore
     the Committable Branch Guard consultation of

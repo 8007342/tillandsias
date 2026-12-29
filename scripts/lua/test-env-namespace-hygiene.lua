@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2031-z4rm, spec:command-runtime
 -- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
@@ -19,7 +20,7 @@ local SUBJECT = "scripts/lua/check-env-namespace-hygiene.lua"
 if not fs.exists(SUBJECT) then
     verdict.emit("violation:env-namespace-hygiene-fixture:no-subject", 1, SUBJECT .. " does not exist (2031-z4rm)")
 end
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = require("common.fixture").plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("env-namespace-hygiene-fixture", "no plan binary named (TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")

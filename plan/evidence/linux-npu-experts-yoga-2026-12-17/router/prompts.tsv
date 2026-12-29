@@ -1,0 +1,36 @@
+f01	FAST	What time zone is UTC+1?
+f02	FAST	Rename the variable x to count in this line: let x = 0;
+f03	FAST	What does the git flag --amend do, in one sentence?
+f04	FAST	Translate 'good morning' into Spanish.
+f05	FAST	List the files in the current directory.
+f06	FAST	What is 17 times 3?
+f07	FAST	Show me the current git branch.
+f08	FAST	Spell out the acronym JSON.
+f09	FAST	Make this sentence shorter: The meeting that we had planned for tomorrow has been moved to Friday.
+f10	FAST	Which port does HTTPS use by default?
+f11	FAST	Say hello.
+f12	FAST	Is 2027 a leap year?
+c01	CODE	Write a Rust function that returns the nth Fibonacci number iteratively.
+c02	CODE	Fix the off-by-one error in: for i in 0..=v.len() { println!("{}", v[i]); }
+c03	CODE	Add a unit test for a Python function parse_port(s) that returns an int between 1 and 65535 or raises ValueError.
+c04	CODE	Refactor this JavaScript callback chain into async/await: fs.readFile(p, (e, d) => { if (e) throw e; JSON.parse(d); });
+c05	CODE	Write a bash script that retries a curl command three times with a 2 second backoff.
+c06	CODE	Why does this Go code deadlock? ch := make(chan int); ch <- 1; fmt.Println(<-ch)
+c07	CODE	Implement a binary search over a sorted slice of i64 in Rust, returning Option<usize>.
+c08	CODE	Convert this SQL to use a parameterised query: "SELECT * FROM users WHERE name = '" + name + "'"
+c09	CODE	Write a Dockerfile for a static Go binary using a scratch base image.
+c10	CODE	Add error handling to this Lua: local f = io.open(path); local s = f:read("a"); f:close()
+c11	CODE	Write a regex that matches an IPv4 address and explain each part.
+c12	CODE	Make this TypeScript interface optional-safe: interface User { name: string; address: { city: string } }
+x01	COMPLEX	Our nightly CI fails one run in twenty with a timeout, only on the ARM runner. Plan an investigation and say what evidence would separate a flaky test from a resource limit.
+x02	COMPLEX	Compare event sourcing and a plain relational schema for an audit-heavy billing system, and recommend one with the trade-offs.
+x03	COMPLEX	Design a rollout plan for moving 40 services from one container registry to another with no downtime.
+x04	COMPLEX	A user reports the app is slow since Tuesday. What questions would you ask, in what order, and why?
+x05	COMPLEX	Explain why a gradient can vanish in a deep network and how residual connections help.
+x06	COMPLEX	We must cut cloud spend by 30% in a quarter without hurting latency. Propose a prioritised plan.
+x07	COMPLEX	Review the risks of letting AI agents push directly to the main branch, and propose guardrails.
+x08	COMPLEX	Write a one-page argument for and against a four-day work week for a 20-person engineering team.
+x09	COMPLEX	How should a small team decide between building a feature and buying a SaaS product for it?
+x10	COMPLEX	Prove that the square root of 2 is irrational and explain each step.
+x11	COMPLEX	Our model's accuracy dropped after retraining on more data. List the plausible causes and how to test each.
+x12	COMPLEX	Plan a migration of a monolith's user authentication to a separate service, including data, sessions and rollback.

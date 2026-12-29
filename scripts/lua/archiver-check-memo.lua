@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_ARCHIVER_MEMO TILLANDSIAS_ARCHIVER_BACKEND
 -- @trace order:911-m7js, order:2118-tnut, order:2644-5mi4
 --
@@ -119,7 +120,8 @@ local function digest()
     end
     -- 2 the instrument
     for _, f in ipairs({ "scripts/archive-plan-packets.sh", "scripts/archive-plan-packets.lua",
-        "scripts/archive-plan-packets.rb", "scripts/check-archive-answerability.sh",
+        "scripts/archive-plan-packets.rb", "scripts/lua/check-archive-answerability.lua",
+        "lib/lua/common/archive_tree_copy.lua",
         "scripts/native-scratch-dir.sh" }) do
         if is_file(f) then parts[#parts + 1] = f .. "\n" .. hash.sha256(fs.read(f) or "") .. "  -\n" end
     end

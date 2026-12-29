@@ -1,0 +1,26 @@
+packets:
+  - packet_id: release-cosign-sign-blob-retries-a-transient-rekor-failure-and-still-fails-closed
+    order: 2787-j53e
+    status: ready
+    kind: fix
+    priority: p1
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T09:16:08Z'
+    title: |
+      p1: every cosign sign-blob in release.yml retries a transient failure with
+      bounded backoff and still fails closed (never publishes unsigned)
+    owned_files:
+      - .github/workflows/release.yml
+      - scripts/lua/test-release-cosign-sign-retry.lua
+      - openspec/litmus-tests/litmus-release-cosign-sign-retry.yaml
+      - openspec/litmus-bindings.yaml
+    exit_criteria:
+      - 'Run 48747881571 (v56.12.11.1) built and died at "Sign artifacts with Cosign bundles" on install.sh: POST to rekor.sigstore.dev/api/v1/log/entries failed; one transient error cost the day''s only cloud build.'
+      - 'Every sign-blob site (Linux, macOS, Windows, and the unstable re-signs) goes through one retry function, byte-identical in each step; the total backoff is bounded to a few minutes.'
+      - 'Fails closed: when every attempt fails the step fails and no bundle is published.'
+      - 'Fixture against a stub cosign: two failures then a success passes; always failing fails; a fail-open mutant is caught. No Actions run is triggered.'
+    unscoreable: "unpinnable-until-the-guard-exists: the future pin is litmus:release-cosign-sign-retry, running scripts/lua/test-release-cosign-sign-retry.lua; both are written in the closing commit"
+    notes: |
+      Requested by macuahuitl-fedora 2026-12-11 as the new first row.

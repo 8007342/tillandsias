@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:721-77yu, order:2706-pxc6
 -- @env PATH HOME
 -- inputs: scripts/lua/check-litmus-pin-claims.lua lib/lua/common/

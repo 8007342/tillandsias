@@ -1,7 +1,7 @@
 # freshness: added 2026-10-13 linux-yoga (order 888-vgs8)
 #
 # Order 888-vgs8: `cargo clean` — which skills/meta-orchestration/SKILL.md
-# Finalization 9c orders whenever check-build-cache-sweep.sh answers due —
+# Finalization 9c orders whenever check-build-cache-sweep.lua answers due —
 # removes target/ WHOLESALE, and target/convergence/check-logs.jsonl was the
 # failure history the same skill orders a reader to open FIRST when a gate
 # fails. The mandated sweep destroyed the mandated record, and the sweep's

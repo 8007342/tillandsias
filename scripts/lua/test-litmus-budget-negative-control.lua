@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1233-jqp4, order:2183-mfbn
 -- @env PATH HOME TMPDIR TILLANDSIAS_TIMING_LOG TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
@@ -26,7 +27,7 @@ local TMP = env.get("TMPDIR"); if TMP == nil or TMP == "" then TMP = "/tmp" end
 local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, env = BASE }).stdout or "")
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if PLAN == nil or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
 if PLAN == nil or PLAN == "" then
     -- proc.run denies `sh -c`, so plan-binary-probe.sh cannot be sourced.
     for dir in (BASE.PATH or ""):gmatch("[^:]+") do
